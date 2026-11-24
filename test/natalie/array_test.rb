@@ -910,6 +910,34 @@ describe 'array' do
     end
   end
 
+  describe '#minmax' do
+    it 'preserves both comparator arguments across a nested call and collection' do
+      count_args = ->(*arguments) { arguments.size }
+      arguments = Array.new(150, :argument)
+      values = %w[c a b].map { |value| String.new(value) }
+
+      result =
+        values.minmax do |*pair|
+          pair.size.should == 2
+          values.should include(pair[0], pair[1])
+          count_args.call(*arguments).should == 150
+          GC.start
+          pair[0] <=> pair[1]
+        end
+      result.should == %w[a c]
+    end
+
+    it 'includes elements appended by the comparator' do
+      array = [3, 1, 2]
+      result =
+        array.minmax do |left, right|
+          array << 10 if array.size == 3
+          left <=> right
+        end
+      result.should == [1, 10]
+    end
+  end
+
   describe '#first' do
     it 'returns the first item in the array' do
       [1, 2, 3].first.should == 1

@@ -3,6 +3,7 @@
 #include "tm/optional.hpp"
 #include "tm/string.hpp"
 #include "tm/vector.hpp"
+#include <cstdint>
 #include <initializer_list>
 #include <stddef.h>
 #include <stdio.h>
@@ -27,6 +28,7 @@ public:
     Args(ArrayObject *array, bool has_keyword_hash = false);
     Args(std::initializer_list<Value> args, bool has_keyword_hash = false);
     Args(Args &other);
+    static Args from_tagged(size_t size, const uint64_t *values);
 
     Args(Args &&other)
         : m_args_start_index { other.m_args_start_index }

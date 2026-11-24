@@ -18,7 +18,7 @@ extern "C" {
 
 fn run_loop(block: &mut Block) -> RubyResult<u64> {
     loop {
-        let exit = match block.run(None) {
+        let exit = match block.run(&[]) {
             Ok(_) => continue,
             Err(exit) => exit,
         };
@@ -63,7 +63,7 @@ pub(crate) unsafe extern "C" fn nat_rust_kernel_loop(
 }
 
 fn tap(block: &mut Block, receiver: u64) -> RubyResult<u64> {
-    block.run(Some(receiver))?;
+    block.run(&[receiver])?;
     Ok(receiver)
 }
 

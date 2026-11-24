@@ -23,7 +23,8 @@ subsystems move.
 
 1. **Grow the builtin interface with real ports.** `Array#map` adds a
    Ruby result array that survives repeated block calls and stores their
-   returned values. Keep C++ allocation and storage behind narrow operations
+   returned values. `Array#minmax` exercises two-argument block calls and Ruby
+   comparisons. Keep C++ allocation and storage behind narrow operations
    and reuse the current `Env *` and block adapter. Let subsequent ports drive
    support for richer argument lists, Ruby method sends, and value conversions.
    For those calls, pass tagged argument words, a count, and keyword metadata
@@ -113,7 +114,8 @@ boundary.
   Pass `Env *`, `Block *`, and heap objects as opaque handles.
 - Keep raw pointer operations in small ABI adapters and document the caller's
   responsibility for handle lifetimes and writable output storage. Reuse the
-  Rust block wrapper to invoke a Ruby block with zero or one positional argument.
+  Rust block wrapper to pass positional arguments as a slice. The bridge
+  copies the values onto the current fiber's argument stack.
 - Use `RubyResult` for Rust operations that can raise or exit non-locally. Use
   `?` to propagate an exit and match it when the Ruby operation should handle
   it. The shared C++ capture helper turns exceptions into a status and payload

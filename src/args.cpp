@@ -1,4 +1,5 @@
 #include "natalie.hpp"
+#include "natalie/llvm_runtime.hpp"
 #include <initializer_list>
 
 namespace Natalie {
@@ -58,6 +59,15 @@ Args::Args(Args &other)
     , m_keyword_hash_index { other.m_keyword_hash_index } {
     for (size_t i = 0; i < other.size(); i++)
         tl_current_arg_stack->push(other[i]);
+}
+
+Args Args::from_tagged(size_t size, const uint64_t *values) {
+    Args args;
+    for (size_t i = 0; i < size; i++)
+        tl_current_arg_stack->push(nat_llvm_unpack(values[i]));
+    args.m_args_size = size;
+    args.m_args_original_size = size;
+    return args;
 }
 
 Value Args::shift(Env *env, bool include_keyword_hash) {

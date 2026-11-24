@@ -3,9 +3,9 @@
 
 namespace Natalie::Rust {
 
-extern "C" Status nat_rust_yield(Env *env, Block *block, const uint64_t *argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Status nat_rust_yield(Env *env, Block *block, size_t count, const uint64_t *arguments, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return capture([&] {
-        auto args = argument ? Args { nat_llvm_unpack(*argument) } : Args {};
+        auto args = Args::from_tagged(count, arguments);
         return nat_llvm_pack(block->run(env, std::move(args), nullptr));
     },
         native_exception, payload);

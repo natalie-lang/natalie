@@ -1,3 +1,5 @@
+#include "natalie.hpp"
+#include "natalie/integer_methods.hpp"
 #include "natalie/llvm_runtime.hpp"
 #include "natalie/rust_runtime.hpp"
 
@@ -5,6 +7,7 @@ namespace Natalie {
 
 extern "C" Rust::Status nat_rust_array_drop_while(Env *, Block *, std::exception_ptr *, ArrayObject *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_map(Env *, Block *, std::exception_ptr *, ArrayObject *, uint64_t *payload) noexcept;
+extern "C" Rust::Status nat_rust_array_minmax(Env *, Block *, std::exception_ptr *, ArrayObject *, uint64_t *payload) noexcept;
 
 extern "C" bool nat_rust_array_get(ArrayObject *array, size_t index, uint64_t *value) noexcept {
     if (index >= array->size())
@@ -15,6 +18,25 @@ extern "C" bool nat_rust_array_get(ArrayObject *array, size_t index, uint64_t *v
 
 extern "C" void nat_rust_array_replace_element(ArrayObject *array, size_t index, uint64_t value) noexcept {
     array->at(index) = nat_llvm_unpack(value);
+}
+
+extern "C" Rust::Status nat_rust_array_comparison(Env *env, uint64_t left, uint64_t right, const uint64_t *block_result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto lhs = nat_llvm_unpack(left);
+        auto rhs = nat_llvm_unpack(right);
+        auto result = block_result ? nat_llvm_unpack(*block_result) : lhs.send(env, "<=>"_s, { rhs });
+        if (result.is_nil())
+            env->raise("ArgumentError", "comparison of {} with {} failed", lhs.klass()->inspect_module(), rhs.klass()->inspect_module());
+        return static_cast<uint64_t>(IntegerMethods::convert_to_nat_int_t(env, result));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_array_pair(uint64_t first, uint64_t second, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(ArrayObject::create({ nat_llvm_unpack(first), nat_llvm_unpack(second) }));
+    },
+        native_exception, payload);
 }
 
 Value ArrayObject::drop_while(Env *env, Block *block) {
@@ -40,6 +62,13 @@ Value ArrayObject::map(Env *env, Block *block) {
     auto status = nat_rust_array_map(env, block, &native_exception, copy, &payload);
     Rust::unwrap(status, payload, native_exception);
     return copy;
+}
+
+Value ArrayObject::minmax(Env *env, Block *block) {
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_array_minmax(env, block, &native_exception, this, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 }

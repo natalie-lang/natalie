@@ -26,7 +26,8 @@ extern "C" {
     fn nat_rust_yield(
         env: *mut c_void,
         block: *mut c_void,
-        argument: *const u64,
+        count: usize,
+        arguments: *const u64,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -49,14 +50,14 @@ impl Block {
         }
     }
 
-    fn run(&mut self, argument: Option<u64>) -> RubyResult<u64> {
-        let argument = argument.as_ref().map_or(core::ptr::null(), |value| value);
+    fn run(&mut self, arguments: &[u64]) -> RubyResult<u64> {
         let mut payload = 0;
         let status = unsafe {
             nat_rust_yield(
                 self.env,
                 self.block,
-                argument,
+                arguments.len(),
+                arguments.as_ptr(),
                 self.native_exception,
                 &mut payload,
             )

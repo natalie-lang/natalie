@@ -1277,36 +1277,6 @@ Value ArrayObject::min(Env *env, Optional<Value> count, Block *block) {
     return ArrayObject::create(mins.slice(0, c));
 }
 
-Value ArrayObject::minmax(Env *env, Block *block) {
-    if (m_vector.size() == 0)
-        return ArrayObject::create({ Value::nil(), Value::nil() });
-
-    auto compare = [&](Value item, Value min) -> nat_int_t {
-        Value compare = (block) ? block->run(env, { item, min }, nullptr) : item.send(env, "<=>"_s, { min });
-
-        if (compare.is_nil())
-            env->raise(
-                "ArgumentError",
-                "comparison of {} with {} failed",
-                item.klass()->inspect_module(),
-                min.klass()->inspect_module());
-
-        auto nat_int = IntegerMethods::convert_to_nat_int_t(env, compare);
-        return nat_int;
-    };
-
-    Optional<Value> max;
-    Optional<Value> min;
-
-    for (auto item : *this) {
-        if (!max || compare(item, max.value()) > 0)
-            max = item;
-        if (!min || compare(item, min.value()) < 0)
-            min = item;
-    }
-    return ArrayObject::create({ min.value(), max.value() });
-}
-
 Value ArrayObject::multiply(Env *env, Value factor) {
     if (!factor.is_string() && factor.respond_to(env, "to_str"_s))
         factor = factor.to_str(env);
