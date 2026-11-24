@@ -1,8 +1,97 @@
-use crate::{module_object, read_value_outcome, write_value_outcome, RubyResult, Status, Value};
+use crate::{
+    module_object, nat_rust_visit_cell, read_outcome, read_value_outcome, write_value_outcome,
+    RubyResult, Status, Value,
+};
 use core::{
     ffi::{c_int, c_void},
     ptr,
 };
+
+// Shared with class_object.hpp while native accessors still read these fields.
+#[repr(C)]
+pub(crate) struct ClassData {
+    attached_object: *mut c_void,
+    object_type: c_int,
+    singleton: bool,
+    initialized: bool,
+}
+
+const _: () = assert!(core::mem::size_of::<ClassData>() == 16);
+const _: () = assert!(core::mem::align_of::<ClassData>() == 8);
+const _: () = assert!(core::mem::offset_of!(ClassData, attached_object) == 0);
+const _: () = assert!(core::mem::offset_of!(ClassData, object_type) == 8);
+const _: () = assert!(core::mem::offset_of!(ClassData, singleton) == 12);
+const _: () = assert!(core::mem::offset_of!(ClassData, initialized) == 13);
+
+/// # Safety
+///
+/// The destination must be writable storage for the class payload.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_init_class_data(
+    data: *mut ClassData,
+    object_type: c_int,
+) {
+    unsafe {
+        data.write(ClassData {
+            attached_object: ptr::null_mut(),
+            object_type,
+            singleton: false,
+            initialized: false,
+        })
+    };
+}
+
+/// # Safety
+///
+/// The source must be live and the destination must be distinct writable
+/// storage.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_copy_class_data(
+    data: *mut ClassData,
+    source: *const ClassData,
+) {
+    let source = unsafe { &*source };
+    // The original singleton class keeps its attachment. A clone acquires
+    // an attachment when it is installed on its new owner.
+    unsafe {
+        data.write(ClassData {
+            attached_object: ptr::null_mut(),
+            object_type: source.object_type,
+            singleton: source.singleton,
+            initialized: source.initialized,
+        })
+    };
+}
+
+/// # Safety
+///
+/// The class data must be live and writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_mark_class_initialized(
+    data: *mut ClassData,
+    object_type: c_int,
+) {
+    let data = unsafe { &mut *data };
+    data.object_type = object_type;
+    data.initialized = true;
+}
+
+/// # Safety
+///
+/// The class data and visitor must be live and the outcome slots writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_trace_class_data(
+    data: *const ClassData,
+    visitor: *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let attached_object = unsafe { (*data).attached_object };
+    if attached_object.is_null() {
+        return Status::Ok;
+    }
+    unsafe { nat_rust_visit_cell(visitor, attached_object, native_exception, payload) }
+}
 
 extern "C" {
     fn nat_rust_uninitialized_class(
@@ -10,7 +99,7 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_read_superclass_traits(superclass: Value, singleton: *mut bool) -> bool;
+    fn nat_rust_read_superclass_data(superclass: Value) -> *const ClassData;
     fn nat_rust_class_initialization_error(
         env: *mut c_void,
         superclass: Value,
@@ -18,7 +107,10 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_subclass_parent(parent: *mut c_void, object_type: *mut c_int) -> *mut c_void;
+    fn nat_rust_subclass_parent(
+        parent: *mut c_void,
+        data: *mut *const ClassData,
+    ) -> *mut c_void;
     fn nat_rust_create_singleton_subclass(
         parent_singleton: *mut c_void,
         native_exception: *mut c_void,
@@ -30,7 +122,6 @@ extern "C" {
         singleton: *mut c_void,
         name: *const c_void,
         singleton_depth: usize,
-        object_type: c_int,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -44,8 +135,9 @@ unsafe fn initialize_subclass(
     object_type: Option<c_int>,
     native_exception: *mut c_void,
 ) -> RubyResult<Value> {
-    let mut parent_type = 0;
-    let parent_singleton = unsafe { nat_rust_subclass_parent(parent, &mut parent_type) };
+    let mut parent_data = ptr::null();
+    let parent_singleton = unsafe { nat_rust_subclass_parent(parent, &mut parent_data) };
+    let parent_type = unsafe { (*parent_data).object_type };
     let mut payload = 0;
     let singleton = if parent_singleton.is_null() {
         ptr::null_mut()
@@ -73,12 +165,13 @@ unsafe fn initialize_subclass(
             singleton,
             name,
             singleton_depth,
-            object_type.unwrap_or(parent_type),
             native_exception,
             &mut payload,
         )
     };
-    read_value_outcome(status, payload)
+    let data = read_outcome(status, payload)? as *mut ClassData;
+    unsafe { nat_rust_mark_class_initialized(data, object_type.unwrap_or(parent_type)) };
+    Ok(Value::from_bits(subclass as u64))
 }
 
 /// # Safety
@@ -124,13 +217,12 @@ unsafe fn validate_superclass(
     class_class: Value,
     native_exception: *mut c_void,
 ) -> RubyResult<Value> {
-    let mut singleton = false;
-    let is_class = unsafe { nat_rust_read_superclass_traits(superclass, &mut singleton) };
-    let error = if !is_class {
+    let superclass_data = unsafe { nat_rust_read_superclass_data(superclass) };
+    let error = if superclass_data.is_null() {
         ClassInitializationError::NonClassSuperclass
     } else if superclass.to_bits() == class_class.to_bits() {
         ClassInitializationError::ClassSuperclass
-    } else if singleton {
+    } else if unsafe { (*superclass_data).singleton } {
         ClassInitializationError::SingletonSuperclass
     } else {
         return Ok(superclass);
@@ -160,20 +252,20 @@ pub(crate) unsafe extern "C" fn nat_rust_validate_superclass(
 
 /// # Safety
 ///
-/// The environment, Ruby values, and optional block must remain live across
-/// callbacks. Both outcome slots must be writable.
+/// The environment, class data, Ruby values, and optional block must remain
+/// live across callbacks. Both outcome slots must be writable.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_class_initialize(
     env: *mut c_void,
     receiver: Value,
-    initialized: bool,
+    data: *const ClassData,
     superclass: Value,
     class_class: Value,
     block: *mut c_void,
     native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
-    if initialized {
+    if unsafe { (*data).initialized } {
         return unsafe {
             nat_rust_class_initialization_error(
                 env, superclass, ClassInitializationError::AlreadyInitialized, native_exception,
@@ -202,17 +294,17 @@ pub(crate) unsafe extern "C" fn nat_rust_class_initialize(
 
 /// # Safety
 ///
-/// The caller holds the native lookup lock and supplies a live ancestor chain,
-/// environment, and writable outcome slots.
+/// The caller holds the native lookup lock and supplies live class data, a
+/// live ancestor chain and environment, and writable outcome slots.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_class_superclass(
     env: *mut c_void,
+    data: *const ClassData,
     mut parent: *mut c_void,
-    initialized: bool,
     native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
-    if !initialized {
+    if !unsafe { (*data).initialized } {
         return unsafe { nat_rust_uninitialized_class(env, native_exception, payload) };
     }
 

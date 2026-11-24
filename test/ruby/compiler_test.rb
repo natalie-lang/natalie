@@ -280,6 +280,24 @@ class CompilerTest < Minitest::Test
     )
   end
 
+  def test_singleton_class_traces_its_attached_class
+    assert_program(<<~RUBY, "[true, \"retained\"]\n")
+      def build_singleton
+        owner = Class.new(String)
+        owner.class_variable_set(:@@answer, "retained")
+        singleton = owner.singleton_class
+        owner = nil
+        singleton
+      end
+
+      singleton = build_singleton
+      # Reuse stack frames before forcing a conservative collection.
+      40.times { Class.new(String) }
+      GC.start
+      p [singleton.singleton_class?, singleton.class_variable_get(:@@answer)]
+    RUBY
+  end
+
   def test_class_and_module_initializers_keep_a_reused_proc_receiver
     assert_program(<<~RUBY, "[true, true, true, true, true, :exited, true]\n")
       outer = self

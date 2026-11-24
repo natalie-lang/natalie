@@ -161,6 +161,9 @@ boundary.
   ancestor walk. The bridge reads chain nodes and fills Ruby arrays.
 - `Class#superclass` skips internal include and prepend nodes in Rust.
   Class declarations use the same checked lookup when validating a reopening.
+- Rust initializes and copies the class metadata and traces its attached
+  object. Native accessors share the metadata layout and class allocator
+  callbacks use the native function signature.
 - Rust validates superclass candidates for new classes and runs the shared
   class and module initializer block with a receiver scoped to that
   invocation. Rust builds the subclass's singleton-class chain and selects

@@ -4,6 +4,29 @@
 
 namespace Natalie {
 
+static_assert(sizeof(Rust::ClassData) == 16 && alignof(Rust::ClassData) == 8);
+static_assert(offsetof(Rust::ClassData, attached_object) == 0 && offsetof(Rust::ClassData, object_type) == 8);
+static_assert(offsetof(Rust::ClassData, singleton) == 12 && offsetof(Rust::ClassData, initialized) == 13);
+
+extern "C" void nat_rust_init_class_data(Rust::ClassData *, ObjectType) noexcept;
+extern "C" void nat_rust_copy_class_data(Rust::ClassData *, const Rust::ClassData *) noexcept;
+extern "C" void nat_rust_mark_class_initialized(Rust::ClassData *, ObjectType) noexcept;
+extern "C" Rust::Status nat_rust_trace_class_data(const Rust::ClassData *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
+
+ClassObject::ClassObject(ClassObject *klass)
+    : ModuleObject { Object::Type::Class, klass } {
+    nat_rust_init_class_data(&m_class_data, Type::Object);
+}
+
+ClassObject::ClassObject(const ClassObject &other)
+    : ModuleObject { other } {
+    nat_rust_copy_class_data(&m_class_data, &other.m_class_data);
+}
+
+extern "C" const Rust::ClassData *nat_rust_class_data(const ClassObject *klass) noexcept {
+    return &klass->m_class_data;
+}
+
 extern "C" Rust::Status nat_rust_uninitialized_class(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status {
         env->raise("TypeError", "uninitialized class");
@@ -11,12 +34,12 @@ extern "C" Rust::Status nat_rust_uninitialized_class(Env *env, std::exception_pt
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_class_superclass(Env *, ClassObject *parent, bool initialized, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_class_superclass(Env *, const Rust::ClassData *, ClassObject *parent, std::exception_ptr *, uint64_t *) noexcept;
 
 Rust::Status ClassObject::superclass_checked(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return nat_rust_class_superclass(env, chain_super(), m_is_initialized, native_exception, payload);
+        return nat_rust_class_superclass(env, &m_class_data, chain_super(), native_exception, payload);
     },
         native_exception, payload);
 }
@@ -29,12 +52,9 @@ ClassObject *ClassObject::superclass(Env *env) {
     return parent.is_nil() ? nullptr : parent.as_class();
 }
 
-extern "C" bool nat_rust_read_superclass_traits(uint64_t value, bool *singleton) noexcept {
+extern "C" const Rust::ClassData *nat_rust_read_superclass_data(uint64_t value) noexcept {
     auto superclass = nat_llvm_unpack(value);
-    if (!superclass.is_class())
-        return false;
-    *singleton = superclass.as_class()->is_singleton();
-    return true;
+    return superclass.is_class() ? nat_rust_class_data(superclass.as_class()) : nullptr;
 }
 
 // Keep these tags in sync with src/class_object.rs.
@@ -62,8 +82,8 @@ extern "C" Rust::Status nat_rust_class_initialization_error(Env *env, uint64_t s
         native_exception, payload);
 }
 
-extern "C" ClassObject *nat_rust_subclass_parent(ClassObject *parent, ObjectType *object_type) noexcept {
-    *object_type = parent->object_type();
+extern "C" ClassObject *nat_rust_subclass_parent(ClassObject *parent, const Rust::ClassData **data) noexcept {
+    *data = nat_rust_class_data(parent);
     return parent->singleton_class();
 }
 
@@ -74,7 +94,7 @@ extern "C" Rust::Status nat_rust_create_singleton_subclass(ClassObject *parent_s
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_finish_subclass(ClassObject *subclass, ClassObject *parent, ClassObject *singleton, const String *name, size_t singleton_depth, ObjectType object_type, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_finish_subclass(ClassObject *subclass, ClassObject *parent, ClassObject *singleton, const String *name, size_t singleton_depth, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         if (singleton)
             subclass->set_singleton_class(singleton);
@@ -87,15 +107,13 @@ extern "C" Rust::Status nat_rust_finish_subclass(ClassObject *subclass, ClassObj
             subclass->set_name(std::move(full_name));
         }
         subclass->m_superclass = parent;
-        subclass->m_object_type = object_type;
-        subclass->m_is_initialized = true;
-        return nat_llvm_pack(subclass);
+        return reinterpret_cast<uintptr_t>(&subclass->m_class_data);
     },
         native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_validate_superclass(Env *, uint64_t superclass, uint64_t class_class, std::exception_ptr *, uint64_t *) noexcept;
-extern "C" Rust::Status nat_rust_class_initialize(Env *, uint64_t self, bool initialized, uint64_t superclass, uint64_t class_class, Block *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_class_initialize(Env *, uint64_t self, const Rust::ClassData *, uint64_t superclass, uint64_t class_class, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
 ClassObject *ClassObject::validate_superclass(Env *env, Value superclass) {
     std::exception_ptr native_exception;
@@ -106,7 +124,7 @@ ClassObject *ClassObject::validate_superclass(Env *env, Value superclass) {
 
 Rust::Status ClassObject::initialize_checked(Env *env, Optional<Value> superclass, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     auto *global = GlobalEnv::the();
-    return nat_rust_class_initialize(env, nat_llvm_pack(this), m_is_initialized, nat_llvm_pack(superclass.value_or(global->Object())), nat_llvm_pack(global->Class()), block, native_exception, payload);
+    return nat_rust_class_initialize(env, nat_llvm_pack(this), &m_class_data, nat_llvm_pack(superclass.value_or(global->Object())), nat_llvm_pack(global->Class()), block, native_exception, payload);
 }
 
 Rust::Status ClassObject::initialize_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -163,8 +181,7 @@ ClassObject *ClassObject::bootstrap_class_class(Env *env) {
         reinterpret_cast<ClassObject *>(-1)
     };
     Class->m_klass = Class;
-    Class->m_object_type = Type::Class;
-    Class->m_is_initialized = true;
+    nat_rust_mark_class_initialized(&Class->m_class_data, Type::Class);
     Class->set_name("Class");
     return Class;
 }
@@ -173,7 +190,7 @@ ClassObject *ClassObject::bootstrap_basic_object(Env *env, ClassObject *Class) {
     ClassObject *BasicObject = ClassObject::create();
     BasicObject->m_klass = Class;
     BasicObject->m_superclass = nullptr;
-    BasicObject->m_is_initialized = true;
+    nat_rust_mark_class_initialized(&BasicObject->m_class_data, Type::Object);
     BasicObject->set_name("BasicObject");
     auto singleton = ClassObject::create(Class);
     Class->initialize_subclass_without_checks(singleton, env, "#<Class:BasicObject>");
@@ -189,7 +206,10 @@ String ClassObject::backtrace_name() const {
 
 void ClassObject::visit_children(Visitor &visitor) const {
     ModuleObject::visit_children(visitor);
-    visitor.visit(m_attached_object);
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = nat_rust_trace_class_data(&m_class_data, &visitor, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
 }
 
 }
