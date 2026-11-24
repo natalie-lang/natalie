@@ -156,6 +156,9 @@ boundary.
 - Method listings walk the same chain in Rust and select names by their
   effective visibility. The bridge supplies table cursors, tracks visited
   symbols by identity, and reuses the normal method lookup.
+- `Module#constants` walks the receiver and inherited constant tables in
+  Rust. `Module.nesting` walks the caller's lexical chain and uses the same
+  module appender as `Module#ancestors`.
 - Rust orders lexical, namespace, and top-level constant searches and walks
   ancestor chains for inherited constants. The bridge owns table access,
   constant diagnostics, and autoload callback invocation. Rust removes an

@@ -17,16 +17,6 @@ ModuleObject::ModuleObject(const char *name)
 ModuleObject::ModuleObject(Type type, ClassObject *klass)
     : Object { type, klass } { }
 
-Value ModuleObject::nesting(Env *env) {
-    auto ary = ArrayObject::create();
-
-    auto caller = env->caller(); // we want the lexical scope of the caller; not Module.nesting method itself
-    for (auto lexical_scope = caller->lexical_scope(); lexical_scope; lexical_scope = lexical_scope->parent())
-        ary->push(lexical_scope->module());
-
-    return ary;
-}
-
 Value ModuleObject::initialize(Env *env, Block *block) {
     if (block) {
         Value self = this;
@@ -356,21 +346,6 @@ Value ModuleObject::remove_const(Env *env, Value name) {
         env->raise("NameError", "constant {} not defined", name_as_sym->string());
     remove_const(name_as_sym);
     return constant->value().value_or(Value::nil());
-}
-
-Value ModuleObject::constants(Env *env, Optional<Value> inherit) const {
-    auto ary = ArrayObject::create();
-    for (auto pair : constants_table())
-        ary->push(pair.first);
-    if (!inherit || inherit->is_truthy()) {
-        for (ClassObject *p = m_superclass; p; p = p->chain_super()) {
-            if (p == GlobalEnv::the()->Object()) break;
-            if (p->is_origin_hollow()) continue;
-            for (auto pair : p->constants_table())
-                ary->push(pair.first);
-        }
-    }
-    return ary;
 }
 
 Value ModuleObject::const_missing(Env *env, Value name) {
@@ -786,12 +761,51 @@ extern "C" ModuleObject *nat_rust_read_ancestor(ModuleObject *module, ModuleObje
     return module->chain_super();
 }
 
-extern "C" Rust::Status nat_rust_append_ancestor(ArrayObject *ancestors, ModuleObject *owner, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_append_module(ArrayObject *result, ModuleObject *module, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
-        ancestors->push(owner);
+        result->push(module);
         return Rust::Status::Ok;
     },
         native_exception, payload);
+}
+
+extern "C" LexicalScope *nat_rust_read_lexical_scope(LexicalScope *scope, ModuleObject **module) noexcept {
+    *module = scope->module();
+    return scope->parent();
+}
+
+extern "C" Rust::Status nat_rust_collect_nesting(LexicalScope *, ArrayObject *, std::exception_ptr *, uint64_t *) noexcept;
+
+Value ModuleObject::nesting(Env *env) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    auto *result = ArrayObject::create();
+    auto *scope = env->caller()->lexical_scope();
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_collect_nesting(scope, result, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
+    return result;
+}
+
+extern "C" Rust::Status nat_rust_append_constant_names(const ModuleObject *module, ArrayObject *result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        for (auto entry : module->constants_table())
+            result->push(entry.first);
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_collect_constant_names(const ModuleObject *, const ModuleObject *object_boundary, bool inherit, ArrayObject *, std::exception_ptr *, uint64_t *) noexcept;
+
+Value ModuleObject::constants(Env *, Optional<Value> inherit) const {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    auto *result = ArrayObject::create();
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_collect_constant_names(this, GlobalEnv::the()->Object(), !inherit || inherit->is_truthy(), result, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
+    return result;
 }
 
 ArrayObject *ModuleObject::ancestors(Env *) {

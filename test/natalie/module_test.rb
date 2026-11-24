@@ -19,6 +19,8 @@ module M3
     end
   end
   class A
+    def self.lexical_nesting = Module.nesting
+
     class << self
       include M3A
     end
@@ -144,6 +146,26 @@ describe 'Module' do
   describe '#constants' do
     it 'returns an array of constant names' do
       M3.constants.sort.should == %i[A M3A]
+    end
+
+    it 'includes inherited constants up to Object when requested' do
+      mixin = Module.new
+      mixin.const_set(:FromMixin, nil)
+      parent = Class.new
+      parent.const_set(:FromParent, nil)
+      child = Class.new(parent) { include mixin }
+      child.const_set(:FromChild, nil)
+
+      child.constants.sort.should == %i[FromChild FromMixin FromParent]
+      child.constants(false).should == [:FromChild]
+      Object.constants(false).should include(:String)
+    end
+  end
+
+  describe '.nesting' do
+    it 'uses the lexical scope of the caller from innermost to outermost' do
+      M3::A.lexical_nesting.should == [M3::A, M3]
+      Module.nesting.should == []
     end
   end
 

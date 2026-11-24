@@ -26,9 +26,16 @@ extern "C" {
         payload: *mut u64,
     ) -> Status;
     fn nat_rust_read_ancestor(module: *mut c_void, owner: *mut *mut c_void) -> *mut c_void;
-    fn nat_rust_append_ancestor(
-        ancestors: *mut c_void,
-        owner: *mut c_void,
+    fn nat_rust_append_module(
+        result: *mut c_void,
+        module: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_read_lexical_scope(scope: *mut c_void, module: *mut *mut c_void) -> *mut c_void;
+    fn nat_rust_append_constant_names(
+        module: *mut c_void,
+        result: *mut c_void,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -231,11 +238,71 @@ pub(crate) unsafe extern "C" fn nat_rust_collect_ancestors(
         module = unsafe { nat_rust_read_ancestor(module, &mut owner) };
         if !owner.is_null() {
             let status =
-                unsafe { nat_rust_append_ancestor(ancestors, owner, native_exception, payload) };
+                unsafe { nat_rust_append_module(ancestors, owner, native_exception, payload) };
             if !matches!(status, Status::Ok) {
                 return status;
             }
         }
+    }
+    Status::Ok
+}
+
+/// # Safety
+///
+/// The caller supplies a live lexical chain, a result Array, and valid
+/// exception and payload slots.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_collect_nesting(
+    mut scope: *mut c_void,
+    result: *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    while !scope.is_null() {
+        let mut module = core::ptr::null_mut();
+        scope = unsafe { nat_rust_read_lexical_scope(scope, &mut module) };
+        let status = unsafe { nat_rust_append_module(result, module, native_exception, payload) };
+        if !matches!(status, Status::Ok) {
+            return status;
+        }
+    }
+    Status::Ok
+}
+
+/// # Safety
+///
+/// The caller holds the native lock and supplies a live module and ancestor
+/// chain, a result Array, and valid exception and payload slots.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_collect_constant_names(
+    receiver: *mut c_void,
+    object_boundary: *mut c_void,
+    inherit: bool,
+    result: *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let mut module = receiver;
+    let mut hollow = false;
+    let mut iclass = false;
+    while !module.is_null() {
+        if module == object_boundary && module != receiver {
+            break;
+        }
+        let next = if inherit {
+            unsafe { nat_rust_read_constant_ancestor(module, &mut iclass, &mut hollow) }
+        } else {
+            core::ptr::null_mut()
+        };
+        if module == receiver || !hollow {
+            let status = unsafe {
+                nat_rust_append_constant_names(module, result, native_exception, payload)
+            };
+            if !matches!(status, Status::Ok) {
+                return status;
+            }
+        }
+        module = next;
     }
     Status::Ok
 }
