@@ -83,6 +83,50 @@ describe 'range' do
         false
       }.should be_nil
     end
+
+    it 'searches bounded ranges with endpoints outside the native integer domain' do
+      base = -(2**120)
+      target = base + 47
+      range = base...(base + 100)
+
+      range.bsearch { |value| value >= target }.should == target
+      range.bsearch { |value| target <=> value }.should == target
+      range.bsearch { |value| value >= range.end }.should be_nil
+    end
+
+    it 'expands beginless and endless searches past the native integer domain' do
+      limit = 2**100
+      (0..).bsearch { |value| value >= limit }.should == limit
+      (..0).bsearch { |value| value >= -limit }.should == -limit
+      (limit..).bsearch { |value| (limit + 42) <=> value }.should == limit + 42
+    end
+
+    it 'returns an exact match while establishing a boundary' do
+      [[(10..), 11], [(..10), 9]].each do |range, expected|
+        probes = []
+        result =
+          range.bsearch do |value|
+            probes << value
+            0
+          end
+        result.should == expected
+        probes.should == [expected]
+      end
+    end
+
+    it 'retains a true bracketing probe for a fixnum range' do
+      probes = []
+      result =
+        (0..).bsearch do |value|
+          probes << value
+          probes.size == 1
+        end
+      result.should == 1
+    end
+
+    it 'raises when neither endpoint establishes a numeric search' do
+      -> { Range.new(nil, nil).bsearch }.should raise_error(TypeError, "can't do binary search for NilClass")
+    end
   end
 
   describe '#last' do

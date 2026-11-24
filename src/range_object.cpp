@@ -331,44 +331,18 @@ bool RangeObject::include(Env *env, Value arg) {
 }
 
 Value RangeObject::bsearch(Env *env, Block *block) {
-    if ((!m_begin.is_numeric() && !m_begin.is_nil()) || (!m_end.is_numeric() && !m_end.is_nil()))
+    if ((!m_begin.is_numeric() && !m_begin.is_nil()) || (!m_end.is_numeric() && !m_end.is_nil()) || (m_begin.is_nil() && m_end.is_nil()))
         env->raise("TypeError", "can't do binary search for {}", m_begin.klass()->inspect_module());
 
     if (!block)
         return enum_for(env, "bsearch");
 
-    if (m_begin.is_integer() && m_end.is_integer()) {
-        auto left = m_begin.integer().to_nat_int_t();
-        auto right = m_end.integer().to_nat_int_t();
+    if (!m_begin.is_float() && !m_end.is_float())
+        return binary_search_integer(env, m_begin, m_end, block, m_exclude_end);
 
-        return binary_search_integer(env, left, right, block, m_exclude_end);
-    } else if (m_begin.is_integer() && m_end.is_nil()) {
-        auto left = m_begin.integer().to_nat_int_t();
-        auto right = left + 1;
-
-        // Find a right border in which we can perform the binary search.
-        while (binary_search_check(env, block->run(env, { Value::integer(right) }, nullptr)) != BSearchCheckResult::SMALLER) {
-            right = left + (right - left) * 2;
-        }
-
-        return binary_search_integer(env, left, right, block, false);
-    } else if (m_begin.is_nil() && m_end.is_integer()) {
-        auto right = m_end.integer().to_nat_int_t();
-        auto left = right - 1;
-
-        // Find a left border in which we can perform the binary search.
-        while (binary_search_check(env, block->run(env, { Value::integer(left) }, nullptr)) != BSearchCheckResult::BIGGER) {
-            left = right - (right - left) * 2;
-        }
-
-        return binary_search_integer(env, left, right, block, false);
-    } else if (m_begin.is_numeric() || m_end.is_numeric()) {
-        double left = m_begin.is_nil() ? -std::numeric_limits<double>::infinity() : m_begin.to_f(env)->to_double();
-        double right = m_end.is_nil() ? std::numeric_limits<double>::infinity() : m_end.to_f(env)->to_double();
-
-        return binary_search_float(env, left, right, block, m_exclude_end);
-    }
-    NAT_UNREACHABLE();
+    double left = m_begin.is_nil() ? -std::numeric_limits<double>::infinity() : m_begin.to_f(env)->to_double();
+    double right = m_end.is_nil() ? std::numeric_limits<double>::infinity() : m_end.to_f(env)->to_double();
+    return binary_search_float(env, left, right, block, m_exclude_end);
 }
 
 Value RangeObject::step(Env *env, Optional<Value> n_arg, Block *block) {

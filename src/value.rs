@@ -16,6 +16,11 @@ impl Value {
 
     // The caller must supply a number within the positive fixnum range.
     pub(crate) fn from_nonnegative_fixnum(number: usize) -> Self {
+        Self::from_fixnum(number as i64)
+    }
+
+    // The caller must supply a number within the signed fixnum range.
+    pub(crate) fn from_fixnum(number: i64) -> Self {
         Self(((number as u64) << 1) | 1)
     }
 
