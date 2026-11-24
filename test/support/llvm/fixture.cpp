@@ -51,10 +51,14 @@ Value LlvmFixture_catch_cpp(Env *env, Value, Args &&, Block *block) {
 }
 
 Value LlvmFixture_checked_exception(Env *env, Value, Args &&args, Block *) {
-    args.ensure_argc_is(env, 2);
+    args.ensure_argc_between(env, 2, 3);
     auto receiver = args[0];
+    auto name = args[1].as_symbol();
     Rust::CheckedExit exit;
-    receiver.public_send(env, args[1].as_symbol(), {}, nullptr, receiver, &exit);
+    if (args.at(2, Value::False()).is_truthy())
+        receiver.send(env, name, {}, nullptr, &exit);
+    else
+        receiver.public_send(env, name, {}, nullptr, receiver, &exit);
     if (exit.status != Rust::Status::RubyException)
         env->raise("RuntimeError", "expected a checked exception");
     return reinterpret_cast<ExceptionObject *>(exit.payload);

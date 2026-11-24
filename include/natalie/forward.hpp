@@ -1,10 +1,13 @@
 #pragma once
 
+#include <cstdint>
+#include <exception>
 #include <unistd.h>
 
 namespace Natalie {
 
 namespace Rust {
+    enum class Status : uint32_t;
     struct CheckedExit;
 }
 
@@ -72,5 +75,6 @@ class Args;
 class Integer;
 
 using MethodFnPtr = Value (*)(Env *, Value, Args &&, Block *);
+using CheckedMethodFnPtr = Rust::Status (*)(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
 }

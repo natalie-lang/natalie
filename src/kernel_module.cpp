@@ -632,9 +632,10 @@ Value KernelModule::puts(Env *env, Args &&args) {
     return _stdout.send(env, "puts"_s, std::move(args));
 }
 
-Value KernelModule::raise(Env *env, Args &&args) {
-    auto exception = ExceptionObject::create_for_raise(env, std::move(args), env->exception());
-    env->raise_exception(exception);
+extern "C" Rust::Status nat_rust_kernel_raise(Env *, Args *, std::exception_ptr *, uint64_t *) noexcept;
+
+Rust::Status KernelModule::raise_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return nat_rust_kernel_raise(env, &args, native_exception, payload);
 }
 
 Value KernelModule::Rational(Env *env, Value x, Optional<Value> y, Optional<Value> exception) {

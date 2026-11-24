@@ -22,15 +22,16 @@ extern "C" LexicalScope *nat_rust_method_scope(const void *) noexcept;
 extern "C" Method *nat_rust_method_original(const void *) noexcept;
 extern "C" Rust::Status nat_rust_trace_method_references(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
-Method::Method(TM::String &&name, ModuleObject *owner, LexicalScope *lexical_scope, MethodFnPtr fn, int arity, int break_point, const char *file, size_t line, const ParamDescriptor *parameters)
+Method::Method(TM::String &&name, ModuleObject *owner, LexicalScope *lexical_scope, MethodFnPtr fn, int arity, int break_point, const char *file, size_t line, const ParamDescriptor *parameters, CheckedMethodFnPtr checked_fn)
     : m_name { std::move(name) }
     , m_fn { fn }
+    , m_checked_fn { checked_fn }
     , m_arity { arity }
     , m_break_point { break_point }
     , m_file { file ? Optional<String>(file) : Optional<String>() }
     , m_line { line ? Optional<size_t>(line) : Optional<size_t>() }
     , m_parameters { parameters } {
-    assert(fn);
+    assert(fn || checked_fn);
     nat_rust_init_method_references(m_references, owner, lexical_scope, nullptr, nullptr);
 }
 
@@ -59,13 +60,12 @@ Method::~Method() {
 }
 
 Method *Method::from_other(const TM::String &name, ModuleObject *owner, Method *other) {
-    auto *method = new Method { name, owner, other->lexical_scope(), other->fn(), other->arity() };
+    auto *method = new Method { name, owner, other->lexical_scope(), other->m_fn, other->arity(), 0, nullptr, 0, nullptr, other->m_checked_fn };
     nat_rust_copy_method_closure(method->m_references, other->m_references, other);
     method->m_file = other->m_file;
     method->m_line = other->m_line;
     method->m_break_point = other->m_break_point;
     method->m_parameters = other->m_parameters;
-    method->m_checked_fn = other->m_checked_fn;
     return method;
 }
 
@@ -130,7 +130,7 @@ extern "C" Rust::Status nat_rust_method_exit_value(Env *env, uint64_t exception,
 }
 
 Value Method::call(Env *env, Value self, Args &&args, Block *block, Rust::CheckedExit *exit) const {
-    assert(m_fn);
+    assert(m_fn || m_checked_fn);
     MethodInvocation invocation;
     nat_rust_read_method_invocation(m_references, &invocation);
 

@@ -1,11 +1,24 @@
 use crate::{
-    env::has_catch,
+    env::{current_exception, has_catch},
     read_outcome, read_value_outcome, throw_catch_exception, write_value_outcome, Block, RubyExit,
     RubyResult, Status, Value,
 };
 use core::ffi::c_void;
 
 extern "C" {
+    fn nat_rust_create_exception_for_raise(
+        env: *mut c_void,
+        args: *mut c_void,
+        current: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_env_prepare_raised_exception(
+        env: *mut c_void,
+        exception: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_raise_uncaught_throw(
         env: *mut c_void,
         tag: Value,
@@ -25,6 +38,38 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+}
+
+/// # Safety
+///
+/// The environment and argument frame must remain live across callbacks.
+/// The native exception and result slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_kernel_raise(
+    env: *mut c_void,
+    args: *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let current = unsafe { current_exception(env) };
+    let mut result = 0;
+    let outcome = (|| {
+        let status = unsafe {
+            nat_rust_create_exception_for_raise(env, args, current, native_exception, &mut result)
+        };
+        let exception = read_outcome(status, result)?;
+        let status = unsafe {
+            nat_rust_env_prepare_raised_exception(
+                env,
+                exception as *mut c_void,
+                native_exception,
+                &mut result,
+            )
+        };
+        read_outcome(status, result)?;
+        Err(RubyExit::Exception(exception))
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 fn run_catch(block: &mut Block, tag: Value) -> RubyResult<Value> {

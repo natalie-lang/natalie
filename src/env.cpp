@@ -172,15 +172,20 @@ void Env::raise_exception(ExceptionObject *exception) {
     throw exception;
 }
 
-void Env::prepare_exception(ExceptionObject *exception) {
+extern "C" Rust::Status nat_rust_env_prepare_raised_exception(Env *env, ExceptionObject *exception, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     tl_current_exception = exception;
 
     // Keep the frame visible to GC while Rust captures a backtrace.
-    Env *volatile owner = this;
+    Env *volatile owner = env;
+    auto status = nat_rust_prepare_exception(env, exception, native_exception, payload);
+    static_cast<void>(owner);
+    return status;
+}
+
+void Env::prepare_exception(ExceptionObject *exception) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
-    auto status = nat_rust_prepare_exception(this, exception, &native_exception, &payload);
-    static_cast<void>(owner);
+    auto status = nat_rust_env_prepare_raised_exception(this, exception, &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
 }
 

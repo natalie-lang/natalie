@@ -35,15 +35,15 @@ ArrayObject *parameters_to_array(Env *env, const ParamDescriptor *params, int ar
 
 class Method : public Cell {
 public:
-    Method(TM::String &&name, ModuleObject *owner, LexicalScope *lexical_scope, MethodFnPtr fn, int arity, int break_point = 0, const char *file = nullptr, size_t line = 0, const ParamDescriptor *parameters = nullptr);
+    Method(TM::String &&name, ModuleObject *owner, LexicalScope *lexical_scope, MethodFnPtr fn, int arity, int break_point = 0, const char *file = nullptr, size_t line = 0, const ParamDescriptor *parameters = nullptr, CheckedMethodFnPtr checked_fn = nullptr);
     Method(TM::String &&name, ModuleObject *owner, Block *block);
     ~Method() override;
 
     Method(const Method &) = delete;
     Method &operator=(const Method &) = delete;
 
-    Method(const TM::String &name, ModuleObject *owner, LexicalScope *lexical_scope, MethodFnPtr fn, int arity, int break_point = 0, const char *file = nullptr, size_t line = 0, const ParamDescriptor *parameters = nullptr)
-        : Method(TM::String(name), owner, lexical_scope, fn, arity, break_point, file, line, parameters) { }
+    Method(const TM::String &name, ModuleObject *owner, LexicalScope *lexical_scope, MethodFnPtr fn, int arity, int break_point = 0, const char *file = nullptr, size_t line = 0, const ParamDescriptor *parameters = nullptr, CheckedMethodFnPtr checked_fn = nullptr)
+        : Method(TM::String(name), owner, lexical_scope, fn, arity, break_point, file, line, parameters, checked_fn) { }
 
     Method(const TM::String &name, ModuleObject *owner, Block *block)
         : Method(TM::String(name), owner, block) { }
@@ -79,7 +79,8 @@ public:
     void visit_children(Visitor &visitor) const override final;
 
     virtual TM::String dbg_inspect(int indent = 0) const override {
-        return TM::String::format("<Method {h} name=\"{}\" fn={h}>", this, m_name, reinterpret_cast<void *>(m_fn));
+        auto fn = m_fn ? reinterpret_cast<void *>(m_fn) : reinterpret_cast<void *>(m_checked_fn);
+        return TM::String::format("<Method {h} name=\"{}\" fn={h}>", this, m_name, fn);
     }
 
 private:

@@ -515,9 +515,9 @@ Value ModuleObject::remove_class_variable(Env *env, Value name) {
     return val.value();
 }
 
-SymbolObject *ModuleObject::define_method(Env *env, SymbolObject *name, LexicalScope *lexical_scope, MethodFnPtr fn, int arity, int break_point, MethodVisibility visibility, const ParamDescriptor *parameters) {
+SymbolObject *ModuleObject::define_method(Env *env, SymbolObject *name, LexicalScope *lexical_scope, MethodFnPtr fn, int arity, int break_point, MethodVisibility visibility, const ParamDescriptor *parameters, CheckedMethodFnPtr checked_fn) {
     assert_not_frozen(env, this);
-    Method *method = new Method { name->string(), this, lexical_scope, fn, arity, break_point, env->file(), env->line(), parameters };
+    Method *method = new Method { name->string(), this, lexical_scope, fn, arity, break_point, env->file(), env->line(), parameters, checked_fn };
     if (name == "initialize"_s)
         visibility = MethodVisibility::Private;
     define_method(env, name, method, visibility);
@@ -550,6 +550,10 @@ SymbolObject *ModuleObject::define_method(Env *env, SymbolObject *name, Block *b
         singleton->define_method(env, name, Method::from_other(name->string(), singleton, method), MethodVisibility::Public);
     }
     return name;
+}
+
+SymbolObject *ModuleObject::define_checked_method(Env *env, SymbolObject *name, CheckedMethodFnPtr fn, int arity) {
+    return define_method(env, name, env->lexical_scope(), nullptr, arity, 0, m_method_visibility, nullptr, fn);
 }
 
 SymbolObject *ModuleObject::undefine_method(Env *env, SymbolObject *name) {

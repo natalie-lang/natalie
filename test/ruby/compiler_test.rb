@@ -623,8 +623,17 @@ class CompilerTest < Minitest::Test
         DispatchProbe.checked_exception(receiver, :unknown_checked).equal?($checked_error),
         DispatchProbe.checked_exception(1, :fail_checked).equal?($checked_error),
       ]
+
+      begin
+        raise $checked_error
+      rescue RuntimeError
+        p [
+          DispatchProbe.checked_exception(Kernel, :raise).equal?($checked_error),
+          DispatchProbe.checked_exception(receiver, :fail, true).equal?($checked_error),
+        ]
+      end
     RUBY
-    assert_program(code, "[true, true, true]\n")
+    assert_program(code, "[true, true, true]\n[true, true]\n")
   end
 
   def test_native_extension_in_required_ruby_file

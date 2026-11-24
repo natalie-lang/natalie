@@ -65,7 +65,7 @@ class BindingGen
         puts '    ' + binding.get_object
         @consts[binding.rb_class] = true
       end
-      puts "    Object::#{binding.define_method_name}(env, #{binding.rb_class_as_c_variable}, #{binding.rb_method.inspect}_s, #{binding.name}, #{binding.arity});"
+      puts "    #{binding.registration};"
       if binding.module_function?
         puts "    #{binding.rb_class_as_c_variable}->module_function(env, #{binding.rb_method.inspect}_s);"
       end
@@ -160,6 +160,8 @@ class BindingGen
     end
 
     def write
+      return if return_type == :checked
+
       if cpp_function_type == :static
         lines = []
         lines << "auto return_value = #{cpp_class}::#{cpp_method}(#{args_to_pass});"
@@ -178,6 +180,17 @@ class BindingGen
       format_function_body(body)
 
       puts "Value #{name}(Env *env, Value self, Args &&args, Block *block) {\n#{body}\n}\n\n"
+    end
+
+    def registration
+      receiver = rb_class_as_c_variable
+      method_name = "#{rb_method.inspect}_s"
+      if return_type == :checked
+        target = define_method_name == 'define_singleton_method' ? "Object::singleton_class(env, #{receiver})" : "#{receiver}.as_module()"
+        "#{target}->define_checked_method(env, #{method_name}, #{cpp_class}::#{cpp_method}, #{arity})"
+      else
+        "Object::#{define_method_name}(env, #{receiver}, #{method_name}, #{name}, #{arity})"
+      end
     end
 
     def format_function_body(body)
@@ -1058,7 +1071,7 @@ gen.module_function_binding('Kernel', 'p', 'KernelModule', 'p', argc: :any, pass
 gen.module_function_binding('Kernel', 'print', 'KernelModule', 'print', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
 gen.module_function_binding('Kernel', 'proc', 'KernelModule', 'proc', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
 gen.module_function_binding('Kernel', 'puts', 'KernelModule', 'puts', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Kernel', 'raise', 'KernelModule', 'raise', argc: :any, pass_env: true, pass_block: false, aliases: ['fail'], return_type: :Value)
+gen.module_function_binding('Kernel', 'raise', 'KernelModule', 'raise_checked', argc: :any, pass_env: true, pass_block: false, aliases: ['fail'], return_type: :checked)
 gen.module_function_binding('Kernel', 'Rational', 'KernelModule', 'Rational', argc: 1..2, kwargs: [:exception], pass_env: true, pass_block: false, return_type: :Value)
 gen.module_function_binding('Kernel', 'sleep', 'KernelModule', 'sleep', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
 gen.module_function_binding('Kernel', 'spawn', 'KernelModule', 'spawn', argc: 1.., pass_env: true, pass_block: false, return_type: :Value)

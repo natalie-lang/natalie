@@ -118,20 +118,28 @@ extern "C" Rust::Status nat_rust_raise_argument_error(Env *env, RaiseError error
 
 extern "C" Rust::Status nat_rust_exception_for_raise(Env *, const Args *, size_t, HashObject *, uint64_t cause, bool has_cause, ExceptionObject *, std::exception_ptr *, uint64_t *) noexcept;
 
-ExceptionObject *ExceptionObject::create_for_raise(Env *env, Args &&args, ExceptionObject *current_exception) {
-    auto *kwargs = args.pop_keyword_hash();
-    auto cause = kwargs ? kwargs->remove(env, "cause"_s) : Optional<Value>();
-    args.ensure_argc_between(env, 0, 3);
-    if (kwargs && kwargs->is_empty())
-        kwargs = nullptr;
+extern "C" Rust::Status nat_rust_create_exception_for_raise(Env *env, Args *args, ExceptionObject *current_exception, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto *kwargs = args->pop_keyword_hash();
+        auto cause = kwargs ? kwargs->remove(env, "cause"_s) : Optional<Value>();
+        args->ensure_argc_between(env, 0, 3);
+        if (kwargs && kwargs->is_empty())
+            kwargs = nullptr;
 
-    // The cause has been removed from the argument hash. Keep it visible
-    // while exception conversion or initialization calls back into Ruby.
-    uint64_t volatile cause_owner = nat_llvm_pack(cause.value_or(Value::nil()));
+        // The cause has been removed from the argument hash. Keep it visible
+        // while exception conversion or initialization calls back into Ruby.
+        uint64_t volatile cause_owner = nat_llvm_pack(cause.value_or(Value::nil()));
+        auto status = nat_rust_exception_for_raise(env, args, args->size(), kwargs, cause_owner, cause.has_value(), current_exception, native_exception, payload);
+        static_cast<void>(cause_owner);
+        return status;
+    },
+        native_exception, payload);
+}
+
+ExceptionObject *ExceptionObject::create_for_raise(Env *env, Args &&args, ExceptionObject *current_exception) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
-    auto status = nat_rust_exception_for_raise(env, &args, args.size(), kwargs, cause_owner, cause.has_value(), current_exception, &native_exception, &payload);
-    static_cast<void>(cause_owner);
+    auto status = nat_rust_create_exception_for_raise(env, &args, current_exception, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_exception();
 }
 

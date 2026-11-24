@@ -44,7 +44,7 @@ public:
     static Value print(Env *env, Args &&args);
     static Value proc(Env *env, Block *block);
     static Value puts(Env *env, Args &&args);
-    static Value raise(Env *env, Args &&args);
+    static Rust::Status raise_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value Rational(Env *env, Value x, Optional<Value> y, Optional<Value> exception);
     static Value Rational(Env *env, Value x, Optional<Value> y = {}, bool exception = true);
     static RationalObject *Rational(Env *env, class Integer x, class Integer y);

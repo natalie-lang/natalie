@@ -9,10 +9,6 @@
 
 namespace Natalie {
 
-namespace Rust {
-    enum class Status : uint32_t;
-}
-
 extern "C" const void *nat_rust_block_references(const Block *) noexcept;
 
 class Block : public Cell {
@@ -25,7 +21,7 @@ public:
         MethodProc // Method#to_proc: lambda semantics with a bound receiver
     };
 
-    using CheckedFn = Rust::Status (*)(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    using CheckedFn = CheckedMethodFnPtr;
 
     static Block *create(Env &env, Value self, MethodFnPtr fn, int arity, bool has_return = false, BlockType type = BlockType::Proc, const ParamDescriptor *parameters = nullptr, CheckedFn checked_fn = nullptr) {
         std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
