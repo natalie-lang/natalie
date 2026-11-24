@@ -474,6 +474,25 @@ describe 'hash' do
     left.keys.should == %i[key new]
   end
 
+  it 'keeps suspended Hash and Array digests separate across fibers' do
+    item = Object.new
+    item.define_singleton_method(:hash) do
+      Fiber.yield(:paused)
+      42
+    end
+
+    [{ key: item }, [item]].each do |collection|
+      first = Fiber.new { collection.hash }
+      second = Fiber.new { collection.hash }
+      first.resume.should == :paused
+      second.resume.should == :paused
+      GC.start
+      digest = first.resume
+      digest.should be_kind_of(Integer)
+      second.resume.should == digest
+    end
+  end
+
   it 'keeps entry keys and replacement values alive through collection' do
     hash =
       Fiber

@@ -2,15 +2,23 @@ use crate::args::nat_rust_argument_value;
 use crate::array_storage::{range_width, resolve_index, ArrayStorage, MAX_CAPACITY};
 use crate::bsearch;
 use crate::{
-    compare_elements, elements_equal, read_outcome, read_value_outcome, with_comparison, write_outcome,
-    write_value_outcome, Block, Comparison, ComparisonFrame, ExceptionScope, RubyExit, RubyResult,
-    Status, Value,
+    append_hash, box_hash, compare_elements, elements_equal, hash_as_i64, read_outcome,
+    read_value_outcome, value_hash, with_comparison, with_hashing, write_outcome, write_value_outcome,
+    Block, Comparison, ExceptionScope, RecursionFrame, RubyExit, RubyResult, Status, Value,
+    ORDERED_HASH_SEED,
 };
 use core::ffi::c_void;
 
 const SMALL_ARRAY_LEN: usize = 16;
 
 extern "C" {
+    fn nat_rust_array_redundant_hash_item(
+        env: *mut c_void,
+        array: *mut c_void,
+        item: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_array_flatten_convert(
         env: *mut c_void,
         item: Value,
@@ -1122,6 +1130,44 @@ impl ArrayHandle {
     }
 }
 
+/// # Safety
+///
+/// The environment and array handle must stay live across Ruby calls.
+/// The recursion slot belongs to the current fiber.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_hash(
+    env: *mut c_void,
+    array: &ArrayHandle,
+    slot: *mut *const RecursionFrame,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let result = unsafe {
+        with_hashing(slot, array.owner, |recursive| {
+            if recursive {
+                return Ok(Value::NIL);
+            }
+            let mut digest = ORDERED_HASH_SEED;
+            let mut index = 0;
+            while let Some(item) = array.get(index) {
+                let component = value_hash(env, item, native_exception)?;
+                if !component.is_nil() {
+                    let mut payload = 0;
+                    let status = nat_rust_array_redundant_hash_item(
+                        env, array.owner, item, native_exception, &mut payload,
+                    );
+                    if read_outcome(status, payload)? == 0 {
+                        digest = append_hash(digest, hash_as_i64(env, component, native_exception)?);
+                    }
+                }
+                index = index.wrapping_add(1);
+            }
+            box_hash(digest, native_exception)
+        })
+    };
+    unsafe { write_value_outcome(result, payload) }
+}
+
 fn fetch(
     array: &ArrayHandle,
     block: &mut Block,
@@ -1229,7 +1275,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_compare_equal(
     native_exception: *mut c_void,
     left: *const ArrayHandle,
     right: *const ArrayHandle,
-    slot: *mut *const ComparisonFrame,
+    slot: *mut *const RecursionFrame,
     strict: bool,
     payload: *mut u64,
 ) -> Status {
@@ -1290,7 +1336,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_compare_order(
     native_exception: *mut c_void,
     left: *const ArrayHandle,
     right: *const ArrayHandle,
-    slot: *mut *const ComparisonFrame,
+    slot: *mut *const RecursionFrame,
     payload: *mut u64,
 ) -> Status {
     let (left, right) = unsafe { (&*left, &*right) };

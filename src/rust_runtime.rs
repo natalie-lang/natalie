@@ -37,6 +37,19 @@ enum RubyExit {
 type RubyResult<T> = Result<T, RubyExit>;
 
 extern "C" {
+    fn nat_rust_value_hash(
+        env: *mut c_void,
+        value: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_hash_as_i64(
+        env: *mut c_void,
+        value: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_box_hash(digest: i64, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_compare_values(
         env: *mut c_void,
         left: Value,
@@ -173,16 +186,16 @@ enum Comparison {
 }
 
 #[repr(C)]
-pub(crate) struct ComparisonFrame {
+pub(crate) struct RecursionFrame {
     left: *mut c_void,
     right: *mut c_void,
-    comparison: Comparison,
-    previous: *const ComparisonFrame,
+    comparison: Option<Comparison>,
+    previous: *const RecursionFrame,
 }
 
 struct ComparisonScope {
-    slot: *mut *const ComparisonFrame,
-    previous: *const ComparisonFrame,
+    slot: *mut *const RecursionFrame,
+    previous: *const RecursionFrame,
 }
 
 impl Drop for ComparisonScope {
@@ -195,30 +208,72 @@ impl Drop for ComparisonScope {
 // its stack. Nested comparisons can read these immutable frames while the
 // outer comparison calls back into Ruby.
 unsafe fn with_comparison<T>(
-    slot: *mut *const ComparisonFrame,
+    slot: *mut *const RecursionFrame,
     left: *mut c_void,
     right: *mut c_void,
     comparison: Comparison,
     compare: impl FnOnce(bool) -> T,
 ) -> T {
+    unsafe { with_recursion(slot, left, right, Some(comparison), compare) }
+}
+
+unsafe fn with_hashing<T>(
+    slot: *mut *const RecursionFrame,
+    owner: *mut c_void,
+    hash: impl FnOnce(bool) -> T,
+) -> T {
+    unsafe { with_recursion(slot, owner, core::ptr::null_mut(), None, hash) }
+}
+
+unsafe fn with_recursion<T>(
+    slot: *mut *const RecursionFrame,
+    left: *mut c_void,
+    right: *mut c_void,
+    comparison: Option<Comparison>,
+    run: impl FnOnce(bool) -> T,
+) -> T {
     let previous = unsafe { slot.read() };
     let mut current = previous;
     while let Some(frame) = unsafe { current.as_ref() } {
         if frame.left == left && frame.right == right && frame.comparison == comparison {
-            return compare(true);
+            return run(true);
         }
         current = frame.previous;
     }
 
-    let frame = ComparisonFrame {
-        left: left,
-        right: right,
+    let frame = RecursionFrame {
+        left,
+        right,
         comparison,
         previous,
     };
     unsafe { slot.write(&frame) };
     let _scope = ComparisonScope { slot, previous };
-    compare(false)
+    run(false)
+}
+
+const ORDERED_HASH_SEED: i64 = 100019;
+
+fn append_hash(digest: i64, component: i64) -> i64 {
+    digest.wrapping_add((digest << 5) ^ component)
+}
+
+fn value_hash(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    let mut payload = 0;
+    let status = unsafe { nat_rust_value_hash(env, value, native_exception, &mut payload) };
+    read_value_outcome(status, payload)
+}
+
+fn hash_as_i64(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<i64> {
+    let mut payload = 0;
+    let status = unsafe { nat_rust_hash_as_i64(env, value, native_exception, &mut payload) };
+    read_outcome(status, payload).map(|value| value as i64)
+}
+
+fn box_hash(digest: i64, native_exception: *mut c_void) -> RubyResult<Value> {
+    let mut payload = 0;
+    let status = unsafe { nat_rust_box_hash(digest, native_exception, &mut payload) };
+    read_value_outcome(status, payload)
 }
 
 fn compare_elements(

@@ -366,36 +366,6 @@ Value ArrayObject::cycle(Env *env, Optional<Value> count, Block *block) {
     return method_info.method()->call(env, this, { std::move(args) }, block);
 }
 
-Value ArrayObject::hash(Env *env) {
-    TM::RecursionGuard guard { this };
-    return guard.run([&](bool is_recursive) {
-        if (is_recursive)
-            return Value { Value::nil() };
-
-        HashBuilder hash {};
-        auto hash_method = "hash"_s;
-
-        for (size_t i = 0; i < size(); ++i) {
-            auto item = (*this)[i];
-            auto item_hash = item.send(env, hash_method);
-
-            if (item_hash.is_nil())
-                continue;
-
-            // this allows us to return the same hash for recursive arrays:
-            // a = []; a << a; a.hash == [a].hash # => true
-            // a = []; a << a << a; a.hash == [a, a].hash # => true
-            if (item.is_array() && size() == item.as_array()->size() && eql(env, item))
-                continue;
-
-            auto nat_int = IntegerMethods::convert_to_nat_int_t(env, item_hash);
-            hash.append(nat_int);
-        }
-
-        return Value::integer(hash.digest());
-    });
-}
-
 Value ArrayObject::none(Env *env, Args &&args, Block *block) {
     // FIXME: delegating to Enumerable#none? like this does not have the same semantics as MRI,
     // i.e. one can override Enumerable#none? in MRI and it won't affect Array#none?.

@@ -767,8 +767,8 @@ extern "C" Rust::Status nat_rust_array_fill_store(const ArrayHandle *array, size
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_array_compare_equal(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const ComparisonFrame **, bool strict, uint64_t *) noexcept;
-extern "C" Rust::Status nat_rust_array_compare_order(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const ComparisonFrame **, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_array_compare_equal(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const RecursionFrame **, bool strict, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_array_compare_order(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const RecursionFrame **, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_array_find_association(Env *, std::exception_ptr *, const ArrayHandle *, uint64_t needle, size_t column, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_array_find_index(Env *, Block *, std::exception_ptr *, const ArrayHandle *, const uint64_t *needle, bool reverse, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_delete(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t target, uint64_t *payload) noexcept;
@@ -788,10 +788,29 @@ extern "C" Rust::Status nat_rust_array_uniq(Env *, Block *, std::exception_ptr *
 extern "C" Rust::Status nat_rust_array_sort(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_sort_by(Env *, Block *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const ArrayHandle *, uint64_t *payload) noexcept;
 
+extern "C" Rust::Status nat_rust_array_hash(Env *, const ArrayHandle *, const RecursionFrame **, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_array_redundant_hash_item(Env *env, ArrayObject *array, uint64_t bits, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto item = nat_llvm_unpack(bits);
+        // An equivalent recursive Array already contributes this digest.
+        return item.is_array() && array->size() == item.as_array()->size() && array->eql(env, item);
+    },
+        native_exception, payload);
+}
+
+Value ArrayObject::hash(Env *env) {
+    auto handle = ArrayHandle::from(this);
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_array_hash(env, &handle, FiberObject::current()->recursion_slot(), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
 static bool compare_equal(Env *env, const ArrayHandle &left, const ArrayHandle &right, bool strict) {
     std::exception_ptr native_exception;
     uint64_t payload;
-    auto status = nat_rust_array_compare_equal(env, &native_exception, &left, &right, FiberObject::current()->comparison_slot(), strict, &payload);
+    auto status = nat_rust_array_compare_equal(env, &native_exception, &left, &right, FiberObject::current()->recursion_slot(), strict, &payload);
     return Rust::unwrap(status, payload, native_exception) != 0;
 }
 
@@ -829,7 +848,7 @@ Value ArrayObject::cmp(Env *env, Value other) {
     ArrayHandle right_handle { right, &right->m_vector };
     std::exception_ptr native_exception;
     uint64_t payload;
-    auto status = nat_rust_array_compare_order(env, &native_exception, &left_handle, &right_handle, FiberObject::current()->comparison_slot(), &payload);
+    auto status = nat_rust_array_compare_order(env, &native_exception, &left_handle, &right_handle, FiberObject::current()->recursion_slot(), &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 

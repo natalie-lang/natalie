@@ -1,9 +1,10 @@
 use crate::args::nat_rust_argument_value;
 use crate::array_object::{fetch_into_array, nat_rust_array_pair};
 use crate::{
-    elements_equal, nat_rust_visit_cell, nat_rust_visit_value, read_outcome, read_value_outcome,
-    with_comparison, write_outcome, write_value_outcome, Block, Comparison, ComparisonFrame,
-    RubyResult, Status, Value,
+    append_hash, box_hash, elements_equal, hash_as_i64, nat_rust_visit_cell, nat_rust_visit_value,
+    read_outcome, read_value_outcome, value_hash, with_comparison, with_hashing, write_outcome,
+    write_value_outcome, Block, Comparison, RecursionFrame, RubyResult, Status, Value,
+    ORDERED_HASH_SEED,
 };
 use core::ffi::c_void;
 
@@ -484,6 +485,13 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+    fn nat_rust_hash_redundant_component(
+        env: *mut c_void,
+        owner: *mut c_void,
+        item: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_hash_coerce_pair(
         env: *mut c_void,
         value: Value,
@@ -534,7 +542,7 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_compare_equal(
     env: *mut c_void,
     left: &HashIterationHandle,
     right: *mut c_void,
-    slot: *mut *const ComparisonFrame,
+    slot: *mut *const RecursionFrame,
     strict: bool,
     native_exception: *mut c_void,
     payload: *mut u64,
@@ -563,6 +571,62 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_compare_equal(
         })
     };
     unsafe { write_outcome(result.map(u64::from), payload) }
+}
+
+/// # Safety
+///
+/// The Hash and environment must stay live across Ruby calls. The
+/// recursion slot belongs to the current fiber. Both outcome slots must
+/// be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_digest(
+    env: *mut c_void,
+    handle: &HashIterationHandle,
+    slot: *mut *const RecursionFrame,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let result = unsafe {
+        with_hashing(slot, handle.owner, |recursive| {
+            if recursive {
+                return Ok(Value::NIL);
+            }
+            let component = |item| {
+                let mut payload = 0;
+                let status = nat_rust_hash_redundant_component(
+                    env, handle.owner, item, native_exception, &mut payload,
+                );
+                if read_outcome(status, payload)? != 0 {
+                    return Ok(None);
+                }
+                let value = value_hash(env, item, native_exception)?;
+                if value.is_nil() {
+                    return Ok(None);
+                }
+                hash_as_i64(env, value, native_exception).map(Some)
+            };
+            let mut digest = 10889;
+            let mut node = handle.head.read();
+            while !node.is_null() {
+                let data = key_data(node, handle.data_offset);
+                let value = component((*data).value)?;
+                let key = component((*data).key)?;
+                if value.is_some() || key.is_some() {
+                    let mut entry = ORDERED_HASH_SEED;
+                    if let Some(value) = value {
+                        entry = append_hash(entry, value);
+                    }
+                    if let Some(key) = key {
+                        entry = append_hash(entry, key);
+                    }
+                    digest ^= entry;
+                }
+                node = nat_rust_hash_next_key(handle.head.read(), node, handle.data_offset);
+            }
+            box_hash(digest, native_exception)
+        })
+    };
+    unsafe { write_value_outcome(result, payload) }
 }
 
 /// # Safety

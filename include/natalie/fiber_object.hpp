@@ -29,7 +29,7 @@ struct coroutine_user_data {
 namespace Natalie {
 
 extern thread_local Vector<Value> *tl_current_arg_stack;
-struct ComparisonFrame;
+struct RecursionFrame;
 
 class FiberObject : public Object {
 public:
@@ -127,7 +127,7 @@ public:
     HashObject *ensure_thread_storage();
 
     FiberObject *previous_fiber() const { return m_previous_fiber; }
-    const ComparisonFrame **comparison_slot() { return &m_comparison; }
+    const RecursionFrame **recursion_slot() { return &m_recursion; }
 
     void set_redo_flag() { m_redo_flag = true; }
     bool check_redo_flag_and_clear() {
@@ -179,7 +179,7 @@ private:
     TM::Optional<size_t> m_line {};
     TM::Vector<Value> m_args {};
     FiberObject *m_previous_fiber { nullptr };
-    const ComparisonFrame *m_comparison { nullptr };
+    const RecursionFrame *m_recursion { nullptr };
     ExceptionObject *m_error { nullptr };
     bool m_redo_flag { false };
 };

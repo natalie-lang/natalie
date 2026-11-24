@@ -1,7 +1,22 @@
-#include "natalie/rust_runtime.hpp"
+#include "natalie.hpp"
+
+#include "natalie/integer_methods.hpp"
 #include "natalie/llvm_runtime.hpp"
+#include "natalie/rust_runtime.hpp"
 
 namespace Natalie::Rust {
+
+extern "C" Status nat_rust_value_hash(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return capture([&] { return nat_llvm_pack(nat_llvm_unpack(value).send(env, "hash"_s)); }, native_exception, payload);
+}
+
+extern "C" Status nat_rust_hash_as_i64(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return capture([&] { return static_cast<uint64_t>(IntegerMethods::convert_to_nat_int_t(env, nat_llvm_unpack(value))); }, native_exception, payload);
+}
+
+extern "C" Status nat_rust_box_hash(int64_t digest, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return capture([&] { return nat_llvm_pack(Value::integer(digest)); }, native_exception, payload);
+}
 
 enum class Comparison : uint8_t { Equal,
     Eql,

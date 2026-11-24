@@ -540,7 +540,7 @@ struct HashIterationHandle {
         return { hash, &hash->m_key_list, &hash->m_iteration_depth, head ? head->data_offset() : 0 };
     }
 };
-extern "C" Rust::Status nat_rust_hash_compare_equal(Env *, const HashIterationHandle *, HashObject *, const ComparisonFrame **, bool strict, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_hash_compare_equal(Env *, const HashIterationHandle *, HashObject *, const RecursionFrame **, bool strict, std::exception_ptr *, uint64_t *) noexcept;
 
 bool HashObject::compare_equal(Env *env, Value other, bool strict) {
     if (!other.is_hash() || size() != other.as_hash()->size())
@@ -549,7 +549,7 @@ bool HashObject::compare_equal(Env *env, Value other, bool strict) {
     auto handle = HashIterationHandle::from(this);
     std::exception_ptr native_exception;
     uint64_t payload;
-    auto status = nat_rust_hash_compare_equal(env, &handle, other.as_hash(), FiberObject::current()->comparison_slot(), strict, &native_exception, &payload);
+    auto status = nat_rust_hash_compare_equal(env, &handle, other.as_hash(), FiberObject::current()->recursion_slot(), strict, &native_exception, &payload);
     return Rust::unwrap(status, payload, native_exception) != 0;
 }
 
@@ -752,45 +752,18 @@ Value HashObject::values(Env *env) {
     return array;
 }
 
+extern "C" Rust::Status nat_rust_hash_digest(Env *, const HashIterationHandle *, const RecursionFrame **, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_hash_redundant_component(Env *env, HashObject *owner, uint64_t bits, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return owner->eql(env, nat_llvm_unpack(bits)); }, native_exception, payload);
+}
+
 Value HashObject::hash(Env *env) {
-    TM::RecursionGuard guard { this };
-    return guard.run([&](bool is_recursive) {
-        if (is_recursive)
-            return Value { Value::nil() };
-
-        HashBuilder hash { 10889, false };
-        auto hash_method = "hash"_s;
-
-        for (HashKey &node : *this) {
-            HashBuilder entry_hash {};
-            bool any_change = false;
-
-            auto value = node.val();
-            if (!eql(env, value)) {
-                auto value_hash = value.send(env, hash_method);
-
-                if (!value_hash.is_nil()) {
-                    entry_hash.append(IntegerMethods::convert_to_nat_int_t(env, value_hash));
-                    any_change = true;
-                }
-            }
-
-            auto key = node.key();
-            if (!eql(env, key)) {
-                auto key_hash = key.send(env, hash_method);
-
-                if (!key_hash.is_nil()) {
-                    entry_hash.append(IntegerMethods::convert_to_nat_int_t(env, key_hash));
-                    any_change = true;
-                }
-            }
-
-            if (any_change)
-                hash.append(entry_hash.digest());
-        }
-
-        return Value::integer(hash.digest());
-    });
+    auto handle = HashIterationHandle::from(this);
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_hash_digest(env, &handle, FiberObject::current()->recursion_slot(), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 bool HashObject::has_key(Env *env, Value key) {
