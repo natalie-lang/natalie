@@ -3,6 +3,7 @@
 mod args;
 mod array_object;
 mod block;
+mod constant;
 mod kernel_module;
 mod llvm_runtime;
 mod method;

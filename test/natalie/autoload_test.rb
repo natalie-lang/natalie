@@ -17,6 +17,7 @@ module Foo
   autoload :Removable, 'autoload/query'
   autoload :Retry, 'autoload/retry'
   autoload :Partial, 'autoload/partial'
+  autoload :ThrowFirst, 'autoload/throw_first'
   autoload :Early, 'autoload/early'
 end
 
@@ -51,6 +52,16 @@ describe 'autoload' do
     Foo::Partial.should == 2
     $autoload_partial_attempts.should == 2
     Foo.autoload?(:Partial).should == nil
+  end
+
+  it 'restores the registration and propagates a throw with its original value' do
+    $autoload_throw_value = Object.new
+    result = catch(:autoload_exit) { Foo::ThrowFirst }
+
+    result.should equal($autoload_throw_value)
+    Foo.autoload?(:ThrowFirst).should == 'autoload/throw_first'
+    Foo::ThrowFirst.should == :loaded
+    $autoload_throw_attempts.should == 2
   end
 
   it 'handles a return through ensure as a successful load' do

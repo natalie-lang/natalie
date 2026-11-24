@@ -156,7 +156,10 @@ boundary.
   ancestor walk. The bridge reads chain nodes and fills Ruby arrays.
 - Rust orders lexical, namespace, and top-level constant searches and walks
   ancestor chains for inherited constants. The bridge owns table access,
-  constant diagnostics, and autoload.
+  constant diagnostics, and autoload callback invocation. Rust removes an
+  autoload registration before running its callback and requests rollback on
+  an exit. The bridge checks for a replacement registration and restores the
+  original entry under the same lock.
 - The same Rust class-variable lookup serves reads and inherited writes.
   The bridge resolves the lexical scope and accesses the existing tables.
 - Rust uses the same parameter table to reflect method and proc signatures.
