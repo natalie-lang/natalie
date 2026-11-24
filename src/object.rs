@@ -29,6 +29,7 @@ const _: () = assert!(core::mem::offset_of!(ObjectData, ivars) == 32);
 const COLLECTED: c_int = 0;
 // Object type discriminants checked in object.cpp.
 const ARRAY: c_int = 1;
+const CLASS: c_int = 4;
 const FLOAT: c_int = 17;
 const HASH: c_int = 18;
 const STRING: c_int = 32;
@@ -143,6 +144,8 @@ struct NativeCellAllocator {
     construct: Option<unsafe extern "C" fn(Value, *mut c_void, *mut u64) -> Status>,
     requires_initialize: bool,
 }
+
+type CopyCell = unsafe extern "C" fn(*mut c_void, Value, *mut c_void, *mut u64) -> Status;
 
 const _: () = assert!(core::mem::size_of::<NativeCellAllocator>() == 16);
 const _: () = assert!(core::mem::offset_of!(NativeCellAllocator, requires_initialize) == 8);
@@ -263,7 +266,8 @@ extern "C" {
         payload: *mut u64,
     ) -> Status;
     fn nat_rust_copy_source_data(source: Value) -> *const c_void;
-    fn nat_rust_copy_object_cell(
+    fn nat_rust_native_cell_copiers(count: *mut usize) -> *const Option<CopyCell>;
+    fn nat_rust_unsupported_copy(
         env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_copy_instance_variables(
@@ -564,6 +568,73 @@ unsafe fn allocate_instance(
     read_value_outcome(status, result)
 }
 
+fn copy_source_data(source: Value) -> *const ObjectData {
+    unsafe { nat_rust_copy_source_data(source) }.cast()
+}
+
+unsafe fn copy_object_cell(
+    env: *mut c_void, source: Value, object_type: c_int, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    if object_type == SYMBOL {
+        return Ok(source);
+    }
+    let mut count = 0;
+    let table = unsafe { nat_rust_native_cell_copiers(&mut count) };
+    let index = object_type as usize;
+    let copier = if index < count { unsafe { *table.add(index) } } else { None };
+    let mut detail = 0;
+    let status = if let Some(copier) = copier {
+        unsafe { copier(env, source, native_exception, &mut detail) }
+    } else {
+        unsafe { nat_rust_unsupported_copy(env, source, native_exception, &mut detail) }
+    };
+    read_value_outcome(status, detail)
+}
+
+unsafe fn copy_singleton_classes(
+    env: *mut c_void, mut source: *const ObjectData, mut copy: Value, native_exception: *mut c_void,
+) -> RubyResult<()> {
+    loop {
+        let singleton = unsafe { (*source).singleton_class };
+        if singleton.is_null() {
+            return Ok(());
+        }
+        let original = Value::from_bits(singleton as u64);
+        let singleton_copy = unsafe { copy_object_cell(env, original, CLASS, native_exception) }?;
+        unsafe { nat_rust_attach_cloned_singleton(copy, singleton_copy) };
+        source = copy_source_data(original);
+        copy = singleton_copy;
+    }
+}
+
+unsafe fn duplicate_object_cell(
+    env: *mut c_void, source: Value, data: *const ObjectData, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let object_type = unsafe { (*data).object_type };
+    let copy = unsafe { copy_object_cell(env, source, object_type, native_exception) }?;
+    if object_type == CLASS {
+        unsafe { copy_singleton_classes(env, data, copy, native_exception) }?;
+    }
+    Ok(copy)
+}
+
+/// # Safety
+///
+/// The environment and source must remain live through copying. Both outcome
+/// slots must be writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_duplicate_object_cell(
+    env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let data = copy_source_data(source);
+    let outcome = if data.is_null() {
+        Ok(source)
+    } else {
+        unsafe { duplicate_object_cell(env, source, data, native_exception) }
+    };
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
 /// # Safety
 ///
 /// The environment and source must remain live through the private copy
@@ -573,15 +644,14 @@ pub(crate) unsafe extern "C" fn nat_rust_object_dup(
     env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
-        let data = unsafe { nat_rust_copy_source_data(source) }.cast::<ObjectData>();
-        let Some(data) = (unsafe { data.as_ref() }) else { return Ok(source) };
+        let data = copy_source_data(source);
+        let Some(info) = (unsafe { data.as_ref() }) else { return Ok(source) };
         let mut detail = 0;
-        let copy = if matches!(data.object_type, ARRAY | HASH | STRING) {
-            let klass = Value::from_bits(data.klass as u64);
+        let copy = if matches!(info.object_type, ARRAY | HASH | STRING) {
+            let klass = Value::from_bits(info.klass as u64);
             unsafe { allocate_instance(env, klass, AllocationMode::Allocate, native_exception) }?
         } else {
-            let status = unsafe { nat_rust_copy_object_cell(env, source, native_exception, &mut detail) };
-            read_value_outcome(status, detail)?
+            unsafe { duplicate_object_cell(env, source, data, native_exception) }?
         };
         let status = unsafe { nat_rust_copy_instance_variables(source, copy, native_exception, &mut detail) };
         read_outcome(status, detail)?;
@@ -603,7 +673,7 @@ unsafe fn clone_object(
         return read_value_outcome(status, detail);
     }
 
-    let data = unsafe { nat_rust_copy_source_data(source) }.cast::<ObjectData>();
+    let data = copy_source_data(source);
     if data.is_null() || matches!(unsafe { (*data).object_type }, FLOAT | SYMBOL) {
         if freeze.is_nil() || freeze.is_true() {
             return Ok(source);
@@ -614,16 +684,8 @@ unsafe fn clone_object(
         return read_value_outcome(status, detail);
     }
 
-    let status = unsafe { nat_rust_copy_object_cell(env, source, native_exception, &mut detail) };
-    let copy = read_value_outcome(status, detail)?;
-    let copy_data = unsafe { nat_rust_copy_source_data(copy) }.cast::<ObjectData>();
-    let singleton = unsafe { (*data).singleton_class };
-    if !singleton.is_null() && unsafe { (*copy_data).singleton_class.is_null() } {
-        let singleton_copy = unsafe {
-            clone_object(env, Value::from_bits(singleton as u64), Value::NIL, native_exception)
-        }?;
-        unsafe { nat_rust_attach_cloned_singleton(copy, singleton_copy) };
-    }
+    let copy = unsafe { copy_object_cell(env, source, (*data).object_type, native_exception) }?;
+    unsafe { copy_singleton_classes(env, data, copy, native_exception) }?;
 
     let status = unsafe {
         nat_rust_invoke_initialize_clone(env, source, copy, freeze, native_exception, &mut detail)

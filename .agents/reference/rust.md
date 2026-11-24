@@ -420,6 +420,9 @@ boundary.
   `initialize_clone` hook. It applies the requested freeze policy after the
   hook. The bridge builds the Ruby keyword hash and applies chilled-string
   state when needed.
+- Low-level cell copying selects a native copier from the source object's
+  type in Rust. Rust copies singleton-class links as internal cells without
+  running Ruby hooks, then applies the outer object's clone freeze policy.
 - Objects hold a lazily allocated Rust instance-variable table keyed by
   interned symbol identity. Rust preserves bucket order, copies and drops
   the entries, and traces their names and values. The native object keeps the

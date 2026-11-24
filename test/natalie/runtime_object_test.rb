@@ -1,6 +1,33 @@
 require_relative '../spec_helper'
 
 describe 'Object and module runtime behavior' do
+  it 'copies singleton methods onto a mutable singleton class when cloning without freezing' do
+    hook_calls = []
+    original = Object.new
+    def original.marker = :copied
+    singleton = original.singleton_class
+    singleton.define_singleton_method(:initialize_clone) { |*| hook_calls << :singleton_hook }
+    singleton.freeze
+    original.clone.singleton_class.frozen?.should == false
+    original.freeze
+
+    copy = original.clone(freeze: false)
+    copy.singleton_class.frozen?.should == false
+    copy.marker.should == :copied
+    def copy.extra = :added
+    copy.extra.should == :added
+    hook_calls.should == []
+    singleton.frozen?.should == true
+
+    klass = Class.new
+    def klass.marker = :class_method
+    klass.freeze
+    [klass.dup, klass.clone(freeze: false)].each do |class_copy|
+      class_copy.singleton_class.frozen?.should == false
+      class_copy.marker.should == :class_method
+    end
+  end
+
   it 'forwards an explicit freeze boolean to the clone hook before freezing the copy' do
     klass =
       Class.new do

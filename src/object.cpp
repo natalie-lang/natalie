@@ -909,7 +909,7 @@ Method *Object::find_method(Env *env, SymbolObject *method_name, MethodVisibilit
 
 static_assert(static_cast<int>(ObjectType::Array) == 1 && static_cast<int>(ObjectType::Hash) == 18 && static_cast<int>(ObjectType::String) == 32);
 
-static_assert(static_cast<int>(ObjectType::Float) == 17 && static_cast<int>(ObjectType::Symbol) == 33);
+static_assert(static_cast<int>(ObjectType::Class) == 4 && static_cast<int>(ObjectType::Float) == 17 && static_cast<int>(ObjectType::Symbol) == 33);
 
 extern "C" const void *nat_rust_copy_source_data(uint64_t bits) noexcept {
     auto source = nat_llvm_unpack(bits);
@@ -918,8 +918,57 @@ extern "C" const void *nat_rust_copy_source_data(uint64_t bits) noexcept {
     return &source->m_data;
 }
 
-extern "C" Rust::Status nat_rust_copy_object_cell(Env *env, uint64_t bits, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] { return nat_llvm_pack(nat_llvm_unpack(bits)->duplicate(env)); }, native_exception, payload);
+using CopyCell = Rust::Status (*)(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
+template <typename CellType>
+static Rust::Status copy_cell(Env *, uint64_t source, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(CellType::create(*static_cast<const CellType *>(nat_llvm_unpack(source).object())));
+    },
+        native_exception, payload);
+}
+
+template <typename CellType>
+static Rust::Status copy_cell_with_env(Env *env, uint64_t source, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(CellType::create(env, *static_cast<const CellType *>(nat_llvm_unpack(source).object())));
+    },
+        native_exception, payload);
+}
+
+static constexpr auto native_cell_copiers = [] {
+    using Type = ObjectType;
+    std::array<CopyCell, static_cast<size_t>(Type::VoidP) + 1> table {};
+    auto add = [&](Type type, CopyCell copy) { table[static_cast<size_t>(type)] = copy; };
+    add(Type::Array, copy_cell<ArrayObject>);
+    add(Type::Class, copy_cell<ClassObject>);
+    add(Type::Complex, copy_cell<ComplexObject>);
+    add(Type::Exception, copy_cell<ExceptionObject>);
+    add(Type::Float, copy_cell<FloatObject>);
+    add(Type::Hash, copy_cell_with_env<HashObject>);
+    add(Type::MatchData, copy_cell<MatchDataObject>);
+    add(Type::Module, copy_cell<ModuleObject>);
+    add(Type::Object, copy_cell<Object>);
+    add(Type::Proc, copy_cell<ProcObject>);
+    add(Type::Range, copy_cell<RangeObject>);
+    add(Type::Rational, copy_cell<RationalObject>);
+    add(Type::Regexp, copy_cell_with_env<RegexpObject>);
+    add(Type::String, copy_cell<StringObject>);
+    add(Type::Time, copy_cell<TimeObject>);
+    add(Type::UnboundMethod, copy_cell<UnboundMethodObject>);
+    return table;
+}();
+
+extern "C" const CopyCell *nat_rust_native_cell_copiers(size_t *count) noexcept {
+    *count = native_cell_copiers.size();
+    return native_cell_copiers.data();
+}
+
+extern "C" Rust::Status nat_rust_unsupported_copy(Env *env, uint64_t source, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        env->raise("TypeError", "can't copy {}", nat_llvm_unpack(source).klass()->inspect_module());
+    },
+        native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_copy_instance_variables(uint64_t source, uint64_t copy, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -940,55 +989,13 @@ extern "C" Rust::Status nat_rust_invoke_initialize_dup(Env *env, uint64_t source
         native_exception, payload);
 }
 
+extern "C" Rust::Status nat_rust_duplicate_object_cell(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
 Value Object::duplicate(Env *env) const {
-    switch (type()) {
-    case Object::Type::Array:
-        return ArrayObject::create(*static_cast<const ArrayObject *>(this));
-    case Object::Type::Class: {
-        auto out = ClassObject::create(*static_cast<const ClassObject *>(this));
-        auto s_class = singleton_class();
-        if (s_class)
-            out->set_singleton_class(s_class->clone(env).as_class());
-        return out;
-    }
-    case Object::Type::Complex:
-        return ComplexObject::create(*static_cast<const ComplexObject *>(this));
-    case Object::Type::Exception:
-        return ExceptionObject::create(*static_cast<const ExceptionObject *>(this));
-    case Object::Type::False:
-        return Value::False();
-    case Object::Type::Float:
-        return FloatObject::create(*static_cast<const FloatObject *>(this));
-    case Object::Type::Hash:
-        return HashObject::create(env, *static_cast<const HashObject *>(this));
-    case Object::Type::Module:
-        return ModuleObject::create(*static_cast<const ModuleObject *>(this));
-    case Object::Type::Object:
-        return Object::create(*this);
-    case Object::Type::Proc:
-        return ProcObject::create(*static_cast<const ProcObject *>(this));
-    case Object::Type::Range:
-        return RangeObject::create(*static_cast<const RangeObject *>(this));
-    case Object::Type::Rational:
-        return RationalObject::create(*static_cast<const RationalObject *>(this));
-    case Object::Type::Regexp:
-        return RegexpObject::create(env, *static_cast<const RegexpObject *>(this));
-    case Object::Type::String:
-        return StringObject::create(*static_cast<const StringObject *>(this));
-    case Object::Type::Symbol:
-        return SymbolObject::intern(static_cast<const SymbolObject *>(this)->string());
-    case Object::Type::Time:
-        return TimeObject::create(*static_cast<const TimeObject *>(this));
-    case Object::Type::True:
-        return Value::True();
-    case Object::Type::UnboundMethod:
-        return UnboundMethodObject::create(*static_cast<const UnboundMethodObject *>(this));
-    case Object::Type::MatchData:
-        return MatchDataObject::create(*static_cast<const MatchDataObject *>(this));
-    default:
-        fprintf(stderr, "I don't know how to dup this kind of object yet %s (type = %d).\n", klass()->inspect_module().c_str(), static_cast<int>(type()));
-        abort();
-    }
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_duplicate_object_cell(env, nat_llvm_pack(const_cast<Object *>(this)), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 extern "C" Rust::Status nat_rust_clone_argument_error(Env *env, uint64_t value, bool unfreeze, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
