@@ -199,6 +199,21 @@ impl ArrayHandle {
         };
         read_outcome(status, payload).map(|_| ())
     }
+
+    fn erase_range(&self, block: &Block, start: usize, end: usize) -> RubyResult<()> {
+        let mut payload = 0;
+        let status = unsafe {
+            nat_rust_array_erase_range(
+                block.env,
+                self.owner,
+                start,
+                end,
+                block.native_exception,
+                &mut payload,
+            )
+        };
+        read_outcome(status, payload).map(|_| ())
+    }
 }
 
 #[repr(C)]
@@ -524,6 +539,54 @@ pub(crate) unsafe extern "C" fn nat_rust_array_find_index(
     unsafe { write_value_outcome(outcome, payload) }
 }
 
+fn delete(array: &ArrayHandle, block: &mut Block, target: Value) -> RubyResult<Value> {
+    let mut last_match = target;
+    let mut read = 0;
+    let mut kept = 0;
+    while let Some(element) = array.get(read) {
+        if elements_equal(block.env, block.native_exception, element, target, Comparison::Equal)? {
+            last_match = element;
+        } else {
+            if read != kept {
+                array.store(block, kept, element)?;
+            }
+            kept = kept.wrapping_add(1);
+        }
+        read = read.wrapping_add(1);
+    }
+
+    let length = array.len();
+    if kept == length {
+        return if block.block.is_null() {
+            Ok(Value::NIL)
+        } else {
+            block.run(&[target])
+        };
+    }
+
+    // Comparisons may observe each survivor being moved down, but the tail
+    // is removed only if the scan finishes normally.
+    array.erase_range(block, kept, length)?;
+    Ok(last_match)
+}
+
+/// # Safety
+/// The environment, array handle, and any non-null block must stay live.
+/// The target must be a valid tagged value and both outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_delete(
+    env: *mut c_void,
+    block: *mut c_void,
+    native_exception: *mut c_void,
+    array: *const ArrayHandle,
+    target: Value,
+    payload: *mut u64,
+) -> Status {
+    let mut block = unsafe { Block::new(env, block, native_exception) };
+    let result = delete(unsafe { &*array }, &mut block, target);
+    unsafe { write_value_outcome(result, payload) }
+}
+
 /// # Safety
 ///
 /// The environment, ArrayHandle, and any non-null block must stay live.
@@ -770,18 +833,7 @@ fn filter_in_place(array: &ArrayHandle, block: &mut Block, keep_truthy: bool) ->
             }
             _ => None,
         };
-        let mut payload = 0;
-        let status = unsafe {
-            nat_rust_array_erase_range(
-                block.env,
-                array.owner,
-                write,
-                read,
-                block.native_exception,
-                &mut payload,
-            )
-        };
-        read_outcome(status, payload)?;
+        array.erase_range(block, write, read)?;
     }
     outcome.map(|()| u64::from(changed))
 }

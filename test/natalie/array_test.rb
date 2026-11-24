@@ -1818,6 +1818,57 @@ describe 'array' do
     end
   end
 
+  describe '#delete' do
+    it 'calls == from left to right and returns the last matching object' do
+      calls = []
+      first = Object.new
+      survivor = Object.new
+      last = Object.new
+      first.define_singleton_method(:==) do |_|
+        calls << :first
+        true
+      end
+      survivor.define_singleton_method(:==) do |_|
+        calls << :survivor
+        false
+      end
+      last.define_singleton_method(:==) do |_|
+        calls << :last
+        true
+      end
+      last.define_singleton_method(:!=) { |_| raise 'unexpected comparison' }
+      array = [first, survivor, last]
+
+      array.delete(:target).should equal(last)
+      calls.should == %i[first survivor last]
+      array.size.should == 1
+      array.first.should equal(survivor)
+    end
+
+    it 'passes the missing target to the fallback block' do
+      [1].delete(:target) { |target| target }.should == :target
+    end
+
+    it 'does not call the fallback block when it deletes nil' do
+      array = [nil, 1, nil]
+      array.delete(nil) { raise 'unexpected fallback' }.should be_nil
+      array.should == [1]
+    end
+
+    it 'keeps earlier moves and the unread tail when a comparison raises' do
+      survivor = Object.new
+      interrupt = Object.new
+      interrupt.define_singleton_method(:==) { |_| raise 'comparison failed' }
+      array = [:target, survivor, interrupt]
+
+      -> { array.delete(:target) }.should raise_error(RuntimeError, 'comparison failed')
+      array.size.should == 3
+      array[0].should equal(survivor)
+      array[1].should equal(survivor)
+      array[2].should equal(interrupt)
+    end
+  end
+
   describe '#delete_at' do
     it 'returns nil for an out-of-bounds index on a frozen array' do
       array = [1, 2, 3].freeze

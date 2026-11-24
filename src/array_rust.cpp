@@ -555,6 +555,7 @@ extern "C" Rust::Status nat_rust_array_compare_equal(Env *, std::exception_ptr *
 extern "C" Rust::Status nat_rust_array_compare_order(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const ArrayComparisonFrame **, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_array_find_association(Env *, std::exception_ptr *, const ArrayHandle *, uint64_t needle, size_t column, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_array_find_index(Env *, Block *, std::exception_ptr *, const ArrayHandle *, const uint64_t *needle, bool reverse, uint64_t *payload) noexcept;
+extern "C" Rust::Status nat_rust_array_delete(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t target, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_fetch(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t index, const uint64_t *default_value, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_each(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_each_index(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
@@ -687,6 +688,14 @@ Value ArrayObject::rindex(Env *env, Optional<Value> object, Block *block) {
     if (!block && !object)
         return send(env, "enum_for"_s, { "rindex"_s });
     return find_index(env, object, block, true);
+}
+
+Value ArrayObject::delete_item(Env *env, Value target, Block *block) {
+    ArrayHandle handle { this, &m_vector };
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_array_delete(env, block, &native_exception, &handle, nat_llvm_pack(target), &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 extern "C" Rust::Status nat_rust_array_index_to_i64(Env *env, uint64_t index, std::exception_ptr *native_exception, uint64_t *payload) noexcept {

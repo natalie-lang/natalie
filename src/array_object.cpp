@@ -363,30 +363,6 @@ bool ArrayObject::_flatten_in_place(Env *env, nat_int_t depth, Hashmap<ArrayObje
     return changed;
 }
 
-Value ArrayObject::delete_item(Env *env, Value target, Block *block) {
-    Value deleted_item = Value::nil();
-
-    for (size_t i = size(); i > 0; --i) {
-        auto item = (*this)[i - 1];
-        if (Object::neq(env, item, target))
-            continue;
-
-        if (deleted_item.is_nil()) {
-            // frozen assertion only happens if any item needs to in fact be deleted
-            this->assert_not_frozen(env);
-            deleted_item = item;
-        }
-
-        m_vector.remove(i - 1);
-    }
-
-    if (deleted_item.is_nil() && block) {
-        return block->run(env, {}, nullptr);
-    }
-
-    return deleted_item;
-}
-
 Value ArrayObject::difference(Env *env, Args &&args) {
     Value last = ArrayObject::create(m_vector);
 
