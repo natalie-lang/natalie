@@ -17,6 +17,25 @@ enum Comparison {
 }
 
 extern "C" {
+    fn nat_rust_array_flatten_convert(
+        env: *mut c_void,
+        item: Value,
+        handle: *mut ArrayHandle,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_array_flatten_mark(
+        path: *mut c_void,
+        array: *mut c_void,
+        enter: bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_array_flatten_recursive_error(
+        env: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_array_stage_set_operand(
         env: *mut c_void,
         args: *const c_void,
@@ -239,6 +258,140 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+}
+
+fn flatten_child(block: &Block, item: Value) -> RubyResult<Option<ArrayHandle>> {
+    let mut handle = ArrayHandle::null();
+    let mut payload = 0;
+    let status = unsafe {
+        nat_rust_array_flatten_convert(
+            block.env, item, &mut handle, block.native_exception, &mut payload,
+        )
+    };
+    Ok((read_outcome(status, payload)? != 0).then_some(handle))
+}
+
+fn mark_flatten_path(
+    block: &Block,
+    path: *mut c_void,
+    array: &ArrayHandle,
+    enter: bool,
+) -> RubyResult<bool> {
+    let mut payload = 0;
+    let status = unsafe {
+        nat_rust_array_flatten_mark(path, array.owner, enter, block.native_exception, &mut payload)
+    };
+    Ok(read_outcome(status, payload)? != 0)
+}
+
+fn push_flatten_frame(
+    block: &Block,
+    stack: &ArrayHandle,
+    array: &ArrayHandle,
+    next: usize,
+) -> RubyResult<()> {
+    stack.store(block, stack.len(), Value::from_bits(array.owner as u64))?;
+    stack.store(block, stack.len(), Value::from_nonnegative_fixnum(next))
+}
+
+fn flatten(
+    source: &ArrayHandle,
+    result: &ArrayHandle,
+    stack: &ArrayHandle,
+    path: *mut c_void,
+    depth: i32,
+    block: &Block,
+) -> RubyResult<u64> {
+    let mut index = 0;
+    let mut current = loop {
+        let Some(item) = source.get(index) else {
+            return Ok(0);
+        };
+        if let Some(child) = flatten_child(block, item)? {
+            break child;
+        }
+        index = index.wrapping_add(1);
+    };
+
+    // A coercion can change earlier slots or shorten the receiver. Take its
+    // live prefix only once we know that some element needs flattening.
+    let prefix = index.min(source.len());
+    let mut payload = 0;
+    if prefix != 0 {
+        let status = unsafe {
+            nat_rust_array_values_append(
+                block.env, source, result, 0, prefix, block.native_exception, &mut payload,
+            )
+        };
+        read_outcome(status, payload)?;
+    }
+    if depth < 0 {
+        mark_flatten_path(block, path, source, true)?;
+        mark_flatten_path(block, path, &current, true)?;
+    }
+    push_flatten_frame(block, stack, source, prefix.wrapping_add(1))?;
+    index = 0;
+
+    loop {
+        while let Some(item) = current.get(index) {
+            index = index.wrapping_add(1);
+            let child = if depth < 0 || (stack.len() >> 1) < depth as usize {
+                flatten_child(block, item)?
+            } else {
+                None
+            };
+            if let Some(child) = child {
+                if depth < 0 && !mark_flatten_path(block, path, &child, true)? {
+                    let status = unsafe {
+                        nat_rust_array_flatten_recursive_error(
+                            block.env, block.native_exception, &mut payload,
+                        )
+                    };
+                    return read_outcome(status, payload);
+                }
+                push_flatten_frame(block, stack, &current, index)?;
+                current = child;
+                index = 0;
+            } else {
+                result.store(block, result.len(), item)?;
+            }
+        }
+
+        let length = stack.len();
+        let Some(parent_slot) = length.checked_sub(2) else {
+            return Ok(1);
+        };
+        if depth < 0 {
+            mark_flatten_path(block, path, &current, false)?;
+        }
+        let Some(parent) = stack.get(parent_slot).and_then(ArrayHandle::from_set_value) else {
+            return Ok(1);
+        };
+        index = stack.get(parent_slot.wrapping_add(1)).and_then(Value::as_fixnum).unwrap_or(0) as usize;
+        current = parent;
+        stack.erase_range(block, parent_slot, length)?;
+    }
+}
+
+/// # Safety
+/// The source, empty result and stack, and native path set must stay live.
+/// The result and stack must be private to this traversal. The depth must
+/// be nonzero, and the environment and both outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_flatten(
+    env: *mut c_void,
+    native_exception: *mut c_void,
+    source: *const ArrayHandle,
+    destination: *const ArrayHandle,
+    stack: *const ArrayHandle,
+    path: *mut c_void,
+    depth: i32,
+    payload: *mut u64,
+) -> Status {
+    let block = unsafe { Block::new(env, core::ptr::null_mut(), native_exception) };
+    let (source, destination, stack) = unsafe { (&*source, &*destination, &*stack) };
+    let result = flatten(source, destination, stack, path, depth, &block);
+    unsafe { write_outcome(result, payload) }
 }
 
 fn contains_eql(array: &ArrayHandle, block: &Block, item: Value) -> RubyResult<bool> {

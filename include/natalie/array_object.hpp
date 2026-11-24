@@ -277,7 +277,6 @@ private:
     ArrayStorage m_vector {};
 
     nat_int_t _resolve_index(nat_int_t) const;
-    bool _flatten_in_place(Env *, nat_int_t depth, Hashmap<ArrayObject *> visited_arrays = Hashmap<ArrayObject *> {});
     Value slice(Env *, Value, Optional<Value> length, bool remove);
     Value slice_sequence(Env *, Value);
     Value take_end(Env *, Optional<Value>, bool front);

@@ -6,7 +6,6 @@
 #include <natalie/array_packer/packer.hpp>
 #include <natalie/string_object.hpp>
 #include <natalie/symbol_object.hpp>
-#include <tm/hashmap.hpp>
 #include <tm/recursion_guard.hpp>
 
 namespace Natalie {
@@ -126,81 +125,6 @@ Value ArrayObject::any(Env *env, Args &&args, Block *block) {
     if (regexp_pattern)
         env->propagate_last_match_to_caller();
     return result;
-}
-
-Value ArrayObject::flatten(Env *env, Optional<Value> depth) {
-    ArrayObject *copy = ArrayObject::create(m_vector);
-    copy->flatten_in_place(env, depth);
-    return copy;
-}
-
-Value ArrayObject::flatten_in_place(Env *env, Optional<Value> depth) {
-    this->assert_not_frozen(env);
-
-    bool changed { false };
-
-    if (depth) {
-        auto depth_value = IntegerMethods::convert_to_nat_int_t(env, depth.value());
-        changed = _flatten_in_place(env, depth_value);
-    } else {
-        changed = _flatten_in_place(env, -1);
-    }
-
-    if (changed)
-        return this;
-
-    return Value::nil();
-}
-
-bool ArrayObject::_flatten_in_place(Env *env, nat_int_t depth, Hashmap<ArrayObject *> visited) {
-    bool changed { false };
-
-    if (visited.is_empty())
-        visited.set(this);
-
-    for (size_t i = size(); i > 0; --i) {
-        auto item = (*this)[i - 1];
-
-        if (depth == 0 || item == nullptr) {
-            continue;
-        }
-
-        if (!item.is_array()) {
-            Value new_item = try_convert(env, item);
-
-            if (!new_item.is_nil()) {
-                item = new_item;
-            }
-        }
-
-        if (item.is_array()) {
-            changed = true;
-            m_vector.remove(i - 1);
-
-            auto array_item = item.as_array();
-
-            if (visited.get(array_item) != nullptr) {
-                env->raise("ArgumentError", "tried to flatten recursive array");
-                return false;
-            }
-
-            // add current array item so if it is referenced by any of its children a loop is detected
-            visited.set(array_item);
-
-            // use a copy so we avoid altering the content of nested arrays
-            ArrayObject *copy = ArrayObject::create(*array_item);
-
-            copy->_flatten_in_place(env, depth - 1, visited);
-            for (size_t j = 0; j < copy->size(); ++j) {
-                m_vector.insert(i + j - 1, (*copy)[j]);
-            }
-
-            // remove current array item as same reference siblings are valid
-            visited.remove(array_item);
-        }
-    }
-
-    return changed;
 }
 
 Value ArrayObject::dig(Env *env, Args &&args) {

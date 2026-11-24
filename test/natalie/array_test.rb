@@ -375,6 +375,51 @@ describe 'array' do
 
       [x].flatten.should == [x]
     end
+
+    it 'reads the live prefix and coerces elements from left to right' do
+      array = [:old]
+      calls = []
+      first = Object.new
+      second = Object.new
+      first.define_singleton_method(:to_ary) do
+        calls << :first
+        array[0] = :new
+        [:nested]
+      end
+      second.define_singleton_method(:to_ary) do
+        calls << :second
+        [:last]
+      end
+      array.push(first, second)
+
+      array.flatten(nil).should == %i[new nested last]
+      calls.should == %i[first second]
+    end
+
+    it 'uses a traversal stack for deep arrays' do
+      array = [1]
+      4096.times { array = [array] }
+
+      array.flatten.should == [1]
+    end
+
+    it 'allows recursive references beyond the given depth' do
+      array = []
+      array << array
+
+      array.flatten(1).first.should equal(array)
+    end
+  end
+
+  describe '#flatten!' do
+    it 'keeps the original structure when coercion raises' do
+      broken = Object.new
+      broken.define_singleton_method(:to_ary) { raise 'from coercion' }
+      array = [broken, [1]]
+
+      -> { array.flatten! }.should raise_error(RuntimeError, 'from coercion')
+      array.should == [broken, [1]]
+    end
   end
 
   describe 'permutation' do
