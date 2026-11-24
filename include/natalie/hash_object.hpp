@@ -68,6 +68,7 @@ public:
         return new HashObject(env, other);
     }
 
+    static HashObject *create_from_words(Env *, size_t, const uint64_t *);
     static Value square_new(Env *, ClassObject *klass, Args &&args);
 
     static Value size_fn(Env *env, Value self, Args &&, Block *) {
@@ -186,26 +187,8 @@ private:
     HashObject()
         : HashObject { GlobalEnv::the()->Hash() } { }
 
-    HashObject(Env *env, std::initializer_list<Value> items)
-        : HashObject {} {
-        assert(items.size() % 2 == 0);
-        for (auto it = items.begin(); it != items.end(); it++) {
-            auto key = *it;
-            it++;
-            auto value = *it;
-            put(env, key, value);
-        }
-    }
-
-    HashObject(Env *env, size_t argc, Value *items)
-        : HashObject {} {
-        assert(argc % 2 == 0);
-        for (size_t i = 0; i < argc; i += 2) {
-            auto key = items[i];
-            auto value = items[i + 1];
-            put(env, key, value);
-        }
-    }
+    HashObject(Env *, std::initializer_list<Value>);
+    HashObject(Env *, size_t, const Value *);
 
     HashObject(ClassObject *);
 

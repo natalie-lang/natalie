@@ -332,11 +332,51 @@ Value HashObject::initialize(Env *env, Optional<Value> default_arg, Optional<Val
     return this;
 }
 
+extern "C" Rust::Status nat_rust_hash_construct_pairs(Env *, HashObject *, const uint64_t *rows, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_hash_construct_args(Env *, HashObject *, const Args *, size_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_hash_construct_words(Env *, HashObject *, const void *, size_t, std::exception_ptr *, uint64_t *) noexcept;
+
+static void construct_hash_entries(Env *env, HashObject *hash, const void *values, size_t count) {
+    assert(count % 2 == 0);
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_hash_construct_words(env, hash, values, count, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
+}
+
+HashObject::HashObject(Env *env, std::initializer_list<Value> items)
+    : HashObject { env, items.size(), items.begin() } { }
+
+HashObject::HashObject(Env *env, size_t count, const Value *items)
+    : HashObject {} {
+    construct_hash_entries(env, this, items, count);
+}
+
+HashObject *HashObject::create_from_words(Env *env, size_t count, const uint64_t *items) {
+    auto *hash = HashObject::create();
+    construct_hash_entries(env, hash, items, count);
+    return hash;
+}
+
+extern "C" Rust::Status nat_rust_hash_invalid_pair_type(Env *env, uint64_t bits, size_t index, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        auto pair = nat_llvm_unpack(bits);
+        auto klass = pair.is_nil() || pair.is_true() || pair.is_false() ? pair.inspected(env) : pair.klass()->inspected(env);
+        env->raise("ArgumentError", "wrong element type {} at {} (expected array)", klass, index);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_hash_invalid_pair_size(Env *env, size_t size, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        env->raise("ArgumentError", "invalid number of elements ({} for 1..2)", size);
+    },
+        native_exception, payload);
+}
+
 // Hash[]
 Value HashObject::square_new(Env *env, ClassObject *klass, Args &&args) {
-    if (args.size() == 0) {
-        return HashObject::create(klass);
-    } else if (args.size() == 1) {
+    if (args.size() == 1) {
         Value value = args[0];
         if (!value.is_hash() && value.respond_to(env, "to_hash"_s))
             value = value.to_hash(env);
@@ -347,39 +387,28 @@ Value HashObject::square_new(Env *env, ClassObject *klass, Args &&args) {
                 hash->rebuild(env, false);
             hash->m_klass = klass;
             return hash;
-        } else {
-            if (!value.is_array() && value.respond_to(env, "to_ary"_s))
-                value = value.to_ary(env);
-            if (value.is_array()) {
-                HashObject *hash = HashObject::create(klass);
-                size_t idx = 0;
-                for (auto &pair : *value.as_array()) {
-                    if (!pair.is_array()) {
-                        const auto klass = pair.is_nil() || pair.is_true() || pair.is_false() ? pair.inspected(env) : pair.klass()->inspected(env);
-                        env->raise("ArgumentError", "wrong element type {} at {} (expected array)", klass, idx);
-                    }
-                    idx++;
-                    size_t size = pair.as_array()->size();
-                    if (size < 1 || size > 2) {
-                        env->raise("ArgumentError", "invalid number of elements ({} for 1..2)", size);
-                    }
-                    Value key = (*pair.as_array())[0];
-                    Value value = size == 1 ? Value::nil() : (*pair.as_array())[1];
-                    hash->put(env, key, value);
-                }
-                return hash;
-            }
+        }
+
+        if (!value.is_array() && value.respond_to(env, "to_ary"_s))
+            value = value.to_ary(env);
+        if (value.is_array()) {
+            auto *hash = HashObject::create(klass);
+            // Keep the coerced Array on the native stack across key callbacks.
+            auto rows = nat_llvm_pack(value);
+            std::exception_ptr native_exception;
+            uint64_t payload;
+            auto status = nat_rust_hash_construct_pairs(env, hash, &rows, &native_exception, &payload);
+            Rust::unwrap(status, payload, native_exception);
+            return hash;
         }
     }
-    if (args.size() % 2 != 0) {
+    if (args.size() % 2 != 0)
         env->raise("ArgumentError", "odd number of arguments for Hash");
-    }
-    HashObject *hash = HashObject::create(klass);
-    for (size_t i = 0; i < args.size(); i += 2) {
-        Value key = args[i];
-        Value value = args[i + 1];
-        hash->put(env, key, value);
-    }
+    auto *hash = HashObject::create(klass);
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_hash_construct_args(env, hash, &args, args.size(), &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
     return hash;
 }
 

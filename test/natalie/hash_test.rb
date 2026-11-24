@@ -5,6 +5,20 @@ describe 'hash' do
     -> { h = { key: Hash::FOO } }.should raise_error(NameError)
   end
 
+  it 'reads the current pair array after a key hash callback replaces it' do
+    key = Object.new
+    rows = [[key, 1], [:old, 2]]
+    key.define_singleton_method(:hash) do
+      rows.replace([[key, 1], [:new, 3], [:nil_value]])
+      GC.start
+      42
+    end
+
+    hash = Hash[rows]
+    hash.keys.should == [key, :new, :nil_value]
+    hash.values.should == [1, 3, nil]
+  end
+
   describe 'literal syntax' do
     it 'builds an empty hash' do
       h = {}

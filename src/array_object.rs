@@ -46,7 +46,7 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_array_set_handle(value: Value, handle: *mut ArrayHandle) -> bool;
+    fn nat_rust_array_handle_from_value(value: Value, handle: *mut ArrayHandle) -> bool;
     fn nat_rust_array_lookup_set(
         env: *mut c_void,
         hash: *mut c_void,
@@ -353,7 +353,7 @@ fn flatten(
         if depth < 0 {
             mark_flatten_path(block, path, &current, false)?;
         }
-        let Some(parent) = stack.get(parent_slot).and_then(ArrayHandle::from_set_value) else {
+        let Some(parent) = stack.get(parent_slot).and_then(ArrayHandle::from_value) else {
             return Ok(1);
         };
         index = stack.get(parent_slot.wrapping_add(1)).and_then(Value::as_fixnum).unwrap_or(0) as usize;
@@ -468,7 +468,7 @@ fn union(
     }
     if let Some(staged) = staged {
         let mut index = 0;
-        while let Some(operand) = staged.get(index).and_then(ArrayHandle::from_set_value) {
+        while let Some(operand) = staged.get(index).and_then(ArrayHandle::from_value) {
             append_union_operand(&operand, &result, block, hash)?;
             index = index.wrapping_add(1);
         }
@@ -503,7 +503,7 @@ fn lookup_set(hash: Value, block: &Block, item: Value, remove: bool) -> RubyResu
 fn excluded_by_operands(staged: &ArrayHandle, block: &Block, item: Value) -> RubyResult<bool> {
     let mut index = 0;
     while let Some(operand) = staged.get(index) {
-        let found = if let Some(array) = ArrayHandle::from_set_value(operand) {
+        let found = if let Some(array) = ArrayHandle::from_value(operand) {
             contains_eql(&array, block, item)?
         } else {
             lookup_set(operand, block, item, false)?
@@ -537,7 +537,7 @@ fn difference(
         while index < count {
             let length = stage_set_operand(staged, args, index, block)?;
             if large_receiver && length > SMALL_ARRAY_LEN {
-                if let Some(array) = staged.get(index).and_then(ArrayHandle::from_set_value) {
+                if let Some(array) = staged.get(index).and_then(ArrayHandle::from_value) {
                     let hash = build_set(&array, block)?;
                     staged.store(block, index, hash)?;
                 }
@@ -1085,16 +1085,16 @@ impl ArrayHandle {
         Self { owner: core::ptr::null_mut(), storage: core::ptr::null_mut() }
     }
 
-    fn from_set_value(value: Value) -> Option<Self> {
+    pub(crate) fn from_value(value: Value) -> Option<Self> {
         let mut handle = Self::null();
-        unsafe { nat_rust_array_set_handle(value, &mut handle) }.then_some(handle)
+        unsafe { nat_rust_array_handle_from_value(value, &mut handle) }.then_some(handle)
     }
 
-    fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         unsafe { (*self.storage).len() }
     }
 
-    fn get(&self, index: usize) -> Option<Value> {
+    pub(crate) fn get(&self, index: usize) -> Option<Value> {
         unsafe { (*self.storage).get(index) }
     }
 

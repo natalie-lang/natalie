@@ -1214,7 +1214,7 @@ extern "C" Rust::Status nat_rust_array_stage_set_operand(Env *env, const Args *a
         native_exception, payload);
 }
 
-extern "C" bool nat_rust_array_set_handle(uint64_t operand, ArrayHandle *handle) noexcept {
+extern "C" bool nat_rust_array_handle_from_value(uint64_t operand, ArrayHandle *handle) noexcept {
     auto value = nat_llvm_unpack(operand);
     if (!value.is_array())
         return false;

@@ -1,5 +1,5 @@
 use crate::args::nat_rust_argument_value;
-use crate::array_object::{fetch_into_array, nat_rust_array_pair, store_value};
+use crate::array_object::{fetch_into_array, nat_rust_array_pair, store_value, ArrayHandle};
 use crate::{
     append_hash, box_hash, elements_equal, hash_as_i64, nat_rust_visit_cell, nat_rust_visit_value,
     read_outcome, read_value_outcome, value_hash, with_comparison, with_hashing, write_outcome,
@@ -520,6 +520,19 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+    fn nat_rust_hash_invalid_pair_type(
+        env: *mut c_void,
+        pair: Value,
+        index: usize,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_hash_invalid_pair_size(
+        env: *mut c_void,
+        size: usize,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_hash_merge_source(
         env: *mut c_void,
         argument: Value,
@@ -527,6 +540,120 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+}
+
+/// # Safety
+///
+/// The destination, environment, and argument frame must stay live across
+/// Ruby callbacks. The frame has count elements and count is even. Both
+/// outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_construct_args(
+    env: *mut c_void,
+    destination: *mut c_void,
+    args: *const c_void,
+    count: usize,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let result = construct_flat(env, destination, count, native_exception, |index| {
+        unsafe { nat_rust_argument_value(args, index) }
+    });
+    unsafe { write_outcome(result, payload) }
+}
+
+/// # Safety
+///
+/// The destination, environment, and input array must stay live across
+/// Ruby callbacks. The array has count tagged words and count is even.
+/// Both outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_construct_words(
+    env: *mut c_void,
+    destination: *mut c_void,
+    words: *const Value,
+    count: usize,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let result = construct_flat(env, destination, count, native_exception, |index| {
+        unsafe { words.add(index).read() }
+    });
+    unsafe { write_outcome(result, payload) }
+}
+
+fn construct_flat(
+    env: *mut c_void,
+    destination: *mut c_void,
+    count: usize,
+    native_exception: *mut c_void,
+    read: impl Fn(usize) -> Value,
+) -> RubyResult<u64> {
+    let mut payload = 0;
+    let mut index = 0;
+    while index < count {
+        let key = read(index);
+        let value = read(index.wrapping_add(1));
+        let status = unsafe {
+            nat_rust_hash_store_pair(
+                env, destination, key, value, native_exception, &mut payload,
+            )
+        };
+        read_outcome(status, payload)?;
+        index = index.wrapping_add(2);
+    }
+    Ok(0)
+}
+
+/// # Safety
+///
+/// The environment, destination, and Array word must stay live across
+/// Ruby callbacks. Both outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_construct_pairs(
+    env: *mut c_void,
+    destination: *mut c_void,
+    rows: *const Value,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let result = (|| {
+        let mut payload = 0;
+        let rows = unsafe { rows.read() };
+        let Some(rows) = ArrayHandle::from_value(rows) else {
+            let status = unsafe {
+                nat_rust_hash_invalid_pair_type(env, rows, 0, native_exception, &mut payload)
+            };
+            return read_outcome(status, payload);
+        };
+        let mut index = 0;
+        while let Some(pair) = rows.get(index) {
+            let Some(pair_array) = ArrayHandle::from_value(pair) else {
+                let status = unsafe {
+                    nat_rust_hash_invalid_pair_type(env, pair, index, native_exception, &mut payload)
+                };
+                return read_outcome(status, payload);
+            };
+            let count = pair_array.len();
+            if count == 0 || count > 2 {
+                let status = unsafe {
+                    nat_rust_hash_invalid_pair_size(env, count, native_exception, &mut payload)
+                };
+                return read_outcome(status, payload);
+            }
+            let key = pair_array.get(0).unwrap_or(Value::NIL);
+            let value = pair_array.get(1).unwrap_or(Value::NIL);
+            let status = unsafe {
+                nat_rust_hash_store_pair(
+                    env, destination, key, value, native_exception, &mut payload,
+                )
+            };
+            read_outcome(status, payload)?;
+            index = index.wrapping_add(1);
+        }
+        Ok(0)
+    })();
+    unsafe { write_outcome(result, payload) }
 }
 
 // The handle and its owning Hash must stay live throughout the callbacks.

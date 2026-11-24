@@ -295,10 +295,7 @@ extern "C" uint64_t nat_llvm_array_pop(uint64_t array) {
 }
 
 extern "C" uint64_t nat_llvm_hash(Env *env, uint64_t count, const uint64_t *items) {
-    auto hash = HashObject::create();
-    for (uint64_t i = 0; i < count; i += 2)
-        hash->put(env, nat_llvm_unpack(items[i]), nat_llvm_unpack(items[i + 1]));
-    return nat_llvm_pack(hash);
+    return nat_llvm_pack(HashObject::create_from_words(env, count, items));
 }
 
 extern "C" uint64_t nat_llvm_range(Env *env, uint64_t begin, uint64_t end, int exclude) {
