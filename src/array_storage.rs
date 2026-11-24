@@ -109,6 +109,43 @@ impl ArrayStorage {
     }
 }
 
+pub(crate) fn resolve_index(size: usize, index: i64) -> Option<usize> {
+    let index = if index < 0 {
+        // The magnitude also fits in u64 when index is i64::MIN.
+        let magnitude = index.unsigned_abs();
+        if magnitude > size as u64 {
+            return None;
+        }
+        (size as u64).wrapping_sub(magnitude)
+    } else {
+        index as u64
+    };
+    if index < size as u64 {
+        Some(index as usize)
+    } else {
+        None
+    }
+}
+
+#[no_mangle]
+pub(crate) extern "C" fn nat_rust_array_resolve_index(size: usize, index: i64) -> i64 {
+    resolve_index(size, index).map_or(-1, |index| index as i64)
+}
+
+/// # Safety
+///
+/// The descriptor and its initialized elements must be live during lookup.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_storage_at(
+    storage: *const ArrayStorage,
+    index: i64,
+) -> Value {
+    let storage = unsafe { &*storage };
+    resolve_index(storage.len(), index)
+        .and_then(|index| storage.get(index))
+        .unwrap_or(Value::NIL)
+}
+
 /// # Safety
 ///
 /// The descriptor and its initialized elements must stay live and unchanged

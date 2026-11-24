@@ -1,4 +1,4 @@
-use crate::array_storage::ArrayStorage;
+use crate::array_storage::{resolve_index, ArrayStorage};
 use crate::{
     read_outcome, read_value_outcome, write_outcome, write_value_outcome, Block, ExceptionScope,
     RubyExit, RubyResult, Status, Value,
@@ -6,6 +6,24 @@ use crate::{
 use core::ffi::c_void;
 
 extern "C" {
+    fn nat_rust_array_index_to_i64(
+        env: *mut c_void,
+        index: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_array_warn_fetch_block(
+        env: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_array_fetch_error(
+        env: *mut c_void,
+        index: i64,
+        size: usize,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_array_store(
         env: *mut c_void,
         array: *mut c_void,
@@ -89,6 +107,62 @@ impl ArrayHandle {
         };
         read_outcome(status, payload).map(|_| ())
     }
+}
+
+fn fetch(
+    array: &ArrayHandle,
+    block: &mut Block,
+    original_index: Value,
+    default_value: Option<Value>,
+) -> RubyResult<Value> {
+    let has_block = !block.block.is_null();
+    let mut payload = 0;
+    if has_block && default_value.is_some() {
+        let status = unsafe {
+            nat_rust_array_warn_fetch_block(block.env, block.native_exception, &mut payload)
+        };
+        read_outcome(status, payload)?;
+    }
+
+    let status = unsafe {
+        nat_rust_array_index_to_i64(block.env, original_index, block.native_exception, &mut payload)
+    };
+    let index = read_outcome(status, payload)? as i64;
+    let size = array.len();
+    if let Some(value) = resolve_index(size, index).and_then(|index| array.get(index)) {
+        return Ok(value);
+    }
+    if has_block {
+        return block.run(&[original_index]);
+    }
+    if let Some(value) = default_value {
+        return Ok(value);
+    }
+    let status = unsafe {
+        nat_rust_array_fetch_error(block.env, index, size, block.native_exception, &mut payload)
+    };
+    read_value_outcome(status, payload)
+}
+
+/// # Safety
+///
+/// The environment, ArrayHandle, and any non-null block must stay live.
+/// The default pointer must be null or point to a live tagged value.
+/// The native exception and outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_fetch(
+    env: *mut c_void,
+    block: *mut c_void,
+    native_exception: *mut c_void,
+    array: *const ArrayHandle,
+    index: Value,
+    default_value: *const Value,
+    payload: *mut u64,
+) -> Status {
+    let mut block = unsafe { Block::new(env, block, native_exception) };
+    let default_value = unsafe { default_value.as_ref() }.copied();
+    let result = fetch(unsafe { &*array }, &mut block, index, default_value);
+    unsafe { write_value_outcome(result, payload) }
 }
 
 fn each(array: &ArrayHandle, block: &mut Block) -> RubyResult<u64> {

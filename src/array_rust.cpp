@@ -16,6 +16,8 @@ extern "C" void nat_rust_array_storage_copy_non_nil(const ArrayStorage *, ArrayS
 extern "C" bool nat_rust_array_storage_compact(ArrayStorage *) noexcept;
 extern "C" void nat_rust_array_storage_reverse(ArrayStorage *) noexcept;
 extern "C" void nat_rust_array_storage_rotate(ArrayStorage *, int64_t count) noexcept;
+extern "C" uint64_t nat_rust_array_storage_at(const ArrayStorage *, int64_t index) noexcept;
+extern "C" int64_t nat_rust_array_resolve_index(size_t size, int64_t index) noexcept;
 extern "C" Rust::Status nat_rust_trace_array_storage(const ArrayStorage *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
 static_assert(std::is_standard_layout_v<ArrayStorage>);
@@ -130,6 +132,15 @@ Value ArrayObject::rotate_in_place(Env *env, Optional<Value> value) {
     return this;
 }
 
+nat_int_t ArrayObject::_resolve_index(nat_int_t index) const {
+    return nat_rust_array_resolve_index(size(), index);
+}
+
+Value ArrayObject::at(Env *env, Value index) {
+    auto offset = IntegerMethods::convert_to_nat_int_t(env, index);
+    return nat_llvm_unpack(nat_rust_array_storage_at(&m_vector, offset));
+}
+
 // Keep this descriptor on the native stack so the collector sees the
 // owning cell as well as the pointer Rust uses to access the buffer.
 struct ArrayHandle {
@@ -137,6 +148,7 @@ struct ArrayHandle {
     ArrayStorage *storage;
 };
 
+extern "C" Rust::Status nat_rust_array_fetch(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t index, const uint64_t *default_value, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_each(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_each_index(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_reverse_each(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
@@ -148,6 +160,37 @@ extern "C" Rust::Status nat_rust_array_filter_in_place(Env *, Block *, std::exce
 extern "C" Rust::Status nat_rust_array_minmax(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_sort(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_sort_by(Env *, Block *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const ArrayHandle *, uint64_t *payload) noexcept;
+
+extern "C" Rust::Status nat_rust_array_index_to_i64(Env *env, uint64_t index, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return static_cast<uint64_t>(IntegerMethods::convert_to_nat_int_t(env, nat_llvm_unpack(index)));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_array_warn_fetch_block(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        env->warn("block supersedes default value argument");
+        return 0;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_array_fetch_error(Env *env, int64_t index, size_t size, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        env->raise("IndexError", "index {} outside of array bounds: {}...{}", index, -static_cast<int64_t>(size), size);
+    },
+        native_exception, payload);
+}
+
+Value ArrayObject::fetch(Env *env, Value index, Optional<Value> default_value, Block *block) {
+    ArrayHandle handle { this, &m_vector };
+    uint64_t fallback = default_value ? nat_llvm_pack(default_value.value()) : 0;
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_array_fetch(env, block, &native_exception, &handle, nat_llvm_pack(index), default_value ? &fallback : nullptr, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
 
 extern "C" Rust::Status nat_rust_array_store(Env *env, ArrayObject *array, size_t index, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {

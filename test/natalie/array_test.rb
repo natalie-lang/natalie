@@ -1424,6 +1424,10 @@ describe 'array' do
   end
 
   describe '#at' do
+    it 'requires an integer index even when given a range' do
+      -> { [1, 2, 3].at(0..1) }.should raise_error(TypeError)
+    end
+
     it 'should return the item at the given index' do
       a = [:foo, 'bar', 2]
       a.at(0).should == :foo
@@ -1446,6 +1450,25 @@ describe 'array' do
       a = []
       a.at(0).should == nil
       a.at(-1).should == nil
+    end
+  end
+
+  describe '#fetch' do
+    it 'warns about a superseded default even when the index is present' do
+      result = nil
+      -> { result = [42].fetch(0, :default) { :block } }.should complain(/block supersedes default value argument/)
+      result.should == 42
+    end
+
+    it 'looks up the index against the receiver after coercion' do
+      array = [1, 2, 3]
+      index = Object.new
+      index.define_singleton_method(:to_int) do
+        array << 4
+        -1
+      end
+
+      array.fetch(index).should == 4
     end
   end
 

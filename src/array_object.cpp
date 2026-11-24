@@ -243,12 +243,8 @@ Value ArrayObject::ref(Env *env, Value index_obj, Optional<Value> size) {
         if (!index_obj.is_integer() && index_obj.respond_to(env, "to_int"_s))
             index_obj = index_obj.send(env, "to_int"_s);
 
-        if (index_obj.is_integer()) {
-            auto index = _resolve_index(IntegerMethods::convert_to_nat_int_t(env, index_obj));
-            if (index < 0 || index >= (nat_int_t)m_vector.size())
-                return Value::nil();
-            return m_vector[index];
-        }
+        if (index_obj.is_integer())
+            return at(env, index_obj);
     }
 
     ArrayObject *copy = ArrayObject::create(*this);
@@ -1128,10 +1124,6 @@ Value ArrayObject::clear(Env *env) {
     return this;
 }
 
-Value ArrayObject::at(Env *env, Value n) {
-    return ref(env, n);
-}
-
 Value ArrayObject::assoc(Env *env, Value needle) {
     // TODO use common logic for this (see for example rassoc and index)
     for (auto &item : *this) {
@@ -1380,46 +1372,9 @@ Value ArrayObject::concat(Env *env, Args &&args) {
     return this;
 }
 
-nat_int_t ArrayObject::_resolve_index(nat_int_t nat_index) const {
-    nat_int_t index { nat_index };
-
-    if (nat_index < 0)
-        index += size();
-
-    if (index < 0)
-        return -1;
-
-    if (static_cast<size_t>(index) >= size())
-        return -1;
-
-    return index;
-}
-
 Value ArrayObject::rindex(Env *env, Optional<Value> object, Block *block) {
     if (!block && !object) return send(env, "enum_for"_s, { "rindex"_s });
     return find_index(env, object, block, true);
-}
-
-Value ArrayObject::fetch(Env *env, Value arg_index, Optional<Value> default_value, Block *block) {
-    Value value;
-    auto index_val = IntegerMethods::convert_to_nat_int_t(env, arg_index);
-    auto index = _resolve_index(index_val);
-    if (index < 0) {
-        if (block) {
-            if (default_value)
-                env->warn("block supersedes default value argument");
-
-            value = block->run(env, { arg_index }, nullptr);
-        } else if (default_value) {
-            value = default_value.value();
-        } else {
-            env->raise("IndexError", "index {} outside of array bounds: {}...{}", index_val, -(nat_int_t)size(), size());
-        }
-    } else {
-        value = m_vector[index];
-    }
-
-    return value;
 }
 
 Value ArrayObject::fetch_values(Env *env, Args &&args, Block *block) {
