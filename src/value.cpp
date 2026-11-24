@@ -145,13 +145,13 @@ Value Value::public_send(Env *env, SymbolObject *name, Args &&args, Block *block
     return object()->public_send(env, name, std::move(args), block, sent_from, exit);
 }
 
-Value Value::public_send(Env *env, SymbolObject *name, Args &&args, Block *block) {
+Value Value::public_send(Env *env, SymbolObject *name, Args &&args, Block *block, Rust::CheckedExit *exit) {
     PROFILED_SEND(NativeProfilerEvent::Type::PUBLIC_SEND);
 
     if (is_integer() || is_nil() || is_true() || is_false())
-        return immediate_send(env, name, std::move(args), block, MethodVisibility::Public);
+        return immediate_send(env, name, std::move(args), block, MethodVisibility::Public, exit);
 
-    return object()->public_send(env, name, std::move(args), block);
+    return object()->public_send(env, name, std::move(args), block, {}, exit);
 }
 
 Value Value::send(Env *env, SymbolObject *name, Args &&args, Block *block, Rust::CheckedExit *exit) {

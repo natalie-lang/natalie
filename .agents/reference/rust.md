@@ -283,6 +283,11 @@ boundary.
   jumps that belong to the current lambda during `Proc#call` and returns
   other exits to the caller. Hash default procs invoke the same checked
   path while preserving the dispatch to an overridden `Hash#default`.
+- `send`, `__send__`, and `public_send` preserve their argument frame,
+  block, and visibility rules when forwarding checked exits. Rust dispatches
+  bound `Method` calls, including methods supplied by `method_missing`.
+  Method-backed procs and `UnboundMethod#bind_call` use the same checked
+  invocation.
 - Array and Hash comparisons track the ordered pair and comparison method
   in a Rust stack frame. The current fiber holds the head pointer. Rust
   restores it when the comparison returns or propagates a Ruby exit.

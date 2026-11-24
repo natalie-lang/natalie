@@ -471,6 +471,7 @@ file 'build/rust_runtime.rs.o' => %w[
        src/lexical_scope.rs
        src/llvm_runtime.rs
        src/method.rs
+       src/method_object.rs
        src/module_object.rs
        src/object.rs
        src/proc_object.rs

@@ -1002,6 +1002,50 @@ class CompilerTest < Minitest::Test
     RUBY
   end
 
+  def test_dynamic_invocation_returns_checked_exits_with_keywords_and_blocks
+    code = <<~RUBY
+      require 'natalie/inline'
+      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
+      class DispatchProbe
+        __bind_static_method__ :checked_throw, :LlvmFixture_checked_throw
+      end
+      class DynamicTarget
+        def action(value:)
+          GC.start
+          yield value
+        end
+        def respond_to_missing?(name, *)
+          name == :virtual || super
+        end
+        def method_missing(name, *args, **keywords, &block)
+          return action(**keywords, &block) if name == :virtual
+          super
+        end
+      end
+
+      receiver = DynamicTarget.new
+      cases = [
+        [receiver, :send, :action],
+        [receiver, :__send__, :action],
+        [receiver, :public_send, :action],
+        [receiver.method(:action), :call],
+        [receiver.method(:virtual), :[]],
+        [receiver.method(:action).to_proc, :call],
+        [receiver.method(:virtual).to_proc, :call],
+        [DynamicTarget.instance_method(:action), :bind_call, receiver],
+      ]
+      p cases.map { |target, name, *arguments|
+        catch(:target) do
+          value = DispatchProbe.checked_throw(target, name, *arguments, value: :payload) do |received|
+            throw :target, received
+          end
+          [:checked, value]
+        end
+      }
+    RUBY
+    assert_program(code, "[#{Array.new(8, '[:checked, :payload]').join(', ')}]\n")
+  end
+
   def test_native_proc_and_hash_defaults_return_checked_exits
     code = <<~RUBY
       require 'natalie/inline'

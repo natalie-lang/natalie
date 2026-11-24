@@ -32,11 +32,8 @@ public:
 
     virtual ProcObject *to_proc(Env *env) override;
 
-    Value call(Env *env, Args &&args, Block *block) {
-        if (m_method_missing_name)
-            return m_object->method_missing_send(env, m_method_missing_name, std::move(args), block);
-        return m_method->call(env, m_object, std::move(args), block);
-    }
+    Value call(Env *, Args &&, Block *);
+    static Rust::Status invoke_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     virtual void visit_children(Visitor &visitor) const override final {
         AbstractMethodObject::visit_children(visitor);
@@ -50,6 +47,8 @@ public:
     }
 
 private:
+    Rust::Status call_checked(Env *, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+
     MethodObject(Value object, Method *method)
         : AbstractMethodObject { Object::Type::Method, GlobalEnv::the()->Object()->const_fetch("Method"_s).as_class(), method }
         , m_object { object } { }

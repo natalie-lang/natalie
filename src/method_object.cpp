@@ -1,6 +1,54 @@
 #include "natalie.hpp"
+#include "natalie/llvm_runtime.hpp"
+#include "natalie/rust_runtime.hpp"
 
 namespace Natalie {
+
+extern "C" Rust::Status nat_rust_call_bound_method(Env *, uint64_t receiver, const Method *, SymbolObject *, Args *, Block *, std::exception_ptr *, uint64_t *) noexcept;
+
+template <typename Operation>
+static Rust::Status capture_method_call(Operation call, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        Rust::CheckedExit exit;
+        auto result = call(&exit);
+        *payload = exit.status == Rust::Status::Ok ? nat_llvm_pack(result) : exit.payload;
+        return exit.status;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_invoke_bound_method(Env *env, uint64_t receiver, const Method *method, Args *args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return capture_method_call([&](auto *exit) { return method->call(env, nat_llvm_unpack(receiver), std::move(*args), block, exit); }, native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_invoke_bound_method_missing(Env *env, uint64_t receiver, SymbolObject *name, Args *args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return capture_method_call([&](auto *exit) { return nat_llvm_unpack(receiver)->method_missing_send(env, name, std::move(*args), block, exit); }, native_exception, payload);
+}
+
+Rust::Status MethodObject::call_checked(Env *env, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return nat_rust_call_bound_method(env, nat_llvm_pack(m_object), m_method, m_method_missing_name, &args, block, native_exception, payload);
+}
+
+Rust::Status MethodObject::invoke_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return self.as_method()->call_checked(env, std::move(args), block, native_exception, payload);
+}
+
+Value MethodObject::call(Env *env, Args &&args, Block *block) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = call_checked(env, std::move(args), block, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
+Rust::Status UnboundMethodObject::bind_call_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_at_least(env, 1);
+        auto receiver = args.shift(env, true);
+        auto bound = self.as_unbound_method()->bind(env, receiver);
+        return MethodObject::invoke_checked(env, bound, std::move(args), block, native_exception, payload);
+    },
+        native_exception, payload);
+}
 
 ProcObject *MethodObject::to_proc(Env *env) {
     auto closure = Env::create();
@@ -10,11 +58,14 @@ ProcObject *MethodObject::to_proc(Env *env) {
         closure->set_line(m_method->get_line().value_or(0));
     }
     closure->var_set("method", 0, true, this);
-    auto fn = [](Env *env, Value self, Args &&args, Block *block) -> Value {
-        auto method = env->outer()->var_get("method", 0).as_method();
-        return method->call(env, std::move(args), block);
+    auto checked_fn = [](Env *env, Value, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+        return Rust::capture_status([&] {
+            auto *method = env->outer()->var_get("method", 0).as_method();
+            return method->call_checked(env, std::move(args), block, native_exception, payload);
+        },
+            native_exception, payload);
     };
-    auto block = Block::create(*closure, m_object, m_method->lexical_scope(), fn, m_method->arity(), false, Block::BlockType::MethodProc, m_method->parameters());
+    auto block = Block::create(*closure, m_object, nullptr, m_method->arity(), false, Block::BlockType::MethodProc, m_method->parameters(), checked_fn);
     return ProcObject::create(block);
 }
 

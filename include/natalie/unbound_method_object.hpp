@@ -29,11 +29,7 @@ public:
         return bind(env, obj).as_method()->call(env, std::move(args), block);
     }
 
-    Value bind_call(Env *env, Args &&args, Block *block) {
-        args.ensure_argc_at_least(env, 1);
-        auto obj = args.shift(env, true);
-        return bind_call(env, obj, std::move(args), block);
-    }
+    static Rust::Status bind_call_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     bool eq(Env *env, Value other_value) {
         if (other_value.is_unbound_method()) {

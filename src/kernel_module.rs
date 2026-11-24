@@ -6,6 +6,22 @@ use crate::{
 use core::ffi::c_void;
 
 extern "C" {
+    fn nat_rust_take_send_name(
+        env: *mut c_void,
+        args: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_forward_send(
+        env: *mut c_void,
+        receiver: Value,
+        name: *mut c_void,
+        args: *mut c_void,
+        block: *mut c_void,
+        public_only: bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_create_exception_for_raise(
         env: *mut c_void,
         args: *mut c_void,
@@ -49,6 +65,32 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+}
+
+/// # Safety
+///
+/// The environment, receiver, argument frame and any block must stay
+/// live across callbacks. Both outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_dynamic_send(
+    env: *mut c_void,
+    receiver: Value,
+    args: *mut c_void,
+    block: *mut c_void,
+    public_only: bool,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let status = unsafe { nat_rust_take_send_name(env, args, native_exception, payload) };
+    if !matches!(status, Status::Ok) {
+        return status;
+    }
+    let name = unsafe { *payload } as *mut c_void;
+    unsafe {
+        nat_rust_forward_send(
+            env, receiver, name, args, block, public_only, native_exception, payload,
+        )
+    }
 }
 
 unsafe fn raise_prepared(

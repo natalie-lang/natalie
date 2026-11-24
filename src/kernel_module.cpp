@@ -1185,9 +1185,32 @@ Value KernelModule::public_methods(Env *env, Value self, Optional<Value> recur) 
         return self.klass()->public_instance_methods(env, recur);
 }
 
-Value KernelModule::public_send(Env *env, Value self, Args &&args, Block *block) {
-    auto name = args.shift(env, true).to_symbol(env, Value::Conversion::Strict);
-    return self.public_send(env->caller(), name, args.copy(), block);
+extern "C" Rust::Status nat_rust_take_send_name(Env *env, Args *args, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        args->ensure_argc_at_least(env, 1);
+        auto *name = args->shift(env, true).to_symbol(env, Value::Conversion::Strict);
+        return reinterpret_cast<uintptr_t>(name);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_forward_send(Env *env, uint64_t receiver, SymbolObject *name, Args *args, Block *block, bool public_only, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto self = nat_llvm_unpack(receiver);
+        Rust::CheckedExit exit;
+        auto result = public_only
+            ? self.public_send(env->caller(), name, args->copy(), block, &exit)
+            : self.send(env->caller(), name, args->copy(), block, &exit);
+        *payload = exit.status == Rust::Status::Ok ? nat_llvm_pack(result) : exit.payload;
+        return exit.status;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_dynamic_send(Env *, uint64_t receiver, Args *, Block *, bool public_only, std::exception_ptr *, uint64_t *) noexcept;
+
+Rust::Status KernelModule::public_send_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return nat_rust_dynamic_send(env, nat_llvm_pack(self), &args, block, true, native_exception, payload);
 }
 
 Value KernelModule::remove_instance_variable(Env *env, Value self, Value name_val) {
@@ -1229,9 +1252,8 @@ bool KernelModule::respond_to_method(Env *env, Value self, Value name_val, bool 
     }
 }
 
-Value KernelModule::send(Env *env, Value self, Args &&args, Block *block) {
-    auto name = args.shift(env, true).to_symbol(env, Value::Conversion::Strict);
-    return self.send(env->caller(), name, args.copy(), block);
+Rust::Status KernelModule::send_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return nat_rust_dynamic_send(env, nat_llvm_pack(self), &args, block, false, native_exception, payload);
 }
 
 Value KernelModule::singleton_methods(Env *env, Value self, Optional<Value> recur_val) {

@@ -17,6 +17,7 @@ mod kernel_module;
 mod lexical_scope;
 mod llvm_runtime;
 mod method;
+mod method_object;
 mod module_object;
 mod object;
 mod proc_object;
