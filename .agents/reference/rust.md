@@ -129,6 +129,8 @@ boundary.
 - Block invocation runs its `redo` loop in Rust. Rust matches LLVM block jump
   targets for `next`, `redo`, and local returns. The bridge supplies the
   invocation environment and fiber, and calls the checked or native body.
+- Method dispatch handles targeted returns and writes unhandled Ruby exits
+  to the checked caller's exit slot in Rust.
 - Use `RubyResult` for Rust operations that can raise or exit non-locally. Use
   `?` to propagate an exit and match it when the Ruby operation should handle
   it. The shared C++ capture helper turns exceptions into a status and payload

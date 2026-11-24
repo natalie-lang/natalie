@@ -5,6 +5,7 @@ mod array_object;
 mod block;
 mod kernel_module;
 mod llvm_runtime;
+mod method;
 mod value;
 
 use args::{Args, ArgsSource};

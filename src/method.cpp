@@ -4,6 +4,16 @@
 
 namespace Natalie {
 
+extern "C" Rust::Status nat_rust_finish_method(Env *, int64_t, Rust::Status, uint64_t *, Rust::CheckedExit *, std::exception_ptr *) noexcept;
+
+extern "C" bool nat_rust_is_return_jump(uint64_t exception) noexcept {
+    return reinterpret_cast<ExceptionObject *>(exception)->local_jump_error_type() == LocalJumpErrorType::Return;
+}
+
+extern "C" Rust::Status nat_rust_method_exit_value(Env *env, uint64_t exception, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(reinterpret_cast<ExceptionObject *>(exception)->send(env, "exit_value"_s)); }, native_exception, payload);
+}
+
 Value Method::call(Env *env, Value self, Args &&args, Block *block, Rust::CheckedExit *exit) const {
     assert(m_fn);
 
@@ -71,42 +81,18 @@ Value Method::call(Env *env, Value self, Args &&args, Block *block, Rust::Checke
         }
         return invoke();
     };
-    auto catches_return = [&](ExceptionObject *exception) {
-        if (m_break_point == -1)
-            return exception->local_jump_error_type() == LocalJumpErrorType::Return;
-        return m_break_point > 0 && exception->is_local_jump_error_with_break_point(m_break_point);
-    };
-
-    if (m_checked_fn) {
-        std::exception_ptr native_exception;
-        uint64_t payload;
-        auto status = with_calling_env([&] {
-            return m_checked_fn(&e, self, std::move(args), block, &native_exception, &payload);
-        });
-        if (status == Rust::Status::RubyException) {
-            auto exception = reinterpret_cast<ExceptionObject *>(payload);
-            if (catches_return(exception))
-                return exception->send(env, "exit_value"_s);
-        }
-        if (exit && (status == Rust::Status::RubyException || status == Rust::Status::RubyThrow)) {
-            *exit = { status, payload };
-            return Value::nil();
-        }
-        return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-    }
-
     auto call_fn = [&] { return with_calling_env([&] { return m_fn(&e, self, std::move(args), block); }); };
-    if (m_break_point == -1 || m_break_point > 0) {
-        try {
-            return call_fn();
-        } catch (ExceptionObject *exception) {
-            if (catches_return(exception))
-                return exception->send(env, "exit_value"_s);
-            throw;
-        }
-    }
+    if (!m_checked_fn && m_break_point != -1 && m_break_point <= 0)
+        return call_fn();
 
-    return call_fn();
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = m_checked_fn
+        ? with_calling_env([&] { return m_checked_fn(&e, self, std::move(args), block, &native_exception, &payload); })
+        : Rust::capture([&] { return nat_llvm_pack(call_fn()); }, &native_exception, &payload);
+    if (status != Rust::Status::Ok)
+        status = nat_rust_finish_method(env, m_break_point, status, &payload, m_checked_fn ? exit : nullptr, &native_exception);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 ArrayObject *Method::parameters_array(Env *env) const {
