@@ -408,9 +408,10 @@ boundary.
 - Rust selects an object constructor from the class's instance type and the
   native constructor table. `Class#new` and `Class#allocate` share the checks
   for singleton classes, missing allocators, and constructors that require
-  initialization. Rust invokes the bridge's allocator hook after construction
-  and calls private `initialize` for `Class#new`. Checked outcomes propagate
-  exits from either operation.
+  initialization. Rust class data holds the optional allocator hook, which
+  belongs to the class that registered it. Rust runs the hook after
+  construction and before private `initialize` for `Class#new`. The bridge
+  calls native hooks that use the C++ Value ABI and returns checked outcomes.
 - Objects hold a lazily allocated Rust instance-variable table keyed by
   interned symbol identity. Rust preserves bucket order, copies and drops
   the entries, and traces their names and values. The native object keeps the

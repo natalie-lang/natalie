@@ -117,10 +117,9 @@ extern "C" const NativeCellAllocator *nat_rust_native_cell_allocators(size_t *co
     return native_cell_allocators.data();
 }
 
-extern "C" Rust::Status nat_rust_run_allocation_hook(Env *env, uint64_t klass, uint64_t object, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_run_allocation_hook(Env *env, void *hook, uint64_t object, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
-        if (auto hook = nat_llvm_unpack(klass).as_class()->alloc_func())
-            hook(env, nat_llvm_unpack(object));
+        reinterpret_cast<ClassObject::AllocFunc>(hook)(env, nat_llvm_unpack(object));
         return Rust::Status::Ok;
     },
         native_exception, payload);

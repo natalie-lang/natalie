@@ -19,6 +19,7 @@ namespace Rust {
         ObjectType object_type;
         bool singleton;
         bool initialized;
+        void *allocation_hook;
     };
 }
 
@@ -69,8 +70,8 @@ public:
     static Rust::Status initialize_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     using AllocFunc = Value (*)(Env *, Value);
-    AllocFunc alloc_func() const { return m_alloc_func; }
-    void set_alloc_func(AllocFunc func) { m_alloc_func = func; }
+    AllocFunc alloc_func() const { return reinterpret_cast<AllocFunc>(m_class_data.allocation_hook); }
+    void set_alloc_func(AllocFunc func) { m_class_data.allocation_hook = reinterpret_cast<void *>(func); }
 
     bool is_singleton() const { return m_class_data.singleton; }
     void set_is_singleton(bool is_singleton) { m_class_data.singleton = is_singleton; }
@@ -105,7 +106,6 @@ private:
     Rust::Status initialize_checked(Env *, Optional<Value>, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     Rust::ClassData m_class_data;
-    AllocFunc m_alloc_func { nullptr };
 };
 
 }

@@ -1,5 +1,5 @@
 use crate::{
-    class_object::{allocation_metadata, create_singleton_cell, initialize_subclass},
+    class_object::{allocation_hook, allocation_metadata, create_singleton_cell, initialize_subclass},
     instance_variables::{nat_rust_ivar_table_copy, nat_rust_ivar_table_drop, nat_rust_trace_ivars, InstanceVariables},
     module_object::make_method_alias,
     nat_rust_run_block_with_args, nat_rust_visit_cell, read_outcome, read_value_outcome, write_value_outcome,
@@ -236,7 +236,7 @@ extern "C" {
     fn nat_rust_native_cell_allocators(count: *mut usize) -> *const NativeCellAllocator;
     fn nat_rust_run_allocation_hook(
         env: *mut c_void,
-        klass: Value,
+        hook: *mut c_void,
         object: Value,
         native_exception: *mut c_void,
         payload: *mut u64,
@@ -525,8 +525,11 @@ unsafe fn allocate_instance(
     } else if let Some(construct) = allocator.and_then(|entry| entry.construct) {
         let status = unsafe { construct(klass, native_exception, &mut result) };
         let object = read_value_outcome(status, result)?;
-        let status = unsafe { nat_rust_run_allocation_hook(env, klass, object, native_exception, &mut result) };
-        read_outcome(status, result)?;
+        let hook = unsafe { allocation_hook(klass) };
+        if !hook.is_null() {
+            let status = unsafe { nat_rust_run_allocation_hook(env, hook, object, native_exception, &mut result) };
+            read_outcome(status, result)?;
+        }
         return Ok(object);
     } else {
         AllocationError::Undefined

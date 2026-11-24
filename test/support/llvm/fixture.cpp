@@ -42,6 +42,10 @@ Value LlvmFixture_allocate(Env *env, Value self) {
     return self;
 }
 
+Value LlvmFixture_fail_allocation(Env *env, Value) {
+    env->raise_exception(env->global_get("$allocation_error"_s).as_exception());
+}
+
 static Value llvm_fixture_native_autoload(Env *env, Value self, Args &&, Block *) {
     auto attempts = env->global_get("$native_autoload_attempts"_s).integer().to_nat_int_t();
     env->global_set("$native_autoload_attempts"_s, Value::integer(attempts + 1));

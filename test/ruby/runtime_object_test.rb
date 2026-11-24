@@ -91,6 +91,35 @@ class RuntimeObjectTest < Minitest::Test
     OUTPUT
   end
 
+  def test_allocation_hook_exits_before_initialize_and_belongs_to_its_class
+    code = <<~RUBY
+      require 'natalie/inline'
+      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
+      class DispatchProbe
+        __bind_static_method__ :checked_exception, :LlvmFixture_checked_exception
+      end
+
+      $allocation_error = RuntimeError.new('allocation failed')
+      $initialized = []
+      class NativeAllocation
+        __alloc_func__ :LlvmFixture_fail_allocation
+
+        def initialize
+          $initialized << self.class
+        end
+      end
+
+      p %i[allocate new].map { |name| DispatchProbe.checked_exception(NativeAllocation, name).equal?($allocation_error) }
+      p $initialized
+      duplicate = NativeAllocation.dup
+      subclass = Class.new(NativeAllocation)
+      duplicate.new
+      subclass.new
+      p $initialized == [duplicate, subclass]
+    RUBY
+    assert_program(code, "[true, true]\n[]\ntrue\n")
+  end
+
   def test_method_lookup_reports_the_matching_owner_after_cache_warmup
     code = <<~RUBY
       require 'natalie/inline'

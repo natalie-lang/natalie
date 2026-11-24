@@ -4,9 +4,10 @@
 
 namespace Natalie {
 
-static_assert(sizeof(Rust::ClassData) == 16 && alignof(Rust::ClassData) == 8);
+static_assert(sizeof(Rust::ClassData) == 24 && alignof(Rust::ClassData) == 8);
 static_assert(offsetof(Rust::ClassData, attached_object) == 0 && offsetof(Rust::ClassData, object_type) == 8);
 static_assert(offsetof(Rust::ClassData, singleton) == 12 && offsetof(Rust::ClassData, initialized) == 13);
+static_assert(offsetof(Rust::ClassData, allocation_hook) == 16);
 
 extern "C" void nat_rust_init_class_data(Rust::ClassData *, ObjectType) noexcept;
 extern "C" void nat_rust_copy_class_data(Rust::ClassData *, const Rust::ClassData *) noexcept;
