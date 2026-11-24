@@ -30,6 +30,9 @@ struct ArgsSource {
     size_t offset { 0 };
 };
 
+// Use SIZE_MAX as the upper bound for an unbounded argument count.
+extern "C" bool nat_rust_argc_matches(size_t count, size_t min, size_t max) noexcept;
+
 template <typename Operation>
 Status capture_ruby_exit(Operation operation, uint64_t *payload) {
     try {

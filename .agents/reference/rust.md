@@ -130,9 +130,10 @@ boundary.
   targets for `next`, `redo`, and local returns. The bridge supplies the
   invocation environment and fiber, and calls the checked or native body.
 - Method dispatch handles targeted returns and writes unhandled Ruby exits
-  to the checked caller's exit slot in Rust. Rust also checks positional arity
-  from the compiler's parameter table. The bridge collects required keyword
-  names for diagnostics when the positional count is out of range.
+  to the checked caller's exit slot in Rust. Native bindings, LLVM methods,
+  and block-backed methods share the Rust positional range check. The bridge
+  collects required keyword names for LLVM and block-backed methods when
+  preparing an arity error.
 - Rust uses the same parameter table to reflect method and proc signatures.
   The bridge creates the Ruby arrays and interns parameter names.
 - Use `RubyResult` for Rust operations that can raise or exit non-locally. Use

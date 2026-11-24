@@ -249,6 +249,9 @@ extern "C" uint64_t nat_llvm_arg(Args *args, uint64_t index) {
 }
 
 extern "C" void nat_llvm_check_args(Env *env, Args *args, int64_t min, int64_t max, int keywords, uint64_t count, const uint64_t *names) {
+    if (Rust::nat_rust_argc_matches(args->size(!keywords), min, max < 0 ? SIZE_MAX : static_cast<size_t>(max)))
+        return;
+
     Vector<String> required;
     for (uint64_t i = 0; i < count; ++i)
         required.push(nat_llvm_unpack(names[i]).as_symbol()->string());

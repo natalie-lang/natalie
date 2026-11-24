@@ -1,4 +1,5 @@
 #include "natalie.hpp"
+#include "natalie/rust_runtime.hpp"
 #include <initializer_list>
 
 namespace Natalie {
@@ -151,7 +152,7 @@ void Args::ensure_argc_is(Env *env, size_t expected, bool has_keywords, std::ini
 
 void Args::ensure_argc_is(Env *env, size_t expected, bool has_keywords, const Vector<String> &keywords) const {
     auto count = size(!has_keywords);
-    if (count != expected)
+    if (!Rust::nat_rust_argc_matches(count, expected, expected))
         env->raise("ArgumentError", "wrong number of arguments (given {}, expected {}{})", count, expected, argc_error_suffix(keywords));
 }
 
@@ -161,7 +162,7 @@ void Args::ensure_argc_between(Env *env, size_t expected_low, size_t expected_hi
 
 void Args::ensure_argc_between(Env *env, size_t expected_low, size_t expected_high, bool has_keywords, const Vector<String> &keywords) const {
     auto count = size(!has_keywords);
-    if (count < expected_low || count > expected_high)
+    if (!Rust::nat_rust_argc_matches(count, expected_low, expected_high))
         env->raise("ArgumentError", "wrong number of arguments (given {}, expected {}..{}{})", count, expected_low, expected_high, argc_error_suffix(keywords));
 }
 
@@ -171,7 +172,7 @@ void Args::ensure_argc_at_least(Env *env, size_t expected, bool has_keywords, st
 
 void Args::ensure_argc_at_least(Env *env, size_t expected, bool has_keywords, const Vector<String> &keywords) const {
     auto count = size(!has_keywords);
-    if (count < expected)
+    if (!Rust::nat_rust_argc_matches(count, expected, SIZE_MAX))
         env->raise("ArgumentError", "wrong number of arguments (given {}, expected {}+{})", count, expected, argc_error_suffix(keywords));
 }
 

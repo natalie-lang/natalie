@@ -1,4 +1,4 @@
-use crate::{llvm_runtime::nat_rust_matches_jump, Status, Value};
+use crate::{args::nat_rust_argc_matches, llvm_runtime::nat_rust_matches_jump, Status, Value};
 use core::ffi::{c_char, c_int, c_void, CStr};
 
 // Keep the layout in sync with Rust::CheckedExit in the native bridge.
@@ -67,7 +67,8 @@ pub(crate) unsafe extern "C" fn nat_rust_method_arity_matches(
     }
 
     let count = if arity.keywords { positional } else { total };
-    if count >= arity.min && (arity.rest || count <= arity.max) {
+    let max = if arity.rest { usize::MAX } else { arity.max };
+    if nat_rust_argc_matches(count, arity.min, max) {
         return true;
     }
     unsafe { mismatch.write(arity) };

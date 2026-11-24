@@ -1,6 +1,11 @@
 use crate::{read_outcome, write_outcome, RubyResult, Status, Value};
 use core::{ffi::c_void, marker::PhantomData};
 
+#[no_mangle]
+pub(crate) extern "C" fn nat_rust_argc_matches(count: usize, min: usize, max: usize) -> bool {
+    count >= min && count <= max
+}
+
 type FrameCallback = unsafe extern "C" fn(
     *mut c_void,
     usize,
