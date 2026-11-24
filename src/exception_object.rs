@@ -1,6 +1,6 @@
 use crate::{
     array_object::ArrayHandle, env::current_exception, nat_rust_visit_cell, nat_rust_visit_value,
-    Status, Value,
+    read_outcome, read_value_outcome, write_value_outcome, RubyResult, Status, Value,
 };
 use core::ffi::{c_int, c_void};
 use core::ptr::null_mut;
@@ -49,6 +49,18 @@ extern "C" {
         payload: *mut u64,
     ) -> Status;
     fn nat_rust_value_is_string(value: Value) -> bool;
+    fn nat_rust_rescue_pattern_is_local_jump(
+        pattern: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_rescue_case_equal(
+        env: *mut c_void,
+        pattern: Value,
+        exception: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
 }
 
 impl ExceptionData {
@@ -134,6 +146,66 @@ pub(crate) unsafe fn is_return_jump(payload: u64) -> bool {
 pub(crate) unsafe fn is_local_jump(payload: u64) -> bool {
     let data = unsafe { nat_rust_exception_data(payload as *const c_void) };
     unsafe { (*data).jump_type != NO_JUMP }
+}
+
+unsafe fn match_exception(
+    env: *mut c_void,
+    exception: *mut c_void,
+    patterns: &ArrayHandle,
+    native_exception: *mut c_void,
+) -> RubyResult<bool> {
+    let mut payload = 0;
+    // An internal return or break may be intercepted only by an explicit
+    // LocalJumpError pattern. Check for one before calling any Ruby matcher.
+    if unsafe { is_local_jump(exception as u64) } {
+        let mut explicitly_matches_jump = false;
+        let mut index = 0;
+        while let Some(pattern) = patterns.get(index) {
+            let status = unsafe {
+                nat_rust_rescue_pattern_is_local_jump(pattern, native_exception, &mut payload)
+            };
+            if read_outcome(status, payload)? != 0 {
+                explicitly_matches_jump = true;
+                break;
+            }
+            index = index.wrapping_add(1);
+        }
+        if !explicitly_matches_jump {
+            return Ok(false);
+        }
+    }
+
+    let count = patterns.len();
+    let mut index = 0;
+    while index < count {
+        let Some(pattern) = patterns.get(index) else { break };
+        let status = unsafe {
+            nat_rust_rescue_case_equal(env, pattern, exception, native_exception, &mut payload)
+        };
+        if read_value_outcome(status, payload)?.is_truthy() {
+            return Ok(true);
+        }
+        index = index.wrapping_add(1);
+    }
+    Ok(false)
+}
+
+/// # Safety
+///
+/// The caller supplies a live exception, environment and Ruby Array. They
+/// must remain live across callbacks, and both outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_match_exception(
+    env: *mut c_void,
+    exception: *mut c_void,
+    patterns: Value,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let result = ArrayHandle::from_value(patterns).map_or(Ok(false), |patterns| unsafe {
+        match_exception(env, exception, &patterns, native_exception)
+    });
+    unsafe { write_value_outcome(result.map(Value::from_bool), payload) }
 }
 
 /// # Safety

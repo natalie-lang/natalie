@@ -8,7 +8,10 @@ module Natalie
       end
 
       def generate_llvm(transform)
-        transform.push_call("call i64 @nat_llvm_match_exception(ptr %env, ptr %exception, i64 #{transform.pop})")
+        transform.push_checked_call(
+          'nat_llvm_match_exception_checked',
+          "ptr %env, ptr %exception, i64 #{transform.pop}",
+        )
       end
     end
   end

@@ -75,7 +75,6 @@ public:
     void set_local_jump_error_type(LocalJumpErrorType type) { m_data.jump_type = type; }
     LocalJumpErrorType local_jump_error_type() { return m_data.jump_type; }
 
-    Value match_rescue_array(Env *env, Value ary);
     bool is_local_jump_error_with_break_point(nat_int_t match_break_point) const;
 
     nat_int_t break_point() const { return m_data.break_point; }

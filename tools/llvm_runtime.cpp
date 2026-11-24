@@ -521,8 +521,41 @@ extern "C" uint64_t nat_llvm_match_break(Env *env, ExceptionObject *exception, i
     env->raise_exception(exception);
 }
 
-extern "C" uint64_t nat_llvm_match_exception(Env *env, ExceptionObject *exception, uint64_t patterns) {
-    return nat_llvm_pack(exception->match_rescue_array(env, nat_llvm_unpack(patterns)));
+extern "C" Rust::Status nat_rust_rescue_pattern_is_local_jump(uint64_t bits, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto pattern = nat_llvm_unpack(bits);
+        if (!pattern.is_class())
+            return false;
+        auto name = pattern.as_class()->name();
+        return name && name.value() == "LocalJumpError";
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_rescue_case_equal(Env *env, uint64_t pattern, ExceptionObject *exception, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        return checked_send([&](auto *exit) {
+            auto result = nat_llvm_unpack(pattern).send(env, "==="_s, Args { Value { exception } }, nullptr, exit);
+            return nat_llvm_pack(result);
+        },
+            payload);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_match_exception(Env *, ExceptionObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_llvm_match_exception_checked(Env *env, ExceptionObject *exception, uint64_t patterns, uint64_t *payload) {
+    // A case-equality callback can collect while Rust reads the pattern array.
+    ArrayObject *volatile pattern_owner = nat_llvm_unpack(patterns).as_array();
+    ExceptionObject *volatile exception_owner = exception;
+    std::exception_ptr native_exception;
+    auto status = nat_rust_match_exception(env, exception, patterns, &native_exception, payload);
+    static_cast<void>(pattern_owner);
+    static_cast<void>(exception_owner);
+    if (status == Rust::Status::NativeException)
+        std::rethrow_exception(native_exception);
+    return status;
 }
 
 extern "C" uint64_t nat_llvm_rescued() {

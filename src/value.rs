@@ -17,6 +17,10 @@ impl Value {
         Self(bits)
     }
 
+    pub(crate) fn from_bool(value: bool) -> Self {
+        if value { Self::TRUE } else { Self::FALSE }
+    }
+
     // The caller must supply a number within the positive fixnum range.
     pub(crate) fn from_nonnegative_fixnum(number: usize) -> Self {
         Self::from_fixnum(number as i64)

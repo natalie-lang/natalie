@@ -235,28 +235,6 @@ Value ExceptionObject::set_backtrace(Env *env, Value backtrace) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Value ExceptionObject::match_rescue_array(Env *env, Value ary) {
-    // NOTE: Even though LocalJumpError is a StandardError, we only
-    // want it to match if it was explicitly given in the array,
-    // since it's special and controls how `break` works.
-    bool match_local_jump_error = false;
-    for (auto klass : *ary.as_array()) {
-        if (klass.is_class()) {
-            auto name = klass.as_class()->name();
-            if (name && name.value() == "LocalJumpError")
-                match_local_jump_error = true;
-        }
-    }
-    if (!match_local_jump_error && m_data.jump_type != LocalJumpErrorType::None)
-        return Value::False();
-
-    for (auto klass : *ary.as_array()) {
-        if (klass.send(env, "==="_s, { this }).is_truthy())
-            return Value::True();
-    }
-    return Value::False();
-}
-
 bool ExceptionObject::is_local_jump_error_with_break_point(nat_int_t match_break_point) const {
     return nat_rust_exception_matches_jump(&m_data, match_break_point);
 }

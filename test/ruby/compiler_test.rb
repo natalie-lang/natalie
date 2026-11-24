@@ -778,6 +778,42 @@ class CompilerTest < Minitest::Test
     )
   end
 
+  def test_rescue_matcher_propagates_checked_exits
+    code = <<~'RUBY'
+      reject = Class.new
+      def reject.===(error)
+        GC.start
+        p [:reject, error.message]
+        false
+      end
+      stop = Class.new
+      def stop.===(error)
+        GC.start
+        throw :finished, error
+      end
+      after = Class.new
+      def after.===(_)
+        raise 'matcher should not run'
+      end
+
+      original = RuntimeError.new('original')
+      returned = catch(:finished) do
+        begin
+          raise original
+        rescue reject, stop, after
+          raise 'handler should not run'
+        ensure
+          puts 'ensure'
+        end
+      end
+      p [returned.equal?(original), $!.nil?]
+    RUBY
+    assert_program(code, "[:reject, \"original\"]\nensure\n[true, true]\n")
+    ir, stderr, status = run_cli('--emit-llvm', '-e', code)
+    assert status.success?, stderr
+    assert_includes ir, 'call i32 @nat_llvm_match_exception_checked'
+  end
+
   def test_ensure_runs_for_returns_and_block_breaks
     assert_program(
       'def f; begin; return 2; ensure; puts :method; end; end; p f; p(1.times { begin; break 4; ensure; puts :block; end }); def g; [1].each { return 8 }; 9; end; p g',

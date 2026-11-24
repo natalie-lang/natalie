@@ -70,7 +70,7 @@ module Natalie
           declare i32 @nat_llvm_ensure_checked(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr)
           declare i32 @nat_llvm_jump_checked(ptr, i64, i32, i64, ptr)
           declare i64 @nat_llvm_match_break(ptr, ptr, i64)
-          declare i64 @nat_llvm_match_exception(ptr, ptr, i64)
+          declare i32 @nat_llvm_match_exception_checked(ptr, ptr, i64, ptr)
           declare i64 @nat_llvm_rescued()
           declare i64 @nat_llvm_singleton_class(ptr, i64)
           declare i32 @nat_llvm_with_singleton_checked(ptr, i64, ptr, ptr)
