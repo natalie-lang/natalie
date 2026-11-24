@@ -450,21 +450,29 @@ Value ModuleObject::const_missing(Env *env, Value name) {
     return handle_missing_constant(env, name, ConstLookupFailureMode::Raise).value();
 }
 
-void ModuleObject::make_method_alias(Env *env, SymbolObject *new_name, SymbolObject *old_name) {
-    auto method_info = find_method(env, old_name);
-    assert_method_defined(env, old_name, method_info);
+extern "C" Rust::Status nat_rust_read_aliased_method(Env *env, uint64_t owner, SymbolObject *old_name, uint32_t *visibility, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto *module = nat_llvm_unpack(owner).as_module();
+        module->assert_not_frozen(env, module);
+        auto method = module->find_method(env, old_name);
+        module->assert_method_defined(env, old_name, method);
+        *visibility = static_cast<uint32_t>(method.visibility());
+        return reinterpret_cast<uintptr_t>(method.method());
+    },
+        native_exception, payload);
+}
 
-    auto old_method = method_info.method();
-    auto new_method = Method::from_other(new_name->string(), this, old_method);
-    define_method(env, new_name, new_method, method_info.visibility());
-};
+extern "C" Rust::Status nat_rust_make_method_alias(Env *, uint64_t owner, SymbolObject *, SymbolObject *, std::exception_ptr *, uint64_t *) noexcept;
+
+void ModuleObject::make_method_alias(Env *env, SymbolObject *new_name, SymbolObject *old_name) {
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = nat_rust_make_method_alias(env, nat_llvm_pack(this), new_name, old_name, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
+}
 
 void ModuleObject::method_alias(Env *env, SymbolObject *new_name, SymbolObject *old_name) {
-    if (Object::instance_eval_original_self()) {
-        singleton_class(env, this)->make_method_alias(env, new_name, old_name);
-        return;
-    }
-    make_method_alias(env, new_name, old_name);
+    Object::method_alias(env, this, new_name, old_name);
 }
 
 void ModuleObject::prepare_body_env(Env *caller, Env &body_env) {
@@ -1363,6 +1371,14 @@ Value ModuleObject::alias_method(Env *env, Value new_name_value, Value old_name_
     }
     make_method_alias(env, new_name, old_name);
     return new_name;
+}
+
+Rust::Status ModuleObject::alias_method_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        args.ensure_argc_is(env, 2);
+        return nat_llvm_pack(self.as_module()->alias_method(env, args[0], args[1]));
+    },
+        native_exception, payload);
 }
 
 Value ModuleObject::remove_method(Env *env, Args &&args) {

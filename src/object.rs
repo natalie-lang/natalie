@@ -1,7 +1,7 @@
 use crate::{
     class_object::{create_singleton_cell, initialize_subclass},
     lexical_scope,
-    module_object::{nat_rust_find_in_constant_hierarchy, probe_constant},
+    module_object::{make_method_alias, nat_rust_find_in_constant_hierarchy, probe_constant},
     nat_rust_run_block_with_args, read_outcome, read_value_outcome, write_value_outcome,
     Block, EvalScopeGuard, RubyResult, Status, Value,
 };
@@ -111,6 +111,11 @@ type ResolveScope = unsafe extern "C" fn(
 
 extern "C" {
     fn abort() -> !;
+    fn nat_rust_alias_unsupported(
+        env: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_instance_eval_slot() -> *mut *mut InstanceEvalScope;
     fn nat_rust_read_allocation_traits(klass: Value, traits: *mut AllocationTraits);
     fn nat_rust_allocate_object_cell(
@@ -189,6 +194,38 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+}
+
+/// # Safety
+///
+/// The environment, receiver, optional main class, and interned names must
+/// remain live. Both outcome slots must be writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_method_alias(
+    env: *mut c_void,
+    receiver: Value,
+    main_class: Value,
+    supported: bool,
+    module_body: bool,
+    new_name: *mut c_void,
+    old_name: *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    if !supported {
+        return unsafe { nat_rust_alias_unsupported(env, native_exception, payload) };
+    }
+    let outcome = (|| {
+        let owner = if !main_class.is_nil() {
+            main_class
+        } else if module_body {
+            receiver
+        } else {
+            unsafe { singleton_class(env, receiver, native_exception) }?
+        };
+        unsafe { make_method_alias(env, owner, new_name, old_name, native_exception) }
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 // Keep these tags in sync with src/object.cpp.

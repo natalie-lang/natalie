@@ -75,7 +75,7 @@ module Natalie
           declare i32 @nat_llvm_singleton_class_checked(ptr, i64, ptr)
           declare i32 @nat_llvm_with_singleton_checked(ptr, i64, ptr, ptr)
           declare void @nat_llvm_module_eval_string_scope(ptr, i64)
-          declare void @nat_llvm_alias(ptr, i64, i64, i64)
+          declare i32 @nat_llvm_alias_checked(ptr, i64, i64, i64, ptr)
           declare i32 @nat_llvm_super_checked(ptr, i64, i64, ptr, i64, ptr, i32, i32, ptr)
           declare void @nat_llvm_check_keywords(ptr, ptr, i64, ptr, i64, ptr, i32)
           declare i64 @nat_llvm_keyword_get(ptr, ptr, ptr)

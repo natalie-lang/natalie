@@ -744,21 +744,35 @@ Value Object::cvar_set(Env *env, SymbolObject *name, Value val) {
     return m_klass->cvar_set(env, name, val);
 }
 
+extern "C" Rust::Status nat_rust_alias_unsupported(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        env->raise("TypeError", "no klass to make alias");
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_method_alias(Env *, uint64_t receiver, uint64_t main_class, bool supported, bool module_body, SymbolObject *, SymbolObject *, std::exception_ptr *, uint64_t *) noexcept;
+
+Rust::Status Object::method_alias_checked(Env *env, Value self, Value new_name, Value old_name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        new_name.assert_type(env, Type::Symbol, "Symbol");
+        old_name.assert_type(env, Type::Symbol, "Symbol");
+        auto main_class = self == GlobalEnv::the()->main_obj() ? Value(self.klass()) : Value::nil();
+        auto module_body = self.is_module() && !instance_eval_original_self();
+        return nat_rust_method_alias(env, nat_llvm_pack(self), nat_llvm_pack(main_class), self.can_have_singleton_class(), module_body, new_name.as_symbol(), old_name.as_symbol(), native_exception, payload);
+    },
+        native_exception, payload);
+}
+
 void Object::method_alias(Env *env, Value self, Value new_name, Value old_name) {
-    new_name.assert_type(env, Type::Symbol, "Symbol");
-    old_name.assert_type(env, Type::Symbol, "Symbol");
-    method_alias(env, self, new_name.as_symbol(), old_name.as_symbol());
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = method_alias_checked(env, self, new_name, old_name, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
 }
 
 void Object::method_alias(Env *env, Value self, SymbolObject *new_name, SymbolObject *old_name) {
-    if (!self.can_have_singleton_class())
-        env->raise("TypeError", "no klass to make alias");
-    else if (self->is_main_object())
-        self.klass()->make_method_alias(env, new_name, old_name);
-    else if (self.is_module())
-        self.as_module()->method_alias(env, new_name, old_name);
-    else
-        singleton_class(env, self)->make_method_alias(env, new_name, old_name);
+    method_alias(env, self, Value(new_name), Value(old_name));
 }
 
 void Object::singleton_method_alias(Env *env, Value self, SymbolObject *new_name, SymbolObject *old_name) {

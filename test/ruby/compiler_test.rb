@@ -871,17 +871,20 @@ class CompilerTest < Minitest::Test
           :normal
         end
         klass.alias_method(:renamed, :converted)
+        klass.class_eval { alias keyword_renamed converted }
       end
 
       klass = Class.new
       install(klass)
       receiver = klass.new
-      p [receiver.converted(:early), receiver.renamed(:early), receiver.renamed(:other)]
+      p [receiver.converted(:early), receiver.renamed(:early), receiver.renamed(:other),
+         receiver.keyword_renamed(:early)]
     RUBY
-    assert_program(code, "[:early, :early, :normal]\n")
+    assert_program(code, "[:early, :early, :normal, :early]\n")
     ir, stderr, status = run_cli('--emit-llvm', '-e', code)
     assert status.success?, stderr
     assert_includes ir, 'call i32 @nat_llvm_install_method_checked'
+    assert_includes ir, 'call i32 @nat_llvm_alias_checked'
     assert_match(/define internal i32 @fn\w*\(ptr %env, i64 %self, ptr %args, ptr %block, ptr %outcome\)/, ir)
   end
 

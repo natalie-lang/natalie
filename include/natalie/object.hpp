@@ -150,6 +150,7 @@ public:
 
     static void method_alias(Env *, Value, Value, Value);
     static void method_alias(Env *, Value, SymbolObject *, SymbolObject *);
+    static Rust::Status method_alias_checked(Env *, Value, Value, Value, std::exception_ptr *, uint64_t *) noexcept;
     static void singleton_method_alias(Env *, Value, SymbolObject *, SymbolObject *);
 
     static nat_int_t object_id(const Value self) { return self.object_id(); }

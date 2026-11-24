@@ -1163,7 +1163,7 @@ gen.binding('Module', '<=>', 'ModuleObject', 'cmp', argc: 1, pass_env: true, pas
 gen.binding('Module', '===', 'ModuleObject', 'eqeqeq', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
 gen.binding('Module', '>', 'ModuleObject', 'gt', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
 gen.binding('Module', '>=', 'ModuleObject', 'gte', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'alias_method', 'ModuleObject', 'alias_method', argc: 2, pass_env: true, pass_block: false, return_type: :Value)
+gen.static_binding_as_instance_method('Module', 'alias_method', 'ModuleObject', 'alias_method_checked', argc: 2, pass_env: true, pass_block: false, return_type: :checked)
 gen.binding('Module', 'ancestors', 'ModuleObject', 'ancestors', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
 gen.binding('Module', 'attr', 'ModuleObject', 'attr', argc: 1.., pass_env: true, pass_block: false, return_type: :Value)
 gen.binding('Module', 'attr_accessor', 'ModuleObject', 'attr_accessor', argc: 1.., pass_env: true, pass_block: false, return_type: :Value)

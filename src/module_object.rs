@@ -48,6 +48,14 @@ enum MethodBodyError {
 }
 
 extern "C" {
+    fn nat_rust_read_aliased_method(
+        env: *mut c_void,
+        owner: Value,
+        name: *mut c_void,
+        visibility: *mut u32,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_define_method_name(
         env: *mut c_void,
         name: Value,
@@ -251,6 +259,19 @@ unsafe fn insert_method_body(
     read_outcome(status, result).map(|_| ())
 }
 
+unsafe fn copy_method_body(
+    owner: Value,
+    name: *mut c_void,
+    method: *mut c_void,
+    native_exception: *mut c_void,
+) -> RubyResult<*mut c_void> {
+    let mut result = 0;
+    let status = unsafe {
+        nat_rust_copy_method_for_owner(owner, name, method, native_exception, &mut result)
+    };
+    Ok(read_outcome(status, result)? as *mut c_void)
+}
+
 unsafe fn export_method_body(
     env: *mut c_void,
     owner: Value,
@@ -259,12 +280,45 @@ unsafe fn export_method_body(
     native_exception: *mut c_void,
 ) -> RubyResult<()> {
     let singleton = unsafe { singleton_class(env, owner, native_exception) }?;
-    let mut result = 0;
-    let status = unsafe {
-        nat_rust_copy_method_for_owner(singleton, name, method, native_exception, &mut result)
-    };
-    let copy = read_outcome(status, result)? as *mut c_void;
+    let copy = unsafe { copy_method_body(singleton, name, method, native_exception) }?;
     unsafe { insert_method_body(env, singleton, name, copy, PUBLIC_VISIBILITY, native_exception) }
+}
+
+pub(crate) unsafe fn make_method_alias(
+    env: *mut c_void,
+    owner: Value,
+    new_name: *mut c_void,
+    old_name: *mut c_void,
+    native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let mut result = 0;
+    let mut visibility = PUBLIC_VISIBILITY;
+    let status = unsafe {
+        nat_rust_read_aliased_method(
+            env, owner, old_name, &mut visibility, native_exception, &mut result,
+        )
+    };
+    let method = read_outcome(status, result)? as *mut c_void;
+    let copy = unsafe { copy_method_body(owner, new_name, method, native_exception) }?;
+    unsafe { insert_method_body(env, owner, new_name, copy, visibility, native_exception) }?;
+    Ok(Value::from_bits(new_name as u64))
+}
+
+/// # Safety
+///
+/// The environment, module, and interned symbols must remain live. Both
+/// outcome slots must be writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_make_method_alias(
+    env: *mut c_void,
+    owner: Value,
+    new_name: *mut c_void,
+    old_name: *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let outcome = unsafe { make_method_alias(env, owner, new_name, old_name, native_exception) };
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 /// # Safety

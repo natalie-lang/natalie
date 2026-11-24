@@ -231,6 +231,7 @@ public:
 
     bool const_defined(Env *, Value, Optional<Value> = {});
     Value alias_method(Env *, Value, Value);
+    static Rust::Status alias_method_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value remove_method(Env *, Args &&);
     Value undef_method(Env *, Args &&);
     Value ruby2_keywords(Env *, Value);

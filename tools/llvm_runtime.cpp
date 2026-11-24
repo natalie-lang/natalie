@@ -634,6 +634,14 @@ extern "C" void nat_llvm_alias(Env *env, uint64_t self, uint64_t new_name, uint6
     Object::method_alias(env, nat_llvm_unpack(self), nat_llvm_unpack(new_name), nat_llvm_unpack(old_name));
 }
 
+extern "C" Rust::Status nat_llvm_alias_checked(Env *env, uint64_t self, uint64_t new_name, uint64_t old_name, uint64_t *payload) {
+    std::exception_ptr native_exception;
+    auto status = Object::method_alias_checked(env, nat_llvm_unpack(self), nat_llvm_unpack(new_name), nat_llvm_unpack(old_name), &native_exception, payload);
+    if (status == Rust::Status::NativeException)
+        std::rethrow_exception(native_exception);
+    return status;
+}
+
 extern "C" Rust::Status nat_llvm_super_checked(Env *env, uint64_t receiver, uint64_t array, Args *forwarded, uint64_t block, Block *default_block, int with_block, int keywords, uint64_t *payload) {
     auto dispatch = [&](Args &&args, uint64_t *result) {
         return checked_send([&](auto *exit) {

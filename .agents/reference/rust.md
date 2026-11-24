@@ -191,6 +191,9 @@ boundary.
   allocates the chosen method cell.
 - `Kernel#define_singleton_method` shares Rust's body classification and
   owner validation. A copied method runs with the new singleton receiver.
+- Rust selects the owner and installs method aliases with the original
+  method's visibility. Both the `alias` keyword and `Module#alias_method`
+  report failures through checked outcomes.
 - Method listings walk the same chain in Rust and select names by their
   effective visibility. Rust owns the symbol-keyed method tables, copies
   their entries, and traces their method cells. Included modules share the
