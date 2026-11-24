@@ -20,55 +20,6 @@ ArrayObject::ArrayObject(std::initializer_list<Value> list)
     }
 }
 
-Value ArrayObject::initialize(Env *env, Optional<Value> size_arg, Optional<Value> value_arg, Block *block) {
-    this->assert_not_frozen(env);
-
-    if (!size_arg && !value_arg && block)
-        env->verbose_warn("given block not used");
-
-    if (!size_arg)
-        return initialize_copy(env, ArrayObject::create());
-
-    auto size = size_arg.value();
-
-    if (!value_arg) {
-        auto to_ary = "to_ary"_s;
-        if (!size.is_array() && size.respond_to(env, to_ary))
-            size = size.send(env, to_ary);
-
-        if (size.is_array())
-            return initialize_copy(env, size);
-    }
-
-    auto size_integer = size.to_int(env);
-    if (size_integer.is_bignum())
-        env->raise("ArgumentError", "array size too big");
-
-    auto s = size_integer.to_nat_int_t();
-
-    if (s < 0)
-        env->raise("ArgumentError", "negative argument");
-
-    if (block) {
-        if (value_arg)
-            env->warn("block supersedes default value argument");
-
-        ArrayObject new_array;
-        *this = std::move(new_array);
-
-        for (nat_int_t i = 0; i < s; i++) {
-            push(block->run(env, { Value::integer(i) }, nullptr));
-        }
-
-    } else {
-        auto value = value_arg.value_or(Value::nil());
-        for (nat_int_t i = 0; i < s; i++) {
-            push(value);
-        }
-    }
-    return this;
-}
-
 Value ArrayObject::initialize_copy(Env *env, Value other) {
     assert_not_frozen(env);
 

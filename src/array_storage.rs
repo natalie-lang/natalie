@@ -20,7 +20,7 @@ pub(crate) struct ArrayStorage {
     data: *mut Value,
 }
 
-const MAX_CAPACITY: usize = (isize::MAX as usize) / size_of::<Value>();
+pub(crate) const MAX_CAPACITY: usize = (isize::MAX as usize) / size_of::<Value>();
 
 fn byte_len(count: usize) -> usize {
     count.wrapping_mul(size_of::<Value>())
@@ -558,6 +558,26 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_resize(
         index = index.wrapping_add(1);
     }
     storage.size = size;
+}
+
+/// # Safety
+/// The storage must be live and exclusively accessible. Length must be at
+/// most MAX_CAPACITY.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_storage_initialize(
+    storage: *mut ArrayStorage,
+    length: usize,
+    value: Value,
+    by_block: bool,
+) {
+    if by_block {
+        unsafe { (*storage).reserve(length) };
+    } else {
+        unsafe {
+            (*storage).size = 0;
+            nat_rust_array_storage_resize(storage, length, value);
+        }
+    }
 }
 
 /// # Safety

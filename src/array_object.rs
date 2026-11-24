@@ -1,4 +1,4 @@
-use crate::array_storage::{range_width, resolve_index, ArrayStorage};
+use crate::array_storage::{range_width, resolve_index, ArrayStorage, MAX_CAPACITY};
 use crate::bsearch;
 use crate::{
     read_outcome, read_value_outcome, write_outcome, write_value_outcome, Block, ExceptionScope,
@@ -15,6 +15,41 @@ enum Comparison {
 }
 
 extern "C" {
+    fn nat_rust_array_initialize_from_array(
+        env: *mut c_void,
+        array: *mut c_void,
+        source: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_array_initialize_size_error(
+        env: *mut c_void,
+        negative: bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_array_prepare_initialize(
+        env: *mut c_void,
+        array: *const ArrayHandle,
+        length: usize,
+        value: Value,
+        by_block: bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_array_initialize_store(
+        env: *mut c_void,
+        array: *const ArrayHandle,
+        index: usize,
+        value: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_array_warn_unused_initialize_block(
+        env: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_array_values_operand(
         env: *mut c_void,
         args: *const c_void,
@@ -107,7 +142,7 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_array_warn_fetch_block(
+    fn nat_rust_array_warn_block_overrides_default(
         env: *mut c_void,
         native_exception: *mut c_void,
         payload: *mut u64,
@@ -157,6 +192,97 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+}
+
+fn initialize(
+    array: &ArrayHandle,
+    block: &mut Block,
+    size: Option<Value>,
+    default: Option<Value>,
+) -> RubyResult<u64> {
+    let mut payload = 0;
+    let mut length = 0;
+    if let Some(size) = size {
+        length = if let Some(integer) = size.as_fixnum() {
+            integer
+        } else {
+            if default.is_none() {
+                let status = unsafe {
+                    nat_rust_array_initialize_from_array(
+                        block.env, array.owner, size, block.native_exception, &mut payload,
+                    )
+                };
+                if read_outcome(status, payload)? != 0 {
+                    return Ok(0);
+                }
+            }
+            let status = unsafe {
+                nat_rust_array_index_to_i64(block.env, size, block.native_exception, &mut payload)
+            };
+            read_outcome(status, payload)? as i64
+        };
+        if length < 0 || length as usize > MAX_CAPACITY {
+            let status = unsafe {
+                nat_rust_array_initialize_size_error(block.env, length < 0, block.native_exception, &mut payload)
+            };
+            return read_outcome(status, payload);
+        }
+    }
+
+    let has_block = !block.block.is_null();
+    let status = unsafe {
+        nat_rust_array_prepare_initialize(
+            block.env, array, length as usize, default.unwrap_or(Value::NIL),
+            has_block && size.is_some(), block.native_exception, &mut payload,
+        )
+    };
+    read_outcome(status, payload)?;
+    if !has_block {
+        return Ok(0);
+    }
+    if size.is_none() {
+        let status = unsafe {
+            nat_rust_array_warn_unused_initialize_block(block.env, block.native_exception, &mut payload)
+        };
+        return read_outcome(status, payload);
+    }
+    if default.is_some() {
+        let status = unsafe {
+            nat_rust_array_warn_block_overrides_default(block.env, block.native_exception, &mut payload)
+        };
+        read_outcome(status, payload)?;
+    }
+
+    let mut index = 0;
+    while index < length as usize {
+        let value = block.run(&[Value::from_nonnegative_fixnum(index)])?;
+        let status = unsafe {
+            nat_rust_array_initialize_store(block.env, array, index, value, block.native_exception, &mut payload)
+        };
+        read_outcome(status, payload)?;
+        index = index.wrapping_add(1);
+    }
+    Ok(0)
+}
+
+/// # Safety
+/// The environment, array handle, and any non-null block must stay live.
+/// Optional arguments must be null or point to live tagged values. Both
+/// outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_initialize(
+    env: *mut c_void,
+    block: *mut c_void,
+    native_exception: *mut c_void,
+    array: *const ArrayHandle,
+    size: *const Value,
+    default: *const Value,
+    payload: *mut u64,
+) -> Status {
+    let mut block = unsafe { Block::new(env, block, native_exception) };
+    let (array, size, default) = unsafe { (&*array, size.as_ref().copied(), default.as_ref().copied()) };
+    let result = initialize(array, &mut block, size, default);
+    unsafe { write_outcome(result, payload) }
 }
 
 #[repr(C)]
@@ -486,7 +612,7 @@ fn fetch(
     let mut payload = 0;
     if has_block && default_value.is_some() {
         let status = unsafe {
-            nat_rust_array_warn_fetch_block(block.env, block.native_exception, &mut payload)
+            nat_rust_array_warn_block_overrides_default(block.env, block.native_exception, &mut payload)
         };
         read_outcome(status, payload)?;
     }

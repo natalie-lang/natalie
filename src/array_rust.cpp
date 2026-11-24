@@ -9,6 +9,7 @@ extern "C" void nat_rust_array_storage_reserve(ArrayStorage *, size_t) noexcept;
 extern "C" void nat_rust_array_storage_copy_from(ArrayStorage *, const Value *, size_t) noexcept;
 extern "C" void nat_rust_array_storage_drop(ArrayStorage *) noexcept;
 extern "C" void nat_rust_array_storage_resize(ArrayStorage *, size_t, uint64_t) noexcept;
+extern "C" void nat_rust_array_storage_initialize(ArrayStorage *, size_t, uint64_t, bool) noexcept;
 extern "C" bool nat_rust_array_storage_fill(ArrayStorage *, size_t, int64_t, uint64_t, bool by_block) noexcept;
 extern "C" void nat_rust_array_storage_insert(ArrayStorage *, size_t, uint64_t) noexcept;
 extern "C" void nat_rust_array_storage_erase(ArrayStorage *, size_t, size_t) noexcept;
@@ -549,6 +550,67 @@ struct ArrayHandle {
     ArrayStorage *storage;
 };
 
+extern "C" Rust::Status nat_rust_array_initialize(Env *, Block *, std::exception_ptr *, const ArrayHandle *, const uint64_t *size, const uint64_t *value, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_array_initialize_from_array(Env *env, ArrayObject *array, uint64_t source, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto converted = ArrayObject::try_convert(env, nat_llvm_unpack(source));
+        if (converted.is_nil())
+            return false;
+        array->initialize_copy(env, converted);
+        return true;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_array_initialize_size_error(Env *env, bool negative, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        env->raise("ArgumentError", negative ? "negative array size" : "array size too big");
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_array_prepare_initialize(Env *env, const ArrayHandle *array, size_t length, uint64_t value, bool by_block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        array->owner->assert_not_frozen(env);
+        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+        nat_rust_array_storage_initialize(array->storage, length, value, by_block);
+        return 0;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_array_initialize_store(Env *env, const ArrayHandle *array, size_t index, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        array->owner->assert_not_frozen(env);
+        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+        array->owner->set(index, nat_llvm_unpack(value));
+        array->storage->set_size(index + 1);
+        return 0;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_array_warn_unused_initialize_block(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        env->verbose_warn("given block not used");
+        return 0;
+    },
+        native_exception, payload);
+}
+
+Value ArrayObject::initialize(Env *env, Optional<Value> size, Optional<Value> value, Block *block) {
+    assert_not_frozen(env);
+    ArrayHandle handle { this, &m_vector };
+    auto size_word = nat_llvm_pack(size.value_or(Value::nil()));
+    auto value_word = nat_llvm_pack(value.value_or(Value::nil()));
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_array_initialize(env, block, &native_exception, &handle, size ? &size_word : nullptr, value ? &value_word : nullptr, &payload);
+    Rust::unwrap(status, payload, native_exception);
+    return this;
+}
+
 struct ArrayOperand {
     int64_t start;
     int64_t end;
@@ -866,7 +928,7 @@ extern "C" Rust::Status nat_rust_array_index_to_i64(Env *env, uint64_t index, st
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_array_warn_fetch_block(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_array_warn_block_overrides_default(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         env->warn("block supersedes default value argument");
         return 0;

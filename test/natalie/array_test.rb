@@ -644,6 +644,49 @@ describe 'array' do
       foo = foo_class.new
       foo.foo.should == 1
     end
+
+    it 'replaces the contents when reinitializing with a size and default' do
+      array = [1, 2, 3]
+
+      array.send(:initialize, 2, :value).should equal(array)
+      array.should == %i[value value]
+    end
+
+    it 'tries the original object as a size when to_ary returns nil' do
+      size = Object.new
+      size.define_singleton_method(:to_ary) { nil }
+      size.define_singleton_method(:to_int) { 2 }
+
+      Array.new(size).should == [nil, nil]
+    end
+
+    it 'keeps the original contents until a block returns and truncates after each store' do
+      array = [1, 2, 3]
+      snapshots = []
+      outcome =
+        array.send(:initialize, 3) do |index|
+          snapshots << array.dup
+          array << :appended
+          break :stopped if index == 1
+          :written
+        end
+
+      snapshots.should == [[1, 2, 3], [:written]]
+      outcome.should == :stopped
+      array.should == %i[written appended]
+    end
+
+    it 'checks for freezing after converting a size' do
+      array = [1, 2, 3]
+      size = Object.new
+      size.define_singleton_method(:to_int) do
+        array.freeze
+        2
+      end
+
+      -> { array.send(:initialize, size) }.should raise_error(FrozenError)
+      array.should == [1, 2, 3]
+    end
   end
 
   describe '#inspect' do
