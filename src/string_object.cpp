@@ -958,23 +958,20 @@ Value StringObject::add(Env *env, Value arg) const {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
+extern "C" Rust::Status nat_rust_append_as_bytes(Env *, StringObject *, Args *, size_t, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_append_byte_type_error(Env *env, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        env->raise("TypeError", "wrong argument type {} (expected String or Integer)", nat_llvm_unpack(argument).klass()->inspect_module());
+    },
+        native_exception, payload);
+}
+
 Value StringObject::append_as_bytes(Env *env, Args &&args) {
-    assert_not_frozen(env);
-    m_validity = Validity::Unknown;
-    String buf;
-    for (size_t i = 0; i < args.size(); i++) {
-        auto arg = args[i];
-        if (arg.is_string()) {
-            buf.append(arg.as_string()->string());
-        } else if (arg.is_integer()) {
-            const auto c = static_cast<uint8_t>(arg.send(env, "&"_s, { Value::integer(0xFF) }).integer().to_nat_int_t());
-            buf.append_char(c);
-        } else {
-            env->raise("TypeError", "wrong argument type {} (expected String or Integer)", arg.klass()->inspect_module());
-        }
-    }
-    m_string.append(buf);
-    return this;
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_append_as_bytes(env, this, &args, args.size(), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 extern "C" Rust::Status nat_rust_repeat_string(Env *, const StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;

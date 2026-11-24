@@ -841,6 +841,21 @@ describe 'string' do
     end
   end
 
+  describe '#append_as_bytes' do
+    it 'stages repeated receiver arguments with embedded null bytes' do
+      string = "a\0b".b
+      string.append_as_bytes(string, -(1 << 100) - 1, string).should equal(string)
+      string.bytes.should == [97, 0, 98, 97, 0, 98, 255, 97, 0, 98]
+      string.encoding.should == Encoding::BINARY
+    end
+
+    it 'preserves the original bytes when a later argument has the wrong type' do
+      string = +'start'
+      -> { string.append_as_bytes('prep', Object.new) }.should raise_error(TypeError)
+      string.should == 'start'
+    end
+  end
+
   describe '#insert' do
     it 'uses the live receiver after coercion even when inserting it into itself' do
       string = +'ab'

@@ -400,6 +400,9 @@ boundary.
   compatibility, encodes integer operands, and appends bytes.
   Prepend shares the staging logic and uses the byte-splice write path
   to insert the prefix after coercion and validation.
+- Rust validates the operands and builds the raw suffix for
+  `String#append_as_bytes`. Integers contribute their low byte without
+  Ruby dispatch. The append keeps the receiver's encoding.
 - Rust resolves `String#insert` indices against the receiver's current
   character boundaries, including when coercion replaces ASCII contents with
   multibyte text. It checks bounds and frozen state before using the append
