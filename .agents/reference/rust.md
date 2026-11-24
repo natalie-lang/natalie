@@ -416,6 +416,10 @@ boundary.
   native `initialize_dup` methods and requests a native cell copy for other
   heap objects. It copies ivars before invoking the private hook through
   checked dispatch.
+- Rust drives `Kernel#clone` and copies singleton classes before the checked
+  `initialize_clone` hook. It applies the requested freeze policy after the
+  hook. The bridge builds the Ruby keyword hash and applies chilled-string
+  state when needed.
 - Objects hold a lazily allocated Rust instance-variable table keyed by
   interned symbol identity. Rust preserves bucket order, copies and drops
   the entries, and traces their names and values. The native object keeps the

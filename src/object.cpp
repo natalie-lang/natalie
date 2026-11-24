@@ -909,6 +909,8 @@ Method *Object::find_method(Env *env, SymbolObject *method_name, MethodVisibilit
 
 static_assert(static_cast<int>(ObjectType::Array) == 1 && static_cast<int>(ObjectType::Hash) == 18 && static_cast<int>(ObjectType::String) == 32);
 
+static_assert(static_cast<int>(ObjectType::Float) == 17 && static_cast<int>(ObjectType::Symbol) == 33);
+
 extern "C" const void *nat_rust_copy_source_data(uint64_t bits) noexcept {
     auto source = nat_llvm_unpack(bits);
     if (source.is_integer() || source.is_nil() || source.is_boolean())
@@ -989,47 +991,71 @@ Value Object::duplicate(Env *env) const {
     }
 }
 
-Value Object::clone(Env *env, Optional<Value> freeze_arg) {
-    bool freeze_bool = true;
-    if (freeze_arg) {
-        auto freeze = freeze_arg.value();
-        if (freeze.is_false()) {
-            freeze_bool = false;
-        } else if (!freeze.is_true() && !freeze.is_nil()) {
-            env->raise("ArgumentError", "unexpected value for freeze: {}", freeze.klass()->inspect_module());
-        }
-    }
-
-    auto duplicate = this->duplicate(env);
-    if (!duplicate->singleton_class()) {
-        auto s_class = singleton_class();
-        if (s_class) {
-            duplicate->set_singleton_class(s_class->clone(env).as_class());
-        }
-    }
-
-    if (freeze_arg) {
-        auto keyword_hash = HashObject::create();
-        keyword_hash->put(env, "freeze"_s, freeze_arg.value());
-        auto args = Args({ this, keyword_hash }, true);
-        duplicate.send(env, "initialize_clone"_s, std::move(args));
-    } else {
-        duplicate.send(env, "initialize_clone"_s, { this });
-    }
-
-    if (freeze_bool && is_frozen())
-        duplicate->freeze();
-    else if (type() == Type::String && static_cast<StringObject *>(this)->is_chilled())
-        duplicate.as_string()->set_chilled(static_cast<StringObject *>(this)->chilled());
-
-    return duplicate;
+extern "C" Rust::Status nat_rust_clone_argument_error(Env *env, uint64_t value, bool unfreeze, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        auto *klass = nat_llvm_unpack(value).klass();
+        if (unfreeze)
+            env->raise("ArgumentError", "can't unfreeze {}", klass->inspect_module());
+        env->raise("ArgumentError", "unexpected value for freeze: {}", klass->inspect_module());
+    },
+        native_exception, payload);
 }
 
-Value Object::clone_obj(Env *env, Value self, Optional<Value> freeze_kwarg) {
-    if (self.is_integer() || self.is_nil() || self.is_true() || self.is_false())
-        return self;
+extern "C" void nat_rust_attach_cloned_singleton(uint64_t copy, uint64_t singleton) noexcept {
+    nat_llvm_unpack(copy)->set_singleton_class(nat_llvm_unpack(singleton).as_class());
+}
 
-    return self->clone(env, freeze_kwarg);
+extern "C" void nat_rust_freeze_cloned_object(uint64_t copy) noexcept {
+    nat_llvm_unpack(copy)->freeze();
+}
+
+extern "C" void nat_rust_copy_chilled_string_state(uint64_t source, uint64_t copy) noexcept {
+    auto *original = nat_llvm_unpack(source).as_string();
+    if (original->is_chilled())
+        nat_llvm_unpack(copy).as_string()->set_chilled(original->chilled());
+}
+
+extern "C" Rust::Status nat_rust_invoke_initialize_clone(Env *env, uint64_t source, uint64_t copy, uint64_t freeze_bits, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto original = nat_llvm_unpack(source);
+        auto clone = nat_llvm_unpack(copy);
+        auto freeze = nat_llvm_unpack(freeze_bits);
+        Rust::CheckedExit exit;
+        if (freeze.is_nil()) {
+            clone.send(env, "initialize_clone"_s, { original }, nullptr, &exit);
+        } else {
+            auto *keywords = HashObject::create();
+            keywords->put(env, "freeze"_s, freeze);
+            clone.send(env, "initialize_clone"_s, Args({ original, keywords }, true), nullptr, &exit);
+        }
+        *payload = exit.payload;
+        return exit.status;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_object_clone(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
+Rust::Status Object::clone_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto *keywords = args.pop_keyword_hash();
+        auto freeze = keywords ? keywords->remove(env, "freeze"_s).value_or(Value::nil()) : Value::nil();
+        args.ensure_argc_is(env, 0);
+        env->ensure_no_extra_keywords(keywords);
+        return nat_rust_object_clone(env, nat_llvm_pack(self), nat_llvm_pack(freeze), native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+Value Object::clone(Env *env, Optional<Value> freeze_arg) {
+    return clone_obj(env, this, freeze_arg);
+}
+
+Value Object::clone_obj(Env *env, Value self, Optional<Value> freeze_arg) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_object_clone(env, nat_llvm_pack(self), nat_llvm_pack(freeze_arg.value_or(Value::nil())), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 void Object::copy_instance_variables(const Value other) {

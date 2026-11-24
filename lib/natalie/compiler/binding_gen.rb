@@ -1117,7 +1117,7 @@ gen.static_binding_as_instance_method('Kernel', 'tap', 'KernelModule', 'tap_chec
 gen.static_binding_as_instance_method('Kernel', 'to_s', 'KernelModule', 'inspect', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
 gen.static_binding_as_instance_method('Kernel', 'send', 'KernelModule', 'send_checked', argc: 1.., pass_env: true, pass_block: true, return_type: :checked)
 gen.static_binding_as_instance_method('Kernel', 'public_send', 'KernelModule', 'public_send_checked', argc: 1.., pass_env: true, pass_block: true, return_type: :checked)
-gen.static_binding_as_instance_method('Kernel', 'clone', 'Object', 'clone_obj', argc: 0, kwargs: [:freeze], pass_env: true, pass_block: false, return_type: :Value)
+gen.static_binding_as_instance_method('Kernel', 'clone', 'Object', 'clone_checked', argc: 0, pass_env: true, pass_block: false, return_type: :checked)
 gen.static_binding_as_instance_method('Kernel', 'extend', 'KernelModule', 'extend', argc: 1.., pass_env: true, pass_block: false, return_type: :Value)
 gen.static_binding_as_instance_method('Kernel', 'frozen?', 'KernelModule', 'is_frozen', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
 gen.static_binding_as_instance_method('Kernel', 'respond_to?', 'KernelModule', 'respond_to_checked', argc: 1..2, pass_env: true, pass_block: false, return_type: :checked)

@@ -1,6 +1,29 @@
 require_relative '../spec_helper'
 
 describe 'Object and module runtime behavior' do
+  it 'forwards an explicit freeze boolean to the clone hook before freezing the copy' do
+    klass =
+      Class.new do
+        attr_reader :hook_state
+
+        private
+
+        def initialize_clone(original, **keywords)
+          GC.start
+          @hook_state = [original, keywords, frozen?]
+        end
+      end
+    original = klass.new
+    implicit = original.clone(freeze: nil)
+    implicit.hook_state.should == [original, {}, false]
+    implicit.frozen?.should == false
+
+    explicit = original.clone(freeze: true)
+    explicit.hook_state.should == [original, { freeze: true }, false]
+    explicit.frozen?.should == true
+    -> { :immutable.clone(freeze: false) }.should raise_error(ArgumentError, "can't unfreeze Symbol")
+  end
+
   it 'preserves a non-local exit from a private duplication hook' do
     events = []
     klass =

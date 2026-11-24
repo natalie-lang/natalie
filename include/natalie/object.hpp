@@ -188,6 +188,7 @@ public:
     Value duplicate(Env *) const;
     Value clone(Env *env, Optional<Value> freeze = {});
     static Value clone_obj(Env *env, Value self, Optional<Value> freeze = {});
+    static Rust::Status clone_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     void copy_instance_variables(Value);
 

@@ -27,10 +27,12 @@ const _: () = assert!(core::mem::offset_of!(ObjectData, frozen) == 24);
 const _: () = assert!(core::mem::offset_of!(ObjectData, ivars) == 32);
 
 const COLLECTED: c_int = 0;
-// Types with native initialize_dup implementations. Checked in object.cpp.
+// Object type discriminants checked in object.cpp.
 const ARRAY: c_int = 1;
+const FLOAT: c_int = 17;
 const HASH: c_int = 18;
 const STRING: c_int = 32;
+const SYMBOL: c_int = 33;
 
 impl ObjectData {
     fn new(klass: *mut c_void, object_type: c_int) -> Self {
@@ -269,6 +271,16 @@ extern "C" {
     ) -> Status;
     fn nat_rust_invoke_initialize_dup(
         env: *mut c_void, source: Value, copy: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_clone_argument_error(
+        env: *mut c_void, value: Value, unfreeze: bool, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_attach_cloned_singleton(copy: Value, singleton: Value);
+    fn nat_rust_freeze_cloned_object(copy: Value);
+    fn nat_rust_copy_chilled_string_state(source: Value, copy: Value);
+    fn nat_rust_invoke_initialize_clone(
+        env: *mut c_void, source: Value, copy: Value, freeze: Value,
+        native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_lookup_type_definition(
         env: *mut c_void,
@@ -577,6 +589,63 @@ pub(crate) unsafe extern "C" fn nat_rust_object_dup(
         read_outcome(status, detail)?;
         Ok(copy)
     })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+unsafe fn clone_object(
+    env: *mut c_void, source: Value, freeze: Value, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let mut detail = 0;
+    if !freeze.is_nil() && !freeze.is_boolean() {
+        let status = unsafe {
+            nat_rust_clone_argument_error(env, freeze, false, native_exception, &mut detail)
+        };
+        return read_value_outcome(status, detail);
+    }
+
+    let data = unsafe { nat_rust_copy_source_data(source) }.cast::<ObjectData>();
+    if data.is_null() || matches!(unsafe { (*data).object_type }, FLOAT | SYMBOL) {
+        if freeze.is_nil() || freeze.is_true() {
+            return Ok(source);
+        }
+        let status = unsafe {
+            nat_rust_clone_argument_error(env, source, true, native_exception, &mut detail)
+        };
+        return read_value_outcome(status, detail);
+    }
+
+    let status = unsafe { nat_rust_copy_object_cell(env, source, native_exception, &mut detail) };
+    let copy = read_value_outcome(status, detail)?;
+    let copy_data = unsafe { nat_rust_copy_source_data(copy) }.cast::<ObjectData>();
+    let singleton = unsafe { (*data).singleton_class };
+    if !singleton.is_null() && unsafe { (*copy_data).singleton_class.is_null() } {
+        let singleton_copy = unsafe {
+            clone_object(env, Value::from_bits(singleton as u64), Value::NIL, native_exception)
+        }?;
+        unsafe { nat_rust_attach_cloned_singleton(copy, singleton_copy) };
+    }
+
+    let status = unsafe {
+        nat_rust_invoke_initialize_clone(env, source, copy, freeze, native_exception, &mut detail)
+    };
+    read_outcome(status, detail)?;
+    if freeze.is_true() || (freeze.is_nil() && unsafe { (*data).frozen }) {
+        unsafe { nat_rust_freeze_cloned_object(copy) };
+    } else if unsafe { (*data).object_type == STRING } {
+        unsafe { nat_rust_copy_chilled_string_state(source, copy) };
+    }
+    Ok(copy)
+}
+
+/// # Safety
+///
+/// The environment and values must remain live through the private copy
+/// hook. The caller supplies writable outcome slots.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_object_clone(
+    env: *mut c_void, source: Value, freeze: Value, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = unsafe { clone_object(env, source, freeze, native_exception) };
     unsafe { write_value_outcome(outcome, payload) }
 }
 
