@@ -1,6 +1,32 @@
 require_relative '../spec_helper'
 
 describe 'Object and module runtime behavior' do
+  it 'distinguishes an unset compiled ivar from nil and propagates a frozen write' do
+    receiver = Object.new
+    receiver.instance_eval do
+      @entry.should be_nil
+      defined?(@entry).should be_nil
+      @entry = nil
+      defined?(@entry).should == 'instance-variable'
+      @entry.should be_nil
+      @entry = :stored
+      freeze
+    end
+
+    events = []
+    -> do
+      receiver.instance_eval do
+        begin
+          @entry = :overwritten
+        ensure
+          events << @entry
+        end
+      end
+    end.should raise_error(FrozenError)
+    events.should == [:stored]
+    receiver.instance_variable_get(:@entry).should == :stored
+  end
+
   it 'defines methods on the top-level receiver during instance evaluation' do
     instance_eval do
       def runtime_eval_marker

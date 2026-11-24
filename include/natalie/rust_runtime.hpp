@@ -15,6 +15,17 @@ enum class Status : uint32_t {
     NativeException = 3,
 };
 
+// Keep these tags in sync with IvarOperation in src/instance_variables.rs.
+enum class IvarOperation : uint32_t {
+    Defined,
+    Get,
+    Set,
+    Remove,
+    List,
+};
+
+extern "C" Status nat_rust_access_compiled_ivar(Env *, uint64_t receiver, SymbolObject *, uint64_t value, IvarOperation, std::exception_ptr *, uint64_t *) noexcept;
+
 // A checked caller supplies a fresh slot for an unhandled Ruby exit.
 struct CheckedExit {
     Status status { Status::Ok };

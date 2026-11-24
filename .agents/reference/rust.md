@@ -194,6 +194,9 @@ boundary.
   writer. The bridge validates names and captures the interned ivar name.
   Generated readers and writers use the checked Rust ivar path shared with
   reflective access.
+- Compiled instance-variable reads, writes, and `defined?` checks use the
+  Rust ivar path. The LLVM bridge interns names and adapts the predicate to
+  the compiler's existing `defined?` probe protocol.
 - `Kernel#define_singleton_method` shares Rust's body classification and
   owner validation. A copied method runs with the new singleton receiver.
 - Rust selects the owner and installs method aliases with the original

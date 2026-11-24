@@ -1049,14 +1049,7 @@ Value KernelModule::inspect(Env *env, Value value) {
         return StringObject::format("#<{}:{}>", value.klass()->inspect_module(), value->pointer_id());
 }
 
-// Keep these tags in sync with IvarOperation in src/instance_variables.rs.
-enum class IvarOperation : uint32_t {
-    Defined,
-    Get,
-    Set,
-    Remove,
-    List,
-};
+using Rust::IvarOperation;
 
 extern "C" Object *nat_rust_ivar_receiver(uint64_t receiver) noexcept {
     auto self = nat_llvm_unpack(receiver);

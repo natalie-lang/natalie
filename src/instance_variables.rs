@@ -35,7 +35,7 @@ extern "C" {
     ) -> Status;
 }
 
-// Keep the tags in sync with the native reflection bridge.
+// Keep the tags in sync with rust_runtime.hpp.
 #[allow(dead_code)] // The native binding constructs these tags.
 #[repr(u32)]
 pub(crate) enum IvarOperation {
@@ -80,6 +80,32 @@ pub(crate) unsafe fn access_named_ivar(
         return Ok(Value::NIL);
     }
     unsafe { access_ivar(env, object, name, Value::NIL, IvarOperation::Get, native_exception) }
+}
+
+/// # Safety
+///
+/// The environment, receiver, interned name, and value must remain live. The
+/// compiler supplies a get, set, or defined operation and writable outcomes.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_access_compiled_ivar(
+    env: *mut c_void, receiver: Value, name: *mut c_void, value: Value, operation: IvarOperation,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = match operation {
+        IvarOperation::Get => unsafe { access_named_ivar(env, receiver, name, None, native_exception) },
+        IvarOperation::Set => unsafe { access_named_ivar(env, receiver, name, Some(value), native_exception) }
+            .map(|_| Value::NIL),
+        IvarOperation::Defined => {
+            let object = unsafe { nat_rust_ivar_receiver(receiver) };
+            if object.is_null() {
+                Ok(Value::from_bool(false))
+            } else {
+                unsafe { access_ivar(env, object, name, Value::NIL, operation, native_exception) }
+            }
+        }
+        IvarOperation::Remove | IvarOperation::List => unsafe { abort() },
+    };
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 /// # Safety
