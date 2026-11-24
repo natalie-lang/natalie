@@ -175,6 +175,9 @@ boundary.
 - Catch-tag lookup searches the caller and outer environments in Rust.
   The native catch frame links to its caller so the active exception is
   visible to Ruby code inside the catch block.
+- Rust handles the checked outcome from a catch block and selects the
+  outcome for a throw. The bridge allocates the throw cell or constructs
+  the uncaught-throw error.
 - Rust orders lexical, namespace, and top-level constant searches and walks
   ancestor chains for inherited constants. The bridge owns table access,
   constant diagnostics, and autoload callback invocation. Rust removes an

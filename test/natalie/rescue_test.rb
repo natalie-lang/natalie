@@ -49,6 +49,25 @@ describe 'begin/rescue/else' do
     reader.current_exception.should == nil
   end
 
+  it 'keeps the pending thrown value through a suspended ensure and a nonmatching catch' do
+    fiber =
+      Fiber.new do
+        catch(:outer) do
+          catch(:inner) do
+            begin
+              throw :outer, String.new('retained')
+            ensure
+              Fiber.yield(:paused)
+            end
+          end
+        end
+      end
+
+    fiber.resume.should == :paused
+    GC.start
+    fiber.resume.should == 'retained'
+  end
+
   it 'runs the rescue block with the exception named' do
     r =
       begin

@@ -132,7 +132,6 @@ public:
         m_references.catch_tag = value;
         m_references.has_catch = true;
     }
-    bool has_catch(Value value) const;
 
     void warn(String);
 

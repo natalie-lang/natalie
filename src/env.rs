@@ -1,5 +1,5 @@
 use crate::{
-    nat_rust_visit_cell, nat_rust_visit_value, read_outcome, write_outcome, RubyResult, Status, Value,
+    nat_rust_visit_cell, nat_rust_visit_value, read_outcome, RubyResult, Status, Value,
 };
 use core::ffi::c_void;
 use core::ptr::null_mut;
@@ -108,30 +108,40 @@ pub(crate) unsafe extern "C" fn nat_rust_find_env_exception(
     }
 }
 
-// Search the caller before a distinct outer environment. A chain with just
-// one next link can continue without growing the native stack.
-unsafe fn has_catch(
-    mut references: *const EnvReferences,
+/// # Safety
+///
+/// The tagged values must be live and the native exception slot initialized.
+pub(crate) unsafe fn catch_tags_equal(
+    tag: Value,
+    candidate: Value,
+    native_exception: *mut c_void,
+) -> RubyResult<bool> {
+    let mut payload = 0;
+    let status = unsafe { nat_rust_catch_tags_equal(tag, candidate, native_exception, &mut payload) };
+    Ok(read_outcome(status, payload)? != 0)
+}
+
+/// # Safety
+///
+/// The environment, its caller and outer chains, the tag, and the native
+/// exception slot must stay live throughout the lookup.
+pub(crate) unsafe fn has_catch(
+    mut current: *const c_void,
     tag: Value,
     native_exception: *mut c_void,
 ) -> RubyResult<bool> {
     loop {
-        let env = unsafe { &*references };
-        if env.has_catch {
-            let mut payload = 0;
-            let status =
-                unsafe { nat_rust_catch_tags_equal(tag, env.catch_tag, native_exception, &mut payload) };
-            if read_outcome(status, payload)? != 0 {
-                return Ok(true);
-            }
+        let env = unsafe { &*nat_rust_env_references(current) };
+        if env.has_catch && unsafe { catch_tags_equal(tag, env.catch_tag, native_exception) }? {
+            return Ok(true);
         }
+        // Search the caller before a distinct outer environment.
         let next = if env.caller.is_null() {
             env.outer
         } else if env.outer.is_null() || env.caller == env.outer {
             env.caller
         } else {
-            let caller = unsafe { nat_rust_env_references(env.caller) };
-            if unsafe { has_catch(caller, tag, native_exception) }? {
+            if unsafe { has_catch(env.caller, tag, native_exception) }? {
                 return Ok(true);
             }
             env.outer
@@ -139,23 +149,8 @@ unsafe fn has_catch(
         if next.is_null() {
             return Ok(false);
         }
-        references = unsafe { nat_rust_env_references(next) };
+        current = next;
     }
-}
-
-/// # Safety
-///
-/// The Env payload, its caller and outer chains, the tag, and the outcome
-/// slots must be live.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_env_has_catch(
-    references: *const EnvReferences,
-    tag: Value,
-    native_exception: *mut c_void,
-    payload: *mut u64,
-) -> Status {
-    let result = unsafe { has_catch(references, tag, native_exception) };
-    unsafe { write_outcome(result.map(u64::from), payload) }
 }
 
 /// # Safety

@@ -1,7 +1,6 @@
 #include <stdarg.h>
 
 #include "natalie.hpp"
-#include "natalie/llvm_runtime.hpp"
 #include "natalie/rust_runtime.hpp"
 #include <cstddef>
 #include <type_traits>
@@ -17,7 +16,6 @@ static_assert(offsetof(Rust::EnvReferences, has_match) == 88);
 extern "C" void nat_rust_init_env_references(Rust::EnvReferences *, Env *) noexcept;
 extern "C" void nat_rust_capture_env_references(Rust::EnvReferences *, const Rust::EnvReferences *) noexcept;
 extern "C" ExceptionObject *nat_rust_find_env_exception(const Rust::EnvReferences *) noexcept;
-extern "C" Rust::Status nat_rust_env_has_catch(const Rust::EnvReferences *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_trace_env_references(const Rust::EnvReferences *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
 Env::Env()
@@ -290,17 +288,6 @@ void Env::raise_type_error2(const Value obj, const char *expected) {
         raise("TypeError", "no implicit conversion of false into {}", expected);
     else
         raise("TypeError", "no implicit conversion of {} into {}", obj.klass()->inspect_module(), expected);
-}
-
-bool Env::has_catch(Value value) const {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_env_has_catch(&m_references, nat_llvm_pack(value), &native_exception, &payload);
-    return Rust::unwrap(status, payload, native_exception) != 0;
-}
-
-extern "C" Rust::Status nat_rust_catch_tags_equal(uint64_t tag, uint64_t candidate, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] { return Object::equal(nat_llvm_unpack(tag), nat_llvm_unpack(candidate)); }, native_exception, payload);
 }
 
 void Env::warn(String message) {
