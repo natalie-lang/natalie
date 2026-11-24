@@ -1,6 +1,52 @@
 require_relative '../spec_helper'
 
 describe 'regexp' do
+  describe 'checked matching' do
+    it 'coerces the position before the subject and keeps predicate match state' do
+      events = []
+      position = Object.new
+      position.define_singleton_method(:to_int) do
+        events << :position
+        1
+      end
+      subject = Object.new
+      subject.define_singleton_method(:to_str) do
+        events << :subject
+        GC.start
+        'éa'
+      end
+      /old/.match('old')
+      /\Ga/.match?(subject, position).should == true
+      $~[0].should == 'old'
+      /\Ga/.match(subject, position).begin(0).should == 1
+      $~[0].should == 'a'
+      events.should == %i[position subject position subject]
+    end
+
+    it 'propagates a non-local exit from the block with its match intact' do
+      ensured = false
+      result =
+        catch(:done) do
+          /é/.match('aé') do |match|
+            begin
+              GC.start
+              throw :done, match
+            ensure
+              ensured = true
+            end
+          end
+        end
+      result[0].should == 'é'
+      $~.should equal(result)
+      ensured.should == true
+    end
+
+    it 'coerces an explicit position even for a nil subject' do
+      -> { /./.match(nil, Object.new) }.should raise_error(TypeError)
+      -> { /./.match?(nil, Object.new) }.should raise_error(TypeError)
+    end
+  end
+
   it 'can be created with syntax' do
     r = /foo/
     r.should be_kind_of(Regexp)

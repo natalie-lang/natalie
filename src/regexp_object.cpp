@@ -1,4 +1,8 @@
 #include "natalie.hpp"
+#include "natalie/llvm_runtime.hpp"
+#include "natalie/rust_runtime.hpp"
+
+#include <memory>
 
 namespace Natalie {
 
@@ -449,96 +453,72 @@ Value RegexpObject::eqtilde(Env *env, Value other) {
     }
 }
 
-extern "C" ssize_t nat_rust_regexp_start_byte(const StringObject *, int64_t, bool clamp) noexcept;
+extern "C" Rust::Status nat_rust_regexp_match(Env *, Env *, uint64_t, uint64_t, uint64_t, bool, bool, Block *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_regexp_match_at_byte_offset(Env *, Env *, uint64_t, StringObject *, size_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-Value RegexpObject::match(Env *env, Value other, Optional<Value> start, Block *block) {
-    assert_initialized(env);
-
-    Env *caller_env = env->caller();
-    if (other.is_nil()) {
-        caller_env->clear_match();
-        return Value::nil();
-    }
-
-    if (other.is_symbol())
-        other = other.as_symbol()->to_s(env);
-    other.assert_type(env, Object::Type::String, "String");
-    StringObject *str_obj = other.as_string();
-
-    auto char_index = start ? IntegerMethods::convert_to_nat_int_t(env, start.value()) : 0;
-    str_obj->assert_valid_encoding(env);
-    ssize_t start_byte_index = 0;
-    if (start) {
-        start_byte_index = nat_rust_regexp_start_byte(str_obj, char_index, true);
-        if (start_byte_index < 0) {
-            caller_env->clear_match();
-            return Value::nil();
-        }
-    }
-
-    auto result = match_at_byte_offset(env, str_obj, start_byte_index);
-
-    if (block && !result.is_nil()) {
-        Value args[] = { result };
-        return block->run(env, Args(1, args), nullptr);
-    }
-
-    return result;
+extern "C" Rust::Status nat_rust_regexp_check_initialized(Env *env, uint64_t pattern, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        nat_llvm_unpack(pattern).as_regexp()->assert_initialized(env);
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
 }
 
-Value RegexpObject::match_at_byte_offset(Env *env, StringObject *str, size_t byte_index, bool reverse) {
-    assert_initialized(env);
+extern "C" Rust::Status nat_rust_regexp_match_input(Env *env, uint64_t subject, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto value = nat_llvm_unpack(subject);
+        return nat_llvm_pack(value.is_symbol() ? value.as_symbol()->to_s(env) : value.to_str2(env));
+    },
+        native_exception, payload);
+}
 
-    Env *caller_env = env->caller();
+extern "C" Rust::Status nat_rust_regexp_search(Env *env, uint64_t pattern, StringObject *string, size_t offset, bool reverse, bool capture, bool *failed_search, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto regexp = nat_llvm_unpack(pattern).as_regexp();
+        regexp->assert_initialized(env);
+        auto free_region = [](OnigRegion *region) { onig_region_free(region, true); };
+        std::unique_ptr<OnigRegion, decltype(free_region)> region(capture ? onig_region_new() : nullptr, free_region);
+        if (capture && !region)
+            throw std::bad_alloc {};
+        auto result = regexp->search(env, string, offset, region.get(), ONIG_OPTION_NONE, reverse);
+        if (result == ONIG_MISMATCH)
+            return nat_llvm_pack(capture ? Value::nil() : Value::False());
+        if (result < 0) {
+            if (failed_search)
+                *failed_search = true;
+            OnigUChar message[ONIG_MAX_ERROR_MESSAGE_LEN];
+            onig_error_code_to_str(message, result);
+            env->raise("RuntimeError", reinterpret_cast<char *>(message));
+        }
+        if (!capture)
+            return nat_llvm_pack(Value::True());
+        auto match = MatchDataObject::create(region.get(), string, regexp);
+        region.release();
+        return nat_llvm_pack(match);
+    },
+        native_exception, payload);
+}
 
-    OnigRegion *region = onig_region_new();
-    int result = search(env, str, byte_index, region, ONIG_OPTION_NONE, reverse);
+static Value regexp_match(Env *env, RegexpObject *pattern, Value subject, Optional<Value> start, Block *block, bool predicate) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_regexp_match(env, env->caller(), nat_llvm_pack(pattern), nat_llvm_pack(subject), nat_llvm_pack(start.value_or(Value::nil())), start.has_value(), predicate, block, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
 
-    if (result >= 0) {
-        auto match = MatchDataObject::create(region, str, this);
-        caller_env->set_last_match(match);
+Value RegexpObject::match(Env *env, Value other, Optional<Value> start, Block *block) {
+    return regexp_match(env, this, other, start, block, false);
+}
 
-        return match;
-    } else if (result == ONIG_MISMATCH) {
-        caller_env->clear_match();
-        onig_region_free(region, true);
-        return Value::nil();
-    } else {
-        caller_env->clear_match();
-        onig_region_free(region, true);
-        OnigUChar s[ONIG_MAX_ERROR_MESSAGE_LEN];
-        onig_error_code_to_str(s, result);
-        env->raise("RuntimeError", (char *)s);
-    }
+Value RegexpObject::match_at_byte_offset(Env *env, StringObject *string, size_t offset, bool reverse) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_regexp_match_at_byte_offset(env, env->caller(), nat_llvm_pack(this), string, offset, reverse, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 bool RegexpObject::has_match(Env *env, Value other, Optional<Value> start) {
-    assert_initialized(env);
-    if (other.is_nil())
-        return false;
-    if (other.is_symbol())
-        other = other.as_symbol()->to_s(env);
-
-    other.assert_type(env, Object::Type::String, "String");
-    StringObject *str_obj = other.as_string();
-
-    auto char_index = start ? IntegerMethods::convert_to_nat_int_t(env, start.value()) : 0;
-    str_obj->assert_valid_encoding(env);
-    auto start_index = nat_rust_regexp_start_byte(str_obj, char_index, false);
-    if (start_index < 0)
-        return false;
-
-    int result = search(env, str_obj, start_index, nullptr, ONIG_OPTION_NONE);
-
-    if (result >= 0) {
-        return true;
-    } else if (result == ONIG_MISMATCH) {
-        return false;
-    } else {
-        OnigUChar s[ONIG_MAX_ERROR_MESSAGE_LEN];
-        onig_error_code_to_str(s, result);
-        env->raise("RuntimeError", (char *)s);
-    }
+    return regexp_match(env, this, other, start, nullptr, true).is_truthy();
 }
 
 Value RegexpObject::named_captures(Env *env) const {

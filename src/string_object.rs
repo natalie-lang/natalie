@@ -1,6 +1,7 @@
 use crate::{
     args::nat_rust_argument_value, array_object::ArrayHandle, array_storage::{range_width, resolve_index},
     env::nat_rust_env_set_last_match,
+    regexp_object::match_at_byte_offset,
     instance_variables::allocate, nat_rust_visit_cell, object::nat_rust_value_is_frozen, read_outcome,
     read_value_outcome, write_outcome, write_value_outcome, Block, RubyResult, Status, Value,
 };
@@ -117,7 +118,7 @@ extern "C" {
         env: *mut c_void, string: *mut c_void, mode: StringIteration,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_validate_string_iteration(
+    fn nat_rust_check_string_encoding(
         env: *mut c_void, string: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_collect_string_element(
@@ -162,7 +163,7 @@ unsafe extern "C" fn nat_rust_iterate_string(
             IterationDestination::Block(unsafe { Block::new(env, block, native_exception) })
         } else if collect {
             if matches!(mode, StringIteration::Codepoint) {
-                let status = unsafe { nat_rust_validate_string_iteration(env, string, native_exception, &mut detail) };
+                let status = unsafe { nat_rust_check_string_encoding(env, string, native_exception, &mut detail) };
                 read_outcome(status, detail)?;
             }
             let capacity = if matches!(mode, StringIteration::Byte) {
@@ -205,10 +206,6 @@ unsafe extern "C" fn nat_rust_iterate_string(
 
 extern "C" {
     fn nat_rust_scan_pattern(env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_search_string_regexp(
-        env: *mut c_void, string: *mut c_void, pattern: Value, offset: usize, reverse: bool,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_scan_element(
         env: *mut c_void, value: Value, end: *mut usize, empty: *mut bool, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -253,10 +250,7 @@ unsafe extern "C" fn nat_rust_scan_string(
         let mut last = Value::NIL;
         let mut offset = 0;
         loop {
-            let status = unsafe {
-                nat_rust_search_string_regexp(env, string, pattern, offset, false, native_exception, &mut detail)
-            };
-            let matched = read_value_outcome(status, detail)?;
+            let matched = match_at_byte_offset(env, caller, pattern, string, offset, false, native_exception)?;
             if matched.is_nil() {
                 break;
             }
@@ -430,18 +424,13 @@ fn character_count(string: *mut c_void) -> usize {
     byte_character_index(string, unsafe { nat_rust_string_length(string) })
 }
 
-/// # Safety
-///
-/// The caller supplies a live String.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_regexp_start_byte(string: *mut c_void, index: i64, clamp: bool) -> isize {
+pub(crate) fn regexp_start_byte(string: *mut c_void, index: i64, clamp: bool) -> Option<usize> {
     let position = if index < 0 {
-        let Some(position) = resolve_index(character_count(string), index) else { return -1 };
-        position
+        resolve_index(character_count(string), index)?
     } else {
         index as usize
     };
-    character_byte_offset(string, position, clamp).map_or(-1, |offset| offset as isize)
+    character_byte_offset(string, position, clamp)
 }
 
 /// # Safety
@@ -515,10 +504,7 @@ unsafe extern "C" fn nat_rust_index_string(
             };
             let status = unsafe { nat_rust_check_search_regexp(env, string, needle, native_exception, &mut detail) };
             read_outcome(status, detail)?;
-            let status = unsafe {
-                nat_rust_search_string_regexp(env, string, needle, start, reverse, native_exception, &mut detail)
-            };
-            let matched = read_value_outcome(status, detail)?;
+            let matched = match_at_byte_offset(env, caller, needle, string, start, reverse, native_exception)?;
             (!matched.is_nil()).then(|| {
                 let mut end = 0;
                 unsafe { nat_rust_match_byte_span(matched, &mut end) }
@@ -543,7 +529,7 @@ unsafe extern "C" fn nat_rust_index_string(
 /// The caller keeps the receiver and argument live through coercion and allocation.
 #[no_mangle]
 unsafe extern "C" fn nat_rust_partition_string(
-    env: *mut c_void, string: *mut c_void, argument: Value, reverse: bool,
+    env: *mut c_void, caller: *mut c_void, string: *mut c_void, argument: Value, reverse: bool,
     native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
@@ -552,13 +538,10 @@ unsafe extern "C" fn nat_rust_partition_string(
         let separator = if regexp { null_mut() } else { coerce_string(env, argument, native_exception)? };
         let length = unsafe { nat_rust_string_length(string) };
         let span = if regexp {
-            let status = unsafe { nat_rust_validate_string_iteration(env, string, native_exception, &mut detail) };
+            let status = unsafe { nat_rust_check_string_encoding(env, string, native_exception, &mut detail) };
             read_outcome(status, detail)?;
             let offset = if reverse { length } else { 0 };
-            let status = unsafe {
-                nat_rust_search_string_regexp(env, string, argument, offset, reverse, native_exception, &mut detail)
-            };
-            let matched = read_value_outcome(status, detail)?;
+            let matched = match_at_byte_offset(env, caller, argument, string, offset, reverse, native_exception)?;
             if matched.is_nil() {
                 None
             } else {
@@ -902,7 +885,7 @@ extern "C" {
     ) -> Status;
 }
 
-fn coerce_string_index(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<i64> {
+pub(crate) fn coerce_string_index(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<i64> {
     if let Some(integer) = value.as_fixnum() {
         return Ok(integer);
     }

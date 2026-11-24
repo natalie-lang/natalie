@@ -28,6 +28,7 @@ mod module_object;
 mod object;
 mod once_cache;
 mod proc_object;
+mod regexp_object;
 mod string_object;
 mod symbol_object;
 mod throw_catch_exception;

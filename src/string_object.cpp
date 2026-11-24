@@ -217,7 +217,7 @@ extern "C" Rust::Status nat_rust_string_iteration_enumerator(Env *env, StringObj
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_validate_string_iteration(Env *env, StringObject *string, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_check_string_encoding(Env *env, StringObject *string, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         string->assert_valid_encoding(env);
         return Rust::Status::Ok;
@@ -982,13 +982,6 @@ extern "C" Rust::Status nat_rust_scan_pattern(Env *env, uint64_t argument, std::
         if (!pattern.is_regexp())
             pattern = RegexpObject::compile(env, GlobalEnv::the()->Regexp(), RegexpObject::quote(env, pattern.to_str(env)));
         return nat_llvm_pack(pattern);
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_search_string_regexp(Env *env, StringObject *string, uint64_t pattern, size_t offset, bool reverse, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(nat_llvm_unpack(pattern).as_regexp()->match_at_byte_offset(env, string, offset, reverse));
     },
         native_exception, payload);
 }
@@ -3915,7 +3908,7 @@ Value StringObject::chop_in_place(Env *env) {
     return remove_string_end(env, this, {}, true, true);
 }
 
-extern "C" Rust::Status nat_rust_partition_string(Env *, StringObject *, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_partition_string(Env *, Env *, StringObject *, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" bool nat_rust_value_is_regexp(uint64_t value) noexcept {
     return nat_llvm_unpack(value).is_regexp();
@@ -3930,7 +3923,7 @@ extern "C" size_t nat_rust_match_byte_span(uint64_t value, size_t *end) noexcept
 static Value partition_string(Env *env, StringObject *string, Value separator, bool reverse) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
-    auto status = nat_rust_partition_string(env, string, nat_llvm_pack(separator), reverse, &native_exception, &payload);
+    auto status = nat_rust_partition_string(env, env->caller(), string, nat_llvm_pack(separator), reverse, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 

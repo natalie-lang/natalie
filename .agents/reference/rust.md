@@ -391,6 +391,10 @@ boundary.
 - String character counts, regexp starting positions, and MatchData
   character spans share the Rust traversal of encoding boundaries. The
   native encoding objects still decode each character.
+- Rust drives `Regexp#match`, `Regexp#match?`, and shared byte-offset
+  matching. It orders coercion and validation, publishes match state, and
+  yields MatchData through the checked block path. The native bridge runs
+  Onigmo and owns the region until a MatchData object takes it.
 - Rust computes the retained byte range for both sides of string trimming
   from decoded codepoints and copies or compacts the retained bytes. The
   native bridge validates the encoding, allocates the output for copies, or
