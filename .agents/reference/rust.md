@@ -168,7 +168,7 @@ boundary.
   and visits cells through the current virtual interface. The worklist grows
   outside the Ruby heap and can accept more cells while tracing children.
 - Rust walks occupied slots during sweep and decides which cells to reclaim.
-  C++ still owns cell destruction and the heap's allocation counters.
+  C++ still owns cell destruction.
 - Rust initializes each heap block's slot metadata and owns its free list
   and occupancy map. C++ constructs and destroys cells in place. Rust hides
   a slot from root scans before destruction and publishes it for reuse after
@@ -178,6 +178,9 @@ boundary.
   and searches an address-sorted registry before the collector examines a
   potential root. Sweep follows a separate registration chain so adding a
   block cannot reorder the chain already being traversed.
+- Rust selects the allocation size class, tracks heap-wide free capacity,
+  and schedules automatic collection. The bridge runs collection under
+  the existing heap lock and maintains the native allocation profiler.
 - The same Rust class-variable lookup serves reads and inherited writes.
   The bridge resolves the lexical scope and accesses the existing tables.
 - Rust uses the same parameter table to reflect method and proc signatures.

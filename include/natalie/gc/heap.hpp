@@ -24,8 +24,6 @@ public:
     NAT_MAKE_NONCOPYABLE(Heap);
 
     constexpr static int initial_blocks_per_allocator = 10;
-    constexpr static int min_percent_free_triggers_collection = 5;
-    constexpr static int check_free_percentage_every = 1000;
 
     static Heap &the() {
         if (s_instance)
@@ -100,20 +98,7 @@ private:
 
     std::array<Allocator *, 5> m_allocators;
 
-    Allocator &find_allocator_of_size(size_t size) {
-        if (size <= 64)
-            return *m_allocators[0];
-        else if (size <= 128)
-            return *m_allocators[1];
-        else if (size <= 256)
-            return *m_allocators[2];
-        else if (size <= 512)
-            return *m_allocators[3];
-        else if (size <= 1024)
-            return *m_allocators[4];
-        fprintf(stderr, "No allocator found for size %zu\n", size);
-        NAT_UNREACHABLE();
-    }
+    Allocator &find_allocator_of_size(size_t size);
 
     void visit_roots_from_asan_fake_stack(Cell::Visitor &, Cell *);
     void visit_roots(Cell::Visitor &);
@@ -130,9 +115,12 @@ private:
 
     bool m_gc_enabled { false };
     bool m_collect_all_at_exit { false };
-    size_t m_free_cells { 0 };
-    size_t m_total_cells { 0 };
-    size_t m_allocations_without_collection_count { 0 };
+    // Keep this C ABI layout in sync with HeapAllocationState in src/gc.rs.
+    struct {
+        size_t free_cells { 0 };
+        size_t total_cells { 0 };
+        size_t allocations_since_check { 0 };
+    } m_allocation;
     uintptr_t m_lowest_pointer_address { 0 };
     uintptr_t m_highest_pointer_address { 0 };
 };

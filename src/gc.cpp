@@ -101,7 +101,7 @@ void Heap::collect() {
     // Only collect on the main thread for now.
     if (!ThreadObject::current()->is_main()) {
 #ifdef NAT_GC_PRINT_STATS
-        printf("GC::collect() called but not on main thread... m_free_cells=%zu m_total_cells=%zu (%zu pct)\n", m_free_cells, m_total_cells, m_free_cells * 100 / m_total_cells);
+        printf("GC::collect() called but not on main thread... m_free_cells=%zu m_total_cells=%zu (%zu pct)\n", m_allocation.free_cells, m_allocation.total_cells, m_allocation.total_cells ? m_allocation.free_cells * 100 / m_allocation.total_cells : 0);
 #endif
         return;
     }
@@ -162,7 +162,6 @@ void Heap::collect() {
 struct SweepBlock {
     HeapBlock *block;
     Allocator *allocator;
-    size_t *heap_free_cells;
 };
 
 // Keep these layouts in sync with SweepCell and SweepStats in src/gc.rs.
@@ -177,7 +176,7 @@ struct SweepStats {
     size_t dead;
 };
 
-extern "C" Rust::Status nat_rust_sweep_block(SweepBlock *, const bool *, size_t, SweepStats *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_sweep_block(SweepBlock *, void *, const bool *, size_t, SweepStats *, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_read_sweep_cell(SweepBlock *sweep, size_t index, SweepCell *state, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
@@ -200,7 +199,6 @@ extern "C" Rust::Status nat_rust_reclaim_sweep_cell(SweepBlock *sweep, Cell *cel
         block->return_cell_to_free_list(cell);
         if (!had_free)
             sweep->allocator->add_free_block(block);
-        ++*sweep->heap_free_cells;
         return Rust::Status::Ok;
     },
         native_exception, payload);
@@ -225,10 +223,10 @@ void Heap::sweep() {
 
     for (auto allocator : m_allocators) {
         for (auto block = allocator->first_block(); block; block = block->next_registered_block()) {
-            SweepBlock sweep { block, allocator, &m_free_cells };
+            SweepBlock sweep { block, allocator };
             std::exception_ptr native_exception;
             uint64_t payload = NIL_VALUE;
-            auto status = nat_rust_sweep_block(&sweep, block->m_slots.occupied, block->total_count(), stats, &native_exception, &payload);
+            auto status = nat_rust_sweep_block(&sweep, &m_allocation, block->m_slots.occupied, block->total_count(), stats, &native_exception, &payload);
             Rust::unwrap(status, payload, native_exception);
         }
     }
@@ -236,6 +234,25 @@ void Heap::sweep() {
 #ifdef NAT_GC_PRINT_STATS
     printf("GC sweep complete. Live objects: %zu (%zu bytes); Dead objects: %zu (%zu bytes)\n", totals.live, totals.live * sizeof(Cell), totals.dead, totals.dead * sizeof(Cell));
 #endif
+}
+
+extern "C" size_t nat_rust_heap_size_class(size_t) noexcept;
+// Keep these tags in sync with AllocationAction in src/gc.rs.
+enum class AllocationAction : uint8_t {
+    None,
+    Collect,
+    CollectAndReset,
+};
+extern "C" AllocationAction nat_rust_prepare_heap_allocation(void *, bool, bool) noexcept;
+extern "C" void nat_rust_finish_heap_allocation_check(void *) noexcept;
+extern "C" void nat_rust_heap_block_added(void *, size_t) noexcept;
+
+Allocator &Heap::find_allocator_of_size(size_t size) {
+    auto index = nat_rust_heap_size_class(size);
+    if (index < m_allocators.size())
+        return *m_allocators[index];
+    fprintf(stderr, "No allocator found for size %zu\n", size);
+    NAT_UNREACHABLE();
 }
 
 void *Heap::allocate(size_t size) {
@@ -254,24 +271,22 @@ void *Heap::allocate(size_t size) {
     if (allocator.total_cells() == 0)
         allocator.add_multiple_blocks(initial_blocks_per_allocator);
 
-    if (m_gc_enabled) {
 #ifdef NAT_GC_DEBUG_ALWAYS_COLLECT
-        collect();
+    constexpr bool always_collect = true;
 #else
-
-        if (m_allocations_without_collection_count++ >= check_free_percentage_every) {
-            if (m_free_cells * 100 / m_total_cells < min_percent_free_triggers_collection)
-                collect();
-            m_allocations_without_collection_count = 0;
-        }
+    constexpr bool always_collect = false;
 #endif
-    }
+    auto action = nat_rust_prepare_heap_allocation(&m_allocation, m_gc_enabled, always_collect);
+    if (action != AllocationAction::None)
+        collect();
+    if (action == AllocationAction::CollectAndReset)
+        nat_rust_finish_heap_allocation_check(&m_allocation);
 
     return allocator.allocate();
 }
 
 extern "C" bool nat_rust_link_free_block(void **, void *) noexcept;
-extern "C" Cell *nat_rust_allocate_from_free_block(void **) noexcept;
+extern "C" Cell *nat_rust_allocate_from_free_block(void **, void *) noexcept;
 
 void Allocator::add_free_block(HeapBlock *block) {
     if (nat_rust_link_free_block(&m_first_free_block, &block->m_slots))
@@ -281,11 +296,10 @@ void Allocator::add_free_block(HeapBlock *block) {
 void *Allocator::allocate() {
     if (!m_first_free_block)
         add_heap_block();
-    auto cell = nat_rust_allocate_from_free_block(&m_first_free_block);
+    auto cell = nat_rust_allocate_from_free_block(&m_first_free_block, &Heap::the().m_allocation);
     assert(cell);
     new (cell) Cell();
     --m_free_cells;
-    --Heap::the().m_free_cells;
     return cell;
 }
 
@@ -322,8 +336,7 @@ void Allocator::add_heap_block() {
     add_free_block(block);
     m_free_cells += cell_count_per_block();
     auto &heap = Heap::the();
-    heap.m_free_cells += cell_count_per_block();
-    heap.m_total_cells += cell_count_per_block();
+    nat_rust_heap_block_added(&heap.m_allocation, cell_count_per_block());
     heap.m_lowest_pointer_address = std::min(heap.m_lowest_pointer_address, reinterpret_cast<uintptr_t>(block));
     heap.m_highest_pointer_address = std::max(heap.m_highest_pointer_address, reinterpret_cast<uintptr_t>(block) + HEAP_BLOCK_SIZE);
 }

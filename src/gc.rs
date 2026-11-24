@@ -25,6 +25,90 @@ pub(crate) struct SweepStats {
     dead: usize,
 }
 
+#[repr(C)]
+pub(crate) struct HeapAllocationState {
+    free_cells: usize,
+    total_cells: usize,
+    allocations_since_check: usize,
+}
+
+#[repr(u8)]
+pub(crate) enum AllocationAction {
+    None,
+    Collect,
+    CollectAndReset,
+}
+
+#[no_mangle]
+pub(crate) extern "C" fn nat_rust_heap_size_class(size: usize) -> usize {
+    match size {
+        0..=64 => 0,
+        65..=128 => 1,
+        129..=256 => 2,
+        257..=512 => 3,
+        513..=1024 => 4,
+        _ => usize::MAX,
+    }
+}
+
+/// # Safety
+///
+/// The heap lock protects the initialized allocation state.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_prepare_heap_allocation(
+    allocation: *mut HeapAllocationState,
+    enabled: bool,
+    always_collect: bool,
+) -> AllocationAction {
+    const CHECK_INTERVAL: usize = 1_000;
+    const MIN_FREE_PERCENT: usize = 5;
+
+    if !enabled {
+        return AllocationAction::None;
+    }
+    if always_collect {
+        return AllocationAction::Collect;
+    }
+    let state = unsafe { &mut *allocation };
+    let previous_count = state.allocations_since_check;
+    state.allocations_since_check = previous_count.wrapping_add(1);
+    if previous_count < CHECK_INTERVAL {
+        return AllocationAction::None;
+    }
+    let free_percent = state.free_cells.wrapping_mul(100).checked_div(state.total_cells);
+    if free_percent.is_some_and(|percent| percent < MIN_FREE_PERCENT) {
+        // The caller resets the counter after collection completes.
+        return AllocationAction::CollectAndReset;
+    }
+    state.allocations_since_check = 0;
+    AllocationAction::None
+}
+
+/// # Safety
+///
+/// The heap lock protects the initialized allocation state and the scheduled
+/// collection has completed.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_finish_heap_allocation_check(
+    allocation: *mut HeapAllocationState,
+) {
+    unsafe { (*allocation).allocations_since_check = 0 };
+}
+
+/// # Safety
+///
+/// The heap lock protects the initialized allocation state and the new slots
+/// have been registered with the allocator.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_heap_block_added(
+    allocation: *mut HeapAllocationState,
+    added_cells: usize,
+) {
+    let state = unsafe { &mut *allocation };
+    state.free_cells = state.free_cells.wrapping_add(added_cells);
+    state.total_cells = state.total_cells.wrapping_add(added_cells);
+}
+
 // Keep the occupancy capacity in sync with HEAP_CELL_COUNT_MAX.
 const MAX_BLOCK_SLOTS: usize = 32 * 1024 / 64;
 
@@ -247,6 +331,7 @@ pub(crate) unsafe extern "C" fn nat_rust_link_free_block(
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_allocate_from_free_block(
     head: *mut *mut BlockSlots,
+    allocation: *mut HeapAllocationState,
 ) -> *mut c_void {
     let Some(slots) = (unsafe { head.read().as_mut() }) else {
         return core::ptr::null_mut();
@@ -256,6 +341,10 @@ pub(crate) unsafe extern "C" fn nat_rust_allocate_from_free_block(
         unsafe { head.write(slots.next_free_block) };
         slots.next_free_block = core::ptr::null_mut();
         slots.on_free_list = false;
+    }
+    if !cell.is_null() {
+        let state = unsafe { &mut *allocation };
+        state.free_cells = state.free_cells.wrapping_sub(1);
     }
     cell
 }
@@ -368,6 +457,7 @@ extern "C" {
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_sweep_block(
     sweep: *mut c_void,
+    allocation: *mut HeapAllocationState,
     occupied: *const bool,
     length: usize,
     stats: *mut SweepStats,
@@ -399,6 +489,8 @@ pub(crate) unsafe extern "C" fn nat_rust_sweep_block(
             if !matches!(status, Status::Ok) {
                 return status;
             }
+            let state = unsafe { &mut *allocation };
+            state.free_cells = state.free_cells.wrapping_add(1);
             if let Some(stats) = unsafe { stats.as_mut() } {
                 stats.dead = stats.dead.wrapping_add(1);
             }
