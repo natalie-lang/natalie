@@ -892,6 +892,29 @@ describe 'string' do
       string = +"a\x00bc"
       string.bytesplice(1, 2, string, 0, 3).should equal(string)
       string.bytes.should == [97, 97, 0, 98, 99]
+
+      string = +"a\x00bc"
+      string.bytesplice(0, 1, string, 1, 2).should equal(string)
+      string.bytes.should == [0, 98, 0, 98, 99]
+    end
+
+    it 'can delete every byte using an empty slice of the receiver' do
+      string = +"a\x00bc"
+      string.bytesplice(0, string.bytesize, string, 1, 0).should equal(string)
+      string.should == ''
+      string.encoding.should == Encoding::UTF_8
+      (string << 'z').should == 'z'
+    end
+
+    it 'checks frozen state after coercion before committing the new bytes' do
+      string = +'xyz'
+      replacement = Object.new
+      replacement.define_singleton_method(:to_str) do
+        string.freeze
+        'z'
+      end
+      -> { string.bytesplice(1, 1, replacement) }.should raise_error(FrozenError)
+      string.should == 'xyz'
     end
 
     it 'checks live bounds after replacement coercion changes the receiver' do

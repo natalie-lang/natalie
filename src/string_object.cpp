@@ -1960,24 +1960,12 @@ extern "C" Rust::Status nat_rust_string_byte_edit_error(Env *env, ByteEditError 
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_apply_bytesplice(Env *env, StringObject *string, size_t start, size_t count, StringObject *replacement, size_t source_start, size_t source_count, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_write_string_buffer(StringObject *string, EncodingObject *encoding, size_t size, const void *context, void (*write)(const void *, char *), std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
-        // Coercion may have frozen the receiver after the initial check.
-        if (string->is_frozen())
-            string->assert_not_frozen(env);
-        auto encoding = EncodingObject::compatible(string, replacement);
-        if (!encoding)
-            string->encoding()->raise_compatibility_error(env, replacement->encoding());
-
-        String updated;
-        if (start)
-            updated.append(string->c_str(), start);
-        if (source_count)
-            updated.append(replacement->c_str() + source_start, source_count);
-        auto tail = start + count;
-        if (tail < string->length())
-            updated.append(string->c_str() + tail, string->length() - tail);
-
+        String updated(size, '\0');
+        auto *bytes = const_cast<char *>(updated.c_str());
+        write(context, bytes);
+        bytes[size] = '\0';
         string->set_str(std::move(updated));
         string->set_encoding(encoding);
         string->force_validity(StringObject::Validity::Unknown);

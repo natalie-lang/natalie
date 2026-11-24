@@ -384,9 +384,10 @@ boundary.
 - Rust resolves byte slice indices and widths, sharing signed index and
   range arithmetic with Array. It normalizes ranges against the original
   length and clamps the slice to the live bytes after endpoint coercion.
-  Rust also resolves both byte splice ranges and checks their character
-  boundaries. The native bridge assembles the replacement from both
-  strings before committing the new storage and encoding.
+  Rust also resolves both byte splice ranges, checks their character
+  boundaries, and copies the prefix, replacement slice, and suffix into a
+  separate buffer. The native bridge allocates the buffer and installs it
+  with the chosen encoding after the copy.
 - Rust resolves single-byte indices for getbyte and setbyte. For setbyte,
   it keeps the resolved offset across value coercion and checks the live
   receiver before handing the edit to the native storage bridge.

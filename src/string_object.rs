@@ -1,6 +1,6 @@
 use crate::{
     args::nat_rust_argument_value, array_object::ArrayHandle, array_storage::{range_width, resolve_index},
-    instance_variables::allocate, nat_rust_visit_cell, read_outcome,
+    instance_variables::allocate, nat_rust_visit_cell, object::nat_rust_value_is_frozen, read_outcome,
     read_value_outcome, write_outcome, write_value_outcome, Block, RubyResult, Status, Value,
 };
 use core::ffi::{c_char, c_int, c_void};
@@ -598,11 +598,61 @@ extern "C" {
         env: *mut c_void, error: ByteEditError, detail: u64,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_apply_bytesplice(
-        env: *mut c_void, string: *mut c_void, start: usize, count: usize,
-        replacement: *mut c_void, source_start: usize, source_count: usize,
+    fn nat_rust_write_string_buffer(
+        string: *mut c_void, encoding: *mut c_void, size: usize, context: *const c_void,
+        write: unsafe extern "C" fn(*const c_void, *mut u8),
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
+}
+
+struct ByteSpan {
+    bytes: *const u8,
+    length: usize,
+}
+
+unsafe extern "C" fn write_byte_splice(context: *const c_void, mut output: *mut u8) {
+    for part in unsafe { &*context.cast::<[ByteSpan; 3]>() } {
+        if part.length != 0 {
+            unsafe {
+                memcpy(output.cast(), part.bytes.cast(), part.length);
+                output = output.add(part.length);
+            }
+        }
+    }
+}
+
+// Both spans have already been checked against the live strings.
+fn splice_string_bytes(
+    env: *mut c_void, string: *mut c_void, target: (usize, usize),
+    replacement: *mut c_void, source: (usize, usize), native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let mut detail = 0;
+    // Argument coercion may have frozen the receiver since the first check.
+    if unsafe { nat_rust_value_is_frozen(Value::from_bits(string as u64)) } {
+        let status = unsafe { nat_rust_prepare_string_trim(env, string, false, true, native_exception, &mut detail) };
+        read_outcome(status, detail)?;
+    }
+    let encoding = compatible_string_encoding(env, string, replacement, native_exception)?;
+    let (start, count) = target;
+    let (source_start, source_count) = source;
+    let length = unsafe { nat_rust_string_length(string) };
+    let size = joined_string_size(env, length.wrapping_sub(count), source_count, native_exception)?;
+    let tail = start.wrapping_add(count);
+    let bytes = unsafe { nat_rust_string_bytes(string) };
+    // The bridge allocates only native memory and commits after the copy.
+    // Both source buffers stay valid, including when they are the same buffer.
+    let parts = [
+        ByteSpan { bytes, length: start },
+        ByteSpan { bytes: unsafe { nat_rust_string_bytes(replacement).add(source_start) }, length: source_count },
+        ByteSpan { bytes: unsafe { bytes.add(tail) }, length: length.wrapping_sub(tail) },
+    ];
+    let status = unsafe {
+        nat_rust_write_string_buffer(
+            string, encoding, size, (&parts as *const [ByteSpan; 3]).cast(), write_byte_splice,
+            native_exception, &mut detail,
+        )
+    };
+    read_value_outcome(status, detail)
 }
 
 struct ByteSpliceBounds {
@@ -711,13 +761,7 @@ impl ByteSplice {
         } else {
             (0, unsafe { nat_rust_string_length(replacement) })
         };
-        let status = unsafe {
-            nat_rust_apply_bytesplice(
-                self.env, string, start, count, replacement, source_start, source_count,
-                self.native_exception, &mut detail,
-            )
-        };
-        read_value_outcome(status, detail)
+        splice_string_bytes(self.env, string, (start, count), replacement, (source_start, source_count), self.native_exception)
     }
 }
 
@@ -1114,11 +1158,7 @@ unsafe extern "C" fn nat_rust_string_insert(
         if offset == length {
             append_string(env, receiver, operand, native_exception)?;
         } else {
-            joined_string_size(env, length, count, native_exception)?;
-            let status = unsafe {
-                nat_rust_apply_bytesplice(env, receiver, offset, 0, operand, 0, count, native_exception, &mut detail)
-            };
-            read_outcome(status, detail)?;
+            splice_string_bytes(env, receiver, (offset, 0), operand, (0, count), native_exception)?;
         }
         Ok(Value::from_bits(receiver as u64))
     })();
@@ -1197,11 +1237,7 @@ unsafe extern "C" fn nat_rust_concat_strings(
         if prepend {
             let length = unsafe { nat_rust_string_length(operand) };
             if length != 0 {
-                joined_string_size(env, unsafe { nat_rust_string_length(receiver) }, length, native_exception)?;
-                let status = unsafe {
-                    nat_rust_apply_bytesplice(env, receiver, 0, 0, operand, 0, length, native_exception, &mut detail)
-                };
-                read_outcome(status, detail)?;
+                splice_string_bytes(env, receiver, (0, 0), operand, (0, length), native_exception)?;
             }
         } else {
             append_string(env, receiver, operand, native_exception)?;
