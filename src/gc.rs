@@ -45,6 +45,111 @@ pub(crate) struct BlockSlots {
     occupied: [bool; MAX_BLOCK_SLOTS],
 }
 
+#[repr(C)]
+pub(crate) struct BlockRegistry {
+    by_address: *mut *mut c_void,
+    first: *mut c_void,
+    count: usize,
+    capacity: usize,
+}
+
+impl BlockRegistry {
+    fn lower_bound(&self, address: usize) -> usize {
+        let mut start = 0;
+        let mut end = self.count;
+        while start < end {
+            let middle = start.wrapping_add(end.wrapping_sub(start) / 2);
+            let block = unsafe { self.by_address.add(middle).read() };
+            if (block as usize) < address {
+                start = middle.wrapping_add(1);
+            } else {
+                end = middle;
+            }
+        }
+        start
+    }
+
+    fn grow(&mut self) -> bool {
+        const MAX_BLOCKS: usize = isize::MAX as usize / size_of::<*mut c_void>();
+        if self.capacity == MAX_BLOCKS {
+            return false;
+        }
+        let capacity = self.capacity.saturating_mul(2).max(16).min(MAX_BLOCKS);
+        let bytes = capacity.wrapping_mul(size_of::<*mut c_void>());
+        let blocks = unsafe { realloc(self.by_address.cast(), bytes) }.cast::<*mut c_void>();
+        if blocks.is_null() {
+            return false;
+        }
+        self.by_address = blocks;
+        self.capacity = capacity;
+        true
+    }
+}
+
+/// # Safety
+///
+/// The size is the nonzero power-of-two block alignment and allocation size.
+/// The caller constructs the block in the returned storage and frees it
+/// with the C allocator after destruction.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_allocate_block_memory(size: usize) -> *mut c_void {
+    unsafe { aligned_alloc(size, size) }
+}
+
+/// # Safety
+///
+/// The caller holds the heap lock and passes a live, unregistered heap block
+/// and its writable link slot. Blocks stay live while in the registry.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_register_heap_block(
+    registry: *mut BlockRegistry,
+    block: *mut c_void,
+    next: *mut *mut c_void,
+) -> bool {
+    let registry = unsafe { &mut *registry };
+    if registry.count == registry.capacity && !registry.grow() {
+        return false;
+    }
+    let index = registry.lower_bound(block as usize);
+    let following = registry.count.wrapping_sub(index);
+    let insertion = unsafe { registry.by_address.add(index) };
+    unsafe {
+        memmove(
+            insertion.add(1).cast(),
+            insertion.cast(),
+            following.wrapping_mul(size_of::<*mut c_void>()),
+        );
+        insertion.write(block);
+        next.write(registry.first);
+    }
+    // Prepending leaves a sweep already walking the chain undisturbed.
+    registry.first = block;
+    registry.count = registry.count.wrapping_add(1);
+    true
+}
+
+/// # Safety
+///
+/// The initialized registry is live under the heap lock. The candidate is
+/// only compared by address.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_has_heap_block(
+    registry: *const BlockRegistry,
+    block: *const c_void,
+) -> bool {
+    let registry = unsafe { &*registry };
+    let index = registry.lower_bound(block as usize);
+    index < registry.count && unsafe { registry.by_address.add(index).read().cast_const() == block }
+}
+
+/// # Safety
+///
+/// The caller destroys the registry exactly once after its blocks are gone.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_drop_block_registry(registry: *mut BlockRegistry) {
+    unsafe { free((*registry).by_address.cast()) };
+}
+
 impl BlockSlots {
     fn take_free_slot(&mut self) -> *mut c_void {
         let node = self.free_list;
@@ -228,6 +333,8 @@ pub(crate) unsafe extern "C" fn nat_rust_next_occupied_slot(
 }
 
 extern "C" {
+    fn aligned_alloc(alignment: usize, size: usize) -> *mut c_void;
+    fn memmove(destination: *mut c_void, source: *const c_void, size: usize) -> *mut c_void;
     fn memset(address: *mut c_void, value: c_int, size: usize) -> *mut c_void;
     fn realloc(address: *mut c_void, size: usize) -> *mut c_void;
     fn free(address: *mut c_void);

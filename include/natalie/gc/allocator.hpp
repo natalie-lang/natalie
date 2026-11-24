@@ -7,7 +7,6 @@
 
 #include "natalie/gc/heap_block.hpp"
 #include "natalie/macros.hpp"
-#include "tm/hashmap.hpp"
 
 namespace Natalie {
 
@@ -20,12 +19,7 @@ public:
     Allocator(size_t cell_size)
         : m_cell_size { cell_size } { }
 
-    ~Allocator() {
-        for (auto block : m_blocks) {
-            block.first->~HeapBlock();
-            free(block.first);
-        }
-    }
+    ~Allocator();
 
     size_t cell_size() const {
         return m_cell_size;
@@ -36,7 +30,7 @@ public:
     }
 
     size_t total_cells() {
-        return m_blocks.size() * cell_count_per_block();
+        return m_blocks.count * cell_count_per_block();
     }
 
     size_t free_cells() const {
@@ -44,7 +38,7 @@ public:
     }
 
     short int free_cells_percentage() {
-        if (m_blocks.is_empty())
+        if (m_blocks.count == 0)
             return 0;
         return m_free_cells * 100 / total_cells();
     }
@@ -53,21 +47,13 @@ public:
 
     void add_free_block(HeapBlock *);
 
-    bool is_my_block(HeapBlock *candidate_block) {
-        return m_blocks.get(candidate_block) != nullptr;
-    }
+    bool is_my_block(HeapBlock *) const;
 
-    auto begin() {
-        return m_blocks.begin();
-    }
-
-    auto end() {
-        return m_blocks.end();
-    }
+    HeapBlock *first_block() const { return m_blocks.first; }
 
     void unmark_all_cells_in_all_blocks() {
-        for (auto block : *this) {
-            block.first->unmark_all_cells();
+        for (auto block = first_block(); block; block = block->next_registered_block()) {
+            block->unmark_all_cells();
         }
     }
 
@@ -82,11 +68,17 @@ public:
     }
 
 private:
-    HeapBlock *add_heap_block();
+    void add_heap_block();
 
     size_t m_cell_size;
     size_t m_free_cells { 0 };
-    Hashmap<HeapBlock *> m_blocks {};
+    // Keep this C ABI layout in sync with BlockRegistry in src/gc.rs.
+    struct {
+        HeapBlock **by_address { nullptr };
+        HeapBlock *first { nullptr };
+        size_t count { 0 };
+        size_t capacity { 0 };
+    } m_blocks;
     void *m_first_free_block { nullptr };
 };
 

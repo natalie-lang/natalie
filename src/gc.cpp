@@ -224,8 +224,7 @@ void Heap::sweep() {
 #endif
 
     for (auto allocator : m_allocators) {
-        for (auto block_pair : *allocator) {
-            auto *block = block_pair.first;
+        for (auto block = allocator->first_block(); block; block = block->next_registered_block()) {
             SweepBlock sweep { block, allocator, &m_free_cells };
             std::exception_ptr native_exception;
             uint64_t payload = NIL_VALUE;
@@ -290,10 +289,36 @@ void *Allocator::allocate() {
     return cell;
 }
 
-HeapBlock *Allocator::add_heap_block() {
-    auto *block = reinterpret_cast<HeapBlock *>(aligned_alloc(HEAP_BLOCK_SIZE, HEAP_BLOCK_SIZE));
-    new (block) HeapBlock(m_cell_size);
-    m_blocks.set(block);
+extern "C" void *nat_rust_allocate_block_memory(size_t) noexcept;
+extern "C" bool nat_rust_register_heap_block(void *, HeapBlock *, HeapBlock **) noexcept;
+extern "C" bool nat_rust_has_heap_block(const void *, const HeapBlock *) noexcept;
+extern "C" void nat_rust_drop_block_registry(void *) noexcept;
+
+Allocator::~Allocator() {
+    auto block = first_block();
+    while (block) {
+        auto next = block->next_registered_block();
+        block->~HeapBlock();
+        free(block);
+        block = next;
+    }
+    nat_rust_drop_block_registry(&m_blocks);
+}
+
+bool Allocator::is_my_block(HeapBlock *candidate) const {
+    return nat_rust_has_heap_block(&m_blocks, candidate);
+}
+
+void Allocator::add_heap_block() {
+    auto memory = nat_rust_allocate_block_memory(HEAP_BLOCK_SIZE);
+    if (!memory)
+        throw std::bad_alloc {};
+    auto block = new (memory) HeapBlock(m_cell_size);
+    if (!nat_rust_register_heap_block(&m_blocks, block, &block->m_next_registered_block)) {
+        block->~HeapBlock();
+        free(block);
+        throw std::bad_alloc {};
+    }
     add_free_block(block);
     m_free_cells += cell_count_per_block();
     auto &heap = Heap::the();
@@ -301,7 +326,6 @@ HeapBlock *Allocator::add_heap_block() {
     heap.m_total_cells += cell_count_per_block();
     heap.m_lowest_pointer_address = std::min(heap.m_lowest_pointer_address, reinterpret_cast<uintptr_t>(block));
     heap.m_highest_pointer_address = std::max(heap.m_highest_pointer_address, reinterpret_cast<uintptr_t>(block) + HEAP_BLOCK_SIZE);
-    return block;
 }
 
 void Heap::return_cell_to_free_list(Cell *cell) {
@@ -312,8 +336,7 @@ void Heap::return_cell_to_free_list(Cell *cell) {
 size_t Heap::total_allocations() const {
     size_t count = 0;
     for (auto allocator : m_allocators) {
-        for (auto block_pair : *allocator) {
-            auto *block = block_pair.first;
+        for (auto block = allocator->first_block(); block; block = block->next_registered_block()) {
             count += block->used_count();
         }
     }
@@ -323,8 +346,7 @@ size_t Heap::total_allocations() const {
 void Heap::dump(bool only_large) const {
     nat_int_t allocation_count = 0;
     for (auto allocator : m_allocators) {
-        for (auto block_pair : *allocator) {
-            auto *block = block_pair.first;
+        for (auto block = allocator->first_block(); block; block = block->next_registered_block()) {
             for (auto cell : *block) {
                 if (only_large && !cell->is_large())
                     continue;

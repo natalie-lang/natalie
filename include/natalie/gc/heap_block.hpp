@@ -48,6 +48,7 @@ public:
     size_t free_count() const { return m_slots.free_count; }
     size_t total_count() const { return m_slots.total_count; }
     size_t used_count() const { return total_count() - free_count(); }
+    HeapBlock *next_registered_block() const { return m_next_registered_block; }
 
     class iterator {
     public:
@@ -122,6 +123,7 @@ private:
         bool on_free_list;
         bool occupied[HEAP_CELL_COUNT_MAX];
     } m_slots;
+    HeapBlock *m_next_registered_block { nullptr };
     alignas(Cell) char m_memory[];
 };
 

@@ -174,7 +174,10 @@ boundary.
   a slot from root scans before destruction and publishes it for reuse after
   destruction returns.
 - Rust links blocks with free slots into a per-allocator list and removes a
-  block when its last slot is allocated. C++ still registers new heap blocks.
+  block when its last slot is allocated. Rust allocates aligned block memory
+  and searches an address-sorted registry before the collector examines a
+  potential root. Sweep follows a separate registration chain so adding a
+  block cannot reorder the chain already being traversed.
 - The same Rust class-variable lookup serves reads and inherited writes.
   The bridge resolves the lexical scope and accesses the existing tables.
 - Rust uses the same parameter table to reflect method and proc signatures.
