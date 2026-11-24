@@ -53,14 +53,21 @@ ModuleObject::~ModuleObject() {
     nat_rust_cvar_table_drop(m_class_vars);
 }
 
+extern "C" Rust::Status nat_rust_module_initialize(Env *, uint64_t self, Block *, std::exception_ptr *, uint64_t *) noexcept;
+
+Rust::Status ModuleObject::initialize_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 0);
+        return nat_rust_module_initialize(env, nat_llvm_pack(self), block, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
 Value ModuleObject::initialize(Env *env, Block *block) {
-    if (block) {
-        Value self = this;
-        block->set_self(self); // TODO thread-safe?
-        Value args[] = { self };
-        block->run(env, Args(1, args), nullptr);
-    }
-    return this;
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = nat_rust_module_initialize(env, nat_llvm_pack(this), block, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value ModuleObject::include(Env *env, Args &&args) {

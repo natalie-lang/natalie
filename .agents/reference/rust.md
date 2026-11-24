@@ -161,6 +161,10 @@ boundary.
   ancestor walk. The bridge reads chain nodes and fills Ruby arrays.
 - `Class#superclass` skips internal include and prepend nodes in Rust.
   Class declarations use the same checked lookup when validating a reopening.
+- Rust validates superclass candidates for new classes and runs the shared
+  class and module initializer block with its new receiver. The native bridge
+  allocates class cells, sets up their superclass and singleton class, and
+  prepares the diagnostics.
 - Method listings walk the same chain in Rust and select names by their
   effective visibility. Rust owns the symbol-keyed method tables, copies
   their entries, and traces their method cells. Included modules share the

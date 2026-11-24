@@ -328,9 +328,7 @@ ClassObject *Object::singleton_class(Env *env, Value self) {
 }
 
 ClassObject *Object::subclass(Env *env, Value superclass, const char *name) {
-    if (!superclass.is_class())
-        env->raise("TypeError", "superclass must be an instance of Class (given an instance of {})", superclass.klass()->inspect_module());
-    return superclass.as_class()->subclass(env, name);
+    return ClassObject::subclass_from_value(env, superclass, name);
 }
 
 void Object::extend_once(Env *env, ModuleObject *module) {

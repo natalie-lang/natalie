@@ -216,6 +216,37 @@ class CompilerTest < Minitest::Test
     assert_includes ir, 'call i32 @nat_llvm_with_singleton_checked'
   end
 
+  def test_class_and_module_initializers_run_blocks_and_propagate_exits
+    assert_program(<<~RUBY, "[true, true]\n[true, true]\n[:ensured, :exited]\n[:ensured, :exited]\n")
+      parent = Class.new
+      klass = Class.new(parent) do |receiver|
+        GC.start
+        p [equal?(receiver), superclass.equal?(parent)]
+        :ignored
+      end
+      mod = Module.new do |receiver|
+        GC.start
+        @initialized = equal?(receiver)
+        :ignored
+      end
+      p [klass.superclass.equal?(parent), mod.instance_variable_get(:@initialized)]
+
+      [Class, Module].each do |type|
+        events = []
+        result = catch(:initializer_exit) do
+          type.new do
+            begin
+              throw :initializer_exit, :exited
+            ensure
+              events << :ensured
+            end
+          end
+        end
+        p events << result
+      end
+    RUBY
+  end
+
   def test_type_declarations_reopen_autoloaded_types_and_propagate_load_exits
     Dir.mktmpdir('natalie-llvm-autoload') do |dir|
       klass = File.join(dir, 'class.rb')

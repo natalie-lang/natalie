@@ -4,11 +4,12 @@ use crate::{
     instance_variables::SymbolTable,
     lexical_scope,
     method::{cache_method, cached_method, table_method, MethodCache, MethodTable, TableMethod},
-    Status, Value,
+    write_value_outcome, Block, RubyResult, Status, Value,
 };
 use core::ffi::{c_int, c_void};
 
 extern "C" {
+    fn nat_rust_set_block_self(block: *mut c_void, receiver: Value);
     fn nat_rust_methods_table(module: *mut c_void) -> *const c_void;
     fn nat_rust_reflected_method_visibility(
         list: *mut c_void,
@@ -37,6 +38,36 @@ extern "C" {
         module: *mut c_void,
         table: *mut *const c_void,
     ) -> *mut c_void;
+}
+
+pub(crate) unsafe fn initialize(
+    env: *mut c_void,
+    receiver: Value,
+    block: *mut c_void,
+    native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    if !block.is_null() {
+        unsafe { nat_rust_set_block_self(block, receiver) };
+        let mut block = unsafe { Block::new(env, block, native_exception) };
+        block.run(&[receiver])?;
+    }
+    Ok(receiver)
+}
+
+/// # Safety
+///
+/// The environment, receiver and optional block must remain live across the
+/// callback. Both outcome slots must be writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_module_initialize(
+    env: *mut c_void,
+    receiver: Value,
+    block: *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let outcome = unsafe { initialize(env, receiver, block, native_exception) };
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 /// # Safety

@@ -506,7 +506,7 @@ gen.static_binding_as_instance_method('BasicObject', 'method_missing', 'Object',
 gen.binding('Binding', 'source_location', 'BindingObject', 'source_location', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
 
 gen.undefine_instance_method('Class', 'module_function')
-gen.binding('Class', 'initialize', 'ClassObject', 'initialize', argc: 0..1, pass_env: true, pass_block: true, return_type: :Value, visibility: :private)
+gen.static_binding_as_instance_method('Class', 'initialize', 'ClassObject', 'initialize_checked', argc: 0..1, pass_env: true, pass_block: true, return_type: :checked, visibility: :private)
 gen.binding('Class', 'superclass', 'ClassObject', 'superclass', argc: 0, pass_env: true, pass_block: false, return_type: :ObjectPointer)
 gen.binding('Class', 'singleton_class?', 'ClassObject', 'is_singleton', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
 
@@ -1156,7 +1156,7 @@ gen.binding('Method', 'to_proc', 'MethodObject', 'to_proc', argc: 0, pass_env: t
 gen.binding('Method', 'unbind', 'MethodObject', 'unbind', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
 
 gen.static_binding_as_class_method('Module', 'nesting', 'ModuleObject', 'nesting', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'initialize', 'ModuleObject', 'initialize', argc: 0, pass_env: true, pass_block: true, return_type: :Value, visibility: :private)
+gen.static_binding_as_instance_method('Module', 'initialize', 'ModuleObject', 'initialize_checked', argc: 0, pass_env: true, pass_block: true, return_type: :checked, visibility: :private)
 gen.binding('Module', '<', 'ModuleObject', 'lt', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
 gen.binding('Module', '<=', 'ModuleObject', 'lte', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
 gen.binding('Module', '<=>', 'ModuleObject', 'cmp', argc: 1, pass_env: true, pass_block: false, return_type: :Value)

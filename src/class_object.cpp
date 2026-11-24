@@ -29,31 +29,101 @@ ClassObject *ClassObject::superclass(Env *env) {
     return parent.is_nil() ? nullptr : parent.as_class();
 }
 
-Value ClassObject::initialize(Env *env, Optional<Value> superclass_arg, Block *block) {
-    if (m_is_initialized)
-        env->raise("TypeError", "already initialized class");
-    auto superclass = superclass_arg.value_or(GlobalEnv::the()->Object());
+extern "C" bool nat_rust_read_superclass_traits(uint64_t value, bool *singleton) noexcept {
+    auto superclass = nat_llvm_unpack(value);
     if (!superclass.is_class())
-        env->raise("TypeError", "superclass must be an instance of Class (given an instance of {})", superclass.klass()->inspect_module());
-    superclass.as_class()->initialize_subclass(this, env, "", superclass.as_class()->object_type());
-    ModuleObject::initialize(env, block);
-    return this;
+        return false;
+    *singleton = superclass.as_class()->is_singleton();
+    return true;
+}
+
+// Keep these tags in sync with src/class_object.rs.
+enum class ClassInitializationError : uint32_t {
+    AlreadyInitialized,
+    NonClassSuperclass,
+    ClassSuperclass,
+    SingletonSuperclass,
+};
+
+extern "C" Rust::Status nat_rust_class_initialization_error(Env *env, uint64_t superclass_bits, ClassInitializationError error, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        switch (error) {
+        case ClassInitializationError::AlreadyInitialized:
+            env->raise("TypeError", "already initialized class");
+        case ClassInitializationError::NonClassSuperclass:
+            env->raise("TypeError", "superclass must be an instance of Class (given an instance of {})", nat_llvm_unpack(superclass_bits).klass()->inspect_module());
+        case ClassInitializationError::ClassSuperclass:
+            env->raise("TypeError", "can't make subclass of Class");
+        case ClassInitializationError::SingletonSuperclass:
+            env->raise("TypeError", "can't make subclass of singleton class");
+        }
+        NAT_UNREACHABLE();
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_apply_class_superclass(Env *env, uint64_t self, uint64_t superclass, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto *parent = nat_llvm_unpack(superclass).as_class();
+        parent->initialize_subclass_without_checks(nat_llvm_unpack(self).as_class(), env, "", parent->object_type());
+        return self;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_validate_superclass(Env *, uint64_t superclass, uint64_t class_class, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_class_initialize(Env *, uint64_t self, bool initialized, uint64_t superclass, uint64_t class_class, Block *, std::exception_ptr *, uint64_t *) noexcept;
+
+ClassObject *ClassObject::validate_superclass(Env *env, Value superclass) {
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = nat_rust_validate_superclass(env, nat_llvm_pack(superclass), nat_llvm_pack(GlobalEnv::the()->Class()), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_class();
+}
+
+Rust::Status ClassObject::initialize_checked(Env *env, Optional<Value> superclass, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    auto *global = GlobalEnv::the();
+    return nat_rust_class_initialize(env, nat_llvm_pack(this), m_is_initialized, nat_llvm_pack(superclass.value_or(global->Object())), nat_llvm_pack(global->Class()), block, native_exception, payload);
+}
+
+Rust::Status ClassObject::initialize_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_between(env, 0, 1);
+        Optional<Value> superclass;
+        if (args.size() != 0)
+            superclass = args[0];
+        return self.as_class()->initialize_checked(env, superclass, block, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+Value ClassObject::initialize(Env *env, Optional<Value> superclass, Block *block) {
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = initialize_checked(env, superclass, block, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 ClassObject *ClassObject::subclass(Env *env, String name, Type object_type) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    validate_superclass(env, this);
+    return allocate_subclass(env, std::move(name), object_type);
+}
 
+ClassObject *ClassObject::subclass_from_value(Env *env, Value superclass, const char *name) {
+    auto *parent = validate_superclass(env, superclass);
+    return parent->allocate_subclass(env, name, parent->object_type());
+}
+
+ClassObject *ClassObject::allocate_subclass(Env *env, String name, Type object_type) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     ClassObject *subclass = ClassObject::create(klass());
-    initialize_subclass(subclass, env, name, object_type);
+    initialize_subclass_without_checks(subclass, env, std::move(name), object_type);
     return subclass;
 }
 
 void ClassObject::initialize_subclass(ClassObject *subclass, Env *env, String name, Optional<Type> object_type) {
-    if (this == GlobalEnv::the()->Class())
-        env->raise("TypeError", "can't make subclass of Class");
-    if (m_is_singleton)
-        env->raise("TypeError", "can't make subclass of singleton class");
-    initialize_subclass_without_checks(subclass, env, name, object_type);
+    validate_superclass(env, this);
+    initialize_subclass_without_checks(subclass, env, std::move(name), object_type);
 }
 
 void ClassObject::initialize_subclass_without_checks(ClassObject *subclass, Env *env, const String name, Optional<Type> object_type) {

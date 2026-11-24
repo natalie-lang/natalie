@@ -42,6 +42,7 @@ public:
     }
 
     ClassObject *subclass(Env *, String, Type);
+    static ClassObject *subclass_from_value(Env *, Value, const char *);
 
     void initialize_subclass(ClassObject *, Env *, String, Optional<Type> = {});
     void initialize_subclass_without_checks(ClassObject *, Env *, String, Optional<Type> = {});
@@ -52,6 +53,7 @@ public:
     Type object_type() { return m_object_type; }
 
     Value initialize(Env *, Optional<Value>, Block *);
+    static Rust::Status initialize_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     using AllocFunc = Value (*)(Env *, Value);
     AllocFunc alloc_func() const { return m_alloc_func; }
@@ -88,6 +90,10 @@ protected:
         , m_is_initialized { other.m_is_initialized } { }
 
 private:
+    static ClassObject *validate_superclass(Env *, Value);
+    ClassObject *allocate_subclass(Env *, String, Type);
+    Rust::Status initialize_checked(Env *, Optional<Value>, Block *, std::exception_ptr *, uint64_t *) noexcept;
+
     Type m_object_type { Type::Object };
     bool m_is_singleton { false };
     bool m_is_initialized { false };

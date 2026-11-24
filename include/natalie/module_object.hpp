@@ -58,6 +58,7 @@ public:
     static Value nesting(Env *);
 
     Value initialize(Env *, Block *);
+    static Rust::Status initialize_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     Value include(Env *, Args &&args);
     void include_once(Env *, ModuleObject *);

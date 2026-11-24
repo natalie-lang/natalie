@@ -69,6 +69,10 @@ void Block::set_self(Value self) {
     nat_rust_set_block_receiver(m_references, nat_llvm_pack(self));
 }
 
+extern "C" void nat_rust_set_block_self(Block *block, uint64_t self) noexcept {
+    block->set_self(nat_llvm_unpack(self));
+}
+
 void Block::visit_children(Visitor &visitor) const {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
