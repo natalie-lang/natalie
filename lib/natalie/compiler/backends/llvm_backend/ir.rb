@@ -45,8 +45,8 @@ module Natalie
           declare void @nat_llvm_global_set(ptr, ptr, i64)
           declare i64 @nat_llvm_hash(ptr, i64, ptr)
           declare i64 @nat_llvm_range(ptr, i64, i64, i32)
-          declare i64 @nat_llvm_ivar_get(ptr, i64, ptr)
-          declare void @nat_llvm_ivar_set(ptr, i64, ptr, i64)
+          declare i32 @nat_llvm_ivar_get_checked(ptr, i64, ptr, ptr)
+          declare i32 @nat_llvm_ivar_set_checked(ptr, i64, ptr, i64, ptr)
           declare void @nat_llvm_const_set(ptr, i64, ptr, i64, i32)
           declare i32 @nat_llvm_define_type_checked(ptr, i64, i64, ptr, i64, ptr, i32, i32, ptr)
           declare i32 @nat_llvm_load_checked(ptr, ptr, ptr, i32, i64, ptr)
@@ -92,7 +92,7 @@ module Natalie
           declare i64 @nat_llvm_undef_method(ptr, i64, i64)
           declare i32 @nat_llvm_is_defined_checked(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr)
           declare void @nat_llvm_method_defined(ptr, i64, ptr, i32)
-          declare void @nat_llvm_ivar_defined(ptr, i64, ptr)
+          declare i32 @nat_llvm_ivar_defined_checked(ptr, i64, ptr, ptr)
           declare void @nat_llvm_global_defined(ptr, ptr)
           declare i64 @nat_llvm_last_match(ptr)
           declare i64 @nat_llvm_array_empty(i64)
@@ -584,10 +584,15 @@ module Natalie
         end
 
         def push_checked_call(function, arguments)
+          payload = checked_call(function, arguments)
+          push(value("load volatile i64, ptr #{payload}"))
+        end
+
+        def checked_call(function, arguments)
           payload = slot('outcome')
           status = value("call i32 @#{function}(#{arguments}, ptr #{payload})")
           check_outcome(status, payload)
-          push(value("load volatile i64, ptr #{payload}"))
+          payload
         end
 
         def check_outcome(status, payload)

@@ -302,12 +302,21 @@ extern "C" uint64_t nat_llvm_range(Env *env, uint64_t begin, uint64_t end, int e
     return nat_llvm_pack(RangeObject::create(env, nat_llvm_unpack(begin), nat_llvm_unpack(end), exclude));
 }
 
-extern "C" uint64_t nat_llvm_ivar_get(Env *env, uint64_t self, const char *name) {
-    return nat_llvm_pack(Object::ivar_get(env, nat_llvm_unpack(self), SymbolObject::intern(name)));
+extern "C" Rust::Status nat_llvm_ivar_get_checked(Env *env, uint64_t self, const char *name, uint64_t *payload) {
+    return Rust::capture_ruby_exit([&] {
+        *payload = nat_llvm_pack(Object::ivar_get(env, nat_llvm_unpack(self), SymbolObject::intern(name)));
+        return Rust::Status::Ok;
+    },
+        payload);
 }
 
-extern "C" void nat_llvm_ivar_set(Env *env, uint64_t self, const char *name, uint64_t value) {
-    Object::ivar_set(env, nat_llvm_unpack(self), SymbolObject::intern(name), nat_llvm_unpack(value));
+extern "C" Rust::Status nat_llvm_ivar_set_checked(Env *env, uint64_t self, const char *name, uint64_t value, uint64_t *payload) {
+    return Rust::capture_ruby_exit([&] {
+        Object::ivar_set(env, nat_llvm_unpack(self), SymbolObject::intern(name), nat_llvm_unpack(value));
+        *payload = NIL_VALUE;
+        return Rust::Status::Ok;
+    },
+        payload);
 }
 
 extern "C" void nat_llvm_const_set(Env *env, uint64_t ns, const char *name, uint64_t value, int strict) {
@@ -712,9 +721,16 @@ extern "C" void nat_llvm_method_defined(Env *env, uint64_t receiver, const char 
         throw ExceptionObject::create();
 }
 
-extern "C" void nat_llvm_ivar_defined(Env *env, uint64_t self, const char *name) {
-    if (!Object::ivar_defined(env, nat_llvm_unpack(self), SymbolObject::intern(name)))
-        throw ExceptionObject::create();
+extern "C" Rust::Status nat_llvm_ivar_defined_checked(Env *env, uint64_t self, const char *name, uint64_t *payload) {
+    return Rust::capture_ruby_exit([&] {
+        if (Object::ivar_defined(env, nat_llvm_unpack(self), SymbolObject::intern(name))) {
+            *payload = NIL_VALUE;
+            return Rust::Status::Ok;
+        }
+        *payload = reinterpret_cast<uintptr_t>(ExceptionObject::create());
+        return Rust::Status::RubyException;
+    },
+        payload);
 }
 
 extern "C" void nat_llvm_global_defined(Env *env, const char *name) {

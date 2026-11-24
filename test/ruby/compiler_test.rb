@@ -1830,6 +1830,49 @@ class CompilerTest < Minitest::Test
     )
   end
 
+  def test_instance_variable_instructions_propagate_checked_outcomes
+    code = <<~'RUBY'
+      class Slot
+        def write(value, log)
+          @value = value
+        ensure
+          log << [defined?(@value), @value]
+        end
+      end
+
+      log = []
+      slot = Slot.new
+      p slot.write(:stored, log)
+      p slot.write(nil, log)
+      slot.freeze
+      begin
+        slot.write(false, log)
+      rescue FrozenError => error
+        p error.class
+      end
+
+      class ThrowingSlot < Slot
+        def inspect
+          throw :inspect, :from_inspect
+        end
+      end
+
+      slot = ThrowingSlot.new.freeze
+      p catch(:inspect) { slot.write(false, log) }
+      p log
+    RUBY
+    assert_program(code, <<~OUTPUT)
+      :stored
+      nil
+      FrozenError
+      :from_inspect
+      [["instance-variable", :stored], ["instance-variable", nil], ["instance-variable", nil], [nil, nil]]
+    OUTPUT
+    ir, stderr, status = run_cli('--emit-llvm', '-e', code)
+    assert status.success?, stderr
+    %w[get set defined].each { |operation| assert_includes ir, "call i32 @nat_llvm_ivar_#{operation}_checked" }
+  end
+
   def test_nested_and_escaping_closures_share_locals
     assert_program(
       'def counter(n); proc { |step| n = n + step; GC.start; n }; end; c = counter(10); p c.call(2); p c.call(3); x = 0; 2.times { 3.times { x = x + 1 } }; p x',
