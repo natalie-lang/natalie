@@ -71,11 +71,22 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_array_stage_set_operand(
+    fn nat_rust_array_stage_operand(
         env: *mut c_void,
         args: *const c_void,
         index: usize,
         staged: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_array_create(
+        capacity: usize,
+        handle: *mut ArrayHandle,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_array_product_size_error(
+        env: *mut c_void,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -427,7 +438,7 @@ fn contains_eql(array: &ArrayHandle, block: &Block, item: Value) -> RubyResult<b
     Ok(false)
 }
 
-fn stage_set_operand(
+fn stage_operand(
     staged: &ArrayHandle,
     args: *const c_void,
     index: usize,
@@ -435,11 +446,102 @@ fn stage_set_operand(
 ) -> RubyResult<usize> {
     let mut payload = 0;
     let status = unsafe {
-        nat_rust_array_stage_set_operand(
+        nat_rust_array_stage_operand(
             block.env, args, index, staged.owner, block.native_exception, &mut payload,
         )
     };
     Ok(read_outcome(status, payload)? as usize)
+}
+
+fn product_size_error(block: &Block) -> RubyResult<Value> {
+    let mut payload = 0;
+    let status = unsafe {
+        nat_rust_array_product_size_error(block.env, block.native_exception, &mut payload)
+    };
+    read_value_outcome(status, payload)
+}
+
+fn product(receiver: Value, args: *const c_void, count: usize, block: &mut Block) -> RubyResult<Value> {
+    let (operands, _) = ArrayHandle::create(count.wrapping_add(1), block)?;
+    operands.store(block, 0, receiver)?;
+    let mut index = 0;
+    while index < count {
+        stage_operand(&operands, args, index, block)?;
+        index = index.wrapping_add(1);
+    }
+
+    let width = operands.len();
+    let mut combinations = 1usize;
+    index = 0;
+    while index < width {
+        let Some(operand) = operands.get(index).and_then(ArrayHandle::from_value) else {
+            return product_size_error(block);
+        };
+        let Some(size) = combinations.checked_mul(operand.len()) else {
+            return product_size_error(block);
+        };
+        combinations = size;
+        if combinations == 0 {
+            break;
+        }
+        index = index.wrapping_add(1);
+    }
+    if combinations > MAX_CAPACITY {
+        return product_size_error(block);
+    }
+
+    let (rows, result) = ArrayHandle::create(combinations, block)?;
+    let mut iteration = 0;
+    while iteration < combinations {
+        let (row, row_value) = ArrayHandle::create(width, block)?;
+        let mut remaining = iteration;
+        let mut stride = combinations;
+        let mut column = 0;
+        while column < width {
+            let Some(operand) = operands.get(column).and_then(ArrayHandle::from_value) else {
+                return product_size_error(block);
+            };
+            let Some(next_stride) = stride.checked_div(operand.len()) else {
+                return product_size_error(block);
+            };
+            stride = next_stride;
+            let Some(index) = remaining.checked_div(stride) else {
+                return product_size_error(block);
+            };
+            let Some(value) = operand.get(index) else {
+                return product_size_error(block);
+            };
+            row.store(block, column, value)?;
+            remaining = remaining.wrapping_sub(index.wrapping_mul(stride));
+            column = column.wrapping_add(1);
+        }
+        rows.store(block, iteration, row_value)?;
+        iteration = iteration.wrapping_add(1);
+    }
+    if block.block.is_null() {
+        return Ok(result);
+    }
+    each(&rows, block)?;
+    Ok(receiver)
+}
+
+/// # Safety
+///
+/// The runtime must provide a live environment and argument frame, an optional
+/// block, and valid native exception and result slots.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_product(
+    env: *mut c_void,
+    receiver: Value,
+    args: *const c_void,
+    count: usize,
+    block: *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let mut block = unsafe { Block::new(env, block, native_exception) };
+    let result = product(receiver, args, count, &mut block);
+    unsafe { write_value_outcome(result, payload) }
 }
 
 fn prepare_set(small: bool, block: &Block) -> RubyResult<(ArrayHandle, Value)> {
@@ -487,7 +589,7 @@ fn union(
     if let Some(staged) = staged {
         let mut index = 0;
         while index < count {
-            total = total.saturating_add(stage_set_operand(staged, args, index, block)?);
+            total = total.saturating_add(stage_operand(staged, args, index, block)?);
             index = index.wrapping_add(1);
         }
     }
@@ -568,7 +670,7 @@ fn difference(
     if let Some(staged) = staged {
         let mut index = 0;
         while index < count {
-            let length = stage_set_operand(staged, args, index, block)?;
+            let length = stage_operand(staged, args, index, block)?;
             if large_receiver && length > SMALL_ARRAY_LEN {
                 if let Some(array) = staged.get(index).and_then(ArrayHandle::from_value) {
                     let hash = build_set(&array, block)?;
@@ -1116,6 +1218,15 @@ pub(crate) struct ArrayHandle {
 impl ArrayHandle {
     fn null() -> Self {
         Self { owner: core::ptr::null_mut(), storage: core::ptr::null_mut() }
+    }
+
+    fn create(capacity: usize, block: &Block) -> RubyResult<(Self, Value)> {
+        let mut handle = Self::null();
+        let mut payload = 0;
+        let status = unsafe {
+            nat_rust_array_create(capacity, &mut handle, block.native_exception, &mut payload)
+        };
+        Ok((handle, read_value_outcome(status, payload)?))
     }
 
     pub(crate) fn from_value(value: Value) -> Option<Self> {

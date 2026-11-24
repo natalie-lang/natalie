@@ -1648,6 +1648,23 @@ describe 'array' do
     end
   end
 
+  describe '#product' do
+    it 'retains converted operands while the next conversion suspends' do
+      first = Object.new
+      first.define_singleton_method(:to_ary) { [String.new('first')] }
+      second = Object.new
+      second.define_singleton_method(:to_ary) do
+        Fiber.yield(:paused)
+        [String.new('second')]
+      end
+
+      fiber = Fiber.new { [0, 1].product(first, second) }
+      fiber.resume.should == :paused
+      GC.start
+      fiber.resume.should == [[0, 'first', 'second'], [1, 'first', 'second']]
+    end
+  end
+
   describe '#join' do
     it 'returns an empty string for an empty array' do
       [].join(',').should == ''

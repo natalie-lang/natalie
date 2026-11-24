@@ -1309,13 +1309,38 @@ Value ArrayObject::uniq_in_place(Env *env, Block *block) {
 
 extern "C" Rust::Status nat_rust_array_union(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const ArrayHandle *, const Args *, size_t, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_array_stage_set_operand(Env *env, const Args *args, size_t index, ArrayObject *staged, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_array_stage_operand(Env *env, const Args *args, size_t index, ArrayObject *staged, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         auto *source = (*args)[index].to_ary(env);
         staged->push(source);
         return source->size();
     },
         native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_array_create(size_t capacity, ArrayHandle *handle, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto *array = ArrayObject::create(capacity);
+        *handle = ArrayHandle::from(array);
+        return nat_llvm_pack(array);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_array_product_size_error(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        env->raise("RangeError", "too big to product");
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_array_product(Env *, uint64_t receiver, const Args *, size_t count, Block *, std::exception_ptr *, uint64_t *) noexcept;
+
+Value ArrayObject::product(Env *env, Args &&args, Block *block) {
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_array_product(env, nat_llvm_pack(this), &args, args.size(), block, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 extern "C" bool nat_rust_array_handle_from_value(uint64_t operand, ArrayHandle *handle) noexcept {

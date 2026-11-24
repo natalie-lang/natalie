@@ -281,54 +281,6 @@ Value ArrayObject::one(Env *env, Args &&args, Block *block) {
     return result;
 }
 
-Value ArrayObject::product(Env *env, Args &&args, Block *block) {
-    Vector<ArrayObject *> arrays;
-    arrays.push(this);
-    for (size_t i = 0; i < args.size(); ++i)
-        arrays.push(args[i].to_ary(env));
-
-    constexpr size_t max_size_t = std::numeric_limits<size_t>::max();
-    size_t number_of_combinations = 1;
-    for (auto &item : arrays) {
-        if (item->size() == 0) {
-            number_of_combinations = 0;
-            break;
-        }
-
-        if (max_size_t / number_of_combinations < item->size())
-            env->raise("RangeError", "too big to product");
-
-        number_of_combinations *= item->size();
-    }
-
-    ArrayObject *products = ArrayObject::create(number_of_combinations);
-    for (size_t iteration = 0; iteration < number_of_combinations; ++iteration) {
-        ArrayObject *product = ArrayObject::create(arrays.size());
-        size_t remaining_iterations = iteration;
-        size_t block_size = number_of_combinations;
-
-        for (size_t i = 0; i < arrays.size(); i++) {
-            auto item = arrays[i];
-
-            block_size /= item->size();
-            size_t times = remaining_iterations / block_size;
-            product->push(item->at(times));
-
-            remaining_iterations -= times * block_size;
-        }
-
-        products->push(product);
-    }
-
-    if (block) {
-        if (products->size() > 0)
-            products->each(env, block);
-        return this;
-    }
-
-    return products;
-}
-
 Value ArrayObject::to_h(Env *env, Block *block) {
     // FIXME: this is not exactly the way ruby does it
     auto Enumerable = GlobalEnv::the()->Object()->const_fetch("Enumerable"_s).as_module();

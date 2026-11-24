@@ -198,6 +198,9 @@ boundary.
 - `Array#join` uses the fiber's recursion stack and reads the live Array
   after each conversion. The bridge performs Ruby coercions and applies
   string encoding rules.
+- `Array#product` stages converted operands in a traced Array. Rust checks
+  the combination count, builds rows in order, and yields the completed
+  rows for the block form.
 - Rust sorts a private Array copy so comparison cannot invalidate its
   indices. The bridge installs the sorted buffer for `sort!` after success
   and checks whether a comparator froze the receiver. For `sort_by!`, Rust
