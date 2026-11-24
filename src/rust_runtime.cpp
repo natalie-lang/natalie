@@ -3,6 +3,14 @@
 
 namespace Natalie::Rust {
 
+extern "C" Status nat_rust_visit_cell(Cell::Visitor *visitor, const Cell *child, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return capture_status([&] {
+        visitor->visit(child);
+        return Status::Ok;
+    },
+        native_exception, payload);
+}
+
 extern "C" Status nat_rust_visit_value(Cell::Visitor *visitor, uint64_t bits, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return capture_status([&] {
         visitor->visit(nat_llvm_unpack(bits));

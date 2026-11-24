@@ -124,14 +124,6 @@ void Constant::autoload(Env *env, Value self, ModuleObject *owner) {
     Rust::unwrap(status, payload, native_exception);
 }
 
-extern "C" Rust::Status nat_rust_visit_constant_cell(Cell::Visitor *visitor, const Cell *child, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        visitor->visit(child);
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
 void Constant::visit_children(Visitor &visitor) const {
     std::exception_ptr native_exception;
     uint64_t payload = NIL_VALUE;

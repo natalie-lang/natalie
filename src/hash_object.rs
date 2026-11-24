@@ -1,6 +1,6 @@
 use crate::array_object::fetch_into_array;
 use crate::{
-    nat_rust_visit_value, read_outcome, read_value_outcome, write_outcome, write_value_outcome,
+    nat_rust_visit_cell, nat_rust_visit_value, read_outcome, read_value_outcome, write_outcome, write_value_outcome,
     Block, RubyResult, Status, Value,
 };
 use core::ffi::c_void;
@@ -16,19 +16,97 @@ pub(crate) struct HashDefault {
 const _: () = assert!(core::mem::size_of::<HashDefault>() <= 16);
 const _: () = assert!(core::mem::align_of::<HashDefault>() <= 8);
 
-// Keep in sync with HashKey::Links in hash_object.hpp. The links point to
-// GC cells so a cursor holding a removed entry keeps its successor reachable.
-#[repr(C)]
-struct HashKeyLinks {
+// The C++ HashKey cell provides aligned inline storage. The order links
+// point to cell starts so a cursor can keep a removed successor reachable.
+#[derive(Clone, Copy)]
+pub(crate) struct HashKeyData {
     prev: *mut c_void,
     next: *mut c_void,
     bucket_next: *mut c_void,
     hash: usize,
     removed: bool,
+    key: Value,
+    value: Value,
 }
 
-unsafe fn key_links(node: *mut c_void, offset: usize) -> *mut HashKeyLinks {
+const _: () = assert!(core::mem::size_of::<HashKeyData>() <= 56);
+const _: () = assert!(core::mem::align_of::<HashKeyData>() <= 8);
+
+unsafe fn key_data(node: *mut c_void, offset: usize) -> *mut HashKeyData {
     unsafe { node.cast::<u8>().add(offset).cast() }
+}
+
+// These entry points require initialized storage except when initializing it.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_key_init(
+    data: *mut HashKeyData,
+    key: Value,
+    value: Value,
+    hash: usize,
+) {
+    unsafe {
+        data.write(HashKeyData {
+            prev: core::ptr::null_mut(),
+            next: core::ptr::null_mut(),
+            bucket_next: core::ptr::null_mut(),
+            hash,
+            removed: false,
+            key,
+            value,
+        })
+    };
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_key_copy(
+    destination: *mut HashKeyData,
+    source: *const HashKeyData,
+) {
+    unsafe { destination.write(source.read()) };
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_entry_key(data: *const HashKeyData) -> Value {
+    unsafe { (*data).key }
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_entry_value(data: *const HashKeyData) -> Value {
+    unsafe { (*data).value }
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_set_entry_value(data: *mut HashKeyData, value: Value) {
+    unsafe { (*data).value = value };
+}
+
+/// # Safety
+///
+/// The initialized entry, visitor, and both outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_trace_entry(
+    data: *const HashKeyData,
+    visitor: *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let prev = unsafe { (*data).prev };
+    let next = unsafe { (*data).next };
+    let key = unsafe { (*data).key };
+    let value = unsafe { (*data).value };
+    let status = unsafe { nat_rust_visit_cell(visitor, prev, native_exception, payload) };
+    if !matches!(status, Status::Ok) {
+        return status;
+    }
+    let status = unsafe { nat_rust_visit_cell(visitor, next, native_exception, payload) };
+    if !matches!(status, Status::Ok) {
+        return status;
+    }
+    let status = unsafe { nat_rust_visit_value(visitor, key, native_exception, payload) };
+    if !matches!(status, Status::Ok) {
+        return status;
+    }
+    unsafe { nat_rust_visit_value(visitor, value, native_exception, payload) }
 }
 
 /// # Safety
@@ -39,10 +117,10 @@ unsafe fn key_links(node: *mut c_void, offset: usize) -> *mut HashKeyLinks {
 pub(crate) unsafe extern "C" fn nat_rust_hash_link_key(
     head: *mut *mut c_void,
     node: *mut c_void,
-    links_offset: usize,
+    data_offset: usize,
 ) {
     let first = unsafe { head.read() };
-    let links = unsafe { key_links(node, links_offset) };
+    let links = unsafe { key_data(node, data_offset) };
     if first.is_null() {
         unsafe {
             (*links).prev = node;
@@ -52,12 +130,12 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_link_key(
         return;
     }
 
-    let first_links = unsafe { key_links(first, links_offset) };
+    let first_links = unsafe { key_data(first, data_offset) };
     let last = unsafe { (*first_links).prev };
     unsafe {
         (*links).prev = last;
         (*links).next = first;
-        (*key_links(last, links_offset)).next = node;
+        (*key_data(last, data_offset)).next = node;
         (*first_links).prev = node;
     }
 }
@@ -68,11 +146,11 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_link_key(
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_hash_clear_links(
     head: *mut c_void,
-    links_offset: usize,
+    data_offset: usize,
 ) {
     let mut node = head;
     loop {
-        let links = unsafe { key_links(node, links_offset) };
+        let links = unsafe { key_data(node, data_offset) };
         let next = unsafe { (*links).next };
         unsafe {
             (*links).removed = true;
@@ -104,7 +182,6 @@ const MAX_BUCKETS: usize = (isize::MAX as usize) / core::mem::size_of::<*mut c_v
 extern "C" {
     fn calloc(count: usize, size: usize) -> *mut c_void;
     fn free(address: *mut c_void);
-    fn nat_rust_hash_entry_key(node: *const c_void) -> Value;
 }
 
 fn bucket_capacity(entries: usize) -> Option<usize> {
@@ -142,7 +219,7 @@ impl HashTable {
             while index < self.capacity {
                 let mut node = unsafe { self.buckets.add(index).read() };
                 while !node.is_null() {
-                    let links = unsafe { key_links(node, offset) };
+                    let links = unsafe { key_data(node, offset) };
                     let next = unsafe { (*links).bucket_next };
                     let slot = unsafe { buckets.add((*links).hash & capacity.wrapping_sub(1)) };
                     unsafe {
@@ -161,7 +238,7 @@ impl HashTable {
                 let mut node = unsafe { slot.read() };
                 let mut previous = core::ptr::null_mut();
                 while !node.is_null() {
-                    let links = unsafe { key_links(node, offset) };
+                    let links = unsafe { key_data(node, offset) };
                     let next = unsafe { (*links).bucket_next };
                     unsafe { (*links).bucket_next = previous };
                     previous = node;
@@ -272,10 +349,10 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_table_insert(
             return false;
         }
     }
-    let links = unsafe { key_links(node, offset) };
+    let links = unsafe { key_data(node, offset) };
     let mut slot = unsafe { table.bucket((*links).hash) };
     while !unsafe { slot.read() }.is_null() {
-        slot = unsafe { &raw mut (*key_links(slot.read(), offset)).bucket_next };
+        slot = unsafe { &raw mut (*key_data(slot.read(), offset)).bucket_next };
     }
     unsafe {
         (*links).bucket_next = core::ptr::null_mut();
@@ -296,10 +373,10 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_table_remove(
     offset: usize,
 ) {
     let table = unsafe { &mut *table };
-    let links = unsafe { key_links(node, offset) };
+    let links = unsafe { key_data(node, offset) };
     let mut slot = unsafe { table.bucket((*links).hash) };
     while unsafe { slot.read() } != node {
-        slot = unsafe { &raw mut (*key_links(slot.read(), offset)).bucket_next };
+        slot = unsafe { &raw mut (*key_data(slot.read(), offset)).bucket_next };
     }
     unsafe {
         slot.write((*links).bucket_next);
@@ -322,9 +399,9 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_table_remove(
 pub(crate) unsafe extern "C" fn nat_rust_hash_unlink_key(
     head: *mut *mut c_void,
     node: *mut c_void,
-    links_offset: usize,
+    data_offset: usize,
 ) {
-    let links = unsafe { key_links(node, links_offset) };
+    let links = unsafe { key_data(node, data_offset) };
     let next = unsafe { (*links).next };
     unsafe { (*links).removed = true };
     if next == node {
@@ -346,8 +423,8 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_unlink_key(
     }
     // Removed entries keep their forward links to any remaining successors.
     unsafe {
-        (*key_links(prev, links_offset)).next = next;
-        (*key_links(next, links_offset)).prev = prev;
+        (*key_data(prev, data_offset)).next = next;
+        (*key_data(next, data_offset)).prev = prev;
     }
 }
 
@@ -359,15 +436,15 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_unlink_key(
 pub(crate) unsafe extern "C" fn nat_rust_hash_next_key(
     head: *mut c_void,
     node: *mut c_void,
-    links_offset: usize,
+    data_offset: usize,
 ) -> *mut c_void {
-    let mut links = unsafe { key_links(node, links_offset) };
+    let mut links = unsafe { key_data(node, data_offset) };
     loop {
         let next = unsafe { (*links).next };
         if next.is_null() || (next == head && !unsafe { (*links).removed }) {
             return core::ptr::null_mut();
         }
-        links = unsafe { key_links(next, links_offset) };
+        links = unsafe { key_data(next, data_offset) };
         if !unsafe { (*links).removed } {
             return next;
         }
@@ -515,9 +592,9 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_table_find(
             let mut revision = unsafe { (*table).revision };
             let mut node = unsafe { (*table).bucket(hash).read() };
             while !node.is_null() {
-                let links = unsafe { key_links(node, offset) };
+                let links = unsafe { key_data(node, offset) };
                 if unsafe { (*links).hash } == hash {
-                    let entry_key = unsafe { nat_rust_hash_entry_key(node) };
+                    let entry_key = unsafe { (*links).key };
                     let matches = unsafe { keys_match(env, key, entry_key, native_exception) }?;
                     // Reacquire the bucket after changes made by Ruby.
                     let current = unsafe { (*table).revision };
@@ -527,7 +604,7 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_table_find(
                         }
                         let mut live = unsafe { (*table).bucket(hash).read() };
                         while !live.is_null() && live != node {
-                            live = unsafe { (*key_links(live, offset)).bucket_next };
+                            live = unsafe { (*key_data(live, offset)).bucket_next };
                         }
                         if live.is_null() {
                             continue 'restart;

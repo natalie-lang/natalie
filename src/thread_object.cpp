@@ -574,7 +574,7 @@ Value ThreadObject::push_interrupt_mask(Env *env, Value mask_val) {
     auto mask = mask_val.to_hash(env);
 
     for (auto &entry : *mask) {
-        if (!entry.val.is_symbol() || !interrupt_timing_from_symbol(entry.val.as_symbol()))
+        if (!entry.val().is_symbol() || !interrupt_timing_from_symbol(entry.val().as_symbol()))
             env->raise("ArgumentError", "unknown mask signature");
     }
 

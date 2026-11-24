@@ -18,37 +18,28 @@ struct HashKey : public Cell {
         return new HashKey { key, val, hash };
     }
 
-    // Keep in sync with HashKeyLinks in src/hash_object.rs.
-    struct Links {
-        HashKey *prev { nullptr };
-        HashKey *next { nullptr };
-        HashKey *bucket_next { nullptr };
-        size_t hash { 0 };
-        bool removed { false };
-    } links;
+    HashKey(const HashKey &);
+    HashKey &operator=(const HashKey &) = delete;
 
-    size_t links_offset() const {
-        return reinterpret_cast<uintptr_t>(&links) - reinterpret_cast<uintptr_t>(this);
+    size_t data_offset() const {
+        return reinterpret_cast<uintptr_t>(m_data) - reinterpret_cast<uintptr_t>(this);
     }
 
-    Value key;
-    Value val;
+    Value key() const;
+    Value val() const;
+    void set_val(Value);
 
-    virtual void visit_children(Visitor &visitor) const override final {
-        visitor.visit(links.prev);
-        visitor.visit(links.next);
-        visitor.visit(key);
-        visitor.visit(val);
-    }
+    void visit_children(Visitor &) const override final;
 
     virtual TM::String dbg_inspect(int indent = 0) const override {
-        return TM::String::format("<HashKey {h} key={} val={}>", this, key.dbg_inspect(), val.dbg_inspect());
+        return TM::String::format("<HashKey {h} key={} val={}>", this, key().dbg_inspect(), val().dbg_inspect());
     }
 
-    HashKey(Value key, Value val, size_t hash)
-        : links { nullptr, nullptr, nullptr, hash, false }
-        , key { key }
-        , val { val } { }
+private:
+    HashKey(Value key, Value val, size_t hash);
+
+    // Inline storage for HashKeyData in src/hash_object.rs.
+    alignas(8) std::byte m_data[56];
 };
 
 class HashObject : public Object {

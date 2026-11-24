@@ -166,9 +166,9 @@ boundary.
 - Hash defaults use an inline Rust payload in the C++ Hash cell. Rust copies
   the static value and proc together and traces both through the collector's
   visitor.
-- Rust links and unlinks Hash entries in insertion order and advances the
-  iterator across removed entries. The C++ HashKey cells still trace their
-  links so an active iterator can follow a removed entry to its successor.
+- HashKey cells hold an inline Rust payload for the key, value, and links.
+  Rust advances iterators across removed entries and traces their order
+  links so an active iterator can still reach a removed entry's successor.
 - Rust owns the Hash bucket array and probes cached hashes and entry links.
   It refreshes a probe after a Ruby equality callback changes the table.
   The C++ Hash cell traces the entry list, and each entry owns its key and

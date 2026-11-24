@@ -454,6 +454,22 @@ describe 'hash' do
     hash.compact.keys.should == [19, 7]
   end
 
+  it 'keeps entry keys and replacement values alive through collection' do
+    hash =
+      Fiber
+        .new do
+          key = [String.new('key')]
+          result = { key => [String.new('old')] }
+          result[key] = [String.new('replacement')]
+          result
+        end
+        .resume
+
+    GC.start
+    hash.keys.should == [['key']]
+    hash[['key']].should == ['replacement']
+  end
+
   describe 'merge/update' do
     it 'creates a new copy of the hash with the given hashes merged in' do
       h = { 0 => 0, 1 => 1 }

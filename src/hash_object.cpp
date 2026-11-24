@@ -23,8 +23,39 @@ struct HashTableHandle {
 extern "C" Rust::Status nat_rust_hash_table_find(const HashTableHandle *, Env *, uint64_t, size_t, size_t, HashKey **, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" void nat_rust_hash_clear_links(HashKey *, size_t) noexcept;
 
-extern "C" uint64_t nat_rust_hash_entry_key(const HashKey *node) noexcept {
-    return nat_llvm_pack(node->key);
+extern "C" void nat_rust_hash_key_init(void *, uint64_t, uint64_t, size_t) noexcept;
+extern "C" void nat_rust_hash_key_copy(void *, const void *) noexcept;
+extern "C" uint64_t nat_rust_hash_entry_key(const void *) noexcept;
+extern "C" uint64_t nat_rust_hash_entry_value(const void *) noexcept;
+extern "C" void nat_rust_hash_set_entry_value(void *, uint64_t) noexcept;
+extern "C" Rust::Status nat_rust_hash_trace_entry(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
+
+HashKey::HashKey(Value key, Value val, size_t hash) {
+    nat_rust_hash_key_init(m_data, nat_llvm_pack(key), nat_llvm_pack(val), hash);
+}
+
+HashKey::HashKey(const HashKey &other)
+    : Cell { other } {
+    nat_rust_hash_key_copy(m_data, other.m_data);
+}
+
+Value HashKey::key() const {
+    return nat_llvm_unpack(nat_rust_hash_entry_key(m_data));
+}
+
+Value HashKey::val() const {
+    return nat_llvm_unpack(nat_rust_hash_entry_value(m_data));
+}
+
+void HashKey::set_val(Value value) {
+    nat_rust_hash_set_entry_value(m_data, nat_llvm_pack(value));
+}
+
+void HashKey::visit_children(Visitor &visitor) const {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_hash_trace_entry(m_data, &visitor, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
 }
 
 extern "C" Rust::Status nat_rust_hash_key_eql(Env *env, uint64_t key, uint64_t entry_key, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -83,12 +114,12 @@ Optional<Value> HashObject::get(Env *env, Value key) {
 
     auto hash = generate_key_hash(env, key);
     if (auto *entry = find_entry(env, key, hash))
-        return entry->val;
+        return entry->val();
     return {};
 }
 
 HashKey *HashObject::find_entry(Env *env, Value key, size_t hash) {
-    auto offset = m_key_list ? m_key_list->links_offset() : 0;
+    auto offset = m_key_list ? m_key_list->data_offset() : 0;
     // Keep the owning cell pointer on the stack across equality callbacks.
     HashTableHandle table { this, m_table.data };
     HashKey *entry;
@@ -126,7 +157,7 @@ HashObject::HashObject(Env *env, const HashObject &other)
     , m_is_comparing_by_identity { other.m_is_comparing_by_identity } {
     nat_rust_hash_copy_default(m_default, other.m_default);
     for (auto node : other) {
-        put(env, node.key, node.val);
+        put(env, node.key(), node.val());
     }
 }
 
@@ -134,7 +165,7 @@ HashObject &HashObject::operator=(HashObject &&other) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     Object::operator=(std::move(other));
     if (m_key_list)
-        nat_rust_hash_clear_links(m_key_list, m_key_list->links_offset());
+        nat_rust_hash_clear_links(m_key_list, m_key_list->data_offset());
     nat_rust_hash_table_move(m_table.data, other.m_table.data);
     m_key_list = other.m_key_list;
     m_is_comparing_by_identity = other.m_is_comparing_by_identity;
@@ -180,7 +211,7 @@ void HashObject::put(Env *env, Value key, Value val) {
     auto hash = generate_key_hash(env, key);
     auto *entry = find_entry(env, key, hash);
     if (entry) {
-        entry->val = val;
+        entry->set_val(val);
     } else {
         if (m_is_iterating) {
             env->raise("RuntimeError", "can't add a new key into hash during iteration");
@@ -210,9 +241,9 @@ Optional<Value> HashObject::remove(Env *env, Value key) {
 
     auto hash = generate_key_hash(env, key);
     if (auto *node = find_entry(env, key, hash)) {
-        nat_rust_hash_table_remove(m_table.data, node, node->links_offset());
+        nat_rust_hash_table_remove(m_table.data, node, node->data_offset());
         key_list_remove_node(node);
-        return node->val;
+        return node->val();
     } else {
         return {};
     }
@@ -223,7 +254,7 @@ Value HashObject::clear(Env *env) {
 
     assert_not_frozen(env);
     if (m_key_list)
-        nat_rust_hash_clear_links(m_key_list, m_key_list->links_offset());
+        nat_rust_hash_clear_links(m_key_list, m_key_list->data_offset());
     nat_rust_hash_table_clear(m_table.data);
     m_key_list = nullptr;
     m_is_iterating = false;
@@ -257,25 +288,25 @@ Value HashObject::set_default_proc(Env *env, Value value) {
     return value;
 }
 
-extern "C" void nat_rust_hash_link_key(HashKey **head, HashKey *node, size_t links_offset) noexcept;
-extern "C" void nat_rust_hash_unlink_key(HashKey **head, HashKey *node, size_t links_offset) noexcept;
-extern "C" HashKey *nat_rust_hash_next_key(HashKey *head, HashKey *node, size_t links_offset) noexcept;
+extern "C" void nat_rust_hash_link_key(HashKey **head, HashKey *node, size_t data_offset) noexcept;
+extern "C" void nat_rust_hash_unlink_key(HashKey **head, HashKey *node, size_t data_offset) noexcept;
+extern "C" HashKey *nat_rust_hash_next_key(HashKey *head, HashKey *node, size_t data_offset) noexcept;
 
 void HashObject::insert_entry(Value key, nat_int_t hash, Value val) {
     auto *node = HashKey::create(key, val, hash);
     // The lookup already checked Ruby equality. Publish the new node to the
     // table by identity before linking it into the iteration order.
-    if (!nat_rust_hash_table_insert(m_table.data, node, node->links_offset()))
+    if (!nat_rust_hash_table_insert(m_table.data, node, node->data_offset()))
         throw std::bad_alloc {};
-    nat_rust_hash_link_key(&m_key_list, node, node->links_offset());
+    nat_rust_hash_link_key(&m_key_list, node, node->data_offset());
 }
 
 void HashObject::key_list_remove_node(HashKey *node) {
-    nat_rust_hash_unlink_key(&m_key_list, node, node->links_offset());
+    nat_rust_hash_unlink_key(&m_key_list, node, node->data_offset());
 }
 
 HashObject::iterator HashObject::iterator::operator++() {
-    m_key = nat_rust_hash_next_key(m_hash->m_key_list, m_key, m_key->links_offset());
+    m_key = nat_rust_hash_next_key(m_hash->m_key_list, m_key, m_key->data_offset());
     return *this;
 }
 
@@ -286,7 +317,7 @@ Value HashObject::initialize(Env *env, Optional<Value> default_arg, Optional<Val
         const auto capacity_int = IntegerMethods::convert_to_native_type<ssize_t>(env, capacity.value());
         if (capacity_int > 0) {
             std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-            auto offset = m_key_list ? m_key_list->links_offset() : 0;
+            auto offset = m_key_list ? m_key_list->data_offset() : 0;
             if (!nat_rust_hash_table_reserve(m_table.data, static_cast<size_t>(capacity_int), offset))
                 throw std::bad_alloc {};
         }
@@ -376,8 +407,8 @@ Value HashObject::inspect(Env *env) {
         };
 
         for (HashKey &node : *this) {
-            if (node.key.is_symbol()) {
-                SymbolObject *key = node.key.as_symbol();
+            if (node.key().is_symbol()) {
+                SymbolObject *key = node.key().as_symbol();
                 StringObject *key_repr = nullptr;
                 if (key->is_invalid_name()) {
                     key_repr = key->inspect(env)->delete_prefix(env, StringObject::create(":")).as_string();
@@ -387,11 +418,11 @@ Value HashObject::inspect(Env *env) {
                 out->append(key_repr);
                 out->append(": ");
             } else {
-                StringObject *key_repr = to_s(node.key.send(env, "inspect"_s));
+                StringObject *key_repr = to_s(node.key().send(env, "inspect"_s));
                 out->append(key_repr);
                 out->append(" => ");
             }
-            StringObject *val_repr = to_s(node.val.send(env, "inspect"_s));
+            StringObject *val_repr = to_s(node.val().send(env, "inspect"_s));
             out->append(val_repr);
             if (index < last_index) {
                 out->append(", ");
@@ -410,9 +441,9 @@ String HashObject::dbg_inspect(int indent) const {
     for (auto pair : *this) {
         str.append_char('\n');
         str.append_char(' ', indent + 2);
-        str.append(pair.key.dbg_inspect(indent + 2));
+        str.append(pair.key().dbg_inspect(indent + 2));
         str.append(" => ");
-        str.append(pair.val.dbg_inspect(indent + 2));
+        str.append(pair.val().dbg_inspect(indent + 2));
         if (index < size() - 1)
             str.append_char(',');
         index++;
@@ -465,7 +496,7 @@ Value HashObject::replace(Env *env, Value other) {
 
     clear(env);
     for (auto node : *other_hash) {
-        put(env, node.key, node.val);
+        put(env, node.key(), node.val());
     }
     nat_rust_hash_copy_default(m_default, other_hash->m_default);
     return this;
@@ -479,9 +510,9 @@ Value HashObject::delete_if(Env *env, Block *block) {
 
     assert_not_frozen(env);
     for (auto &node : *this) {
-        Value args[2] = { node.key, node.val };
+        Value args[2] = { node.key(), node.val() };
         if (block->run(env, Args(2, args), nullptr).is_truthy()) {
-            delete_key(env, node.key, nullptr);
+            delete_key(env, node.key(), nullptr);
         }
     }
 
@@ -520,16 +551,16 @@ bool HashObject::eq(Env *env, Value other_value, SymbolObject *method_name) {
             return true;
 
         for (HashKey &node : *this) {
-            auto other_optional_val = other->get(env, node.key);
+            auto other_optional_val = other->get(env, node.key());
             if (!other_optional_val)
                 return false;
 
             auto other_val = other_optional_val.value();
 
-            if (node.val == other_val)
+            if (node.val() == other_val)
                 continue;
 
-            if (node.val.send(env, method_name, { other_val }).is_falsey())
+            if (node.val().send(env, method_name, { other_val }).is_falsey())
                 return false;
         }
 
@@ -555,8 +586,8 @@ bool HashObject::gte(Env *env, Value other) {
     auto other_hash = other.to_hash(env);
 
     for (auto &node : *other_hash) {
-        auto value = get(env, node.key);
-        if (!value || value->send(env, "=="_s, { node.val }).is_false()) {
+        auto value = get(env, node.key());
+        if (!value || value->send(env, "=="_s, { node.val() }).is_false()) {
             return false;
         }
     }
@@ -573,8 +604,8 @@ bool HashObject::lte(Env *env, Value other) {
     auto other_hash = other.to_hash(env);
 
     for (auto &node : *this) {
-        auto value = other_hash->get(env, node.key);
-        if (!value || value->send(env, "=="_s, { node.val }).is_false()) {
+        auto value = other_hash->get(env, node.key());
+        if (!value || value->send(env, "=="_s, { node.val() }).is_false()) {
             return false;
         }
     }
@@ -597,7 +628,7 @@ Value HashObject::each(Env *env, Block *block) {
     set_is_iterating(true);
     Defer no_longer_iterating([&]() { set_is_iterating(false); });
     for (HashKey &node : *this) {
-        auto ary = ArrayObject::create({ node.key, node.val });
+        auto ary = ArrayObject::create({ node.key(), node.val() });
         Value block_args[1] = { ary };
         block->run(env, Args(1, block_args), nullptr);
     }
@@ -609,7 +640,7 @@ Value HashObject::except(Env *env, Args &&args) {
     if (is_comparing_by_identity())
         new_hash->m_is_comparing_by_identity = true;
     for (auto &node : *this) {
-        new_hash->put(env, node.key, node.val);
+        new_hash->put(env, node.key(), node.val());
     }
 
     for (size_t i = 0; i < args.size(); i++) {
@@ -658,7 +689,7 @@ Value HashObject::fetch_values(Env *env, Args &&args, Block *block) {
 Value HashObject::keys(Env *env) {
     ArrayObject *array = ArrayObject::create(size());
     for (HashKey &node : *this) {
-        array->push(node.key);
+        array->push(node.key());
     }
     return array;
 }
@@ -671,9 +702,9 @@ Value HashObject::keep_if(Env *env, Block *block) {
 
     assert_not_frozen(env);
     for (auto &node : *this) {
-        Value args[2] = { node.key, node.val };
+        Value args[2] = { node.key(), node.val() };
         if (!block->run(env, Args(2, args), nullptr).is_truthy()) {
-            delete_key(env, node.key, nullptr);
+            delete_key(env, node.key(), nullptr);
         }
     }
 
@@ -696,8 +727,8 @@ Value HashObject::to_h(Env *env, Block *block) {
     set_is_iterating(true);
     Defer no_longer_iterating([&]() { set_is_iterating(false); });
     for (auto &node : *this) {
-        block_args[0] = node.key;
-        block_args[1] = node.val;
+        block_args[0] = node.key();
+        block_args[1] = node.val();
         auto result = block->run(env, Args(2, block_args), nullptr);
         if (!result.is_array() && result.respond_to(env, "to_ary"_s))
             result = result.to_ary(env);
@@ -715,7 +746,7 @@ Value HashObject::to_h(Env *env, Block *block) {
 Value HashObject::values(Env *env) {
     ArrayObject *array = ArrayObject::create(size());
     for (HashKey &node : *this) {
-        array->push(node.val);
+        array->push(node.val());
     }
     return array;
 }
@@ -733,7 +764,7 @@ Value HashObject::hash(Env *env) {
             HashBuilder entry_hash {};
             bool any_change = false;
 
-            auto value = node.val;
+            auto value = node.val();
             if (!eql(env, value)) {
                 auto value_hash = value.send(env, hash_method);
 
@@ -743,7 +774,7 @@ Value HashObject::hash(Env *env) {
                 }
             }
 
-            auto key = node.key;
+            auto key = node.key();
             if (!eql(env, key)) {
                 auto key_hash = key.send(env, hash_method);
 
@@ -767,7 +798,7 @@ bool HashObject::has_key(Env *env, Value key) {
 
 bool HashObject::has_value(Env *env, Value value) {
     for (auto &node : *this) {
-        if (node.val.send(env, "=="_s, { value }).is_true()) {
+        if (node.val().send(env, "=="_s, { value }).is_true()) {
             return true;
         }
     }
@@ -783,15 +814,15 @@ Value HashObject::merge_in_place(Env *env, Args &&args, Block *block) {
 
     for (size_t i = 0; i < args.size(); i++) {
         for (auto node : *args[i].to_hash(env)) {
-            auto new_value = node.val;
+            auto new_value = node.val();
             if (block) {
-                auto old_value = get(env, node.key);
+                auto old_value = get(env, node.key());
                 if (old_value) {
-                    Value args[3] = { node.key, old_value.value(), new_value };
+                    Value args[3] = { node.key(), old_value.value(), new_value };
                     new_value = block->run(env, Args(3, args), nullptr);
                 }
             }
-            put(env, node.key, new_value);
+            put(env, node.key(), new_value);
         }
     }
     return this;
@@ -824,8 +855,8 @@ Value HashObject::compact(Env *env) {
     nat_rust_hash_copy_default(new_hash->m_default, m_default);
     new_hash->m_is_comparing_by_identity = m_is_comparing_by_identity;
     for (auto &entry : *this) {
-        if (!entry.val.is_nil())
-            new_hash->put(env, entry.key, entry.val);
+        if (!entry.val().is_nil())
+            new_hash->put(env, entry.key(), entry.val());
     }
     return new_hash;
 }
@@ -834,8 +865,8 @@ Value HashObject::compact_in_place(Env *env) {
     assert_not_frozen(env);
     auto to_remove = TM::Vector<Value> {};
     for (auto &entry : *this) {
-        if (entry.val.is_nil())
-            to_remove.push(entry.key);
+        if (entry.val().is_nil())
+            to_remove.push(entry.key());
     }
     for (auto key : to_remove)
         remove(env, key);

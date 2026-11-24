@@ -59,7 +59,7 @@ FiberObject *FiberObject::initialize(Env *env, Optional<Value> blocking_kwarg, O
             env->raise("FrozenError", "storage must not be frozen");
         auto *hash = storage.as_hash();
         for (auto it = hash->begin(); it != hash->end(); it++) {
-            if (!it->key.is_symbol())
+            if (!it->key().is_symbol())
                 env->raise("TypeError", "wrong argument type Object (expected Symbol)");
         }
         m_storage = hash;
@@ -230,7 +230,7 @@ Value FiberObject::set_storage(Env *env, Value storage) {
             env->raise("FrozenError", "storage must not be frozen");
         auto *hash = storage.as_hash();
         for (auto it = hash->begin(); it != hash->end(); it++) {
-            if (!it->key.is_symbol())
+            if (!it->key().is_symbol())
                 env->raise("TypeError", "wrong argument type Object (expected Symbol)");
         }
         m_storage = hash;

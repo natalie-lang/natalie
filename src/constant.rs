@@ -1,4 +1,4 @@
-use crate::{nat_rust_visit_value, read_outcome, write_outcome, RubyResult, Status};
+use crate::{nat_rust_visit_cell, nat_rust_visit_value, read_outcome, write_outcome, RubyResult, Status};
 use crate::value::Value;
 use core::ffi::c_void;
 
@@ -124,12 +124,6 @@ pub(crate) unsafe extern "C" fn nat_rust_constant_block(data: *const ConstantDat
 }
 
 extern "C" {
-    fn nat_rust_visit_constant_cell(
-        visitor: *mut c_void,
-        child: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_remove_autoload(
         load: *mut c_void,
         native_exception: *mut c_void,
@@ -160,7 +154,7 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_constant(
 ) -> Status {
     let data = unsafe { &*data };
     let status =
-        unsafe { nat_rust_visit_constant_cell(visitor, data.name, native_exception, payload) };
+        unsafe { nat_rust_visit_cell(visitor, data.name, native_exception, payload) };
     if !matches!(status, Status::Ok) {
         return status;
     }
@@ -170,11 +164,11 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_constant(
         },
         ConstantEntry::Autoload { block, path } => {
             let status =
-                unsafe { nat_rust_visit_constant_cell(visitor, path, native_exception, payload) };
+                unsafe { nat_rust_visit_cell(visitor, path, native_exception, payload) };
             if !matches!(status, Status::Ok) {
                 return status;
             }
-            unsafe { nat_rust_visit_constant_cell(visitor, block, native_exception, payload) }
+            unsafe { nat_rust_visit_cell(visitor, block, native_exception, payload) }
         }
     }
 }

@@ -306,12 +306,12 @@ void Env::ensure_no_extra_keywords(HashObject *kwargs) {
         return;
     auto it = kwargs->begin();
     if (kwargs->size() == 1)
-        raise("ArgumentError", "unknown keyword: {}", it->key.inspected(this));
+        raise("ArgumentError", "unknown keyword: {}", it->key().inspected(this));
     String message { "unknown keywords: " };
-    message.append(it->key.inspected(this));
+    message.append(it->key().inspected(this));
     for (it++; it != kwargs->end(); it++) {
         message.append(", ");
-        message.append(it->key.inspected(this));
+        message.append(it->key().inspected(this));
     }
     raise("ArgumentError", std::move(message));
 }

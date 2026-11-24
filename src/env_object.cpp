@@ -102,8 +102,8 @@ Value EnvObject::each(Env *env, Block *block) {
     if (block) {
         auto envhash = to_hash(env, nullptr);
         for (HashKey &node : *envhash.as_hash()) {
-            auto name = node.key;
-            auto value = node.val;
+            auto name = node.key();
+            auto value = node.val();
             block->run(env, Args({ name, value }), nullptr);
         }
         return this;
@@ -118,7 +118,7 @@ Value EnvObject::each_key(Env *env, Block *block) {
     if (block) {
         auto envhash = to_hash(env, nullptr);
         for (HashKey &node : *envhash.as_hash()) {
-            auto name = node.key;
+            auto name = node.key();
             block->run(env, Args({ name }), nullptr);
         }
         return this;
@@ -133,7 +133,7 @@ Value EnvObject::each_value(Env *env, Block *block) {
     if (block) {
         auto envhash = to_hash(env, nullptr);
         for (HashKey &node : *envhash.as_hash()) {
-            auto value = node.val;
+            auto value = node.val();
             block->run(env, Args({ value }), nullptr);
         }
         return this;
@@ -273,7 +273,7 @@ Value EnvObject::rehash() const {
 Value EnvObject::clear(Env *env) {
     auto envhash = to_hash(env, nullptr);
     for (HashKey &node : *envhash.as_hash()) {
-        ::unsetenv(node.key.as_string()->c_str());
+        ::unsetenv(node.key().as_string()->c_str());
     }
     return this;
 }
@@ -314,12 +314,12 @@ Value EnvObject::reject_in_place(Env *env, Block *block) {
 Value EnvObject::replace(Env *env, Value hash) {
     hash.assert_type(env, Object::Type::Hash, "Hash");
     for (HashKey &node : *hash.as_hash()) {
-        node.key.assert_type(env, Object::Type::String, "String");
-        node.val.assert_type(env, Object::Type::String, "String");
+        node.key().assert_type(env, Object::Type::String, "String");
+        node.val().assert_type(env, Object::Type::String, "String");
     }
     clear(env);
     for (HashKey &node : *hash.as_hash()) {
-        auto result = ::setenv(node.key.as_string()->c_str(), node.val.as_string()->c_str(), 1);
+        auto result = ::setenv(node.key().as_string()->c_str(), node.val().as_string()->c_str(), 1);
         if (result == -1)
             env->raise_errno();
     }
@@ -409,15 +409,15 @@ Value EnvObject::update(Env *env, Args &&args, Block *block) {
         h.assert_type(env, Object::Type::Hash, "Hash");
 
         for (auto node : *h.as_hash()) {
-            auto old_value = ref(env, node.key);
-            auto new_value = node.val;
+            auto old_value = ref(env, node.key());
+            auto new_value = node.val();
             if (!old_value.is_nil()) {
                 if (block) {
-                    Value args[3] = { node.key, old_value, new_value };
+                    Value args[3] = { node.key(), old_value, new_value };
                     new_value = block->run(env, Args(3, args), nullptr);
                 }
             }
-            refeq(env, node.key, new_value);
+            refeq(env, node.key(), new_value);
         }
     }
     return this;
