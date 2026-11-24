@@ -474,8 +474,19 @@ void ModuleObject::prepare_body_env(Env *caller, Env &body_env) {
 }
 
 void ModuleObject::reset_body_defaults() {
-    m_method_visibility = MethodVisibility::Public;
-    m_module_function = false;
+    m_definition_defaults = { MethodVisibility::Public, false };
+}
+
+extern "C" Rust::ModuleEvalDefaults *nat_rust_module_eval_defaults(Rust::ModuleEvalScope *, ModuleObject *) noexcept;
+
+Rust::ModuleEvalDefaults &ModuleObject::definition_defaults() {
+    if (auto *fiber = tl_current_thread ? FiberObject::current() : nullptr) {
+        if (auto *scope = *fiber->module_eval_slot()) {
+            if (auto *defaults = nat_rust_module_eval_defaults(scope, this))
+                return *defaults;
+        }
+    }
+    return m_definition_defaults;
 }
 
 ModuleObject *ModuleObject::cvar_scope_target() {
@@ -598,7 +609,7 @@ SymbolObject *ModuleObject::define_method(Env *env, SymbolObject *name, LexicalS
     if (name == "initialize"_s)
         visibility = MethodVisibility::Private;
     define_method(env, name, method, visibility);
-    if (m_module_function) {
+    if (definition_defaults().module_function) {
         auto singleton = Object::singleton_class(env, this);
         singleton->define_method(env, name, Method::from_other(name->string(), singleton, method), MethodVisibility::Public);
     }
@@ -606,7 +617,7 @@ SymbolObject *ModuleObject::define_method(Env *env, SymbolObject *name, LexicalS
 }
 
 SymbolObject *ModuleObject::define_method(Env *env, SymbolObject *name, LexicalScope *lexical_scope, MethodFnPtr fn, int arity, int break_point, const ParamDescriptor *parameters) {
-    return define_method(env, name, lexical_scope, fn, arity, break_point, m_method_visibility, parameters);
+    return define_method(env, name, lexical_scope, fn, arity, break_point, definition_defaults().visibility, parameters);
 }
 
 SymbolObject *ModuleObject::define_method(Env *env, SymbolObject *name, MethodFnPtr fn, int arity, int break_point, MethodVisibility visibility, const ParamDescriptor *parameters) {
@@ -614,15 +625,15 @@ SymbolObject *ModuleObject::define_method(Env *env, SymbolObject *name, MethodFn
 }
 
 SymbolObject *ModuleObject::define_method(Env *env, SymbolObject *name, MethodFnPtr fn, int arity, int break_point, const ParamDescriptor *parameters) {
-    return define_method(env, name, env->lexical_scope(), fn, arity, break_point, m_method_visibility, parameters);
+    return define_method(env, name, env->lexical_scope(), fn, arity, break_point, definition_defaults().visibility, parameters);
 }
 
 SymbolObject *ModuleObject::define_method(Env *env, SymbolObject *name, Block *block) {
     assert_not_frozen(env, this);
     Method *method = new Method { name->string(), this, block };
-    auto visibility = name == "initialize"_s ? MethodVisibility::Private : m_method_visibility;
+    auto visibility = name == "initialize"_s ? MethodVisibility::Private : definition_defaults().visibility;
     define_method(env, name, method, visibility);
-    if (m_module_function) {
+    if (definition_defaults().module_function) {
         auto singleton = Object::singleton_class(env, this);
         singleton->define_method(env, name, Method::from_other(name->string(), singleton, method), MethodVisibility::Public);
     }
@@ -630,7 +641,7 @@ SymbolObject *ModuleObject::define_method(Env *env, SymbolObject *name, Block *b
 }
 
 SymbolObject *ModuleObject::define_checked_method(Env *env, SymbolObject *name, CheckedMethodFnPtr fn, int arity) {
-    return define_method(env, name, env->lexical_scope(), nullptr, arity, 0, m_method_visibility, nullptr, fn);
+    return define_method(env, name, env->lexical_scope(), nullptr, arity, 0, definition_defaults().visibility, nullptr, fn);
 }
 
 SymbolObject *ModuleObject::undefine_method(Env *env, SymbolObject *name) {
@@ -1077,9 +1088,9 @@ Value ModuleObject::define_method(Env *env, Value name_value, Optional<Value> me
             // A Method body can carry a closure environment, source location,
             // parameters, and alias origin. Copy all of it, not only its fn.
             auto copy = Method::from_other(name->string(), this, method);
-            auto visibility = name == "initialize"_s ? MethodVisibility::Private : m_method_visibility;
+            auto visibility = name == "initialize"_s ? MethodVisibility::Private : definition_defaults().visibility;
             define_method(env, name, copy, visibility);
-            if (m_module_function) {
+            if (definition_defaults().module_function) {
                 auto singleton = Object::singleton_class(env, this);
                 auto exported = Method::from_other(name->string(), singleton, copy);
                 singleton->define_method(env, name, exported, MethodVisibility::Public);
@@ -1093,15 +1104,9 @@ Value ModuleObject::define_method(Env *env, Value name_value, Optional<Value> me
     return name;
 }
 
-extern "C" Rust::ModuleEvalDefaults nat_rust_enter_module_eval(ModuleObject *receiver) noexcept {
-    Rust::ModuleEvalDefaults defaults { receiver->m_method_visibility, receiver->m_module_function };
-    receiver->reset_body_defaults();
-    return defaults;
-}
-
-extern "C" void nat_rust_leave_module_eval(ModuleObject *receiver, Rust::ModuleEvalDefaults defaults) noexcept {
-    receiver->m_method_visibility = defaults.visibility;
-    receiver->m_module_function = defaults.module_function;
+static_assert(static_cast<int>(MethodVisibility::Public) == 2);
+extern "C" Rust::ModuleEvalScope **nat_rust_module_eval_slot() noexcept {
+    return FiberObject::current()->module_eval_slot();
 }
 
 extern "C" Rust::Status nat_rust_module_eval_no_block(Env *env, bool eval, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -1176,8 +1181,7 @@ Value ModuleObject::public_class_method(Env *env, Args &&args) {
 void ModuleObject::set_method_visibility(Env *env, Args &&args, MethodVisibility visibility) {
     // private (no args)
     if (args.size() == 0) {
-        m_method_visibility = visibility;
-        m_module_function = false;
+        definition_defaults() = { visibility, false };
     }
 
     // private [:foo, :bar]
@@ -1226,8 +1230,7 @@ Value ModuleObject::module_function(Env *env, Args &&args) {
             result.push(name);
         }
     } else {
-        m_method_visibility = MethodVisibility::Private;
-        m_module_function = true;
+        definition_defaults() = { MethodVisibility::Private, true };
         return Value::nil();
     }
     if (result.size() == 1)

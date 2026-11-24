@@ -302,6 +302,27 @@ class CompilerTest < Minitest::Test
     )
   end
 
+  def test_module_evaluation_keeps_method_defaults_on_the_current_fiber
+    assert_program(<<~RUBY, "[[:inside], [:nested, :outside]]\n[[:inside], [:nested, :outside]]\n")
+      [:module_eval, :module_exec].each do |operation|
+        target = Class.new
+        paused = Fiber.new do
+          target.send(operation) do
+            private
+            Fiber.yield
+            target.module_eval { def nested; end }
+            def inside; end
+          end
+        end
+        paused.resume
+        GC.start
+        target.send(:define_method, :outside) {}
+        paused.resume
+        p [target.private_instance_methods(false).sort, target.public_instance_methods(false).sort]
+      end
+    RUBY
+  end
+
   def test_singleton_class_operations_preserve_frozen_state_and_checked_exits
     assert_program(
       <<~RUBY,

@@ -27,9 +27,6 @@ namespace Rust {
     };
 }
 
-extern "C" Rust::ModuleEvalDefaults nat_rust_enter_module_eval(ModuleObject *) noexcept;
-extern "C" void nat_rust_leave_module_eval(ModuleObject *, Rust::ModuleEvalDefaults) noexcept;
-
 using namespace TM;
 
 class ModuleObject : public Object {
@@ -281,11 +278,8 @@ protected:
     // Strong-references each iclass and (transitively) its includer class — a class
     // that includes a module is kept alive as long as the module is.
     Vector<IClassObject *> m_iclasses {};
-    friend Rust::ModuleEvalDefaults nat_rust_enter_module_eval(ModuleObject *) noexcept;
-    friend void nat_rust_leave_module_eval(ModuleObject *, Rust::ModuleEvalDefaults) noexcept;
-
-    MethodVisibility m_method_visibility { MethodVisibility::Public };
-    bool m_module_function { false };
+    Rust::ModuleEvalDefaults &definition_defaults();
+    Rust::ModuleEvalDefaults m_definition_defaults { MethodVisibility::Public, false };
 };
 
 }

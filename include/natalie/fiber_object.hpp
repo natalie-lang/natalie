@@ -28,6 +28,10 @@ struct coroutine_user_data {
 
 namespace Natalie {
 
+namespace Rust {
+    struct ModuleEvalScope;
+}
+
 extern thread_local Vector<Value> *tl_current_arg_stack;
 struct RecursionFrame;
 
@@ -128,6 +132,7 @@ public:
 
     FiberObject *previous_fiber() const { return m_previous_fiber; }
     const RecursionFrame **recursion_slot() { return &m_recursion; }
+    Rust::ModuleEvalScope **module_eval_slot() { return &m_module_eval_scope; }
 
     void set_redo_flag() { m_redo_flag = true; }
     bool check_redo_flag_and_clear() {
@@ -180,6 +185,7 @@ private:
     TM::Vector<Value> m_args {};
     FiberObject *m_previous_fiber { nullptr };
     const RecursionFrame *m_recursion { nullptr };
+    Rust::ModuleEvalScope *m_module_eval_scope { nullptr };
     ExceptionObject *m_error { nullptr };
     bool m_redo_flag { false };
 };

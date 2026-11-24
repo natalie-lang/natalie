@@ -174,8 +174,8 @@ boundary.
   one from the appropriate superclass. The native bridge prepares the name,
   attaches the class, and preserves freezing and chilled-string warnings.
 - Block forms of `module_eval` and `module_exec` use the Rust invocation
-  receiver and keep the block's captured lexical scope. A Rust guard restores
-  the caller's method-definition defaults when the block exits.
+  receiver and keep the block's captured lexical scope. Rust stacks method
+  definition defaults on the current fiber for the duration of the call.
   The compiler adds the receiver's lexical scope to the invocation when it
   lowers a literal string for `module_eval` or `class_eval`.
 - Method listings walk the same chain in Rust and select names by their

@@ -6,30 +6,38 @@ use crate::{
     method::{cache_method, cached_method, table_method, MethodCache, MethodTable, TableMethod},
     read_value_outcome, write_value_outcome, Block, RubyResult, Status, Value,
 };
-use core::ffi::{c_int, c_void};
+use core::{
+    ffi::{c_int, c_void},
+    ptr,
+};
 
 // Shared with module_object.hpp while native method definitions use these defaults.
-#[derive(Clone, Copy)]
 #[repr(C)]
-struct ModuleEvalDefaults {
+pub(crate) struct ModuleEvalDefaults {
     visibility: c_int,
     module_function: bool,
 }
 
-struct ModuleEvalScope {
+#[repr(C)]
+pub(crate) struct ModuleEvalScope {
+    previous: *mut ModuleEvalScope,
     receiver: *mut c_void,
     defaults: ModuleEvalDefaults,
 }
 
-impl Drop for ModuleEvalScope {
+struct ModuleEvalGuard {
+    slot: *mut *mut ModuleEvalScope,
+    previous: *mut ModuleEvalScope,
+}
+
+impl Drop for ModuleEvalGuard {
     fn drop(&mut self) {
-        unsafe { nat_rust_leave_module_eval(self.receiver, self.defaults) };
+        unsafe { self.slot.write(self.previous) };
     }
 }
 
 extern "C" {
-    fn nat_rust_enter_module_eval(receiver: *mut c_void) -> ModuleEvalDefaults;
-    fn nat_rust_leave_module_eval(receiver: *mut c_void, defaults: ModuleEvalDefaults);
+    fn nat_rust_module_eval_slot() -> *mut *mut ModuleEvalScope;
     fn nat_rust_module_eval_no_block(
         env: *mut c_void,
         eval: bool,
@@ -76,6 +84,24 @@ extern "C" {
 
 /// # Safety
 ///
+/// The scope chain must remain live on the current fiber while accessing the
+/// returned defaults. The receiver identifies a live module.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_module_eval_defaults(
+    mut scope: *mut ModuleEvalScope,
+    receiver: *mut c_void,
+) -> *mut ModuleEvalDefaults {
+    while !scope.is_null() {
+        if unsafe { (*scope).receiver == receiver } {
+            return unsafe { &raw mut (*scope).defaults };
+        }
+        scope = unsafe { (*scope).previous };
+    }
+    ptr::null_mut()
+}
+
+/// # Safety
+///
 /// The environment, module receiver, optional argument frame, and optional
 /// block must remain live across callbacks. Both outcome slots must be writable.
 #[no_mangle]
@@ -92,11 +118,22 @@ pub(crate) unsafe extern "C" fn nat_rust_module_evaluate(
         return unsafe { nat_rust_module_eval_no_block(env, eval, native_exception, payload) };
     }
 
-    let module = receiver.to_bits() as *mut c_void;
-    let _scope = ModuleEvalScope {
-        receiver: module,
-        defaults: unsafe { nat_rust_enter_module_eval(module) },
+    // MethodVisibility::Public in the native enum.
+    const PUBLIC: c_int = 2;
+    let slot = unsafe { nat_rust_module_eval_slot() };
+    let previous = unsafe { slot.read() };
+    let mut scope = ModuleEvalScope {
+        previous,
+        receiver: receiver.to_bits() as *mut c_void,
+        defaults: ModuleEvalDefaults {
+            visibility: PUBLIC,
+            module_function: false,
+        },
     };
+    let _guard = ModuleEvalGuard { slot, previous };
+    // The frame stays at this address until the guard unlinks it, including
+    // while a Ruby call suspends the current fiber.
+    unsafe { slot.write(&raw mut scope) };
     let outcome = if eval {
         let mut block = unsafe { Block::new(env, block, native_exception) };
         block.run_with_receiver(&[receiver], Some(receiver))
