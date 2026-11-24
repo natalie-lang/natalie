@@ -1,6 +1,6 @@
 use crate::{
-    read_outcome, read_value_outcome, write_outcome, write_value_outcome, Block, RubyResult, Status,
-    Value,
+    read_outcome, read_value_outcome, write_outcome, write_value_outcome, Block, ExceptionScope,
+    RubyExit, RubyResult, Status, Value,
 };
 use core::ffi::c_void;
 
@@ -13,6 +13,14 @@ extern "C" {
         array: *mut c_void,
         index: usize,
         value: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_array_erase_range(
+        env: *mut c_void,
+        array: *mut c_void,
+        start: usize,
+        end: usize,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -262,6 +270,65 @@ pub(crate) unsafe extern "C" fn nat_rust_array_filter(
 ) -> Status {
     let mut block = unsafe { Block::new(env, block, native_exception) };
     unsafe { write_outcome(filter(Array(copy), &mut block, keep_truthy), payload) }
+}
+
+fn filter_in_place(array: Array, block: &mut Block, keep_truthy: bool) -> RubyResult<u64> {
+    let mut read = 0;
+    let mut write = 0;
+    let outcome: RubyResult<()> = (|| {
+        while let Some(element) = array.get(read) {
+            if block.run(&[element])?.is_truthy() == keep_truthy {
+                if write != read {
+                    array.store(block, write, element)?;
+                }
+                write = write.wrapping_add(1);
+            }
+            read = read.wrapping_add(1);
+        }
+        Ok(())
+    })();
+
+    let changed = write != read;
+    if changed && write < array.len() {
+        // Remove the gap while preserving the unread tail, even on an exit.
+        // A failure here takes precedence over the pending block outcome.
+        let _scope = match outcome {
+            Err(RubyExit::Exception(exception)) => {
+                Some(unsafe { ExceptionScope::enter(block.env, exception, true) })
+            }
+            _ => None,
+        };
+        let mut payload = 0;
+        let status = unsafe {
+            nat_rust_array_erase_range(
+                block.env,
+                array.0,
+                write,
+                read,
+                block.native_exception,
+                &mut payload,
+            )
+        };
+        read_outcome(status, payload)?;
+    }
+    outcome.map(|()| u64::from(changed))
+}
+
+/// # Safety
+///
+/// The runtime must provide a live environment, block, and array, initialized
+/// native exception storage, and writable storage for the returned payload.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_filter_in_place(
+    env: *mut c_void,
+    block: *mut c_void,
+    native_exception: *mut c_void,
+    array: *mut c_void,
+    keep_truthy: bool,
+    payload: *mut u64,
+) -> Status {
+    let mut block = unsafe { Block::new(env, block, native_exception) };
+    unsafe { write_outcome(filter_in_place(Array(array), &mut block, keep_truthy), payload) }
 }
 
 fn compare(block: &mut Block, left: Value, right: Value) -> RubyResult<i64> {

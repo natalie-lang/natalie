@@ -12,6 +12,7 @@ extern "C" Rust::Status nat_rust_array_drop_while(Env *, Block *, std::exception
 extern "C" Rust::Status nat_rust_array_map(Env *, Block *, std::exception_ptr *, ArrayObject *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_map_in_place(Env *, Block *, std::exception_ptr *, ArrayObject *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_filter(Env *, Block *, std::exception_ptr *, ArrayObject *, bool keep_truthy, uint64_t *payload) noexcept;
+extern "C" Rust::Status nat_rust_array_filter_in_place(Env *, Block *, std::exception_ptr *, ArrayObject *, bool keep_truthy, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_minmax(Env *, Block *, std::exception_ptr *, ArrayObject *, uint64_t *payload) noexcept;
 
 extern "C" size_t nat_rust_array_size(ArrayObject *array) noexcept {
@@ -33,6 +34,22 @@ extern "C" Rust::Status nat_rust_array_store(Env *env, ArrayObject *array, size_
     return Rust::capture([&] {
         array->assert_not_frozen(env);
         array->set(index, nat_llvm_unpack(value));
+        return 0;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_array_erase_range(Env *env, ArrayObject *array, size_t start, size_t end, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        array->assert_not_frozen(env);
+        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+        auto size = array->size();
+        end = std::min(end, size);
+        if (start >= end)
+            return 0;
+        auto *data = array->data();
+        std::memmove(data + start, data + end, (size - end) * sizeof(*data));
+        array->truncate(size - (end - start));
         return 0;
     },
         native_exception, payload);
@@ -139,6 +156,38 @@ Value ArrayObject::reject(Env *env, Block *block) {
     }
 
     return filter_array(env, block, ArrayObject::create(m_vector), false);
+}
+
+static Value filter_array_in_place(Env *env, Block *block, ArrayObject *array, SymbolObject *name, bool keep_truthy, bool always_return_self) {
+    if (!block) {
+        auto *size_block = Block::create(*env, array, ArrayObject::size_fn, 0);
+        return array->send(env, "enum_for"_s, { name }, size_block);
+    }
+
+    array->assert_not_frozen(env);
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_array_filter_in_place(env, block, &native_exception, array, keep_truthy, &payload);
+    auto changed = Rust::unwrap(status, payload, native_exception);
+    if (changed || always_return_self)
+        return array;
+    return Value::nil();
+}
+
+Value ArrayObject::select_in_place(Env *env, Block *block) {
+    return filter_array_in_place(env, block, this, "select!"_s, true, false);
+}
+
+Value ArrayObject::reject_in_place(Env *env, Block *block) {
+    return filter_array_in_place(env, block, this, "reject!"_s, false, false);
+}
+
+Value ArrayObject::keep_if(Env *env, Block *block) {
+    return filter_array_in_place(env, block, this, "keep_if"_s, true, true);
+}
+
+Value ArrayObject::delete_if(Env *env, Block *block) {
+    return filter_array_in_place(env, block, this, "delete_if"_s, false, true);
 }
 
 Value ArrayObject::minmax(Env *env, Block *block) {

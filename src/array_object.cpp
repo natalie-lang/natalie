@@ -637,30 +637,6 @@ Value ArrayObject::delete_at(Env *env, Value n) {
     return value;
 }
 
-Value ArrayObject::delete_if(Env *env, Block *block) {
-    if (!block) {
-        Block *size_block = Block::create(*env, this, ArrayObject::size_fn, 0);
-        return send(env, "enum_for"_s, { "delete_if"_s }, size_block);
-    }
-
-    this->assert_not_frozen(env);
-
-    Vector<size_t> marked_indexes;
-
-    for (size_t i = 0; i < size(); ++i) {
-        Value result = block->run(env, { (*this)[i] }, nullptr);
-        if (result.is_truthy()) {
-            marked_indexes.push(i);
-        }
-    }
-
-    while (!marked_indexes.is_empty()) {
-        m_vector.remove(marked_indexes.pop());
-    }
-
-    return this;
-}
-
 Value ArrayObject::delete_item(Env *env, Value target, Block *block) {
     Value deleted_item = Value::nil();
 
@@ -794,16 +770,6 @@ Value ArrayObject::sort(Env *env, Block *block) {
     ArrayObject *copy = ArrayObject::create(m_vector);
     copy->sort_in_place(env, block);
     return copy;
-}
-
-Value ArrayObject::keep_if(Env *env, Block *block) {
-    if (!block) {
-        Block *size_block = Block::create(*env, this, ArrayObject::size_fn, 0);
-        return send(env, "enum_for"_s, { "keep_if"_s }, size_block);
-    }
-
-    select_in_place(env, block);
-    return this;
 }
 
 Value ArrayObject::_subjoin(Env *env, Value item, Value joiner) {
@@ -1044,24 +1010,6 @@ Value ArrayObject::sort_by_in_place(Env *env, Block *block) {
     return this;
 }
 
-Value ArrayObject::select_in_place(Env *env, Block *block) {
-    if (!block) {
-        Block *size_block = Block::create(*env, this, ArrayObject::size_fn, 0);
-        return send(env, "enum_for"_s, { "select!"_s }, size_block);
-    }
-
-    assert_not_frozen(env);
-
-    bool changed = select_in_place([env, block](Value &item) -> bool {
-        Value result = block->run(env, { item }, nullptr);
-        return result.is_truthy();
-    });
-
-    if (changed)
-        return this;
-    return Value::nil();
-}
-
 bool ArrayObject::select_in_place(std::function<bool(Value &)> predicate) {
     bool changed { false };
 
@@ -1077,46 +1025,6 @@ bool ArrayObject::select_in_place(std::function<bool(Value &)> predicate) {
     *this = std::move(new_array);
 
     return changed;
-}
-
-Value ArrayObject::reject_in_place(Env *env, Block *block) {
-    if (!block) {
-        Block *size_block = Block::create(*env, this, ArrayObject::size_fn, 0);
-        return send(env, "enum_for"_s, { "reject!"_s }, size_block);
-    }
-
-    assert_not_frozen(env);
-
-    bool changed { false };
-
-    ArrayObject new_array;
-
-    for (auto it = begin(); it != end(); it++) {
-        auto item = *it;
-
-        try {
-            Value result = block->run(env, { item }, nullptr);
-            if (result.is_falsey())
-                new_array.push(item);
-            else
-                changed = true;
-        } catch (ExceptionObject *exception) {
-            new_array.push(item);
-            for (it++; it != end(); it++) {
-                new_array.push(*it);
-            }
-
-            *this = std::move(new_array);
-
-            throw;
-        }
-    }
-
-    *this = std::move(new_array);
-
-    if (changed)
-        return this;
-    return Value::nil();
 }
 
 Value ArrayObject::max(Env *env, Optional<Value> count, Block *block) {

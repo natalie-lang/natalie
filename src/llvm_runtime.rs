@@ -1,5 +1,6 @@
 use crate::{
-    read_outcome, read_value_outcome, write_value_outcome, RubyExit, RubyResult, Status, Value,
+    read_outcome, read_value_outcome, write_value_outcome, ExceptionScope, RubyExit, RubyResult,
+    Status, Value,
 };
 use core::ffi::c_void;
 
@@ -25,8 +26,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_enter_exception(env: *mut c_void, exception: u64, in_ensure: bool) -> *mut c_void;
-    fn nat_rust_restore_exception(env: *mut c_void, previous: *mut c_void);
     pub(crate) fn nat_rust_matches_jump(exception: u64, point: i64) -> bool;
     fn nat_rust_set_rescued(rescued: bool);
 }
@@ -74,17 +73,6 @@ pub(crate) unsafe extern "C" fn nat_rust_loop_branch(
     }
 }
 
-struct ExceptionScope {
-    env: *mut c_void,
-    previous: *mut c_void,
-}
-
-impl Drop for ExceptionScope {
-    fn drop(&mut self) {
-        unsafe { nat_rust_restore_exception(self.env, self.previous) };
-    }
-}
-
 // All handles are supplied by the LLVM bridge and remain valid until it returns.
 struct Region {
     env: *mut c_void,
@@ -114,11 +102,7 @@ impl Region {
     }
 
     fn enter_exception(&self, exception: u64, in_ensure: bool) -> ExceptionScope {
-        let previous = unsafe { nat_rust_enter_exception(self.env, exception, in_ensure) };
-        ExceptionScope {
-            env: self.env,
-            previous,
-        }
+        unsafe { ExceptionScope::enter(self.env, exception, in_ensure) }
     }
 
     fn rescue(

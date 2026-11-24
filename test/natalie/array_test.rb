@@ -79,6 +79,59 @@ describe 'array' do
     end
   end
 
+  describe 'destructive Array filters' do
+    { select!: true, keep_if: true, reject!: false, delete_if: false }.each do |method, keep_truthy|
+      it "preserves the unread tail when #{method} exits through ensure" do
+        array = %w[discard keep exit unread]
+        ensured = []
+        result =
+          catch(:stop) do
+            array.send(method) do |element|
+              begin
+                GC.start
+                throw :stop, :finished if element == 'exit'
+                (element != 'discard') == keep_truthy
+              ensure
+                ensured << element
+              end
+            end
+          end
+
+        result.should == :finished
+        array.should == %w[keep exit unread]
+        ensured.should == %w[discard keep exit]
+      end
+    end
+
+    it 'uses live indices when a filter block clears the receiver' do
+      array = [0, 1, 2, 3]
+      result =
+        array.select! do |element|
+          array.clear if element == 1
+          element != 0
+        end
+
+      result.should equal(array)
+      array.should == [1]
+    end
+
+    it 'reports a frozen receiver without losing the pending block exception' do
+      array = [0, 1, 2]
+      original = RuntimeError.new('from filter block')
+      -> do
+        array.reject! do |element|
+          if element == 1
+            array.freeze
+            raise original
+          end
+          element == 0
+        end
+      end.should raise_error(FrozenError) { |error| error.cause.should equal(original) }
+
+      array.should == [0, 1, 2]
+    end
+  end
+
   describe 'Array()' do
     it 'returns an empty array given nil' do
       Array(nil).should == []
