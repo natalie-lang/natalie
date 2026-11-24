@@ -136,6 +136,54 @@ Value ArrayObject::ref(Env *env, Value index, Optional<Value> length) {
     return slice(env, index, length, false);
 }
 
+enum class SequenceSliceResult : uint8_t {
+    Invalid = 0,
+    Valid = 1,
+    OutOfRange = 2,
+    ZeroStep = 3,
+};
+
+extern "C" SequenceSliceResult nat_rust_array_storage_copy_sequence(const ArrayStorage *, ArrayStorage *, const int64_t *begin, const int64_t *end, int64_t step, bool exclude_end) noexcept;
+
+Value ArrayObject::slice_sequence(Env *env, Value index) {
+    auto *sequence = index.as_enumerator_arithmetic_sequence();
+    auto step = IntegerMethods::convert_to_nat_int_t(env, sequence->step());
+    auto begin_value = sequence->begin();
+    auto end_value = sequence->end();
+    auto convert = [&](Value value) -> int64_t {
+        return value.is_nil() ? 0 : IntegerMethods::convert_to_nat_int_t(env, value);
+    };
+    int64_t begin, end;
+    if (step < 0) {
+        end = convert(end_value);
+        begin = convert(begin_value);
+    } else {
+        begin = convert(begin_value);
+        end = convert(end_value);
+    }
+
+    SequenceSliceResult status;
+    ArrayObject *result;
+    {
+        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+        result = ArrayObject::create();
+        status = nat_rust_array_storage_copy_sequence(
+            &m_vector, &result->m_vector, begin_value.is_nil() ? nullptr : &begin,
+            end_value.is_nil() ? nullptr : &end, step, sequence->exclude_end());
+    }
+    switch (status) {
+    case SequenceSliceResult::Valid:
+        return result;
+    case SequenceSliceResult::Invalid:
+        return Value::nil();
+    case SequenceSliceResult::OutOfRange:
+        env->raise("RangeError", "{} out of range", index.inspected(env));
+    case SequenceSliceResult::ZeroStep:
+        env->raise("ArgumentError", "slice step cannot be zero");
+    }
+    NAT_UNREACHABLE();
+}
+
 Value ArrayObject::slice_in_place(Env *env, Value index, Optional<Value> length) {
     assert_not_frozen(env);
     return slice(env, index, length, true);

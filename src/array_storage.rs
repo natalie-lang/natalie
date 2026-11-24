@@ -210,6 +210,88 @@ pub(crate) unsafe extern "C" fn nat_rust_array_slice_bounds(
     }
 }
 
+#[repr(u8)]
+pub(crate) enum SequenceSliceResult {
+    Invalid = 0,
+    Valid = 1,
+    OutOfRange = 2,
+    ZeroStep = 3,
+}
+
+fn copy_sequence(
+    source: &ArrayStorage,
+    destination: &mut ArrayStorage,
+    begin: Option<i64>,
+    end: Option<i64>,
+    step: i64,
+    exclude_end: bool,
+) -> SequenceSliceResult {
+    let size = source.len() as i64;
+    let (lower, upper, exclude_upper) = if step < 0 {
+        // For a descending slice, exclude the lower endpoint before
+        // interpreting negative indices relative to the array length.
+        let lower = end.map(|end| end.wrapping_add(i64::from(exclude_end)));
+        (lower, begin, exclude_end && end.is_none())
+    } else {
+        (begin, end, exclude_end)
+    };
+    let lower = lower.unwrap_or(0);
+    let lower = if lower < 0 { lower.wrapping_add(size) } else { lower };
+    let strided = step.unsigned_abs() > 1;
+    if lower < 0 || lower > size {
+        return if strided {
+            SequenceSliceResult::OutOfRange
+        } else {
+            SequenceSliceResult::Invalid
+        };
+    }
+
+    let upper = match upper {
+        Some(value) => {
+            let value = if value < 0 { value.wrapping_add(size) } else { value };
+            value.wrapping_add(i64::from(!exclude_upper))
+        }
+        None => size,
+    };
+    if strided && upper.saturating_sub(lower) > size {
+        return SequenceSliceResult::OutOfRange;
+    }
+    let upper = upper.min(size);
+    if lower >= upper {
+        return SequenceSliceResult::Valid;
+    }
+    if step == 0 {
+        return SequenceSliceResult::ZeroStep;
+    }
+
+    let mut index = if step < 0 { upper.wrapping_sub(1) } else { lower };
+    while index >= lower && index < upper {
+        let value = unsafe { source.get_unchecked(index as usize) };
+        unsafe { destination.insert(destination.size, value) };
+        index = index.saturating_add(step);
+    }
+    SequenceSliceResult::Valid
+}
+
+/// # Safety
+///
+/// Source and destination must be distinct live buffers, and the destination
+/// must be empty and exclusively accessible. Each non-null bound points to
+/// an initialized signed index.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_storage_copy_sequence(
+    source: *const ArrayStorage,
+    destination: *mut ArrayStorage,
+    begin: *const i64,
+    end: *const i64,
+    step: i64,
+    exclude_end: bool,
+) -> SequenceSliceResult {
+    let begin = unsafe { begin.as_ref() }.copied();
+    let end = unsafe { end.as_ref() }.copied();
+    unsafe { copy_sequence(&*source, &mut *destination, begin, end, step, exclude_end) }
+}
+
 /// # Safety
 ///
 /// The descriptor and its initialized elements must be live during lookup.
