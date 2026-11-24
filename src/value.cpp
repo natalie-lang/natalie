@@ -1,6 +1,8 @@
 #include "natalie.hpp"
 #include "natalie/integer_methods.hpp"
+#include "natalie/llvm_runtime.hpp"
 #include "natalie/object_type.hpp"
+#include "natalie/rust_runtime.hpp"
 
 namespace Natalie {
 
@@ -265,6 +267,50 @@ bool Value::respond_to(Env *env, SymbolObject *name_val, bool include_all) {
 
     // Needed for BasicObject as it does not have an actual respond_to? method
     return KernelModule::respond_to_method(env, *this, name_val, include_all);
+}
+
+extern "C" Rust::Status nat_rust_dig(Env *, uint64_t, SymbolObject *, Args *, std::exception_ptr *, uint64_t *) noexcept;
+
+Value Rust::dig(Env *env, Value receiver, Args &args) {
+    args.ensure_argc_at_least(env, 1);
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_dig(env, nat_llvm_pack(receiver), "dig"_s, &args, &native_exception, &payload);
+    return nat_llvm_unpack(unwrap(status, payload, native_exception));
+}
+
+extern "C" Rust::Status nat_rust_dig_lookup(Env *env, uint64_t receiver, Args *args, bool *has_more, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto key = args->shift(env, true);
+        *has_more = args->size() != 0;
+        auto value = nat_llvm_unpack(receiver);
+        return nat_llvm_pack(value.is_array() ? value.as_array()->ref(env, key) : value.as_hash()->ref(env, key));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_value_responds_to(Env *env, uint64_t receiver, SymbolObject *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return static_cast<uint64_t>(nat_llvm_unpack(receiver).respond_to(env, name));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_value_send(Env *env, uint64_t receiver, SymbolObject *name, Args *args, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        Rust::CheckedExit exit;
+        auto value = nat_llvm_unpack(receiver).send(env, name, std::move(*args), nullptr, &exit);
+        *payload = exit.status == Rust::Status::Ok ? nat_llvm_pack(value) : exit.payload;
+        return exit.status;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_dig_missing(Env *env, uint64_t receiver, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        env->raise("TypeError", "{} does not have #dig method", nat_llvm_unpack(receiver).klass()->inspect_module());
+    },
+        native_exception, payload);
 }
 
 bool Value::is_fiber() const { return is_pointer() && pointer()->type() == ObjectType::Fiber; }

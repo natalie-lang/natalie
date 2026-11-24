@@ -430,6 +430,29 @@ describe 'hash' do
     end
   end
 
+  describe '#dig' do
+    it 'keeps a default result alive while checking for a dynamic dig method' do
+      klass =
+        Class.new do
+          def respond_to_missing?(name, include_private = false)
+            return super unless name == :dig
+            Fiber.yield(:paused)
+            true
+          end
+
+          def method_missing(name, *arguments)
+            return super unless name == :dig
+            arguments
+          end
+        end
+      fiber = Fiber.new { Hash.new { klass.new }.dig(:missing, :nested, String.new('held')) }
+
+      fiber.resume.should == :paused
+      GC.start
+      fiber.resume.should == [:nested, 'held']
+    end
+  end
+
   describe '#fetch' do
     it 'warns "block supersedes default value argument" when both default and block are given even if the key is present' do
       h = { 'a' => 1 }

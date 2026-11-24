@@ -1,5 +1,6 @@
 #include "natalie.hpp"
 #include "natalie/integer_methods.hpp"
+#include "natalie/rust_runtime.hpp"
 #include "tm/recursion_guard.hpp"
 #include "tm/vector.hpp"
 
@@ -435,20 +436,7 @@ Value HashObject::delete_key(Env *env, Value key, Block *block) {
 }
 
 Value HashObject::dig(Env *env, Args &&args) {
-    args.ensure_argc_at_least(env, 1);
-    auto dig = "dig"_s;
-    auto idx = args.shift(env, true);
-    Value val = ref(env, idx);
-    if (args.size() == 0)
-        return val;
-
-    if (val == Value::nil())
-        return val;
-
-    if (!val.respond_to(env, dig))
-        env->raise("TypeError", "{} does not have #dig method", val.klass()->inspect_module());
-
-    return val.send(env, dig, std::move(args));
+    return Rust::dig(env, this, args);
 }
 
 Value HashObject::size(Env *env) const {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "natalie/exception_object.hpp"
+#include "natalie/forward.hpp"
 #include "natalie/throw_catch_exception.hpp"
 #include <cstdint>
 #include <exception>
@@ -69,5 +70,7 @@ Status capture(Operation operation, std::exception_ptr *native_exception, uint64
 }
 
 uint64_t unwrap(Status status, uint64_t payload, const std::exception_ptr &native_exception);
+
+Value dig(Env *, Value receiver, Args &);
 
 }

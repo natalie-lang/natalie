@@ -1,3 +1,6 @@
+use crate::{read_outcome, read_value_outcome, write_value_outcome, Status};
+use core::ffi::c_void;
+
 // The word layout matches nat_llvm_pack and nat_llvm_unpack. Heap values
 // carry an address whose lifetime is managed by Natalie's collector.
 #[repr(transparent)]
@@ -43,4 +46,75 @@ impl Value {
     pub(crate) fn as_fixnum(self) -> Option<i64> {
         (self.0 & 1 != 0).then_some((self.0 as i64) >> 1)
     }
+}
+
+extern "C" {
+    fn nat_rust_dig_lookup(
+        env: *mut c_void,
+        receiver: Value,
+        args: *mut c_void,
+        has_more: *mut bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_value_responds_to(
+        env: *mut c_void,
+        receiver: Value,
+        name: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_value_send(
+        env: *mut c_void,
+        receiver: Value,
+        name: *mut c_void,
+        args: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_dig_missing(
+        env: *mut c_void,
+        receiver: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+}
+
+/// # Safety
+///
+/// The receiver must be an Array or Hash. The environment, method symbol,
+/// and argument frame must stay live. The frame starts with at least one
+/// argument and may be consumed. Both outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_dig(
+    env: *mut c_void,
+    receiver: Value,
+    name: *mut c_void,
+    args: *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let result = (|| {
+        let mut payload = 0;
+        let mut has_more = false;
+        let status = unsafe {
+            nat_rust_dig_lookup(env, receiver, args, &mut has_more, native_exception, &mut payload)
+        };
+        let value = read_value_outcome(status, payload)?;
+        if !has_more || value.is_nil() {
+            return Ok(value);
+        }
+
+        let status = unsafe {
+            nat_rust_value_responds_to(env, value, name, native_exception, &mut payload)
+        };
+        let responds = read_outcome(status, payload)? != 0;
+        let status = if responds {
+            unsafe { nat_rust_value_send(env, value, name, args, native_exception, &mut payload) }
+        } else {
+            unsafe { nat_rust_dig_missing(env, value, native_exception, &mut payload) }
+        };
+        read_value_outcome(status, payload)
+    })();
+    unsafe { write_value_outcome(result, payload) }
 }
