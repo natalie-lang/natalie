@@ -285,6 +285,10 @@ extern "C" size_t nat_rust_string_character_count(Env *env, StringObject *string
     return string->char_count(env);
 }
 
+extern "C" bool nat_rust_string_single_byte_encoding(StringObject *string) noexcept {
+    return string->encoding()->is_single_byte_encoding();
+}
+
 extern "C" bool nat_rust_string_next_character(StringObject *string, size_t *offset) noexcept {
     auto character = string->next_char(offset);
     if (character.is_empty())
@@ -2311,12 +2315,10 @@ size_t StringObject::byte_index_to_char_index(ArrayObject *chars, size_t byte_in
     return char_index;
 }
 
-// For String#insert, -1 means *after* the last character.
-// For any method looking at the characters, -1 means to include the last character.
-ssize_t StringObject::char_index_to_byte_index(ssize_t char_index, bool for_insert) const {
+ssize_t StringObject::char_index_to_byte_index(ssize_t char_index) const {
     if (char_index < 0) {
         size_t byte_index = bytesize();
-        ssize_t current_char_index = for_insert ? -1 : 0;
+        ssize_t current_char_index = 0;
         TM::StringView view;
         while (char_index < current_char_index) {
             if (byte_index == 0)
@@ -3295,39 +3297,13 @@ bool StringObject::include(Env *env, const nat_int_t codepoint) const {
     }
 }
 
-Value StringObject::insert(Env *env, Value index_obj, Value other_str) {
-    assert_not_frozen(env);
+extern "C" Rust::Status nat_rust_string_insert(Env *, StringObject *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
-    auto char_index = IntegerMethods::convert_to_native_type<ssize_t>(env, index_obj.to_int(env));
-    StringObject *string = other_str.to_str(env);
-
-    if (char_index == -1) {
-        assert_compatible_string_and_update_encoding(env, string);
-        append(string);
-        return this;
-    }
-
-    auto byte_index = char_index_to_byte_index(char_index, true);
-    if (byte_index < 0)
-        env->raise("IndexError", "index {} out of string", char_index);
-
-    if (string->is_empty())
-        return this;
-
-    if (m_encoding != string->m_encoding)
-        assert_compatible_string_and_update_encoding(env, string);
-
-    if ((size_t)byte_index == m_string.length()) {
-        append(string);
-        return this;
-    }
-
-    String slice = m_string.substring(byte_index);
-    m_string.truncate(byte_index);
-    m_string.append(string->m_string);
-    m_string.append(slice);
-
-    return this;
+Value StringObject::insert(Env *env, Value index, Value other) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_string_insert(env, this, nat_llvm_pack(index), nat_llvm_pack(other), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 void StringObject::each_line(Env *env, Optional<Value> separator_arg, Optional<Value> chomp_arg, std::function<Value(StringObject *)> callback) const {
@@ -4190,7 +4166,7 @@ Value StringObject::strict_convert_float() {
 
 extern "C" Rust::Status nat_rust_delete_string_affix(Env *, StringObject *, uint64_t, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_coerce_string_affix(Env *env, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_coerce_string(Env *env, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         return nat_llvm_pack(nat_llvm_unpack(argument).to_str(env));
     },

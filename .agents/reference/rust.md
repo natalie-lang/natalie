@@ -398,6 +398,10 @@ boundary.
   compatibility, encodes integer operands, and appends bytes.
   Prepend shares the staging logic and uses the byte-splice write path
   to insert the prefix after coercion and validation.
+- Rust resolves `String#insert` indices against the receiver's current
+  character boundaries, including when coercion replaces ASCII contents with
+  multibyte text. It checks bounds and frozen state before using the append
+  or byte-splice bridge, which also supports inserting the receiver into itself.
 - Rust reverses strings by decoding character boundaries forward and copying
   bytes directly into one destination buffer. The native bang method moves
   that buffer into the receiver and resets the cached encoding validity.

@@ -841,6 +841,45 @@ describe 'string' do
     end
   end
 
+  describe '#insert' do
+    it 'uses the live receiver after coercion even when inserting it into itself' do
+      string = +'ab'
+      index = Object.new
+      index.define_singleton_method(:to_int) do
+        string.replace('cde')
+        -2
+      end
+      value = Object.new
+      value.define_singleton_method(:to_str) do
+        raise 'expected index coercion first' unless string == 'cde'
+        GC.start
+        string.replace("é\0🙂")
+      end
+      string.insert(index, value).should equal(string)
+      string.should == "é\0é\0🙂🙂"
+    end
+
+    it 'rejects out-of-range byte and character indices for empty insertions' do
+      -> { (+'abc').insert(4, '') }.should raise_error(IndexError, 'index 4 out of string')
+      -> { (+'é🙂').insert(-4, '') }.should raise_error(IndexError, 'index -3 out of string')
+    end
+
+    it 'converts the replacement before checking whether the receiver is frozen' do
+      string = 'abc'.freeze
+      value = Object.new
+      value.define_singleton_method(:to_str) { raise ArgumentError, 'replacement conversion' }
+      -> { string.insert(1, value) }.should raise_error(ArgumentError, 'replacement conversion')
+
+      string = +'abc'
+      value.define_singleton_method(:to_str) do
+        string.freeze
+        ''
+      end
+      -> { string.insert(1, value) }.should raise_error(FrozenError)
+      string.should == 'abc'
+    end
+  end
+
   describe '#bytesplice' do
     it 'supports open ranges and clamps oversized lengths' do
       string = +'abc'

@@ -300,7 +300,7 @@ extern "C" {
         env: *mut c_void, string: *mut c_void, affix: *mut c_void, require_valid: bool,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_coerce_string_affix(
+    fn nat_rust_coerce_string(
         env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
@@ -454,8 +454,7 @@ unsafe extern "C" fn nat_rust_delete_string_affix(
             };
             read_outcome(status, detail)?;
         }
-        let status = unsafe { nat_rust_coerce_string_affix(env, argument, native_exception, &mut detail) };
-        let affix = read_value_outcome(status, detail)?.to_bits() as *mut c_void;
+        let affix = coerce_string(env, argument, native_exception)?;
         let status = unsafe {
             nat_rust_validate_string_affix(env, string, affix, suffix, native_exception, &mut detail)
         };
@@ -512,6 +511,12 @@ fn coerce_string_index(env: *mut c_void, value: Value, native_exception: *mut c_
     let mut detail = 0;
     let status = unsafe { nat_rust_coerce_string_index(env, value, native_exception, &mut detail) };
     Ok(read_outcome(status, detail)? as i64)
+}
+
+fn coerce_string(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<*mut c_void> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_coerce_string(env, value, native_exception, &mut detail) };
+    Ok(read_value_outcome(status, detail)?.to_bits() as *mut c_void)
 }
 
 fn byteslice_start(size: usize, index: i64, allow_end: bool) -> Option<usize> {
@@ -635,11 +640,7 @@ impl ByteSplice {
     }
 
     fn replacement(&self, index: usize) -> RubyResult<*mut c_void> {
-        let mut detail = 0;
-        let status = unsafe {
-            nat_rust_coerce_string_affix(self.env, self.argument(index), self.native_exception, &mut detail)
-        };
-        Ok(read_value_outcome(status, detail)?.to_bits() as *mut c_void)
+        coerce_string(self.env, self.argument(index), self.native_exception)
     }
 
     fn range(&self, string: *mut c_void, operand: Value) -> RubyResult<ByteSpliceBounds> {
@@ -814,6 +815,7 @@ extern "C" {
     fn memcpy(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
     fn nat_rust_string_encoding(string: *mut c_void) -> *mut c_void;
     fn nat_rust_string_character_count(env: *mut c_void, string: *mut c_void) -> usize;
+    fn nat_rust_string_single_byte_encoding(string: *mut c_void) -> bool;
     fn nat_rust_string_next_character(string: *mut c_void, offset: *mut usize) -> bool;
     fn nat_rust_compatible_string_encoding(
         env: *mut c_void, string: *mut c_void, padding: *mut c_void,
@@ -952,9 +954,7 @@ unsafe extern "C" fn nat_rust_pad_string(
         let mut pad = null_mut();
         let mut pad_len = 1;
         if supplied {
-            let mut detail = 0;
-            let status = unsafe { nat_rust_coerce_string_affix(env, padding, native_exception, &mut detail) };
-            pad = read_value_outcome(status, detail)?.to_bits() as *mut c_void;
+            pad = coerce_string(env, padding, native_exception)?;
             pad_len = unsafe { nat_rust_string_length(pad) };
             if pad_len == 0 {
                 return string_build_error(env, StringBuildError::EmptyPadding, native_exception);
@@ -1030,14 +1030,14 @@ fn concat_operand(
     env: *mut c_void, receiver: *mut c_void, argument: Value, allow_codepoint: bool,
     native_exception: *mut c_void,
 ) -> RubyResult<*mut c_void> {
-    let mut detail = 0;
-    let status = if allow_codepoint && (argument.as_fixnum().is_some() || unsafe { nat_rust_value_is_integer(argument) }) {
+    if allow_codepoint && (argument.as_fixnum().is_some() || unsafe { nat_rust_value_is_integer(argument) }) {
+        let mut detail = 0;
         let encoding = unsafe { nat_rust_string_encoding(receiver) };
-        unsafe { nat_rust_concat_codepoint(env, argument, encoding, native_exception, &mut detail) }
+        let status = unsafe { nat_rust_concat_codepoint(env, argument, encoding, native_exception, &mut detail) };
+        Ok(read_value_outcome(status, detail)?.to_bits() as *mut c_void)
     } else {
-        unsafe { nat_rust_coerce_string_affix(env, argument, native_exception, &mut detail) }
-    };
-    Ok(read_value_outcome(status, detail)?.to_bits() as *mut c_void)
+        coerce_string(env, argument, native_exception)
+    }
 }
 
 fn append_string(
@@ -1056,6 +1056,75 @@ fn append_string(
     read_outcome(status, detail).map(|_| ())
 }
 
+fn insertion_offset(env: *mut c_void, string: *mut c_void, index: i64, length: usize) -> Option<usize> {
+    if index == -1 {
+        return Some(length);
+    }
+    let single_byte = unsafe { nat_rust_string_single_byte_encoding(string) };
+    let mut remaining = if index < 0 {
+        let characters = if single_byte { length } else { unsafe { nat_rust_string_character_count(env, string) } };
+        characters.checked_sub(index.unsigned_abs().wrapping_sub(1) as usize)?
+    } else {
+        index as usize
+    };
+    if remaining > length {
+        return None;
+    }
+    if single_byte {
+        return Some(remaining);
+    }
+    let mut offset = 0;
+    while remaining > 0 {
+        if !unsafe { nat_rust_string_next_character(string, &mut offset) } {
+            return None;
+        }
+        remaining = remaining.wrapping_sub(1);
+    }
+    (offset <= length).then_some(offset)
+}
+
+/// # Safety
+///
+/// The caller keeps the receiver and arguments live across both coercions.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_string_insert(
+    env: *mut c_void, receiver: *mut c_void, index: Value, argument: Value,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let index = coerce_string_index(env, index, native_exception)?;
+        let operand = coerce_string(env, argument, native_exception)?;
+        let length = unsafe { nat_rust_string_length(receiver) };
+        let Some(offset) = insertion_offset(env, receiver, index, length) else {
+            // A negative insertion index is reported after shifting it one
+            // position to refer to the insertion point.
+            let reported_index = index.wrapping_add(i64::from(index < 0));
+            return byte_edit_error(env, ByteEditError::Index, reported_index as u64, native_exception);
+        };
+        let mut detail = 0;
+        let status = unsafe {
+            nat_rust_prepare_string_trim(env, receiver, false, true, native_exception, &mut detail)
+        };
+        read_outcome(status, detail)?;
+
+        let count = unsafe { nat_rust_string_length(operand) };
+        if count == 0 {
+            return Ok(Value::from_bits(receiver as u64));
+        }
+        if offset == length {
+            append_string(env, receiver, operand, native_exception)?;
+        } else {
+            joined_string_size(env, length, count, native_exception)?;
+            let status = unsafe {
+                nat_rust_apply_bytesplice(env, receiver, offset, 0, operand, 0, count, native_exception, &mut detail)
+            };
+            read_outcome(status, detail)?;
+        }
+        Ok(Value::from_bits(receiver as u64))
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
 /// # Safety
 ///
 /// The caller keeps the receiver and argument live through coercion and allocation.
@@ -1065,9 +1134,7 @@ unsafe extern "C" fn nat_rust_add_strings(
     payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
-        let mut detail = 0;
-        let status = unsafe { nat_rust_coerce_string_affix(env, argument, native_exception, &mut detail) };
-        let operand = read_value_outcome(status, detail)?.to_bits() as *mut c_void;
+        let operand = coerce_string(env, argument, native_exception)?;
         let encoding = compatible_string_encoding(env, receiver, operand, native_exception)?;
         let left = unsafe { nat_rust_string_length(receiver) };
         let right = unsafe { nat_rust_string_length(operand) };
