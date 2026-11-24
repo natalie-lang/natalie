@@ -3,7 +3,9 @@
 #include "natalie.hpp"
 #include "natalie/crypt.h"
 #include "natalie/integer_methods.hpp"
+#include "natalie/llvm_runtime.hpp"
 #include "natalie/number_parser.hpp"
+#include "natalie/rust_runtime.hpp"
 #include "natalie/string_unpacker.hpp"
 #include "string.h"
 
@@ -142,113 +144,124 @@ StringView StringObject::next_char(Env *env, size_t *index) const {
     return pair.second;
 }
 
-Value StringObject::each_char(Env *env, Block *block) {
-    if (!block) {
-        Block *size_block = Block::create(*env, this, StringObject::size_fn, 0);
-        return send(env, "enum_for"_s, { "each_char"_s }, size_block);
-    }
+using Rust::StringIteration;
 
-    for (auto c : *this) {
-        Value args[] = { StringObject::create(c, m_encoding) };
-        block->run(env, Args(1, args), nullptr);
-    }
-    return this;
+extern "C" Rust::Status nat_rust_iterate_string(Env *, StringObject *, Block *, StringIteration, bool, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" size_t nat_rust_string_length(StringObject *string) noexcept {
+    return string->length();
+}
+
+extern "C" int nat_rust_string_byte_at(StringObject *string, size_t offset) noexcept {
+    return offset < string->length() ? static_cast<unsigned char>(string->c_str()[offset]) : -1;
+}
+
+extern "C" Rust::Status nat_rust_next_string_element(Env *env, StringObject *string, StringIteration mode, size_t *offset, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&]() -> uint64_t {
+        auto encoding = string->encoding();
+        switch (mode) {
+        case StringIteration::Character:
+        case StringIteration::EachCodepoint: {
+            auto character = string->next_char(offset);
+            if (character.is_empty())
+                return NIL_VALUE;
+            *offset = character.offset() + character.length();
+            if (mode == StringIteration::Character)
+                return nat_llvm_pack(StringObject::create(character, encoding));
+            auto value = StringObject { character, encoding };
+            value.assert_valid_encoding(env);
+            return nat_llvm_pack(value.ord(env));
+        }
+        case StringIteration::Codepoint: {
+            auto [valid, length, codepoint] = encoding->next_codepoint(string->string(), offset);
+            if (!valid)
+                env->raise_invalid_byte_sequence_error(encoding);
+            return length == 0 ? NIL_VALUE : nat_llvm_pack(Value::integer(codepoint));
+        }
+        case StringIteration::Grapheme: {
+            auto view = encoding->next_grapheme_cluster(string->string(), offset);
+            return view.is_empty() ? NIL_VALUE : nat_llvm_pack(StringObject::create(view, encoding));
+        }
+        case StringIteration::Byte:
+            abort();
+        }
+        abort();
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_string_iteration_enumerator(Env *env, StringObject *string, StringIteration mode, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        SymbolObject *name;
+        switch (mode) {
+        case StringIteration::Byte:
+            name = "each_byte"_s;
+            break;
+        case StringIteration::Character:
+            name = "each_char"_s;
+            break;
+        case StringIteration::EachCodepoint:
+            name = "each_codepoint"_s;
+            break;
+        case StringIteration::Grapheme:
+            name = "each_grapheme_cluster"_s;
+            break;
+        case StringIteration::Codepoint:
+        default:
+            abort();
+        }
+        auto size = mode == StringIteration::Byte ? StringObject::bytesize_fn : StringObject::size_fn;
+        auto size_block = Block::create(*env, string, size, 0);
+        return nat_llvm_pack(string->send(env, "enum_for"_s, { name }, size_block));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_validate_string_iteration(Env *env, StringObject *string, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        string->assert_valid_encoding(env);
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_collect_string_element(uint64_t array, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        nat_llvm_unpack(array).as_array()->push(nat_llvm_unpack(value));
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+static Value iterate_string(Env *env, StringObject *string, Block *block, StringIteration mode, bool collect) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_iterate_string(env, string, block, mode, collect, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
+Value StringObject::each_char(Env *env, Block *block) {
+    return iterate_string(env, this, block, StringIteration::Character, false);
 }
 
 Value StringObject::chars(Env *env, Block *block) {
-    if (block) {
-        for (auto c : *this) {
-            auto str = StringObject::create(c, m_encoding);
-            block->run(env, Args({ str }), nullptr);
-        }
-        return this;
-    }
-    ArrayObject *ary = ArrayObject::create();
-    for (auto c : *this)
-        ary->push(StringObject::create(c, m_encoding));
-    return ary;
+    return iterate_string(env, this, block, StringIteration::Character, true);
 }
 
 Value StringObject::each_codepoint(Env *env, Block *block) {
-    if (!block) {
-        Block *size_block = Block::create(*env, this, StringObject::size_fn, 0);
-        return send(env, "enum_for"_s, { "each_codepoint"_s }, size_block);
-    }
-
-    for (auto c : *this) {
-        auto char_obj = StringObject { c, m_encoding };
-
-        if (!char_obj.valid_encoding())
-            env->raise_invalid_byte_sequence_error(m_encoding.ptr());
-
-        Value args[] = { char_obj.ord(env) };
-        block->run(env, Args(1, args), nullptr);
-    }
-
-    return this;
+    return iterate_string(env, this, block, StringIteration::EachCodepoint, false);
 }
 
 Value StringObject::codepoints(Env *env, Block *block) {
-    size_t index = 0;
-
-    if (block) {
-        for (;;) {
-            auto [valid, length, codepoint] = m_encoding->next_codepoint(m_string, &index);
-            if (!valid)
-                env->raise_invalid_byte_sequence_error(m_encoding.ptr());
-            if (length == 0)
-                break;
-            Value args[] = { Value::integer(codepoint) };
-            block->run(env, Args(1, args), nullptr);
-        }
-        return this;
-    }
-
-    if (!this->valid_encoding())
-        env->raise_invalid_byte_sequence_error(m_encoding.ptr());
-
-    ArrayObject *ary = ArrayObject::create();
-    for (;;) {
-        auto [valid, length, codepoint] = m_encoding->next_codepoint(m_string, &index);
-        if (!valid)
-            env->raise_invalid_byte_sequence_error(m_encoding.ptr());
-        if (length == 0)
-            break;
-        ary->push(Value::integer(codepoint));
-    }
-    return ary;
+    return iterate_string(env, this, block, StringIteration::Codepoint, true);
 }
 
 Value StringObject::each_grapheme_cluster(Env *env, Block *block) {
-    if (!block) {
-        Block *size_block = Block::create(*env, this, StringObject::size_fn, 0);
-        return send(env, "enum_for"_s, { "each_grapheme_cluster"_s }, size_block);
-    }
-
-    size_t index = 0;
-    for (;;) {
-        auto view = m_encoding->next_grapheme_cluster(m_string, &index);
-        if (view.is_empty())
-            break;
-        Value args[] = { StringObject::create(view, m_encoding) };
-        block->run(env, Args(1, args), nullptr);
-    }
-    return this;
+    return iterate_string(env, this, block, StringIteration::Grapheme, false);
 }
 
 Value StringObject::grapheme_clusters(Env *env, Block *block) {
-    if (block)
-        return each_grapheme_cluster(env, block);
-
-    auto ary = ArrayObject::create();
-    size_t index = 0;
-    for (;;) {
-        auto view = m_encoding->next_grapheme_cluster(m_string, &index);
-        if (view.is_empty())
-            break;
-        ary->push(StringObject::create(view, m_encoding));
-    }
-    return ary;
+    return iterate_string(env, this, block, StringIteration::Grapheme, true);
 }
 
 static StringObject *resolve_padstr(Env *env, Optional<Value> pad_arg) {
@@ -1282,29 +1295,11 @@ Value StringObject::b(Env *env) const {
 }
 
 Value StringObject::bytes(Env *env, Block *block) {
-    if (block) {
-        return each_byte(env, block);
-    }
-    ArrayObject *ary = ArrayObject::create(length());
-    for (size_t i = 0; i < length(); ++i) {
-        unsigned char c = m_string[i];
-        ary->push(Value::integer(c));
-    }
-    return ary;
+    return iterate_string(env, this, block, StringIteration::Byte, true);
 }
 
 Value StringObject::each_byte(Env *env, Block *block) {
-    if (!block) {
-        Block *size_block = Block::create(*env, this, StringObject::bytesize_fn, 0);
-        return send(env, "enum_for"_s, { "each_byte"_s }, size_block);
-    }
-
-    for (size_t i = 0; i < length(); i++) {
-        unsigned char c = c_str()[i];
-        Value args[] = { Value::integer(c) };
-        block->run(env, Args(1, args), nullptr);
-    }
-    return this;
+    return iterate_string(env, this, block, StringIteration::Byte, false);
 }
 
 size_t StringObject::char_count(Env *env) const {

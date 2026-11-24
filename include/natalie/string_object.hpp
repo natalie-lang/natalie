@@ -18,6 +18,19 @@ namespace Natalie {
 
 using namespace TM;
 
+namespace Rust {
+    // Keep this in sync with StringIteration in src/string_object.rs.
+    enum class StringIteration : uint8_t {
+        Byte,
+        Character,
+        EachCodepoint,
+        Codepoint,
+        Grapheme,
+    };
+}
+
+extern "C" Rust::Status nat_rust_next_string_element(Env *, StringObject *, Rust::StringIteration, size_t *, std::exception_ptr *, uint64_t *) noexcept;
+
 class StringObject : public Object {
 public:
     enum class Chilled {
@@ -532,6 +545,8 @@ public:
     }
 
 private:
+    friend Rust::Status nat_rust_next_string_element(Env *, StringObject *, Rust::StringIteration, size_t *, std::exception_ptr *, uint64_t *) noexcept;
+
     Value convert_integer(int base, int default_base) const;
 
     StringObject(ClassObject *klass)

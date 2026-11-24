@@ -368,6 +368,10 @@ boundary.
 - Rust reads and fills the cache slots for frozen string literals and traces
   registered string slots, including arrays registered by native units.
   The native bridge allocates strings and applies their chilled or frozen state.
+- Rust drives byte, character, codepoint, and grapheme iteration. It keeps
+  a byte offset across block calls and reads each element from the current
+  string. The native bridge supplies encoding-specific decoding, sizes
+  enumerators, and allocates character and grapheme strings.
 - Modules own Rust constant tables keyed by interned symbol identity.
   Included modules share their owner's table. A module copy gets its own
   table, with the original constant cells traced from both tables.

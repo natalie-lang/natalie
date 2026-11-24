@@ -1,6 +1,6 @@
 use crate::{
-    instance_variables::allocate, nat_rust_visit_cell, read_outcome, read_value_outcome,
-    write_outcome, write_value_outcome, Status, Value,
+    array_object::ArrayHandle, instance_variables::allocate, nat_rust_visit_cell, read_outcome,
+    read_value_outcome, write_outcome, write_value_outcome, Block, RubyResult, Status, Value,
 };
 use core::ffi::{c_char, c_int, c_void};
 use core::ptr::{addr_of_mut, null_mut};
@@ -90,4 +90,113 @@ unsafe extern "C" fn nat_rust_trace_literal_strings(
         Ok(0)
     })();
     unsafe { write_outcome(outcome, payload) }
+}
+
+// Keep this in sync with StringIteration in string_object.hpp.
+#[repr(u8)]
+#[derive(Clone, Copy)]
+#[allow(dead_code)] // The native method wrappers select the mode.
+enum StringIteration {
+    Byte,
+    Character,
+    EachCodepoint,
+    Codepoint,
+    Grapheme,
+}
+
+extern "C" {
+    fn nat_rust_string_length(string: *mut c_void) -> usize;
+    fn nat_rust_string_byte_at(string: *mut c_void, offset: usize) -> c_int;
+    fn nat_rust_next_string_element(
+        env: *mut c_void, string: *mut c_void, mode: StringIteration, offset: *mut usize,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_string_iteration_enumerator(
+        env: *mut c_void, string: *mut c_void, mode: StringIteration,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_validate_string_iteration(
+        env: *mut c_void, string: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_collect_string_element(
+        array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+fn next_element(
+    env: *mut c_void, string: *mut c_void, mode: StringIteration, offset: &mut usize,
+    native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    if matches!(mode, StringIteration::Byte) {
+        let byte = unsafe { nat_rust_string_byte_at(string, *offset) };
+        if byte < 0 {
+            return Ok(Value::NIL);
+        }
+        *offset = offset.wrapping_add(1);
+        return Ok(Value::from_fixnum(i64::from(byte)));
+    }
+    let mut detail = 0;
+    let status = unsafe { nat_rust_next_string_element(env, string, mode, offset, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+enum IterationDestination {
+    Block(Block),
+    Array(Value),
+}
+
+/// # Safety
+///
+/// The native caller supplies a live receiver, environment, optional block,
+/// and writable outcomes.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_iterate_string(
+    env: *mut c_void, string: *mut c_void, block: *mut c_void, mode: StringIteration, collect: bool,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut detail = 0;
+        let mut destination = if !block.is_null() {
+            IterationDestination::Block(unsafe { Block::new(env, block, native_exception) })
+        } else if collect {
+            if matches!(mode, StringIteration::Codepoint) {
+                let status = unsafe { nat_rust_validate_string_iteration(env, string, native_exception, &mut detail) };
+                read_outcome(status, detail)?;
+            }
+            let capacity = if matches!(mode, StringIteration::Byte) {
+                unsafe { nat_rust_string_length(string) }
+            } else {
+                0
+            };
+            let (_, array) = ArrayHandle::create(capacity, native_exception)?;
+            IterationDestination::Array(array)
+        } else {
+            let status = unsafe {
+                nat_rust_string_iteration_enumerator(env, string, mode, native_exception, &mut detail)
+            };
+            return read_value_outcome(status, detail);
+        };
+
+        let mut offset = 0;
+        loop {
+            // Keep the offset across yields and re-read the live string on the next step.
+            let value = next_element(env, string, mode, &mut offset, native_exception)?;
+            if value.is_nil() {
+                break;
+            }
+            match &mut destination {
+                IterationDestination::Block(block) => { block.run(&[value])?; }
+                IterationDestination::Array(array) => {
+                    let status = unsafe { nat_rust_collect_string_element(*array, value, native_exception, &mut detail) };
+                    read_outcome(status, detail)?;
+                }
+            }
+        }
+
+        Ok(match destination {
+            IterationDestination::Block(_) => Value::from_bits(string as u64),
+            IterationDestination::Array(array) => array,
+        })
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }

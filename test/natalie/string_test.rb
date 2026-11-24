@@ -204,6 +204,22 @@ describe 'string' do
     end
   end
 
+  describe '#each_byte' do
+    it 'resumes at the same offset after a collecting block replaces the string' do
+      string = 'ab'.b
+      seen = []
+      result =
+        string.each_byte do |byte|
+          GC.start
+          seen << byte
+          string.replace("a\x00\xFE".b) if seen.size == 1
+          break :done if seen.size == 3
+        end
+      result.should == :done
+      seen.should == [97, 0, 254]
+    end
+  end
+
   describe '#each_char' do
     it 'yields to the block each character' do
       result = []
