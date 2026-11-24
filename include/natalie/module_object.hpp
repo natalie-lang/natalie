@@ -21,7 +21,14 @@ namespace Rust {
     struct Constants;
     struct MethodCache;
     struct MethodTable;
+    struct ModuleEvalDefaults {
+        MethodVisibility visibility;
+        bool module_function;
+    };
 }
+
+extern "C" Rust::ModuleEvalDefaults nat_rust_enter_module_eval(ModuleObject *) noexcept;
+extern "C" void nat_rust_leave_module_eval(ModuleObject *, Rust::ModuleEvalDefaults) noexcept;
 
 using namespace TM;
 
@@ -206,6 +213,8 @@ public:
 
     Value module_eval(Env *, Block *);
     Value module_exec(Env *, Args &&, Block *);
+    static Rust::Status module_eval_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status module_exec_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     Value private_method(Env *, Args &&) override;
     Value protected_method(Env *, Args &&) override;
@@ -272,6 +281,9 @@ protected:
     // Strong-references each iclass and (transitively) its includer class — a class
     // that includes a module is kept alive as long as the module is.
     Vector<IClassObject *> m_iclasses {};
+    friend Rust::ModuleEvalDefaults nat_rust_enter_module_eval(ModuleObject *) noexcept;
+    friend void nat_rust_leave_module_eval(ModuleObject *, Rust::ModuleEvalDefaults) noexcept;
+
     MethodVisibility m_method_visibility { MethodVisibility::Public };
     bool m_module_function { false };
 };

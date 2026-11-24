@@ -164,6 +164,8 @@ module Natalie
             _, warnings, location, ast = node
             warnings.filter_map { |w| compile_time_warning(w, "#{location}:#{w.location.start_line}") } +
               transform_expression(ast, used:, **kwargs)
+          elsif node.first == :module_eval_string
+            transform_expression(node.last, used:, module_eval_string: true)
           else
             raise "Unknown node type: #{node.inspect}"
           end
@@ -422,7 +424,7 @@ module Natalie
         end
       end
 
-      def transform_block_node(node, used:, for_lambda:)
+      def transform_block_node(node, used:, for_lambda:, module_eval_string: false)
         arity = Arity.new(node.parameters, is_proc: !for_lambda).arity
         parameters = ParameterList.new(node.parameters).to_a
 
@@ -439,7 +441,7 @@ module Natalie
         else
           instructions << transform_block_args(node.parameters, used: true)
         end
-        instructions << BlockBodyInstruction.new
+        instructions << BlockBodyInstruction.new(module_eval_string:)
 
         instructions +=
           with_locals(node.locals) do
@@ -508,7 +510,7 @@ module Natalie
         }
       end
 
-      def transform_call_node(node, used:, with_block: false)
+      def transform_call_node(node, used:, with_block: false, module_eval_string: false)
         receiver = node.receiver
         message = node.name
         args = node.arguments&.arguments || []
@@ -531,7 +533,12 @@ module Natalie
         late_block = node.block.is_a?(Prism::BlockArgumentNode)
         if node.block.is_a?(Prism::BlockNode)
           with_block = true
-          instructions << transform_expression(node.block, used: true, for_lambda: is_lambda_call?(node))
+          instructions << transform_expression(
+            node.block,
+            used: true,
+            for_lambda: is_lambda_call?(node),
+            module_eval_string:,
+          )
         elsif node.block.is_a?(Prism::BlockArgumentNode)
           with_block = true
         end

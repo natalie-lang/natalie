@@ -247,6 +247,61 @@ class CompilerTest < Minitest::Test
     RUBY
   end
 
+  def test_module_evaluation_preserves_the_reused_block_and_forwards_arguments
+    assert_program(<<~RUBY, "[true, true, true, true]\n[true, :positional, :keyword]\n:target\n")
+      module EvaluationSource
+        VALUE = :lexical
+        BLOCK = proc { [self, VALUE, Module.nesting] }
+      end
+      class EvaluationTarget
+        VALUE = :target
+      end
+
+      block = EvaluationSource::BLOCK
+      within_target = [EvaluationTarget, :lexical, [EvaluationSource]]
+      captured = [EvaluationSource, :lexical, [EvaluationSource]]
+      p [
+        EvaluationTarget.class_eval(&block) == within_target,
+        block.call == captured,
+        EvaluationTarget.module_exec(&block) == within_target,
+        block.call == captured
+      ]
+      p EvaluationTarget.class_exec(:positional, key: :keyword) { |arg, key:|
+        [equal?(EvaluationTarget), arg, key]
+      }
+      p EvaluationTarget.module_eval("VALUE")
+    RUBY
+  end
+
+  def test_module_evaluation_restores_method_defaults_after_checked_exits
+    assert_program(
+      <<~RUBY,
+      class EvaluationVisibility
+        private
+        module_eval { def eval_public; end }
+        module_exec { def exec_public; end }
+        def outer_private; end
+      end
+      p EvaluationVisibility.public_instance_methods(false).sort
+      p EvaluationVisibility.private_instance_methods(false).sort
+
+      [:module_eval, :module_exec].each do |operation|
+        target = Class.new
+        catch(:finished) do
+          target.send(operation) do
+            private
+            def hidden; end
+            throw :finished
+          end
+        end
+        target.send(:define_method, :visible) {}
+        p [target.private_instance_methods(false).sort, target.public_instance_methods(false).sort]
+      end
+    RUBY
+      "[:eval_public, :exec_public]\n[:outer_private]\n[[:hidden], [:visible]]\n[[:hidden], [:visible]]\n",
+    )
+  end
+
   def test_singleton_class_operations_preserve_frozen_state_and_checked_exits
     assert_program(
       <<~RUBY,

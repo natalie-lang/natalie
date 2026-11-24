@@ -234,6 +234,7 @@ module Natalie
             expr.arguments.child_nodes.first.closing_loc,
           )
         output = expr.copy(arguments: nil, block:)
+        output = [:module_eval_string, output] if %i[class_eval module_eval].include?(expr.name)
         output = [
           :compile_time_warning,
           result.warnings,

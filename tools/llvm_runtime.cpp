@@ -608,6 +608,12 @@ extern "C" Rust::Status nat_llvm_with_singleton_checked(Env *env, uint64_t objec
     return Rust::capture_ruby_exit([&] { return llvm_eval_type(env, singleton, fn, payload); }, payload);
 }
 
+extern "C" void nat_llvm_module_eval_string_scope(Env *env, uint64_t receiver) {
+    auto self = nat_llvm_unpack(receiver);
+    if (self.is_module())
+        env->set_lexical_scope(new LexicalScope { env->lexical_scope(), self.as_module() });
+}
+
 extern "C" void nat_llvm_alias(Env *env, uint64_t self, uint64_t new_name, uint64_t old_name) {
     Object::method_alias(env, nat_llvm_unpack(self), nat_llvm_unpack(new_name), nat_llvm_unpack(old_name));
 }

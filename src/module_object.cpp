@@ -1093,29 +1093,59 @@ Value ModuleObject::define_method(Env *env, Value name_value, Optional<Value> me
     return name;
 }
 
+extern "C" Rust::ModuleEvalDefaults nat_rust_enter_module_eval(ModuleObject *receiver) noexcept {
+    Rust::ModuleEvalDefaults defaults { receiver->m_method_visibility, receiver->m_module_function };
+    receiver->reset_body_defaults();
+    return defaults;
+}
+
+extern "C" void nat_rust_leave_module_eval(ModuleObject *receiver, Rust::ModuleEvalDefaults defaults) noexcept {
+    receiver->m_method_visibility = defaults.visibility;
+    receiver->m_module_function = defaults.module_function;
+}
+
+extern "C" Rust::Status nat_rust_module_eval_no_block(Env *env, bool eval, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        if (eval)
+            env->raise("ArgumentError", "Natalie only supports module_eval with a block");
+        env->raise_local_jump_error(Value::nil(), LocalJumpErrorType::None);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_module_exec_block(Env *env, uint64_t receiver, Args *args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        return block->run_checked(env, std::move(*args), nullptr, native_exception, payload, nat_llvm_unpack(receiver));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_module_evaluate(Env *, uint64_t receiver, Args *, Block *, std::exception_ptr *, uint64_t *) noexcept;
+
+Rust::Status ModuleObject::module_eval_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 0);
+        return nat_rust_module_evaluate(env, nat_llvm_pack(self), nullptr, block, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+Rust::Status ModuleObject::module_exec_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return nat_rust_module_evaluate(env, nat_llvm_pack(self), &args, block, native_exception, payload);
+}
+
 Value ModuleObject::module_eval(Env *env, Block *block) {
-    if (!block) {
-        env->raise("ArgumentError", "Natalie only supports module_eval with a block");
-    }
-    Value self = this;
-    block->set_self(self);
-    auto lexical_scope = new LexicalScope { env->lexical_scope(), this };
-    block->env()->set_lexical_scope(lexical_scope);
-    auto old_method_visibility = m_method_visibility;
-    auto old_module_function = m_module_function;
-    Value args[] = { self };
-    Value result = block->run(env, Args(1, args), nullptr);
-    m_method_visibility = old_method_visibility;
-    m_module_function = old_module_function;
-    return result;
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = nat_rust_module_evaluate(env, nat_llvm_pack(this), nullptr, block, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value ModuleObject::module_exec(Env *env, Args &&args, Block *block) {
-    if (!block)
-        env->raise_local_jump_error(Value::nil(), Natalie::LocalJumpErrorType::None);
-    Value self = this;
-    block->set_self(self);
-    return block->run(env, std::move(args), nullptr);
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = module_exec_checked(env, this, std::move(args), block, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value ModuleObject::private_method(Env *env, Args &&args) {

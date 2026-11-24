@@ -4,11 +4,46 @@ use crate::{
     instance_variables::SymbolTable,
     lexical_scope,
     method::{cache_method, cached_method, table_method, MethodCache, MethodTable, TableMethod},
-    write_value_outcome, Block, RubyResult, Status, Value,
+    read_value_outcome, write_value_outcome, Block, RubyResult, Status, Value,
 };
 use core::ffi::{c_int, c_void};
 
+// Shared with module_object.hpp while native method definitions use these defaults.
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct ModuleEvalDefaults {
+    visibility: c_int,
+    module_function: bool,
+}
+
+struct ModuleEvalScope {
+    receiver: *mut c_void,
+    defaults: ModuleEvalDefaults,
+}
+
+impl Drop for ModuleEvalScope {
+    fn drop(&mut self) {
+        unsafe { nat_rust_leave_module_eval(self.receiver, self.defaults) };
+    }
+}
+
 extern "C" {
+    fn nat_rust_enter_module_eval(receiver: *mut c_void) -> ModuleEvalDefaults;
+    fn nat_rust_leave_module_eval(receiver: *mut c_void, defaults: ModuleEvalDefaults);
+    fn nat_rust_module_eval_no_block(
+        env: *mut c_void,
+        eval: bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_module_exec_block(
+        env: *mut c_void,
+        receiver: Value,
+        args: *mut c_void,
+        block: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_methods_table(module: *mut c_void) -> *const c_void;
     fn nat_rust_reflected_method_visibility(
         list: *mut c_void,
@@ -37,6 +72,42 @@ extern "C" {
         module: *mut c_void,
         table: *mut *const c_void,
     ) -> *mut c_void;
+}
+
+/// # Safety
+///
+/// The environment, module receiver, optional argument frame, and optional
+/// block must remain live across callbacks. Both outcome slots must be writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_module_evaluate(
+    env: *mut c_void,
+    receiver: Value,
+    args: *mut c_void,
+    block: *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let eval = args.is_null();
+    if block.is_null() {
+        return unsafe { nat_rust_module_eval_no_block(env, eval, native_exception, payload) };
+    }
+
+    let module = receiver.to_bits() as *mut c_void;
+    let _scope = ModuleEvalScope {
+        receiver: module,
+        defaults: unsafe { nat_rust_enter_module_eval(module) },
+    };
+    let outcome = if eval {
+        let mut block = unsafe { Block::new(env, block, native_exception) };
+        block.run_with_receiver(&[receiver], Some(receiver))
+    } else {
+        let mut result = 0;
+        let status = unsafe {
+            nat_rust_module_exec_block(env, receiver, args, block, native_exception, &mut result)
+        };
+        read_value_outcome(status, result)
+    };
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 pub(crate) unsafe fn initialize(

@@ -173,6 +173,11 @@ boundary.
   singleton-class operations. It reuses an existing class or builds a new
   one from the appropriate superclass. The native bridge prepares the name,
   attaches the class, and preserves freezing and chilled-string warnings.
+- Block forms of `module_eval` and `module_exec` use the Rust invocation
+  receiver and keep the block's captured lexical scope. A Rust guard restores
+  the caller's method-definition defaults when the block exits.
+  The compiler adds the receiver's lexical scope to the invocation when it
+  lowers a literal string for `module_eval` or `class_eval`.
 - Method listings walk the same chain in Rust and select names by their
   effective visibility. Rust owns the symbol-keyed method tables, copies
   their entries, and traces their method cells. Included modules share the
