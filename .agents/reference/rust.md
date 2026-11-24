@@ -384,6 +384,9 @@ boundary.
 - Rust resolves byte slice indices and widths, sharing signed index and
   range arithmetic with Array. It normalizes ranges against the original
   length and clamps the slice to the live bytes after endpoint coercion.
+  Rust also resolves both byte splice ranges and checks their character
+  boundaries. The native bridge assembles the replacement from both
+  strings before committing the new storage and encoding.
 - Modules own Rust constant tables keyed by interned symbol identity.
   Included modules share their owner's table. A module copy gets its own
   table, with the original constant cells traced from both tables.

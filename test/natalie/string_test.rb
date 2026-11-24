@@ -689,6 +689,33 @@ describe 'string' do
     end
   end
 
+  describe '#bytesplice' do
+    it 'supports open ranges and clamps oversized lengths' do
+      string = +'abc'
+      string.bytesplice(..0, 'XYZ', 1..).should equal(string)
+      string.should == 'YZbc'
+      string.bytesplice(2, (1 << 63) - 1, '!', 0, (1 << 63) - 1).should == 'YZ!'
+    end
+
+    it 'copies bytes before replacing an overlapping source in the same string' do
+      string = +"a\x00bc"
+      string.bytesplice(1, 2, string, 0, 3).should equal(string)
+      string.bytes.should == [97, 97, 0, 98, 99]
+    end
+
+    it 'checks live bounds after replacement coercion changes the receiver' do
+      string = +'abc'
+      replacement = Object.new
+      replacement.define_singleton_method(:to_str) do
+        GC.start
+        string.replace('x')
+        'Z'
+      end
+      -> { string.bytesplice(2, 0, replacement) }.should raise_error(IndexError, 'index 2 out of string')
+      string.should == 'x'
+    end
+  end
+
   describe 'prefix and suffix deletion' do
     it 'returns a base String without invoking duplication hooks on a miss' do
       subclass =

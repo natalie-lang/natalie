@@ -1949,151 +1949,80 @@ Value StringObject::byteslice(Env *env, Value index, Optional<Value> count) {
  * bytesplice(range, str) → string
  * bytesplice(range, str, str_range) → string
  */
+// Keep this in sync with ByteSpliceError in string_object.rs.
+enum class ByteSpliceError : uint8_t {
+    Arity,
+    RangeType,
+    RangeBounds,
+    Index,
+    Length,
+    Boundary,
+};
+
+extern "C" bool nat_rust_bytesplice_is_integer(uint64_t bits) noexcept {
+    return nat_llvm_unpack(bits).is_integer();
+}
+
+extern "C" bool nat_rust_bytesplice_boundary(StringObject *string, size_t offset) noexcept {
+    return offset == string->length() || string->encoding()->is_valid_codepoint_boundary(string->string(), offset);
+}
+
+extern "C" Rust::Status nat_rust_bytesplice_error(Env *env, ByteSpliceError kind, uint64_t detail, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        switch (kind) {
+        case ByteSpliceError::Arity:
+            if (detail == 4)
+                env->raise("ArgumentError", "wrong number of arguments (given 4, expected 2, 3, or 5)");
+            env->raise("ArgumentError", "wrong number of arguments (given {}, expected 2..5)", static_cast<size_t>(detail));
+        case ByteSpliceError::RangeType:
+            env->raise("TypeError", "wrong argument type {} (expected Range)", nat_llvm_unpack(detail).klass()->inspect_module());
+        case ByteSpliceError::RangeBounds:
+            env->raise("RangeError", "{} out of range", nat_llvm_unpack(detail).inspected(env));
+        case ByteSpliceError::Index:
+            env->raise("IndexError", "index {} out of string", static_cast<int64_t>(detail));
+        case ByteSpliceError::Length:
+            env->raise("IndexError", "negative length {}", static_cast<int64_t>(detail));
+        case ByteSpliceError::Boundary:
+            env->raise("IndexError", "offset {} does not land on character boundary", static_cast<size_t>(detail));
+        }
+        abort();
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_apply_bytesplice(Env *env, StringObject *string, size_t start, size_t count, StringObject *replacement, size_t source_start, size_t source_count, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        // Coercion may have frozen the receiver after the initial check.
+        if (string->is_frozen())
+            string->assert_not_frozen(env);
+        auto encoding = EncodingObject::compatible(string, replacement);
+        if (!encoding)
+            string->encoding()->raise_compatibility_error(env, replacement->encoding());
+
+        String updated;
+        if (start)
+            updated.append(string->c_str(), start);
+        if (source_count)
+            updated.append(replacement->c_str() + source_start, source_count);
+        auto tail = start + count;
+        if (tail < string->length())
+            updated.append(string->c_str() + tail, string->length() - tail);
+
+        string->set_str(std::move(updated));
+        string->set_encoding(encoding);
+        string->force_validity(StringObject::Validity::Unknown);
+        return nat_llvm_pack(string);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_string_bytesplice(Env *, StringObject *, Args *, size_t, std::exception_ptr *, uint64_t *) noexcept;
+
 Value StringObject::bytesplice(Env *env, Args &&args) {
-    assert_not_frozen(env);
-    m_validity = Validity::Unknown;
-
-    nat_int_t m_length = static_cast<nat_int_t>(length());
-    assert(m_length < NAT_INT_MAX); // not sure how we'd handle a string that big anyway
-
-    auto index_and_length_from_range = [&](String &str, RangeObject *range) {
-        auto str_length = static_cast<nat_int_t>(str.length());
-
-        auto index = range->begin().integer();
-
-        // Handle negative start index.
-        if (index < -str_length)
-            env->raise("RangeError", "{} out of range", range->inspected(env));
-        if (index < 0)
-            index = str_length + index;
-
-        // Handle index past end of string.
-        if (index > str_length)
-            env->raise("RangeError", "{} out of range", range->inspected(env));
-
-        // Handle negative end index.
-        auto end = range->end().integer();
-        if (end < 0)
-            end = str_length + end;
-
-        // Calculate the length.
-        Integer length;
-        if (range->exclude_end())
-            length = end - index;
-        else
-            length = end - index + 1;
-
-        // Don't let the length be negative.
-        if (length < 0)
-            length = 0;
-
-        // If the length is longer than the string, truncate it.
-        if (length - index > str_length)
-            length = str_length - index;
-
-        return std::pair<nat_int_t, nat_int_t> { index.to_nat_int_t(), length.to_nat_int_t() };
-    };
-
-    nat_int_t index;
-    nat_int_t length;
-    StringObject *str = nullptr;
-    RangeObject *str_range = nullptr;
-
-    if (args.size() == 2 || (args.size() == 3 && args[0].is_range())) {
-        // bytesplice(range, str)
-        // bytesplice(range, str, str_range)
-
-        if (!args[0].is_range())
-            env->raise("TypeError", "wrong argument type {} (expected Range)", args[0].klass()->inspect_module());
-
-        auto range = args[0].as_range();
-        std::tie(index, length) = index_and_length_from_range(m_string, range);
-
-        str = args[1].as_string_or_raise(env);
-
-        if (args.size() == 3) {
-            // bytesplice(range, str, str_range)
-
-            auto str_actual_length = static_cast<nat_int_t>(str->length());
-            str_range = args[2].as_range_or_raise(env);
-            if (str_range->begin().integer() < -str_actual_length)
-                env->raise("RangeError", "{} out of range", str_range->inspected(env));
-        }
-
-    } else if (args.size() == 3 || args.size() == 5) {
-        // bytesplice(index, length, str)
-        // bytesplice(index, length, str, str_index, str_length)
-
-        index = args[0].integer_or_raise(env).to_nat_int_t();
-        if (index < -m_length || index > m_length)
-            env->raise("IndexError", "index {} out of string", index);
-
-        if (index < 0)
-            index = m_length + index;
-
-        length = args[1].integer_or_raise(env).to_nat_int_t();
-        if (length < 0)
-            env->raise("IndexError", "negative length {}", length);
-
-        str = args[2].as_string_or_raise(env);
-
-        if (args.size() == 5) {
-            // bytesplice(index, length, str, str_index, str_length)
-
-            auto str_actual_length = static_cast<nat_int_t>(str->length());
-
-            auto str_index = args[3].integer_or_raise(env).to_nat_int_t();
-            if (str_index < -str_actual_length || str_index > str_actual_length)
-                env->raise("IndexError", "index {} out of string", str_index);
-            if (str_index < 0)
-                str_index = str_actual_length + str_index;
-
-            auto str_length = args[4].integer_or_raise(env).to_nat_int_t();
-            if (str_length < 0)
-                env->raise("IndexError", "negative length {}", str_length);
-
-            str_range = RangeObject::create(env, Value::integer(str_index), Value::integer(str_index + str_length), true);
-        }
-
-    } else {
-        env->raise("ArgumentError", "wrong number of arguments (given {}, expected 2, 3, or 5)", args.size());
-    }
-
-    auto substr = [&](String &string, EncodingObject *encoding, nat_int_t begin, nat_int_t length) {
-        auto string_length = (nat_int_t)string.length();
-
-        if (begin <= string_length) {
-            if (!encoding->is_valid_codepoint_boundary(string, begin))
-                env->raise("IndexError", "offset {} does not land on character boundary", begin);
-
-            if (length > 0 && !encoding->is_valid_codepoint_boundary(string, begin + length))
-                env->raise("IndexError", "offset {} does not land on character boundary", begin + length);
-        }
-
-        if (length == 0 || begin >= string_length)
-            return String {};
-
-        return string.substring(begin, length);
-    };
-
-    auto replacement = str->string();
-    if (str_range) {
-        auto [str_index, str_length] = index_and_length_from_range(replacement, str_range);
-        replacement = substr(replacement, str->encoding(), str_index, str_length);
-    }
-
-    if (str) {
-        auto compatible_encoding = EncodingObject::compatible(this, str);
-        if (!compatible_encoding)
-            m_encoding->raise_compatibility_error(env, str->encoding());
-        m_encoding = compatible_encoding;
-    }
-
-    auto before = substr(m_string, m_encoding.ptr(), 0, index);
-    auto after = substr(m_string, m_encoding.ptr(), index + length, m_length - index - length);
-    m_string = String::format("{}{}{}", before, replacement, after);
-
-    return this;
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_string_bytesplice(env, this, &args, args.size(), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value StringObject::slice_in_place(Env *env, Value index_obj, Optional<Value> length_obj) {

@@ -1,5 +1,5 @@
 use crate::{
-    array_object::ArrayHandle, array_storage::{range_width, resolve_index},
+    args::nat_rust_argument_value, array_object::ArrayHandle, array_storage::{range_width, resolve_index},
     instance_variables::allocate, nat_rust_visit_cell, read_outcome,
     read_value_outcome, write_outcome, write_value_outcome, Block, RubyResult, Status, Value,
 };
@@ -572,4 +572,158 @@ unsafe extern "C" fn nat_rust_string_byteslice(
         read_value_outcome(status, detail)
     })();
     unsafe { write_value_outcome(outcome, payload) }
+}
+
+// Keep this in sync with ByteSpliceError in string_object.cpp.
+#[repr(u8)]
+enum ByteSpliceError {
+    Arity,
+    RangeType,
+    RangeBounds,
+    Index,
+    Length,
+    Boundary,
+}
+
+extern "C" {
+    fn abort() -> !;
+    fn nat_rust_bytesplice_is_integer(value: Value) -> bool;
+    fn nat_rust_bytesplice_boundary(string: *mut c_void, offset: usize) -> bool;
+    fn nat_rust_bytesplice_error(
+        env: *mut c_void, error: ByteSpliceError, detail: u64,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_apply_bytesplice(
+        env: *mut c_void, string: *mut c_void, start: usize, count: usize,
+        replacement: *mut c_void, source_start: usize, source_count: usize,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+struct ByteSpliceBounds {
+    start: i64,
+    count: i64,
+}
+
+struct ByteSplice {
+    env: *mut c_void,
+    args: *const c_void,
+    native_exception: *mut c_void,
+}
+
+impl ByteSplice {
+    fn argument(&self, index: usize) -> Value {
+        unsafe { nat_rust_argument_value(self.args, index) }
+    }
+
+    fn integer(&self, index: usize) -> RubyResult<i64> {
+        byteslice_integer(self.env, self.argument(index), self.native_exception)
+    }
+
+    fn error<T>(&self, kind: ByteSpliceError, detail: u64) -> RubyResult<T> {
+        let mut payload = 0;
+        let status = unsafe {
+            nat_rust_bytesplice_error(self.env, kind, detail, self.native_exception, &mut payload)
+        };
+        read_outcome(status, payload)?;
+        // The diagnostic adapter always raises.
+        unsafe { abort() }
+    }
+
+    fn replacement(&self, index: usize) -> RubyResult<*mut c_void> {
+        let mut detail = 0;
+        let status = unsafe {
+            nat_rust_coerce_string_affix(self.env, self.argument(index), self.native_exception, &mut detail)
+        };
+        Ok(read_value_outcome(status, detail)?.to_bits() as *mut c_void)
+    }
+
+    fn range(&self, string: *mut c_void, operand: Value) -> RubyResult<ByteSpliceBounds> {
+        let mut range = ByteSliceRange { begin: Value::NIL, end: Value::NIL, exclude_end: false };
+        if !unsafe { nat_rust_string_byteslice_range(operand, &mut range) } {
+            return self.error(ByteSpliceError::RangeType, operand.to_bits());
+        }
+        let size = unsafe { nat_rust_string_length(string) };
+        let begin = if range.begin.is_nil() { 0 } else { byteslice_integer(self.env, range.begin, self.native_exception)? };
+        let end = if range.end.is_nil() { -1 } else { byteslice_integer(self.env, range.end, self.native_exception)? };
+        let Some(start) = byteslice_start(size, begin, true) else {
+            return self.error(ByteSpliceError::RangeBounds, operand.to_bits());
+        };
+        let width = range_width(size, start as i64, end, range.end.is_nil() || !range.exclude_end);
+        Ok(ByteSpliceBounds { start: start as i64, count: width.min(size.wrapping_sub(start) as i64) })
+    }
+
+    fn span(&self, string: *mut c_void, bounds: ByteSpliceBounds) -> RubyResult<(usize, usize)> {
+        let size = unsafe { nat_rust_string_length(string) };
+        let Some(start) = byteslice_start(size, bounds.start, true) else {
+            return self.error(ByteSpliceError::Index, bounds.start as u64);
+        };
+        if bounds.count < 0 {
+            return self.error(ByteSpliceError::Length, bounds.count as u64);
+        }
+        let count = (bounds.count as usize).min(size.wrapping_sub(start));
+        let end = start.wrapping_add(count);
+        if !unsafe { nat_rust_bytesplice_boundary(string, start) } {
+            return self.error(ByteSpliceError::Boundary, start as u64);
+        }
+        if !unsafe { nat_rust_bytesplice_boundary(string, end) } {
+            return self.error(ByteSpliceError::Boundary, end as u64);
+        }
+        Ok((start, count))
+    }
+
+    fn splice(&self, string: *mut c_void, argc: usize) -> RubyResult<Value> {
+        if !matches!(argc, 2 | 3 | 5) {
+            return self.error(ByteSpliceError::Arity, argc as u64);
+        }
+        let mut detail = 0;
+        let status = unsafe {
+            nat_rust_prepare_string_trim(self.env, string, false, true, self.native_exception, &mut detail)
+        };
+        read_outcome(status, detail)?;
+
+        let first = self.argument(0);
+        let numeric = argc == 5 || (argc == 3 && (first.as_fixnum().is_some() || unsafe { nat_rust_bytesplice_is_integer(first) }));
+        let (target, replacement, source) = if numeric {
+            let target = ByteSpliceBounds { start: self.integer(0)?, count: self.integer(1)? };
+            let replacement = self.replacement(2)?;
+            let source = if argc == 5 {
+                Some(ByteSpliceBounds { start: self.integer(3)?, count: self.integer(4)? })
+            } else {
+                None
+            };
+            (target, replacement, source)
+        } else {
+            let target = self.range(string, first)?;
+            let replacement = self.replacement(1)?;
+            let source = if argc == 3 { Some(self.range(replacement, self.argument(2))?) } else { None };
+            (target, replacement, source)
+        };
+
+        let (start, count) = self.span(string, target)?;
+        let (source_start, source_count) = if let Some(source) = source {
+            self.span(replacement, source)?
+        } else {
+            (0, unsafe { nat_rust_string_length(replacement) })
+        };
+        let status = unsafe {
+            nat_rust_apply_bytesplice(
+                self.env, string, start, count, replacement, source_start, source_count,
+                self.native_exception, &mut detail,
+            )
+        };
+        read_value_outcome(status, detail)
+    }
+}
+
+/// # Safety
+///
+/// The native caller keeps the argument frame and receiver live through callbacks.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_string_bytesplice(
+    env: *mut c_void, string: *mut c_void, args: *const c_void, argc: usize,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let operation = ByteSplice { env, args, native_exception };
+    unsafe { write_value_outcome(operation.splice(string, argc), payload) }
 }
