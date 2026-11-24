@@ -1068,6 +1068,63 @@ bool KernelModule::is_a(Env *env, Value self, Value module) {
     return self.is_a(env, module.as_module());
 }
 
+extern "C" Rust::Status nat_rust_loop_enumerator(Env *env, uint64_t receiver, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto self = nat_llvm_unpack(receiver);
+        auto infinity_fn = [](Env *env, Value, Args &&, Block *) -> Value {
+            return FloatObject::positive_infinity(env);
+        };
+        auto size_block = Block::create(*env, self, infinity_fn, 0);
+        Rust::CheckedExit exit;
+        auto result = self.send(env, "enum_for"_s, Args { "loop"_s }, size_block, &exit);
+        *payload = exit.status == Rust::Status::Ok ? nat_llvm_pack(result) : exit.payload;
+        return exit.status;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_is_stop_iteration(Env *env, uint64_t exception, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto stop_iteration = find_top_level_const(env, "StopIteration"_s);
+        return Value(reinterpret_cast<ExceptionObject *>(exception)).is_a(env, stop_iteration);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_stop_iteration_result(Env *env, uint64_t exception, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        GlobalEnv::the()->set_rescued(true);
+        Rust::CheckedExit exit;
+        auto result = Value { reinterpret_cast<ExceptionObject *>(exception) }.send(env, "result"_s, {}, nullptr, &exit);
+        *payload = exit.status == Rust::Status::Ok ? nat_llvm_pack(result) : exit.payload;
+        return exit.status;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_kernel_loop(Env *, uint64_t receiver, Block *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_kernel_tap(Env *, uint64_t receiver, Block *, std::exception_ptr *, uint64_t *) noexcept;
+
+Rust::Status KernelModule::loop_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 0);
+        return nat_rust_kernel_loop(env, nat_llvm_pack(self), block, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_tap_missing_block(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status { env->raise("LocalJumpError", "no block given (yield)"); }, native_exception, payload);
+}
+
+Rust::Status KernelModule::tap_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 0);
+        return nat_rust_kernel_tap(env, nat_llvm_pack(self), block, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
 Value KernelModule::method(Env *env, Value self, Value name) {
     auto name_symbol = name.to_symbol(env, Value::Conversion::Strict);
     auto singleton = self.singleton_class();

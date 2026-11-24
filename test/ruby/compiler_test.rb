@@ -1002,6 +1002,37 @@ class CompilerTest < Minitest::Test
     RUBY
   end
 
+  def test_native_tap_and_loop_return_checked_block_exits
+    assert_program(<<~RUBY, "[[:checked, :tap], [:checked, :loop], [:checked, :result], [:checked, :enum_for]]\n")
+      require 'natalie/inline'
+      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
+      class DispatchProbe
+        __bind_static_method__ :checked_throw, :LlvmFixture_checked_throw
+      end
+
+      receiver = Object.new
+      def receiver.enum_for(*)
+        throw :target, :enum_for
+      end
+      stop = Class.new(StopIteration) do
+        def result
+          throw :target, :result
+        end
+      end
+      probe = -> (method, &block) do
+        catch(:target) do
+          [:checked, DispatchProbe.checked_throw(receiver, method, &block)]
+        end
+      end
+      p [
+        probe.call(:tap) { throw :target, :tap },
+        probe.call(:loop) { throw :target, :loop },
+        probe.call(:loop) { raise stop },
+        probe.call(:loop),
+      ]
+    RUBY
+  end
+
   def test_throw_from_ensure_replaces_the_pending_throw
     assert_program(<<~'RUBY', ":replacement\n")
       p catch(:done) {

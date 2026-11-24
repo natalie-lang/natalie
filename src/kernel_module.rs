@@ -38,6 +38,17 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+    fn nat_rust_loop_enumerator(
+        env: *mut c_void,
+        receiver: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_tap_missing_block(
+        env: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
 }
 
 unsafe fn raise_prepared(
@@ -172,15 +183,19 @@ fn run_loop(block: &mut Block) -> RubyResult<Value> {
 
 /// # Safety
 ///
-/// The runtime must provide a live environment and block, initialized native
-/// exception storage, and writable storage for the returned payload.
+/// The runtime must provide a live environment and receiver, a live block
+/// when present, and valid outcome slots.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_kernel_loop(
     env: *mut c_void,
+    receiver: Value,
     block: *mut c_void,
     native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
+    if block.is_null() {
+        return unsafe { nat_rust_loop_enumerator(env, receiver, native_exception, payload) };
+    }
     let mut block = unsafe { Block::new(env, block, native_exception) };
     unsafe { write_value_outcome(run_loop(&mut block), payload) }
 }
@@ -192,16 +207,19 @@ fn tap(block: &mut Block, receiver: Value) -> RubyResult<Value> {
 
 /// # Safety
 ///
-/// The runtime must provide a live environment and block, initialized native
-/// exception storage, and writable storage for the returned payload.
+/// The runtime must provide a live environment and receiver, a live block
+/// when present, and valid outcome slots.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_kernel_tap(
     env: *mut c_void,
+    receiver: Value,
     block: *mut c_void,
     native_exception: *mut c_void,
-    receiver: Value,
     payload: *mut u64,
 ) -> Status {
+    if block.is_null() {
+        return unsafe { nat_rust_tap_missing_block(env, native_exception, payload) };
+    }
     let mut block = unsafe { Block::new(env, block, native_exception) };
     unsafe { write_value_outcome(tap(&mut block, receiver), payload) }
 }

@@ -185,6 +185,9 @@ boundary.
   outcomes directly to compiled callers. The bridge allocates the throw
   cell or constructs the uncaught-throw error, which Rust prepares and
   returns as a Ruby exception.
+- The checked `Kernel#loop` and `Kernel#tap` bindings propagate block exits
+  directly. Rust requests the enumerator for a blockless loop and reads
+  `StopIteration#result` through checked dispatch.
 - The throw cell holds a Rust payload for the tag and optional value.
   Rust reads and traces both through the native cell bridge.
 - Exception cells use a shared payload initialized, copied, and traced in

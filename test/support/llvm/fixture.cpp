@@ -65,7 +65,7 @@ Value LlvmFixture_checked_exception(Env *env, Value, Args &&args, Block *) {
 }
 
 Value LlvmFixture_checked_throw(Env *env, Value, Args &&args, Block *block) {
-    args.ensure_argc_between(env, 3, 4);
+    args.ensure_argc_between(env, 2, 4);
     auto receiver = args.shift(env);
     auto name = args.shift(env).as_symbol();
     Rust::CheckedExit exit;

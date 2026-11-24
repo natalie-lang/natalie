@@ -85,7 +85,7 @@ public:
     static Value instance_variables(Env *env, Value self);
     static bool is_a(Env *env, Value self, Value module);
     static bool is_frozen(Value self) { return self.is_frozen(); }
-    static Value loop(Env *env, Value self, Block *block);
+    static Rust::Status loop_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value method(Env *env, Value self, Value name);
     static Value methods(Env *env, Value self, Optional<Value> regular_val);
     static bool neqtilde(Env *env, Value self, Value other);
@@ -99,7 +99,7 @@ public:
     static bool respond_to_method(Env *, Value, Value, bool);
     static Value send(Env *, Value, Args &&, Block *);
     static Value singleton_methods(Env *env, Value self, Optional<Value> recur);
-    static Value tap(Env *env, Value self, Block *block);
+    static Rust::Status tap_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 };
 
 }
