@@ -404,7 +404,7 @@ fn count_characters_to(string: *mut c_void, offset: &mut usize, limit: usize) ->
     count
 }
 
-fn byte_character_index(string: *mut c_void, byte_index: usize) -> usize {
+pub(crate) fn byte_character_index(string: *mut c_void, byte_index: usize) -> usize {
     if unsafe { nat_rust_string_single_byte_encoding(string) } {
         return byte_index;
     }
@@ -433,27 +433,18 @@ pub(crate) fn regexp_start_byte(string: *mut c_void, index: i64, clamp: bool) ->
     character_byte_offset(string, position, clamp)
 }
 
-/// # Safety
-///
-/// The caller supplies a live String and two writable capture offset slots.
-/// The input offsets were produced by a successful match into that String.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_string_capture_char_offsets(string: *mut c_void, begin: *mut isize, end: *mut isize) {
+pub(crate) fn byte_character_span(string: *mut c_void, begin: usize, end: usize) -> (usize, usize) {
     if unsafe { nat_rust_string_single_byte_encoding(string) } {
-        return;
+        return (begin, end);
     }
-    let (start, finish) = unsafe { (begin.read(), end.read()) };
     let mut cursor = 0;
-    let left = count_characters_to(string, &mut cursor, start.max(0) as usize);
-    let right = if finish < start {
-        byte_character_index(string, finish.max(0) as usize)
+    let left = count_characters_to(string, &mut cursor, begin);
+    let right = if end < begin {
+        byte_character_index(string, end)
     } else {
-        left.wrapping_add(count_characters_to(string, &mut cursor, finish as usize))
+        left.wrapping_add(count_characters_to(string, &mut cursor, end))
     };
-    unsafe {
-        begin.write(left as isize);
-        end.write(right as isize);
-    }
+    (left, right)
 }
 
 /// # Safety

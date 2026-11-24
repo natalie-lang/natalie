@@ -1,7 +1,7 @@
 use crate::{
     args::nat_rust_argument_value, array_object::ArrayHandle,
     array_storage::{range_width, resolve_index, MAX_CAPACITY},
-    read_outcome, string_object::{coerce_string_index, copy_string_span, range_endpoints},
+    read_outcome, string_object::{byte_character_index, byte_character_span, coerce_string_index, copy_string_span, range_endpoints},
     write_value_outcome, Block, RubyResult, Status, Value,
 };
 use core::ffi::c_void;
@@ -15,6 +15,9 @@ extern "C" {
         env: *mut c_void, matched: *const c_void, name: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_match_capture_index_error(
+        env: *mut c_void, index: i64, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_match_capture_bounds_error(
         env: *mut c_void, index: i64, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_collect_array_element(
@@ -84,21 +87,27 @@ fn slice_start(length: usize, index: i64) -> Option<usize> {
     if index == length as i64 { Some(length) } else { resolve_index(length, index) }
 }
 
-fn capture_key(
-    env: *mut c_void, matched: *const c_void, length: usize, key: Value, native_exception: *mut c_void,
-) -> RubyResult<Value> {
+fn capture_index(
+    env: *mut c_void, matched: *const c_void, key: Value, native_exception: *mut c_void,
+) -> RubyResult<i64> {
     let mut detail = 0;
     let status = unsafe { nat_rust_lookup_capture_name(env, matched, key, native_exception, &mut detail) };
     let named = read_outcome(status, detail)?;
     if named != u64::MAX {
-        return capture(matched, named as usize, native_exception);
+        return Ok(named as i64);
     }
     let index = coerce_string_index(env, key, native_exception)?;
     if i32::try_from(index).is_err() {
         let status = unsafe { nat_rust_match_capture_index_error(env, index, native_exception, &mut detail) };
         read_outcome(status, detail)?;
     }
-    single_capture(matched, length, index, native_exception)
+    Ok(index)
+}
+
+fn capture_key(
+    env: *mut c_void, matched: *const c_void, length: usize, key: Value, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    single_capture(matched, length, capture_index(env, matched, key, native_exception)?, native_exception)
 }
 
 fn capture_range(
@@ -115,6 +124,57 @@ fn capture_range(
     };
     let width = range_width(length, start as i64, last, end.is_nil() || !exclude_end) as usize;
     Ok(Some((start, width)))
+}
+
+// Keep this in sync with CaptureOffsets in match_data_object.cpp.
+#[repr(u8)]
+#[allow(dead_code)] // The native wrappers select the operation.
+enum CaptureOffsets {
+    Begin,
+    End,
+    Characters,
+    Bytes,
+}
+
+/// # Safety
+///
+/// The caller keeps MatchData and the key live across coercion and allocation.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_match_capture_offsets(
+    env: *mut c_void, matched: *const c_void, key: Value, operation: CaptureOffsets,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let result = (|| {
+        let index = capture_index(env, matched, key, native_exception)?;
+        if index < 0 || index as usize >= unsafe { nat_rust_match_capture_count(matched) } {
+            let mut detail = 0;
+            let status = unsafe { nat_rust_match_capture_bounds_error(env, index, native_exception, &mut detail) };
+            return read_outcome(status, detail).map(Value::from_bits);
+        }
+        let mut end = 0;
+        let begin = unsafe { nat_rust_match_capture_span(matched, index as usize, &mut end) };
+        let subject = unsafe { nat_rust_match_subject(matched) };
+        let (left, right) = if begin < 0 {
+            if matches!(operation, CaptureOffsets::Begin | CaptureOffsets::End) {
+                return Ok(Value::NIL);
+            }
+            (Value::NIL, Value::NIL)
+        } else {
+            let (begin, end) = (begin as usize, end as usize);
+            let (begin, end) = match operation {
+                CaptureOffsets::Begin => return Ok(Value::from_nonnegative_fixnum(byte_character_index(subject, begin))),
+                CaptureOffsets::End => return Ok(Value::from_nonnegative_fixnum(byte_character_index(subject, end))),
+                CaptureOffsets::Characters => byte_character_span(subject, begin, end),
+                CaptureOffsets::Bytes => (begin, end),
+            };
+            (Value::from_nonnegative_fixnum(begin), Value::from_nonnegative_fixnum(end))
+        };
+        let (_, array) = ArrayHandle::create(2, native_exception)?;
+        append_capture_value(array, left, native_exception)?;
+        append_capture_value(array, right, native_exception)?;
+        Ok(array)
+    })();
+    unsafe { write_value_outcome(result, payload) }
 }
 
 /// # Safety

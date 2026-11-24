@@ -44,25 +44,32 @@ size_t MatchDataObject::bytesize() const {
     return m_region->end[0] - m_region->beg[0];
 }
 
-Value MatchDataObject::byteoffset(Env *env, Value n) {
-    nat_int_t index;
-    if (n.is_string() || n.is_symbol()) {
-        const auto &str = n.type() == Object::Type::String ? n.as_string()->string() : n.as_symbol()->string();
-        index = onig_name_to_backref_number(m_regexp->m_regex, reinterpret_cast<const UChar *>(str.c_str()), reinterpret_cast<const UChar *>(str.c_str() + str.size()), m_region);
-        if (index < 0)
-            env->raise("IndexError", "undefined group name reference: {}", str);
-    } else {
-        index = n.to_int(env).to_nat_int_t();
-        if (index < 0 || index >= static_cast<nat_int_t>(size()))
-            env->raise("IndexError", "index {} out of matches", index);
-    }
+// Keep this in sync with CaptureOffsets in match_data_object.rs.
+enum class CaptureOffsets : uint8_t {
+    Begin,
+    End,
+    Characters,
+    Bytes,
+};
 
-    auto begin = m_region->beg[index];
-    auto end = m_region->end[index];
-    if (begin == -1)
-        return ArrayObject::create({ Value::nil(), Value::nil() });
+extern "C" Rust::Status nat_rust_match_capture_offsets(Env *, const MatchDataObject *, uint64_t, CaptureOffsets, std::exception_ptr *, uint64_t *) noexcept;
 
-    return ArrayObject::create({ Value::integer(begin), Value::integer(end) });
+extern "C" Rust::Status nat_rust_match_capture_bounds_error(Env *env, int64_t index, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        env->raise("IndexError", "index {} out of matches", index);
+    },
+        native_exception, payload);
+}
+
+static Value capture_offsets(Env *env, const MatchDataObject *match, Value key, CaptureOffsets operation) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_match_capture_offsets(env, match, nat_llvm_pack(key), operation, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
+Value MatchDataObject::byteoffset(Env *env, Value key) {
+    return capture_offsets(env, this, key, CaptureOffsets::Bytes);
 }
 
 ssize_t MatchDataObject::beg_byte_index(size_t index) const {
@@ -71,7 +78,6 @@ ssize_t MatchDataObject::beg_byte_index(size_t index) const {
 }
 
 extern "C" ssize_t nat_rust_string_capture_char_index(const StringObject *, ssize_t) noexcept;
-extern "C" void nat_rust_string_capture_char_offsets(const StringObject *, ssize_t *, ssize_t *) noexcept;
 
 ssize_t MatchDataObject::beg_char_index(Env *, size_t index) const {
     return nat_rust_string_capture_char_index(m_string, beg_byte_index(index));
@@ -80,10 +86,6 @@ ssize_t MatchDataObject::beg_char_index(Env *, size_t index) const {
 ssize_t MatchDataObject::end_byte_index(size_t index) const {
     if (index >= size()) return -1;
     return m_region->end[index];
-}
-
-ssize_t MatchDataObject::end_char_index(Env *, size_t index) const {
-    return nat_rust_string_capture_char_index(m_string, end_byte_index(index));
 }
 
 bool MatchDataObject::is_empty() const {
@@ -97,62 +99,20 @@ Value MatchDataObject::group(int index) const {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Value MatchDataObject::offset(Env *env, Value n) {
-    nat_int_t index;
-    if (n.is_string() || n.is_symbol()) {
-        const auto &str = n.type() == Object::Type::String ? n.as_string()->string() : n.as_symbol()->string();
-        index = onig_name_to_backref_number(m_regexp->m_regex, reinterpret_cast<const UChar *>(str.c_str()), reinterpret_cast<const UChar *>(str.c_str() + str.size()), m_region);
-        if (index < 0 || index >= m_region->num_regs)
-            env->raise("IndexError", "undefined group name reference: {}", n.to_s(env)->c_str());
-    } else {
-        index = IntegerMethods::convert_to_nat_int_t(env, n);
-        if (index < 0 || index >= m_region->num_regs)
-            env->raise("IndexError", "index {} out of matches", index);
-    }
-
-    ssize_t begin = m_region->beg[index];
-    ssize_t end = m_region->end[index];
-    if (begin == -1)
-        return ArrayObject::create({ Value::nil(), Value::nil() });
-
-    nat_rust_string_capture_char_offsets(m_string, &begin, &end);
-    return ArrayObject::create({ Value::integer(begin), Value::integer(end) });
+Value MatchDataObject::offset(Env *env, Value key) {
+    return capture_offsets(env, this, key, CaptureOffsets::Characters);
 }
 
-Value MatchDataObject::begin(Env *env, Value start) const {
-    nat_int_t index;
-    if (start.is_string() || start.is_symbol()) {
-        const auto &str = start.type() == Object::Type::String ? start.as_string()->string() : start.as_symbol()->string();
-        index = onig_name_to_backref_number(m_regexp->m_regex, reinterpret_cast<const UChar *>(str.c_str()), reinterpret_cast<const UChar *>(str.c_str() + str.size()), m_region);
-        if (index < 0 || index >= m_region->num_regs)
-            env->raise("IndexError", "undefined group name reference: {}", start.to_s(env)->c_str());
-    } else {
-        index = start.to_int(env).to_nat_int_t();
-        if (index < 0 || index >= m_region->num_regs)
-            env->raise("IndexError", "index {} out of matches", index);
-    }
-    if (group(index).is_nil())
-        return Value::nil();
-    return IntegerMethods::from_ssize_t(env, beg_char_index(env, (size_t)index));
+Value MatchDataObject::begin(Env *env, Value key) const {
+    return capture_offsets(env, this, key, CaptureOffsets::Begin);
 }
 
 Value MatchDataObject::captures(Env *env) {
     return this->array(1);
 }
 
-Value MatchDataObject::end(Env *env, Value end) const {
-    nat_int_t index;
-    if (end.is_string() || end.is_symbol()) {
-        const auto &str = end.type() == Object::Type::String ? end.as_string()->string() : end.as_symbol()->string();
-        index = onig_name_to_backref_number(m_regexp->m_regex, reinterpret_cast<const UChar *>(str.c_str()), reinterpret_cast<const UChar *>(str.c_str() + str.size()), m_region);
-    } else {
-        index = end.to_int(env).to_nat_int_t();
-    }
-    if (index < 0)
-        env->raise("IndexError", "bad index");
-    if (group(index).is_nil())
-        return Value::nil();
-    return IntegerMethods::from_ssize_t(env, end_char_index(env, (size_t)index));
+Value MatchDataObject::end(Env *env, Value key) const {
+    return capture_offsets(env, this, key, CaptureOffsets::End);
 }
 
 Value MatchDataObject::deconstruct_keys(Env *env, Value keys) {

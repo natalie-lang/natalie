@@ -1,6 +1,34 @@
 require_relative '../spec_helper'
 
 describe 'regexp' do
+  describe 'capture offsets' do
+    it 'uses the same bounds and name errors for each offset method' do
+      matched = /(?<hit>é)/.match('øé')
+      %i[begin end offset byteoffset].each do |method|
+        -> { matched.public_send(method, 9) }.should raise_error(IndexError, 'index 9 out of matches')
+        -> { matched.public_send(method, -1) }.should raise_error(IndexError, 'index -1 out of matches')
+        -> { matched.public_send(method, :other) }.should raise_error(
+                     IndexError,
+                     'undefined group name reference: other',
+                   )
+        -> { matched.public_send(method, 1 << 40) }.should raise_error(RangeError)
+      end
+    end
+
+    it 'returns byte and character spans after coercion runs the collector' do
+      matched = /(?<hit>🙂é)(?<missing>z)?/.match('ø🙂é')
+      key = Object.new
+      key.define_singleton_method(:to_int) do
+        GC.start
+        1
+      end
+      matched.offset(key).should == [1, 3]
+      matched.byteoffset(key).should == [2, 8]
+      matched.byteoffset(:missing).should == [nil, nil]
+      matched.end(:missing).should be_nil
+    end
+  end
+
   describe 'capture slices' do
     it 'keeps unmatched groups inside a slice and allows the full match at its negative start' do
       matched = /(é)(x)?(a)(z)?/.match('éa')

@@ -43,7 +43,6 @@ public:
     ssize_t beg_byte_index(size_t) const;
     ssize_t beg_char_index(Env *, size_t) const;
     ssize_t end_byte_index(size_t) const;
-    ssize_t end_char_index(Env *, size_t) const;
 
     Value array(int);
     Value byteoffset(Env *, Value);

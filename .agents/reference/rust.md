@@ -399,6 +399,8 @@ boundary.
   with unmatched groups. `values_at` shares capture lookup and range
   normalization with `[]` and pads ranges in the result array. The native
   bridge reads Onigmo capture spans and resolves names using the match region.
+  Capture offset methods use the same lookup and return byte or character
+  positions directly from the span.
 - Rust computes the retained byte range for both sides of string trimming
   from decoded codepoints and copies or compacts the retained bytes. The
   native bridge validates the encoding, allocates the output for copies, or
