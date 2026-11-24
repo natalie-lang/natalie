@@ -33,7 +33,7 @@ public:
     void clear() { set_size(0); }
     void set_size(size_t size) {
         assert(size <= m_size);
-        m_size = size;
+        set_size(size, Value::nil());
     }
     void set_size(size_t, Value filler);
     void set_capacity(size_t);

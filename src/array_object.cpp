@@ -20,18 +20,6 @@ ArrayObject::ArrayObject(std::initializer_list<Value> list)
     }
 }
 
-Value ArrayObject::initialize_copy(Env *env, Value other) {
-    assert_not_frozen(env);
-
-    ArrayObject *other_array = other.to_ary(env);
-    if (this == other_array)
-        return this;
-
-    clear(env);
-    m_vector.concat(other_array->m_vector);
-    return this;
-}
-
 ArrayObject *ArrayObject::to_a() {
     if (klass() == GlobalEnv::the()->Array()) {
         return this;
@@ -523,12 +511,6 @@ Value ArrayObject::uniq_in_place(Env *env, Block *block) {
 
     *this = std::move(*values);
 
-    return this;
-}
-
-Value ArrayObject::clear(Env *env) {
-    this->assert_not_frozen(env);
-    m_vector.clear();
     return this;
 }
 

@@ -539,6 +539,44 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_copy_from(
     storage.size = count;
 }
 
+/// # Safety
+/// Both descriptors must be live. The destination needs exclusive access,
+/// and the source must stay readable during the copy. They may be identical.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_storage_replace(
+    destination: *mut ArrayStorage,
+    source: *const ArrayStorage,
+) {
+    if !ptr::eq(destination, source) {
+        let source = unsafe { &*source };
+        unsafe { nat_rust_array_storage_copy_from(destination, source.data, source.len()) };
+    }
+}
+
+/// # Safety
+/// Both descriptors must be initialized and exclusively accessible. They may
+/// be identical. Each distinct descriptor owns its buffer.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_storage_move(
+    destination: *mut ArrayStorage,
+    source: *mut ArrayStorage,
+) {
+    if ptr::eq(destination, source) {
+        return;
+    }
+    let empty = ArrayStorage {
+        size: 0,
+        capacity: 0,
+        data: ptr::null_mut(),
+    };
+    unsafe {
+        let previous = (*destination).data;
+        destination.write(source.read());
+        source.write(empty);
+        free(previous.cast());
+    }
+}
+
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_array_storage_drop(storage: *mut ArrayStorage) {
     unsafe { free((*storage).data.cast()) };

@@ -7,6 +7,8 @@ namespace Natalie {
 
 extern "C" void nat_rust_array_storage_reserve(ArrayStorage *, size_t) noexcept;
 extern "C" void nat_rust_array_storage_copy_from(ArrayStorage *, const Value *, size_t) noexcept;
+extern "C" void nat_rust_array_storage_replace(ArrayStorage *, const ArrayStorage *) noexcept;
+extern "C" void nat_rust_array_storage_move(ArrayStorage *, ArrayStorage *) noexcept;
 extern "C" void nat_rust_array_storage_drop(ArrayStorage *) noexcept;
 extern "C" void nat_rust_array_storage_resize(ArrayStorage *, size_t, uint64_t) noexcept;
 extern "C" void nat_rust_array_storage_initialize(ArrayStorage *, size_t, uint64_t, bool) noexcept;
@@ -49,18 +51,13 @@ ArrayStorage::ArrayStorage(const Value *values, size_t count) {
 ArrayStorage::ArrayStorage(const ArrayStorage &other)
     : ArrayStorage(other.data(), other.size()) { }
 
-ArrayStorage::ArrayStorage(ArrayStorage &&other) noexcept
-    : m_size { std::exchange(other.m_size, 0) }
-    , m_capacity { std::exchange(other.m_capacity, 0) }
-    , m_data { std::exchange(other.m_data, nullptr) } { }
+ArrayStorage::ArrayStorage(ArrayStorage &&other) noexcept {
+    *this = std::move(other);
+}
 
 ArrayStorage &ArrayStorage::operator=(ArrayStorage &&other) noexcept {
-    if (this != &other) {
-        nat_rust_array_storage_drop(this);
-        m_size = std::exchange(other.m_size, 0);
-        m_capacity = std::exchange(other.m_capacity, 0);
-        m_data = std::exchange(other.m_data, nullptr);
-    }
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    nat_rust_array_storage_move(this, &other);
     return *this;
 }
 
@@ -549,6 +546,22 @@ struct ArrayHandle {
     ArrayObject *owner;
     ArrayStorage *storage;
 };
+
+Value ArrayObject::initialize_copy(Env *env, Value other) {
+    // Ruby 4.0.9 checks the frozen flag before coercing the source.
+    assert_not_frozen(env);
+    auto *source = other.to_ary(env);
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    nat_rust_array_storage_replace(&m_vector, &source->m_vector);
+    return this;
+}
+
+Value ArrayObject::clear(Env *env) {
+    assert_not_frozen(env);
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    m_vector.clear();
+    return this;
+}
 
 extern "C" Rust::Status nat_rust_array_initialize(Env *, Block *, std::exception_ptr *, const ArrayHandle *, const uint64_t *size, const uint64_t *value, uint64_t *) noexcept;
 

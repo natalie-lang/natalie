@@ -629,6 +629,35 @@ describe 'array' do
     end
   end
 
+  describe 'Array#replace' do
+    it 'keeps changes made by a coercion that returns the receiver' do
+      array = [1]
+      source = Object.new
+      source.define_singleton_method(:to_ary) do
+        array << 2
+        array
+      end
+
+      array.replace(source).should equal(array)
+      array.should == [1, 2]
+    end
+
+    it 'copies the source when coercion freezes the receiver' do
+      array = [1, 2, 3]
+      contents = [4]
+      source = Object.new
+      source.define_singleton_method(:to_ary) do
+        array.freeze
+        contents
+      end
+
+      array.replace(source).should equal(array)
+      contents << 5
+      array.should == [4]
+      array.frozen?.should == true
+    end
+  end
+
   describe 'Array#initialize' do
     it 'keeps instance variables if called from subclass' do
       foo_class =
