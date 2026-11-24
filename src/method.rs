@@ -238,7 +238,7 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_method_exit_value(
+    pub(crate) fn nat_rust_method_exit_value(
         env: *mut c_void,
         exception: u64,
         native_exception: *mut c_void,

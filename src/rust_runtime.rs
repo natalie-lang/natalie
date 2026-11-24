@@ -19,6 +19,7 @@ mod llvm_runtime;
 mod method;
 mod module_object;
 mod object;
+mod proc_object;
 mod throw_catch_exception;
 mod value;
 

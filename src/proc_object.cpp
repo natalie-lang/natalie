@@ -1,4 +1,6 @@
 #include "natalie.hpp"
+#include "natalie/llvm_runtime.hpp"
+#include "natalie/rust_runtime.hpp"
 #include "tm/owned_ptr.hpp"
 
 namespace Natalie {
@@ -9,17 +11,26 @@ Value ProcObject::initialize(Env *env, Block *block) {
 }
 
 Value ProcObject::call(Env *env, Args &&args, Block *block) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = call_checked(env, std::move(args), block, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
+extern "C" Rust::Status nat_rust_call_proc(Env *, Block *, Args *, Block *, int64_t, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_proc_run_block(Env *env, Block *body, Args *args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return body->run_checked(env, std::move(*args), block, native_exception, payload);
+}
+
+Rust::Status ProcObject::call_checked(Env *env, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     assert(m_block);
-    if (is_lambda() && m_break_point != 0) {
-        try {
-            return m_block->run(env, std::move(args), block);
-        } catch (ExceptionObject *exception) {
-            if (exception->is_local_jump_error_with_break_point(m_break_point))
-                return exception->send(env, "exit_value"_s);
-            throw exception;
-        }
-    }
-    return m_block->run(env, std::move(args), block);
+    auto target = is_lambda() ? m_break_point : 0;
+    return nat_rust_call_proc(env, m_block, &args, block, target, native_exception, payload);
+}
+
+Rust::Status ProcObject::invoke_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return self.as_proc()->call_checked(env, std::move(args), block, native_exception, payload);
 }
 
 bool ProcObject::equal_value(Value other) const {

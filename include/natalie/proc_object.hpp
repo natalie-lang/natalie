@@ -49,6 +49,8 @@ public:
     }
 
     Value call(Env *, Args && = {}, Block * = nullptr);
+    Rust::Status call_checked(Env *, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status invoke_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     bool equal_value(Value) const;
     Value ltlt(Env *, Value);
     Value gtgt(Env *, Value);

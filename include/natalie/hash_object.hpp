@@ -84,7 +84,7 @@ public:
     bool is_empty() { return size() == 0; }
 
     Optional<Value> get(Env *, Value);
-    Value get_default(Env *, Optional<Value> = {});
+    static Rust::Status get_default_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value set_default(Env *, Value);
 
     void put(Env *, Value, Value);
@@ -170,6 +170,7 @@ public:
     static Rust::Status merge_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status merge_in_place_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value ref(Env *, Value);
+    static Rust::Status ref_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value refeq(Env *, Value, Value);
     Value slice(Env *, Args &&);
     Value replace(Env *, Value);

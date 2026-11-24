@@ -216,18 +216,21 @@ HashObject::HashObject(Env *env, const HashObject &other)
 }
 
 extern "C" Rust::Status nat_rust_hash_call_default_proc(Env *env, HashObject *hash, uint64_t proc, uint64_t key, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(nat_llvm_unpack(proc).as_proc()->call(env, { hash, nat_llvm_unpack(key) }, nullptr));
+    return Rust::capture_status([&] {
+        return nat_llvm_unpack(proc).as_proc()->call_checked(env, { hash, nat_llvm_unpack(key) }, nullptr, native_exception, payload);
     },
         native_exception, payload);
 }
 
-Value HashObject::get_default(Env *env, Optional<Value> key) {
-    uint64_t argument = key ? nat_llvm_pack(key.value()) : 0;
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_hash_get_default(env, this, m_default, key ? &argument : nullptr, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+Rust::Status HashObject::get_default_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_between(env, 0, 1);
+        auto key = args.maybe_at(0);
+        uint64_t argument = key ? nat_llvm_pack(key.value()) : 0;
+        auto *hash = self.as_hash();
+        return nat_rust_hash_get_default(env, hash, hash->m_default, key ? &argument : nullptr, native_exception, payload);
+    },
+        native_exception, payload);
 }
 
 Value HashObject::set_default(Env *env, Value value) {
@@ -490,6 +493,14 @@ Value HashObject::ref(Env *env, Value key) {
     uint64_t payload;
     auto status = nat_rust_hash_ref(env, this, nat_llvm_pack(key), &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
+Rust::Status HashObject::ref_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 1);
+        return nat_rust_hash_ref(env, self.as_hash(), nat_llvm_pack(args[0]), native_exception, payload);
+    },
+        native_exception, payload);
 }
 
 Value HashObject::refeq(Env *env, Value key, Value val) {

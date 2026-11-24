@@ -1002,6 +1002,44 @@ class CompilerTest < Minitest::Test
     RUBY
   end
 
+  def test_native_proc_and_hash_defaults_return_checked_exits
+    code = <<~RUBY
+      require 'natalie/inline'
+      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
+      class DispatchProbe
+        __bind_static_method__ :checked_throw, :LlvmFixture_checked_throw
+      end
+
+      callback = -> (key) do
+        GC.start
+        throw :target, key
+      end
+      p [:call, :[], :===, :yield].map { |name|
+        catch(:target) { [:checked, DispatchProbe.checked_throw(callback, name, name)] }
+      }
+
+      defaults = Hash.new { |hash, key| callback.call([hash.size, key]) }
+      p [:[], :default].map { |name|
+        catch(:target) { [:checked, DispatchProbe.checked_throw(defaults, name, name)] }
+      }
+
+      overridden = {}
+      def overridden.default(key)
+        throw :target, [:override, key]
+      end
+      p catch(:target) { [:checked, DispatchProbe.checked_throw(overridden, :[], :missing)] }
+
+      local_break = -> { break :local }
+      p local_break.call
+    RUBY
+    assert_program(code, <<~OUTPUT)
+      [[:checked, :call], [:checked, :[]], [:checked, :===], [:checked, :yield]]
+      [[:checked, [0, :[]]], [:checked, [0, :default]]]
+      [:checked, [:override, :missing]]
+      :local
+    OUTPUT
+  end
+
   def test_native_dig_propagates_checked_lookup_and_nested_exits
     code = <<~RUBY
       require 'natalie/inline'

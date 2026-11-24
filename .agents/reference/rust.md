@@ -279,6 +279,10 @@ boundary.
 - Array and Hash `dig` use one checked binding. Rust calls the checked Hash
   lookup directly and dispatches nested `dig` methods with the remaining
   argument frame.
+- Hash element reads and default procs return checked exits. Rust resolves
+  jumps that belong to the current lambda during `Proc#call` and returns
+  other exits to the caller. Hash default procs invoke the same checked
+  path while preserving the dispatch to an overridden `Hash#default`.
 - Array and Hash comparisons track the ordered pair and comparison method
   in a Rust stack frame. The current fiber holds the head pointer. Rust
   restores it when the comparison returns or propagates a Ruby exit.
