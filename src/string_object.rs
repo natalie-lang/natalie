@@ -814,7 +814,7 @@ extern "C" {
     fn memcpy(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
     fn nat_rust_string_encoding(string: *mut c_void) -> *mut c_void;
     fn nat_rust_string_character_count(env: *mut c_void, string: *mut c_void) -> usize;
-    fn nat_rust_string_next_padding_char(string: *mut c_void, offset: *mut usize) -> bool;
+    fn nat_rust_string_next_character(string: *mut c_void, offset: *mut usize) -> bool;
     fn nat_rust_compatible_string_encoding(
         env: *mut c_void, string: *mut c_void, padding: *mut c_void,
         native_exception: *mut c_void, payload: *mut u64,
@@ -897,12 +897,42 @@ unsafe extern "C" fn nat_rust_repeat_string(
     unsafe { write_value_outcome(outcome, payload) }
 }
 
+/// # Safety
+///
+/// The native caller keeps the string live across allocation and supplies
+/// writable outcomes.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_reverse_string(
+    string: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let length = unsafe { nat_rust_string_length(string) };
+        let encoding = unsafe { nat_rust_string_encoding(string) };
+        let (result, output) = allocate_sized_string(length, encoding, native_exception)?;
+        // Decode forward so malformed sequences are split the same way as in
+        // String#chars. Write each character intact from the end of the output.
+        let input = unsafe { nat_rust_string_bytes(string) };
+        let mut end = 0;
+        while end < length {
+            let start = end;
+            if !unsafe { nat_rust_string_next_character(string, &mut end) } || end <= start || end > length {
+                unsafe { abort() };
+            }
+            unsafe {
+                memcpy(output.add(length.wrapping_sub(end)).cast(), input.add(start).cast(), end.wrapping_sub(start));
+            }
+        }
+        Ok(result)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
 fn padding_bytes(pad: *mut c_void, chars: usize, pattern_chars: usize, pattern_len: usize) -> Option<usize> {
     let repeats = chars.checked_div(pattern_chars)?;
     let partial_chars = chars.wrapping_sub(repeats.wrapping_mul(pattern_chars));
     let mut bytes = 0;
     let mut remaining = partial_chars;
-    while remaining > 0 && unsafe { nat_rust_string_next_padding_char(pad, &mut bytes) } {
+    while remaining > 0 && unsafe { nat_rust_string_next_character(pad, &mut bytes) } {
         remaining = remaining.wrapping_sub(1);
     }
     repeats.checked_mul(pattern_len)?.checked_add(bytes)

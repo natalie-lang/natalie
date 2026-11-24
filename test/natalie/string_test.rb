@@ -1098,6 +1098,24 @@ describe 'string' do
       't'.reverse.should == 't'
       'tim'.reverse.should == 'mit'
     end
+
+    it 'preserves UTF-16 codepoints and embedded null bytes' do
+      string = "A\0🙂é".encode(Encoding::UTF_16LE)
+      reversed = string.reverse
+      reversed.encoding.should == Encoding::UTF_16LE
+      reversed.encode(Encoding::UTF_8).should == "é🙂\0A"
+      string.encode(Encoding::UTF_8).should == "A\0🙂é"
+    end
+  end
+
+  describe '#reverse!' do
+    it 'recomputes cached validity when reversing makes UTF-8 valid' do
+      string = "\xA9\xC3".dup
+      string.valid_encoding?.should == false
+      string.reverse!.should equal(string)
+      string.should == 'é'
+      string.valid_encoding?.should == true
+    end
   end
 
   describe '#include?' do

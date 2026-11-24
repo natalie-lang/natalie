@@ -285,8 +285,12 @@ extern "C" size_t nat_rust_string_character_count(Env *env, StringObject *string
     return string->char_count(env);
 }
 
-extern "C" bool nat_rust_string_next_padding_char(StringObject *string, size_t *offset) noexcept {
-    return !string->next_char(offset).is_empty();
+extern "C" bool nat_rust_string_next_character(StringObject *string, size_t *offset) noexcept {
+    auto character = string->next_char(offset);
+    if (character.is_empty())
+        return false;
+    *offset = character.offset() + character.length();
+    return true;
 }
 
 extern "C" Rust::Status nat_rust_compatible_string_encoding(Env *env, StringObject *string, StringObject *padding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -3856,21 +3860,22 @@ Value StringObject::upto(Env *env, Value other, Optional<Value> exclusive_arg, B
     return this;
 }
 
-Value StringObject::reverse(Env *env) {
-    auto str = StringObject::create("", m_encoding);
-    if (length() == 0)
-        return str;
-    auto characters = chars(env).as_array();
-    for (size_t i = characters->size() - 1;; i--) {
-        str->append((*characters)[i]);
-        if (i == 0) break;
-    }
-    return str;
+extern "C" Rust::Status nat_rust_reverse_string(StringObject *, std::exception_ptr *, uint64_t *) noexcept;
+
+Value StringObject::reverse(Env *) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_reverse_string(this, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value StringObject::reverse_in_place(Env *env) {
-    this->assert_not_frozen(env);
-    *this = *reverse(env).as_string();
+    assert_not_frozen(env);
+    if (length() > 1) {
+        auto *replacement = reverse(env).as_string();
+        m_string = std::move(replacement->m_string);
+        m_validity = Validity::Unknown;
+    }
     return this;
 }
 
