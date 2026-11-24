@@ -22,6 +22,14 @@ extern "C" bool nat_rust_array_storage_take_end(ArrayStorage *, ArrayStorage *, 
 extern "C" int64_t nat_rust_array_resolve_index(size_t size, int64_t index) noexcept;
 extern "C" Rust::Status nat_rust_trace_array_storage(const ArrayStorage *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
+enum class ArrayPortion : uint8_t {
+    First = 0,
+    Last = 1,
+    Drop = 2,
+};
+
+extern "C" void nat_rust_array_storage_copy_portion(const ArrayStorage *, ArrayStorage *, uint64_t requested, ArrayPortion) noexcept;
+
 static_assert(std::is_standard_layout_v<ArrayStorage>);
 static_assert(sizeof(ArrayStorage) == 2 * sizeof(size_t) + sizeof(Value *));
 
@@ -134,6 +142,46 @@ Value ArrayObject::rotate_in_place(Env *env, Optional<Value> value) {
     return this;
 }
 
+static uint64_t array_count(Env *env, Value value, const char *negative_error) {
+    auto count = IntegerMethods::convert_to_nat_int_t(env, value);
+    if (count < 0)
+        env->raise("ArgumentError", negative_error);
+    return static_cast<uint64_t>(count);
+}
+
+Value ArrayObject::copy_portion(uint64_t count, ArrayPortion portion) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    auto *result = ArrayObject::create();
+    nat_rust_array_storage_copy_portion(&m_vector, &result->m_vector, count, portion);
+    return result;
+}
+
+Value ArrayObject::first() {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    return nat_llvm_unpack(nat_rust_array_storage_at(&m_vector, 0));
+}
+
+Value ArrayObject::last() {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    return nat_llvm_unpack(nat_rust_array_storage_at(&m_vector, -1));
+}
+
+Value ArrayObject::first(Env *env, Optional<Value> count) {
+    if (!count)
+        return first();
+    return copy_portion(array_count(env, count.value(), "negative array size"), ArrayPortion::First);
+}
+
+Value ArrayObject::last(Env *env, Optional<Value> count) {
+    if (!count)
+        return last();
+    return copy_portion(array_count(env, count.value(), "negative array size"), ArrayPortion::Last);
+}
+
+Value ArrayObject::drop(Env *env, Value count) {
+    return copy_portion(array_count(env, count, "attempt to drop negative size"), ArrayPortion::Drop);
+}
+
 static Value take_array_at(Env *env, ArrayObject *array, ArrayStorage &storage, int64_t index) {
     std::unique_lock<std::recursive_mutex> lock(g_gc_recursive_mutex);
     uint64_t value;
@@ -163,9 +211,7 @@ Value ArrayObject::take_end(Env *env, Optional<Value> count, bool front) {
     if (!count)
         return take_array_at(env, this, m_vector, front ? 0 : -1);
 
-    auto requested = IntegerMethods::convert_to_nat_int_t(env, count.value());
-    if (requested < 0)
-        env->raise("ArgumentError", "negative array size");
+    auto requested = array_count(env, count.value(), "negative array size");
 
     std::unique_lock<std::recursive_mutex> lock(g_gc_recursive_mutex);
     auto *result = ArrayObject::create();
@@ -571,7 +617,7 @@ Value ArrayObject::drop_while(Env *env, Block *block) {
     ArrayHandle handle { this, &m_vector };
     auto status = nat_rust_array_drop_while(env, block, &native_exception, &handle, &payload);
     auto offset = Rust::unwrap(status, payload, native_exception);
-    return ArrayObject::create(m_vector.slice(offset, 0));
+    return copy_portion(offset, ArrayPortion::Drop);
 }
 
 Value ArrayObject::map(Env *env, Block *block) {

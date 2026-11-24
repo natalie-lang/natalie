@@ -15,6 +15,8 @@ namespace Natalie {
 
 using namespace TM;
 
+enum class ArrayPortion : uint8_t;
+
 class ArrayObject : public Object {
 public:
     static ArrayObject *create() {
@@ -280,6 +282,7 @@ private:
     Value slice(Env *, Value, Optional<Value> length, bool remove);
     Value slice_sequence(Env *, Value);
     Value take_end(Env *, Optional<Value>, bool front);
+    Value copy_portion(uint64_t count, ArrayPortion);
     Value find_index(Env *, Optional<Value>, Block *, bool = false);
     bool include_eql(Env *, Value);
 };

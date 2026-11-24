@@ -602,6 +602,57 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_take_at(
     true
 }
 
+fn edge_bounds(size: usize, requested: u64, front: bool) -> SliceBounds {
+    let count = requested.min(size as u64) as usize;
+    let start = if front { 0 } else { size.wrapping_sub(count) };
+    SliceBounds { start, count }
+}
+
+unsafe fn copy_bounds(
+    storage: &ArrayStorage,
+    destination: *mut ArrayStorage,
+    bounds: &SliceBounds,
+) {
+    if bounds.count != 0 {
+        unsafe {
+            nat_rust_array_storage_copy_from(
+                destination,
+                storage.data.add(bounds.start),
+                bounds.count,
+            )
+        };
+    }
+}
+
+// Keep these tags in sync with ArrayPortion in the C++ bridge.
+const PORTION_FIRST: u8 = 0;
+const PORTION_LAST: u8 = 1;
+const PORTION_DROP: u8 = 2;
+
+/// # Safety
+///
+/// Both buffers must be live and distinct, and the destination must be empty
+/// and exclusively accessible. The portion tag matches the C++ enum.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_storage_copy_portion(
+    storage: *const ArrayStorage,
+    destination: *mut ArrayStorage,
+    requested: u64,
+    portion: u8,
+) {
+    let storage = unsafe { &*storage };
+    let bounds = match portion {
+        PORTION_FIRST => edge_bounds(storage.size, requested, true),
+        PORTION_LAST => edge_bounds(storage.size, requested, false),
+        PORTION_DROP => {
+            let start = requested.min(storage.size as u64) as usize;
+            SliceBounds { start, count: storage.size.wrapping_sub(start) }
+        }
+        _ => return,
+    };
+    unsafe { copy_bounds(storage, destination, &bounds) };
+}
+
 /// # Safety
 ///
 /// Both buffers must be live and exclusively accessible. The destination
@@ -615,17 +666,16 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_take_end(
     frozen: bool,
 ) -> bool {
     let storage = unsafe { &mut *storage };
-    let count = requested.min(storage.size as u64) as usize;
-    if count == 0 {
+    let bounds = edge_bounds(storage.size, requested, front);
+    if bounds.count == 0 {
         return true;
     }
     if frozen {
         return false;
     }
 
-    let start = if front { 0 } else { storage.size.wrapping_sub(count) };
-    unsafe { nat_rust_array_storage_copy_from(destination, storage.data.add(start), count) };
-    storage.erase(start, start.wrapping_add(count));
+    unsafe { copy_bounds(storage, destination, &bounds) };
+    storage.erase(bounds.start, bounds.start.wrapping_add(bounds.count));
     true
 }
 

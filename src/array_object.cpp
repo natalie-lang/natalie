@@ -97,22 +97,6 @@ void ArrayObject::push(Value val) {
     m_vector.push(val);
 }
 
-Value ArrayObject::first() {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    if (m_vector.is_empty())
-        return Value::nil();
-    return m_vector[0];
-}
-
-Value ArrayObject::last() {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    if (m_vector.is_empty())
-        return Value::nil();
-    return m_vector[m_vector.size() - 1];
-}
-
 void ArrayObject::set(size_t index, Value value) {
     NAT_GC_GUARD_VALUE(value);
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
@@ -398,26 +382,6 @@ Value ArrayObject::fill(Env *env, Optional<Value> obj_arg, Optional<Value> start
     return this;
 }
 
-Value ArrayObject::first(Env *env, Optional<Value> n) {
-    if (!n) {
-        if (is_empty())
-            return Value::nil();
-
-        return (*this)[0];
-    }
-
-    nat_int_t n_value = IntegerMethods::convert_to_nat_int_t(env, n.value());
-
-    if (n_value < 0)
-        env->raise("ArgumentError", "negative array size");
-
-    size_t end = std::min(size(), (size_t)n_value);
-    if (end == 0)
-        return ArrayObject::create();
-    auto array = m_vector.slice(0, end);
-    return ArrayObject::create(std::move(array));
-}
-
 Value ArrayObject::flatten(Env *env, Optional<Value> depth) {
     ArrayObject *copy = ArrayObject::create(m_vector);
     copy->flatten_in_place(env, depth);
@@ -542,37 +506,6 @@ Value ArrayObject::dig(Env *env, Args &&args) {
         env->raise("TypeError", "{} does not have #dig method", val.klass()->inspect_module());
 
     return val.send(env, dig, std::move(args));
-}
-
-Value ArrayObject::drop(Env *env, Value n) {
-    auto n_value = IntegerMethods::convert_to_nat_int_t(env, n);
-
-    if (n_value < 0)
-        env->raise("ArgumentError", "attempt to drop negative size");
-
-    auto array = m_vector.slice(n_value, 0);
-    return ArrayObject::create(std::move(array));
-}
-
-Value ArrayObject::last(Env *env, Optional<Value> n) {
-    if (!n) {
-        if (is_empty())
-            return Value::nil();
-
-        return (*this)[size() - 1];
-    }
-
-    auto n_value = IntegerMethods::convert_to_nat_int_t(env, n.value());
-
-    if (n_value < 0)
-        env->raise("ArgumentError", "negative array size");
-
-    assert(size() <= NAT_INT_MAX);
-    nat_int_t signed_size = static_cast<nat_int_t>(size());
-    size_t start = std::max(static_cast<nat_int_t>(0), signed_size - n_value);
-
-    auto array = m_vector.slice(start, 0);
-    return ArrayObject::create(std::move(array));
 }
 
 bool ArrayObject::include(Env *env, Value item) {
