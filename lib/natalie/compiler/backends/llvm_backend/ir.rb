@@ -84,6 +84,7 @@ module Natalie
           declare void @nat_llvm_hash_merge(ptr, i64, i64)
           declare i32 @nat_llvm_loop_step_checked(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr, i64, i64, i64, ptr)
           declare void @nat_llvm_redo()
+          declare i1 @nat_rust_is_block_redo(i32, i64, i64)
           declare i64 @nat_llvm_run_entry(ptr, i64, ptr, i64)
           declare i64 @nat_llvm_cvar_get(ptr, i64, ptr, i32)
           declare void @nat_llvm_cvar_set(ptr, i64, ptr, i64)
@@ -120,6 +121,8 @@ module Natalie
           module_entry: false,
           region_stack: nil,
           return_point: nil,
+          block_redo_point: nil,
+          rescue_handler: false,
           loop_points: nil,
           debug_info: false,
           debug_name: nil,
@@ -162,6 +165,8 @@ module Natalie
           end
           @return_point =
             return_point || ((@function_name == 'nat_llvm_eval' || module_entry) ? file_return_point : nil)
+          @block_redo_point = block_redo_point
+          @rescue_handler = rescue_handler
           @loop_points = loop_points
           @debug = @shared[:debug]
           @debug_name = debug_name || '<main>'
@@ -183,6 +188,17 @@ module Natalie
                 ptr = value("getelementptr i64, ptr %frame, i64 #{index}")
                 value("load volatile i64, ptr #{ptr}")
               end
+            if @rescue_handler && @block_redo_point
+              exception = value('ptrtoint ptr %exception to i64')
+              redo_jump = value("call i1 @nat_rust_is_block_redo(i32 1, i64 #{exception}, i64 #{@block_redo_point})")
+              propagate = name('propagate_redo')
+              rescue_body = name('rescue_body')
+              emit "br i1 #{redo_jump}, label %#{propagate}, label %#{rescue_body}"
+              emit "#{propagate}:"
+              emit "store volatile i64 #{exception}, ptr %outcome"
+              emit 'ret i32 1'
+              emit "#{rescue_body}:"
+            end
           end
           if @function_name == 'nat_llvm_eval' && !@shared[:module_initializer] && !@shared[:repl]
             emit "call void @nat_llvm_set_zero(ptr %env, ptr #{string(@source_path)})"
@@ -260,7 +276,14 @@ module Natalie
           @function_name == 'nat_llvm_eval' ? 'nat_llvm_eval_body' : @function_name
         end
 
-        def function(body, scope:, return_point: nil, debug_name: nil, source_location: @location)
+        def function(
+          body,
+          scope:,
+          return_point: nil,
+          block_redo_point: nil,
+          debug_name: nil,
+          source_location: @location
+        )
           fn = name('fn')
           @shared[:functions] << self
             .class
@@ -271,6 +294,7 @@ module Natalie
               function_name: fn,
               scope: scope,
               return_point: return_point,
+              block_redo_point: block_redo_point,
               required_files: @required_files,
               native_extensions: @native_extensions,
               debug_name: debug_name || "#{@debug_name} (scope)",
@@ -317,7 +341,7 @@ module Natalie
           end
         end
 
-        def region(body, baseline)
+        def region(body, baseline, rescue_handler: false)
           fn = name('region')
           child =
             self.class.new(
@@ -331,6 +355,8 @@ module Natalie
               region_stack: baseline,
               loop_points: @loop_points,
               return_point: @return_point,
+              block_redo_point: @block_redo_point,
+              rescue_handler: rescue_handler,
               debug_name: "#{@debug_name} (callback)",
               source_location: @location,
             )
@@ -349,6 +375,23 @@ module Natalie
         def loop_jump(kind, value = '4')
           raise CompileError, "LLVM: #{kind} outside a loop" unless @loop_points
           jump(value, @loop_points.fetch(kind), return_jump: true)
+        end
+
+        def start_block_body
+          return unless @block_redo_point
+          @block_redo_label = name('block_body')
+          emit "br label %#{@block_redo_label}"
+          emit "#{@block_redo_label}:"
+        end
+
+        def block_redo(point)
+          if @block_redo_label && point == @block_redo_point
+            emit "br label %#{@block_redo_label}"
+            emit "#{name('unreachable')}:"
+            push('4')
+          else
+            jump('4', point, return_jump: true)
+          end
         end
 
         def jump(value, point, return_jump:)
@@ -554,6 +597,13 @@ module Natalie
           emit "br i1 #{ok}, label %#{success}, label %#{exit}"
           emit "#{exit}:"
           pending = value("load volatile i64, ptr #{payload}")
+          if @block_redo_label
+            redo_jump =
+              value("call i1 @nat_rust_is_block_redo(i32 #{status}, i64 #{pending}, i64 #{@block_redo_point})")
+            propagate = name('propagate_exit')
+            emit "br i1 #{redo_jump}, label %#{@block_redo_label}, label %#{propagate}"
+            emit "#{propagate}:"
+          end
           emit "store volatile i64 #{pending}, ptr %outcome"
           emit "ret i32 #{status}"
           emit "#{success}:"

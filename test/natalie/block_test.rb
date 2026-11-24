@@ -11,6 +11,56 @@ class ArrayLike
 end
 
 describe 'block' do
+  it 'restarts the body with its current keyword locals' do
+    attempts = []
+    callback =
+      proc do |count:|
+        count += 1
+        attempts << count
+        redo if attempts.size == 1
+        count
+      end
+
+    callback.call(count: 0).should == 2
+    attempts.should == [1, 2]
+  end
+
+  it 'crosses rescue without treating redo as a Ruby exception' do
+    attempts = 0
+    callback =
+      proc do |count:|
+        begin
+          attempts += 1
+          redo if attempts == 1
+          count
+        rescue LocalJumpError
+          :rescued
+        end
+      end
+
+    callback.call(count: :retained).should == :retained
+    attempts.should == 2
+  end
+
+  it 'runs ensure before restarting without reevaluating parameter defaults' do
+    defaults = 0
+    ensured = []
+    callback =
+      lambda do |count:, extra: (defaults += 1)|
+        begin
+          count += 1
+          redo if ensured.empty?
+          [count, extra]
+        ensure
+          ensured << count
+        end
+      end
+
+    callback.call(count: 0).should == [2, 1]
+    ensured.should == [1, 2]
+    defaults.should == 1
+  end
+
   it 'traces the receiver and captured locals of a suspended proc' do
     build_callback =
       lambda do

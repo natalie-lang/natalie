@@ -439,6 +439,7 @@ module Natalie
         else
           instructions << transform_block_args(node.parameters, used: true)
         end
+        instructions << BlockBodyInstruction.new
 
         instructions +=
           with_locals(node.locals) do
@@ -1480,6 +1481,7 @@ module Natalie
         instructions = transform_for_declare_args(node.index)
         instructions << DefineBlockInstruction.new(arity: 1, file: @file.path, line: node.location.start_line)
         instructions += transform_block_args_for_for(node.index, used: true)
+        instructions << BlockBodyInstruction.new
         instructions += transform_expression(node.statements, used: true) if node.statements
         instructions << EndInstruction.new(:define_block)
         call = Prism.call_node(receiver: node.collection, name: :each, location: node.location)
@@ -2413,7 +2415,10 @@ module Natalie
       end
 
       def transform_post_execution_node(node, used:)
-        instructions = [DefineBlockInstruction.new(arity: 0, file: @file.path, line: node.location.start_line)]
+        instructions = [
+          DefineBlockInstruction.new(arity: 0, file: @file.path, line: node.location.start_line),
+          BlockBodyInstruction.new,
+        ]
         if node.statements
           instructions << transform_expression(node.statements, used: true)
         else

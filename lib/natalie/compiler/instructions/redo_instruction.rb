@@ -19,7 +19,7 @@ module Natalie
         if @in_loop
           transform.loop_jump(:redo)
         elsif @redo_point
-          transform.jump('4', transform.break_point(@redo_point), return_jump: true)
+          transform.block_redo(transform.break_point(@redo_point))
         else
           transform.emit 'call void @nat_llvm_redo()'
           transform.return_value('4')

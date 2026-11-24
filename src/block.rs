@@ -112,6 +112,19 @@ pub(crate) enum BlockJump {
 
 /// # Safety
 ///
+/// For a Ruby exception outcome, the payload must point to a live exception.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_is_block_redo(
+    status: Status,
+    payload: u64,
+    redo_point: i64,
+) -> bool {
+    matches!(status, Status::RubyException)
+        && unsafe { nat_rust_matches_jump(payload, redo_point) }
+}
+
+/// # Safety
+///
 /// The exception payload points to a live Ruby exception.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_block_jump(

@@ -131,9 +131,10 @@ boundary.
   The original range remains available for implicit `super`.
 - Rust decides how block arguments are unpacked, truncated, and padded.
   The bridge performs Ruby array conversion and storage operations.
-- Block invocation runs its `redo` loop in Rust. Rust matches LLVM block jump
-  targets for `next`, `redo`, and local returns. The bridge supplies the
-  invocation environment and fiber, and calls the checked or native body.
+- The Ruby compiler emits the block `redo` destination after parameter
+  binding. Rust recognizes the checked jump after protected regions run
+  their handlers. The bridge supplies the invocation environment and fiber
+  and calls the checked or native body.
 - Block cells hold their captured environment, calling environment, and
   receiver in Rust. Rust traces the three references and reads the receiver
   before each invocation attempt.
