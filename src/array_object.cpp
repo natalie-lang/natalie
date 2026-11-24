@@ -475,17 +475,6 @@ Value ArrayObject::each_index(Env *env, Block *block) {
     return this;
 }
 
-Value ArrayObject::map(Env *env, Block *block) {
-    if (!block) {
-        Block *size_block = Block::create(*env, this, ArrayObject::size_fn, 0);
-        return send(env, "enum_for"_s, { "map"_s }, size_block);
-    }
-
-    ArrayObject *copy = ArrayObject::create(m_vector);
-    copy->map_in_place(env, block);
-    return copy;
-}
-
 Value ArrayObject::map_in_place(Env *env, Block *block) {
     if (!block) {
         Block *size_block = Block::create(*env, this, ArrayObject::size_fn, 0);

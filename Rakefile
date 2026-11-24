@@ -456,9 +456,8 @@ OBJECT_FILES =
 
 file 'build/rust_runtime.rs.o' => %w[
        src/rust_runtime.rs
-       src/kernel_tap.rs
-       src/kernel_loop.rs
-       src/array_drop_while.rs
+       src/array_object.rs
+       src/kernel_module.rs
        .build
        Rakefile
      ] do |t|

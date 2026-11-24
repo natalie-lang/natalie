@@ -1,8 +1,7 @@
 #![no_std]
 
-mod array_drop_while;
-mod kernel_loop;
-mod kernel_tap;
+mod array_object;
+mod kernel_module;
 
 use core::ffi::c_void;
 

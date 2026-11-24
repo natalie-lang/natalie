@@ -872,6 +872,35 @@ describe 'array' do
       result = [1, 2, 3].map { |i| i * 2 }
       result.should == [2, 4, 6]
     end
+
+    it 'keeps earlier results alive while a later block call collects garbage' do
+      result =
+        [1, 2, 3].map do |value|
+          GC.start
+          String.new(value.to_s)
+        end
+      result.should == %w[1 2 3]
+    end
+
+    it 'propagates a later block exception through ensure' do
+      error = RuntimeError.new('from map')
+      caught = nil
+      visited = []
+      begin
+        [1, 2, 3].map do |value|
+          begin
+            raise error if value == 2
+            value * 2
+          ensure
+            visited << value
+          end
+        end
+      rescue RuntimeError => exception
+        caught = exception
+      end
+      caught.should equal(error)
+      visited.should == [1, 2]
+    end
   end
 
   describe '#collect' do

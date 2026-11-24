@@ -5,15 +5,103 @@ behavior one operation at a time, using the existing binding and `Env *` where a
 Ruby method already has them. Keep the ported builtin's control flow in Rust and
 adapt calls into services still implemented in C++ at the boundary.
 
+## Migration roadmap
+
+Every implementation choice in Natalie is open to revision. Keep a design
+while it serves the runtime well, and change it when a concrete benefit
+justifies the cost. Fixing a correctness issue, simplifying ownership or
+maintenance, and improving measured performance are all good reasons.
+Preserve observable Ruby behavior unless the change deliberately corrects it.
+
+The first three ports exercise success, propagation, and handling of Ruby
+control flow. `Kernel#tap` calls a Ruby block and returns its receiver.
+`Array#drop_while` makes repeated calls and uses the returned values.
+`Kernel#loop` handles `StopIteration` in Rust and propagates other exits.
+Continue in vertical slices that run through the normal build and exercise
+the next runtime capability. Replace C++ implementations as their owning
+subsystems move.
+
+1. **Grow the builtin interface with real ports.** `Array#map` adds a
+   Ruby result array that survives repeated block calls and stores their
+   returned values. Keep C++ allocation and storage behind narrow operations
+   and reuse the current `Env *` and block adapter. Let subsequent ports drive
+   support for richer argument lists, Ruby method sends, and value conversions.
+   For those calls, pass tagged argument words, a count, and keyword metadata
+   across the C ABI. Construct C++ `Args` in the bridge while C++ owns dispatch.
+   Check for GC during a block call and for an exit after some elements have
+   already been processed.
+
+2. **Carry explicit outcomes through compiled Ruby frames.** Start with a
+   compiled Ruby method that calls a Rust builtin, which calls a Ruby block
+   that exits through an `ensure`. Then widen the checked path to method
+   sends, yields, and other operations that can raise or jump. The Ruby
+   compiler emits the branches that propagate an outcome or handle it at
+   its destination. Use a C-compatible status and payload at the ABI
+   and `RubyResult` inside Rust. Keep C++ adapters on legacy call paths during
+   the transition. Cover `rescue`, `ensure`, `retry`, `$!`, `throw`, and
+   non-local returns and breaks, including when an `ensure` replaces the
+   pending exit. Measure the cost of the success-path check on representative
+   Ruby calls before settling on a return layout.
+
+3. **Move Ruby values and dispatch in coherent pieces.** Give the tagged
+   `Value` a Rust representation and port the argument, environment, method,
+   and block operations alongside the call paths that use them. Keep `Env` as
+   the runtime context. Move object, class, and module behavior in slices
+   that preserve method lookup, visibility, keywords, closure capture, and
+   backtraces. Keep C++ object layouts opaque to Rust while C++ owns them.
+   Fold native method registration and LLVM bridge entry points into the
+   Rust runtime as their implementations move.
+
+   Port `Args` initially as an indexed frame into the fiber's existing traced
+   argument stack. Preserve the current range, the original range used by
+   implicit `super`, and the keyword metadata. Restore the previous stack
+   length with `Drop` so cleanup also runs when a Ruby exit propagates. Keep
+   offsets across Ruby callbacks, since nested calls can grow the backing
+   buffer. Preserve tracing of arguments on suspended fibers. Revisit the
+   backing representation if profiling points to a reason to change it.
+
+4. **Move heap ownership and tracing together.** Keep the existing collector
+   during the mixed-runtime phase. Move allocation, object layout, child
+   tracing, and destruction with an object family whose ownership is well
+   understood. Keep conservative stack and register scanning as the rooting
+   model and preserve the thread and fiber stack boundaries it relies on.
+   Validate mixed-runtime tracing before moving more object families, then
+   port the collector when Rust can own tracing and sweeping. Run GC stress
+   and exercise callbacks and suspended threads or fibers in optimized builds.
+
+5. **Finish the runtime and its platform services.** Port the remaining
+   object families and builtins, then remove their C++ adapters. Move thread
+   and fiber machinery, IO and process integration, and FFI in compatible
+   pieces. Preserve the FFI path the self-hosted compiler uses to call LLVM.
+   Move beyond the current object-only `no_std` build when a port needs Rust
+   library support, and wire its dependencies into the normal build.
+
+6. **Retire the C++ build and extension paths.** Move startup, initializers,
+   native registration, and the linker driver off C++. Exercise normal
+   executables, relocatable objects, shared libraries, the REPL, cached
+   builds, and self-hosting with the Rust runtime. Decide how existing
+   `require 'extension.cpp'` users migrate before removing the C++ sidecar
+   path. If compatibility is needed, give it a defined boundary and verify
+   that core Natalie builds and runs independently of it. The finish line is
+   a core build and ordinary Ruby programs that require neither a C++ compiler
+   nor a C++ runtime. C dependencies such as Prism and Onigmo are a separate
+   decision.
+
+Use the focused verification below for each port. At the larger milestones,
+also run the normal and self-hosted suites in supported build modes. Use the
+existing debug and sanitizer checks when moving code they exercise. Treat the
+sequence as a dependency guide and adjust it when a port exposes a different
+boundary.
+
 ## Build and layout
 
 - `src/rust_runtime.rs` is the root of the `no_std` runtime crate that Rake
   compiles with `rustc` as part of the normal build. Declare new Rust modules
   there and include their source files in the Rust object's prerequisites in
   `Rakefile`.
-- The shared bridge lives in `src/rust_runtime.cpp` and
-  `include/natalie/rust_runtime.hpp`. For method-specific adapters, follow
-  `kernel_tap`, `array_drop_while`, and `kernel_loop` in `src/`.
+- Group Rust builtins by the Ruby class or module that owns them, as in
+  `src/array_object.rs` and `src/kernel_module.rs`. The shared bridge lives in
+  `src/rust_runtime.cpp` and `include/natalie/rust_runtime.hpp`.
 - Keep operations that require the Rust standard library or panic machinery
   out of the current object-only build. Verify both debug and optimized
   object generation when adding code that can introduce a library dependency.
