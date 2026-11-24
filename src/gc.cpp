@@ -271,17 +271,20 @@ void *Heap::allocate(size_t size) {
     return allocator.allocate();
 }
 
+extern "C" bool nat_rust_link_free_block(void **, void *) noexcept;
+extern "C" Cell *nat_rust_allocate_from_free_block(void **) noexcept;
+
+void Allocator::add_free_block(HeapBlock *block) {
+    if (nat_rust_link_free_block(&m_first_free_block, &block->m_slots))
+        m_free_cells += block->free_count();
+}
+
 void *Allocator::allocate() {
-    Cell *cell = nullptr;
-    if (m_free_blocks.empty()) {
-        auto *block = add_heap_block();
-        cell = block->find_next_free_cell();
-    } else {
-        auto *block = m_free_blocks.back();
-        cell = block->find_next_free_cell();
-        if (!block->has_free())
-            m_free_blocks.pop_back();
-    }
+    if (!m_first_free_block)
+        add_heap_block();
+    auto cell = nat_rust_allocate_from_free_block(&m_first_free_block);
+    assert(cell);
+    new (cell) Cell();
     --m_free_cells;
     --Heap::the().m_free_cells;
     return cell;
@@ -363,7 +366,6 @@ NO_SANITIZE_ADDRESS void Heap::scan_memory(Cell::Visitor &visitor, void *start, 
 }
 
 extern "C" void nat_rust_init_block_slots(void *, char *, size_t, size_t, size_t) noexcept;
-extern "C" Cell *nat_rust_take_free_slot(void *) noexcept;
 extern "C" size_t nat_rust_begin_release_slot(void *, const char *, const Cell *) noexcept;
 extern "C" void nat_rust_finish_release_slot(void *, Cell *, size_t) noexcept;
 extern "C" bool nat_rust_block_contains_live_slot(const void *, const char *, const Cell *) noexcept;
@@ -380,13 +382,6 @@ bool HeapBlock::is_my_cell_and_in_use(const Cell *cell) const {
 
 size_t HeapBlock::next_used_index_from(size_t index) const {
     return nat_rust_next_occupied_slot(&m_slots, index);
-}
-
-Cell *HeapBlock::find_next_free_cell() {
-    auto cell = nat_rust_take_free_slot(&m_slots);
-    assert(cell);
-    new (cell) Cell();
-    return cell;
 }
 
 void HeapBlock::return_cell_to_free_list(const Cell *cell) {

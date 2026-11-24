@@ -43,8 +43,6 @@ public:
         return free_count() > 0;
     }
 
-    Cell *find_next_free_cell();
-
     void return_cell_to_free_list(const Cell *cell);
 
     size_t free_count() const { return m_slots.free_count; }
@@ -109,16 +107,19 @@ public:
     }
 
 private:
+    friend class Allocator;
     friend class Heap;
 
     size_t next_used_index_from(size_t index) const;
 
     // Keep this C ABI layout in sync with BlockSlots in src/gc.rs.
     struct {
+        void *next_free_block;
         void *free_list;
         size_t cell_size;
         size_t total_count;
         size_t free_count;
+        bool on_free_list;
         bool occupied[HEAP_CELL_COUNT_MAX];
     } m_slots;
     alignas(Cell) char m_memory[];

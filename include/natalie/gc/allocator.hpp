@@ -4,7 +4,6 @@
 #include <setjmp.h>
 #include <stdlib.h>
 #include <string.h>
-#include <vector>
 
 #include "natalie/gc/heap_block.hpp"
 #include "natalie/macros.hpp"
@@ -52,10 +51,7 @@ public:
 
     void *allocate();
 
-    void add_free_block(HeapBlock *block) {
-        m_free_blocks.push_back(block);
-        m_free_cells += block->free_count();
-    }
+    void add_free_block(HeapBlock *);
 
     bool is_my_block(HeapBlock *candidate_block) {
         return m_blocks.get(candidate_block) != nullptr;
@@ -91,7 +87,7 @@ private:
     size_t m_cell_size;
     size_t m_free_cells { 0 };
     Hashmap<HeapBlock *> m_blocks {};
-    std::vector<HeapBlock *> m_free_blocks {};
+    void *m_first_free_block { nullptr };
 };
 
 }

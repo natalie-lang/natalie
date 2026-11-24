@@ -36,14 +36,28 @@ struct FreeSlot {
 
 #[repr(C)]
 pub(crate) struct BlockSlots {
+    next_free_block: *mut BlockSlots,
     free_list: *mut FreeSlot,
     cell_size: usize,
     total_count: usize,
     free_count: usize,
+    on_free_list: bool,
     occupied: [bool; MAX_BLOCK_SLOTS],
 }
 
 impl BlockSlots {
+    fn take_free_slot(&mut self) -> *mut c_void {
+        let node = self.free_list;
+        if node.is_null() {
+            return core::ptr::null_mut();
+        }
+        let free = unsafe { node.read() };
+        self.free_list = free.next;
+        self.free_count = self.free_count.wrapping_sub(1);
+        unsafe { self.occupied.as_mut_ptr().add(free.index).write(true) };
+        node.cast()
+    }
+
     fn index_of(&self, memory: *const u8, cell: *const c_void) -> Option<usize> {
         // A conservative candidate may be an arbitrary machine word.
         let offset = (cell as usize).checked_sub(memory as usize)?;
@@ -84,10 +98,12 @@ pub(crate) unsafe extern "C" fn nat_rust_init_block_slots(
     unsafe {
         memset(memory.cast(), 0, memory_size);
         slots.write(BlockSlots {
+            next_free_block: core::ptr::null_mut(),
             free_list: core::ptr::null_mut(),
             cell_size,
             total_count,
             free_count: total_count,
+            on_free_list: false,
             occupied: [false; MAX_BLOCK_SLOTS],
         });
     }
@@ -102,19 +118,41 @@ pub(crate) unsafe extern "C" fn nat_rust_init_block_slots(
 
 /// # Safety
 ///
-/// The caller exclusively owns the initialized block under the heap lock.
+/// The heap lock protects the allocator's list. The block has a free slot,
+/// belongs to this allocator, and stays live while linked.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_take_free_slot(slots: *mut BlockSlots) -> *mut c_void {
-    let slots = unsafe { &mut *slots };
-    let node = slots.free_list;
-    if node.is_null() {
-        return core::ptr::null_mut();
+pub(crate) unsafe extern "C" fn nat_rust_link_free_block(
+    head: *mut *mut BlockSlots,
+    slots: *mut BlockSlots,
+) -> bool {
+    let block = unsafe { &mut *slots };
+    if block.on_free_list {
+        return false;
     }
-    let free = unsafe { node.read() };
-    slots.free_list = free.next;
-    slots.free_count = slots.free_count.wrapping_sub(1);
-    unsafe { slots.occupied.as_mut_ptr().add(free.index).write(true) };
-    node.cast()
+    block.next_free_block = unsafe { head.read() };
+    block.on_free_list = true;
+    unsafe { head.write(slots) };
+    true
+}
+
+/// # Safety
+///
+/// The heap lock protects the allocator's list. Every linked block has free
+/// slots. The caller constructs its cell in place before releasing the lock.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_allocate_from_free_block(
+    head: *mut *mut BlockSlots,
+) -> *mut c_void {
+    let Some(slots) = (unsafe { head.read().as_mut() }) else {
+        return core::ptr::null_mut();
+    };
+    let cell = slots.take_free_slot();
+    if slots.free_count == 0 {
+        unsafe { head.write(slots.next_free_block) };
+        slots.next_free_block = core::ptr::null_mut();
+        slots.on_free_list = false;
+    }
+    cell
 }
 
 /// # Safety
