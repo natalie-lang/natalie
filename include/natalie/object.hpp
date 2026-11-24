@@ -126,6 +126,7 @@ public:
 
     static SymbolObject *define_method(Env *, Value, SymbolObject *, MethodFnPtr, int, int = 0, const ParamDescriptor * = nullptr);
     static SymbolObject *define_method(Env *, Value, SymbolObject *, Block *);
+    static Rust::Status define_block_method_checked(Env *, Value, SymbolObject *, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static SymbolObject *undefine_method(Env *, Value, SymbolObject *);
 
     static SymbolObject *define_singleton_method(Env *, Value, SymbolObject *, MethodFnPtr, int, int = 0);

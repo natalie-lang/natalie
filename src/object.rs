@@ -15,6 +15,32 @@ struct AllocationTraits {
     requires_initialize: bool,
 }
 
+// Keep these tags in sync with MethodDefinitionTarget in src/object.cpp.
+#[repr(u32)]
+pub(crate) enum MethodDefinitionTarget {
+    Module,
+    Singleton,
+    TopLevel,
+    Class,
+}
+
+#[no_mangle]
+pub(crate) extern "C" fn nat_rust_method_definition_target(
+    is_module: bool,
+    instance_evaluation: bool,
+    top_level: bool,
+) -> MethodDefinitionTarget {
+    if is_module {
+        MethodDefinitionTarget::Module
+    } else if instance_evaluation {
+        MethodDefinitionTarget::Singleton
+    } else if top_level {
+        MethodDefinitionTarget::TopLevel
+    } else {
+        MethodDefinitionTarget::Class
+    }
+}
+
 #[repr(C)]
 pub(crate) struct InstanceEvalScope {
     original_self: Value,

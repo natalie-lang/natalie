@@ -881,7 +881,7 @@ class CompilerTest < Minitest::Test
     assert_program(code, "[:early, :early, :normal]\n")
     ir, stderr, status = run_cli('--emit-llvm', '-e', code)
     assert status.success?, stderr
-    assert_includes ir, 'call void @nat_llvm_define_method_checked'
+    assert_includes ir, 'call i32 @nat_llvm_install_method_checked'
     assert_match(/define internal i32 @fn\w*\(ptr %env, i64 %self, ptr %args, ptr %block, ptr %outcome\)/, ir)
   end
 

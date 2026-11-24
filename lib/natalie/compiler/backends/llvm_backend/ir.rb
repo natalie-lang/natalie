@@ -36,7 +36,7 @@ module Natalie
           declare i64 @nat_llvm_var_get(ptr, i64, i64)
           declare void @nat_llvm_var_set(ptr, i64, i64, i64)
           declare i64 @nat_llvm_block_checked(ptr, i64, ptr, i32, i64, i32, i64, ptr, ptr, i64)
-          declare void @nat_llvm_define_method_checked(ptr, i64, ptr, ptr, i32, ptr, i64, i64, ptr)
+          declare i32 @nat_llvm_install_method_checked(ptr, i64, ptr, ptr, i32, ptr, i64, i64, ptr, ptr)
           declare i64 @nat_llvm_arg(ptr, i64)
           declare void @nat_llvm_check_args(ptr, ptr, i64, i64, i32, i64, ptr)
           declare i64 @nat_llvm_args(ptr, ptr, i32, i64, i64, i32, i32)

@@ -181,6 +181,8 @@ boundary.
 - `instance_eval` and `instance_exec` use the Rust invocation receiver.
   Rust keeps the captured receiver on the active fiber for the existing
   method definition and class-variable lookup rules.
+- Rust chooses the method-definition target. Compiled definitions return
+  checked outcomes to LLVM, and the native bridge installs the method body.
 - Method listings walk the same chain in Rust and select names by their
   effective visibility. Rust owns the symbol-keyed method tables, copies
   their entries, and traces their method cells. Included modules share the

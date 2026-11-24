@@ -798,29 +798,62 @@ SymbolObject *Object::undefine_singleton_method(Env *env, Value self, SymbolObje
     return name;
 }
 
+// Keep these tags in sync with src/object.rs.
+enum class MethodDefinitionTarget : uint32_t {
+    Module,
+    Singleton,
+    TopLevel,
+    Class,
+};
+
+extern "C" MethodDefinitionTarget nat_rust_method_definition_target(bool is_module, bool instance_evaluation, bool top_level) noexcept;
+
+static MethodDefinitionTarget method_definition_target(Value self) {
+    return nat_rust_method_definition_target(self.is_module(), Object::instance_eval_original_self().has_value(), self == GlobalEnv::the()->main_obj());
+}
+
 SymbolObject *Object::define_method(Env *env, Value self, SymbolObject *name, MethodFnPtr fn, int arity, int break_point, const ParamDescriptor *parameters) {
-    if (self.is_module())
+    switch (method_definition_target(self)) {
+    case MethodDefinitionTarget::Module:
         return self.as_module()->define_method(env, name, fn, arity, break_point, parameters);
-
-    if (instance_eval_original_self())
+    case MethodDefinitionTarget::Singleton:
         return define_singleton_method(env, self, name, fn, arity, break_point);
-
-    if (self == GlobalEnv::the()->main_obj())
+    case MethodDefinitionTarget::TopLevel:
         return GlobalEnv::the()->Object()->define_method(env, name, fn, arity, break_point, GlobalEnv::the()->top_level_method_visibility(), parameters);
+    case MethodDefinitionTarget::Class:
+        return self.klass()->define_method(env, name, fn, arity, break_point, parameters);
+    }
+    NAT_UNREACHABLE();
+}
 
-    self.klass()->define_method(env, name, fn, arity, break_point, parameters);
-    return name;
+static SymbolObject *install_block_method(Env *env, Value self, SymbolObject *name, Block *block, bool apply_top_level_visibility) {
+    switch (method_definition_target(self)) {
+    case MethodDefinitionTarget::Module:
+        return self.as_module()->define_method(env, name, block);
+    case MethodDefinitionTarget::Singleton:
+        return Object::define_singleton_method(env, self, name, block);
+    case MethodDefinitionTarget::TopLevel:
+        self.klass()->define_method(env, name, block);
+        if (apply_top_level_visibility)
+            self.klass()->set_method_visibility(env, name, GlobalEnv::the()->top_level_method_visibility());
+        return name;
+    case MethodDefinitionTarget::Class:
+        return self.klass()->define_method(env, name, block);
+    }
+    NAT_UNREACHABLE();
 }
 
 SymbolObject *Object::define_method(Env *env, Value self, SymbolObject *name, Block *block) {
-    if (self.is_module())
-        return self.as_module()->define_method(env, name, block);
+    return install_block_method(env, self, name, block, false);
+}
 
-    if (instance_eval_original_self())
-        return define_singleton_method(env, self, name, block);
-
-    self.klass()->define_method(env, name, block);
-    return name;
+Rust::Status Object::define_block_method_checked(Env *env, Value self, SymbolObject *name, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        install_block_method(env, self, name, block, true);
+        *payload = NIL_VALUE;
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
 }
 
 SymbolObject *Object::undefine_method(Env *env, Value self, SymbolObject *name) {

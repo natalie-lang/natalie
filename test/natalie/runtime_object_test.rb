@@ -1,6 +1,36 @@
 require_relative '../spec_helper'
 
 describe 'Object and module runtime behavior' do
+  it 'defines methods on the top-level receiver during instance evaluation' do
+    instance_eval do
+      def runtime_eval_marker
+        :installed
+      end
+    end
+
+    runtime_eval_marker.should == :installed
+    singleton_class.instance_methods(false).should include(:runtime_eval_marker)
+    Object.private_instance_methods(false).should_not include(:runtime_eval_marker)
+  end
+
+  it 'runs ensure when a method definition is rejected by a frozen receiver' do
+    receiver = Object.new.freeze
+    events = []
+
+    -> do
+      receiver.instance_eval do
+        begin
+          def rejected_method
+          end
+        ensure
+          events << :ensured
+        end
+      end
+    end.should raise_error(FrozenError)
+
+    events.should == [:ensured]
+  end
+
   it 'module function preserves closures and parameter metadata' do
     -> do
       module Example

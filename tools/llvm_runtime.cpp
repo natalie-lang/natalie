@@ -241,14 +241,30 @@ extern "C" uint64_t nat_llvm_block_checked(Env *env, uint64_t self, LlvmCheckedF
     return nat_llvm_pack(ProcObject::from_block_maybe(result));
 }
 
+static Rust::Status llvm_install_method(Env *env, uint64_t target, const char *name, LlvmCheckedFn fn, int arity, const char *file, uint64_t line, int64_t return_point, const ParamDescriptor *parameters, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        env->set_file(file);
+        env->set_line(line);
+        auto self = nat_llvm_unpack(target);
+        auto block = llvm_block(env, self, fn, arity, false, return_point, false, 0, parameters);
+        return Object::define_block_method_checked(env, self, SymbolObject::intern(name), block, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_llvm_install_method_checked(Env *env, uint64_t target, const char *name, LlvmCheckedFn fn, int arity, const char *file, uint64_t line, int64_t return_point, const ParamDescriptor *parameters, uint64_t *payload) {
+    std::exception_ptr native_exception;
+    auto status = llvm_install_method(env, target, name, fn, arity, file, line, return_point, parameters, &native_exception, payload);
+    if (status == Rust::Status::NativeException)
+        std::rethrow_exception(native_exception);
+    return status;
+}
+
 extern "C" void nat_llvm_define_method_checked(Env *env, uint64_t target, const char *name, LlvmCheckedFn fn, int arity, const char *file, uint64_t line, int64_t return_point, const ParamDescriptor *parameters) {
-    env->set_file(file);
-    env->set_line(line);
-    auto self = nat_llvm_unpack(target);
-    auto block = llvm_block(env, self, fn, arity, false, return_point, false, 0, parameters);
-    Object::define_method(env, self, SymbolObject::intern(name), block);
-    if (self == GlobalEnv::the()->main_obj())
-        self.klass()->set_method_visibility(env, SymbolObject::intern(name), GlobalEnv::the()->top_level_method_visibility());
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = llvm_install_method(env, target, name, fn, arity, file, line, return_point, parameters, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
 }
 
 extern "C" uint64_t nat_llvm_arg(Args *args, uint64_t index) {
