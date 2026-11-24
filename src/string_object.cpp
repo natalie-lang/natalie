@@ -3747,80 +3747,91 @@ Value StringObject::ljust(Env *env, Value length_obj, Optional<Value> pad_arg) c
     return StringObject::create(std::move(buffer), compatible_encoding);
 }
 
+// Keep this in sync with TrimSide in string_object.rs.
+enum class TrimSide : uint8_t {
+    Both,
+    Left,
+    Right,
+};
+
+extern "C" Rust::Status nat_rust_trim_string(Env *, StringObject *, TrimSide, bool, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_prepare_string_trim(Env *env, StringObject *string, bool check_encoding, bool inplace, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        if (check_encoding)
+            string->assert_compatible_encoding_for_operation(env);
+        if (inplace)
+            string->assert_not_frozen(env);
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+static void raise_invalid_trim_end(Env *env, EncodingObject *encoding) {
+    env->raise(Object::const_find(env, encoding->klass(), "CompatibilityError"_s)->as_class(), "invalid byte sequence in {}", encoding->name()->string());
+}
+
+extern "C" Rust::Status nat_rust_validate_string_trim_end(Env *env, StringObject *string, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        if (!string->valid_encoding())
+            raise_invalid_trim_end(env, string->encoding());
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_string_trim_codepoint(Env *env, StringObject *string, size_t *offset, bool reverse, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto [valid, view] = reverse ? string->prev_char_result(offset) : string->next_char_result(offset);
+        auto encoding = string->encoding();
+        auto codepoint = valid && !view.is_empty() ? encoding->decode_codepoint(view) : -1;
+        if (!valid || (!view.is_empty() && codepoint < 0)) {
+            if (reverse)
+                raise_invalid_trim_end(env, encoding);
+            env->raise_invalid_byte_sequence_error(encoding);
+        }
+        return static_cast<uint64_t>(codepoint);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_apply_string_trim(StringObject *string, size_t start, size_t length, bool inplace, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        if (inplace) {
+            if (start && length)
+                memmove(&string->m_string[0], string->c_str() + start, length);
+            string->truncate(length);
+            return nat_llvm_pack(string);
+        }
+        String copy;
+        if (length)
+            copy = String(string->c_str() + start, length);
+        return nat_llvm_pack(StringObject::create(std::move(copy), string->encoding()));
+    },
+        native_exception, payload);
+}
+
+static Value trim_string(Env *env, const StringObject *string, TrimSide side, bool inplace) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_trim_string(env, const_cast<StringObject *>(string), side, inplace, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
 Value StringObject::strip(Env *env) const {
-    assert_compatible_encoding_for_operation(env);
-    if (length() == 0)
-        return StringObject::create("", m_encoding);
-    assert(length() < NAT_INT_MAX);
-    nat_int_t first_char, last_char;
-    nat_int_t len = static_cast<nat_int_t>(length());
-    for (first_char = 0; first_char < len; first_char++) {
-        char c = c_str()[first_char];
-        if (!is_strippable_whitespace(c))
-            break;
-    }
-    for (last_char = len - 1; last_char >= 0; last_char--) {
-        char c = c_str()[last_char];
-        if (!is_strippable_whitespace(c))
-            break;
-    }
-    if (last_char < 0) {
-        return StringObject::create("", m_encoding);
-    } else {
-        size_t new_length = static_cast<size_t>(last_char - first_char + 1);
-        return StringObject::create(c_str() + first_char, new_length, m_encoding);
-    }
+    return trim_string(env, this, TrimSide::Both, false);
 }
 
 Value StringObject::strip_in_place(Env *env) {
-    assert_compatible_encoding_for_operation(env);
-    // right side needs to go first because then we have less to move in
-    // on the left side
-    auto r = rstrip_in_place(env);
-    auto l = lstrip_in_place(env);
-    return l.is_nil() && r.is_nil() ? Value::nil() : Value(this);
+    return trim_string(env, this, TrimSide::Both, true);
 }
 
 Value StringObject::lstrip(Env *env) const {
-    if (length() == 0)
-        return StringObject::create("", m_encoding);
-    assert(length() < NAT_INT_MAX);
-    nat_int_t first_char;
-    nat_int_t len = static_cast<nat_int_t>(length());
-    for (first_char = 0; first_char < len; first_char++) {
-        char c = c_str()[first_char];
-        if (!is_strippable_whitespace(c))
-            break;
-    }
-    if (first_char == len) {
-        return StringObject::create("", m_encoding);
-    } else {
-        size_t new_length = static_cast<size_t>(len - first_char);
-        return StringObject::create(c_str() + first_char, new_length, m_encoding);
-    }
+    return trim_string(env, this, TrimSide::Left, false);
 }
 
 Value StringObject::lstrip_in_place(Env *env) {
-    assert_not_frozen(env);
-
-    if (length() == 0)
-        return Value::nil();
-
-    assert(length() < NAT_INT_MAX);
-    nat_int_t first_char;
-    nat_int_t len = static_cast<nat_int_t>(length());
-    for (first_char = 0; first_char < len; first_char++) {
-        char c = c_str()[first_char];
-        if (!is_strippable_whitespace(c))
-            break;
-    }
-
-    if (first_char == 0)
-        return Value::nil();
-
-    memmove(&m_string[0], &m_string[0] + first_char, len - first_char);
-    m_string.truncate(len - first_char);
-    return this;
+    return trim_string(env, this, TrimSide::Left, true);
 }
 
 Value StringObject::rjust(Env *env, Value length_obj, Optional<Value> pad_arg) const {
@@ -3842,53 +3853,11 @@ Value StringObject::rjust(Env *env, Value length_obj, Optional<Value> pad_arg) c
 }
 
 Value StringObject::rstrip(Env *env) const {
-    assert_compatible_encoding_for_operation(env);
-    if (length() == 0)
-        return StringObject::create("", m_encoding);
-
-    if (!valid_encoding())
-        env->raise(Object::const_find(env, m_encoding->klass(), "CompatibilityError"_s)->as_class(), "invalid byte sequence in {}", m_encoding->name()->string());
-
-    assert(length() < NAT_INT_MAX);
-    nat_int_t last_char;
-    nat_int_t len = static_cast<nat_int_t>(length());
-    for (last_char = len - 1; last_char >= 0; last_char--) {
-        char c = c_str()[last_char];
-        if (!is_strippable_whitespace(c))
-            break;
-    }
-    if (last_char < 0) {
-        return StringObject::create("", m_encoding);
-    } else {
-        size_t new_length = static_cast<size_t>(last_char + 1);
-        return StringObject::create(c_str(), new_length, m_encoding);
-    }
+    return trim_string(env, this, TrimSide::Right, false);
 }
 
 Value StringObject::rstrip_in_place(Env *env) {
-    assert_compatible_encoding_for_operation(env);
-    assert_not_frozen(env);
-
-    if (length() == 0)
-        return Value::nil();
-
-    if (!valid_encoding())
-        env->raise(Object::const_find(env, m_encoding->klass(), "CompatibilityError"_s)->as_class(), "invalid byte sequence in {}", m_encoding->name()->string());
-
-    assert(length() < NAT_INT_MAX);
-    nat_int_t last_char;
-    nat_int_t len = static_cast<nat_int_t>(length());
-    for (last_char = len - 1; last_char >= 0; last_char--) {
-        char c = c_str()[last_char];
-        if (!is_strippable_whitespace(c))
-            break;
-    }
-
-    if (last_char == len - 1)
-        return Value::nil();
-
-    m_string.truncate(last_char < 0 ? 0 : last_char + 1);
-    return this;
+    return trim_string(env, this, TrimSide::Right, true);
 }
 
 // This implements checking the case-fold options passed into arguments like

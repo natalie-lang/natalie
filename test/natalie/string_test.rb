@@ -220,6 +220,27 @@ describe 'string' do
     end
   end
 
+  describe 'whitespace stripping' do
+    it 'trims complete UTF-16 and UTF-32 code units on either side' do
+      [Encoding::UTF_16LE, Encoding::UTF_16BE, Encoding::UTF_32LE, Encoding::UTF_32BE].each do |encoding|
+        string = "\0 \t🙂x\r \0".encode(encoding)
+        string.lstrip.should == "🙂x\r \0".encode(encoding)
+        string.rstrip.should == "\0 \t🙂x".encode(encoding)
+        string.strip.should == '🙂x'.encode(encoding)
+
+        left = string.dup
+        left.lstrip!.should equal(left)
+        left.should == "🙂x\r \0".encode(encoding)
+        right = string.dup
+        right.rstrip!.should equal(right)
+        right.should == "\0 \t🙂x".encode(encoding)
+        string.strip!.should equal(string)
+        string.should == '🙂x'.encode(encoding)
+        string.strip!.should be_nil
+      end
+    end
+  end
+
   describe '#each_char' do
     it 'yields to the block each character' do
       result = []

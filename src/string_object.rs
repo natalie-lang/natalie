@@ -200,3 +200,89 @@ unsafe extern "C" fn nat_rust_iterate_string(
     })();
     unsafe { write_value_outcome(outcome, payload) }
 }
+
+// Keep this in sync with TrimSide in string_object.cpp.
+#[repr(u8)]
+#[derive(Clone, Copy)]
+#[allow(dead_code)] // The native method wrappers select the side.
+enum TrimSide {
+    Both,
+    Left,
+    Right,
+}
+
+extern "C" {
+    fn nat_rust_prepare_string_trim(
+        env: *mut c_void, string: *mut c_void, check_encoding: bool, inplace: bool,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_validate_string_trim_end(
+        env: *mut c_void, string: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_string_trim_codepoint(
+        env: *mut c_void, string: *mut c_void, offset: *mut usize, reverse: bool,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_apply_string_trim(
+        string: *mut c_void, start: usize, length: usize, inplace: bool,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+fn trim_boundary(
+    env: *mut c_void, string: *mut c_void, mut offset: usize, limit: usize, reverse: bool,
+    native_exception: *mut c_void,
+) -> RubyResult<usize> {
+    while offset != limit {
+        let mut next = offset;
+        let mut detail = 0;
+        let status = unsafe {
+            nat_rust_string_trim_codepoint(env, string, &mut next, reverse, native_exception, &mut detail)
+        };
+        let codepoint = read_outcome(status, detail)?;
+        if !matches!(codepoint, 0 | 9..=13 | 32) {
+            break;
+        }
+        offset = next;
+    }
+    Ok(offset)
+}
+
+/// # Safety
+///
+/// The native caller supplies a live environment and string and writable outcomes.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_trim_string(
+    env: *mut c_void, string: *mut c_void, side: TrimSide, inplace: bool,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut detail = 0;
+        let right = !matches!(side, TrimSide::Left);
+        let status = unsafe {
+            nat_rust_prepare_string_trim(env, string, right, inplace, native_exception, &mut detail)
+        };
+        read_outcome(status, detail)?;
+        let length = unsafe { nat_rust_string_length(string) };
+        let start = if matches!(side, TrimSide::Right) {
+            0
+        } else {
+            trim_boundary(env, string, 0, length, false, native_exception)?
+        };
+        let end = if right && start != length {
+            let status = unsafe { nat_rust_validate_string_trim_end(env, string, native_exception, &mut detail) };
+            read_outcome(status, detail)?;
+            trim_boundary(env, string, length, start, true, native_exception)?
+        } else {
+            length
+        };
+        if inplace && start == 0 && end == length {
+            return Ok(Value::NIL);
+        }
+        let status = unsafe {
+            nat_rust_apply_string_trim(string, start, end.wrapping_sub(start), inplace, native_exception, &mut detail)
+        };
+        read_value_outcome(status, detail)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}

@@ -372,6 +372,9 @@ boundary.
   a byte offset across block calls and reads each element from the current
   string. The native bridge supplies encoding-specific decoding, sizes
   enumerators, and allocates character and grapheme strings.
+- Rust computes the retained byte range for both sides of string trimming
+  from decoded codepoints. The native bridge validates the encoding and
+  applies the selected range to a copy or the original string.
 - Modules own Rust constant tables keyed by interned symbol identity.
   Included modules share their owner's table. A module copy gets its own
   table, with the original constant cells traced from both tables.
