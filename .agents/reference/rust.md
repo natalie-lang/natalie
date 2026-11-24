@@ -152,6 +152,8 @@ boundary.
 - Rust checks method visibility for heap objects and walks ancestor
   membership for protected calls. The bridge records the denial reason
   used by `method_missing`.
+- Module comparisons, `Module#include?`, and `Module#ancestors` use the Rust
+  ancestor walk. The bridge reads chain nodes and fills Ruby arrays.
 - Rust orders lexical, namespace, and top-level constant searches and walks
   ancestor chains for inherited constants. The bridge owns table access,
   constant diagnostics, and autoload.

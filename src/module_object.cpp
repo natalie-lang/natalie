@@ -744,22 +744,40 @@ Value ModuleObject::public_instance_methods(Env *env, Optional<Value> include_su
     });
 }
 
-ArrayObject *ModuleObject::ancestors(Env *env) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    ArrayObject *ancestors = ArrayObject::create();
-    for (ModuleObject *p = this; p; p = p->m_superclass) {
-        if (p->is_origin_hollow()) continue;
-        ancestors->push(p->defined_class());
-    }
-    return ancestors;
-}
-
 extern "C" bool nat_rust_ancestors_include(ModuleObject *, ModuleObject *) noexcept;
+extern "C" Rust::Status nat_rust_collect_ancestors(ModuleObject *, ArrayObject *, std::exception_ptr *, uint64_t *) noexcept;
+
+// Keep these tags in sync with AncestorRelation in src/module_object.rs.
+enum class AncestorRelation : int8_t {
+    Descendant = -1,
+    Same = 0,
+    Ancestor = 1,
+    Unrelated = 2,
+};
+
+extern "C" AncestorRelation nat_rust_compare_ancestors(ModuleObject *, ModuleObject *) noexcept;
 
 extern "C" ModuleObject *nat_rust_read_ancestor(ModuleObject *module, ModuleObject **owner) noexcept {
     *owner = module->is_origin_hollow() ? nullptr : module->defined_class();
     return module->chain_super();
+}
+
+extern "C" Rust::Status nat_rust_append_ancestor(ArrayObject *ancestors, ModuleObject *owner, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        ancestors->push(owner);
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+ArrayObject *ModuleObject::ancestors(Env *) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    auto ancestors = ArrayObject::create();
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = nat_rust_collect_ancestors(this, ancestors, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
+    return ancestors;
 }
 
 bool ModuleObject::ancestors_includes(Env *, ModuleObject *module) {
@@ -767,64 +785,46 @@ bool ModuleObject::ancestors_includes(Env *, ModuleObject *module) {
     return nat_rust_ancestors_include(this, module);
 }
 
-Value ModuleObject::lt(Env *env, Value other) {
+static Value compare_module_ancestry(Env *env, ModuleObject *self, Value other, bool reverse, bool allow_equal) {
     if (!other.is_module())
         env->raise("TypeError", "compared with non class/module");
     auto other_mod = other.as_module();
-    if (this == other_mod) return Value::False();
-    if (is_subclass_of(other_mod)) return Value::True();
-    if (other_mod->is_subclass_of(this)) return Value::False();
-    return Value::nil();
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    auto relation = reverse ? nat_rust_compare_ancestors(other_mod, self) : nat_rust_compare_ancestors(self, other_mod);
+    if (relation == AncestorRelation::Unrelated) return Value::nil();
+    return relation == AncestorRelation::Descendant || (allow_equal && relation == AncestorRelation::Same)
+        ? Value::True()
+        : Value::False();
+}
+
+Value ModuleObject::lt(Env *env, Value other) {
+    return compare_module_ancestry(env, this, other, /*reverse=*/false, /*allow_equal=*/false);
 }
 
 Value ModuleObject::lte(Env *env, Value other) {
-    if (!other.is_module())
-        env->raise("TypeError", "compared with non class/module");
-    auto other_mod = other.as_module();
-    if (this == other_mod) return Value::True();
-    if (is_subclass_of(other_mod)) return Value::True();
-    if (other_mod->is_subclass_of(this)) return Value::False();
-    return Value::nil();
+    return compare_module_ancestry(env, this, other, /*reverse=*/false, /*allow_equal=*/true);
 }
 
 Value ModuleObject::gt(Env *env, Value other) {
-    if (!other.is_module())
-        env->raise("TypeError", "compared with non class/module");
-    auto other_mod = other.as_module();
-    if (this == other_mod) return Value::False();
-    if (other_mod->is_subclass_of(this)) return Value::True();
-    if (is_subclass_of(other_mod)) return Value::False();
-    return Value::nil();
+    return compare_module_ancestry(env, this, other, /*reverse=*/true, /*allow_equal=*/false);
 }
 
 Value ModuleObject::gte(Env *env, Value other) {
-    if (!other.is_module())
-        env->raise("TypeError", "compared with non class/module");
-    auto other_mod = other.as_module();
-    if (this == other_mod) return Value::True();
-    if (other_mod->is_subclass_of(this)) return Value::True();
-    if (is_subclass_of(other_mod)) return Value::False();
-    return Value::nil();
+    return compare_module_ancestry(env, this, other, /*reverse=*/true, /*allow_equal=*/true);
 }
 
-Value ModuleObject::cmp(Env *env, Value other) {
+Value ModuleObject::cmp(Env *, Value other) {
     if (!other.is_module()) return Value::nil();
-    auto other_mod = other.as_module();
-    if (this == other_mod) return Value::integer(0);
-    if (is_subclass_of(other_mod)) return Value::integer(-1);
-    if (other_mod->is_subclass_of(this)) return Value::integer(1);
-    return Value::nil();
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    auto relation = nat_rust_compare_ancestors(this, other.as_module());
+    if (relation == AncestorRelation::Unrelated) return Value::nil();
+    return Value::integer(static_cast<int8_t>(relation));
 }
 
 bool ModuleObject::is_subclass_of(ModuleObject *other) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
-    if (other == this) return false;
-    for (ClassObject *p = m_superclass; p; p = p->chain_super()) {
-        if (p->is_origin_hollow()) continue;
-        if (p->defined_class() == other) return true;
-    }
-    return false;
+    return other != this && nat_rust_ancestors_include(chain_super(), other);
 }
 
 bool ModuleObject::is_method_defined(Env *env, Value name_value) {
@@ -979,15 +979,7 @@ bool ModuleObject::does_include_module(Env *env, Value module) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
     module.assert_type(env, Object::Type::Module, "Module");
-    auto target = module.as_module();
-    for (ModuleObject *p = this; p; p = p->m_superclass) {
-        if (p == this) continue;
-        if (p->is_origin_hollow()) continue;
-        ModuleObject *visible = p->defined_class();
-        if (visible->type() == Type::Class) continue;
-        if (visible == target) return true;
-    }
-    return false;
+    return nat_rust_ancestors_include(chain_super(), module.as_module());
 }
 
 Value ModuleObject::define_method(Env *env, Value name_value, Optional<Value> method_arg, Block *block) {

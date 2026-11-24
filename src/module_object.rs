@@ -11,6 +11,12 @@ pub(crate) struct MethodNode {
 
 extern "C" {
     fn nat_rust_read_ancestor(module: *mut c_void, owner: *mut *mut c_void) -> *mut c_void;
+    fn nat_rust_append_ancestor(
+        ancestors: *mut c_void,
+        owner: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_read_constant_ancestor(
         module: *mut c_void,
         is_iclass: *mut bool,
@@ -109,6 +115,63 @@ pub(crate) unsafe extern "C" fn nat_rust_ancestors_include(
         }
     }
     false
+}
+
+// Keep the tags in sync with AncestorRelation in module_object.cpp.
+#[repr(i8)]
+pub(crate) enum AncestorRelation {
+    Descendant = -1,
+    Same = 0,
+    Ancestor = 1,
+    Unrelated = 2,
+}
+
+/// # Safety
+///
+/// Both modules and their ancestor chains must be live under the native lock.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_compare_ancestors(
+    module: *mut c_void,
+    other: *mut c_void,
+) -> AncestorRelation {
+    if module == other {
+        return AncestorRelation::Same;
+    }
+    let mut owner = core::ptr::null_mut();
+    let parent = unsafe { nat_rust_read_ancestor(module, &mut owner) };
+    if unsafe { nat_rust_ancestors_include(parent, other) } {
+        return AncestorRelation::Descendant;
+    }
+    let other_parent = unsafe { nat_rust_read_ancestor(other, &mut owner) };
+    if unsafe { nat_rust_ancestors_include(other_parent, module) } {
+        return AncestorRelation::Ancestor;
+    }
+    AncestorRelation::Unrelated
+}
+
+/// # Safety
+///
+/// The caller holds the native lock and supplies a live ancestor chain, a Ruby
+/// array, and writable exception and payload slots.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_collect_ancestors(
+    mut module: *mut c_void,
+    ancestors: *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    while !module.is_null() {
+        let mut owner = core::ptr::null_mut();
+        module = unsafe { nat_rust_read_ancestor(module, &mut owner) };
+        if !owner.is_null() {
+            let status =
+                unsafe { nat_rust_append_ancestor(ancestors, owner, native_exception, payload) };
+            if !matches!(status, Status::Ok) {
+                return status;
+            }
+        }
+    }
+    Status::Ok
 }
 
 /// # Safety
