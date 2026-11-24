@@ -124,6 +124,26 @@ class UppercasePirateGreeter < PirateGreeter
 end
 
 describe 'super' do
+  it 'does not restart lookup when a copied method has an ancestor anchor' do
+    source =
+      Module.new do
+        def probe
+          @visits = (@visits || 0) + 1
+          super
+        end
+      end
+    parent =
+      Class.new do
+        include source
+        attr_reader :visits
+      end
+    child = Class.new(parent) { define_method(:copied, source.instance_method(:probe)) }
+    receiver = child.new
+
+    -> { receiver.copied }.should raise_error(NoMethodError)
+    receiver.visits.should == 1
+  end
+
   it 'stops at an undef entry after a prepended method' do
     parent =
       Class.new do

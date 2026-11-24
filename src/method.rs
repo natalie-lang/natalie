@@ -76,6 +76,16 @@ pub(crate) unsafe extern "C" fn nat_rust_method_arity_matches(
 }
 
 extern "C" {
+    fn nat_rust_original_method(method: *const c_void) -> *const c_void;
+    fn nat_rust_lookup_super(
+        lookup: *mut c_void,
+        original: *const c_void,
+        anchor: *const c_void,
+        anchor_found: *mut bool,
+        method: *mut *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_protected_caller(
         env: *mut c_void,
         caller: Value,
@@ -98,6 +108,57 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+}
+
+/// # Safety
+///
+/// The method and its alias chain remain live throughout the call.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_root_method(mut method: *const c_void) -> *const c_void {
+    loop {
+        let original = unsafe { nat_rust_original_method(method) };
+        if original.is_null() {
+            return method;
+        }
+        method = original;
+    }
+}
+
+/// # Safety
+///
+/// The lookup state, method chain, and output slots must remain live during
+/// native lookup.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_resolve_super(
+    lookup: *mut c_void,
+    current: *const c_void,
+    method: *mut *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let original = unsafe { nat_rust_root_method(current) };
+    let mut anchor_found = false;
+    let status = unsafe {
+        nat_rust_lookup_super(
+            lookup,
+            original,
+            original,
+            &mut anchor_found,
+            method,
+            native_exception,
+            payload,
+        )
+    };
+    // A copied module body can be absent from the receiver's ancestor chain.
+    // Only in that case restart after the installed method.
+    if matches!(status, Status::Ok) && !anchor_found && original != current {
+        return unsafe {
+            nat_rust_lookup_super(
+                lookup, original, current, &mut anchor_found, method, native_exception, payload,
+            )
+        };
+    }
+    status
 }
 
 // The denial tags match MethodMissingReason in the native bridge.

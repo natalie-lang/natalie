@@ -27,6 +27,15 @@ extern "C" Rust::Status nat_rust_push_parameter(ArrayObject *array, const char *
 }
 
 extern "C" Rust::Status nat_rust_finish_method(Env *, int64_t, Rust::Status, uint64_t *, Rust::CheckedExit *, std::exception_ptr *) noexcept;
+extern "C" const Method *nat_rust_root_method(const Method *) noexcept;
+
+extern "C" const Method *nat_rust_original_method(const Method *method) noexcept {
+    return method->original_method();
+}
+
+String Method::original_name() const {
+    return nat_rust_root_method(this)->name();
+}
 
 extern "C" bool nat_rust_is_return_jump(uint64_t exception) noexcept {
     return reinterpret_cast<ExceptionObject *>(exception)->local_jump_error_type() == LocalJumpErrorType::Return;

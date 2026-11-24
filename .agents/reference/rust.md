@@ -146,6 +146,8 @@ boundary.
 - Rust walks method lookup chains and handles the `super` anchor and
   `undef_method` entries. The bridge exposes each node's method table and
   keeps the existing lookup lock and cache.
+- Rust resolves aliases to their original body. A copied method can retry
+  `super` from its installed definition when the original anchor is absent.
 - Rust checks method visibility for heap objects and walks ancestor
   membership for protected calls. The bridge records the denial reason
   used by `method_missing`.

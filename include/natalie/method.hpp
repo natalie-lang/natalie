@@ -103,12 +103,7 @@ public:
     ModuleObject *owner() const { return m_owner; }
     LexicalScope *lexical_scope() const { return m_lexical_scope; }
 
-    String original_name() const {
-        auto method = this;
-        while (method->m_original_method)
-            method = method->m_original_method;
-        return method->name();
-    }
+    String original_name() const;
     void set_original_method(Method *method) { m_original_method = method; }
     Method *original_method() const { return m_original_method; }
 

@@ -1,6 +1,7 @@
 #include "natalie.hpp"
 #include "natalie/forward.hpp"
 #include "natalie/global_variable_info/access_hooks.hpp"
+#include "natalie/rust_runtime.hpp"
 #include "natalie/value.hpp"
 #include <algorithm>
 #include <math.h>
@@ -910,34 +911,46 @@ void set_status_object(Env *env, pid_t pid, int status) {
     env->global_set("$?"_s, status_obj, true);
 }
 
+struct SuperLookup {
+    Env *env;
+    ClassObject *klass;
+    SymbolObject *name { nullptr };
+};
+
+extern "C" Rust::Status nat_rust_resolve_super(SuperLookup *, const Method *, Method **, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_lookup_super(SuperLookup *lookup, const Method *original, const Method *anchor, bool *anchor_found, Method **method, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        if (!lookup->name)
+            lookup->name = SymbolObject::intern(original->name());
+        auto entry = lookup->klass->find_method(lookup->env, lookup->name, nullptr, anchor, anchor_found);
+        *method = entry.is_defined() ? entry.method() : nullptr;
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
 Value super(Env *env, Value self, Args &&args, Block *block, Rust::CheckedExit *exit) {
     auto current_method = env->current_method();
     auto klass = self.singleton_class();
     if (!klass)
         klass = self.klass();
-    auto after_method = current_method;
-    while (after_method->original_method())
-        after_method = after_method->original_method();
-
-    auto name = SymbolObject::intern(after_method->name());
-    bool anchor_found = false;
-    auto super_method = klass->find_method(env, name, nullptr, after_method, &anchor_found);
-    if (!anchor_found && after_method != current_method) {
-        // define_method may copy a module body that is not in this receiver's
-        // ancestors. In that case start after the installed definition instead.
-        // A miss after an existing anchor is final and must never fall back.
-        super_method = klass->find_method(env, name, nullptr, current_method, &anchor_found);
-    }
-    if (!super_method.is_defined()) {
+    SuperLookup lookup { env, klass };
+    Method *super_method = nullptr;
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = nat_rust_resolve_super(&lookup, current_method, &super_method, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
+    if (!super_method) {
         if (self.is_module()) {
             env->raise("NoMethodError", "super: no superclass method '{}' for {}:{}", current_method->original_name(), self.as_module()->inspect_module(), self.klass()->inspect_module());
         } else {
             env->raise("NoMethodError", "super: no superclass method '{}' for {}", current_method->original_name(), self.inspected(env));
         }
     }
-    assert(super_method.method() != current_method);
+    assert(super_method != current_method);
     args.pop_empty_keyword_hash();
-    return super_method.method()->call(env, self, std::move(args), block, exit);
+    return super_method->call(env, self, std::move(args), block, exit);
 }
 
 void clean_up_and_exit(int status) {
