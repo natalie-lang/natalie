@@ -146,6 +146,9 @@ boundary.
 - Rust walks method lookup chains and handles the `super` anchor and
   `undef_method` entries. The bridge exposes each node's method table and
   keeps the existing lookup lock and cache.
+- Rust checks method visibility for heap objects and walks ancestor
+  membership for protected calls. The bridge records the denial reason
+  used by `method_missing`.
 - Rust uses the same parameter table to reflect method and proc signatures.
   The bridge creates the Ruby arrays and interns parameter names.
 - Use `RubyResult` for Rust operations that can raise or exit non-locally. Use

@@ -76,6 +76,14 @@ pub(crate) unsafe extern "C" fn nat_rust_method_arity_matches(
 }
 
 extern "C" {
+    fn nat_rust_protected_caller(
+        env: *mut c_void,
+        caller: Value,
+        receiver_class: *mut c_void,
+        allowed: *mut bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_push_parameter(
         array: *mut c_void,
         kind: *const c_char,
@@ -90,6 +98,61 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+}
+
+// The denial tags match MethodMissingReason in the native bridge.
+#[repr(u32)]
+pub(crate) enum MethodAccess {
+    Private = 0,
+    Protected,
+    Undefined,
+    Allowed,
+}
+
+/// # Safety
+///
+/// The environment, receiver class, and output slots must remain live.
+/// A non-null caller points to the Ruby value sending the message.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_method_access(
+    env: *mut c_void,
+    receiver_class: *mut c_void,
+    defined: bool,
+    visibility: c_int,
+    minimum: c_int,
+    caller: *const Value,
+    access: *mut MethodAccess,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    const PROTECTED: c_int = 1;
+
+    let result = if !defined {
+        MethodAccess::Undefined
+    } else if visibility >= minimum {
+        MethodAccess::Allowed
+    } else if visibility == PROTECTED {
+        let mut allowed = false;
+        if !caller.is_null() {
+            let status = unsafe {
+                nat_rust_protected_caller(
+                    env, caller.read(), receiver_class, &mut allowed, native_exception, payload,
+                )
+            };
+            if !matches!(status, Status::Ok) {
+                return status;
+            }
+        }
+        if allowed {
+            MethodAccess::Allowed
+        } else {
+            MethodAccess::Protected
+        }
+    } else {
+        MethodAccess::Private
+    };
+    unsafe { access.write(result) };
+    Status::Ok
 }
 
 /// # Safety

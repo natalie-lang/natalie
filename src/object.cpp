@@ -1,6 +1,8 @@
 #include "natalie.hpp"
 #include "natalie/forward.hpp"
+#include "natalie/llvm_runtime.hpp"
 #include "natalie/method_visibility.hpp"
+#include "natalie/rust_runtime.hpp"
 #include <cctype>
 
 namespace Natalie {
@@ -764,6 +766,31 @@ Value Object::method_missing(Env *env, Value self, Args &&args, Block *block) {
     }
 }
 
+// The denial tags match MethodMissingReason and src/method.rs.
+enum class MethodAccess : uint32_t {
+    Private = 0,
+    Protected,
+    Undefined,
+    Allowed,
+};
+
+static_assert(static_cast<int>(MethodVisibility::Private) == 0
+    && static_cast<int>(MethodVisibility::Protected) == 1
+    && static_cast<int>(MethodVisibility::Public) == 2);
+static_assert(static_cast<uint32_t>(MethodMissingReason::Private) == static_cast<uint32_t>(MethodAccess::Private)
+    && static_cast<uint32_t>(MethodMissingReason::Protected) == static_cast<uint32_t>(MethodAccess::Protected)
+    && static_cast<uint32_t>(MethodMissingReason::Undefined) == static_cast<uint32_t>(MethodAccess::Undefined));
+
+extern "C" Rust::Status nat_rust_method_access(Env *, ModuleObject *, bool defined, MethodVisibility, MethodVisibility minimum, const uint64_t *caller, MethodAccess *, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_protected_caller(Env *env, uint64_t caller, ModuleObject *receiver_class, bool *allowed, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        *allowed = nat_llvm_unpack(caller).is_a(env, receiver_class);
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
 Method *Object::find_method(Env *env, SymbolObject *method_name, MethodVisibility visibility_at_least, Optional<Value> sent_from) const {
     ModuleObject *klass = singleton_class();
     if (!klass)
@@ -771,33 +798,17 @@ Method *Object::find_method(Env *env, SymbolObject *method_name, MethodVisibilit
     assert(klass);
     auto method_info = klass->find_method(env, method_name);
 
-    if (!method_info.is_defined()) {
-        // FIXME: store on current thread
-        GlobalEnv::the()->set_method_missing_reason(MethodMissingReason::Undefined);
-        return nullptr;
-    }
-
-    MethodVisibility visibility = method_info.visibility();
-
-    if (visibility >= visibility_at_least)
+    auto caller = sent_from ? nat_llvm_pack(sent_from.value()) : NIL_VALUE;
+    MethodAccess access;
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = nat_rust_method_access(env, klass, method_info.is_defined(), method_info.visibility(), visibility_at_least, sent_from ? &caller : nullptr, &access, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
+    if (access == MethodAccess::Allowed)
         return method_info.method();
 
-    if (visibility == MethodVisibility::Protected && sent_from && sent_from->is_a(env, klass))
-        return method_info.method();
-
-    switch (visibility) {
-    case MethodVisibility::Protected:
-        // FIXME: store on current thread
-        GlobalEnv::the()->set_method_missing_reason(MethodMissingReason::Protected);
-        break;
-    case MethodVisibility::Private:
-        // FIXME: store on current thread
-        GlobalEnv::the()->set_method_missing_reason(MethodMissingReason::Private);
-        break;
-    default:
-        NAT_UNREACHABLE();
-    }
-
+    // FIXME: store on current thread
+    GlobalEnv::the()->set_method_missing_reason(static_cast<MethodMissingReason>(access));
     return nullptr;
 }
 

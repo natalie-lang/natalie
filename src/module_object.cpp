@@ -741,14 +741,16 @@ ArrayObject *ModuleObject::ancestors(Env *env) {
     return ancestors;
 }
 
-bool ModuleObject::ancestors_includes(Env *env, ModuleObject *module) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+extern "C" bool nat_rust_ancestors_include(ModuleObject *, ModuleObject *) noexcept;
 
-    for (ModuleObject *p = this; p; p = p->m_superclass) {
-        if (p->is_origin_hollow()) continue;
-        if (p->defined_class() == module) return true;
-    }
-    return false;
+extern "C" ModuleObject *nat_rust_read_ancestor(ModuleObject *module, ModuleObject **owner) noexcept {
+    *owner = module->is_origin_hollow() ? nullptr : module->defined_class();
+    return module->chain_super();
+}
+
+bool ModuleObject::ancestors_includes(Env *, ModuleObject *module) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    return nat_rust_ancestors_include(this, module);
 }
 
 Value ModuleObject::lt(Env *env, Value other) {

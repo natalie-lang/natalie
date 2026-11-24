@@ -10,6 +10,7 @@ pub(crate) struct MethodNode {
 }
 
 extern "C" {
+    fn nat_rust_read_ancestor(module: *mut c_void, owner: *mut *mut c_void) -> *mut c_void;
     fn nat_rust_read_method_node(
         lookup: *mut c_void,
         module: *mut c_void,
@@ -18,6 +19,24 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+}
+
+/// # Safety
+///
+/// The caller holds the native lock and supplies a live ancestor chain.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_ancestors_include(
+    mut module: *mut c_void,
+    sought: *mut c_void,
+) -> bool {
+    while !module.is_null() {
+        let mut owner = core::ptr::null_mut();
+        module = unsafe { nat_rust_read_ancestor(module, &mut owner) };
+        if !owner.is_null() && owner == sought {
+            return true;
+        }
+    }
+    false
 }
 
 /// # Safety
