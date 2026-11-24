@@ -46,4 +46,17 @@ describe 'GC' do
   ensure
     Object.send(:remove_const, :GCConstantProbe)
   end
+
+  it 'traces a wide object graph from a suspended fiber' do
+    fiber =
+      Fiber.new do
+        children = Array.new(1024) { |index| "child #{index}" }
+        Fiber.yield
+        children
+      end
+
+    fiber.resume
+    GC.start
+    fiber.resume.should == Array.new(1024) { |index| "child #{index}" }
+  end
 end

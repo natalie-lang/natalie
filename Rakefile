@@ -460,6 +460,7 @@ file 'build/rust_runtime.rs.o' => %w[
        src/array_object.rs
        src/block.rs
        src/constant.rs
+       src/gc.rs
        src/kernel_module.rs
        src/llvm_runtime.rs
        src/method.rs

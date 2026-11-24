@@ -164,6 +164,9 @@ boundary.
   initializes and drops the payload and traces its name, value, or autoload
   references through the collector's visitor. The C++ cell still provides
   allocation and the native autoload function pointer.
+- Rust owns the collector's mark worklist and drains it. C++ supplies roots
+  and visits cells through the current virtual interface. The worklist grows
+  outside the Ruby heap and can accept more cells while tracing children.
 - The same Rust class-variable lookup serves reads and inherited writes.
   The bridge resolves the lexical scope and accesses the existing tables.
 - Rust uses the same parameter table to reflect method and proc signatures.

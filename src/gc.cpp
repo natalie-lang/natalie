@@ -1,7 +1,9 @@
+#include <new>
 #include <signal.h>
 #include <stdexcept>
 
 #include "natalie.hpp"
+#include "natalie/rust_runtime.hpp"
 
 extern "C" void GC_disable() {
     Natalie::Heap::the().gc_disable();
@@ -23,9 +25,39 @@ void Cell::operator delete(void *) {
     // object creation. We can just ignore that and let sweep() clean up the cell later.
 }
 
+extern "C" void nat_rust_drop_mark_stack(void *) noexcept;
+extern "C" bool nat_rust_push_mark_cell(void *, const Cell *) noexcept;
+extern "C" Rust::Status nat_rust_mark_cells(void *, MarkingVisitor *, std::exception_ptr *, uint64_t *) noexcept;
+
+MarkingVisitor::~MarkingVisitor() {
+    nat_rust_drop_mark_stack(&m_stack);
+}
+
 void MarkingVisitor::visit(const Value val) {
     if (val.is_pointer())
         visit(val.pointer());
+}
+
+void MarkingVisitor::visit(const Cell *cell) {
+    if (!cell || cell->is_marked()) return;
+    if (!nat_rust_push_mark_cell(&m_stack, cell))
+        throw std::bad_alloc {};
+}
+
+extern "C" Rust::Status nat_rust_visit_marked_cell(MarkingVisitor *visitor, const Cell *cell, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        cell->mark();
+        cell->visit_children(*visitor);
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+void MarkingVisitor::visit_all() {
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = nat_rust_mark_cells(&m_stack, this, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
 }
 
 #ifdef __SANITIZE_ADDRESS__

@@ -1,31 +1,27 @@
 #pragma once
 
 #include "natalie/gc/cell.hpp"
-#include "tm/vector.hpp"
-#include <stack>
 
 namespace Natalie {
 
 class MarkingVisitor : public Cell::Visitor {
 public:
+    MarkingVisitor() = default;
+    ~MarkingVisitor();
+    NAT_MAKE_NONCOPYABLE(MarkingVisitor);
+
     virtual void visit(Value val) override final;
+    virtual void visit(const Cell *) override final;
 
-    virtual void visit(const Cell *cell) override final {
-        if (!cell || cell->is_marked()) return;
-        m_stack.push(cell);
-    }
-
-    void visit_all() {
-        while (!m_stack.empty()) {
-            auto cell = m_stack.top();
-            m_stack.pop();
-            cell->mark();
-            cell->visit_children(*this);
-        }
-    }
+    void visit_all();
 
 private:
-    std::stack<const Cell *> m_stack;
+    // Keep this C ABI layout in sync with MarkStack in src/gc.rs.
+    struct {
+        const Cell **cells { nullptr };
+        size_t length { 0 };
+        size_t capacity { 0 };
+    } m_stack;
 };
 
 }
