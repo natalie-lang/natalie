@@ -1,24 +1,23 @@
-use crate::{read_outcome, write_outcome, Block, RubyResult, Status};
+use crate::{
+    read_outcome, read_value_outcome, write_outcome, write_value_outcome, Block, RubyResult, Status,
+    Value,
+};
 use core::ffi::c_void;
 
-// Tagged Ruby values from include/natalie/llvm_runtime.hpp.
-const FALSE: u64 = 0;
-const NIL: u64 = 4;
-
 extern "C" {
-    fn nat_rust_array_get(array: *mut c_void, index: usize, value: *mut u64) -> bool;
-    fn nat_rust_array_replace_element(array: *mut c_void, index: usize, value: u64);
+    fn nat_rust_array_get(array: *mut c_void, index: usize, value: *mut Value) -> bool;
+    fn nat_rust_array_replace_element(array: *mut c_void, index: usize, value: Value);
     fn nat_rust_array_comparison(
         env: *mut c_void,
-        left: u64,
-        right: u64,
-        block_result: *const u64,
+        left: Value,
+        right: Value,
+        block_result: *const Value,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
     fn nat_rust_array_pair(
-        first: u64,
-        second: u64,
+        first: Value,
+        second: Value,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -28,8 +27,8 @@ extern "C" {
 struct Array(*mut c_void);
 
 impl Array {
-    fn get(&self, index: usize) -> Option<u64> {
-        let mut element = 0;
+    fn get(&self, index: usize) -> Option<Value> {
+        let mut element = Value::NIL;
         if unsafe { nat_rust_array_get(self.0, index, &mut element) } {
             Some(element)
         } else {
@@ -38,16 +37,12 @@ impl Array {
     }
 }
 
-fn is_truthy(value: u64) -> bool {
-    value != FALSE && value != NIL
-}
-
 fn drop_while(array: Array, block: &mut Block) -> RubyResult<u64> {
     let mut index = 0;
     // The block can mutate the array, so read its current contents each time.
     while let Some(element) = array.get(index) {
         let result = block.run(&[element])?;
-        if !is_truthy(result) {
+        if !result.is_truthy() {
             break;
         }
         // A valid index into an array of machine words is below usize::MAX.
@@ -104,7 +99,7 @@ fn filter(copy: Array, block: &mut Block, keep_truthy: bool) -> RubyResult<u64> 
     let mut write = 0;
     // Callbacks can mutate the receiver, but only this function sees the copy.
     while let Some(element) = copy.get(read) {
-        if is_truthy(block.run(&[element])?) == keep_truthy {
+        if block.run(&[element])?.is_truthy() == keep_truthy {
             if read != write {
                 unsafe { nat_rust_array_replace_element(copy.0, write, element) };
             }
@@ -132,7 +127,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_filter(
     unsafe { write_outcome(filter(Array(copy), &mut block, keep_truthy), payload) }
 }
 
-fn compare(block: &mut Block, left: u64, right: u64) -> RubyResult<i64> {
+fn compare(block: &mut Block, left: Value, right: Value) -> RubyResult<i64> {
     let block_result = if block.block.is_null() {
         None
     } else {
@@ -152,7 +147,7 @@ fn compare(block: &mut Block, left: u64, right: u64) -> RubyResult<i64> {
     Ok(read_outcome(status, payload)? as i64)
 }
 
-fn minmax(array: Array, block: &mut Block) -> RubyResult<u64> {
+fn minmax(array: Array, block: &mut Block) -> RubyResult<Value> {
     let (min, max) = if let Some(first) = array.get(0) {
         let mut min = first;
         let mut max = first;
@@ -168,12 +163,12 @@ fn minmax(array: Array, block: &mut Block) -> RubyResult<u64> {
         }
         (min, max)
     } else {
-        (NIL, NIL)
+        (Value::NIL, Value::NIL)
     };
 
     let mut payload = 0;
     let status = unsafe { nat_rust_array_pair(min, max, block.native_exception, &mut payload) };
-    read_outcome(status, payload)
+    read_value_outcome(status, payload)
 }
 
 /// # Safety
@@ -190,5 +185,5 @@ pub(crate) unsafe extern "C" fn nat_rust_array_minmax(
     payload: *mut u64,
 ) -> Status {
     let mut block = unsafe { Block::new(env, block, native_exception) };
-    unsafe { write_outcome(minmax(Array(array), &mut block), payload) }
+    unsafe { write_value_outcome(minmax(Array(array), &mut block), payload) }
 }

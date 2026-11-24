@@ -1,4 +1,6 @@
-use crate::{read_outcome, write_outcome, Block, RubyExit, RubyResult, Status};
+use crate::{
+    read_outcome, read_value_outcome, write_value_outcome, Block, RubyExit, RubyResult, Status, Value,
+};
 use core::ffi::c_void;
 
 extern "C" {
@@ -16,7 +18,7 @@ extern "C" {
     ) -> Status;
 }
 
-fn run_loop(block: &mut Block) -> RubyResult<u64> {
+fn run_loop(block: &mut Block) -> RubyResult<Value> {
     loop {
         let exit = match block.run(&[]) {
             Ok(_) => continue,
@@ -43,7 +45,7 @@ fn run_loop(block: &mut Block) -> RubyResult<u64> {
                 &mut payload,
             )
         };
-        return read_outcome(status, payload);
+        return read_value_outcome(status, payload);
     }
 }
 
@@ -59,10 +61,10 @@ pub(crate) unsafe extern "C" fn nat_rust_kernel_loop(
     payload: *mut u64,
 ) -> Status {
     let mut block = unsafe { Block::new(env, block, native_exception) };
-    unsafe { write_outcome(run_loop(&mut block), payload) }
+    unsafe { write_value_outcome(run_loop(&mut block), payload) }
 }
 
-fn tap(block: &mut Block, receiver: u64) -> RubyResult<u64> {
+fn tap(block: &mut Block, receiver: Value) -> RubyResult<Value> {
     block.run(&[receiver])?;
     Ok(receiver)
 }
@@ -76,9 +78,9 @@ pub(crate) unsafe extern "C" fn nat_rust_kernel_tap(
     env: *mut c_void,
     block: *mut c_void,
     native_exception: *mut c_void,
-    receiver: u64,
+    receiver: Value,
     payload: *mut u64,
 ) -> Status {
     let mut block = unsafe { Block::new(env, block, native_exception) };
-    unsafe { write_outcome(tap(&mut block, receiver), payload) }
+    unsafe { write_value_outcome(tap(&mut block, receiver), payload) }
 }

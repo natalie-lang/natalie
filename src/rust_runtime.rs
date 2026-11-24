@@ -3,8 +3,10 @@
 mod array_object;
 mod kernel_module;
 mod llvm_runtime;
+mod value;
 
 use core::ffi::c_void;
+use value::Value;
 
 // Keep the C ABI tags in sync with rust_runtime.hpp.
 #[repr(u32)]
@@ -28,7 +30,7 @@ extern "C" {
         env: *mut c_void,
         block: *mut c_void,
         count: usize,
-        arguments: *const u64,
+        arguments: *const Value,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -51,7 +53,7 @@ impl Block {
         }
     }
 
-    fn run(&mut self, arguments: &[u64]) -> RubyResult<u64> {
+    fn run(&mut self, arguments: &[Value]) -> RubyResult<Value> {
         let mut payload = 0;
         let status = unsafe {
             nat_rust_yield(
@@ -63,7 +65,7 @@ impl Block {
                 &mut payload,
             )
         };
-        read_outcome(status, payload)
+        read_value_outcome(status, payload)
     }
 }
 
@@ -76,6 +78,10 @@ fn read_outcome(status: Status, payload: u64) -> RubyResult<u64> {
     }
 }
 
+fn read_value_outcome(status: Status, payload: u64) -> RubyResult<Value> {
+    read_outcome(status, payload).map(Value::from_bits)
+}
+
 unsafe fn write_outcome(outcome: RubyResult<u64>, payload: *mut u64) -> Status {
     let (status, value) = match outcome {
         Ok(value) => (Status::Ok, value),
@@ -85,4 +91,8 @@ unsafe fn write_outcome(outcome: RubyResult<u64>, payload: *mut u64) -> Status {
     };
     unsafe { payload.write(value) };
     status
+}
+
+unsafe fn write_value_outcome(outcome: RubyResult<Value>, payload: *mut u64) -> Status {
+    unsafe { write_outcome(outcome.map(Value::to_bits), payload) }
 }

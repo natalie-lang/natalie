@@ -1,9 +1,11 @@
-use crate::{read_outcome, write_outcome, RubyExit, RubyResult, Status};
+use crate::{
+    read_outcome, read_value_outcome, write_value_outcome, RubyExit, RubyResult, Status, Value,
+};
 use core::ffi::c_void;
 
 type Callback = unsafe extern "C" fn(
     *mut c_void,
-    u64,
+    Value,
     *mut c_void,
     *mut c_void,
     *mut u64,
@@ -14,7 +16,7 @@ type Callback = unsafe extern "C" fn(
 extern "C" {
     fn nat_rust_call_region(
         env: *mut c_void,
-        receiver: u64,
+        receiver: Value,
         args: *mut c_void,
         block: *mut c_void,
         callback: Callback,
@@ -86,7 +88,7 @@ impl Drop for ExceptionScope {
 // All handles are supplied by the LLVM bridge and remain valid until it returns.
 struct Region {
     env: *mut c_void,
-    receiver: u64,
+    receiver: Value,
     args: *mut c_void,
     block: *mut c_void,
     frame: *mut u64,
@@ -94,7 +96,7 @@ struct Region {
 }
 
 impl Region {
-    fn call(&self, callback: Callback, exception: u64, payload: &mut u64) -> RubyResult<u64> {
+    fn call(&self, callback: Callback, exception: u64, payload: &mut u64) -> RubyResult<Value> {
         let status = unsafe {
             nat_rust_call_region(
                 self.env,
@@ -108,7 +110,7 @@ impl Region {
                 payload,
             )
         };
-        read_outcome(status, *payload)
+        read_value_outcome(status, *payload)
     }
 
     fn enter_exception(&self, exception: u64, in_ensure: bool) -> ExceptionScope {
@@ -125,7 +127,7 @@ impl Region {
         handler: Callback,
         retry_point: i64,
         payload: &mut u64,
-    ) -> RubyResult<u64> {
+    ) -> RubyResult<Value> {
         loop {
             let exception = match self.call(body, 0, payload) {
                 Ok(value) => {
@@ -152,7 +154,7 @@ impl Region {
         }
     }
 
-    fn ensure(&self, body: Callback, handler: Callback, payload: &mut u64) -> RubyResult<u64> {
+    fn ensure(&self, body: Callback, handler: Callback, payload: &mut u64) -> RubyResult<Value> {
         let pending = match self.call(body, 0, payload) {
             Ok(value) => {
                 // LLVM runs the normal-completion copy of ensure.
@@ -184,7 +186,7 @@ impl Region {
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_probe_defined(
     env: *mut c_void,
-    receiver: u64,
+    receiver: Value,
     args: *mut c_void,
     block: *mut c_void,
     probe: Callback,
@@ -204,7 +206,7 @@ pub(crate) unsafe extern "C" fn nat_rust_probe_defined(
     let present = match region.call(probe, 0, unsafe { &mut *payload }) {
         Ok(_) => true,
         Err(RubyExit::Exception(_)) => false,
-        Err(exit) => return unsafe { write_outcome(Err(exit), payload) },
+        Err(exit) => return unsafe { write_value_outcome(Err(exit), payload) },
     };
     unsafe { defined.write(present) };
     Status::Ok
@@ -218,7 +220,7 @@ pub(crate) unsafe extern "C" fn nat_rust_probe_defined(
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_rescue_region(
     env: *mut c_void,
-    receiver: u64,
+    receiver: Value,
     args: *mut c_void,
     block: *mut c_void,
     body: Callback,
@@ -237,7 +239,7 @@ pub(crate) unsafe extern "C" fn nat_rust_rescue_region(
         native_exception,
     };
     let outcome = region.rescue(body, handler, retry_point, unsafe { &mut *payload });
-    unsafe { write_outcome(outcome, payload) }
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 /// # Safety
@@ -248,7 +250,7 @@ pub(crate) unsafe extern "C" fn nat_rust_rescue_region(
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_ensure_region(
     env: *mut c_void,
-    receiver: u64,
+    receiver: Value,
     args: *mut c_void,
     block: *mut c_void,
     body: Callback,
@@ -266,5 +268,5 @@ pub(crate) unsafe extern "C" fn nat_rust_ensure_region(
         native_exception,
     };
     let outcome = region.ensure(body, handler, unsafe { &mut *payload });
-    unsafe { write_outcome(outcome, payload) }
+    unsafe { write_value_outcome(outcome, payload) }
 }

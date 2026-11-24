@@ -114,7 +114,10 @@ boundary.
 
 - Use the existing tagged machine-word representation over the C ABI.
   Pack and unpack C++ `Value` with `nat_llvm_pack` and `nat_llvm_unpack`.
-  Pass `Env *`, `Block *`, and heap objects as opaque handles.
+  Use the transparent Rust `Value` for tagged Ruby words. A status payload can
+  also carry an exit pointer or a native number, so decode it according to the
+  operation and status. Pass `Env *`, `Block *`, and heap objects as opaque
+  handles.
 - Keep raw pointer operations in small ABI adapters and document the caller's
   responsibility for handle lifetimes and writable output storage. Reuse the
   Rust block wrapper to pass positional arguments as a slice. The bridge
