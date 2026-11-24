@@ -1,12 +1,11 @@
 use crate::{
-    class_object::{create_singleton_cell, initialize_subclass},
+    class_object::{allocation_metadata, create_singleton_cell, initialize_subclass},
     instance_variables::{nat_rust_ivar_table_copy, nat_rust_ivar_table_drop, nat_rust_trace_ivars, InstanceVariables},
     module_object::make_method_alias,
     nat_rust_run_block_with_args, nat_rust_visit_cell, read_outcome, read_value_outcome, write_value_outcome,
     Block, EvalScopeGuard, RubyResult, Status, Value,
 };
 use core::ffi::{c_int, c_void};
-use core::mem::MaybeUninit;
 use core::ptr::null_mut;
 
 // Shared with object.hpp while the C++ accessors still read this payload.
@@ -134,10 +133,13 @@ extern "C" {
 }
 
 #[repr(C)]
-struct AllocationTraits {
-    singleton: bool,
+struct NativeCellAllocator {
+    construct: Option<unsafe extern "C" fn(Value, *mut c_void, *mut u64) -> Status>,
     requires_initialize: bool,
 }
+
+const _: () = assert!(core::mem::size_of::<NativeCellAllocator>() == 16);
+const _: () = assert!(core::mem::offset_of!(NativeCellAllocator, requires_initialize) == 8);
 
 // Keep these tags in sync with MethodDefinitionTarget in src/object.cpp.
 #[repr(u32)]
@@ -225,17 +227,17 @@ enum AllocationError {
 }
 
 extern "C" {
-    fn abort() -> !;
     fn nat_rust_alias_unsupported(
         env: *mut c_void,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
     fn nat_rust_instance_eval_slot() -> *mut *mut InstanceEvalScope;
-    fn nat_rust_read_allocation_traits(klass: Value, traits: *mut AllocationTraits);
-    fn nat_rust_allocate_object_cell(
+    fn nat_rust_native_cell_allocators(count: *mut usize) -> *const NativeCellAllocator;
+    fn nat_rust_run_allocation_hook(
         env: *mut c_void,
         klass: Value,
+        object: Value,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -507,25 +509,26 @@ unsafe fn allocate_instance(
     mode: AllocationMode,
     native_exception: *mut c_void,
 ) -> RubyResult<Value> {
-    let mut traits = MaybeUninit::uninit();
-    unsafe { nat_rust_read_allocation_traits(klass, traits.as_mut_ptr()) };
-    let traits = unsafe { traits.assume_init() };
-
-    let mut result = 0;
-    let error = if matches!(mode, AllocationMode::Allocate) && traits.requires_initialize {
-        AllocationError::Undefined
-    } else if traits.singleton {
-        AllocationError::Singleton
+    let (object_type, singleton) = unsafe { allocation_metadata(klass) };
+    let mut count = 0;
+    let table = unsafe { nat_rust_native_cell_allocators(&mut count) };
+    let allocator = if object_type < count {
+        unsafe { table.add(object_type).as_ref() }
     } else {
-        let status = unsafe { nat_rust_allocate_object_cell(env, klass, native_exception, &mut result) };
+        None
+    };
+    let mut result = 0;
+    let error = if matches!(mode, AllocationMode::Allocate) && allocator.is_some_and(|entry| entry.requires_initialize) {
+        AllocationError::Undefined
+    } else if singleton {
+        AllocationError::Singleton
+    } else if let Some(construct) = allocator.and_then(|entry| entry.construct) {
+        let status = unsafe { construct(klass, native_exception, &mut result) };
         let object = read_value_outcome(status, result)?;
-        if !object.is_nil() {
-            return Ok(object);
-        }
-        // The default `new` requires a native constructor.
-        if matches!(mode, AllocationMode::New) {
-            unsafe { abort() };
-        }
+        let status = unsafe { nat_rust_run_allocation_hook(env, klass, object, native_exception, &mut result) };
+        read_outcome(status, result)?;
+        return Ok(object);
+    } else {
         AllocationError::Undefined
     };
     let status = unsafe { nat_rust_allocation_error(env, klass, error, native_exception, &mut result) };

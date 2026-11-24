@@ -405,13 +405,12 @@ boundary.
   `NoMethodError` as a checked outcome. The default handler and the
   fallback without a handler share this path and propagate exits from
   constructing the exception.
-- Object construction requests native allocation and invokes private
-  `initialize` through checked dispatch. Rust returns the allocation after
-  successful initialization and propagates initializer exits to `Class#new`
-  and the runtime's exception constructors. `Class#new` and `Class#allocate`
-  share Rust's allocation checks for singleton classes and classes that
-  require initialization. The bridge constructs the C++ cell and runs the
-  native allocator hook.
+- Rust selects an object constructor from the class's instance type and the
+  native constructor table. `Class#new` and `Class#allocate` share the checks
+  for singleton classes, missing allocators, and constructors that require
+  initialization. Rust invokes the bridge's allocator hook after construction
+  and calls private `initialize` for `Class#new`. Checked outcomes propagate
+  exits from either operation.
 - Objects hold a lazily allocated Rust instance-variable table keyed by
   interned symbol identity. Rust preserves bucket order, copies and drops
   the entries, and traces their names and values. The native object keeps the

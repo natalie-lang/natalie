@@ -33,7 +33,6 @@ extern "C" {
 #include "onigmo.h"
 }
 
-extern "C" Rust::Status nat_rust_allocate_object_cell(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_access_ivar(Env *, Object *, SymbolObject *, uint64_t, Rust::IvarOperation, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" void *nat_rust_singleton_object_data(ClassObject *) noexcept;
 
@@ -238,10 +237,8 @@ protected:
     void set_klass(ClassObject *klass) { m_data.klass = klass; }
 
 private:
-    friend Rust::Status nat_rust_allocate_object_cell(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
     friend Rust::Status nat_rust_access_ivar(Env *, Object *, SymbolObject *, uint64_t, Rust::IvarOperation, std::exception_ptr *, uint64_t *) noexcept;
     friend void *nat_rust_singleton_object_data(ClassObject *) noexcept;
-    static Optional<Value> create_instance(ClassObject *);
 
     Rust::ObjectData m_data;
 };

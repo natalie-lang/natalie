@@ -11,6 +11,37 @@ class Foo
 end
 
 describe 'class' do
+  describe 'allocation' do
+    it 'uses the inherited storage layout for native subclasses' do
+      allocator = BasicObject.method(:allocate).unbind
+      [Array, Hash, String].each do |base|
+        subclass =
+          Class.new(base) do
+            attr_reader :marker
+
+            def initialize
+              GC.start
+              @marker = :initialized
+            end
+          end
+        allocated = allocator.bind_call(subclass)
+        allocated.class.should equal(subclass)
+        allocated.empty?.should == true
+        allocated.marker.should be_nil
+
+        initialized = subclass.new
+        initialized.class.should equal(subclass)
+        initialized.empty?.should == true
+        initialized.marker.should == :initialized
+      end
+    end
+
+    it 'raises when the generic constructor is called with a class that has no allocator' do
+      constructor = BasicObject.method(:new).unbind
+      -> { constructor.bind_call(Integer) }.should raise_error(TypeError, 'allocator undefined for Integer')
+    end
+  end
+
   describe 'instance methods' do
     it 'calls the method and returns the result' do
       foo = Foo.new

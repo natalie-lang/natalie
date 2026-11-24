@@ -25,6 +25,14 @@ const _: () = assert!(core::mem::offset_of!(ClassData, initialized) == 13);
 
 /// # Safety
 ///
+/// The supplied value must be a live class.
+pub(crate) unsafe fn allocation_metadata(klass: Value) -> (usize, bool) {
+    let data = unsafe { &*nat_rust_read_superclass_data(klass) };
+    (data.object_type as usize, data.singleton)
+}
+
+/// # Safety
+///
 /// The destination must be writable storage for the class payload.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_init_class_data(

@@ -3,6 +3,7 @@
 #include "natalie/llvm_runtime.hpp"
 #include "natalie/method_visibility.hpp"
 #include "natalie/rust_runtime.hpp"
+#include <array>
 #include <cctype>
 
 namespace Natalie {
@@ -54,167 +55,73 @@ Object::~Object() {
     nat_rust_dispose_object_data(&m_data);
 }
 
-Optional<Value> Object::create_instance(ClassObject *klass) {
-    Value obj;
+using ConstructCell = Rust::Status (*)(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
-    switch (klass->object_type()) {
-    case Object::Type::EnumeratorArithmeticSequence:
-        obj = new Enumerator::ArithmeticSequenceObject { klass };
-        break;
-
-    case Object::Type::Array:
-        obj = ArrayObject::create();
-        obj->set_klass(klass);
-        break;
-
-    case Object::Type::Class:
-        obj = ClassObject::create(klass);
-        break;
-
-    case Object::Type::Complex:
-        obj = ComplexObject::create(klass);
-        break;
-
-    case Object::Type::Dir:
-        obj = DirObject::create(klass);
-        break;
-
-    case Object::Type::EncodingConverter:
-        obj = new EncodingConverterObject { klass };
-        break;
-
-    case Object::Type::Enumerator:
-        obj = Object::create(klass);
-        break;
-
-    case Object::Type::Exception:
-        obj = ExceptionObject::create(klass);
-        break;
-
-    case Object::Type::Fiber:
-        obj = FiberObject::create(klass);
-        break;
-
-    case Object::Type::Hash:
-        obj = HashObject::create(klass);
-        break;
-
-    case Object::Type::Io:
-        obj = IoObject::create(klass);
-        break;
-
-    case Object::Type::IoBuffer:
-        obj = IoBufferObject::create(klass);
-        break;
-
-    case Object::Type::File:
-        obj = FileObject::create(klass);
-        break;
-
-    case Object::Type::MatchData:
-        obj = MatchDataObject::create(klass);
-        break;
-
-    case Object::Type::Module:
-        obj = ModuleObject::create(klass);
-        break;
-
-    case Object::Type::Object:
-        obj = Object::create(klass);
-        break;
-
-    case Object::Type::Proc:
-        obj = ProcObject::create(klass);
-        break;
-
-    case Object::Type::Random:
-        obj = RandomObject::create(klass);
-        break;
-
-    case Object::Type::Range:
-        obj = RangeObject::create(klass);
-        break;
-
-    case Object::Type::Regexp:
-        obj = RegexpObject::create(klass);
-        break;
-
-    case Object::Type::String:
-        obj = StringObject::create(klass);
-        break;
-
-    case Object::Type::Thread:
-        obj = ThreadObject::create(klass);
-        break;
-
-    case Object::Type::ThreadBacktraceLocation:
-        obj = new Thread::Backtrace::LocationObject { klass };
-        break;
-
-    case Object::Type::ThreadGroup:
-        obj = new ThreadGroupObject { klass };
-        break;
-
-    case Object::Type::ThreadMutex:
-        obj = new Thread::MutexObject { klass };
-        break;
-
-    case Object::Type::Time:
-        obj = TimeObject::create(klass);
-        break;
-
-    case Object::Type::VoidP:
-        obj = VoidPObject::create(klass);
-        break;
-
-    case Object::Type::FileStat:
-        obj = FileStatObject::create(klass);
-        break;
-
-    case Object::Type::Binding:
-    case Object::Type::Encoding:
-    case Object::Type::Env:
-    case Object::Type::False:
-    case Object::Type::Float:
-    case Object::Type::Integer:
-    case Object::Type::Method:
-    case Object::Type::Nil:
-    case Object::Type::Rational:
-    case Object::Type::Symbol:
-    case Object::Type::True:
-    case Object::Type::UnboundMethod:
-        return {};
-
-    case Object::Type::BigInt:
-    case Object::Type::Collected:
-        NAT_UNREACHABLE();
-    }
-
-    return obj;
-}
-
-struct AllocationTraits {
-    bool singleton;
+// Keep the layout in sync with NativeCellAllocator in src/object.rs.
+struct NativeCellAllocator {
+    ConstructCell construct;
     bool requires_initialize;
 };
 
-extern "C" void nat_rust_read_allocation_traits(uint64_t klass_bits, AllocationTraits *traits) noexcept {
-    auto *klass = nat_llvm_unpack(klass_bits).as_class();
-    auto type = klass->object_type();
-    *traits = { klass->is_singleton(), type == Object::Type::Proc || type == Object::Type::EnumeratorArithmeticSequence };
+static_assert(sizeof(NativeCellAllocator) == 16 && offsetof(NativeCellAllocator, requires_initialize) == 8);
+
+template <typename CellType>
+static Rust::Status construct_cell(uint64_t klass, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(CellType::create(nat_llvm_unpack(klass).as_class())); }, native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_allocate_object_cell(Env *env, uint64_t klass_bits, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto *klass = nat_llvm_unpack(klass_bits).as_class();
-        auto obj = Object::create_instance(klass);
-        if (!obj)
-            return nat_llvm_pack(Value::nil());
+template <typename CellType>
+static Rust::Status construct_cell_with_new(uint64_t klass, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(new CellType { nat_llvm_unpack(klass).as_class() }); }, native_exception, payload);
+}
 
-        if (auto func = klass->alloc_func())
-            func(env, obj.value());
+static constexpr auto native_cell_allocators = [] {
+    using Type = ObjectType;
+    std::array<NativeCellAllocator, static_cast<size_t>(Type::VoidP) + 1> table {};
+    auto add = [&](Type type, ConstructCell construct, bool requires_initialize = false) {
+        table[static_cast<size_t>(type)] = { construct, requires_initialize };
+    };
+    add(Type::Array, construct_cell<ArrayObject>);
+    add(Type::Class, construct_cell<ClassObject>);
+    add(Type::Complex, construct_cell<ComplexObject>);
+    add(Type::Dir, construct_cell<DirObject>);
+    add(Type::EncodingConverter, construct_cell_with_new<EncodingConverterObject>);
+    add(Type::Enumerator, construct_cell<Object>);
+    add(Type::EnumeratorArithmeticSequence, construct_cell_with_new<Enumerator::ArithmeticSequenceObject>, true);
+    add(Type::Exception, construct_cell<ExceptionObject>);
+    add(Type::Fiber, construct_cell<FiberObject>);
+    add(Type::File, construct_cell<FileObject>);
+    add(Type::FileStat, construct_cell<FileStatObject>);
+    add(Type::Hash, construct_cell<HashObject>);
+    add(Type::Io, construct_cell<IoObject>);
+    add(Type::IoBuffer, construct_cell<IoBufferObject>);
+    add(Type::MatchData, construct_cell<MatchDataObject>);
+    add(Type::Module, construct_cell<ModuleObject>);
+    add(Type::Object, construct_cell<Object>);
+    add(Type::Proc, construct_cell<ProcObject>, true);
+    add(Type::Random, construct_cell<RandomObject>);
+    add(Type::Range, construct_cell<RangeObject>);
+    add(Type::Regexp, construct_cell<RegexpObject>);
+    add(Type::String, construct_cell<StringObject>);
+    add(Type::Thread, construct_cell<ThreadObject>);
+    add(Type::ThreadBacktraceLocation, construct_cell_with_new<Thread::Backtrace::LocationObject>);
+    add(Type::ThreadGroup, construct_cell_with_new<ThreadGroupObject>);
+    add(Type::ThreadMutex, construct_cell_with_new<Thread::MutexObject>);
+    add(Type::Time, construct_cell<TimeObject>);
+    add(Type::VoidP, construct_cell<VoidPObject>);
+    return table;
+}();
 
-        return nat_llvm_pack(obj.value());
+extern "C" const NativeCellAllocator *nat_rust_native_cell_allocators(size_t *count) noexcept {
+    *count = native_cell_allocators.size();
+    return native_cell_allocators.data();
+}
+
+extern "C" Rust::Status nat_rust_run_allocation_hook(Env *env, uint64_t klass, uint64_t object, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        if (auto hook = nat_llvm_unpack(klass).as_class()->alloc_func())
+            hook(env, nat_llvm_unpack(object));
+        return Rust::Status::Ok;
     },
         native_exception, payload);
 }
