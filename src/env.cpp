@@ -12,6 +12,8 @@ static_assert(sizeof(Rust::EnvReferences) == 96);
 static_assert(alignof(Rust::EnvReferences) == 8);
 static_assert(offsetof(Rust::EnvReferences, match) == 72);
 static_assert(offsetof(Rust::EnvReferences, has_match) == 88);
+static_assert(sizeof(Rust::EnvLocation) == 24);
+static_assert(offsetof(Rust::EnvLocation, transparent) == 16);
 
 extern "C" void nat_rust_init_env_references(Rust::EnvReferences *, Env *) noexcept;
 extern "C" void nat_rust_capture_env_references(Rust::EnvReferences *, const Rust::EnvReferences *) noexcept;
@@ -34,6 +36,10 @@ Env::Env(const Env &other)
 
 extern "C" const Rust::EnvReferences *nat_rust_env_references(const Env *env) noexcept {
     return &env->m_references;
+}
+
+extern "C" void nat_rust_env_read_location(Env *env, Rust::EnvLocation *location) noexcept {
+    *location = { env->file(), env->line(), env->m_code_location_transparent, env->is_main() };
 }
 
 using namespace TM;
@@ -97,28 +103,6 @@ const Method *Env::current_method() {
         env = env->outer();
     }
     return env->method();
-}
-
-String Env::build_code_location_name() {
-    if (m_code_location_transparent && outer())
-        return outer()->build_code_location_name();
-
-    if (is_main())
-        return "<main>";
-
-    if (method())
-        return method()->name();
-
-    if (module())
-        return module()->backtrace_name();
-
-    // we're in a block, so try to build a string like "block in foo", "block in block in foo", etc.
-    if (outer()) {
-        auto outer_name = outer()->build_code_location_name();
-        return String::format("block in {}", outer_name);
-    }
-    // A root scope stays a file body when copied to capture a closure.
-    return String("<main>");
 }
 
 void Env::raise(ClassObject *klass, StringObject *message) {
@@ -369,15 +353,7 @@ ExceptionObject *Env::exception() {
 }
 
 Backtrace *Env::backtrace() {
-    auto backtrace = new Backtrace;
-
-    Env *bt_env = this;
-    do {
-        if (bt_env->file())
-            backtrace->add_item(bt_env, bt_env->file(), bt_env->line());
-        bt_env = bt_env->caller();
-    } while (bt_env);
-    return backtrace;
+    return Backtrace::capture(this);
 }
 
 Value Env::var_get(const char *name, size_t index) {

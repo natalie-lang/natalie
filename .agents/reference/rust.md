@@ -186,6 +186,9 @@ boundary.
 - Backtrace cells hold a Rust frame buffer with owned file and label bytes.
   Rust walks the frames for strings and locations, and the bridge creates
   the Ruby objects for each frame.
+- During backtrace capture, Rust follows caller links for frames and
+  lexical links for nested block labels. The bridge supplies source
+  locations and formats method and module names.
 - Rust orders lexical, namespace, and top-level constant searches and walks
   ancestor chains for inherited constants. The bridge owns table access,
   constant diagnostics, and autoload callback invocation. Rust removes an

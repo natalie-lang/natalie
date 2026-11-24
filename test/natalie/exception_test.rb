@@ -1,6 +1,24 @@
 require_relative '../spec_helper'
 
 describe 'Exception#backtrace' do
+  it 'orders caller frames and labels nested blocks by their lexical method' do
+    receiver = Object.new
+    def receiver.capture_nested_backtrace
+      [0].map { [0].map { raise 'nested' } }
+    end
+
+    error =
+      begin
+        receiver.capture_nested_backtrace
+      rescue RuntimeError => rescued
+        rescued
+      end
+    labels = error.backtrace.take(5).map { |frame| frame[/in '(.*)'$/, 1] }
+
+    labels.should ==
+      ['raise', 'block in block in capture_nested_backtrace', 'map', 'block in capture_nested_backtrace', 'map']
+  end
+
   it 'keeps deep frame storage alive and in order until both views are materialized' do
     descend =
       lambda do |depth|

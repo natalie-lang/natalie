@@ -14,7 +14,7 @@ public:
     Backtrace(const Backtrace &) = delete;
     Backtrace &operator=(const Backtrace &) = delete;
 
-    void add_item(Env *env, const String &file, size_t line);
+    static Backtrace *capture(Env *);
     ArrayObject *to_ruby_array();
     ArrayObject *to_ruby_backtrace_locations_array();
 

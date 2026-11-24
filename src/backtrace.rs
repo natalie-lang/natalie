@@ -97,7 +97,8 @@ pub(crate) unsafe extern "C" fn nat_rust_backtrace_len(data: *const BacktraceDat
 /// # Safety
 ///
 /// The payload must be writable, and the two source ranges must be readable
-/// for their given lengths until the function returns.
+/// for their given lengths until the function returns. The label range
+/// contains the suffix to follow the blocks' prefixes.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_push_backtrace_frame(
     data: *mut BacktraceData,
@@ -105,9 +106,17 @@ pub(crate) unsafe extern "C" fn nat_rust_push_backtrace_frame(
     file_len: usize,
     label: *const c_char,
     label_len: usize,
+    blocks: usize,
     line: usize,
 ) {
-    let Some(len) = file_len.checked_add(label_len) else {
+    const BLOCK_PREFIX: &[u8] = b"block in ";
+    let Some(prefix_len) = blocks.checked_mul(BLOCK_PREFIX.len()) else {
+        unsafe { abort() };
+    };
+    let Some(full_label_len) = prefix_len.checked_add(label_len) else {
+        unsafe { abort() };
+    };
+    let Some(len) = file_len.checked_add(full_label_len) else {
         unsafe { abort() };
     };
     if len > isize::MAX as usize {
@@ -120,10 +129,18 @@ pub(crate) unsafe extern "C" fn nat_rust_push_backtrace_frame(
     if file_len != 0 {
         unsafe { memcpy(bytes.cast(), file.cast(), file_len) };
     }
-    if label_len != 0 {
-        unsafe { memcpy(bytes.add(file_len).cast(), label.cast(), label_len) };
+    let label_start = unsafe { bytes.add(file_len) };
+    let mut offset = 0;
+    while offset < prefix_len {
+        unsafe {
+            memcpy(label_start.add(offset).cast(), BLOCK_PREFIX.as_ptr().cast(), BLOCK_PREFIX.len())
+        };
+        offset = offset.wrapping_add(BLOCK_PREFIX.len());
     }
-    unsafe { (*data).push(Frame { bytes, file_len, label_len, line }) };
+    if label_len != 0 {
+        unsafe { memcpy(label_start.add(prefix_len).cast(), label.cast(), label_len) };
+    }
+    unsafe { (*data).push(Frame { bytes, file_len, label_len: full_label_len, line }) };
 }
 
 /// # Safety

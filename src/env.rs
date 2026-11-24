@@ -1,8 +1,9 @@
 use crate::{
-    nat_rust_visit_cell, nat_rust_visit_value, throw_catch_exception::catch_tags_equal, RubyResult,
-    Status, Value,
+    backtrace::BacktraceData, nat_rust_visit_cell, nat_rust_visit_value,
+    throw_catch_exception::catch_tags_equal, RubyResult, Status, Value,
 };
-use core::ffi::c_void;
+use core::ffi::{c_char, c_void};
+use core::mem::MaybeUninit;
 use core::ptr::null_mut;
 
 // Native accessors use this layout directly during the transition.
@@ -28,8 +29,31 @@ const _: () = assert!(core::mem::align_of::<EnvReferences>() == 8);
 const _: () = assert!(core::mem::offset_of!(EnvReferences, last_match) == 72);
 const _: () = assert!(core::mem::offset_of!(EnvReferences, has_match) == 88);
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct EnvLocation {
+    file: *const c_char,
+    line: usize,
+    transparent: bool,
+    main: bool,
+}
+
+const _: () = assert!(core::mem::size_of::<EnvLocation>() == 24);
+const _: () = assert!(core::mem::offset_of!(EnvLocation, transparent) == 16);
+
 extern "C" {
     fn nat_rust_env_references(env: *const c_void) -> *const EnvReferences;
+    fn nat_rust_env_read_location(env: *mut c_void, location: *mut EnvLocation);
+    fn nat_rust_capture_backtrace_frame(
+        data: *mut c_void,
+        file: *const c_char,
+        line: usize,
+        blocks: usize,
+        method: *const c_void,
+        module: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
 }
 
 impl EnvReferences {
@@ -101,6 +125,67 @@ pub(crate) unsafe extern "C" fn nat_rust_find_env_exception(
         }
         references = unsafe { nat_rust_env_references(env.caller) };
     }
+}
+
+unsafe fn location(env: *mut c_void) -> EnvLocation {
+    let mut location = MaybeUninit::uninit();
+    unsafe { nat_rust_env_read_location(env, location.as_mut_ptr()) };
+    unsafe { location.assume_init() }
+}
+
+unsafe fn backtrace_label(
+    mut current: *mut c_void,
+    mut info: EnvLocation,
+) -> (usize, *const c_void, *mut c_void) {
+    let mut blocks = 0usize;
+    loop {
+        let env = unsafe { &*nat_rust_env_references(current) };
+        if !info.transparent || env.outer.is_null() {
+            if info.main {
+                break;
+            }
+            if !env.method.is_null() || !env.module.is_null() {
+                return (blocks, env.method, env.module);
+            }
+            if env.outer.is_null() {
+                break;
+            }
+            blocks = blocks.wrapping_add(1);
+        }
+        current = env.outer;
+        info = unsafe { location(current) };
+    }
+    (blocks, core::ptr::null(), null_mut())
+}
+
+/// # Safety
+///
+/// The caller and outer chains, the output Backtrace cell, and the outcome
+/// slots must remain live for the capture.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_capture_backtrace(
+    mut current: *mut c_void,
+    data: *mut BacktraceData,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    while !current.is_null() {
+        let info = unsafe { location(current) };
+        if !info.file.is_null() {
+            let (blocks, method, module) = unsafe { backtrace_label(current, info) };
+            let status = unsafe {
+                nat_rust_capture_backtrace_frame(
+                    data.cast(), info.file, info.line, blocks, method, module,
+                    native_exception, payload,
+                )
+            };
+            if !matches!(status, Status::Ok) {
+                return status;
+            }
+        }
+        current = unsafe { (*nat_rust_env_references(current)).caller };
+    }
+    Status::Ok
 }
 
 /// # Safety

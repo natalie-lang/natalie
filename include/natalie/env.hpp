@@ -35,9 +35,17 @@ namespace Rust {
         bool has_match;
         bool has_catch;
     };
+
+    struct EnvLocation {
+        const char *file;
+        size_t line;
+        bool transparent;
+        bool main;
+    };
 }
 
 extern "C" const Rust::EnvReferences *nat_rust_env_references(const Env *) noexcept;
+extern "C" void nat_rust_env_read_location(Env *, Rust::EnvLocation *) noexcept;
 
 class Env : public Cell {
 public:
@@ -71,7 +79,6 @@ public:
     Value global_alias(SymbolObject *, SymbolObject *);
 
     const Method *current_method();
-    String build_code_location_name();
     void set_code_location_transparent() { m_code_location_transparent = true; }
 
     Value var_get(const char *, size_t);
@@ -246,6 +253,7 @@ public:
 
 private:
     friend const Rust::EnvReferences *nat_rust_env_references(const Env *) noexcept;
+    friend void nat_rust_env_read_location(Env *, Rust::EnvLocation *) noexcept;
 
     void prepare_exception(ExceptionObject *);
     Rust::EnvReferences m_references;
