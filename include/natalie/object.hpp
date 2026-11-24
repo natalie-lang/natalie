@@ -242,11 +242,6 @@ private:
     friend Rust::Status nat_rust_allocate_object_cell(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
     static Optional<Value> create_instance(ClassObject *);
 
-    static ModuleObject *get_scope_module(Env *, Value, ConstLookupSearchMode);
-    static ModuleObject *get_scope_module_else_object_class(Env *, Value, ConstLookupSearchMode);
-    static void check_valid(Env *, Constant *, ModuleObject *, SymbolObject *, ConstLookupSearchMode);
-    static Constant *find_constant(Env *, Value, SymbolObject *, ConstLookupSearchMode, ModuleObject **);
-
     Type m_type { Type::Object };
     ClassObject *m_singleton_class { nullptr };
     bool m_frozen { false };

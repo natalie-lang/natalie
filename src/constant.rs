@@ -4,7 +4,7 @@ use crate::{
     lexical_scope,
     module_object::{define_method_name, nat_rust_check_module_mutable, nat_rust_find_in_constant_hierarchy, nat_rust_read_ancestor_links, probe_constant},
     nat_rust_append_symbol, nat_rust_visit_cell, nat_rust_visit_value, read_outcome,
-    read_value_outcome, write_outcome, write_value_outcome, RubyResult, Status,
+    read_value_outcome, write_value_outcome, RubyResult, Status,
 };
 use crate::value::Value;
 use core::ffi::c_void;
@@ -25,7 +25,49 @@ pub(crate) enum ConstantMutation {
     Deprecate,
 }
 
+// Match Object::ConstLookupSearchMode and Object::ConstLookupFailureMode.
+#[allow(dead_code)]
+#[derive(Clone, Copy)]
+#[repr(i32)]
+pub(crate) enum LookupMode {
+    Lexical,
+    Qualified,
+    Own,
+}
+
+#[allow(dead_code)]
+#[derive(Clone, Copy)]
+#[repr(i32)]
+pub(crate) enum MissingConstant {
+    Ignore,
+    Raise,
+    CallHook,
+}
+
+#[repr(C)]
+pub(crate) struct ConstantSnapshot {
+    value: Value,
+    has_value: bool,
+    is_private: bool,
+    is_deprecated: bool,
+}
+
 extern "C" {
+    fn nat_rust_constant_namespace_class(value: Value) -> *mut c_void;
+    fn nat_rust_probe_compiled_constant_locked(
+        scope: *mut c_void, lexical: *mut c_void, name: *mut c_void, mode: LookupMode,
+        object: *mut c_void, basic_object: *mut c_void, owner: *mut *mut c_void,
+        snapshot: *mut ConstantSnapshot,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_raise_private_constant(
+        env: *mut c_void, scope: *mut c_void, name: *mut c_void,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_handle_missing_compiled_constant(
+        env: *mut c_void, scope: *mut c_void, name: *mut c_void, failure: MissingConstant,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
     fn free(address: *mut c_void);
     fn nat_rust_probe_autoload_locked(
         owner: Value, name: *mut c_void, inherit: bool,
@@ -125,15 +167,9 @@ extern "C" {
     ) -> Status;
 }
 
-enum Reprobe {
-    AfterLoad,
-    AnyHit,
-}
-
 unsafe fn resolve_autoload(
     env: *mut c_void,
     receiver: Value,
-    reprobe: Reprobe,
     native_exception: *mut c_void,
     mut probe: impl FnMut(*mut *mut c_void) -> RubyResult<*mut c_void>,
 ) -> RubyResult<*mut c_void> {
@@ -152,40 +188,146 @@ unsafe fn resolve_autoload(
                 return probe(null_mut());
             }
         } else {
-            return if matches!(reprobe, Reprobe::AnyHit) { probe(null_mut()) } else { Ok(constant) };
+            return Ok(constant);
         }
     }
 }
 
-type ProbeConstant = unsafe extern "C" fn(
-    *mut c_void,
-    *mut *mut c_void,
-    *mut c_void,
-    *mut u64,
-) -> Status;
+unsafe fn probe_compiled_constant(
+    scope: *mut c_void, mut lexical: *mut c_void, name: *mut c_void, mode: LookupMode,
+    object: *mut c_void, basic_object: *mut c_void, owner: *mut *mut c_void,
+) -> *mut c_void {
+    if matches!(mode, LookupMode::Lexical) {
+        while !lexical.is_null() {
+            let (parent, module) = unsafe { lexical_scope::links(lexical) };
+            let found = unsafe { probe_constant(module, name, owner) };
+            if !found.is_null() {
+                return found;
+            }
+            lexical = parent;
+        }
+    }
+
+    let found = if scope.is_null() {
+        null_mut()
+    } else if matches!(mode, LookupMode::Own) {
+        unsafe { probe_constant(scope, name, owner) }
+    } else {
+        let boundaries = if matches!(mode, LookupMode::Qualified) && (scope == object || scope == basic_object) {
+            (null_mut(), null_mut())
+        } else {
+            (object, basic_object)
+        };
+        unsafe { nat_rust_find_in_constant_hierarchy(scope, name, boundaries.0, boundaries.1, owner) }
+    };
+    if found.is_null() && matches!(mode, LookupMode::Lexical) {
+        return unsafe { nat_rust_find_in_constant_hierarchy(object, name, null_mut(), null_mut(), owner) };
+    }
+    found
+}
 
 /// # Safety
 ///
-/// The environment, receiver and lookup context must remain live across
-/// callbacks. The probe captures native exits and accepts a null owner slot.
+/// The caller holds the native lookup lock and supplies a writable snapshot.
+/// The owner output may be null.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_resolve_compiled_autoload(
-    env: *mut c_void,
-    receiver: Value,
-    context: *mut c_void,
-    probe: ProbeConstant,
-    native_exception: *mut c_void,
-    payload: *mut u64,
+pub(crate) unsafe extern "C" fn nat_rust_probe_compiled_constant(
+    scope: *mut c_void, lexical: *mut c_void, name: *mut c_void, mode: LookupMode,
+    object: *mut c_void, basic_object: *mut c_void, owner: *mut *mut c_void,
+    snapshot: *mut ConstantSnapshot,
+) -> *mut c_void {
+    let constant = unsafe { probe_compiled_constant(scope, lexical, name, mode, object, basic_object, owner) };
+    if !constant.is_null() {
+        let data = unsafe { &*nat_rust_constant_data(constant).cast::<ConstantData>() };
+        let (value, has_value) = match data.entry {
+            ConstantEntry::Value(value) => (value, true),
+            ConstantEntry::Autoload { .. } => (Value::NIL, false),
+        };
+        unsafe { snapshot.write(ConstantSnapshot {
+            value, has_value, is_private: data.is_private, is_deprecated: data.is_deprecated,
+        }) };
+    }
+    constant
+}
+
+/// # Safety
+///
+/// The environment, lookup inputs and lexical chain must stay live across
+/// loader callbacks. The result flag and both outcome slots are writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_read_compiled_constant(
+    env: *mut c_void, namespace: Value, receiver: Value, lexical: *mut c_void,
+    name: *mut c_void, mode: LookupMode, failure: MissingConstant, autoload: bool,
+    object: *mut c_void, basic_object: *mut c_void, present: *mut bool,
+    native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
-    // Compiled reads recheck even ordinary hits, including their diagnostics.
-    let outcome = unsafe {
-        resolve_autoload(env, receiver, Reprobe::AnyHit, native_exception, |owner| {
+    let outcome = (|| {
+        let mut result = 0;
+        let scope = if matches!(mode, LookupMode::Lexical) {
+            if lexical.is_null() { null_mut() } else { unsafe { lexical_scope::links(lexical) }.1 }
+        } else {
+            let module = unsafe { nat_rust_constant_module(namespace) };
+            if !module.is_null() {
+                module
+            } else if matches!(mode, LookupMode::Own) {
+                unsafe { nat_rust_constant_namespace_class(namespace) }
+            } else {
+                let status = unsafe {
+                    nat_rust_invalid_constant_namespace(env, namespace, native_exception, &mut result)
+                };
+                return read_value_outcome(status, result).map(Some);
+            }
+        };
+        let diagnostic_scope = if scope.is_null() { object } else { scope };
+        let mut snapshot = ConstantSnapshot {
+            value: Value::NIL, has_value: false, is_private: false, is_deprecated: false,
+        };
+        let mut probe = |owner| {
             let mut result = 0;
-            let status = probe(context, owner, native_exception, &mut result);
-            read_outcome(status, result).map(|constant| constant as *mut c_void)
-        })
-    };
-    unsafe { write_outcome(outcome.map(|constant| constant as u64), payload) }
+            let status = unsafe {
+                nat_rust_probe_compiled_constant_locked(
+                    scope, lexical, name, mode, object, basic_object, owner, &mut snapshot,
+                    native_exception, &mut result,
+                )
+            };
+            let constant = read_outcome(status, result)? as *mut c_void;
+            if !constant.is_null() && matches!(mode, LookupMode::Qualified) && snapshot.is_private {
+                let status = unsafe {
+                    nat_rust_raise_private_constant(env, diagnostic_scope, name, native_exception, &mut result)
+                };
+                read_outcome(status, result)?;
+            }
+            Ok(constant)
+        };
+        let constant = if autoload {
+            unsafe { resolve_autoload(env, receiver, native_exception, probe) }?
+        } else {
+            probe(null_mut())?
+        };
+        if constant.is_null() {
+            if matches!(failure, MissingConstant::Ignore) {
+                return Ok(None);
+            }
+            let status = unsafe {
+                nat_rust_handle_missing_compiled_constant(env, diagnostic_scope, name, failure, native_exception, &mut result)
+            };
+            return read_value_outcome(status, result).map(Some);
+        }
+
+        if snapshot.is_deprecated {
+            let status = unsafe {
+                nat_rust_warn_deprecated_constant(env, Value::from_bits(diagnostic_scope as u64), name, native_exception, &mut result)
+            };
+            read_outcome(status, result)?;
+        }
+        Ok(snapshot.has_value.then_some(snapshot.value))
+    })();
+    unsafe {
+        write_value_outcome(outcome.map(|value| {
+            present.write(value.is_some());
+            value.unwrap_or(Value::NIL)
+        }), payload)
+    }
 }
 
 /// # Safety
@@ -298,7 +440,7 @@ pub(crate) unsafe extern "C" fn nat_rust_query_constant_path(
                 return Ok(Value::from_bool(!probe(null_mut())?.is_null()));
             }
 
-            let constant = unsafe { resolve_autoload(env, value, Reprobe::AfterLoad, native_exception, probe) }?;
+            let constant = unsafe { resolve_autoload(env, value, native_exception, probe) }?;
             if defined_only {
                 if constant.is_null() {
                     return Ok(Value::from_bool(false));
@@ -775,11 +917,6 @@ pub(crate) unsafe extern "C" fn nat_rust_constant_value(
         return true;
     }
     false
-}
-
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_constant_is_private(data: *const ConstantData) -> bool {
-    unsafe { (*data).is_private }
 }
 
 #[no_mangle]

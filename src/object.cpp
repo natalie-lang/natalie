@@ -387,87 +387,62 @@ void Object::extend_once(Env *env, ModuleObject *module) {
     singleton_class(env, this)->include_once(env, module);
 }
 
-ModuleObject *Object::get_scope_module(Env *env, Value ns, ConstLookupSearchMode search_mode) {
-    ModuleObject *scope_module = nullptr;
-    if (search_mode == ConstLookupSearchMode::NotStrict) {
-        if (env->lexical_scope())
-            scope_module = env->lexical_scope()->module();
-    } else {
-        if (ns.is_module()) {
-            scope_module = ns.as_module();
-        } else {
-            if (search_mode == ConstLookupSearchMode::Strict)
-                env->raise("TypeError", "{} is not a class/module", ns.inspected(env));
-            // TODO RPJ - only for special case of "main" object? Seems like this should be neater.
-            scope_module = ns.klass();
-        }
-    }
-    return scope_module;
-}
-
-ModuleObject *Object::get_scope_module_else_object_class(Env *env, Value ns, ConstLookupSearchMode search_mode) {
-    auto scope_module = get_scope_module(env, ns, search_mode);
-    if (!scope_module)
-        scope_module = GlobalEnv::the()->Object();
-    return scope_module;
-}
-
-void Object::check_valid(Env *env, Constant *constant, ModuleObject *scope_module, SymbolObject *name, ConstLookupSearchMode search_mode) {
-    if (search_mode == ConstLookupSearchMode::Strict && constant->is_private()) {
-        if (scope_module && scope_module != GlobalEnv::the()->Object())
-            env->raise_name_error(name, "private constant {}::{} referenced", scope_module->inspect_module(), name->string());
-        else
-            env->raise_name_error(name, "private constant ::{} referenced", name->string());
-    }
-    if (constant->is_deprecated()) {
-        if (scope_module && scope_module != GlobalEnv::the()->Object())
-            env->deprecation_warn("constant {}::{} is deprecated", scope_module->inspect_module(), name->string());
-        else
-            env->deprecation_warn("constant ::{} is deprecated", name->string());
-    }
-}
-
 static_assert(static_cast<int>(Object::ConstLookupSearchMode::NotStrict) == 0
     && static_cast<int>(Object::ConstLookupSearchMode::Strict) == 1
     && static_cast<int>(Object::ConstLookupSearchMode::StrictPrivate) == 2);
+static_assert(static_cast<int>(Object::ConstLookupFailureMode::None) == 0
+    && static_cast<int>(Object::ConstLookupFailureMode::Raise) == 1
+    && static_cast<int>(Object::ConstLookupFailureMode::ConstMissing) == 2);
 
-using ResolveConstantScope = Rust::Status (*)(Env *, uint64_t, Object::ConstLookupSearchMode, ModuleObject **, std::exception_ptr *, uint64_t *) noexcept;
-extern "C" Rust::Status nat_rust_find_constant(Env *, uint64_t, LexicalScope *, SymbolObject *, Object::ConstLookupSearchMode, ResolveConstantScope, ModuleObject *, ModuleObject *, ModuleObject **, Constant **, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" ModuleObject *nat_rust_constant_namespace_class(uint64_t bits) noexcept {
+    return nat_llvm_unpack(bits).klass();
+}
 
-Constant *Object::find_constant(Env *env, Value ns, SymbolObject *name, ConstLookupSearchMode search_mode, ModuleObject **found_in_module) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    auto resolve_scope = [](Env *env, uint64_t ns, ConstLookupSearchMode mode, ModuleObject **scope, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-        return Rust::capture_status([&] {
-            *scope = get_scope_module(env, nat_llvm_unpack(ns), mode);
-            return Rust::Status::Ok;
-        },
-            native_exception, payload);
-    };
-    Constant *constant = nullptr;
-    std::exception_ptr native_exception;
-    uint64_t payload = NIL_VALUE;
+extern "C" Constant *nat_rust_probe_compiled_constant(ModuleObject *, LexicalScope *, SymbolObject *, Object::ConstLookupSearchMode, ModuleObject *, ModuleObject *, ModuleObject **, void *) noexcept;
+
+extern "C" Rust::Status nat_rust_probe_compiled_constant_locked(ModuleObject *scope, LexicalScope *lexical, SymbolObject *name, Object::ConstLookupSearchMode mode, ModuleObject *object, ModuleObject *basic_object, ModuleObject **owner, void *snapshot, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+        return reinterpret_cast<uintptr_t>(nat_rust_probe_compiled_constant(scope, lexical, name, mode, object, basic_object, owner, snapshot));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_raise_private_constant(Env *env, ModuleObject *scope, SymbolObject *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        if (scope == GlobalEnv::the()->Object())
+            env->raise_name_error(name, "private constant ::{} referenced", name->string());
+        env->raise_name_error(name, "private constant {}::{} referenced", scope->inspect_module(), name->string());
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_handle_missing_compiled_constant(Env *env, ModuleObject *scope, SymbolObject *name, Object::ConstLookupFailureMode failure_mode, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    Optional<Value> value;
+    auto status = scope->handle_missing_constant_checked(env, name, failure_mode, &value, native_exception, payload);
+    if (status == Rust::Status::Ok)
+        *payload = nat_llvm_pack(value.value_or(Value::nil()));
+    return status;
+}
+
+extern "C" Rust::Status nat_rust_read_compiled_constant(Env *, uint64_t, uint64_t, LexicalScope *, SymbolObject *, Object::ConstLookupSearchMode, Object::ConstLookupFailureMode, bool, ModuleObject *, ModuleObject *, bool *, std::exception_ptr *, uint64_t *) noexcept;
+
+static Rust::Status read_compiled_constant(Env *env, Value ns, Value self, SymbolObject *name, Object::ConstLookupSearchMode search_mode, Object::ConstLookupFailureMode failure_mode, bool autoload, Optional<Value> *result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     auto *global = GlobalEnv::the();
-    auto status = nat_rust_find_constant(env, nat_llvm_pack(ns), env->lexical_scope(), name, search_mode, resolve_scope, global->Object(), global->BasicObject(), found_in_module, &constant, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-
-    if (constant) {
-        auto scope_module = get_scope_module_else_object_class(env, ns, search_mode);
-        check_valid(env, constant, scope_module, name, search_mode);
-    }
-
-    return constant;
+    bool present = false;
+    auto status = nat_rust_read_compiled_constant(env, nat_llvm_pack(ns), nat_llvm_pack(self), env->lexical_scope(), name, search_mode, failure_mode, autoload, global->Object(), global->BasicObject(), &present, native_exception, payload);
+    if (status == Rust::Status::Ok)
+        *result = present ? Optional<Value>(nat_llvm_unpack(*payload)) : Optional<Value>();
+    return status;
 }
 
 Optional<Value> Object::const_find(Env *env, Value ns, SymbolObject *name, ConstLookupSearchMode search_mode, ConstLookupFailureMode failure_mode) {
-    ModuleObject *found_in_module = nullptr;
-    auto constant = find_constant(env, ns, name, search_mode, &found_in_module);
-
-    if (!constant) {
-        auto scope_module = get_scope_module_else_object_class(env, ns, search_mode);
-        return scope_module->handle_missing_constant(env, name, failure_mode);
-    }
-
-    return constant->value();
+    Optional<Value> result;
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = read_compiled_constant(env, ns, Value::nil(), name, search_mode, failure_mode, false, &result, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
+    return result;
 }
 
 Optional<Value> Object::const_find_with_autoload(Env *env, Value ns, Value self, SymbolObject *name, ConstLookupSearchMode search_mode, ConstLookupFailureMode failure_mode) {
@@ -479,38 +454,8 @@ Optional<Value> Object::const_find_with_autoload(Env *env, Value ns, Value self,
     return result;
 }
 
-using ProbeConstant = Rust::Status (*)(void *, ModuleObject **, std::exception_ptr *, uint64_t *) noexcept;
-extern "C" Rust::Status nat_rust_resolve_compiled_autoload(Env *, uint64_t, void *, ProbeConstant, std::exception_ptr *, uint64_t *) noexcept;
-
 Rust::Status Object::const_find_with_autoload_checked(Env *env, Value ns, Value self, SymbolObject *name, ConstLookupSearchMode search_mode, ConstLookupFailureMode failure_mode, Optional<Value> *result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    struct Lookup {
-        Env *env;
-        Value ns;
-        SymbolObject *name;
-        ConstLookupSearchMode mode;
-    } lookup { env, ns, name, search_mode };
-    auto probe = [](void *context, ModuleObject **owner, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-        auto &lookup = *static_cast<Lookup *>(context);
-        return Rust::capture([&] {
-            return reinterpret_cast<uintptr_t>(find_constant(lookup.env, lookup.ns, lookup.name, lookup.mode, owner));
-        },
-            native_exception, payload);
-    };
-
-    return Rust::capture_status([&] {
-        auto status = nat_rust_resolve_compiled_autoload(env, nat_llvm_pack(self), &lookup, probe, native_exception, payload);
-        if (status != Rust::Status::Ok)
-            return status;
-        auto *constant = reinterpret_cast<Constant *>(*payload);
-        if (!constant) {
-            auto scope_module = get_scope_module_else_object_class(env, ns, search_mode);
-            return scope_module->handle_missing_constant_checked(env, name, failure_mode, result, native_exception, payload);
-        }
-        *result = constant->value();
-        *payload = NIL_VALUE;
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
+    return read_compiled_constant(env, ns, self, name, search_mode, failure_mode, true, result, native_exception, payload);
 }
 
 Value Object::const_fetch(Value ns, SymbolObject *name) {

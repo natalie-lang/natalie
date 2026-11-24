@@ -495,6 +495,17 @@ describe 'Module' do
     end
   end
 
+  it 'warns once when compiled lookup reads a deprecated nil constant' do
+    mod = Module.new
+    mod.const_set(:DeprecatedLookup, nil)
+    mod.deprecate_constant(:DeprecatedLookup)
+    mod.define_singleton_method(:const_missing) { |_| raise 'unexpected const_missing' }
+
+    -> { mod::DeprecatedLookup.should be_nil }.should complain(
+                 /\A[^\n]*constant .+::DeprecatedLookup is deprecated\n?\z/,
+               )
+  end
+
   describe 'constant assignment' do
     it 'names anonymous classes on their first assignment' do
       klass = Class.new

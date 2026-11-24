@@ -9,7 +9,6 @@ extern "C" void nat_rust_init_autoload(void *, Cell *, Cell *, Cell *, uintptr_t
 extern "C" void nat_rust_drop_constant(void *) noexcept;
 extern "C" Cell *nat_rust_constant_name(const void *) noexcept;
 extern "C" bool nat_rust_constant_value(const void *, uint64_t *) noexcept;
-extern "C" bool nat_rust_constant_is_private(const void *) noexcept;
 extern "C" bool nat_rust_constant_is_deprecated(const void *) noexcept;
 extern "C" Rust::Status nat_rust_trace_constant(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
@@ -38,10 +37,6 @@ Optional<Value> Constant::value() const {
     if (!nat_rust_constant_value(m_data, &bits))
         return {};
     return nat_llvm_unpack(bits);
-}
-
-bool Constant::is_private() const {
-    return nat_rust_constant_is_private(m_data);
 }
 
 extern "C" void *nat_rust_constant_data(Constant *constant) noexcept {

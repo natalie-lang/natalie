@@ -20,8 +20,6 @@ public:
     SymbolObject *name() const;
     Optional<Value> value() const;
 
-    bool is_private() const;
-
     bool is_deprecated() const;
 
     virtual void visit_children(Visitor &visitor) const override;

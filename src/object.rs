@@ -1,13 +1,11 @@
 use crate::{
     class_object::{create_singleton_cell, initialize_subclass},
-    lexical_scope,
-    module_object::{make_method_alias, nat_rust_find_in_constant_hierarchy, probe_constant},
+    module_object::make_method_alias,
     nat_rust_run_block_with_args, read_outcome, read_value_outcome, write_value_outcome,
     Block, EvalScopeGuard, RubyResult, Status, Value,
 };
 use core::ffi::{c_int, c_void};
 use core::mem::MaybeUninit;
-use core::ptr::null_mut;
 
 #[repr(C)]
 struct AllocationTraits {
@@ -99,15 +97,6 @@ enum AllocationError {
     Undefined,
     Singleton,
 }
-
-type ResolveScope = unsafe extern "C" fn(
-    *mut c_void,
-    Value,
-    c_int,
-    *mut *mut c_void,
-    *mut c_void,
-    *mut u64,
-) -> Status;
 
 extern "C" {
     fn abort() -> !;
@@ -455,67 +444,4 @@ pub(crate) unsafe extern "C" fn nat_rust_object_new(
         Ok(object)
     })();
     unsafe { write_value_outcome(outcome, payload) }
-}
-
-/// # Safety
-///
-/// The caller holds the native lookup lock and supplies live environment,
-/// lexical scope, class and symbol handles, and writable outcome slots.
-/// The scope resolver captures native exceptions.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_find_constant(
-    env: *mut c_void,
-    namespace: Value,
-    mut lexical: *mut c_void,
-    name: *mut c_void,
-    mode: c_int,
-    resolve_scope: ResolveScope,
-    object: *mut c_void,
-    basic_object: *mut c_void,
-    owner: *mut *mut c_void,
-    constant: *mut *mut c_void,
-    native_exception: *mut c_void,
-    payload: *mut u64,
-) -> Status {
-    const NOT_STRICT: c_int = 0;
-    const STRICT: c_int = 1;
-    const STRICT_PRIVATE: c_int = 2;
-
-    if mode == NOT_STRICT {
-        while !lexical.is_null() {
-            let (parent, module) = unsafe { lexical_scope::links(lexical) };
-            let found = unsafe { probe_constant(module, name, owner) };
-            if !found.is_null() {
-                unsafe { constant.write(found) };
-                return Status::Ok;
-            }
-            lexical = parent;
-        }
-    }
-
-    let mut scope = null_mut();
-    let status =
-        unsafe { resolve_scope(env, namespace, mode, &mut scope, native_exception, payload) };
-    if !matches!(status, Status::Ok) {
-        return status;
-    }
-    let mut found = if scope.is_null() {
-        null_mut()
-    } else if mode == STRICT_PRIVATE {
-        unsafe { probe_constant(scope, name, owner) }
-    } else {
-        let include_object = mode == STRICT && (scope == object || scope == basic_object);
-        let (object_boundary, basic_boundary) =
-            if include_object { (null_mut(), null_mut()) } else { (object, basic_object) };
-        unsafe {
-            nat_rust_find_in_constant_hierarchy(scope, name, object_boundary, basic_boundary, owner)
-        }
-    };
-    if found.is_null() && mode == NOT_STRICT {
-        found = unsafe {
-            nat_rust_find_in_constant_hierarchy(object, name, null_mut(), null_mut(), owner)
-        };
-    }
-    unsafe { constant.write(found) };
-    Status::Ok
 }

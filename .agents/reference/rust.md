@@ -293,9 +293,9 @@ boundary.
   coercion.
 - Backtrace location cells store and trace their path, label, and line in
   Rust. The bridge creates the Ruby strings directly from the frame bytes.
-- Rust probes constant tables directly for lexical, namespace, and top-level
-  searches and walks ancestor chains for inherited constants. The bridge
-  resolves the namespace and handles diagnostics and autoload callbacks.
+- Rust resolves lexical, qualified, and top-level scopes, probes constant
+  tables, and chooses whether to reject a private name, warn, or call
+  `const_missing`. The bridge formats diagnostics and invokes Ruby hooks.
   Rust unlinks the selected autoload registration under the constant-table
   lock before running its callback. On a checked exit it restores the original
   entry when the callback left a provisional value and preserves a replacement
