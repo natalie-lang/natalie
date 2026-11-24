@@ -150,6 +150,24 @@ describe 'Module' do
     end
   end
 
+  describe '#class_variables' do
+    it 'lists the receiver first and preserves prepend chain order when requested' do
+      parent = Class.new
+      parent.class_variable_set(:@@parent, 1)
+      receiver = Class.new(parent)
+      receiver.class_variable_set(:@@own, 2)
+      mixin = Module.new
+      mixin.class_variable_set(:@@mixin, 3)
+      receiver.prepend(mixin)
+
+      receiver.class_variables.should == [:@@own]
+      receiver.class_variables(false).should == [:@@own]
+      receiver.class_variables(nil).should == [:@@own]
+      receiver.class_variables(true).should == %i[@@own @@mixin @@own @@parent]
+      receiver.class_variables(:truthy).should == receiver.class_variables(true)
+    end
+  end
+
   describe '#const_get' do
     it 'returns a constant by name' do
       Object.const_get(:M3).should == M3

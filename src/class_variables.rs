@@ -98,23 +98,16 @@ pub(crate) unsafe extern "C" fn nat_rust_cvar_table_copy(
     allocate(copy)
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_cvar_table_get(
+pub(crate) unsafe fn get(
     table: *const ClassVariables,
     name: *mut c_void,
-    value: *mut Value,
-) -> bool {
-    let Some(table) = (unsafe { table.as_ref() }) else { return false };
+) -> Option<Value> {
+    let table = unsafe { table.as_ref() }?;
     let entry = table.table.find(name);
-    if entry.is_null() {
-        return false;
-    }
-    unsafe { value.write((*entry).value.value) };
-    true
+    unsafe { entry.as_ref() }.map(|entry| entry.value.value)
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_cvar_table_set(
+pub(crate) unsafe fn set(
     owner: *mut *mut ClassVariables,
     name: *mut c_void,
     value: Value,
@@ -135,8 +128,7 @@ pub(crate) unsafe extern "C" fn nat_rust_cvar_table_remove(
     }
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_cvar_append_names(
+pub(crate) unsafe fn append_names(
     table: *const ClassVariables,
     array: *mut c_void,
     native_exception: *mut c_void,

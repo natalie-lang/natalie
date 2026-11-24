@@ -1,4 +1,7 @@
-use crate::{lexical_scope, Status};
+use crate::{
+    class_variables::{self, ClassVariables},
+    lexical_scope, Status, Value,
+};
 use core::ffi::c_void;
 
 // A missing entry has found=false. An undef entry has no method pointer.
@@ -45,13 +48,8 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_read_class_variable(
-        lookup: *mut c_void,
-        module: *mut c_void,
-        found: *mut bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
+    fn nat_rust_class_vars_table(module: *mut c_void) -> *const c_void;
+    fn nat_rust_class_vars_slot(module: *mut c_void) -> *mut c_void;
     fn nat_rust_read_method_node(
         lookup: *mut c_void,
         module: *mut c_void,
@@ -302,35 +300,81 @@ pub(crate) unsafe extern "C" fn nat_rust_collect_constant_names(
 
 /// # Safety
 ///
-/// The caller holds the native lookup lock and supplies live lookup state,
-/// ancestor nodes, and writable output slots.
+/// The caller holds the native lookup lock and supplies live ancestor nodes
+/// and an interned name. A non-null value slot must be writable.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_find_class_variable(
-    lookup: *mut c_void,
     mut module: *mut c_void,
-    matched: *mut *mut c_void,
-    native_exception: *mut c_void,
-    payload: *mut u64,
-) -> Status {
+    name: *mut c_void,
+    value: *mut Value,
+) -> *mut c_void {
+    let mut owner = core::ptr::null_mut();
     while !module.is_null() {
-        let mut owner = core::ptr::null_mut();
         let next = unsafe { nat_rust_read_ancestor(module, &mut owner) };
         if !owner.is_null() {
-            let mut found = false;
-            let status = unsafe {
-                nat_rust_read_class_variable(lookup, module, &mut found, native_exception, payload)
-            };
-            if !matches!(status, Status::Ok) {
-                return status;
-            }
-            if found {
-                unsafe { matched.write(module) };
-                return Status::Ok;
+            let table = unsafe { nat_rust_class_vars_table(module) }.cast::<ClassVariables>();
+            if let Some(found) = unsafe { class_variables::get(table, name) } {
+                if !value.is_null() {
+                    unsafe { value.write(found) };
+                }
+                return module;
             }
         }
         module = next;
     }
-    unsafe { matched.write(core::ptr::null_mut()) };
+    core::ptr::null_mut()
+}
+
+/// # Safety
+///
+/// The caller holds the native lookup lock and supplies live ancestor nodes,
+/// an interned name, and the value being assigned.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_set_class_variable(
+    module: *mut c_void,
+    name: *mut c_void,
+    value: Value,
+) {
+    let owner = unsafe { nat_rust_find_class_variable(module, name, core::ptr::null_mut()) };
+    let target = if owner.is_null() { module } else { owner };
+    let slot = unsafe { nat_rust_class_vars_slot(target) }.cast::<*mut ClassVariables>();
+    unsafe { class_variables::set(slot, name, value) };
+}
+
+/// # Safety
+///
+/// The caller holds the native lookup lock and supplies a live receiver and
+/// ancestor chain, a result Array, and writable outcome slots.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_collect_class_variable_names(
+    receiver: *mut c_void,
+    inherit: bool,
+    result: *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let table = unsafe { nat_rust_class_vars_table(receiver) }.cast::<ClassVariables>();
+    let status =
+        unsafe { class_variables::append_names(table, result, native_exception, payload) };
+    if !matches!(status, Status::Ok) || !inherit {
+        return status;
+    }
+
+    let mut owner = core::ptr::null_mut();
+    let mut module = unsafe { nat_rust_read_ancestor(receiver, &mut owner) };
+    while !module.is_null() {
+        let next = unsafe { nat_rust_read_ancestor(module, &mut owner) };
+        if !owner.is_null() {
+            let table = unsafe { nat_rust_class_vars_table(module) }.cast::<ClassVariables>();
+            let status = unsafe {
+                class_variables::append_names(table, result, native_exception, payload)
+            };
+            if !matches!(status, Status::Ok) {
+                return status;
+            }
+        }
+        module = next;
+    }
     Status::Ok
 }
 

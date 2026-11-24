@@ -9,10 +9,7 @@ namespace Natalie {
 
 extern "C" void nat_rust_cvar_table_drop(Rust::ClassVariables *) noexcept;
 extern "C" Rust::ClassVariables *nat_rust_cvar_table_copy(const Rust::ClassVariables *) noexcept;
-extern "C" bool nat_rust_cvar_table_get(const Rust::ClassVariables *, SymbolObject *, uint64_t *) noexcept;
-extern "C" void nat_rust_cvar_table_set(Rust::ClassVariables **, SymbolObject *, uint64_t) noexcept;
 extern "C" void nat_rust_cvar_table_remove(Rust::ClassVariables *, SymbolObject *) noexcept;
-extern "C" Rust::Status nat_rust_cvar_append_names(const Rust::ClassVariables *, ArrayObject *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_trace_cvars(const Rust::ClassVariables *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
 ModuleObject::ModuleObject()
@@ -418,31 +415,17 @@ ModuleObject *ModuleObject::cvar_scope_target() {
     return this;
 }
 
-struct ClassVariableLookup {
-    SymbolObject *name;
-    Optional<Value> value;
-
-    ModuleObject *find(ModuleObject *scope);
-};
-
-extern "C" Rust::Status nat_rust_find_class_variable(ClassVariableLookup *, ModuleObject *, ModuleObject **, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_read_class_variable(ClassVariableLookup *lookup, ModuleObject *module, bool *found, std::exception_ptr *, uint64_t *) noexcept {
-    uint64_t bits;
-    *found = nat_rust_cvar_table_get(module->class_vars_table(), lookup->name, &bits);
-    if (*found)
-        lookup->value = nat_llvm_unpack(bits);
-    return Rust::Status::Ok;
+extern "C" const Rust::ClassVariables *nat_rust_class_vars_table(const ModuleObject *module) noexcept {
+    return module->class_vars_table();
 }
 
-ModuleObject *ClassVariableLookup::find(ModuleObject *scope) {
-    ModuleObject *node = nullptr;
-    std::exception_ptr native_exception;
-    uint64_t payload = NIL_VALUE;
-    auto status = nat_rust_find_class_variable(this, scope, &node, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    return node;
+extern "C" Rust::ClassVariables **nat_rust_class_vars_slot(ModuleObject *module) noexcept {
+    return &module->class_vars_table();
 }
+
+extern "C" ModuleObject *nat_rust_find_class_variable(ModuleObject *, SymbolObject *, uint64_t *) noexcept;
+extern "C" void nat_rust_set_class_variable(ModuleObject *, SymbolObject *, uint64_t) noexcept;
+extern "C" Rust::Status nat_rust_collect_class_variable_names(const ModuleObject *, bool inherit, ArrayObject *, std::exception_ptr *, uint64_t *) noexcept;
 
 Optional<Value> ModuleObject::cvar_get_maybe(Env *env, SymbolObject *name) {
     if (!name->is_cvar_name())
@@ -450,9 +433,10 @@ Optional<Value> ModuleObject::cvar_get_maybe(Env *env, SymbolObject *name) {
 
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
-    ClassVariableLookup lookup { name, {} };
-    lookup.find(cvar_scope_target());
-    return lookup.value;
+    uint64_t bits;
+    if (nat_rust_find_class_variable(cvar_scope_target(), name, &bits))
+        return nat_llvm_unpack(bits);
+    return {};
 }
 
 Value ModuleObject::cvar_set(Env *env, SymbolObject *name, Value val) {
@@ -462,10 +446,7 @@ Value ModuleObject::cvar_set(Env *env, SymbolObject *name, Value val) {
 
         std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
-        ClassVariableLookup lookup { name, {} };
-        auto owner = lookup.find(module);
-        auto &table = (owner ? owner : module)->class_vars_table();
-        nat_rust_cvar_table_set(&table, name, nat_llvm_pack(val));
+        nat_rust_set_class_variable(module, name, nat_llvm_pack(val));
         return val;
     };
 
@@ -508,19 +489,10 @@ ArrayObject *ModuleObject::class_variables(Optional<Value> inherit) const {
 
     const ModuleObject *volatile owner = this;
     auto result = ArrayObject::create();
-    auto append_names = [result](const Rust::ClassVariables *table) {
-        std::exception_ptr native_exception;
-        uint64_t payload = 0;
-        auto status = nat_rust_cvar_append_names(table, result, &native_exception, &payload);
-        Rust::unwrap(status, payload, native_exception);
-    };
-    append_names(owner->class_vars_table());
-    if (inherit && inherit->is_truthy()) {
-        for (ClassObject *p = owner->m_superclass; p; p = p->chain_super()) {
-            if (p->is_origin_hollow()) continue;
-            append_names(p->class_vars_table());
-        }
-    }
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_collect_class_variable_names(owner, inherit && inherit->is_truthy(), result, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
     return result;
 }
 
