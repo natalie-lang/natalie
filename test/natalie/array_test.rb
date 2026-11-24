@@ -767,6 +767,22 @@ describe 'array' do
     it 'returns the syntax representation' do
       [1, 2, 3].inspect.should == '[1, 2, 3]'
     end
+
+    it 'finishes the rendered element when inspection clears the array and suspends' do
+      array = []
+      item = Object.new
+      item.define_singleton_method(:inspect) do
+        array.clear
+        Fiber.yield(:paused)
+        'rendered'
+      end
+      array.push(item, :removed)
+      fiber = Fiber.new { array.inspect }
+
+      fiber.resume.should == :paused
+      GC.start
+      fiber.resume.should == '[rendered]'
+    end
   end
 
   describe '#to_s' do

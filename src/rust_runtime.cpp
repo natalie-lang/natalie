@@ -6,6 +6,25 @@
 
 namespace Natalie::Rust {
 
+extern "C" Status nat_rust_inspection_string(const char *text, bool ascii, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return capture([&] { return nat_llvm_pack(ascii ? StringObject::create(text, Encoding::US_ASCII) : StringObject::create(text)); }, native_exception, payload);
+}
+
+extern "C" Status nat_rust_append_inspection(uint64_t output, const char *prefix, uint64_t fragment, const char *suffix, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return capture_status([&] {
+        auto *string = nat_llvm_unpack(output).as_string();
+        if (prefix)
+            string->append(prefix);
+        auto value = nat_llvm_unpack(fragment);
+        if (!value.is_nil())
+            string->append(value.as_string());
+        if (suffix)
+            string->append(suffix);
+        return Status::Ok;
+    },
+        native_exception, payload);
+}
+
 extern "C" Status nat_rust_value_hash(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return capture([&] { return nat_llvm_pack(nat_llvm_unpack(value).send(env, "hash"_s)); }, native_exception, payload);
 }

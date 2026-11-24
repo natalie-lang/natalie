@@ -16,7 +16,7 @@ mod object;
 mod value;
 
 use args::{Args, ArgsSource};
-use core::ffi::c_void;
+use core::ffi::{c_char, c_void};
 use value::Value;
 
 // Keep the C ABI tags in sync with rust_runtime.hpp.
@@ -37,6 +37,20 @@ enum RubyExit {
 type RubyResult<T> = Result<T, RubyExit>;
 
 extern "C" {
+    fn nat_rust_inspection_string(
+        text: *const c_char,
+        ascii: bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_append_inspection(
+        output: Value,
+        prefix: *const c_char,
+        fragment: Value,
+        suffix: *const c_char,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_value_hash(
         env: *mut c_void,
         value: Value,

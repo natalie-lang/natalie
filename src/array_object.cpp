@@ -53,42 +53,6 @@ void ArrayObject::set(size_t index, Value value) {
     m_vector[index] = value;
 }
 
-Value ArrayObject::inspect(Env *env) {
-    RecursionGuard guard { this };
-
-    return guard.run([&](bool is_recursive) {
-        if (is_recursive)
-            return StringObject::create("[...]");
-
-        if (is_empty())
-            return StringObject::create("[]", Encoding::US_ASCII);
-
-        StringObject *out = StringObject::create("[");
-        for (size_t i = 0; i < size(); i++) {
-            Value obj = (*this)[i];
-
-            auto inspected_repr = obj.send(env, "inspect"_s);
-
-            if (!inspected_repr.is_string()) {
-                SymbolObject *to_s = "to_s"_s;
-                if (inspected_repr.respond_to(env, to_s))
-                    inspected_repr = obj.send(env, to_s);
-            }
-
-            if (inspected_repr.is_string())
-                out->append(inspected_repr.as_string());
-            else
-                out->append_sprintf("#<%s:%#x>", inspected_repr.klass()->inspect_module().c_str(), inspected_repr.object_id());
-
-            if (i < size() - 1) {
-                out->append(", ");
-            }
-        }
-        out->append_char(']');
-        return out;
-    });
-}
-
 String ArrayObject::dbg_inspect(int indent) const {
     auto str = String::format("<ArrayObject {h} size={} data=[", this, size());
     for (size_t index = 0; index < size(); index++) {

@@ -413,10 +413,6 @@ Value HashObject::square_new(Env *env, ClassObject *klass, Args &&args) {
 
 extern "C" Rust::Status nat_rust_hash_inspect(Env *, const HashIterationHandle *, const RecursionFrame **, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_hash_inspection_string(const char *text, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] { return nat_llvm_pack(StringObject::create(text)); }, native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_hash_render_inspection(Env *env, uint64_t bits, bool key, bool *label, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         auto item = nat_llvm_unpack(bits);
@@ -438,21 +434,6 @@ extern "C" Rust::Status nat_rust_hash_render_inspection(Env *env, uint64_t bits,
         if (!rendered.is_string())
             rendered = StringObject::format("#<{}:{}>", rendered.klass()->inspect_module(), String::hex(Object::object_id(rendered), String::HexFormat::LowercaseAndPrefixed));
         return nat_llvm_pack(rendered);
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_hash_append_inspection(uint64_t output, const char *prefix, uint64_t fragment, const char *suffix, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        auto *string = nat_llvm_unpack(output).as_string();
-        if (prefix)
-            string->append(prefix);
-        auto value = nat_llvm_unpack(fragment);
-        if (!value.is_nil())
-            string->append(value.as_string());
-        if (suffix)
-            string->append(suffix);
-        return Rust::Status::Ok;
     },
         native_exception, payload);
 }

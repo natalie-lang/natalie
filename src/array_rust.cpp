@@ -790,6 +790,32 @@ extern "C" Rust::Status nat_rust_array_sort_by(Env *, Block *, std::exception_pt
 
 extern "C" Rust::Status nat_rust_array_hash(Env *, const ArrayHandle *, const RecursionFrame **, std::exception_ptr *, uint64_t *) noexcept;
 
+extern "C" Rust::Status nat_rust_array_inspect(Env *, const ArrayHandle *, const RecursionFrame **, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_array_inspect_item(Env *env, uint64_t bits, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto item = nat_llvm_unpack(bits);
+        auto rendered = item.send(env, "inspect"_s);
+        if (!rendered.is_string() && rendered.respond_to(env, "to_s"_s))
+            rendered = item.send(env, "to_s"_s);
+        if (!rendered.is_string()) {
+            auto *fallback = StringObject::create();
+            fallback->append_sprintf("#<%s:%#x>", rendered.klass()->inspect_module().c_str(), rendered.object_id());
+            return nat_llvm_pack(fallback);
+        }
+        return nat_llvm_pack(rendered);
+    },
+        native_exception, payload);
+}
+
+Value ArrayObject::inspect(Env *env) {
+    auto handle = ArrayHandle::from(this);
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_array_inspect(env, &handle, FiberObject::current()->recursion_slot(), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
 extern "C" Rust::Status nat_rust_array_redundant_hash_item(Env *env, ArrayObject *array, uint64_t bits, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         auto item = nat_llvm_unpack(bits);

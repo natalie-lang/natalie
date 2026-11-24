@@ -2,8 +2,9 @@ use crate::args::nat_rust_argument_value;
 use crate::array_storage::{range_width, resolve_index, ArrayStorage, MAX_CAPACITY};
 use crate::bsearch;
 use crate::{
-    append_hash, box_hash, compare_elements, elements_equal, hash_as_i64, read_outcome,
-    read_value_outcome, value_hash, with_comparison, with_hashing, write_outcome, write_value_outcome,
+    append_hash, box_hash, compare_elements, elements_equal, hash_as_i64, nat_rust_append_inspection,
+    nat_rust_inspection_string, read_outcome, read_value_outcome, value_hash, with_comparison,
+    with_hashing, with_inspection, write_outcome, write_value_outcome,
     Block, Comparison, ExceptionScope, RecursionFrame, RubyExit, RubyResult, Status, Value,
     ORDERED_HASH_SEED,
 };
@@ -12,6 +13,12 @@ use core::ffi::c_void;
 const SMALL_ARRAY_LEN: usize = 16;
 
 extern "C" {
+    fn nat_rust_array_inspect_item(
+        env: *mut c_void,
+        item: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_array_redundant_hash_item(
         env: *mut c_void,
         array: *mut c_void,
@@ -1128,6 +1135,52 @@ impl ArrayHandle {
         };
         read_outcome(status, payload).map(|_| ())
     }
+}
+
+/// # Safety
+///
+/// The environment and Array handle must stay live across Ruby calls.
+/// The recursion slot belongs to the current fiber.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_inspect(
+    env: *mut c_void,
+    array: &ArrayHandle,
+    slot: *mut *const RecursionFrame,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let result = unsafe {
+        with_inspection(slot, array.owner, |recursive| {
+            let mut payload = 0;
+            let empty = array.len() == 0;
+            let prefix = if recursive { c"[...]" } else if empty { c"[]" } else { c"[" };
+            let status = nat_rust_inspection_string(
+                prefix.as_ptr(), empty && !recursive, native_exception, &mut payload,
+            );
+            let output = read_value_outcome(status, payload)?;
+            if recursive || empty {
+                return Ok(output);
+            }
+
+            let mut index = 0;
+            while let Some(item) = array.get(index) {
+                let status = nat_rust_array_inspect_item(env, item, native_exception, &mut payload);
+                let rendered = read_value_outcome(status, payload)?;
+                let comma = if index == 0 { core::ptr::null() } else { c", ".as_ptr() };
+                let status = nat_rust_append_inspection(
+                    output, comma, rendered, core::ptr::null(), native_exception, &mut payload,
+                );
+                read_outcome(status, payload)?;
+                index = index.wrapping_add(1);
+            }
+            let status = nat_rust_append_inspection(
+                output, c"]".as_ptr(), Value::NIL, core::ptr::null(), native_exception, &mut payload,
+            );
+            read_outcome(status, payload)?;
+            Ok(output)
+        })
+    };
+    unsafe { write_value_outcome(result, payload) }
 }
 
 /// # Safety
