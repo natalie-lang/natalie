@@ -33,9 +33,9 @@ public:
         return new Block(env, self, lexical_scope, fn, arity, has_return, type, parameters);
     }
 
-    static Block *create(TM::OwnedPtr<Env> &&env, Value self, MethodFnPtr fn, int arity, bool has_return = false, BlockType type = BlockType::Proc, const ParamDescriptor *parameters = nullptr) {
+    static Block *create(TM::OwnedPtr<Env> &&env, Value self, MethodFnPtr fn, int arity, bool has_return = false, BlockType type = BlockType::Proc, const ParamDescriptor *parameters = nullptr, CheckedFn checked_fn = nullptr) {
         std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new Block(std::move(env), self, fn, arity, has_return, type, parameters);
+        return new Block(std::move(env), self, fn, arity, has_return, type, parameters, checked_fn);
     }
 
     ~Block() override;
@@ -81,7 +81,7 @@ private:
     Block(Value self, MethodFnPtr fn, int arity, bool has_return, BlockType type, const ParamDescriptor *parameters, CheckedFn checked_fn);
     Block(Env &env, Value self, MethodFnPtr fn, int arity, bool has_return, BlockType type, const ParamDescriptor *parameters, CheckedFn checked_fn);
     Block(Env &env, Value self, LexicalScope *lexical_scope, MethodFnPtr fn, int arity, bool has_return, BlockType type, const ParamDescriptor *parameters);
-    Block(OwnedPtr<Env> &&env, Value self, MethodFnPtr fn, int arity, bool has_return, BlockType type, const ParamDescriptor *parameters);
+    Block(OwnedPtr<Env> &&env, Value self, MethodFnPtr fn, int arity, bool has_return, BlockType type, const ParamDescriptor *parameters, CheckedFn checked_fn);
 
     // Capacity and alignment are checked by BlockReferences in Rust.
     alignas(8) std::byte m_references[24];

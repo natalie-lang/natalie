@@ -36,8 +36,8 @@ Block::Block(Env &env, Value self, LexicalScope *lexical_scope, MethodFnPtr fn, 
     this->env()->set_lexical_scope(lexical_scope);
 }
 
-Block::Block(OwnedPtr<Env> &&env, Value self, MethodFnPtr fn, int arity, bool has_return, BlockType type, const ParamDescriptor *parameters)
-    : Block { self, fn, arity, has_return, type, parameters, nullptr } {
+Block::Block(OwnedPtr<Env> &&env, Value self, MethodFnPtr fn, int arity, bool has_return, BlockType type, const ParamDescriptor *parameters, CheckedFn checked_fn)
+    : Block { self, fn, arity, has_return, type, parameters, checked_fn } {
     nat_rust_set_block_env(m_references, env.release());
 }
 

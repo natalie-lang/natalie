@@ -1,6 +1,6 @@
 use crate::{
     nat_rust_append_symbol, nat_rust_visit_cell, nat_rust_visit_value, read_outcome,
-    read_value_outcome, value::identity_hash, write_value_outcome, Status, Value,
+    read_value_outcome, value::identity_hash, write_value_outcome, RubyResult, Status, Value,
 };
 use core::ffi::c_void;
 use core::mem::size_of;
@@ -24,7 +24,7 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_access_reflected_ivar(
+    fn nat_rust_access_ivar(
         env: *mut c_void,
         receiver: *mut c_void,
         name: *mut c_void,
@@ -44,6 +44,42 @@ pub(crate) enum IvarOperation {
     Set,
     Remove,
     List,
+}
+
+unsafe fn mutable_ivar_receiver(
+    env: *mut c_void, receiver: Value, native_exception: *mut c_void,
+) -> RubyResult<*mut c_void> {
+    let mut result = 0;
+    let status = unsafe { nat_rust_check_ivar_mutable(env, receiver, native_exception, &mut result) };
+    read_outcome(status, result).map(|object| object as *mut c_void)
+}
+
+unsafe fn access_ivar(
+    env: *mut c_void, object: *mut c_void, name: *mut c_void, value: Value,
+    operation: IvarOperation, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let mut result = 0;
+    let status = unsafe { nat_rust_access_ivar(env, object, name, value, operation, native_exception, &mut result) };
+    read_value_outcome(status, result)
+}
+
+/// Read or write an ivar using a symbol already resolved by the caller.
+///
+/// # Safety
+///
+/// The environment, receiver, symbol, and written value must remain live.
+pub(crate) unsafe fn access_named_ivar(
+    env: *mut c_void, receiver: Value, name: *mut c_void, write: Option<Value>, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    if let Some(value) = write {
+        let object = unsafe { mutable_ivar_receiver(env, receiver, native_exception) }?;
+        return unsafe { access_ivar(env, object, name, value, IvarOperation::Set, native_exception) };
+    }
+    let object = unsafe { nat_rust_ivar_receiver(receiver) };
+    if object.is_null() {
+        return Ok(Value::NIL);
+    }
+    unsafe { access_ivar(env, object, name, Value::NIL, IvarOperation::Get, native_exception) }
 }
 
 /// # Safety
@@ -76,29 +112,19 @@ pub(crate) unsafe extern "C" fn nat_rust_reflect_ivar(
             }
             IvarOperation::Get => {
                 let symbol = coerce_name()?;
-                let object = unsafe { nat_rust_ivar_receiver(receiver) };
-                if object.is_null() {
-                    return Ok(Value::NIL);
-                }
-                (object, symbol)
+                return unsafe { access_named_ivar(env, receiver, symbol, None, native_exception) };
             }
-            IvarOperation::Set | IvarOperation::Remove => {
+            IvarOperation::Set => {
                 let symbol = coerce_name()?;
-                let mut result = 0;
-                let status = unsafe {
-                    nat_rust_check_ivar_mutable(env, receiver, native_exception, &mut result)
-                };
-                (read_outcome(status, result)? as *mut c_void, symbol)
+                return unsafe { access_named_ivar(env, receiver, symbol, Some(value), native_exception) };
+            }
+            IvarOperation::Remove => {
+                let symbol = coerce_name()?;
+                (unsafe { mutable_ivar_receiver(env, receiver, native_exception) }?, symbol)
             }
             IvarOperation::List => (unsafe { nat_rust_ivar_receiver(receiver) }, null_mut()),
         };
-        let mut result = 0;
-        let status = unsafe {
-            nat_rust_access_reflected_ivar(
-                env, object, symbol, value, operation, native_exception, &mut result,
-            )
-        };
-        read_value_outcome(status, result)
+        unsafe { access_ivar(env, object, symbol, value, operation, native_exception) }
     })();
     unsafe { write_value_outcome(outcome, payload) }
 }

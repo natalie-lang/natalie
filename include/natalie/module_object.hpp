@@ -206,9 +206,6 @@ public:
     static Rust::Status attr_writer_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status attr_accessor_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
-    static Value attr_reader_block_fn(Env *, Value, Args &&, Block *);
-    static Value attr_writer_block_fn(Env *, Value, Args &&, Block *);
-
     Value module_eval(Env *, Block *);
     Value module_exec(Env *, Args &&, Block *);
     static Rust::Status module_eval_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;

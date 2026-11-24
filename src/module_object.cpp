@@ -1211,30 +1211,26 @@ extern "C" Rust::Status nat_rust_attribute_name(Env *env, uint64_t argument, std
         native_exception, payload);
 }
 
-Value ModuleObject::attr_reader_block_fn(Env *env, Value self, Args &&args, Block *block) {
-    Value name_obj = env->outer()->var_get("name", 0);
-    assert(name_obj.is_symbol());
-    SymbolObject *ivar_name = SymbolObject::intern(TM::String::format("@{}", name_obj.as_symbol()->string()));
-    return Object::ivar_get(env, self, ivar_name);
-}
+extern "C" Rust::Status nat_rust_run_attribute(Env *, uint64_t, SymbolObject *, const Args *, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-Value ModuleObject::attr_writer_block_fn(Env *env, Value self, Args &&args, Block *block) {
-    Value val = args[0];
-    Value name_obj = env->outer()->var_get("name", 0);
-    assert(name_obj.is_symbol());
-    SymbolObject *ivar_name = SymbolObject::intern(TM::String::format("@{}", name_obj.as_symbol()->string()));
-    Object::ivar_set(env, self, ivar_name, val);
-    return val;
+template <bool Writer>
+static Rust::Status run_attribute_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto *name = env->outer()->var_get("name", 0).as_symbol();
+        return nat_rust_run_attribute(env, nat_llvm_pack(self), name, &args, Writer, native_exception, payload);
+    },
+        native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_install_attribute(Env *env, uint64_t receiver, SymbolObject *name, bool writer, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         auto *module = nat_llvm_unpack(receiver).as_module();
         auto *method_name = writer ? SymbolObject::intern(String::format("{}=", name->string())) : name;
+        auto *ivar_name = SymbolObject::intern(String::format("@{}", name->string()));
         OwnedPtr<Env> block_env { Env::create() };
-        block_env->var_set("name", 0, true, name);
-        auto body = writer ? ModuleObject::attr_writer_block_fn : ModuleObject::attr_reader_block_fn;
-        auto *block = Block::create(std::move(block_env), module, body, writer ? 1 : 0);
+        block_env->var_set("name", 0, true, ivar_name);
+        auto body = writer ? run_attribute_checked<true> : run_attribute_checked<false>;
+        auto *block = Block::create(std::move(block_env), module, nullptr, writer ? 1 : 0, false, Block::BlockType::Proc, nullptr, body);
         return nat_llvm_pack(module->define_method(env, method_name, block));
     },
         native_exception, payload);

@@ -1079,7 +1079,7 @@ extern "C" Rust::Status nat_rust_check_ivar_mutable(Env *env, uint64_t receiver,
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_access_reflected_ivar(Env *env, Object *receiver, SymbolObject *name, uint64_t value, IvarOperation operation, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_access_ivar(Env *env, Object *receiver, SymbolObject *name, uint64_t value, IvarOperation operation, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         switch (operation) {
         case IvarOperation::Defined:

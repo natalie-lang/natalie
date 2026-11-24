@@ -5,7 +5,7 @@ use crate::{
     class_variables::{self, ClassVariables},
     constant::{append_table_names, nat_rust_const_table_get, Constants},
     iclass_object,
-    instance_variables::SymbolTable,
+    instance_variables::{access_named_ivar, SymbolTable},
     lexical_scope,
     method::{cache_method, cached_method, table_method, MethodCache, MethodTable, TableMethod},
     nat_rust_append_symbol, nat_rust_run_block_with_args, nat_rust_visit_cell, object::singleton_class, read_outcome, read_value_outcome,
@@ -882,6 +882,21 @@ pub(crate) unsafe extern "C" fn nat_rust_define_attributes(
         }
         Ok(result)
     })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// The caller supplies a live environment, receiver, and captured ivar name.
+/// The argument frame contains one value for writers. Both outcome slots must
+/// be writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_run_attribute(
+    env: *mut c_void, receiver: Value, name: *mut c_void, args: *const c_void,
+    writer: bool, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let write = writer.then(|| unsafe { nat_rust_argument_value(args, 0) });
+    let outcome = unsafe { access_named_ivar(env, receiver, name, write, native_exception) };
     unsafe { write_value_outcome(outcome, payload) }
 }
 

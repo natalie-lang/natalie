@@ -191,7 +191,9 @@ boundary.
   allocates the chosen method cell.
 - The four `Module#attr` bindings share Rust's attribute definition loop.
   Rust handles the legacy boolean form and installs each reader before its
-  writer. The bridge validates names and creates the attribute method bodies.
+  writer. The bridge validates names and captures the interned ivar name.
+  Generated readers and writers use the checked Rust ivar path shared with
+  reflective access.
 - `Kernel#define_singleton_method` shares Rust's body classification and
   owner validation. A copied method runs with the new singleton receiver.
 - Rust selects the owner and installs method aliases with the original

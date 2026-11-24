@@ -542,6 +542,31 @@ describe 'Module' do
       -> { klass.attr(:first, :second, true) }.should raise_error(TypeError)
       klass.instance_methods(false).sort.should == %i[first second]
     end
+
+    it 'keeps the captured ivar across aliases and propagates a frozen write through ensure' do
+      klass =
+        Class.new do
+          attr_accessor :count
+          alias tally count
+          alias tally= count=
+        end
+      obj = klass.new
+      GC.start
+      obj.tally.should be_nil
+      obj.method(:tally=).call(42).should == 42
+      obj.count.should == 42
+      obj.freeze
+
+      events = []
+      -> do
+        begin
+          obj.tally = 43
+        ensure
+          events << obj.tally
+        end
+      end.should raise_error(FrozenError)
+      events.should == [42]
+    end
   end
 
   describe 'qualified module names' do
