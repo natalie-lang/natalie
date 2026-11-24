@@ -17,6 +17,28 @@ using namespace TM;
 
 extern thread_local ExceptionObject *tl_current_exception;
 
+namespace Rust {
+    // Shared with src/env.rs so native accessors can still read and write
+    // these fields directly. Rust initializes, copies, and traces the links.
+    struct EnvReferences {
+        ManagedVector<Value> *vars;
+        Env *outer;
+        Block *block;
+        Block *this_block;
+        Env *caller;
+        const Method *method;
+        LexicalScope *lexical_scope;
+        ModuleObject *module;
+        ExceptionObject *exception;
+        Value match;
+        Value catch_tag;
+        bool has_match;
+        bool has_catch;
+    };
+}
+
+extern "C" const Rust::EnvReferences *nat_rust_env_references(const Env *) noexcept;
+
 class Env : public Cell {
 public:
     static Env *create() {
@@ -34,22 +56,9 @@ public:
         return new Env { other };
     }
 
-    Env() { }
-
-    Env(Env *outer)
-        : m_outer { outer } { }
-
-    Env(const Env &other)
-        : m_vars { other.m_vars }
-        , m_outer { other.m_outer }
-        , m_block { other.m_block }
-        , m_caller { nullptr }
-        , m_file { other.m_file }
-        , m_line { other.m_line }
-        , m_method { other.m_method }
-        , m_lexical_scope { other.m_lexical_scope }
-        , m_module { other.m_module }
-        , m_code_location_transparent { other.m_code_location_transparent } { }
+    Env();
+    Env(Env *outer);
+    Env(const Env &other);
 
     Env &operator=(Env &other) = delete;
 
@@ -119,7 +128,10 @@ public:
         raise(class_name, message);
     }
 
-    void set_catch(Value value) { m_catch = value; }
+    void set_catch(Value value) {
+        m_references.catch_tag = value;
+        m_references.has_catch = true;
+    }
     bool has_catch(Value value) const;
 
     void warn(String);
@@ -154,11 +166,11 @@ public:
 
     void build_vars(size_t);
 
-    Env *outer() { return m_outer; }
-    void clear_outer() { m_outer = nullptr; }
+    Env *outer() { return m_references.outer; }
+    void clear_outer() { m_references.outer = nullptr; }
 
-    Env *caller() { return m_caller; }
-    void set_caller(Env *caller) { m_caller = caller; }
+    Env *caller() { return m_references.caller; }
+    void set_caller(Env *caller) { m_references.caller = caller; }
 
     Env *non_block_env();
 
@@ -175,11 +187,11 @@ public:
         return env_with_block->block();
     }
 
-    Block *block() { return m_block; }
-    void set_block(Block *block) { m_block = block; }
+    Block *block() { return m_references.block; }
+    void set_block(Block *block) { m_references.block = block; }
 
-    Block *this_block() { return m_this_block; }
-    void set_this_block(Block *block) { m_this_block = block; }
+    Block *this_block() { return m_references.this_block; }
+    void set_this_block(Block *block) { m_references.this_block = block; }
 
     const char *file() const { return m_file; }
     void set_file(const char *file) { m_file = file; }
@@ -187,18 +199,21 @@ public:
     size_t line() const { return m_line; }
     void set_line(size_t line) { m_line = line; }
 
-    const Method *method() { return m_method; }
-    void set_method(const Method *method) { m_method = method; }
+    const Method *method() { return m_references.method; }
+    void set_method(const Method *method) { m_references.method = method; }
 
-    LexicalScope *lexical_scope() { return m_lexical_scope; }
-    void set_lexical_scope(LexicalScope *lexical_scope) { m_lexical_scope = lexical_scope; }
+    LexicalScope *lexical_scope() { return m_references.lexical_scope; }
+    void set_lexical_scope(LexicalScope *lexical_scope) { m_references.lexical_scope = lexical_scope; }
 
-    ModuleObject *module() { return m_module; }
-    void set_module(ModuleObject *module) { m_module = module; }
+    ModuleObject *module() { return m_references.module; }
+    void set_module(ModuleObject *module) { m_references.module = module; }
 
-    Optional<Value> match() { return m_match; }
-    void set_match(Optional<Value> match) { m_match = match; }
-    void clear_match() { non_block_env()->m_match = Optional<Value>(); }
+    Optional<Value> match() { return m_references.has_match ? Optional<Value>(m_references.match) : Optional<Value>(); }
+    void set_match(Optional<Value> match) {
+        m_references.match = match.value_or(Value::nil());
+        m_references.has_match = match.has_value();
+    }
+    void clear_match() { non_block_env()->set_match({}); }
 
     // Make our enclosing method's $~ visible to whoever called that method.
     void propagate_last_match_to_caller() {
@@ -211,8 +226,8 @@ public:
 
     Value exception_object();
     ExceptionObject *exception();
-    void set_exception(ExceptionObject *exception) { m_exception = exception; }
-    void clear_exception() { m_exception = nullptr; }
+    void set_exception(ExceptionObject *exception) { m_references.exception = exception; }
+    void clear_exception() { m_references.exception = nullptr; }
 
     Backtrace *backtrace();
 
@@ -221,7 +236,7 @@ public:
     virtual void visit_children(Visitor &visitor) const override final;
 
     virtual TM::String dbg_inspect(int indent = 0) const override {
-        return TM::String::format("<Env {h} outer={h}>", this, m_outer);
+        return TM::String::format("<Env {h} outer={h}>", this, m_references.outer);
     }
 
     Value output_file_separator();
@@ -231,20 +246,12 @@ public:
     Value set_last_lineno(Value);
 
 private:
+    friend const Rust::EnvReferences *nat_rust_env_references(const Env *) noexcept;
+
     void prepare_exception(ExceptionObject *);
-    ManagedVector<Value> *m_vars { nullptr };
-    Env *m_outer { nullptr };
-    Block *m_block { nullptr };
-    Block *m_this_block { nullptr };
-    Env *m_caller { nullptr };
+    Rust::EnvReferences m_references;
     const char *m_file { nullptr };
     size_t m_line { 0 };
-    const Method *m_method { nullptr };
-    LexicalScope *m_lexical_scope { nullptr };
-    ModuleObject *m_module { nullptr };
-    Optional<Value> m_match {};
-    ExceptionObject *m_exception { nullptr };
-    Optional<Value> m_catch {};
     bool m_code_location_transparent { false };
 };
 }

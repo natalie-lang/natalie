@@ -1,15 +1,47 @@
 #include <stdarg.h>
 
 #include "natalie.hpp"
+#include "natalie/rust_runtime.hpp"
+#include <cstddef>
+#include <type_traits>
 
 namespace Natalie {
+
+static_assert(std::is_standard_layout_v<Rust::EnvReferences>);
+static_assert(sizeof(Rust::EnvReferences) == 96);
+static_assert(alignof(Rust::EnvReferences) == 8);
+static_assert(offsetof(Rust::EnvReferences, match) == 72);
+static_assert(offsetof(Rust::EnvReferences, has_match) == 88);
+
+extern "C" void nat_rust_init_env_references(Rust::EnvReferences *, Env *) noexcept;
+extern "C" void nat_rust_capture_env_references(Rust::EnvReferences *, const Rust::EnvReferences *) noexcept;
+extern "C" ExceptionObject *nat_rust_find_env_exception(const Rust::EnvReferences *) noexcept;
+extern "C" Rust::Status nat_rust_trace_env_references(const Rust::EnvReferences *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
+
+Env::Env()
+    : Env { nullptr } { }
+
+Env::Env(Env *outer) {
+    nat_rust_init_env_references(&m_references, outer);
+}
+
+Env::Env(const Env &other)
+    : m_file { other.m_file }
+    , m_line { other.m_line }
+    , m_code_location_transparent { other.m_code_location_transparent } {
+    nat_rust_capture_env_references(&m_references, &other.m_references);
+}
+
+extern "C" const Rust::EnvReferences *nat_rust_env_references(const Env *env) noexcept {
+    return &env->m_references;
+}
 
 using namespace TM;
 
 thread_local ExceptionObject *tl_current_exception = nullptr;
 
 void Env::build_vars(size_t size) {
-    m_vars = new ManagedVector<Value>(size, Value::nil());
+    m_references.vars = new ManagedVector<Value>(size, Value::nil());
 }
 
 bool Env::global_defined(SymbolObject *name) {
@@ -145,7 +177,7 @@ ExceptionObject *Env::prepare_local_jump_error(Value exit_value, LocalJumpErrorT
     if (break_point != 0)
         exception->set_break_point(break_point);
     if (type == LocalJumpErrorType::Break)
-        assert(m_this_block);
+        assert(this_block());
     prepare_exception(exception);
     return exception;
 }
@@ -259,7 +291,9 @@ void Env::raise_type_error2(const Value obj, const char *expected) {
 }
 
 bool Env::has_catch(Value value) const {
-    return (m_catch && Object::equal(value, m_catch.value())) || (m_caller && m_caller->has_catch(value)) || (m_outer && m_outer->has_catch(value));
+    return (m_references.has_catch && Object::equal(value, m_references.catch_tag))
+        || (m_references.caller && m_references.caller->has_catch(value))
+        || (m_references.outer && m_references.outer->has_catch(value));
 }
 
 void Env::warn(String message) {
@@ -317,12 +351,12 @@ void Env::ensure_no_extra_keywords(HashObject *kwargs) {
 }
 
 Value Env::last_match() {
-    Env *env = non_block_env();
-    return env->m_match.value_or(Value::nil());
+    const auto &references = non_block_env()->m_references;
+    return references.has_match ? references.match : Value::nil();
 }
 
 bool Env::has_last_match() {
-    return non_block_env()->m_match;
+    return non_block_env()->m_references.has_match;
 }
 
 void Env::set_last_match(MatchDataObject *match) {
@@ -337,13 +371,7 @@ Value Env::exception_object() {
 }
 
 ExceptionObject *Env::exception() {
-    auto e = this;
-    while (e) {
-        if (e->m_exception)
-            return e->m_exception;
-        e = e->m_caller;
-    }
-    return nullptr;
+    return nat_rust_find_env_exception(&m_references);
 }
 
 Backtrace *Env::backtrace() {
@@ -361,9 +389,9 @@ Backtrace *Env::backtrace() {
 Value Env::var_get(const char *name, size_t index) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
-    if (!m_vars || index >= m_vars->size())
+    if (!m_references.vars || index >= m_references.vars->size())
         return Value::nil();
-    return m_vars->at(index);
+    return m_references.vars->at(index);
 }
 
 Value Env::var_set(const char *name, size_t index, bool allocate, Value val) {
@@ -371,45 +399,36 @@ Value Env::var_set(const char *name, size_t index, bool allocate, Value val) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
     size_t needed = index + 1;
-    size_t current_size = m_vars ? m_vars->size() : 0;
+    size_t current_size = m_references.vars ? m_references.vars->size() : 0;
     if (needed > current_size) {
         if (allocate) {
-            if (!m_vars) {
+            if (!m_references.vars) {
                 build_vars(needed);
             } else {
-                m_vars->set_size(needed, Value::nil());
+                m_references.vars->set_size(needed, Value::nil());
             }
         } else {
             printf("Tried to set a variable without first allocating space for it.\n");
             abort();
         }
     }
-    assert(m_vars);
-    m_vars->at(index) = val;
+    assert(m_references.vars);
+    m_references.vars->at(index) = val;
     return val;
 }
 
 Env *Env::non_block_env() {
     Env *env = this;
-    while (env->m_this_block && env->m_this_block->calling_env())
-        env = env->m_this_block->calling_env();
+    while (env->this_block() && env->this_block()->calling_env())
+        env = env->this_block()->calling_env();
     assert(env);
     return env;
 }
 
 void Env::visit_children(Visitor &visitor) const {
-    visitor.visit(m_vars);
-    visitor.visit(m_outer);
-    visitor.visit(m_block);
-    visitor.visit(m_this_block);
-    visitor.visit(m_caller);
-    visitor.visit(m_method);
-    visitor.visit(m_lexical_scope);
-    visitor.visit(m_module);
-    if (m_match)
-        visitor.visit(m_match.value());
-    visitor.visit(m_exception);
-    if (m_catch)
-        visitor.visit(m_catch.value());
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_trace_env_references(&m_references, &visitor, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
 }
 }

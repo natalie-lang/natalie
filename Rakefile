@@ -462,6 +462,7 @@ file 'build/rust_runtime.rs.o' => %w[
        src/block.rs
        src/bsearch.rs
        src/constant.rs
+       src/env.rs
        src/gc.rs
        src/hash_object.rs
        src/kernel_module.rs

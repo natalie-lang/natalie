@@ -6,6 +6,7 @@ mod array_storage;
 mod block;
 mod bsearch;
 mod constant;
+mod env;
 mod gc;
 mod hash_object;
 mod kernel_module;
