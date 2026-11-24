@@ -20,6 +20,10 @@ Value LlvmFixture_yield(Env *env, Value self, Args &&args, Block *block) {
     return block->run(env, { args[0] });
 }
 
+Value LlvmFixture_argument_lookup(Env *, Value, Args &&args, Block *) {
+    return ArrayObject::create({ args.at(0), args.at(args.size(), Value::False()), args.at(SIZE_MAX, Value::nil()) });
+}
+
 double llvm_fixture_scale(double number, int factor) {
     return number * factor;
 }

@@ -127,6 +127,7 @@ boundary.
   frame for fixed, splatted, and forwarded arguments. Forwarding reads from
   stack offsets so copying stays valid when appending grows the buffer.
   Rust advances the live argument cursor for positional and keyword removal.
+  Rust also validates optional lookup against the live range and stack length.
   The original range remains available for implicit `super`.
 - Block invocation runs its `redo` loop in Rust. Rust matches LLVM block jump
   targets for `next`, `redo`, and local returns. The bridge supplies the

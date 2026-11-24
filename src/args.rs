@@ -14,6 +14,21 @@ pub(crate) struct ArgsCursor {
     keyword_index: isize,
 }
 
+/// # Safety
+///
+/// The cursor must describe the current argument frame.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_argument_offset(
+    cursor: &ArgsCursor,
+    stack_len: usize,
+    index: usize,
+) -> usize {
+    if index >= cursor.len || index >= stack_len.saturating_sub(cursor.start) {
+        return usize::MAX;
+    }
+    cursor.start.wrapping_add(index)
+}
+
 #[repr(u32)]
 pub(crate) enum ArgTake {
     Empty = 0,

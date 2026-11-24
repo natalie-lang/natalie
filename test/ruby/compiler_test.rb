@@ -635,6 +635,20 @@ class CompilerTest < Minitest::Test
     end
   end
 
+  def test_checked_argument_lookup_rejects_overflow_into_a_caller_frame
+    assert_program(<<~RUBY, "[:nested, false, nil]\n")
+      require 'natalie/inline'
+      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
+      class ArgumentLookup
+        __bind_static_method__ :check, :LlvmFixture_argument_lookup, 1
+      end
+      def call_lookup(caller_argument)
+        ArgumentLookup.check(:nested)
+      end
+      p call_lookup(:outer)
+    RUBY
+  end
+
   def test_native_extension_ir_emission_needs_no_cpp_compiler
     stdout, stderr, status =
       run_cli('--emit-llvm', '-e', native_extension_program, env: { 'CXX' => '/no-cpp-compiler' })

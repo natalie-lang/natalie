@@ -6,6 +6,8 @@
 
 namespace Natalie {
 
+extern "C" size_t nat_rust_argument_offset(const Rust::ArgsCursor *, size_t stack_len, size_t index) noexcept;
+
 Value Args::operator[](size_t index) const {
     return (*tl_current_arg_stack)[m_cursor.start + index];
 }
@@ -22,8 +24,8 @@ Value Args::at(size_t index, Value default_value) const {
 }
 
 Optional<Value> Args::maybe_at(size_t index) const {
-    auto offset = m_cursor.start + index;
-    if (offset >= tl_current_arg_stack->size() || offset >= m_cursor.start + m_cursor.len)
+    auto offset = nat_rust_argument_offset(&m_cursor, tl_current_arg_stack->size(), index);
+    if (offset == SIZE_MAX)
         return Optional<Value>();
     return (*tl_current_arg_stack)[offset];
 }
