@@ -940,6 +940,33 @@ class CompilerTest < Minitest::Test
     )
   end
 
+  def test_checked_nested_loops_propagate_throw_through_ensure
+    code = <<~'RUBY'
+      def run
+        while true
+          begin
+            while true
+              begin
+                throw :done, :payload
+              ensure
+                puts :inner
+              end
+            end
+          ensure
+            puts :outer
+          end
+        end
+      end
+
+      p catch(:done) { run }
+    RUBY
+    assert_program(code, "inner\nouter\n:payload\n")
+
+    ir, stderr, status = run_cli('--emit-llvm', '-e', code)
+    assert status.success?, stderr
+    assert_includes ir, 'call i32 @nat_llvm_loop_step_checked'
+  end
+
   def test_redo_skips_loop_condition_and_runs_block_ensure
     assert_program(
       'i=0; j=0; while (i+=1)<3; j+=1; redo if j<3; end; p [i,j]; values=[]; [1].each { |x| begin; values << x; redo if values.count(x)<2; ensure; values << :ensure; end }; p values',

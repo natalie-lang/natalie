@@ -674,24 +674,32 @@ extern "C" void nat_llvm_hash_merge(Env *env, uint64_t hash, uint64_t other) {
         nat_llvm_unpack(hash).as_hash()->merge_in_place(env, { value }, nullptr);
 }
 
-// Keep loop branches in LLVM. The bridge only converts scoped local jumps
-// into branch statuses after any intervening ensure callbacks have run.
-extern "C" int nat_llvm_loop_step(Env *env, uint64_t self, Args *args, Block *block, LlvmRegionFn fn, uint64_t *frame, ExceptionObject *exception, uint64_t *value, int64_t break_point, int64_t next_point, int64_t redo_point) {
-    try {
+// Keep these values in sync with the Rust classifier and LLVM switch.
+enum class LoopBranch : uint64_t {
+    Continue = 0,
+    Break = 1,
+    Next = 2,
+    Redo = 3,
+};
+
+extern "C" LoopBranch nat_rust_loop_branch(uint64_t, int64_t, int64_t, int64_t) noexcept;
+
+extern "C" Rust::Status nat_llvm_loop_step_checked(Env *env, uint64_t self, Args *args, Block *block, LlvmCheckedRegionFn fn, uint64_t *frame, ExceptionObject *exception, LoopBranch *branch, int64_t break_point, int64_t next_point, int64_t redo_point, uint64_t *payload) {
+    *branch = LoopBranch::Continue;
+    auto status = Rust::capture_ruby_exit([&] {
         ThreadObject::deliver_current_pending(env, ThreadObject::CheckpointKind::NonBlocking);
-        *value = fn(env, self, args, block, frame, exception);
-        return 0;
-    } catch (ExceptionObject *jump) {
-        if (jump->is_local_jump_error_with_break_point(break_point)) {
-            *value = nat_llvm_pack(jump->ivar_get(env, "@exit_value"_s));
-            return 1;
-        }
-        if (jump->is_local_jump_error_with_break_point(next_point))
-            return 2;
-        if (jump->is_local_jump_error_with_break_point(redo_point))
-            return 3;
-        throw;
-    }
+        return fn(env, self, args, block, frame, exception, payload);
+    },
+        payload);
+    if (status != Rust::Status::RubyException)
+        return status;
+
+    *branch = nat_rust_loop_branch(*payload, break_point, next_point, redo_point);
+    if (*branch == LoopBranch::Continue)
+        return status;
+    if (*branch == LoopBranch::Break)
+        *payload = nat_llvm_pack(reinterpret_cast<ExceptionObject *>(*payload)->ivar_get(env, "@exit_value"_s));
+    return Rust::Status::Ok;
 }
 
 extern "C" void nat_llvm_redo() {

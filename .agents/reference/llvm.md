@@ -252,8 +252,9 @@ and `super` preserve remaining Ruby exits through dispatch, including
 `method_missing` for sends. Native methods can still unwind into the checked
 call adapter.
 
-Loop branches remain in LLVM; scoped body/condition callbacks use the bridge to
-translate local jumps into branch statuses after intervening ensure handlers run.
+Loop bodies and conditions return checked outcomes. Rust classifies jumps
+that target the current loop after intervening ensure handlers run. LLVM
+branches for matching jumps and propagates the remaining Ruby exits.
 
 Literal caches live in the shared runtime, with GC roots and a recursive guard.
 Both backends skip `/o` interpolation after successful initialization, retry it

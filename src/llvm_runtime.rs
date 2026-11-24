@@ -29,6 +29,36 @@ extern "C" {
     fn nat_rust_set_rescued(rescued: bool);
 }
 
+// Keep these values in sync with the LLVM switch and C++ bridge.
+#[repr(u64)]
+pub(crate) enum LoopBranch {
+    Continue = 0,
+    Break = 1,
+    Next = 2,
+    Redo = 3,
+}
+
+/// # Safety
+///
+/// The bridge supplies a live Ruby exception for the duration of the call.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_loop_branch(
+    exception: u64,
+    break_point: i64,
+    next_point: i64,
+    redo_point: i64,
+) -> LoopBranch {
+    if unsafe { nat_rust_matches_jump(exception, break_point) } {
+        LoopBranch::Break
+    } else if unsafe { nat_rust_matches_jump(exception, next_point) } {
+        LoopBranch::Next
+    } else if unsafe { nat_rust_matches_jump(exception, redo_point) } {
+        LoopBranch::Redo
+    } else {
+        LoopBranch::Continue
+    }
+}
+
 struct ExceptionScope {
     env: *mut c_void,
     previous: *mut c_void,

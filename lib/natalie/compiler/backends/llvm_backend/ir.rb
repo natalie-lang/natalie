@@ -90,7 +90,7 @@ module Natalie
           declare i64 @nat_llvm_keyword_rest(ptr, ptr, i64, ptr)
           declare i64 @nat_llvm_pop_keywords(ptr)
           declare void @nat_llvm_hash_merge(ptr, i64, i64)
-          declare i32 @nat_llvm_loop_step(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr, i64, i64, i64)
+          declare i32 @nat_llvm_loop_step_checked(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr, i64, i64, i64, ptr)
           declare void @nat_llvm_redo()
           declare i64 @nat_llvm_catch_return(ptr, i64, ptr, i64)
           declare i64 @nat_llvm_cvar_get(ptr, i64, ptr, i32)
@@ -572,6 +572,11 @@ module Natalie
         def push_checked_call(function, arguments)
           payload = slot('outcome')
           status = value("call i32 @#{function}(#{arguments}, ptr #{payload})")
+          check_outcome(status, payload)
+          push(value("load volatile i64, ptr #{payload}"))
+        end
+
+        def check_outcome(status, payload)
           ok = value("icmp eq i32 #{status}, 0")
           success = name('success')
           exit = name('ruby_exit')
@@ -586,7 +591,6 @@ module Natalie
             emit 'unreachable'
           end
           emit "#{success}:"
-          push(value("load volatile i64, ptr #{payload}"))
         end
 
         def slot(prefix)
