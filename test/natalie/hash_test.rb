@@ -502,6 +502,16 @@ describe 'hash' do
   end
 
   describe '#each' do
+    it 'keeps the outer iteration active after a nested iteration exits' do
+      hash = { a: 1 }
+      hash.each do
+        hash.each { break }
+        -> { hash[:b] = 2 }.should raise_error(RuntimeError, "can't add a new key into hash during iteration")
+      end
+      hash[:b] = 2
+      hash.keys.should == %i[a b]
+    end
+
     it 'can return without leaving the hash in a bad state' do
       def first_key(h)
         h.each { |k, v| return k }
@@ -523,6 +533,23 @@ describe 'hash' do
       rescue StandardError
       end
       -> { hash[:b] = 2 }.should_not raise_error
+    end
+  end
+
+  describe '#delete_if and #keep_if' do
+    %i[delete_if keep_if].each do |method|
+      it "keeps #{method} active after clearing the hash in the block" do
+        hash = { a: 1 }
+        run = -> do
+          hash.public_send(method) do
+            hash.clear
+            hash[:b] = 2
+          end
+        end
+        run.should raise_error(RuntimeError, "can't add a new key into hash during iteration")
+        hash[:b] = 2
+        hash.keys.should == [:b]
+      end
     end
   end
 

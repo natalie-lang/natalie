@@ -213,7 +213,7 @@ void HashObject::put(Env *env, Value key, Value val) {
     if (entry) {
         entry->set_val(val);
     } else {
-        if (m_is_iterating) {
+        if (m_iteration_depth != 0) {
             env->raise("RuntimeError", "can't add a new key into hash during iteration");
         }
         insert_entry(key, hash, val);
@@ -229,7 +229,7 @@ bool HashObject::put_if_absent(Env *env, Value key, Value val) {
     auto hash = generate_key_hash(env, key);
     if (find_entry(env, key, hash))
         return false;
-    if (m_is_iterating)
+    if (m_iteration_depth != 0)
         env->raise("RuntimeError", "can't add a new key into hash during iteration");
 
     insert_entry(key, hash, val);
@@ -257,7 +257,6 @@ Value HashObject::clear(Env *env) {
         nat_rust_hash_clear_links(m_key_list, m_key_list->data_offset());
     nat_rust_hash_table_clear(m_table.data);
     m_key_list = nullptr;
-    m_is_iterating = false;
     return this;
 }
 
@@ -508,15 +507,7 @@ Value HashObject::delete_if(Env *env, Block *block) {
         return send(env, "enum_for"_s, { "delete_if"_s }, size_block);
     }
 
-    assert_not_frozen(env);
-    for (auto &node : *this) {
-        Value args[2] = { node.key(), node.val() };
-        if (block->run(env, Args(2, args), nullptr).is_truthy()) {
-            delete_key(env, node.key(), nullptr);
-        }
-    }
-
-    return this;
+    return iterate(env, block, Iteration::DeleteIf);
 }
 
 Value HashObject::delete_key(Env *env, Value key, Block *block) {
@@ -624,14 +615,35 @@ Value HashObject::each(Env *env, Block *block) {
         return send(env, "enum_for"_s, { "each"_s }, size_block);
     }
 
-    Value block_args[2];
-    set_is_iterating(true);
-    Defer no_longer_iterating([&]() { set_is_iterating(false); });
-    for (HashKey &node : *this) {
-        auto ary = ArrayObject::create({ node.key(), node.val() });
-        Value block_args[1] = { ary };
-        block->run(env, Args(1, block_args), nullptr);
-    }
+    return iterate(env, block, Iteration::Each);
+}
+
+struct HashIterationHandle {
+    HashObject *owner;
+    HashKey *const *head;
+    size_t *depth;
+    size_t data_offset;
+};
+extern "C" Rust::Status nat_rust_hash_iterate(Env *, Block *, const HashIterationHandle *, bool pair_as_array, bool delete_truthy, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_hash_delete_iteration_key(Env *env, HashObject *hash, uint64_t key, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        hash->delete_key(env, nat_llvm_unpack(key), nullptr);
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+Value HashObject::iterate(Env *env, Block *block, Iteration iteration) {
+    if (iteration != Iteration::Each)
+        assert_not_frozen(env);
+    if (!m_key_list)
+        return this;
+    HashIterationHandle handle { this, &m_key_list, &m_iteration_depth, m_key_list->data_offset() };
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_hash_iterate(env, block, &handle, iteration == Iteration::Each, iteration == Iteration::DeleteIf, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
     return this;
 }
 
@@ -700,15 +712,7 @@ Value HashObject::keep_if(Env *env, Block *block) {
         return send(env, "enum_for"_s, { "keep_if"_s }, size_block);
     }
 
-    assert_not_frozen(env);
-    for (auto &node : *this) {
-        Value args[2] = { node.key(), node.val() };
-        if (!block->run(env, Args(2, args), nullptr).is_truthy()) {
-            delete_key(env, node.key(), nullptr);
-        }
-    }
-
-    return this;
+    return iterate(env, block, Iteration::KeepIf);
 }
 
 Value HashObject::to_h(Env *env, Block *block) {
@@ -724,8 +728,8 @@ Value HashObject::to_h(Env *env, Block *block) {
 
     auto copy = HashObject::create();
     Value block_args[2];
-    set_is_iterating(true);
-    Defer no_longer_iterating([&]() { set_is_iterating(false); });
+    ++m_iteration_depth;
+    Defer no_longer_iterating([&]() { --m_iteration_depth; });
     for (auto &node : *this) {
         block_args[0] = node.key();
         block_args[1] = node.val();

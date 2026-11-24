@@ -169,6 +169,9 @@ boundary.
 - HashKey cells hold an inline Rust payload for the key, value, and links.
   Rust advances iterators across removed entries and traces their order
   links so an active iterator can still reach a removed entry's successor.
+- Hash block iteration tracks active cursors with a depth counter. Rust
+  decrements it when iteration finishes or propagates a Ruby exit. Each
+  advance reads the current order links after the callback.
 - Rust owns the Hash bucket array and probes cached hashes and entry links.
   It refreshes a probe after a Ruby equality callback changes the table.
   The C++ Hash cell traces the entry list, and each entry owns its key and

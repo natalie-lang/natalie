@@ -1,4 +1,4 @@
-use crate::array_object::fetch_into_array;
+use crate::array_object::{fetch_into_array, nat_rust_array_pair};
 use crate::{
     nat_rust_visit_cell, nat_rust_visit_value, read_outcome, read_value_outcome, write_outcome, write_value_outcome,
     Block, RubyResult, Status, Value,
@@ -449,6 +449,77 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_next_key(
             return next;
         }
     }
+}
+
+#[repr(C)]
+pub(crate) struct HashIterationHandle {
+    owner: *mut c_void,
+    head: *const *mut c_void,
+    depth: *mut usize,
+    data_offset: usize,
+}
+
+struct HashIteration(*mut usize);
+
+impl Drop for HashIteration {
+    fn drop(&mut self) {
+        unsafe { self.0.write(self.0.read().wrapping_sub(1)) };
+    }
+}
+
+extern "C" {
+    fn nat_rust_hash_delete_iteration_key(
+        env: *mut c_void,
+        hash: *mut c_void,
+        key: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+}
+
+/// # Safety
+///
+/// The handle, its owning Hash, the environment, and the non-null block
+/// must stay live across callbacks. Both outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_iterate(
+    env: *mut c_void,
+    block: *mut c_void,
+    handle: &HashIterationHandle,
+    pair_as_array: bool,
+    delete_truthy: bool,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let mut block = unsafe { Block::new(env, block, native_exception) };
+    let result = (|| {
+        let depth = handle.depth;
+        unsafe { depth.write(depth.read().wrapping_add(1)) };
+        let _iteration = HashIteration(depth);
+        let mut node = unsafe { handle.head.read() };
+        let mut payload = 0;
+        while !node.is_null() {
+            let data = unsafe { key_data(node, handle.data_offset) };
+            let key = unsafe { (*data).key };
+            let value = unsafe { (*data).value };
+            if pair_as_array {
+                let status = unsafe { nat_rust_array_pair(key, value, native_exception, &mut payload) };
+                let pair = read_value_outcome(status, payload)?;
+                block.run(&[pair])?;
+            } else if block.run(&[key, value])?.is_truthy() == delete_truthy {
+                let status = unsafe {
+                    nat_rust_hash_delete_iteration_key(
+                        env, handle.owner, key, native_exception, &mut payload,
+                    )
+                };
+                read_outcome(status, payload)?;
+            }
+            let head = unsafe { handle.head.read() };
+            node = unsafe { nat_rust_hash_next_key(head, node, handle.data_offset) };
+        }
+        Ok(0)
+    })();
+    unsafe { write_outcome(result, payload) }
 }
 
 // These entry points require initialized storage except when writing the

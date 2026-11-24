@@ -102,9 +102,6 @@ public:
     Value compact(Env *);
     Value compact_in_place(Env *);
 
-    bool is_iterating() const { return m_is_iterating; }
-    void set_is_iterating(bool is_iterating) { m_is_iterating = is_iterating; }
-
     class iterator {
     public:
         iterator(HashKey *key, const HashObject *hash)
@@ -222,6 +219,10 @@ private:
     void insert_entry(Value, nat_int_t, Value);
     HashKey *find_entry(Env *, Value, size_t);
     nat_int_t generate_key_hash(Env *, Value) const;
+    enum class Iteration { Each,
+        DeleteIf,
+        KeepIf };
+    Value iterate(Env *, Block *, Iteration);
 
     struct Table {
         Table();
@@ -235,7 +236,7 @@ private:
 
     HashKey *m_key_list { nullptr };
     Table m_table;
-    bool m_is_iterating { false };
+    size_t m_iteration_depth { 0 };
     bool m_is_comparing_by_identity { false };
     bool m_is_ruby2_keywords_hash { false };
     // Inline storage for HashDefault in src/hash_object.rs.

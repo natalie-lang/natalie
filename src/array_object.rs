@@ -240,7 +240,7 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_array_pair(
+    pub(crate) fn nat_rust_array_pair(
         first: Value,
         second: Value,
         native_exception: *mut c_void,
