@@ -545,6 +545,8 @@ Value ArrayObject::at(Env *env, Value index) {
 struct ArrayHandle {
     ArrayObject *owner;
     ArrayStorage *storage;
+
+    static ArrayHandle from(ArrayObject *array) { return { array, &array->m_vector }; }
 };
 
 Value ArrayObject::initialize_copy(Env *env, Value other) {
@@ -1198,6 +1200,55 @@ Value ArrayObject::uniq_in_place(Env *env, Block *block) {
     auto *values = hash->values(env).as_array();
     install_array_storage(env, receiver, { values, &values->m_vector });
     return this;
+}
+
+extern "C" Rust::Status nat_rust_array_union(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const ArrayHandle *, const Args *, size_t, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_array_union_convert(Env *env, const Args *args, size_t index, ArrayObject *staged, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto *source = (*args)[index].to_ary(env);
+        staged->push(source);
+        return source->size();
+    },
+        native_exception, payload);
+}
+
+extern "C" void nat_rust_array_union_handle(uint64_t array, ArrayHandle *handle) noexcept {
+    *handle = ArrayHandle::from(nat_llvm_unpack(array).as_array());
+}
+
+extern "C" Rust::Status nat_rust_array_union_prepare(bool small, ArrayHandle *result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        if (!small)
+            return nat_llvm_pack(HashObject::create());
+        *result = ArrayHandle::from(ArrayObject::create());
+        return nat_llvm_pack(result->owner);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_array_union_values(Env *env, HashObject *hash, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(hash->values(env)); }, native_exception, payload);
+}
+
+static Value union_arrays(Env *env, const ArrayHandle &receiver, const ArrayHandle *other, const ArrayHandle *staged, const Args *args, size_t count) {
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_array_union(env, &native_exception, &receiver, other, staged, args, count, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
+Value ArrayObject::union_of(Env *env, Value other) {
+    auto right = ArrayHandle::from(other.to_ary(env));
+    return union_arrays(env, ArrayHandle::from(this), &right, nullptr, nullptr, 0);
+}
+
+Value ArrayObject::union_of(Env *env, Args &&args) {
+    auto receiver = ArrayHandle::from(this);
+    if (args.size() == 0)
+        return union_arrays(env, receiver, nullptr, nullptr, nullptr, 0);
+    auto staged = ArrayHandle::from(ArrayObject::create(args.size()));
+    return union_arrays(env, receiver, nullptr, &staged, &args, args.size());
 }
 
 Value ArrayObject::sort(Env *env, Block *block) {

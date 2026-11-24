@@ -571,41 +571,6 @@ bool ArrayObject::intersects(Env *env, Value arg) {
     return false;
 }
 
-Value ArrayObject::union_of(Env *env, Value arg) {
-    if (!arg.is_array())
-        env->raise("TypeError", "no implicit conversion of {} into Array", arg.klass()->inspect_module());
-
-    auto *result = ArrayObject::create();
-    auto add_value = [&result, &env](Value &val) {
-        if (!result->include(env, val)) {
-            result->push(val);
-        }
-    };
-
-    for (auto &val : *this) {
-        add_value(val);
-    }
-
-    auto *other_array = arg.as_array();
-    for (auto &val : *other_array) {
-        add_value(val);
-    }
-
-    return result;
-}
-
-Value ArrayObject::union_of(Env *env, Args &&args) {
-    auto *result = ArrayObject::create(m_vector);
-
-    // TODO: we probably want to make | call this instead of this way for optimization
-    for (size_t i = 0; i < args.size(); i++) {
-        auto arg = args[i];
-        result = result->union_of(env, arg).as_array();
-    }
-
-    return result;
-}
-
 Value ArrayObject::fetch_values(Env *env, Args &&args, Block *block) {
     const auto size = args.size();
     auto result = new ArrayObject { size };

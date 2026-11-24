@@ -2392,6 +2392,25 @@ describe 'array' do
   end
 
   describe '#union' do
+    it 'removes duplicates when called without arguments' do
+      [1, 1, 2, 1.0].union.should == [1, 2, 1.0]
+    end
+
+    it 'coerces every operand before collecting values' do
+      receiver = [:receiver]
+      contents = [:before]
+      first = Object.new
+      second = Object.new
+      first.define_singleton_method(:to_ary) { contents }
+      second.define_singleton_method(:to_ary) do
+        receiver << :added
+        contents.replace([:after])
+        [:last]
+      end
+
+      receiver.union(first, second).should == %i[receiver added after last]
+    end
+
     it 'should give a copy of self when no arguments given' do
       a = [1, 2, 3]
       b = a.union
@@ -2429,6 +2448,15 @@ describe 'array' do
   end
 
   describe '#|' do
+    it 'uses the incoming value as the receiver of eql? for small inputs' do
+      first = Object.new
+      second = Object.new
+      second.define_singleton_method(:eql?) { |other| other.equal?(first) }
+      second.define_singleton_method(:hash) { raise 'unexpected hash' }
+
+      ([first] | [second]).should == [first]
+    end
+
     it 'should give empty array only if both empty' do
       ([] | []).should == []
     end

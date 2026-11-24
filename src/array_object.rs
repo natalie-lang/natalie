@@ -15,6 +15,27 @@ enum Comparison {
 }
 
 extern "C" {
+    fn nat_rust_array_union_convert(
+        env: *mut c_void,
+        args: *const c_void,
+        index: usize,
+        staged: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_array_union_handle(array: Value, handle: *mut ArrayHandle);
+    fn nat_rust_array_union_prepare(
+        small: bool,
+        result: *mut ArrayHandle,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_array_union_values(
+        env: *mut c_void,
+        hash: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_array_uniq_insert(
         env: *mut c_void,
         hash: *mut c_void,
@@ -200,6 +221,112 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+}
+
+fn append_union_operand(
+    operand: &ArrayHandle,
+    result: &ArrayHandle,
+    block: &mut Block,
+    hash: *mut c_void,
+) -> RubyResult<()> {
+    if !hash.is_null() {
+        collect_unique(operand, block, hash)?;
+        return Ok(());
+    }
+
+    let mut index = 0;
+    while let Some(item) = operand.get(index) {
+        let mut candidate = 0;
+        while let Some(existing) = result.get(candidate) {
+            if elements_equal(block.env, block.native_exception, item, existing, Comparison::Eql)? {
+                break;
+            }
+            candidate = candidate.wrapping_add(1);
+        }
+        if candidate == result.len() {
+            result.store(block, candidate, item)?;
+        }
+        index = index.wrapping_add(1);
+    }
+    Ok(())
+}
+
+fn union(
+    receiver: &ArrayHandle,
+    other: Option<&ArrayHandle>,
+    staged: Option<&ArrayHandle>,
+    args: *const c_void,
+    count: usize,
+    block: &mut Block,
+) -> RubyResult<Value> {
+    const SMALL_ARRAY_LEN: usize = 16;
+    let mut total = receiver.len();
+    let mut payload = 0;
+    if let Some(other) = other {
+        total = total.saturating_add(other.len());
+    }
+    if let Some(staged) = staged {
+        let mut index = 0;
+        while index < count {
+            let status = unsafe {
+                nat_rust_array_union_convert(
+                    block.env, args, index, staged.owner, block.native_exception, &mut payload,
+                )
+            };
+            total = total.saturating_add(read_outcome(status, payload)? as usize);
+            index = index.wrapping_add(1);
+        }
+    }
+
+    let small = total <= SMALL_ARRAY_LEN;
+    let mut result = ArrayHandle { owner: core::ptr::null_mut(), storage: core::ptr::null_mut() };
+    let status = unsafe {
+        nat_rust_array_union_prepare(small, &mut result, block.native_exception, &mut payload)
+    };
+    let owner = read_value_outcome(status, payload)?;
+    let hash = if small { core::ptr::null_mut() } else { owner.to_bits() as *mut c_void };
+    append_union_operand(receiver, &result, block, hash)?;
+    if let Some(other) = other {
+        append_union_operand(other, &result, block, hash)?;
+    }
+    if let Some(staged) = staged {
+        let mut index = 0;
+        while let Some(array) = staged.get(index) {
+            let mut operand = ArrayHandle { owner: core::ptr::null_mut(), storage: core::ptr::null_mut() };
+            unsafe { nat_rust_array_union_handle(array, &mut operand) };
+            append_union_operand(&operand, &result, block, hash)?;
+            index = index.wrapping_add(1);
+        }
+    }
+
+    if small {
+        return Ok(owner);
+    }
+    let status = unsafe {
+        nat_rust_array_union_values(block.env, hash, block.native_exception, &mut payload)
+    };
+    read_value_outcome(status, payload)
+}
+
+/// # Safety
+/// The receiver, environment, and any non-null handles must stay live.
+/// For a variadic call, the staged array must be empty and the argument
+/// frame must contain count entries. Both outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_union(
+    env: *mut c_void,
+    native_exception: *mut c_void,
+    receiver: *const ArrayHandle,
+    other: *const ArrayHandle,
+    staged: *const ArrayHandle,
+    args: *const c_void,
+    count: usize,
+    payload: *mut u64,
+) -> Status {
+    let mut block = unsafe { Block::new(env, core::ptr::null_mut(), native_exception) };
+    let (receiver, other, staged) = unsafe { (&*receiver, other.as_ref(), staged.as_ref()) };
+    let result = union(receiver, other, staged, args, count, &mut block);
+    unsafe { write_value_outcome(result, payload) }
 }
 
 fn collect_unique(array: &ArrayHandle, block: &mut Block, hash: *mut c_void) -> RubyResult<usize> {

@@ -217,6 +217,7 @@ public:
     }
 
 private:
+    friend struct ArrayHandle;
     static ArrayObject *create(const ArrayStorage &other) {
         std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
         return new ArrayObject(other);
