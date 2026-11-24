@@ -1,5 +1,5 @@
 use crate::{
-    args::nat_rust_argc_matches, llvm_runtime::nat_rust_matches_jump, nat_rust_visit_cell,
+    args::nat_rust_argc_matches, exception_object::{is_return_jump, matches_jump}, nat_rust_visit_cell,
     nat_rust_visit_value, Status, Value,
 };
 use core::ffi::{c_char, c_int, c_void, CStr};
@@ -238,7 +238,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_is_return_jump(exception: u64) -> bool;
     fn nat_rust_method_exit_value(
         env: *mut c_void,
         exception: u64,
@@ -431,9 +430,9 @@ pub(crate) unsafe extern "C" fn nat_rust_finish_method(
         let exception = unsafe { payload.read() };
         // Block-backed methods can accept a return without a specific token.
         let matches_return = if return_point == -1 {
-            unsafe { nat_rust_is_return_jump(exception) }
+            unsafe { is_return_jump(exception) }
         } else {
-            return_point > 0 && unsafe { nat_rust_matches_jump(exception, return_point) }
+            return_point > 0 && unsafe { matches_jump(exception, return_point) }
         };
         if matches_return {
             return unsafe { nat_rust_method_exit_value(env, exception, native_exception, payload) };

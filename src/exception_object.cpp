@@ -1,6 +1,43 @@
 #include "natalie.hpp"
+#include "natalie/llvm_runtime.hpp"
+#include "natalie/rust_runtime.hpp"
+#include <cstddef>
+#include <type_traits>
 
 namespace Natalie {
+
+static_assert(std::is_standard_layout_v<Rust::ExceptionData>);
+static_assert(sizeof(Rust::ExceptionData) == 56);
+static_assert(alignof(Rust::ExceptionData) == 8);
+static_assert(offsetof(Rust::ExceptionData, break_point) == 40);
+static_assert(offsetof(Rust::ExceptionData, jump_type) == 48);
+static_assert(static_cast<int>(LocalJumpErrorType::Return) == 1
+    && static_cast<int>(LocalJumpErrorType::None) == 2);
+
+extern "C" void nat_rust_init_exception_data(Rust::ExceptionData *, uint64_t) noexcept;
+extern "C" void nat_rust_copy_exception_data(Rust::ExceptionData *, const Rust::ExceptionData *) noexcept;
+extern "C" bool nat_rust_exception_matches_jump(const Rust::ExceptionData *, int64_t) noexcept;
+extern "C" Rust::Status nat_rust_trace_exception_data(const Rust::ExceptionData *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
+
+ExceptionObject::ExceptionObject()
+    : ExceptionObject { GlobalEnv::the()->Object()->const_fetch("Exception"_s).as_class() } { }
+
+ExceptionObject::ExceptionObject(ClassObject *klass)
+    : ExceptionObject { klass, Value::nil() } { }
+
+ExceptionObject::ExceptionObject(ClassObject *klass, Value message)
+    : Object { Object::Type::Exception, klass } {
+    nat_rust_init_exception_data(&m_data, nat_llvm_pack(message));
+}
+
+ExceptionObject::ExceptionObject(const ExceptionObject &other)
+    : Object { other } {
+    nat_rust_copy_exception_data(&m_data, &other.m_data);
+}
+
+extern "C" const Rust::ExceptionData *nat_rust_exception_data(const ExceptionObject *exception) noexcept {
+    return &exception->m_data;
+}
 
 ExceptionObject *ExceptionObject::create_for_raise(Env *env, Args &&args, ExceptionObject *current_exception) {
     auto kwargs = args.pop_keyword_hash();
@@ -116,12 +153,12 @@ Value ExceptionObject::inspect(Env *env) {
 }
 
 StringObject *ExceptionObject::to_s(Env *env) {
-    if (m_message.is_nil()) {
+    if (m_data.message.is_nil()) {
         return StringObject::create(m_klass->inspect_module());
-    } else if (m_message.is_string()) {
-        return m_message.as_string();
+    } else if (m_data.message.is_string()) {
+        return m_data.message.as_string();
     }
-    auto msgstr = m_message.send(env, "to_s"_s);
+    auto msgstr = m_data.message.send(env, "to_s"_s);
     msgstr.assert_type(env, Object::Type::String, "String");
     return msgstr.as_string();
 }
@@ -155,19 +192,19 @@ Value ExceptionObject::detailed_message(Env *env, Args &&args) {
 }
 
 Value ExceptionObject::backtrace(Env *env) {
-    if (!m_backtrace && !m_backtrace_value)
+    if (!m_data.backtrace && !m_data.backtrace_value)
         return Value::nil();
-    if (!m_backtrace_value)
-        m_backtrace_value = m_backtrace->to_ruby_array();
-    return m_backtrace_value;
+    if (!m_data.backtrace_value)
+        m_data.backtrace_value = m_data.backtrace->to_ruby_array();
+    return m_data.backtrace_value;
 }
 
 Value ExceptionObject::backtrace_locations() {
-    if (!m_backtrace)
+    if (!m_data.backtrace)
         return Value::nil();
-    if (!m_backtrace_locations)
-        m_backtrace_locations = m_backtrace->to_ruby_backtrace_locations_array();
-    return m_backtrace_locations;
+    if (!m_data.backtrace_locations)
+        m_data.backtrace_locations = m_data.backtrace->to_ruby_backtrace_locations_array();
+    return m_data.backtrace_locations;
 }
 
 Value ExceptionObject::set_backtrace(Env *env, Value backtrace) {
@@ -176,16 +213,16 @@ Value ExceptionObject::set_backtrace(Env *env, Value backtrace) {
             if (!element.is_string())
                 env->raise("TypeError", "backtrace must be Array of String");
         }
-        m_backtrace_value = backtrace.as_array();
+        m_data.backtrace_value = backtrace.as_array();
     } else if (backtrace.is_string()) {
-        m_backtrace_value = ArrayObject::create({ backtrace });
+        m_data.backtrace_value = ArrayObject::create({ backtrace });
     } else if (backtrace.is_nil()) {
-        m_backtrace_value = nullptr;
+        m_data.backtrace_value = nullptr;
         return Value::nil();
     } else {
         env->raise("TypeError", "backtrace must be Array of String");
     }
-    return m_backtrace_value;
+    return m_data.backtrace_value;
 }
 
 Value ExceptionObject::match_rescue_array(Env *env, Value ary) {
@@ -200,7 +237,7 @@ Value ExceptionObject::match_rescue_array(Env *env, Value ary) {
                 match_local_jump_error = true;
         }
     }
-    if (!match_local_jump_error && m_local_jump_error_type != LocalJumpErrorType::None)
+    if (!match_local_jump_error && m_data.jump_type != LocalJumpErrorType::None)
         return Value::False();
 
     for (auto klass : *ary.as_array()) {
@@ -211,18 +248,15 @@ Value ExceptionObject::match_rescue_array(Env *env, Value ary) {
 }
 
 bool ExceptionObject::is_local_jump_error_with_break_point(nat_int_t match_break_point) const {
-    if (m_local_jump_error_type == LocalJumpErrorType::None) return false;
-    if (m_break_point == 0) return false;
-    return m_break_point == match_break_point;
+    return nat_rust_exception_matches_jump(&m_data, match_break_point);
 }
 
 void ExceptionObject::visit_children(Visitor &visitor) const {
     Object::visit_children(visitor);
-    visitor.visit(m_message);
-    visitor.visit(m_backtrace);
-    visitor.visit(m_backtrace_value);
-    visitor.visit(m_backtrace_locations);
-    visitor.visit(m_cause);
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_trace_exception_data(&m_data, &visitor, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
 }
 
 }

@@ -463,6 +463,7 @@ file 'build/rust_runtime.rs.o' => %w[
        src/bsearch.rs
        src/constant.rs
        src/env.rs
+       src/exception_object.rs
        src/gc.rs
        src/hash_object.rs
        src/kernel_module.rs

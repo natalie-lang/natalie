@@ -7,6 +7,7 @@ mod block;
 mod bsearch;
 mod constant;
 mod env;
+mod exception_object;
 mod gc;
 mod hash_object;
 mod kernel_module;

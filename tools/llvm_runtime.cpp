@@ -477,10 +477,6 @@ extern "C" void nat_rust_restore_exception(Env *env, ExceptionObject *previous) 
     env->set_exception(previous);
 }
 
-extern "C" bool nat_rust_matches_jump(uint64_t payload, int64_t point) noexcept {
-    return reinterpret_cast<ExceptionObject *>(payload)->is_local_jump_error_with_break_point(point);
-}
-
 extern "C" void nat_rust_set_rescued(bool rescued) noexcept {
     GlobalEnv::the()->set_rescued(rescued);
 }

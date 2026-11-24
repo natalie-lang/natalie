@@ -1,4 +1,5 @@
 use crate::{
+    exception_object::matches_jump,
     read_outcome, read_value_outcome, write_value_outcome, ExceptionScope, RubyExit, RubyResult,
     Status, Value,
 };
@@ -26,7 +27,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    pub(crate) fn nat_rust_matches_jump(exception: u64, point: i64) -> bool;
     fn nat_rust_set_rescued(rescued: bool);
 }
 
@@ -40,7 +40,7 @@ pub(crate) unsafe extern "C" fn nat_rust_matches_file_return(
     point: i64,
 ) -> bool {
     matches!(read_outcome(status, payload), Err(RubyExit::Exception(exception))
-        if unsafe { nat_rust_matches_jump(exception, point) })
+        if unsafe { matches_jump(exception, point) })
 }
 
 // Keep these values in sync with the LLVM switch and C++ bridge.
@@ -62,11 +62,11 @@ pub(crate) unsafe extern "C" fn nat_rust_loop_branch(
     next_point: i64,
     redo_point: i64,
 ) -> LoopBranch {
-    if unsafe { nat_rust_matches_jump(exception, break_point) } {
+    if unsafe { matches_jump(exception, break_point) } {
         LoopBranch::Break
-    } else if unsafe { nat_rust_matches_jump(exception, next_point) } {
+    } else if unsafe { matches_jump(exception, next_point) } {
         LoopBranch::Next
-    } else if unsafe { nat_rust_matches_jump(exception, redo_point) } {
+    } else if unsafe { matches_jump(exception, redo_point) } {
         LoopBranch::Redo
     } else {
         LoopBranch::Continue
@@ -129,7 +129,7 @@ impl Region {
                     return Ok(value);
                 }
                 Err(RubyExit::Exception(jump))
-                    if unsafe { nat_rust_matches_jump(jump, retry_point) } =>
+                    if unsafe { matches_jump(jump, retry_point) } =>
                 {
                     continue;
                 }

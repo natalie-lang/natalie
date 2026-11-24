@@ -125,10 +125,6 @@ String Method::original_name() const {
     return nat_rust_root_method(this)->name();
 }
 
-extern "C" bool nat_rust_is_return_jump(uint64_t exception) noexcept {
-    return reinterpret_cast<ExceptionObject *>(exception)->local_jump_error_type() == LocalJumpErrorType::Return;
-}
-
 extern "C" Rust::Status nat_rust_method_exit_value(Env *env, uint64_t exception, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] { return nat_llvm_pack(reinterpret_cast<ExceptionObject *>(exception)->send(env, "exit_value"_s)); }, native_exception, payload);
 }

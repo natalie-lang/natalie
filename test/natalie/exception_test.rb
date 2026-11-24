@@ -1,5 +1,30 @@
 require_relative '../spec_helper'
 
+describe 'Exception#dup' do
+  it 'keeps the copied message, cause, and explicit backtrace across collection' do
+    build_copy =
+      lambda do
+        cause = RuntimeError.new(String.new('the cause'))
+        begin
+          raise RuntimeError, String.new('the copy'), cause: cause
+        rescue RuntimeError => original
+          original.set_backtrace([String.new('original.rb:1')])
+          original.dup
+        end
+      end
+    fiber =
+      Fiber.new do
+        copy = build_copy.call
+        Fiber.yield(:paused)
+        [copy.message, copy.cause.message, copy.backtrace]
+      end
+
+    fiber.resume.should == :paused
+    GC.start
+    fiber.resume.should == ['the copy', 'the cause', ['original.rb:1']]
+  end
+end
+
 describe '$@' do
   it 'returns nil if no exception has been thrown' do
     $@.should be_nil

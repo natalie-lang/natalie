@@ -1,0 +1,131 @@
+use crate::{nat_rust_visit_cell, nat_rust_visit_value, Status, Value};
+use core::ffi::{c_int, c_void};
+use core::ptr::null_mut;
+
+const RETURN_JUMP: c_int = 1;
+const NO_JUMP: c_int = 2;
+
+// Native methods access these fields until exception methods move to Rust.
+#[repr(C)]
+pub(crate) struct ExceptionData {
+    message: Value,
+    backtrace: *mut c_void,
+    backtrace_value: *mut c_void,
+    backtrace_locations: *mut c_void,
+    cause: *mut c_void,
+    break_point: i64,
+    jump_type: c_int,
+}
+
+const _: () = assert!(core::mem::size_of::<ExceptionData>() == 56);
+const _: () = assert!(core::mem::align_of::<ExceptionData>() == 8);
+const _: () = assert!(core::mem::offset_of!(ExceptionData, break_point) == 40);
+const _: () = assert!(core::mem::offset_of!(ExceptionData, jump_type) == 48);
+
+extern "C" {
+    fn nat_rust_exception_data(exception: *const c_void) -> *const ExceptionData;
+}
+
+impl ExceptionData {
+    fn new(message: Value) -> Self {
+        Self {
+            message,
+            backtrace: null_mut(),
+            backtrace_value: null_mut(),
+            backtrace_locations: null_mut(),
+            cause: null_mut(),
+            break_point: 0,
+            jump_type: NO_JUMP,
+        }
+    }
+
+    fn matches_jump(&self, target: i64) -> bool {
+        self.jump_type != NO_JUMP && self.break_point != 0 && self.break_point == target
+    }
+}
+
+/// # Safety
+///
+/// The destination must be writable native exception payload storage.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_init_exception_data(
+    destination: *mut ExceptionData,
+    message: Value,
+) {
+    unsafe { destination.write(ExceptionData::new(message)) };
+}
+
+/// # Safety
+///
+/// The source must be live and the destination writable storage for the copy.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_copy_exception_data(
+    destination: *mut ExceptionData,
+    source: *const ExceptionData,
+) {
+    let source = unsafe { &*source };
+    // An exception copy retains its Ruby state and starts with no jump target.
+    unsafe {
+        destination.write(ExceptionData {
+            backtrace: source.backtrace,
+            backtrace_value: source.backtrace_value,
+            backtrace_locations: source.backtrace_locations,
+            cause: source.cause,
+            ..ExceptionData::new(source.message)
+        })
+    };
+}
+
+/// # Safety
+///
+/// The payload must belong to a live exception.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_exception_matches_jump(
+    data: *const ExceptionData,
+    target: i64,
+) -> bool {
+    unsafe { (*data).matches_jump(target) }
+}
+
+/// # Safety
+///
+/// The payload must identify a live native ExceptionObject.
+pub(crate) unsafe fn matches_jump(payload: u64, target: i64) -> bool {
+    let data = unsafe { nat_rust_exception_data(payload as *const c_void) };
+    unsafe { (*data).matches_jump(target) }
+}
+
+/// # Safety
+///
+/// The payload must identify a live native ExceptionObject.
+pub(crate) unsafe fn is_return_jump(payload: u64) -> bool {
+    let data = unsafe { nat_rust_exception_data(payload as *const c_void) };
+    unsafe { (*data).jump_type == RETURN_JUMP }
+}
+
+/// # Safety
+///
+/// The payload and visitor must be live and the outcome slots valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_trace_exception_data(
+    data: *const ExceptionData,
+    visitor: *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let data = unsafe { &*data };
+    let status = unsafe { nat_rust_visit_value(visitor, data.message, native_exception, payload) };
+    if !matches!(status, Status::Ok) {
+        return status;
+    }
+    let mut children: &[*mut c_void] =
+        &[data.backtrace, data.backtrace_value, data.backtrace_locations, data.cause];
+    while let Some((&child, rest)) = children.split_first() {
+        let status = unsafe { nat_rust_visit_cell(visitor, child, native_exception, payload) };
+        if !matches!(status, Status::Ok) {
+            return status;
+        }
+        children = rest;
+    }
+    Status::Ok
+}

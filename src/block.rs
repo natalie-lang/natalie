@@ -1,5 +1,5 @@
 use crate::{
-    llvm_runtime::nat_rust_matches_jump, nat_rust_visit_cell, nat_rust_visit_value, Status, Value,
+    exception_object::matches_jump, nat_rust_visit_cell, nat_rust_visit_value, Status, Value,
 };
 use core::ffi::c_void;
 
@@ -120,7 +120,7 @@ pub(crate) unsafe extern "C" fn nat_rust_is_block_redo(
     redo_point: i64,
 ) -> bool {
     matches!(status, Status::RubyException)
-        && unsafe { nat_rust_matches_jump(payload, redo_point) }
+        && unsafe { matches_jump(payload, redo_point) }
 }
 
 /// # Safety
@@ -132,9 +132,9 @@ pub(crate) unsafe extern "C" fn nat_rust_block_jump(
     redo_point: i64,
     return_point: i64,
 ) -> BlockJump {
-    if redo_point != 0 && unsafe { nat_rust_matches_jump(exception, redo_point) } {
+    if redo_point != 0 && unsafe { matches_jump(exception, redo_point) } {
         BlockJump::Redo
-    } else if return_point != 0 && unsafe { nat_rust_matches_jump(exception, return_point) } {
+    } else if return_point != 0 && unsafe { matches_jump(exception, return_point) } {
         BlockJump::Return
     } else {
         BlockJump::Propagate

@@ -180,6 +180,9 @@ boundary.
   the uncaught-throw error.
 - The throw cell holds a Rust payload for the tag and optional value.
   Rust reads and traces both through the native cell bridge.
+- Exception cells use a shared payload initialized, copied, and traced in
+  Rust. It holds the message, backtrace links, cause, and jump metadata.
+  Rust reads it directly when checked exits match a jump target.
 - Rust orders lexical, namespace, and top-level constant searches and walks
   ancestor chains for inherited constants. The bridge owns table access,
   constant diagnostics, and autoload callback invocation. Rust removes an
