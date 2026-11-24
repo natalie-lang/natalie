@@ -170,15 +170,7 @@ fn slice_bounds(
             end
         }
         SLICE_INCLUSIVE | SLICE_EXCLUSIVE => {
-            let end = if end < 0 {
-                end.wrapping_add(size as i64)
-            } else {
-                end
-            };
-            // MRI forms the signed exclusive endpoint before clamping length.
-            end.wrapping_add(i64::from(end_kind == SLICE_INCLUSIVE))
-                .wrapping_sub(start as i64)
-                .max(0)
+            range_width(size, start as i64, end, end_kind == SLICE_INCLUSIVE)
         }
         _ => return Err(SliceResult::Invalid),
     };
@@ -187,6 +179,132 @@ fn slice_bounds(
     }
     let count = (length as u64).min(size.wrapping_sub(start) as u64) as usize;
     Ok(SliceBounds { start, count })
+}
+
+fn range_width(size: usize, start: i64, end: i64, inclusive: bool) -> i64 {
+    let end = if end < 0 { end.wrapping_add(size as i64) } else { end };
+    // MRI forms the signed exclusive endpoint before clamping length.
+    end.wrapping_add(i64::from(inclusive)).wrapping_sub(start).max(0)
+}
+
+fn assignment_start(size: usize, start: i64) -> Option<usize> {
+    if start < 0 {
+        resolve_index(size, start)
+    } else {
+        usize::try_from(start).ok()
+    }
+}
+
+/// # Safety
+///
+/// Both output slots must be writable. Size is the length of a live array.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_assignment_range(
+    size: usize,
+    start: i64,
+    end: i64,
+    inclusive: bool,
+    resolved: *mut i64,
+    width: *mut i64,
+) -> bool {
+    let Some(start) = assignment_start(size, start) else {
+        return false;
+    };
+    unsafe {
+        resolved.write(start as i64);
+        width.write(range_width(size, start as i64, end, inclusive));
+    }
+    true
+}
+
+#[repr(u8)]
+pub(crate) enum AssignmentResult {
+    Ok = 0,
+    NegativeLength = 1,
+    StartOutOfRange = 2,
+    IndexTooLarge = 3,
+    ArrayTooLarge = 4,
+    Frozen = 5,
+}
+
+/// # Safety
+///
+/// The receiver must be live and exclusively accessible. A non-null
+/// replacement is either the receiver itself or a distinct live buffer
+/// that stays unchanged for the duration of the splice.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_storage_splice(
+    storage: *mut ArrayStorage,
+    start: i64,
+    width: i64,
+    replacement: *const ArrayStorage,
+    scalar: Value,
+    frozen: bool,
+) -> AssignmentResult {
+    if width < 0 {
+        return AssignmentResult::NegativeLength;
+    }
+    let size = unsafe { (*storage).size };
+    let Some(start) = assignment_start(size, start) else {
+        return AssignmentResult::StartOutOfRange;
+    };
+    if start >= MAX_CAPACITY {
+        return AssignmentResult::IndexTooLarge;
+    }
+    let (mut source, count) = if replacement.is_null() {
+        (ptr::addr_of!(scalar), 1)
+    } else {
+        unsafe { ((*replacement).data.cast_const(), (*replacement).size) }
+    };
+    let remaining = size.saturating_sub(start);
+    let removed = (width as u64).min(remaining as u64) as usize;
+    let tail = remaining.wrapping_sub(removed);
+    // Each summand is bounded by MAX_CAPACITY, which is smaller than usize::MAX / 3.
+    let after_replacement = start.wrapping_add(count);
+    let new_size = after_replacement.wrapping_add(tail);
+    if new_size > MAX_CAPACITY {
+        return AssignmentResult::ArrayTooLarge;
+    }
+    if frozen {
+        return AssignmentResult::Frozen;
+    }
+
+    let mut snapshot = ptr::null_mut();
+    if count != 0 && ptr::eq(storage, replacement) {
+        // Growing the receiver or moving its tail would invalidate this source.
+        snapshot = unsafe { realloc(ptr::null_mut(), byte_len(count)) };
+        if snapshot.is_null() {
+            unsafe { abort() };
+        }
+        unsafe { memcpy(snapshot, source.cast(), byte_len(count)) };
+        source = snapshot.cast();
+    }
+
+    let storage = unsafe { &mut *storage };
+    storage.grow(new_size);
+    if tail != 0 && count != removed {
+        let after_removed = start.wrapping_add(removed);
+        unsafe {
+            memmove(
+                storage.data.add(after_replacement).cast(),
+                storage.data.add(after_removed).cast(),
+                byte_len(tail),
+            )
+        };
+    }
+    let mut index = size;
+    while index < start {
+        unsafe { storage.data.add(index).write(Value::NIL) };
+        index = index.wrapping_add(1);
+    }
+    if count != 0 {
+        unsafe { memcpy(storage.data.add(start).cast(), source.cast(), byte_len(count)) };
+    }
+    storage.size = new_size;
+    if !snapshot.is_null() {
+        unsafe { free(snapshot) };
+    }
+    AssignmentResult::Ok
 }
 
 /// # Safety

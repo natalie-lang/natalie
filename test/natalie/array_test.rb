@@ -774,6 +774,72 @@ describe 'array' do
   end
 
   describe '[]=' do
+    it 'snapshots a self replacement before growing and shifting the receiver' do
+      array = Array.new(40) { |index| index }
+      original = array.dup
+      array[2, 2] = array
+      array.should == [0, 1] + original + original.drop(4)
+    end
+
+    it 'stores the original replacement as a scalar if to_ary returns nil' do
+      array = [1, 2, 3]
+      value = Object.new
+      value.define_singleton_method(:to_ary) { nil }
+      array[1, 1] = value
+      array[1].should equal(value)
+    end
+
+    it 'resolves numeric and range starts at the appropriate stage of replacement coercion' do
+      array = [1, 2, 3, 4]
+      value = Object.new
+      value.define_singleton_method(:to_ary) do
+        array.replace([5, 6, 7])
+        [8]
+      end
+
+      array[-2, 1] = value
+      array.should == [5, 8, 7]
+      array.replace([1, 2, 3, 4])
+      array[-2..-2] = value
+      array.should == [5, 6, 8]
+    end
+
+    it 'checks whether replacement coercion froze the receiver' do
+      array = [1, 2, 3]
+      value = Object.new
+      value.define_singleton_method(:to_ary) do
+        array.freeze
+        [4]
+      end
+
+      -> { array[1, 1] = value }.should raise_error(FrozenError)
+      array.should == [1, 2, 3]
+    end
+
+    it 'resolves range bounds against the length before coercing the endpoints' do
+      array = [1, 2, 3, 4]
+      first = Object.new
+      last = Object.new
+      first.define_singleton_method(:<=>) { |_| 0 }
+      first.define_singleton_method(:to_int) do
+        array.pop
+        -2
+      end
+      last.define_singleton_method(:to_int) do
+        array.pop
+        -1
+      end
+
+      array[Range.new(first, last)] = [8]
+      array.should == [1, 2, 8]
+    end
+
+    it 'rejects an index that cannot fit in the buffer' do
+      array = [1, 2, 3]
+      -> { array[9_223_372_036_854_775_807] = 4 }.should raise_error(IndexError)
+      array.should == [1, 2, 3]
+    end
+
     context 'given a single number argument' do
       it 'replaces the item at the given index' do
         a = [1, 2, 3, 4, 5, 6]
