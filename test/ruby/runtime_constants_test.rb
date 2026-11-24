@@ -3,6 +3,33 @@ require_relative '../support/runtime_test_helper'
 class RuntimeConstantsTest < Minitest::Test
   include RuntimeTestHelper
 
+  def test_const_defined_loads_intermediate_autoloads_but_not_the_final_entry
+    Dir.mktmpdir('natalie-constant-defined') do |dir|
+      intermediate = File.join(dir, 'intermediate.rb')
+      final = File.join(dir, 'final.rb')
+      File.write(final, 'raise "final autoload ran"')
+      File.write(intermediate, <<~RUBY)
+        $constant_defined_intermediate_loaded = true
+        module ConstantDefinedAutoload::Intermediate
+          autoload :Pending, #{final.inspect}
+          def self.const_missing(name)
+            raise "unexpected const_missing"
+          end
+        end
+      RUBY
+
+      assert_program(<<~RUBY, "[true, false]\n[true, true]\nfalse\n")
+        $constant_defined_intermediate_loaded = false
+        module ConstantDefinedAutoload
+          autoload :Intermediate, #{intermediate.inspect}
+        end
+        p [ConstantDefinedAutoload.const_defined?(:Intermediate), $constant_defined_intermediate_loaded]
+        p [ConstantDefinedAutoload.const_defined?('Intermediate::Pending'), $constant_defined_intermediate_loaded]
+        p ConstantDefinedAutoload.const_defined?('Intermediate::Missing')
+      RUBY
+    end
+  end
+
   def test_removing_a_pending_autoload_does_not_run_its_file
     Dir.mktmpdir('natalie-remove-autoload') do |dir|
       path = File.join(dir, 'pending.rb')

@@ -248,14 +248,17 @@ Constant *ModuleObject::get_constant(SymbolObject *name, ModuleObject **found_in
     return constant;
 }
 
-extern "C" Rust::Status nat_rust_intern_constant_component(Env *env, uint64_t name, const char *path, size_t remaining, size_t length, bool is_symbol, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_intern_constant_component(Env *env, uint64_t name, const char *path, size_t remaining, size_t length, bool is_symbol, EncodingObject *encoding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
-        auto *symbol = SymbolObject::intern(path, length);
+        auto value = nat_llvm_unpack(name);
+        if (!is_symbol && length == 0)
+            env->raise_name_error(value.as_string(), "wrong constant name {}", value.as_string()->string());
+        auto *symbol = is_symbol ? value.as_symbol() : SymbolObject::intern(path, length, encoding);
         if (!symbol->is_constant_name()) {
             String part { path, length };
             if (is_symbol)
-                env->raise_name_error(nat_llvm_unpack(name).as_symbol(), "wrong constant name {}", part);
-            env->raise_name_error(StringObject::create(path, remaining), "wrong constant name {}", part);
+                env->raise_name_error(symbol, "wrong constant name {}", part);
+            env->raise_name_error(StringObject::create(path, remaining, encoding), "wrong constant name {}", part);
         }
         return reinterpret_cast<uintptr_t>(symbol);
     },
@@ -304,27 +307,42 @@ extern "C" Rust::Status nat_rust_read_constant_path_value(Env *env, ModuleObject
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_const_get_path(Env *, uint64_t, uint64_t, const char *, size_t, bool, bool, ModuleObject *, ModuleObject *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_query_constant_path(Env *, uint64_t, uint64_t, const char *, size_t, bool, EncodingObject *, bool, bool, ModuleObject *, ModuleObject *, std::exception_ptr *, uint64_t *) noexcept;
 
-Rust::Status ModuleObject::const_get_path(Env *env, Value name, Optional<Value> inherited, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+static Rust::Status query_constant_path(Env *env, Value receiver, Value name, Optional<Value> inherited, bool defined_only, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         auto is_symbol = name.is_symbol();
-        const auto path = is_symbol ? name.as_symbol()->string() : name.to_str(env)->string();
+        if (!is_symbol)
+            name = name.to_str(env);
+        const auto path = is_symbol ? name.as_symbol()->string() : name.as_string()->string();
+        auto *encoding = is_symbol ? name.as_symbol()->encoding(env) : name.as_string()->encoding();
         auto *global = GlobalEnv::the();
-        return nat_rust_const_get_path(env, nat_llvm_pack(this), nat_llvm_pack(name), path.c_str(), path.size(), is_symbol, !inherited || inherited->is_truthy(), global->Object(), global->BasicObject(), native_exception, payload);
+        return nat_rust_query_constant_path(env, nat_llvm_pack(receiver), nat_llvm_pack(name), path.c_str(), path.size(), is_symbol, encoding, !inherited || inherited->is_truthy(), defined_only, global->Object(), global->BasicObject(), native_exception, payload);
     },
         native_exception, payload);
 }
 
-Rust::Status ModuleObject::const_get_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+Rust::Status ModuleObject::const_get_path(Env *env, Value name, Optional<Value> inherited, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return query_constant_path(env, this, name, inherited, false, native_exception, payload);
+}
+
+static Rust::Status query_constant_path(Env *env, Value self, Args &args, bool defined_only, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         args.ensure_argc_between(env, 1, 2);
         Optional<Value> inherited;
         if (args.size() == 2)
             inherited = args[1];
-        return self.as_module()->const_get_path(env, args[0], inherited, native_exception, payload);
+        return query_constant_path(env, self, args[0], inherited, defined_only, native_exception, payload);
     },
         native_exception, payload);
+}
+
+Rust::Status ModuleObject::const_get_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return query_constant_path(env, self, args, false, native_exception, payload);
+}
+
+Rust::Status ModuleObject::const_defined_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return query_constant_path(env, self, args, true, native_exception, payload);
 }
 
 Value ModuleObject::const_get(Env *env, Value name, Optional<Value> inherited) {
@@ -1550,17 +1568,6 @@ Rust::Status ModuleObject::remove_const_checked(Env *env, Value self, Args &&arg
         return nat_rust_mutate_constants(env, nat_llvm_pack(self), &args, args.size(), ConstantMutation::Remove, native_exception, payload);
     },
         native_exception, payload);
-}
-
-bool ModuleObject::const_defined(Env *env, Value name_value, Optional<Value> inherited) {
-    auto name = name_value.to_symbol(env, Value::Conversion::NullAllowed);
-    if (!name) {
-        env->raise("TypeError", "no implicit conversion of {} to String", name_value.inspected(env));
-    }
-    if (inherited && inherited->is_falsey()) {
-        return !!get_own_constant(name);
-    }
-    return !!find_constant_in_class_hierarchy(name, /*include_object*/ true, /*found_in_module*/ nullptr) || (type() == Type::Module && !!GlobalEnv::the()->Object()->find_constant_in_class_hierarchy(name, /*include_object*/ true, /*found_in_module*/ nullptr));
 }
 
 Value ModuleObject::alias_method(Env *env, Value new_name_value, Value old_name_value) {

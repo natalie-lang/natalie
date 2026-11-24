@@ -83,6 +83,7 @@ extern "C" {
         remaining: usize,
         length: usize,
         is_symbol: bool,
+        encoding: *mut c_void,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -237,14 +238,16 @@ unsafe fn path_separator(path: *const u8, len: usize) -> Option<usize> {
 /// The path bytes come from a stable native snapshot that outlives callbacks.
 /// The environment, Ruby values, module handles and outcome slots are live.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_const_get_path(
+pub(crate) unsafe extern "C" fn nat_rust_query_constant_path(
     env: *mut c_void,
     receiver: Value,
     name: Value,
     mut path: *const u8,
     mut remaining: usize,
     is_symbol: bool,
+    encoding: *mut c_void,
     inherit: bool,
+    defined_only: bool,
     object: *mut c_void,
     basic_object: *mut c_void,
     native_exception: *mut c_void,
@@ -260,11 +263,20 @@ pub(crate) unsafe extern "C" fn nat_rust_const_get_path(
         }
         loop {
             let separator = if is_symbol { None } else { unsafe { path_separator(path, remaining) } };
-            let length = separator.unwrap_or(remaining);
+            // An empty component or a trailing separator invalidates the path
+            // before lookup of the current component, even if it is absent.
+            let length = if !is_symbol && remaining != 0 && (
+                unsafe { path.read() == b':' } ||
+                separator.is_some_and(|index| index.wrapping_add(2) == remaining)
+            ) {
+                0
+            } else {
+                separator.unwrap_or(remaining)
+            };
             let mut result = 0;
             let status = unsafe {
                 nat_rust_intern_constant_component(
-                    env, name, path, remaining, length, is_symbol, native_exception, &mut result,
+                    env, name, path, remaining, length, is_symbol, encoding, native_exception, &mut result,
                 )
             };
             let symbol = read_outcome(status, result)? as *mut c_void;
@@ -273,20 +285,45 @@ pub(crate) unsafe extern "C" fn nat_rust_const_get_path(
                 nat_rust_constant_path_scope(env, value, name, &mut is_module, native_exception, &mut result)
             };
             let scope = read_outcome(status, result)? as *mut c_void;
-            let constant = unsafe {
-                resolve_autoload(env, value, Reprobe::AfterLoad, native_exception, |owner| {
-                    let mut result = 0;
-                    let status = nat_rust_probe_constant_path(
+            let probe = |owner| {
+                let mut result = 0;
+                let status = unsafe {
+                    nat_rust_probe_constant_path(
                         scope, symbol, object, basic_object, inherit, first, is_module, owner,
                         native_exception, &mut result,
-                    );
-                    read_outcome(status, result).map(|constant| constant as *mut c_void)
-                })
-            }?;
-            let status = unsafe {
-                nat_rust_read_constant_path_value(env, scope, symbol, constant, native_exception, &mut result)
+                    )
+                };
+                read_outcome(status, result).map(|constant| constant as *mut c_void)
             };
-            value = read_value_outcome(status, result)?;
+
+            if defined_only && separator.is_none() {
+                return Ok(Value::from_bool(!probe(null_mut())?.is_null()));
+            }
+
+            let constant = unsafe { resolve_autoload(env, value, Reprobe::AfterLoad, native_exception, probe) }?;
+            if defined_only {
+                if constant.is_null() {
+                    return Ok(Value::from_bool(false));
+                }
+                let constant = unsafe { &*nat_rust_constant_data(constant).cast::<ConstantData>() };
+                let ConstantEntry::Value(intermediate) = constant.entry else {
+                    return Ok(Value::from_bool(false));
+                };
+                if constant.is_deprecated {
+                    let status = unsafe {
+                        nat_rust_warn_deprecated_constant(
+                            env, Value::from_bits(scope as u64), symbol, native_exception, &mut result,
+                        )
+                    };
+                    read_outcome(status, result)?;
+                }
+                value = intermediate;
+            } else {
+                let status = unsafe {
+                    nat_rust_read_constant_path_value(env, scope, symbol, constant, native_exception, &mut result)
+                };
+                value = read_value_outcome(status, result)?;
+            }
             let Some(separator) = separator else { return Ok(value) };
             let consumed = separator.wrapping_add(2);
             path = unsafe { path.add(consumed) };

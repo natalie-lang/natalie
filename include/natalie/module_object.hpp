@@ -246,7 +246,7 @@ public:
     static Rust::Status private_constant_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status public_constant_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
-    bool const_defined(Env *, Value, Optional<Value> = {});
+    static Rust::Status const_defined_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value alias_method(Env *, Value, Value);
     static Rust::Status alias_method_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value remove_method(Env *, Args &&);

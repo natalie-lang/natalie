@@ -104,27 +104,19 @@ describe "Module#const_defined?" do
   end
 
   it "returns true for toplevel constant when the name begins with '::'" do
-    NATFIXME 'Scoping', exception: SpecFailedException do
-      ConstantSpecs.const_defined?("::Array").should be_true
-    end
+    ConstantSpecs.const_defined?("::Array").should be_true
   end
 
   it "returns true when passed a scoped constant name" do
-    NATFIXME 'Scoping', exception: SpecFailedException do
-      ConstantSpecs.const_defined?("ClassC::CS_CONST1").should be_true
-    end
+    ConstantSpecs.const_defined?("ClassC::CS_CONST1").should be_true
   end
 
   it "returns true when passed a scoped constant name for a constant in the inheritance hierarchy and the inherited flag is default" do
-    NATFIXME 'Scoping', exception: SpecFailedException do
-      ConstantSpecs::ClassD.const_defined?("ClassE::CS_CONST2").should be_true
-    end
+    ConstantSpecs::ClassD.const_defined?("ClassE::CS_CONST2").should be_true
   end
 
   it "returns true when passed a scoped constant name for a constant in the inheritance hierarchy and the inherited flag is true" do
-    NATFIXME 'Scoping', exception: SpecFailedException do
-      ConstantSpecs::ClassD.const_defined?("ClassE::CS_CONST2", true).should be_true
-    end
+    ConstantSpecs::ClassD.const_defined?("ClassE::CS_CONST2", true).should be_true
   end
 
   it "returns false when passed a scoped constant name for a constant in the inheritance hierarchy and the inherited flag is false" do
@@ -136,45 +128,33 @@ describe "Module#const_defined?" do
   end
 
   it "raises a NameError if the name does not start with a capital letter" do
-    NATFIXME 'Validate name', exception: SpecFailedException do
-      -> { ConstantSpecs.const_defined? "name" }.should raise_error(NameError)
-    end
+    -> { ConstantSpecs.const_defined? "name" }.should raise_error(NameError)
   end
 
   it "raises a NameError if the name starts with '_'" do
-    NATFIXME 'Validate name', exception: SpecFailedException do
-      -> { ConstantSpecs.const_defined? "__CONSTX__" }.should raise_error(NameError)
-    end
+    -> { ConstantSpecs.const_defined? "__CONSTX__" }.should raise_error(NameError)
   end
 
   it "raises a NameError if the name starts with '@'" do
-    NATFIXME 'Validate name', exception: SpecFailedException do
-      -> { ConstantSpecs.const_defined? "@Name" }.should raise_error(NameError)
-    end
+    -> { ConstantSpecs.const_defined? "@Name" }.should raise_error(NameError)
   end
 
   it "raises a NameError if the name starts with '!'" do
-    NATFIXME 'Validate name', exception: SpecFailedException do
-      -> { ConstantSpecs.const_defined? "!Name" }.should raise_error(NameError)
-    end
+    -> { ConstantSpecs.const_defined? "!Name" }.should raise_error(NameError)
   end
 
   it "returns true or false for the nested name" do
     ConstantSpecs.const_defined?("NotExist::Name").should == false
     ConstantSpecs.const_defined?("::Name").should == false
-    NATFIXME 'Scoping', exception: SpecFailedException do
-      ConstantSpecs.const_defined?("::Object").should == true
-      ConstantSpecs.const_defined?("ClassA::CS_CONST10").should == true
-    end
+    ConstantSpecs.const_defined?("::Object").should == true
+    ConstantSpecs.const_defined?("ClassA::CS_CONST10").should == true
     ConstantSpecs.const_defined?("ClassA::CS_CONST10_").should == false
   end
 
   it "raises a NameError if the name contains non-alphabetic characters except '_'" do
     ConstantSpecs.const_defined?("CS_CONSTX").should == false
-    NATFIXME 'Validate name', exception: SpecFailedException do
-      -> { ConstantSpecs.const_defined? "Name=" }.should raise_error(NameError)
-      -> { ConstantSpecs.const_defined? "Name?" }.should raise_error(NameError)
-    end
+    -> { ConstantSpecs.const_defined? "Name=" }.should raise_error(NameError)
+    -> { ConstantSpecs.const_defined? "Name?" }.should raise_error(NameError)
   end
 
   it "raises a TypeError if conversion to a String by calling #to_str fails" do

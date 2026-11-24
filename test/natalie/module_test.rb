@@ -480,6 +480,21 @@ describe 'Module' do
     end
   end
 
+  describe '#const_defined?' do
+    it 'warns for a deprecated intermediate namespace but not the final entry' do
+      root = Module.new
+      nested = Module.new
+      nested.const_set(:Leaf, nil)
+      nested.deprecate_constant(:Leaf)
+      root.const_set(:Nested, nested)
+      root.deprecate_constant(:Nested)
+
+      -> { root.const_defined?(:Nested).should be_true }.should_not complain
+      -> { nested.const_defined?(:Leaf).should be_true }.should_not complain
+      -> { root.const_defined?('Nested::Leaf').should be_true }.should complain(/constant .+::Nested is deprecated/)
+    end
+  end
+
   describe 'constant assignment' do
     it 'names anonymous classes on their first assignment' do
       klass = Class.new
