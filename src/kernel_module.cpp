@@ -1035,32 +1035,88 @@ Value KernelModule::inspect(Env *env, Value value) {
         return StringObject::format("#<{}:{}>", value.klass()->inspect_module(), value->pointer_id());
 }
 
-bool KernelModule::instance_variable_defined(Env *env, Value self, Value name_val) {
-    if (!self.has_instance_variables())
-        return false;
-    auto name = Object::to_instance_variable_name(env, name_val);
-    return self->ivar_defined(env, name);
+// Keep these tags in sync with IvarOperation in src/instance_variables.rs.
+enum class IvarOperation : uint32_t {
+    Defined,
+    Get,
+    Set,
+    Remove,
+    List,
+};
+
+extern "C" Object *nat_rust_ivar_receiver(uint64_t receiver) noexcept {
+    auto self = nat_llvm_unpack(receiver);
+    return self.has_instance_variables() ? self.object() : nullptr;
 }
 
-Value KernelModule::instance_variable_get(Env *env, Value self, Value name_val) {
-    auto name = Object::to_instance_variable_name(env, name_val);
-    if (!self.has_instance_variables())
-        return Value::nil();
-    return self->ivar_get(env, name);
+extern "C" Rust::Status nat_rust_coerce_ivar_name(Env *env, uint64_t name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return reinterpret_cast<uintptr_t>(Object::to_instance_variable_name(env, nat_llvm_unpack(name)));
+    },
+        native_exception, payload);
 }
 
-Value KernelModule::instance_variable_set(Env *env, Value self, Value name_val, Value value) {
-    auto name = Object::to_instance_variable_name(env, name_val);
-    self.assert_not_frozen(env);
-    self->ivar_set(env, name, value);
-    return value;
+extern "C" Rust::Status nat_rust_check_ivar_mutable(Env *env, uint64_t receiver, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto self = nat_llvm_unpack(receiver);
+        self.assert_not_frozen(env);
+        return reinterpret_cast<uintptr_t>(self.object());
+    },
+        native_exception, payload);
 }
 
-Value KernelModule::instance_variables(Env *env, Value self) {
-    if (!self.has_instance_variables())
-        return ArrayObject::create();
+extern "C" Rust::Status nat_rust_access_reflected_ivar(Env *env, Object *receiver, SymbolObject *name, uint64_t value, IvarOperation operation, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        switch (operation) {
+        case IvarOperation::Defined:
+            return nat_llvm_pack(bool_object(receiver->ivar_defined(env, name)));
+        case IvarOperation::Get:
+            return nat_llvm_pack(receiver->ivar_get(env, name));
+        case IvarOperation::Set:
+            return nat_llvm_pack(receiver->ivar_set(env, name, nat_llvm_unpack(value)));
+        case IvarOperation::Remove:
+            return nat_llvm_pack(receiver->ivar_remove(env, name));
+        case IvarOperation::List:
+            return nat_llvm_pack(receiver ? receiver->instance_variables(env) : Value(ArrayObject::create()));
+        }
+        NAT_UNREACHABLE();
+    },
+        native_exception, payload);
+}
 
-    return self->instance_variables(env);
+extern "C" Rust::Status nat_rust_reflect_ivar(Env *, uint64_t receiver, uint64_t name, uint64_t value, IvarOperation, std::exception_ptr *, uint64_t *) noexcept;
+
+template <IvarOperation Operation>
+static Rust::Status reflect_ivar(Env *env, Value self, Args &args, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        constexpr size_t argc = Operation == IvarOperation::List ? 0 : Operation == IvarOperation::Set ? 2
+                                                                                                       : 1;
+        args.ensure_argc_is(env, argc);
+        auto name = argc > 0 ? nat_llvm_pack(args[0]) : NIL_VALUE;
+        auto value = argc > 1 ? nat_llvm_pack(args[1]) : NIL_VALUE;
+        return nat_rust_reflect_ivar(env, nat_llvm_pack(self), name, value, Operation, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+Rust::Status KernelModule::instance_variable_defined_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return reflect_ivar<IvarOperation::Defined>(env, self, args, native_exception, payload);
+}
+
+Rust::Status KernelModule::instance_variable_get_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return reflect_ivar<IvarOperation::Get>(env, self, args, native_exception, payload);
+}
+
+Rust::Status KernelModule::instance_variable_set_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return reflect_ivar<IvarOperation::Set>(env, self, args, native_exception, payload);
+}
+
+Rust::Status KernelModule::instance_variables_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return reflect_ivar<IvarOperation::List>(env, self, args, native_exception, payload);
+}
+
+Rust::Status KernelModule::remove_instance_variable_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return reflect_ivar<IvarOperation::Remove>(env, self, args, native_exception, payload);
 }
 
 bool KernelModule::is_a(Env *env, Value self, Value module) {
@@ -1213,12 +1269,6 @@ extern "C" Rust::Status nat_rust_dynamic_send(Env *, uint64_t receiver, Args *, 
 
 Rust::Status KernelModule::public_send_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return nat_rust_dynamic_send(env, nat_llvm_pack(self), &args, block, true, native_exception, payload);
-}
-
-Value KernelModule::remove_instance_variable(Env *env, Value self, Value name_val) {
-    auto name = Object::to_instance_variable_name(env, name_val);
-    self.assert_not_frozen(env);
-    return self->ivar_remove(env, name);
 }
 
 // Keep these tags in sync with respond_to_method in Rust.

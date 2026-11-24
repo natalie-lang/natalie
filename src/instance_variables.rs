@@ -1,6 +1,6 @@
 use crate::{
-    nat_rust_append_symbol, nat_rust_visit_cell, nat_rust_visit_value, value::identity_hash, Status,
-    Value,
+    nat_rust_append_symbol, nat_rust_visit_cell, nat_rust_visit_value, read_outcome,
+    read_value_outcome, value::identity_hash, write_value_outcome, Status, Value,
 };
 use core::ffi::c_void;
 use core::mem::size_of;
@@ -11,6 +11,96 @@ extern "C" {
     fn calloc(count: usize, size: usize) -> *mut c_void;
     fn free(address: *mut c_void);
     fn abort() -> !;
+    fn nat_rust_ivar_receiver(receiver: Value) -> *mut c_void;
+    fn nat_rust_coerce_ivar_name(
+        env: *mut c_void,
+        name: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_check_ivar_mutable(
+        env: *mut c_void,
+        receiver: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_access_reflected_ivar(
+        env: *mut c_void,
+        receiver: *mut c_void,
+        name: *mut c_void,
+        value: Value,
+        operation: IvarOperation,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+}
+
+// Keep the tags in sync with the native reflection bridge.
+#[allow(dead_code)] // The native binding constructs these tags.
+#[repr(u32)]
+pub(crate) enum IvarOperation {
+    Defined,
+    Get,
+    Set,
+    Remove,
+    List,
+}
+
+/// # Safety
+///
+/// The environment and values must remain live across callbacks. Both outcome
+/// slots must be writable, and the operation must match the native enum.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_reflect_ivar(
+    env: *mut c_void,
+    receiver: Value,
+    name: Value,
+    value: Value,
+    operation: IvarOperation,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let coerce_name = || {
+            let mut result = 0;
+            let status = unsafe { nat_rust_coerce_ivar_name(env, name, native_exception, &mut result) };
+            read_outcome(status, result).map(|name| name as *mut c_void)
+        };
+        let (object, symbol) = match operation {
+            IvarOperation::Defined => {
+                let object = unsafe { nat_rust_ivar_receiver(receiver) };
+                if object.is_null() {
+                    return Ok(Value::from_bool(false));
+                }
+                (object, coerce_name()?)
+            }
+            IvarOperation::Get => {
+                let symbol = coerce_name()?;
+                let object = unsafe { nat_rust_ivar_receiver(receiver) };
+                if object.is_null() {
+                    return Ok(Value::NIL);
+                }
+                (object, symbol)
+            }
+            IvarOperation::Set | IvarOperation::Remove => {
+                let symbol = coerce_name()?;
+                let mut result = 0;
+                let status = unsafe {
+                    nat_rust_check_ivar_mutable(env, receiver, native_exception, &mut result)
+                };
+                (read_outcome(status, result)? as *mut c_void, symbol)
+            }
+            IvarOperation::List => (unsafe { nat_rust_ivar_receiver(receiver) }, null_mut()),
+        };
+        let mut result = 0;
+        let status = unsafe {
+            nat_rust_access_reflected_ivar(
+                env, object, symbol, value, operation, native_exception, &mut result,
+            )
+        };
+        read_value_outcome(status, result)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 struct Entry {

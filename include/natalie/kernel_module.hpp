@@ -79,10 +79,10 @@ public:
     static Value hash(Env *env, Value self);
     static Value initialize_copy(Env *env, Value self, Value object);
     static Value inspect(Env *env, Value self);
-    static bool instance_variable_defined(Env *env, Value self, Value name_val);
-    static Value instance_variable_get(Env *env, Value self, Value name_val);
-    static Value instance_variable_set(Env *env, Value self, Value name_val, Value value);
-    static Value instance_variables(Env *env, Value self);
+    static Rust::Status instance_variable_defined_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status instance_variable_get_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status instance_variable_set_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status instance_variables_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static bool is_a(Env *env, Value self, Value module);
     static bool is_frozen(Value self) { return self.is_frozen(); }
     static Rust::Status loop_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
@@ -93,7 +93,7 @@ public:
     static Value protected_methods(Env *env, Value self, Optional<Value> recur = {});
     static Value public_methods(Env *env, Value self, Optional<Value> recur = {});
     static Rust::Status public_send_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Value remove_instance_variable(Env *env, Value self, Value name_val);
+    static Rust::Status remove_instance_variable_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static bool respond_to_missing(Env *, Value, Value, Value) { return false; }
     static bool respond_to_method(Env *, Value, Value, bool);
     static Rust::Status respond_to_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;

@@ -1873,6 +1873,47 @@ class CompilerTest < Minitest::Test
     %w[get set defined].each { |operation| assert_includes ir, "call i32 @nat_llvm_ivar_#{operation}_checked" }
   end
 
+  def test_reflective_instance_variable_access_preserves_checked_exits_and_order
+    code = <<~RUBY
+      require 'natalie/inline'
+      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
+      class DispatchProbe
+        __bind_static_method__ :checked_throw, :LlvmFixture_checked_throw
+      end
+
+      name = Object.new
+      def name.to_str
+        GC.start
+        throw :coercion, :original_exit
+      end
+
+      p nil.instance_variable_defined?(name)
+      p catch(:coercion) { [:checked, DispatchProbe.checked_throw(nil, :instance_variable_get, name)] }
+      receiver = Object.new.freeze
+      p catch(:coercion) {
+        [:checked, DispatchProbe.checked_throw(receiver, :instance_variable_set, name, :value)]
+      }
+
+      receiver = Object.new
+      def receiver.inspect
+        throw :frozen, :inspection_exit
+      end
+      receiver.instance_variable_set('@stored', nil)
+      p [receiver.instance_variables, receiver.instance_variable_defined?(:@stored)]
+      receiver.freeze
+      p catch(:frozen) {
+        [:checked, DispatchProbe.checked_throw(receiver, :remove_instance_variable, :@stored)]
+      }
+    RUBY
+    assert_program(code, <<~OUTPUT)
+      false
+      [:checked, :original_exit]
+      [:checked, :original_exit]
+      [[:@stored], true]
+      [:checked, :inspection_exit]
+    OUTPUT
+  end
+
   def test_nested_and_escaping_closures_share_locals
     assert_program(
       'def counter(n); proc { |step| n = n + step; GC.start; n }; end; c = counter(10); p c.call(2); p c.call(3); x = 0; 2.times { 3.times { x = x + 1 } }; p x',

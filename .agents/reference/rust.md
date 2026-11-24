@@ -313,6 +313,9 @@ boundary.
 - Compiled reads, writes, and `defined?` probes use checked instance-variable
   operations. LLVM propagates a frozen write's exit through protected
   regions, including a throw from the receiver's inspection method.
+- Reflective instance-variable operations return checked outcomes as well.
+  Rust orders name coercion and receiver checks, and the native bridge
+  invokes Ruby coercion and applies the existing object access checks.
 - Array and Hash comparisons track the ordered pair and comparison method
   in a Rust stack frame. The current fiber holds the head pointer. Rust
   restores it when the comparison returns or propagates a Ruby exit.
