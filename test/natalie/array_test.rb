@@ -34,6 +34,51 @@ describe 'array' do
     end
   end
 
+  describe 'Array#map!' do
+    it 'stores the result at the current index after the block clears the receiver' do
+      array = [1, 2, 3]
+      result =
+        array.map! do |value|
+          array.clear if value == 2
+          value * 2
+        end
+
+      result.should equal(array)
+      array.should == [nil, 4]
+    end
+
+    it 'checks for freezing before storing the block result' do
+      array = [1, 2, 3]
+      -> do
+        array.map! do |value|
+          array.freeze if value == 2
+          value * 10
+        end
+      end.should raise_error(FrozenError)
+
+      array.should == [10, 2, 3]
+    end
+
+    it 'keeps earlier results when a later block exits through ensure' do
+      array = %w[first second third]
+      ensured = []
+      result =
+        array.map! do |value|
+          begin
+            GC.start
+            break :stopped if value == 'second'
+            value.upcase
+          ensure
+            ensured << value
+          end
+        end
+
+      result.should == :stopped
+      array.should == %w[FIRST second third]
+      ensured.should == %w[first second]
+    end
+  end
+
   describe 'Array()' do
     it 'returns an empty array given nil' do
       Array(nil).should == []

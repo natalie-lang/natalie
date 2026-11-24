@@ -10,6 +10,7 @@ extern "C" Rust::Status nat_rust_array_each_index(Env *, Block *, std::exception
 extern "C" Rust::Status nat_rust_array_reverse_each(Env *, Block *, std::exception_ptr *, ArrayObject *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_drop_while(Env *, Block *, std::exception_ptr *, ArrayObject *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_map(Env *, Block *, std::exception_ptr *, ArrayObject *, uint64_t *payload) noexcept;
+extern "C" Rust::Status nat_rust_array_map_in_place(Env *, Block *, std::exception_ptr *, ArrayObject *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_filter(Env *, Block *, std::exception_ptr *, ArrayObject *, bool keep_truthy, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_minmax(Env *, Block *, std::exception_ptr *, ArrayObject *, uint64_t *payload) noexcept;
 
@@ -26,6 +27,15 @@ extern "C" bool nat_rust_array_get(ArrayObject *array, size_t index, uint64_t *v
 
 extern "C" void nat_rust_array_replace_element(ArrayObject *array, size_t index, uint64_t value) noexcept {
     array->at(index) = nat_llvm_unpack(value);
+}
+
+extern "C" Rust::Status nat_rust_array_store(Env *env, ArrayObject *array, size_t index, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        array->assert_not_frozen(env);
+        array->set(index, nat_llvm_unpack(value));
+        return 0;
+    },
+        native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_array_comparison(Env *env, uint64_t left, uint64_t right, const uint64_t *block_result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -95,6 +105,12 @@ Value ArrayObject::map(Env *env, Block *block) {
     auto status = nat_rust_array_map(env, block, &native_exception, copy, &payload);
     Rust::unwrap(status, payload, native_exception);
     return copy;
+}
+
+Value ArrayObject::map_in_place(Env *env, Block *block) {
+    if (block)
+        assert_not_frozen(env);
+    return iterate_array(env, block, this, "map!"_s, nat_rust_array_map_in_place);
 }
 
 static Value filter_array(Env *env, Block *block, ArrayObject *copy, bool keep_truthy) {

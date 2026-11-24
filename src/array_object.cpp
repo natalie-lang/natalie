@@ -451,20 +451,6 @@ bool ArrayObject::eql(Env *env, Value other) {
     return guard.run(lambda);
 }
 
-Value ArrayObject::map_in_place(Env *env, Block *block) {
-    if (!block) {
-        Block *size_block = Block::create(*env, this, ArrayObject::size_fn, 0);
-        return send(env, "enum_for"_s, { "map!"_s }, size_block);
-    }
-
-    assert_not_frozen(env);
-
-    for (size_t i = 0; i < m_vector.size(); ++i) {
-        m_vector.at(i) = block->run(env, { (*this)[i] }, nullptr);
-    }
-    return this;
-}
-
 Value ArrayObject::fill(Env *env, Optional<Value> obj_arg, Optional<Value> start_arg, Optional<Value> length_arg, Block *block) {
     assert_not_frozen(env);
 

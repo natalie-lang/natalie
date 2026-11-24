@@ -8,6 +8,14 @@ extern "C" {
     fn nat_rust_array_size(array: *mut c_void) -> usize;
     fn nat_rust_array_get(array: *mut c_void, index: usize, value: *mut Value) -> bool;
     fn nat_rust_array_replace_element(array: *mut c_void, index: usize, value: Value);
+    fn nat_rust_array_store(
+        env: *mut c_void,
+        array: *mut c_void,
+        index: usize,
+        value: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_array_comparison(
         env: *mut c_void,
         left: Value,
@@ -39,6 +47,21 @@ impl Array {
         } else {
             None
         }
+    }
+
+    fn store(&self, block: &Block, index: usize, element: Value) -> RubyResult<()> {
+        let mut payload = 0;
+        let status = unsafe {
+            nat_rust_array_store(
+                block.env,
+                self.0,
+                index,
+                element,
+                block.native_exception,
+                &mut payload,
+            )
+        };
+        read_outcome(status, payload).map(|_| ())
     }
 }
 
@@ -179,6 +202,33 @@ pub(crate) unsafe extern "C" fn nat_rust_array_map(
 ) -> Status {
     let mut block = unsafe { Block::new(env, block, native_exception) };
     unsafe { write_outcome(map(Array(copy), &mut block).map(|()| 0), payload) }
+}
+
+fn map_in_place(array: Array, block: &mut Block) -> RubyResult<u64> {
+    let mut index = 0;
+    while let Some(element) = array.get(index) {
+        let mapped = block.run(&[element])?;
+        // The block can shrink or freeze the receiver before this store.
+        array.store(block, index, mapped)?;
+        index = index.wrapping_add(1);
+    }
+    Ok(0)
+}
+
+/// # Safety
+///
+/// The runtime must provide a live environment, block, and array, initialized
+/// native exception storage, and writable storage for the returned payload.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_map_in_place(
+    env: *mut c_void,
+    block: *mut c_void,
+    native_exception: *mut c_void,
+    array: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let mut block = unsafe { Block::new(env, block, native_exception) };
+    unsafe { write_outcome(map_in_place(Array(array), &mut block), payload) }
 }
 
 fn filter(copy: Array, block: &mut Block, keep_truthy: bool) -> RubyResult<u64> {
