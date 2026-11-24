@@ -160,7 +160,7 @@ void GlobalEnv::set_interned_strings(StringObject **interned_strings, const size
 }
 
 void GlobalEnv::visit_children(Visitor &visitor) const {
-    OnceCache::visit_roots(visitor);
+    Rust::visit_once_roots(visitor);
     std::exception_ptr native_exception;
     uint64_t payload = 0;
     auto status = nat_rust_visit_globals(m_global_variables, &visitor, &native_exception, &payload);

@@ -26,6 +26,7 @@ mod method;
 mod method_object;
 mod module_object;
 mod object;
+mod once_cache;
 mod proc_object;
 mod symbol_object;
 mod throw_catch_exception;

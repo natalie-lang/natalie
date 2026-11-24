@@ -505,17 +505,25 @@ extern "C" Rust::Status nat_llvm_yield_array_checked(Env *env, uint64_t array, i
     return with_array_args(array, keywords, [&](Args &&args, uint64_t *result) { return llvm_run_yield_checked(env, std::move(args), result); }, payload);
 }
 
-extern "C" uint64_t nat_llvm_regexp(Env *env, const char *bytes, uint64_t size, int options, int encoding_flag, OnceCache **cache) {
-    OnceCache::Guard guard(env, cache);
-    if (auto cached = guard.value())
-        return nat_llvm_pack(cached.value());
-    auto encoding = encoding_flag == 1 ? EncodingObject::get(Encoding::EUC_JP) : nullptr;
-    auto source_encoding = EncodingObject::get(encoding_flag == 2 ? Encoding::ASCII_8BIT : Encoding::UTF_8);
-    auto pattern = StringObject::create(String(bytes, size), source_encoding);
-    auto regex = RegexpObject::create(env, pattern, options, encoding);
-    regex->freeze();
-    guard.set(regex);
-    return nat_llvm_pack(regex);
+extern "C" Rust::Status nat_rust_cached_regexp(Env *, const char *, uint64_t, int, int, Rust::OnceCache **, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_create_literal_regexp(Env *env, const char *bytes, uint64_t size, int options, int encoding_flag, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto encoding = encoding_flag == 1 ? EncodingObject::get(Encoding::EUC_JP) : nullptr;
+        auto source_encoding = EncodingObject::get(encoding_flag == 2 ? Encoding::ASCII_8BIT : Encoding::UTF_8);
+        auto pattern = StringObject::create(String(bytes, size), source_encoding);
+        auto regex = RegexpObject::create(env, pattern, options, encoding);
+        regex->freeze();
+        return nat_llvm_pack(regex);
+    },
+        native_exception, payload);
+}
+
+extern "C" uint64_t nat_llvm_regexp(Env *env, const char *bytes, uint64_t size, int options, int encoding_flag, Rust::OnceCache **cache) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_cached_regexp(env, bytes, size, options, encoding_flag, cache, &native_exception, &payload);
+    return Rust::unwrap(status, payload, native_exception);
 }
 
 extern "C" uint64_t nat_llvm_string_regexp(Env *env, uint64_t pattern, int options, int euc_jp) {
@@ -567,20 +575,16 @@ extern "C" Rust::Status nat_llvm_ensure_checked(Env *env, uint64_t self, Args *a
     return status;
 }
 
-extern "C" Rust::Status nat_llvm_once_checked(Env *env, uint64_t self, Args *args, Block *block, OnceCache **cache, LlvmCheckedRegionFn body, uint64_t *frame, uint64_t *payload) {
-    return Rust::capture_ruby_exit([&] {
-        OnceCache::Guard guard(env, cache);
-        if (auto cached = guard.value()) {
-            *payload = nat_llvm_pack(cached.value());
-            return Rust::Status::Ok;
-        }
-        auto status = body(env, self, args, block, frame, nullptr, payload);
-        if (status == Rust::Status::Ok)
-            guard.set(nat_llvm_unpack(*payload));
-        return status;
-    },
-        payload);
+extern "C" Rust::Status nat_rust_once_region(Env *, uint64_t, Args *, Block *, Rust::OnceCache **, LlvmCheckedRegionFn, uint64_t *, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_llvm_once_checked(Env *env, uint64_t self, Args *args, Block *block, Rust::OnceCache **cache, LlvmCheckedRegionFn body, uint64_t *frame, uint64_t *payload) {
+    std::exception_ptr native_exception;
+    auto status = nat_rust_once_region(env, self, args, block, cache, body, frame, &native_exception, payload);
+    if (status == Rust::Status::NativeException)
+        std::rethrow_exception(native_exception);
+    return status;
 }
+
 extern "C" Rust::Status nat_llvm_jump_checked(Env *env, uint64_t value, int is_return, int64_t point, uint64_t *payload) {
     return Rust::capture_ruby_exit([&] {
         auto exception = env->prepare_local_jump_error(nat_llvm_unpack(value), is_return ? LocalJumpErrorType::Return : LocalJumpErrorType::Break, point);

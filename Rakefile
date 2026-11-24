@@ -479,6 +479,7 @@ file 'build/rust_runtime.rs.o' => %w[
        src/kernel_module.rs
        src/lexical_scope.rs
        src/llvm_runtime.rs
+       src/once_cache.rs
        src/method.rs
        src/method_object.rs
        src/module_object.rs

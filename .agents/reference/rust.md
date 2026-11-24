@@ -361,6 +361,10 @@ boundary.
   returns and propagates other checked exits after rollback. The native
   bridge constructs the file's environment and argument frame and invokes
   the compiled body.
+- Rust owns the caches for regexp literals and once-only interpolation.
+  It tracks recursive ownership by native thread, commits completed values,
+  clears failed evaluations, and exposes cached values to the collector.
+  The native bridge handles interruptible waits and regexp construction.
 - Modules own Rust constant tables keyed by interned symbol identity.
   Included modules share their owner's table. A module copy gets its own
   table, with the original constant cells traced from both tables.

@@ -1,5 +1,5 @@
 use crate::{
-    env::ExceptionScope, exception_object::matches_jump,
+    env::ExceptionScope, exception_object::matches_jump, once_cache::{OnceCache, OnceGuard},
     read_outcome, read_value_outcome, write_value_outcome, RubyExit, RubyResult,
     Status, Value,
 };
@@ -138,6 +138,25 @@ struct Region {
     block: *mut c_void,
     frame: *mut u64,
     native_exception: *mut c_void,
+}
+
+#[no_mangle]
+unsafe extern "C" fn nat_rust_once_region(
+    env: *mut c_void, receiver: Value, args: *mut c_void, block: *mut c_void, slot: *mut *mut OnceCache,
+    body: Callback, frame: *mut u64, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut guard = unsafe { OnceGuard::acquire(env, slot, native_exception) }?;
+        if let Some(value) = guard.value {
+            return Ok(value);
+        }
+        let region = Region { env, receiver, args, block, frame, native_exception };
+        unsafe { payload.write(Value::NIL.to_bits()) };
+        let value = region.call(body, 0, unsafe { &mut *payload })?;
+        guard.value = Some(value);
+        Ok(value)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 impl Region {
