@@ -1598,6 +1598,54 @@ describe 'array' do
     end
   end
 
+  describe '#insert' do
+    it 'coerces the index even when there are no values to insert' do
+      array = [1, 2, 3]
+      -> { array.insert(Object.new) }.should raise_error(TypeError)
+      array.should == [1, 2, 3]
+    end
+
+    it 'uses the current length and arguments after index coercion' do
+      array = [1, 2, 3]
+      index = Object.new
+      arguments = Array.new(150) { |i| i }
+      count = ->(*values) { values.size }
+      index.define_singleton_method(:to_int) do
+        count.call(*arguments).should == 150
+        array.pop
+        -1
+      end
+
+      array.insert(index, :first, :second).should equal(array)
+      array.should == [1, 2, :first, :second]
+    end
+
+    it 'checks whether coercion froze the receiver' do
+      array = [1, 2, 3]
+      index = Object.new
+      index.define_singleton_method(:to_int) do
+        array.freeze
+        0
+      end
+
+      -> { array.insert(index, :value) }.should raise_error(FrozenError)
+      array.should == [1, 2, 3]
+    end
+
+    it 'rejects indices beyond the signed bounds of the buffer' do
+      array = [1, 2, 3]
+      -> { array.insert(-9_223_372_036_854_775_808, :value) }.should raise_error(
+                   IndexError,
+                   'index -9223372036854775808 too small for array; minimum: -4',
+                 )
+      -> { array.insert(9_223_372_036_854_775_807, :value) }.should raise_error(
+                   IndexError,
+                   'index 9223372036854775807 too big',
+                 )
+      array.should == [1, 2, 3]
+    end
+  end
+
   describe '#push' do
     specify do
       a = []

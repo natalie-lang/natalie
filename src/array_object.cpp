@@ -779,14 +779,6 @@ Value ArrayObject::pack(Env *env, Value directives, Optional<Value> buffer_arg) 
     }
 }
 
-Value ArrayObject::push(Env *env, Args &&args) {
-    assert_not_frozen(env);
-    for (size_t i = 0; i < args.size(); i++) {
-        push(args[i]);
-    }
-    return this;
-}
-
 void ArrayObject::push_splat(Env *env, Value val) {
     const static auto to_a_sym = "to_a"_s;
     if (!val.is_array() && val.respond_to(env, to_a_sym)) {
@@ -1104,44 +1096,6 @@ Value ArrayObject::hash(Env *env) {
     });
 }
 
-Value ArrayObject::insert(Env *env, Args &&args) {
-    this->assert_not_frozen(env);
-
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    if (args.size() == 1)
-        return this;
-
-    auto index_ptr = args[0];
-
-    auto index = IntegerMethods::convert_to_nat_int_t(env, index_ptr);
-    auto should_append = index < 0;
-
-    if (index < 0)
-        index += size();
-
-    if (should_append)
-        index += 1;
-
-    if (index < 0) {
-        env->raise("IndexError", "index {} too small for array; minimum: -{}",
-            index,
-            m_vector.size() + 1);
-    }
-
-    size_t size_t_index = static_cast<size_t>(index);
-
-    while (size_t_index > m_vector.size()) {
-        m_vector.push(Value::nil());
-    }
-
-    for (size_t i = 1; i < args.size(); i++) {
-        m_vector.insert(i + size_t_index - 1, args[i]);
-    }
-
-    return this;
-}
-
 Value ArrayObject::intersection(Env *env, Value arg) {
     return intersection(env, Args { arg });
 }
@@ -1232,14 +1186,6 @@ Value ArrayObject::union_of(Env *env, Args &&args) {
     }
 
     return result;
-}
-
-Value ArrayObject::unshift(Env *env, Args &&args) {
-    assert_not_frozen(env);
-    for (size_t i = 0; i < args.size(); i++) {
-        m_vector.insert(i, args[i]);
-    }
-    return this;
 }
 
 Value ArrayObject::concat(Env *env, Args &&args) {

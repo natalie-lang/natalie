@@ -248,18 +248,45 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_splice(
     let Some(start) = assignment_start(size, start) else {
         return AssignmentResult::StartOutOfRange;
     };
-    if start >= MAX_CAPACITY {
-        return AssignmentResult::IndexTooLarge;
-    }
-    let (mut source, count) = if replacement.is_null() {
+    let (source, count) = if replacement.is_null() {
         (ptr::addr_of!(scalar), 1)
     } else {
         unsafe { ((*replacement).data.cast_const(), (*replacement).size) }
     };
+    unsafe {
+        splice_words(
+            storage,
+            start,
+            width as u64,
+            source,
+            count,
+            ptr::eq(storage, replacement),
+            frozen,
+        )
+    }
+}
+
+// The caller has validated the lifetime of the receiver and replacement words.
+unsafe fn splice_words(
+    storage: *mut ArrayStorage,
+    start: usize,
+    width: u64,
+    mut source: *const Value,
+    count: usize,
+    aliases: bool,
+    frozen: bool,
+) -> AssignmentResult {
+    if start >= MAX_CAPACITY {
+        return AssignmentResult::IndexTooLarge;
+    }
+    let size = unsafe { (*storage).size };
     let remaining = size.saturating_sub(start);
-    let removed = (width as u64).min(remaining as u64) as usize;
+    let removed = width.min(remaining as u64) as usize;
     let tail = remaining.wrapping_sub(removed);
-    // Each summand is bounded by MAX_CAPACITY, which is smaller than usize::MAX / 3.
+    if count > MAX_CAPACITY {
+        return AssignmentResult::ArrayTooLarge;
+    }
+    // Each summand is now bounded by MAX_CAPACITY, below usize::MAX / 3.
     let after_replacement = start.wrapping_add(count);
     let new_size = after_replacement.wrapping_add(tail);
     if new_size > MAX_CAPACITY {
@@ -270,7 +297,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_splice(
     }
 
     let mut snapshot = ptr::null_mut();
-    if count != 0 && ptr::eq(storage, replacement) {
+    if count != 0 && aliases {
         // Growing the receiver or moving its tail would invalidate this source.
         snapshot = unsafe { realloc(ptr::null_mut(), byte_len(count)) };
         if snapshot.is_null() {
@@ -305,6 +332,30 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_splice(
         unsafe { free(snapshot) };
     }
     AssignmentResult::Ok
+}
+
+/// # Safety
+///
+/// The receiver must be live and exclusively accessible. The initialized
+/// argument words must be live in a buffer distinct from the receiver.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_storage_insert_args(
+    storage: *mut ArrayStorage,
+    index: i64,
+    values: *const Value,
+    count: usize,
+    frozen: bool,
+) -> AssignmentResult {
+    let start = if index < 0 {
+        // Insertion's negative indices count the space after the last item.
+        (unsafe { (*storage).size } as i64).wrapping_add(1).wrapping_add(index)
+    } else {
+        index
+    };
+    if start < 0 {
+        return AssignmentResult::StartOutOfRange;
+    }
+    unsafe { splice_words(storage, start as usize, 0, values, count, false, frozen) }
 }
 
 /// # Safety

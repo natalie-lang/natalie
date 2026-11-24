@@ -147,6 +147,26 @@ enum class ArrayAssignmentResult : uint8_t {
 
 extern "C" bool nat_rust_array_assignment_range(size_t, int64_t, int64_t, bool inclusive, int64_t *resolved, int64_t *width) noexcept;
 extern "C" ArrayAssignmentResult nat_rust_array_storage_splice(ArrayStorage *, int64_t start, int64_t width, const ArrayStorage *replacement, uint64_t value, bool frozen) noexcept;
+extern "C" ArrayAssignmentResult nat_rust_array_storage_insert_args(ArrayStorage *, int64_t index, const Value *, size_t count, bool frozen) noexcept;
+
+static void check_assignment(Env *env, ArrayObject *array, ArrayAssignmentResult status, int64_t index, int64_t width, size_t minimum_magnitude) {
+    switch (status) {
+    case ArrayAssignmentResult::Ok:
+        return;
+    case ArrayAssignmentResult::NegativeLength:
+        env->raise("IndexError", "negative length ({})", width);
+    case ArrayAssignmentResult::StartOutOfRange:
+        env->raise("IndexError", "index {} too small for array; minimum: -{}", index, minimum_magnitude);
+    case ArrayAssignmentResult::IndexTooLarge:
+        env->raise("IndexError", "index {} too big", index);
+    case ArrayAssignmentResult::ArrayTooLarge:
+        env->raise("ArgumentError", "array size too big");
+    case ArrayAssignmentResult::Frozen:
+        array->assert_not_frozen(env);
+        break;
+    }
+    NAT_UNREACHABLE();
+}
 
 Value ArrayObject::refeq(Env *env, Value index, Value size_or_value, Optional<Value> replacement) {
     assert_not_frozen(env);
@@ -182,22 +202,47 @@ Value ArrayObject::refeq(Env *env, Value index, Value size_or_value, Optional<Va
         auto *rhs = owner ? &owner->m_vector : nullptr;
         status = nat_rust_array_storage_splice(&m_vector, start, width, rhs, nat_llvm_pack(value), is_frozen());
     }
-    switch (status) {
-    case ArrayAssignmentResult::Ok:
-        return value;
-    case ArrayAssignmentResult::NegativeLength:
-        env->raise("IndexError", "negative length ({})", width);
-    case ArrayAssignmentResult::StartOutOfRange:
-        env->raise("IndexError", "index {} too small for array; minimum: -{}", start, length);
-    case ArrayAssignmentResult::IndexTooLarge:
-        env->raise("IndexError", "index {} too big", start);
-    case ArrayAssignmentResult::ArrayTooLarge:
-        env->raise("ArgumentError", "array size too big");
-    case ArrayAssignmentResult::Frozen:
-        assert_not_frozen(env);
-        break;
+    check_assignment(env, this, status, start, width, length);
+    return value;
+}
+
+static Value insert_array_args(Env *env, ArrayObject *array, ArrayStorage &storage, int64_t index, const Args &args, size_t skip) {
+    auto count = args.size() - skip;
+    if (count == 0)
+        return array;
+
+    ArrayAssignmentResult status;
+    size_t length;
+    {
+        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+        // Coercion can relocate the fiber's argument stack. Borrow it only
+        // once we're ready to copy, with no Ruby callbacks in between.
+        auto *values = args.data() + skip;
+#ifdef NAT_GC_GUARD
+        for (size_t i = 0; i < count; ++i)
+            NAT_GC_GUARD_VALUE(values[i]);
+#endif
+        length = storage.size();
+        status = nat_rust_array_storage_insert_args(&storage, index, values, count, array->is_frozen());
     }
-    NAT_UNREACHABLE();
+    check_assignment(env, array, status, index, 0, length + 1);
+    return array;
+}
+
+Value ArrayObject::insert(Env *env, Args &&args) {
+    assert_not_frozen(env);
+    auto index = IntegerMethods::convert_to_nat_int_t(env, args[0]);
+    return insert_array_args(env, this, m_vector, index, args, 1);
+}
+
+Value ArrayObject::unshift(Env *env, Args &&args) {
+    assert_not_frozen(env);
+    return insert_array_args(env, this, m_vector, 0, args, 0);
+}
+
+Value ArrayObject::push(Env *env, Args &&args) {
+    assert_not_frozen(env);
+    return insert_array_args(env, this, m_vector, -1, args, 0);
 }
 
 enum class SequenceSliceResult : uint8_t {
