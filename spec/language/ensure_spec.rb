@@ -44,9 +44,7 @@ describe "An ensure block inside a begin block" do
       end
     end
 
-    NATFIXME "it is executed even when a symbol is thrown in it's corresponding begin block", exception: SpecFailedException do
-      ScratchPad.recorded.should == [:begin, :ensure]
-    end
+    ScratchPad.recorded.should == [:begin, :ensure]
   end
 
   it "is executed when nothing is raised or thrown in it's corresponding begin block" do
@@ -121,9 +119,7 @@ describe "An ensure block inside a method" do
 
   it "is executed even when a symbol is thrown in the method" do
     catch(:symbol) { @obj.throw_in_method_with_ensure }
-    NATFIXME 'it is executed even when a symbol is thrown in the method', exception: SpecFailedException do
-      @obj.executed.should == [:method, :ensure]
-    end
+    @obj.executed.should == [:method, :ensure]
   end
 
   it "has no impact on the method's implicit return value" do
@@ -212,9 +208,7 @@ describe "An ensure block inside a class" do
       ruby
     end
 
-    NATFIXME 'it is executed even when a symbol is thrown', exception: SpecFailedException do
-      ScratchPad.recorded.should == [:class, :ensure]
-    end
+    ScratchPad.recorded.should == [:class, :ensure]
   end
 
   it "is executed when nothing is raised or thrown" do
@@ -306,9 +300,7 @@ describe "An ensure block inside 'do end' block" do
       ruby
     end
 
-    NATFIXME "it is executed even when a symbol is thrown in it's corresponding begin block", exception: SpecFailedException do
-      ScratchPad.recorded.should == [:begin, :ensure]
-    end
+    ScratchPad.recorded.should == [:begin, :ensure]
   end
 
   it "is executed when nothing is raised or thrown in it's corresponding begin block" do

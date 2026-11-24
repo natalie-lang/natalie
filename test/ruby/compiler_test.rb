@@ -675,6 +675,44 @@ class CompilerTest < Minitest::Test
     )
   end
 
+  def test_throw_runs_nested_ensures_and_preserves_the_pending_value_and_exception_state
+    assert_program(<<~'RUBY', "[\"payload\", [[:inner, \"outer\"], [:outer, \"outer\"]]]\nnil\n")
+      events = []
+      result = catch(:done) do
+        begin
+          raise 'outer'
+        rescue
+          begin
+            begin
+              throw :done, String.new('payload')
+            rescue Exception
+              events << :rescued
+            ensure
+              GC.start
+              events << [:inner, $!.message]
+            end
+          ensure
+            events << [:outer, $!.message]
+          end
+        end
+      end
+      p [result, events]
+      p $!
+    RUBY
+  end
+
+  def test_throw_from_ensure_replaces_the_pending_throw
+    assert_program(<<~'RUBY', ":replacement\n")
+      p catch(:done) {
+        begin
+          throw :done, :original
+        ensure
+          throw :done, :replacement
+        end
+      }
+    RUBY
+  end
+
   def test_lambda_return_and_block_next_run_ensure
     assert_program(
       'f = -> { begin; return 9; ensure; p :lambda; end }; p f.call; p [1,2].map { |x| begin; next x+10; ensure; p x; end }',

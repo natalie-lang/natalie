@@ -1,4 +1,5 @@
 #include "natalie/llvm_runtime.hpp"
+#include "natalie/throw_catch_exception.hpp"
 #include <cstddef>
 
 using namespace Natalie;
@@ -408,6 +409,14 @@ extern "C" uint64_t nat_llvm_try(Env *env, uint64_t self, Args *args, Block *blo
                     continue;
                 throw;
             }
+        } catch (ThrowCatchException *jump) {
+            if (!has_ensure)
+                throw;
+
+            // Keep the pending jump visible if the ensure handler runs GC.
+            auto *volatile pending_jump = jump;
+            handler(env, self, args, block, frame, nullptr);
+            throw pending_jump;
         }
     }
 }
