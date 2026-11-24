@@ -124,6 +124,28 @@ class UppercasePirateGreeter < PirateGreeter
 end
 
 describe 'super' do
+  it 'keeps forwarded positional arguments and keywords when the argument stack grows' do
+    parent =
+      Class.new do
+        def collect(first, *rest, label:)
+          [first, *rest, label, yield]
+        end
+      end
+    child =
+      Class.new(parent) do
+        def collect(first, *rest, label:)
+          super
+        end
+
+        def forward(...)
+          collect(...)
+        end
+      end
+    values = (1..450).to_a
+
+    child.new.forward(*values, label: :keyword) { :block }.should == [*values, :keyword, :block]
+  end
+
   it 'works without args' do
     greeter = PirateGreeter.new
     greeter.greet.should == 'ARRRR. Hello.'

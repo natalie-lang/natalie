@@ -20,6 +20,16 @@ struct CheckedExit {
     uint64_t payload { 0 };
 };
 
+// Keep this C ABI layout in sync with ArgsSource in src/args.rs.
+struct ArgsSource {
+    enum class Kind : uint32_t { Tagged = 0,
+        Array,
+        Stack };
+    Kind kind;
+    const void *data { nullptr };
+    size_t offset { 0 };
+};
+
 template <typename Operation>
 Status capture_ruby_exit(Operation operation, uint64_t *payload) {
     try {

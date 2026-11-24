@@ -10,10 +10,28 @@ type FrameCallback = unsafe extern "C" fn(
     *mut u64,
 ) -> Status;
 
+// The native bridge reads these sources while appending to the fiber stack.
+#[repr(C)]
+pub(crate) struct ArgsSource {
+    kind: u32,
+    data: *const c_void,
+    offset: usize,
+}
+
+impl ArgsSource {
+    pub(crate) fn tagged(values: &[Value]) -> Self {
+        Self {
+            kind: 0,
+            data: values.as_ptr().cast(),
+            offset: 0,
+        }
+    }
+}
+
 extern "C" {
     fn nat_rust_push_args(
         count: usize,
-        arguments: *const Value,
+        source: &ArgsSource,
         start: *mut usize,
         native_exception: *mut c_void,
         payload: *mut u64,
@@ -31,10 +49,10 @@ pub(crate) struct Args {
 
 impl Args {
     // The caller supplies a live fiber and initialized native exception
-    // storage. Nonempty arguments must point to initialized tagged values.
+    // storage. The source must contain at least len initialized values.
     // The frame must be dropped on the same fiber, in stack order.
     pub(crate) unsafe fn push(
-        values: *const Value,
+        source: &ArgsSource,
         len: usize,
         has_keywords: bool,
         native_exception: *mut c_void,
@@ -49,7 +67,7 @@ impl Args {
         let status = unsafe {
             nat_rust_push_args(
                 len,
-                values,
+                source,
                 &mut frame.start,
                 native_exception,
                 &mut payload,
@@ -83,19 +101,19 @@ impl Drop for Args {
 ///
 /// The caller supplies a live fiber, initialized exception and payload slots,
 /// and a callback that borrows the frame only for the duration of the call.
-/// Nonempty arguments point to initialized tagged values. When present, the
-/// keyword hash occupies the last argument.
+/// The source contains count initialized values. When present, the keyword
+/// hash occupies the last argument.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_with_args(
     count: usize,
-    arguments: *const Value,
+    source: &ArgsSource,
     has_keywords: bool,
     context: *mut c_void,
     callback: FrameCallback,
     native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
-    let frame = match unsafe { Args::push(arguments, count, has_keywords, native_exception) } {
+    let frame = match unsafe { Args::push(source, count, has_keywords, native_exception) } {
         Ok(frame) => frame,
         Err(exit) => return unsafe { write_outcome(Err(exit), payload) },
     };

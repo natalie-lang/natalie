@@ -6,7 +6,7 @@ mod kernel_module;
 mod llvm_runtime;
 mod value;
 
-use args::Args;
+use args::{Args, ArgsSource};
 use core::ffi::c_void;
 use value::Value;
 
@@ -56,8 +56,8 @@ impl Block {
     }
 
     fn run(&mut self, arguments: &[Value]) -> RubyResult<Value> {
-        let args =
-            unsafe { Args::push(arguments.as_ptr(), arguments.len(), false, self.native_exception) }?;
+        let source = ArgsSource::tagged(arguments);
+        let args = unsafe { Args::push(&source, arguments.len(), false, self.native_exception) }?;
         let mut payload = 0;
         let status = unsafe {
             nat_rust_yield(
