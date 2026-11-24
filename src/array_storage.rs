@@ -59,6 +59,18 @@ impl ArrayStorage {
         }
     }
 
+    // The caller must provide a range within the initialized prefix.
+    unsafe fn reverse(&mut self, start: usize, end: usize) {
+        let half = end.wrapping_sub(start) / 2;
+        let mut index = 0;
+        while index < half {
+            let left = start.wrapping_add(index);
+            let right = end.wrapping_sub(1).wrapping_sub(index);
+            unsafe { self.swap(left, right) };
+            index = index.wrapping_add(1);
+        }
+    }
+
     fn reserve(&mut self, capacity: usize) {
         if capacity <= self.capacity {
             return;
@@ -266,10 +278,27 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_compact(storage: *mut Arr
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_array_storage_reverse(storage: *mut ArrayStorage) {
     let storage = unsafe { &mut *storage };
-    let mut left = 0;
-    while left < storage.size / 2 {
-        let right = storage.size.wrapping_sub(1).wrapping_sub(left);
-        unsafe { storage.swap(left, right) };
-        left = left.wrapping_add(1);
+    unsafe { storage.reverse(0, storage.size) };
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_storage_rotate(storage: *mut ArrayStorage, count: i64) {
+    let storage = unsafe { &mut *storage };
+    // Take the magnitude without signed overflow, including for i64::MIN.
+    let Some(offset) = count.unsigned_abs().checked_rem(storage.size as u64) else {
+        return;
+    };
+    if offset != 0 {
+        let offset = offset as usize;
+        let split = if count < 0 {
+            storage.size.wrapping_sub(offset)
+        } else {
+            offset
+        };
+        unsafe {
+            storage.reverse(0, split);
+            storage.reverse(split, storage.size);
+            storage.reverse(0, storage.size);
+        }
     }
 }

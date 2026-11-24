@@ -1904,6 +1904,18 @@ describe 'array' do
   end
 
   describe '#rotate' do
+    it 'copies the receiver after coercing the count' do
+      array = [1, 2, 3]
+      count = Object.new
+      count.define_singleton_method(:to_int) do
+        array << 4
+        1
+      end
+
+      array.rotate(count).should == [2, 3, 4, 1]
+      array.should == [1, 2, 3, 4]
+    end
+
     context 'given no arguments' do
       it 'should return an new empty array when called on empty' do
         [].rotate.should == []
@@ -1972,6 +1984,24 @@ describe 'array' do
   end
 
   describe '#rotate!' do
+    it 'rotates by the smallest signed 64-bit count' do
+      array = [1, 2, 3, 4, 5]
+      array.rotate!(-9_223_372_036_854_775_808).should equal(array)
+      array.should == [3, 4, 5, 1, 2]
+    end
+
+    it 'checks for freezing after coercing the count' do
+      array = [1, 2, 3]
+      count = Object.new
+      count.define_singleton_method(:to_int) do
+        array.freeze
+        1
+      end
+
+      -> { array.rotate!(count) }.should raise_error(FrozenError)
+      array.should == [1, 2, 3]
+    end
+
     context 'given no arguments' do
       it 'should return itself even when called on empty' do
         a = []

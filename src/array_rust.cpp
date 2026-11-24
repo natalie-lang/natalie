@@ -15,6 +15,7 @@ extern "C" void nat_rust_array_storage_append(ArrayStorage *, const ArrayStorage
 extern "C" void nat_rust_array_storage_copy_non_nil(const ArrayStorage *, ArrayStorage *) noexcept;
 extern "C" bool nat_rust_array_storage_compact(ArrayStorage *) noexcept;
 extern "C" void nat_rust_array_storage_reverse(ArrayStorage *) noexcept;
+extern "C" void nat_rust_array_storage_rotate(ArrayStorage *, int64_t count) noexcept;
 extern "C" Rust::Status nat_rust_trace_array_storage(const ArrayStorage *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
 static_assert(std::is_standard_layout_v<ArrayStorage>);
@@ -110,6 +111,22 @@ Value ArrayObject::reverse_in_place(Env *env) {
     assert_not_frozen(env);
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     nat_rust_array_storage_reverse(&m_vector);
+    return this;
+}
+
+Value ArrayObject::rotate(Env *env, Optional<Value> value) {
+    auto count = value ? IntegerMethods::convert_to_nat_int_t(env, value.value()) : 1;
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    auto *copy = ArrayObject::create(m_vector);
+    nat_rust_array_storage_rotate(&copy->m_vector, count);
+    return copy;
+}
+
+Value ArrayObject::rotate_in_place(Env *env, Optional<Value> value) {
+    auto count = value ? IntegerMethods::convert_to_nat_int_t(env, value.value()) : 1;
+    assert_not_frozen(env);
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    nat_rust_array_storage_rotate(&m_vector, count);
     return this;
 }
 

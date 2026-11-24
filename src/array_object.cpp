@@ -1524,52 +1524,6 @@ Value ArrayObject::product(Env *env, Args &&args, Block *block) {
     return products;
 }
 
-Value ArrayObject::rotate(Env *env, Optional<Value> val) {
-    ArrayObject *copy = ArrayObject::create(m_vector);
-    copy->rotate_in_place(env, val);
-    return copy;
-}
-
-Value ArrayObject::rotate_in_place(Env *env, Optional<Value> val) {
-    assert_not_frozen(env);
-    nat_int_t count = 1;
-    if (val)
-        count = IntegerMethods::convert_to_nat_int_t(env, val.value());
-
-    if (size() == 0) {
-        // prevent
-        return this;
-    }
-
-    if (count == 0) {
-        return this;
-    }
-
-    if (count > 0) {
-        Vector<Value> stack;
-
-        count = count % size();
-
-        for (nat_int_t i = 0; i < count; i++)
-            stack.push(m_vector.pop_front());
-
-        for (auto &rotated_val : stack)
-            push(rotated_val);
-
-    } else if (count < 0) {
-        Vector<Value> stack;
-
-        count = -count % size();
-        for (nat_int_t i = 0; i < count; i++)
-            stack.push(m_vector.pop());
-
-        for (auto &rotated_val : stack)
-            m_vector.push_front(rotated_val);
-    }
-
-    return this;
-}
-
 Value ArrayObject::slice_in_place(Env *env, Value index_obj, Optional<Value> size) {
     this->assert_not_frozen(env);
 
