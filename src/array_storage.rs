@@ -107,6 +107,20 @@ impl ArrayStorage {
         }
         self.size = size.wrapping_add(1);
     }
+
+    fn erase(&mut self, start: usize, end: usize) {
+        let end = end.min(self.size);
+        if start >= end {
+            return;
+        }
+        let tail = self.size.wrapping_sub(end);
+        if tail != 0 {
+            unsafe {
+                memmove(self.data.add(start).cast(), self.data.add(end).cast(), byte_len(tail))
+            };
+        }
+        self.size = start.wrapping_add(tail);
+    }
 }
 
 pub(crate) fn resolve_index(size: usize, index: i64) -> Option<usize> {
@@ -561,18 +575,58 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_erase(
     start: usize,
     end: usize,
 ) {
+    unsafe { (*storage).erase(start, end) };
+}
+
+/// # Safety
+///
+/// Storage must be exclusively accessible and the value slot writable.
+/// False indicates an in-bounds removal was blocked by freezing.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_storage_take_at(
+    storage: *mut ArrayStorage,
+    index: i64,
+    frozen: bool,
+    value: *mut Value,
+) -> bool {
     let storage = unsafe { &mut *storage };
-    let end = end.min(storage.size);
-    if start >= end {
-        return;
+    let Some(index) = resolve_index(storage.len(), index) else {
+        unsafe { value.write(Value::NIL) };
+        return true;
+    };
+    if frozen {
+        return false;
     }
-    let tail = storage.size.wrapping_sub(end);
-    if tail != 0 {
-        unsafe {
-            memmove(storage.data.add(start).cast(), storage.data.add(end).cast(), byte_len(tail))
-        };
+    unsafe { value.write(storage.get_unchecked(index)) };
+    storage.erase(index, index.wrapping_add(1));
+    true
+}
+
+/// # Safety
+///
+/// Both buffers must be live and exclusively accessible. The destination
+/// must be empty and distinct from the source.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_storage_take_end(
+    storage: *mut ArrayStorage,
+    destination: *mut ArrayStorage,
+    requested: u64,
+    front: bool,
+    frozen: bool,
+) -> bool {
+    let storage = unsafe { &mut *storage };
+    let count = requested.min(storage.size as u64) as usize;
+    if count == 0 {
+        return true;
     }
-    storage.size = start.wrapping_add(tail);
+    if frozen {
+        return false;
+    }
+
+    let start = if front { 0 } else { storage.size.wrapping_sub(count) };
+    unsafe { nat_rust_array_storage_copy_from(destination, storage.data.add(start), count) };
+    storage.erase(start, start.wrapping_add(count));
+    true
 }
 
 #[no_mangle]

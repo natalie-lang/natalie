@@ -1314,6 +1314,18 @@ describe 'array' do
   end
 
   describe '#pop' do
+    it 'uses the initial frozen check when coercing a count' do
+      array = [1, 2, 3]
+      count = Object.new
+      count.define_singleton_method(:to_int) do
+        array.freeze
+        2
+      end
+
+      array.pop(count).should == [2, 3]
+      array.should == [1]
+    end
+
     it 'removes the last item and returns it' do
       a = [1, 2, 3]
       a.pop.should == 3
@@ -1426,6 +1438,18 @@ describe 'array' do
   end
 
   describe '#shift' do
+    it 'checks whether count coercion froze the receiver before removing elements' do
+      array = [1, 2, 3]
+      count = Object.new
+      count.define_singleton_method(:to_int) do
+        array.freeze
+        2
+      end
+
+      -> { array.shift(count) }.should raise_error(FrozenError)
+      array.should == [1, 2, 3]
+    end
+
     it 'works' do
       a = [1, 2, 3, 4, 5]
       a.shift.should == 1
@@ -1642,6 +1666,14 @@ describe 'array' do
                    IndexError,
                    'index 9223372036854775807 too big',
                  )
+      array.should == [1, 2, 3]
+    end
+  end
+
+  describe '#delete_at' do
+    it 'returns nil for an out-of-bounds index on a frozen array' do
+      array = [1, 2, 3].freeze
+      array.delete_at(5).should == nil
       array.should == [1, 2, 3]
     end
   end

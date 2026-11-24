@@ -113,22 +113,6 @@ Value ArrayObject::last() {
     return m_vector[m_vector.size() - 1];
 }
 
-Value ArrayObject::pop() {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    if (m_vector.is_empty())
-        return Value::nil();
-    return m_vector.pop();
-}
-
-Value ArrayObject::shift() {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    if (m_vector.is_empty())
-        return Value::nil();
-    return m_vector.pop_front();
-}
-
 void ArrayObject::set(size_t index, Value value) {
     NAT_GC_GUARD_VALUE(value);
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
@@ -509,19 +493,6 @@ bool ArrayObject::_flatten_in_place(Env *env, nat_int_t depth, Hashmap<ArrayObje
     return changed;
 }
 
-Value ArrayObject::delete_at(Env *env, Value n) {
-    this->assert_not_frozen(env);
-
-    auto nat_resolved_index = _resolve_index(IntegerMethods::convert_to_nat_int_t(env, n));
-    if (nat_resolved_index < 0)
-        return Value::nil();
-
-    auto resolved_index = static_cast<size_t>(nat_resolved_index);
-    auto value = (*this)[resolved_index];
-    m_vector.remove(resolved_index);
-    return value;
-}
-
 Value ArrayObject::delete_item(Env *env, Value target, Block *block) {
     Value deleted_item = Value::nil();
 
@@ -620,35 +591,6 @@ bool ArrayObject::include(Env *env, Value item) {
 Value ArrayObject::index(Env *env, Optional<Value> object, Block *block) {
     if (!block && !object) return send(env, "enum_for"_s, { "index"_s });
     return find_index(env, object, block);
-}
-
-Value ArrayObject::shift(Env *env, Optional<Value> count) {
-    assert_not_frozen(env);
-
-    if (!count && is_empty())
-        return Value::nil();
-
-    size_t shift_count = 1;
-    Value result;
-    if (count) {
-        auto count_signed = IntegerMethods::convert_to_nat_int_t(env, count.value());
-
-        if (count_signed < 0)
-            env->raise("ArgumentError", "negative array size");
-
-        shift_count = count_signed;
-
-        if (shift_count == 0) {
-            return ArrayObject::create();
-        }
-        result = ArrayObject::create(m_vector.slice(0, shift_count));
-    } else {
-        result = m_vector[0];
-    }
-
-    auto shifted = m_vector.slice(shift_count);
-    m_vector = std::move(shifted);
-    return result;
 }
 
 Value ArrayObject::_subjoin(Env *env, Value item, Value joiner) {
@@ -794,29 +736,6 @@ void ArrayObject::push_splat(Env *env, Value val) {
     } else {
         push(val);
     }
-}
-
-Value ArrayObject::pop(Env *env, Optional<Value> count) {
-    this->assert_not_frozen(env);
-
-    if (count) {
-        auto c = IntegerMethods::convert_to_nat_int_t(env, count.value());
-
-        if (c < 0)
-            env->raise("ArgumentError", "negative array size");
-
-        if (c > (nat_int_t)size())
-            c = (nat_int_t)size();
-
-        auto pops = ArrayObject::create((size_t)c);
-        for (nat_int_t i = 0; i < c; ++i)
-            pops->m_vector.push_front(m_vector.pop());
-
-        return pops;
-    }
-    if (size() == 0) return Value::nil();
-    Value val = m_vector.pop();
-    return val;
 }
 
 void ArrayObject::expand_with_nil(Env *env, size_t total) {

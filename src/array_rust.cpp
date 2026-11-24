@@ -17,6 +17,8 @@ extern "C" bool nat_rust_array_storage_compact(ArrayStorage *) noexcept;
 extern "C" void nat_rust_array_storage_reverse(ArrayStorage *) noexcept;
 extern "C" void nat_rust_array_storage_rotate(ArrayStorage *, int64_t count) noexcept;
 extern "C" uint64_t nat_rust_array_storage_at(const ArrayStorage *, int64_t index) noexcept;
+extern "C" bool nat_rust_array_storage_take_at(ArrayStorage *, int64_t index, bool frozen, uint64_t *value) noexcept;
+extern "C" bool nat_rust_array_storage_take_end(ArrayStorage *, ArrayStorage *, uint64_t requested, bool front, bool frozen) noexcept;
 extern "C" int64_t nat_rust_array_resolve_index(size_t size, int64_t index) noexcept;
 extern "C" Rust::Status nat_rust_trace_array_storage(const ArrayStorage *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
@@ -130,6 +132,58 @@ Value ArrayObject::rotate_in_place(Env *env, Optional<Value> value) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     nat_rust_array_storage_rotate(&m_vector, count);
     return this;
+}
+
+static Value take_array_at(Env *env, ArrayObject *array, ArrayStorage &storage, int64_t index) {
+    std::unique_lock<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    uint64_t value;
+    if (!nat_rust_array_storage_take_at(&storage, index, env && array->is_frozen(), &value)) {
+        lock.unlock();
+        array->assert_not_frozen(env);
+        NAT_UNREACHABLE();
+    }
+    return nat_llvm_unpack(value);
+}
+
+Value ArrayObject::pop() {
+    return take_array_at(nullptr, this, m_vector, -1);
+}
+
+Value ArrayObject::shift() {
+    return take_array_at(nullptr, this, m_vector, 0);
+}
+
+Value ArrayObject::delete_at(Env *env, Value index) {
+    auto offset = IntegerMethods::convert_to_nat_int_t(env, index);
+    return take_array_at(env, this, m_vector, offset);
+}
+
+Value ArrayObject::take_end(Env *env, Optional<Value> count, bool front) {
+    assert_not_frozen(env);
+    if (!count)
+        return take_array_at(env, this, m_vector, front ? 0 : -1);
+
+    auto requested = IntegerMethods::convert_to_nat_int_t(env, count.value());
+    if (requested < 0)
+        env->raise("ArgumentError", "negative array size");
+
+    std::unique_lock<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    auto *result = ArrayObject::create();
+    // MRI rechecks freezing after coercion for a nonempty shift only.
+    if (!nat_rust_array_storage_take_end(&m_vector, &result->m_vector, requested, front, front && is_frozen())) {
+        lock.unlock();
+        assert_not_frozen(env);
+        NAT_UNREACHABLE();
+    }
+    return result;
+}
+
+Value ArrayObject::pop(Env *env, Optional<Value> count) {
+    return take_end(env, count, false);
+}
+
+Value ArrayObject::shift(Env *env, Optional<Value> count) {
+    return take_end(env, count, true);
 }
 
 Value ArrayObject::ref(Env *env, Value index, Optional<Value> length) {
@@ -362,18 +416,7 @@ Value ArrayObject::slice(Env *env, Value index_obj, Optional<Value> length, bool
         return at(env, index_obj);
 
     auto offset = IntegerMethods::convert_to_nat_int_t(env, index_obj);
-    std::unique_lock<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    auto index = _resolve_index(offset);
-    if (index < 0)
-        return Value::nil();
-    if (is_frozen()) {
-        lock.unlock();
-        assert_not_frozen(env);
-    }
-
-    auto value = m_vector[index];
-    m_vector.remove(index);
-    return value;
+    return take_array_at(env, this, m_vector, offset);
 }
 
 nat_int_t ArrayObject::_resolve_index(nat_int_t index) const {

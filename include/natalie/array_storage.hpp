@@ -39,16 +39,6 @@ public:
     void set_capacity(size_t);
     void insert(size_t index, Value);
     void push(Value value) { insert(m_size, value); }
-    void push_front(Value value) { insert(0, value); }
-    Value pop() {
-        assert(m_size != 0);
-        return m_data[--m_size];
-    }
-    Value pop_front() {
-        auto value = at(0);
-        remove(0);
-        return value;
-    }
     void remove(size_t index) {
         assert(index < m_size);
         erase_range(index, index + 1);

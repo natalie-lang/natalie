@@ -279,6 +279,7 @@ private:
     bool _flatten_in_place(Env *, nat_int_t depth, Hashmap<ArrayObject *> visited_arrays = Hashmap<ArrayObject *> {});
     Value slice(Env *, Value, Optional<Value> length, bool remove);
     Value slice_sequence(Env *, Value);
+    Value take_end(Env *, Optional<Value>, bool front);
     Value find_index(Env *, Optional<Value>, Block *, bool = false);
     bool include_eql(Env *, Value);
 };
