@@ -2,6 +2,7 @@
 
 mod args;
 mod array_object;
+mod array_storage;
 mod block;
 mod constant;
 mod gc;

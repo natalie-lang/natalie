@@ -3,6 +3,7 @@
 #include <initializer_list>
 #include <utility>
 
+#include "natalie/array_storage.hpp"
 #include "natalie/class_object.hpp"
 #include "natalie/forward.hpp"
 #include "natalie/global_env.hpp"
@@ -56,11 +57,6 @@ public:
         return new ArrayObject(other);
     }
 
-    static ArrayObject *create(Vector<Value> &&other) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new ArrayObject(std::move(other));
-    }
-
     // Array[]
     static Value square_new(Env *env, ClassObject *klass, Args &&args) {
         return ArrayObject::create(args.size(), args.data(), klass);
@@ -104,6 +100,8 @@ public:
         m_vector.set_size(new_size);
     }
 
+    void erase_range(size_t start, size_t end) { m_vector.erase_range(start, end); }
+
     void push_splat(Env *, Value);
 
     void expand_with_nil(Env *, size_t);
@@ -119,8 +117,8 @@ public:
     Value sort_in_place(Env *, Block *);
     Value sort_by_in_place(Env *, Block *);
 
-    Vector<Value>::iterator begin() noexcept { return m_vector.begin(); }
-    Vector<Value>::iterator end() noexcept { return m_vector.end(); }
+    ArrayStorage::Iterator begin() noexcept { return m_vector.begin(); }
+    ArrayStorage::Iterator end() noexcept { return m_vector.end(); }
 
     bool is_empty() { return m_vector.is_empty(); }
 
@@ -224,6 +222,16 @@ public:
     }
 
 private:
+    static ArrayObject *create(const ArrayStorage &other) {
+        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+        return new ArrayObject(other);
+    }
+
+    static ArrayObject *create(ArrayStorage &&other) {
+        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+        return new ArrayObject(std::move(other));
+    }
+
     ArrayObject()
         : Object { Object::Type::Array, GlobalEnv::the()->Array() } { }
 
@@ -260,13 +268,17 @@ private:
 
     ArrayObject(const Vector<Value> &other)
         : Object { Object::Type::Array, GlobalEnv::the()->Array() }
+        , m_vector { other.data(), other.size() } { }
+
+    ArrayObject(const ArrayStorage &other)
+        : Object { Object::Type::Array, GlobalEnv::the()->Array() }
         , m_vector { other } { }
 
-    ArrayObject(Vector<Value> &&other)
+    ArrayObject(ArrayStorage &&other)
         : Object { Object::Type::Array, GlobalEnv::the()->Array() }
         , m_vector { std::move(other) } { }
 
-    Vector<Value> m_vector {};
+    ArrayStorage m_vector {};
 
     nat_int_t _resolve_index(nat_int_t) const;
     bool _flatten_in_place(Env *, nat_int_t depth, Hashmap<ArrayObject *> visited_arrays = Hashmap<ArrayObject *> {});

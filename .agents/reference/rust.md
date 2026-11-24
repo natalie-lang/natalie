@@ -163,6 +163,10 @@ boundary.
   initializes and drops the payload and traces its name, value, or autoload
   references through the collector's visitor. The C++ cell still provides
   allocation and the native autoload function pointer.
+- Rust owns Array element buffer allocation, growth, copying, and movement.
+  The descriptor is inline in the C++ Array cell. The C++ visitor traces the
+  initialized prefix, and native callers can still use indexed access. A
+  callback can grow the buffer, so keep indices across Ruby calls.
 - Each Rust collection owns and drains its mark worklist. The C++ visitor
   borrows an opaque handle while supplying roots and visiting cells through
   the virtual interface. The worklist grows outside the Ruby heap and can

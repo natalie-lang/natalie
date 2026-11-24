@@ -322,7 +322,7 @@ Value ArrayObject::refeq(Env *env, Value index_obj, Value size, Optional<Value> 
     }
 
     // PERF: inefficient for large arrays where changes are being made to only the right side
-    Vector<Value> new_ary {};
+    ArrayStorage new_ary {};
 
     // stuff before the new entry/entries
     new_ary.concat_slice(m_vector, 0, std::min(this->size(), static_cast<size_t>(start)));
@@ -1742,7 +1742,7 @@ Value ArrayObject::slice_in_place(Env *env, Value index_obj, Optional<Value> siz
 
     if (index_obj.is_enumerator_arithmetic_sequence()) {
         auto seq = index_obj.as_enumerator_arithmetic_sequence();
-        Vector<Value> result {};
+        ArrayStorage result {};
         const auto step = IntegerMethods::convert_to_nat_int_t(env, seq->step());
         if (step > 0) {
             nat_int_t idx = seq->begin().is_nil() ? 0 : IntegerMethods::convert_to_nat_int_t(env, seq->begin());

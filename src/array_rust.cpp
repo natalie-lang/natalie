@@ -5,6 +5,75 @@
 
 namespace Natalie {
 
+extern "C" void nat_rust_array_storage_reserve(ArrayStorage *, size_t) noexcept;
+extern "C" void nat_rust_array_storage_copy_from(ArrayStorage *, const Value *, size_t) noexcept;
+extern "C" void nat_rust_array_storage_drop(ArrayStorage *) noexcept;
+extern "C" void nat_rust_array_storage_resize(ArrayStorage *, size_t, uint64_t) noexcept;
+extern "C" void nat_rust_array_storage_insert(ArrayStorage *, size_t, uint64_t) noexcept;
+extern "C" void nat_rust_array_storage_erase(ArrayStorage *, size_t, size_t) noexcept;
+extern "C" void nat_rust_array_storage_append(ArrayStorage *, const ArrayStorage *, size_t, size_t) noexcept;
+
+static_assert(std::is_standard_layout_v<ArrayStorage>);
+static_assert(sizeof(ArrayStorage) == 2 * sizeof(size_t) + sizeof(Value *));
+
+ArrayStorage::ArrayStorage(size_t capacity) {
+    set_capacity(capacity);
+}
+
+ArrayStorage::ArrayStorage(const Value *values, size_t count) {
+    nat_rust_array_storage_copy_from(this, values, count);
+}
+
+ArrayStorage::ArrayStorage(const ArrayStorage &other)
+    : ArrayStorage(other.data(), other.size()) { }
+
+ArrayStorage::ArrayStorage(ArrayStorage &&other) noexcept
+    : m_size { std::exchange(other.m_size, 0) }
+    , m_capacity { std::exchange(other.m_capacity, 0) }
+    , m_data { std::exchange(other.m_data, nullptr) } { }
+
+ArrayStorage &ArrayStorage::operator=(ArrayStorage &&other) noexcept {
+    if (this != &other) {
+        nat_rust_array_storage_drop(this);
+        m_size = std::exchange(other.m_size, 0);
+        m_capacity = std::exchange(other.m_capacity, 0);
+        m_data = std::exchange(other.m_data, nullptr);
+    }
+    return *this;
+}
+
+ArrayStorage::~ArrayStorage() {
+    nat_rust_array_storage_drop(this);
+}
+
+void ArrayStorage::set_capacity(size_t capacity) {
+    nat_rust_array_storage_reserve(this, capacity);
+}
+
+void ArrayStorage::set_size(size_t size, Value filler) {
+    nat_rust_array_storage_resize(this, size, nat_llvm_pack(filler));
+}
+
+void ArrayStorage::insert(size_t index, Value value) {
+    assert(index <= m_size);
+    nat_rust_array_storage_insert(this, index, nat_llvm_pack(value));
+}
+
+void ArrayStorage::erase_range(size_t start, size_t end) {
+    nat_rust_array_storage_erase(this, start, end);
+}
+
+void ArrayStorage::concat_slice(const ArrayStorage &other, size_t start, size_t count) {
+    nat_rust_array_storage_append(this, &other, start, count);
+}
+
+ArrayStorage ArrayStorage::slice(size_t offset, size_t count) const {
+    if (offset >= m_size)
+        return ArrayStorage {};
+    auto remaining = m_size - offset;
+    return ArrayStorage { m_data + offset, count == 0 ? remaining : std::min(count, remaining) };
+}
+
 extern "C" Rust::Status nat_rust_array_each(Env *, Block *, std::exception_ptr *, ArrayObject *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_each_index(Env *, Block *, std::exception_ptr *, ArrayObject *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_reverse_each(Env *, Block *, std::exception_ptr *, ArrayObject *, uint64_t *payload) noexcept;
@@ -43,13 +112,7 @@ extern "C" Rust::Status nat_rust_array_erase_range(Env *env, ArrayObject *array,
     return Rust::capture([&] {
         array->assert_not_frozen(env);
         std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        auto size = array->size();
-        end = std::min(end, size);
-        if (start >= end)
-            return 0;
-        auto *data = array->data();
-        std::memmove(data + start, data + end, (size - end) * sizeof(*data));
-        array->truncate(size - (end - start));
+        array->erase_range(start, end);
         return 0;
     },
         native_exception, payload);

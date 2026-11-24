@@ -458,6 +458,7 @@ file 'build/rust_runtime.rs.o' => %w[
        src/rust_runtime.rs
        src/args.rs
        src/array_object.rs
+       src/array_storage.rs
        src/block.rs
        src/constant.rs
        src/gc.rs
