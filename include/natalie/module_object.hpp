@@ -279,6 +279,7 @@ protected:
     // that includes a module is kept alive as long as the module is.
     Vector<IClassObject *> m_iclasses {};
     Rust::ModuleEvalDefaults &definition_defaults();
+    void install_method_body(Env *, SymbolObject *, Method *, MethodVisibility);
     Rust::ModuleEvalDefaults m_definition_defaults { MethodVisibility::Public, false };
 };
 

@@ -4,13 +4,17 @@ use crate::{
     instance_variables::SymbolTable,
     lexical_scope,
     method::{cache_method, cached_method, table_method, MethodCache, MethodTable, TableMethod},
-    nat_rust_run_block_with_args, read_value_outcome, write_value_outcome, Block, EvalScopeGuard,
-    RubyResult, Status, Value,
+    nat_rust_run_block_with_args, object::singleton_class, read_outcome, read_value_outcome,
+    write_value_outcome, Block, EvalScopeGuard, RubyResult, Status, Value,
 };
 use core::{
     ffi::{c_int, c_void},
     ptr,
 };
+
+// Match the tags in the native MethodVisibility enum.
+const PRIVATE_VISIBILITY: u32 = 0;
+const PUBLIC_VISIBILITY: u32 = 2;
 
 // Shared with module_object.hpp while native method definitions use these defaults.
 #[repr(C)]
@@ -27,6 +31,22 @@ pub(crate) struct ModuleEvalScope {
 }
 
 extern "C" {
+    fn nat_rust_insert_method_body(
+        env: *mut c_void,
+        owner: Value,
+        name: *mut c_void,
+        method: *mut c_void,
+        visibility: u32,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_copy_method_for_owner(
+        owner: Value,
+        name: *mut c_void,
+        method: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_module_eval_slot() -> *mut *mut ModuleEvalScope;
     fn nat_rust_module_eval_no_block(
         env: *mut c_void,
@@ -62,6 +82,87 @@ extern "C" {
         module: *mut c_void,
         table: *mut *const c_void,
     ) -> *mut c_void;
+}
+
+unsafe fn insert_method_body(
+    env: *mut c_void,
+    owner: Value,
+    name: *mut c_void,
+    method: *mut c_void,
+    visibility: u32,
+    native_exception: *mut c_void,
+) -> RubyResult<()> {
+    let mut result = 0;
+    let status = unsafe {
+        nat_rust_insert_method_body(
+            env, owner, name, method, visibility, native_exception, &mut result,
+        )
+    };
+    read_outcome(status, result).map(|_| ())
+}
+
+unsafe fn export_method_body(
+    env: *mut c_void,
+    owner: Value,
+    name: *mut c_void,
+    method: *mut c_void,
+    native_exception: *mut c_void,
+) -> RubyResult<()> {
+    let singleton = unsafe { singleton_class(env, owner, native_exception) }?;
+    let mut result = 0;
+    let status = unsafe {
+        nat_rust_copy_method_for_owner(singleton, name, method, native_exception, &mut result)
+    };
+    let copy = read_outcome(status, result)? as *mut c_void;
+    unsafe { insert_method_body(env, singleton, name, copy, PUBLIC_VISIBILITY, native_exception) }
+}
+
+/// # Safety
+///
+/// The environment, owner, symbol, and method cell must remain live across
+/// allocation. The caller supplies valid visibility and writable outcome slots.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_install_method_body(
+    env: *mut c_void,
+    owner: Value,
+    name: *mut c_void,
+    method: *mut c_void,
+    visibility: u32,
+    initializer: bool,
+    module_function: bool,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let visibility = if initializer { PRIVATE_VISIBILITY } else { visibility };
+    let outcome = (|| {
+        unsafe { insert_method_body(env, owner, name, method, visibility, native_exception) }?;
+        if module_function {
+            unsafe { export_method_body(env, owner, name, method, native_exception) }?;
+        }
+        Ok(Value::NIL)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// The environment, owner, symbol, and method cell must remain live across
+/// allocation. Both outcome slots must be writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_export_module_function(
+    env: *mut c_void,
+    owner: Value,
+    name: *mut c_void,
+    method: *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        unsafe { export_method_body(env, owner, name, method, native_exception) }?;
+        unsafe { insert_method_body(env, owner, name, method, PRIVATE_VISIBILITY, native_exception) }?;
+        Ok(Value::NIL)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 /// # Safety
@@ -100,15 +201,13 @@ pub(crate) unsafe extern "C" fn nat_rust_module_evaluate(
         return unsafe { nat_rust_module_eval_no_block(env, eval, native_exception, payload) };
     }
 
-    // MethodVisibility::Public in the native enum.
-    const PUBLIC: c_int = 2;
     let slot = unsafe { nat_rust_module_eval_slot() };
     let previous = unsafe { slot.read() };
     let mut scope = ModuleEvalScope {
         previous,
         receiver: receiver.to_bits() as *mut c_void,
         defaults: ModuleEvalDefaults {
-            visibility: PUBLIC,
+            visibility: PUBLIC_VISIBILITY as c_int,
             module_function: false,
         },
     };

@@ -183,6 +183,9 @@ boundary.
   method definition and class-variable lookup rules.
 - Rust chooses the method-definition target. Compiled definitions return
   checked outcomes to LLVM, and the native bridge installs the method body.
+- Rust applies initializer visibility and installs `module_function` copies
+  for native, block-backed, and copied method bodies. The bridge allocates
+  and copies method cells and serializes method table updates.
 - Method listings walk the same chain in Rust and select names by their
   effective visibility. Rust owns the symbol-keyed method tables, copies
   their entries, and traces their method cells. Included modules share the

@@ -209,7 +209,7 @@ impl Drop for SingletonName {
     }
 }
 
-unsafe fn singleton_class(
+pub(crate) unsafe fn singleton_class(
     env: *mut c_void,
     receiver: Value,
     native_exception: *mut c_void,

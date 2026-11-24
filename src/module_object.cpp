@@ -602,16 +602,38 @@ Value ModuleObject::remove_class_variable(Env *env, Value name) {
     return val.value();
 }
 
+static_assert(static_cast<uint32_t>(MethodVisibility::Private) == 0);
+static_assert(static_cast<uint32_t>(MethodVisibility::Public) == 2);
+
+extern "C" Rust::Status nat_rust_insert_method_body(Env *env, uint64_t owner, SymbolObject *name, Method *method, uint32_t visibility, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        nat_llvm_unpack(owner).as_module()->define_method(env, name, method, static_cast<MethodVisibility>(visibility));
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_copy_method_for_owner(uint64_t owner, SymbolObject *name, Method *method, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return reinterpret_cast<uintptr_t>(Method::from_other(name->string(), nat_llvm_unpack(owner).as_module(), method));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_install_method_body(Env *, uint64_t owner, SymbolObject *, Method *, uint32_t visibility, bool initializer, bool module_function, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_export_module_function(Env *, uint64_t owner, SymbolObject *, Method *, std::exception_ptr *, uint64_t *) noexcept;
+
+void ModuleObject::install_method_body(Env *env, SymbolObject *name, Method *method, MethodVisibility visibility) {
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = nat_rust_install_method_body(env, nat_llvm_pack(this), name, method, static_cast<uint32_t>(visibility), name == "initialize"_s, definition_defaults().module_function, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
+}
+
 SymbolObject *ModuleObject::define_method(Env *env, SymbolObject *name, LexicalScope *lexical_scope, MethodFnPtr fn, int arity, int break_point, MethodVisibility visibility, const ParamDescriptor *parameters, CheckedMethodFnPtr checked_fn) {
     assert_not_frozen(env, this);
     Method *method = new Method { name->string(), this, lexical_scope, fn, arity, break_point, env->file(), env->line(), parameters, checked_fn };
-    if (name == "initialize"_s)
-        visibility = MethodVisibility::Private;
-    define_method(env, name, method, visibility);
-    if (definition_defaults().module_function) {
-        auto singleton = Object::singleton_class(env, this);
-        singleton->define_method(env, name, Method::from_other(name->string(), singleton, method), MethodVisibility::Public);
-    }
+    install_method_body(env, name, method, visibility);
     return name;
 }
 
@@ -630,12 +652,7 @@ SymbolObject *ModuleObject::define_method(Env *env, SymbolObject *name, MethodFn
 SymbolObject *ModuleObject::define_method(Env *env, SymbolObject *name, Block *block) {
     assert_not_frozen(env, this);
     Method *method = new Method { name->string(), this, block };
-    auto visibility = name == "initialize"_s ? MethodVisibility::Private : definition_defaults().visibility;
-    define_method(env, name, method, visibility);
-    if (definition_defaults().module_function) {
-        auto singleton = Object::singleton_class(env, this);
-        singleton->define_method(env, name, Method::from_other(name->string(), singleton, method), MethodVisibility::Public);
-    }
+    install_method_body(env, name, method, definition_defaults().visibility);
     return name;
 }
 
@@ -1087,13 +1104,7 @@ Value ModuleObject::define_method(Env *env, Value name_value, Optional<Value> me
             // A Method body can carry a closure environment, source location,
             // parameters, and alias origin. Copy all of it, not only its fn.
             auto copy = Method::from_other(name->string(), this, method);
-            auto visibility = name == "initialize"_s ? MethodVisibility::Private : definition_defaults().visibility;
-            define_method(env, name, copy, visibility);
-            if (definition_defaults().module_function) {
-                auto singleton = Object::singleton_class(env, this);
-                auto exported = Method::from_other(name->string(), singleton, copy);
-                singleton->define_method(env, name, exported, MethodVisibility::Public);
-            }
+            install_method_body(env, name, copy, definition_defaults().visibility);
         }
     } else if (block) {
         define_method(env, name, block);
@@ -1103,7 +1114,6 @@ Value ModuleObject::define_method(Env *env, Value name_value, Optional<Value> me
     return name;
 }
 
-static_assert(static_cast<int>(MethodVisibility::Public) == 2);
 extern "C" Rust::ModuleEvalScope **nat_rust_module_eval_slot() noexcept {
     return FiberObject::current()->module_eval_slot();
 }
@@ -1214,11 +1224,10 @@ Value ModuleObject::module_function(Env *env, Args &&args) {
             auto name = args[i].to_symbol(env, Value::Conversion::Strict);
             auto method_info = find_method(env, name);
             assert_method_defined(env, name, method_info);
-            auto method = method_info.method();
-            auto singleton = Object::singleton_class(env, this);
-            singleton->define_method(env, name, Method::from_other(name->string(), singleton, method), MethodVisibility::Public);
-            GlobalEnv::the()->increment_method_cache_version();
-            nat_rust_method_table_set(&m_methods, name, method, static_cast<uint32_t>(MethodVisibility::Private));
+            std::exception_ptr native_exception;
+            uint64_t payload = NIL_VALUE;
+            auto status = nat_rust_export_module_function(env, nat_llvm_pack(this), name, method_info.method(), &native_exception, &payload);
+            Rust::unwrap(status, payload, native_exception);
             result.push(name);
         }
     } else {
