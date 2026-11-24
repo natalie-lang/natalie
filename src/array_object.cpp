@@ -7,7 +7,6 @@
 #include <natalie/array_packer/packer.hpp>
 #include <natalie/string_object.hpp>
 #include <natalie/symbol_object.hpp>
-#include <tm/recursion_guard.hpp>
 
 namespace Natalie {
 
@@ -94,78 +93,6 @@ Value ArrayObject::any(Env *env, Args &&args, Block *block) {
 
 Value ArrayObject::dig(Env *env, Args &&args) {
     return Rust::dig(env, this, args);
-}
-
-Value ArrayObject::_subjoin(Env *env, Value item, Value joiner) {
-    if (item.is_string()) {
-        return item.as_string();
-    } else if (item.is_array()) {
-        return item.as_array()->join(env, joiner).as_string();
-    } else {
-        auto to_str = "to_str"_s;
-        auto to_ary = "to_ary"_s;
-        auto to_s = "to_s"_s;
-        if (item.is_integer())
-            return item.send(env, to_s);
-        if (item.respond_to(env, to_str)) {
-            // Need to support nil, don't use Object::to_str
-            auto rval = item.send(env, to_str);
-            if (!rval.is_nil()) return rval.as_string();
-        }
-        if (item.respond_to(env, to_ary)) {
-            // Need to support nil, don't use Object::to_ary
-            auto rval = item.send(env, to_ary);
-            if (!rval.is_nil()) return rval.as_array()->join(env, joiner).as_string();
-        }
-        if (item.respond_to(env, to_s))
-            item = item.send(env, to_s);
-        if (item.is_string())
-            return item.as_string();
-    }
-    env->raise("NoMethodError", "needed to_str, to_ary, or to_s");
-}
-
-Value ArrayObject::join(Env *env, Optional<Value> joiner_arg) {
-    TM::RecursionGuard guard { this };
-    return guard.run([&](bool is_recursive) {
-        if (is_recursive)
-            env->raise("ArgumentError", "recursive array join");
-        if (size() == 0) {
-            return (Value)StringObject::create("", Encoding::US_ASCII);
-        } else {
-            Value joiner;
-            if (joiner_arg && !joiner_arg->is_nil())
-                joiner = joiner_arg.value();
-            else
-                joiner = env->global_get("$,"_s);
-            if (joiner.is_nil())
-                joiner = StringObject::create("", Encoding::US_ASCII);
-
-            if (!joiner.is_string())
-                joiner = joiner.to_str(env);
-
-            bool first = true;
-            StringObject *out = StringObject::create();
-            for (size_t i = 0; i < size(); i++) {
-                if (i > 0)
-                    out->append(joiner.as_string());
-
-                auto str = _subjoin(env, (*this)[i], joiner).to_str(env);
-                if (first) {
-                    out->set_encoding(str->encoding());
-                    first = false;
-                } else {
-                    auto compatible = EncodingObject::compatible(out, str);
-                    if (compatible)
-                        out->set_encoding(compatible);
-                    else
-                        out->encoding()->raise_compatibility_error(env, str->encoding());
-                }
-                out->append(str);
-            }
-            return (Value)out;
-        }
-    });
 }
 
 Value ArrayObject::pack(Env *env, Value directives, Optional<Value> buffer_arg) {

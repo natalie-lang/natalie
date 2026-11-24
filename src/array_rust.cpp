@@ -790,6 +790,84 @@ extern "C" Rust::Status nat_rust_array_sort_by(Env *, Block *, std::exception_pt
 
 extern "C" Rust::Status nat_rust_array_hash(Env *, const ArrayHandle *, const RecursionFrame **, std::exception_ptr *, uint64_t *) noexcept;
 
+extern "C" Rust::Status nat_rust_array_join(Env *, const ArrayHandle *, uint64_t separator, const RecursionFrame **, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_array_join_separator(Env *env, uint64_t bits, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto separator = nat_llvm_unpack(bits);
+        if (separator.is_nil())
+            separator = env->global_get("$,"_s);
+        if (separator.is_nil())
+            return nat_llvm_pack(StringObject::create("", Encoding::US_ASCII));
+        return nat_llvm_pack(separator.to_str(env));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_array_join_item(Env *env, uint64_t bits, bool *nested, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto item = nat_llvm_unpack(bits);
+        *nested = item.is_array();
+        if (*nested || item.is_string())
+            return bits;
+        auto to_s = "to_s"_s;
+        if (item.is_integer())
+            return nat_llvm_pack(item.send(env, to_s));
+        auto to_str = "to_str"_s;
+        if (item.respond_to(env, to_str)) {
+            auto converted = item.send(env, to_str);
+            if (!converted.is_nil())
+                return nat_llvm_pack(converted.as_string());
+        }
+        auto to_ary = "to_ary"_s;
+        if (item.respond_to(env, to_ary)) {
+            auto converted = item.send(env, to_ary);
+            if (!converted.is_nil()) {
+                *nested = true;
+                return nat_llvm_pack(converted.as_array());
+            }
+        }
+        if (item.respond_to(env, to_s))
+            item = item.send(env, to_s);
+        if (item.is_string())
+            return nat_llvm_pack(item);
+        env->raise("NoMethodError", "needed to_str, to_ary, or to_s");
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_array_join_append(Env *env, uint64_t output, uint64_t item, bool first, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto *string = nat_llvm_unpack(output).as_string();
+        auto *element = nat_llvm_unpack(item).to_str(env);
+        if (first) {
+            string->set_encoding(element->encoding());
+        } else if (auto compatible = EncodingObject::compatible(string, element)) {
+            string->set_encoding(compatible);
+        } else {
+            string->encoding()->raise_compatibility_error(env, element->encoding());
+        }
+        string->append(element);
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_array_join_recursive(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        env->raise("ArgumentError", "recursive array join");
+    },
+        native_exception, payload);
+}
+
+Value ArrayObject::join(Env *env, Optional<Value> joiner) {
+    auto handle = ArrayHandle::from(this);
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_array_join(env, &handle, nat_llvm_pack(joiner.value_or(Value::nil())), FiberObject::current()->recursion_slot(), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
 extern "C" Rust::Status nat_rust_array_inspect(Env *, const ArrayHandle *, const RecursionFrame **, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_array_inspect_item(Env *env, uint64_t bits, std::exception_ptr *native_exception, uint64_t *payload) noexcept {

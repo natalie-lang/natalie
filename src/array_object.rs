@@ -2,9 +2,9 @@ use crate::args::nat_rust_argument_value;
 use crate::array_storage::{range_width, resolve_index, ArrayStorage, MAX_CAPACITY};
 use crate::bsearch;
 use crate::{
-    append_hash, box_hash, compare_elements, elements_equal, hash_as_i64, nat_rust_append_inspection,
-    nat_rust_inspection_string, read_outcome, read_value_outcome, value_hash, with_comparison,
-    with_hashing, with_inspection, write_outcome, write_value_outcome,
+    append_hash, box_hash, compare_elements, elements_equal, hash_as_i64, nat_rust_string_append_parts,
+    nat_rust_string_create, read_outcome, read_value_outcome, value_hash, with_comparison,
+    with_hashing, with_inspection, with_joining, write_outcome, write_value_outcome,
     Block, Comparison, ExceptionScope, RecursionFrame, RubyExit, RubyResult, Status, Value,
     ORDERED_HASH_SEED,
 };
@@ -13,6 +13,32 @@ use core::ffi::c_void;
 const SMALL_ARRAY_LEN: usize = 16;
 
 extern "C" {
+    fn nat_rust_array_join_separator(
+        env: *mut c_void,
+        separator: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_array_join_item(
+        env: *mut c_void,
+        item: Value,
+        nested: *mut bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_array_join_append(
+        env: *mut c_void,
+        output: Value,
+        item: Value,
+        first: bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_array_join_recursive(
+        env: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_array_inspect_item(
         env: *mut c_void,
         item: Value,
@@ -1154,7 +1180,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_inspect(
             let mut payload = 0;
             let empty = array.len() == 0;
             let prefix = if recursive { c"[...]" } else if empty { c"[]" } else { c"[" };
-            let status = nat_rust_inspection_string(
+            let status = nat_rust_string_create(
                 prefix.as_ptr(), empty && !recursive, native_exception, &mut payload,
             );
             let output = read_value_outcome(status, payload)?;
@@ -1167,13 +1193,13 @@ pub(crate) unsafe extern "C" fn nat_rust_array_inspect(
                 let status = nat_rust_array_inspect_item(env, item, native_exception, &mut payload);
                 let rendered = read_value_outcome(status, payload)?;
                 let comma = if index == 0 { core::ptr::null() } else { c", ".as_ptr() };
-                let status = nat_rust_append_inspection(
+                let status = nat_rust_string_append_parts(
                     output, comma, rendered, core::ptr::null(), native_exception, &mut payload,
                 );
                 read_outcome(status, payload)?;
                 index = index.wrapping_add(1);
             }
-            let status = nat_rust_append_inspection(
+            let status = nat_rust_string_append_parts(
                 output, c"]".as_ptr(), Value::NIL, core::ptr::null(), native_exception, &mut payload,
             );
             read_outcome(status, payload)?;
@@ -1218,6 +1244,74 @@ pub(crate) unsafe extern "C" fn nat_rust_array_hash(
             box_hash(digest, native_exception)
         })
     };
+    unsafe { write_value_outcome(result, payload) }
+}
+
+// The Array owner and recursion slot must stay live across Ruby callbacks.
+unsafe fn join(
+    env: *mut c_void,
+    array: &ArrayHandle,
+    separator: Value,
+    slot: *mut *const RecursionFrame,
+    native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    unsafe {
+        with_joining(slot, array.owner, |recursive| {
+            let mut payload = 0;
+            if recursive {
+                let status = nat_rust_array_join_recursive(env, native_exception, &mut payload);
+                return read_value_outcome(status, payload);
+            }
+            if array.len() == 0 {
+                let status = nat_rust_string_create(c"".as_ptr(), true, native_exception, &mut payload);
+                return read_value_outcome(status, payload);
+            }
+            let status = nat_rust_array_join_separator(env, separator, native_exception, &mut payload);
+            let separator = read_value_outcome(status, payload)?;
+            let status = nat_rust_string_create(c"".as_ptr(), false, native_exception, &mut payload);
+            let output = read_value_outcome(status, payload)?;
+            let mut index = 0;
+            while let Some(item) = array.get(index) {
+                if index != 0 {
+                    let status = nat_rust_string_append_parts(
+                        output, core::ptr::null(), separator, core::ptr::null(), native_exception, &mut payload,
+                    );
+                    read_outcome(status, payload)?;
+                }
+                let mut nested = false;
+                let status = nat_rust_array_join_item(env, item, &mut nested, native_exception, &mut payload);
+                let mut item = read_value_outcome(status, payload)?;
+                if nested {
+                    if let Some(child) = ArrayHandle::from_value(item) {
+                        item = join(env, &child, separator, slot, native_exception)?;
+                    }
+                }
+                let status = nat_rust_array_join_append(
+                    env, output, item, index == 0, native_exception, &mut payload,
+                );
+                read_outcome(status, payload)?;
+                index = index.wrapping_add(1);
+            }
+            Ok(output)
+        })
+    }
+}
+
+/// # Safety
+///
+/// The Array, environment, and separator must stay live across callbacks.
+/// The recursion slot belongs to the current fiber. Both outcome slots
+/// must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_join(
+    env: *mut c_void,
+    array: &ArrayHandle,
+    separator: Value,
+    slot: *mut *const RecursionFrame,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let result = unsafe { join(env, array, separator, slot, native_exception) };
     unsafe { write_value_outcome(result, payload) }
 }
 

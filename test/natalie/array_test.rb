@@ -1679,6 +1679,23 @@ describe 'array' do
       a.join(' ')
       a.should == %w[foo bar]
     end
+
+    it 'keeps two joins of the same array independent while conversion suspends' do
+      item = Object.new
+      item.define_singleton_method(:to_ary) do
+        Fiber.yield(:paused)
+        [String.new('converted')]
+      end
+      array = [String.new('held'), item]
+      first = Fiber.new { array.join(':') }
+      second = Fiber.new { array.join(',') }
+
+      first.resume.should == :paused
+      second.resume.should == :paused
+      GC.start
+      first.resume.should == 'held:converted'
+      second.resume.should == 'held,converted'
+    end
   end
 
   describe '#select' do

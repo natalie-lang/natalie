@@ -162,7 +162,6 @@ public:
     Value intersection(Env *, Value);
     Value intersection(Env *, Args &&);
     bool intersects(Env *, Value);
-    Value _subjoin(Env *, Value, Value);
     Value join(Env *, Optional<Value>);
     Value keep_if(Env *, Block *);
     Value last(Env *, Optional<Value>);

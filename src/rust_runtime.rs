@@ -37,13 +37,13 @@ enum RubyExit {
 type RubyResult<T> = Result<T, RubyExit>;
 
 extern "C" {
-    fn nat_rust_inspection_string(
+    fn nat_rust_string_create(
         text: *const c_char,
         ascii: bool,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_append_inspection(
+    fn nat_rust_string_append_parts(
         output: Value,
         prefix: *const c_char,
         fragment: Value,
@@ -212,6 +212,7 @@ enum RecursionOperation {
     Compare(Comparison),
     Hash,
     Inspect,
+    Join,
 }
 
 struct RecursionScope {
@@ -252,6 +253,14 @@ unsafe fn with_inspection<T>(
     inspect: impl FnOnce(bool) -> T,
 ) -> T {
     unsafe { with_recursion(slot, owner, core::ptr::null_mut(), RecursionOperation::Inspect, inspect) }
+}
+
+unsafe fn with_joining<T>(
+    slot: *mut *const RecursionFrame,
+    owner: *mut c_void,
+    join: impl FnOnce(bool) -> T,
+) -> T {
+    unsafe { with_recursion(slot, owner, core::ptr::null_mut(), RecursionOperation::Join, join) }
 }
 
 unsafe fn with_recursion<T>(

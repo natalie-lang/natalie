@@ -1,7 +1,7 @@
 use crate::args::nat_rust_argument_value;
 use crate::array_object::{fetch_into_array, nat_rust_array_pair, store_value, ArrayHandle};
 use crate::{
-    append_hash, box_hash, elements_equal, hash_as_i64, nat_rust_append_inspection, nat_rust_inspection_string, nat_rust_visit_cell, nat_rust_visit_value,
+    append_hash, box_hash, elements_equal, hash_as_i64, nat_rust_string_append_parts, nat_rust_string_create, nat_rust_visit_cell, nat_rust_visit_value,
     read_outcome, read_value_outcome, value_hash, with_comparison, with_hashing, with_inspection, write_outcome,
     write_value_outcome, Block, Comparison, RecursionFrame, RubyResult, Status, Value,
     ORDERED_HASH_SEED,
@@ -733,7 +733,7 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_inspect(
         with_inspection(slot, handle.owner, |recursive| {
             let mut payload = 0;
             let prefix = if recursive { c"{...}" } else { c"{" };
-            let status = nat_rust_inspection_string(prefix.as_ptr(), false, native_exception, &mut payload);
+            let status = nat_rust_string_create(prefix.as_ptr(), false, native_exception, &mut payload);
             let output = read_value_outcome(status, payload)?;
             if recursive {
                 return Ok(output);
@@ -749,7 +749,7 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_inspect(
                 let key = read_value_outcome(status, payload)?;
                 let prefix = if first { core::ptr::null() } else { c", ".as_ptr() };
                 let separator = if label { c": " } else { c" => " };
-                let status = nat_rust_append_inspection(
+                let status = nat_rust_string_append_parts(
                     output, prefix, key, separator.as_ptr(), native_exception, &mut payload,
                 );
                 read_outcome(status, payload)?;
@@ -759,13 +759,13 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_inspect(
                     env, (*entry).value, false, &mut label, native_exception, &mut payload,
                 );
                 let value = read_value_outcome(status, payload)?;
-                let status = nat_rust_append_inspection(
+                let status = nat_rust_string_append_parts(
                     output, core::ptr::null(), value, core::ptr::null(), native_exception, &mut payload,
                 );
                 read_outcome(status, payload)?;
                 Ok(false)
             })?;
-            let status = nat_rust_append_inspection(
+            let status = nat_rust_string_append_parts(
                 output, c"}".as_ptr(), Value::NIL, core::ptr::null(), native_exception, &mut payload,
             );
             read_outcome(status, payload)?;

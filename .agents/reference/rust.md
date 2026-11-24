@@ -195,6 +195,9 @@ boundary.
 - Array and Hash inspection share the same recursion stack and checked
   string append operations. Their cursors read the live container after
   each Ruby inspection callback.
+- `Array#join` uses the fiber's recursion stack and reads the live Array
+  after each conversion. The bridge performs Ruby coercions and applies
+  string encoding rules.
 - Rust sorts a private Array copy so comparison cannot invalidate its
   indices. The bridge installs the sorted buffer for `sort!` after success
   and checks whether a comparator froze the receiver. For `sort_by!`, Rust
