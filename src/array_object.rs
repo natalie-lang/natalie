@@ -5,11 +5,20 @@ use crate::{
 };
 use core::ffi::c_void;
 
+#[repr(u8)]
+#[derive(Clone, Copy)]
+enum Comparison {
+    Equal,
+    Eql,
+    Order,
+}
+
 extern "C" {
-    fn nat_rust_array_equal(
+    fn nat_rust_array_compare_elements(
         env: *mut c_void,
-        element: Value,
-        needle: Value,
+        left: Value,
+        right: Value,
+        comparison: Comparison,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -219,18 +228,130 @@ fn fetch(
     read_value_outcome(status, payload)
 }
 
-fn search_matches(block: &mut Block, element: Value, needle: Option<Value>) -> RubyResult<bool> {
-    let Some(needle) = needle else {
-        return Ok(block.run(&[element])?.is_truthy());
-    };
-    if element.to_bits() == needle.to_bits() {
-        return Ok(true);
-    }
+fn compare_elements(
+    env: *mut c_void,
+    native_exception: *mut c_void,
+    left: Value,
+    right: Value,
+    comparison: Comparison,
+) -> RubyResult<Value> {
     let mut payload = 0;
     let status = unsafe {
-        nat_rust_array_equal(block.env, element, needle, block.native_exception, &mut payload)
+        nat_rust_array_compare_elements(env, left, right, comparison, native_exception, &mut payload)
     };
-    Ok(read_outcome(status, payload)? != 0)
+    read_value_outcome(status, payload)
+}
+
+fn elements_equal(
+    env: *mut c_void,
+    native_exception: *mut c_void,
+    left: Value,
+    right: Value,
+    strict: bool,
+) -> RubyResult<bool> {
+    if left.to_bits() == right.to_bits() {
+        return Ok(true);
+    }
+    let comparison = if strict { Comparison::Eql } else { Comparison::Equal };
+    Ok(compare_elements(env, native_exception, left, right, comparison)?.is_truthy())
+}
+
+fn equal(
+    env: *mut c_void,
+    native_exception: *mut c_void,
+    left: &ArrayHandle,
+    right: &ArrayHandle,
+    strict: bool,
+    recursive: bool,
+) -> RubyResult<bool> {
+    if left.len() != right.len() {
+        return Ok(false);
+    }
+    if recursive {
+        return Ok(true);
+    }
+
+    let mut index = 0;
+    loop {
+        let Some(element) = left.get(index) else {
+            return Ok(true);
+        };
+        let peer = right.get(index).unwrap_or(Value::NIL);
+        if !elements_equal(env, native_exception, element, peer, strict)? {
+            return Ok(false);
+        }
+        // == checks lengths again after a callback. eql? follows the live
+        // receiver and reads nil if the peer's slot has disappeared.
+        if !strict && left.len() != right.len() {
+            return Ok(false);
+        }
+        index = index.wrapping_add(1);
+    }
+}
+
+/// # Safety
+/// The environment and both array handles must stay live, and both outcome
+/// slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_compare_equal(
+    env: *mut c_void,
+    native_exception: *mut c_void,
+    left: *const ArrayHandle,
+    right: *const ArrayHandle,
+    strict: bool,
+    recursive: bool,
+    payload: *mut u64,
+) -> Status {
+    let result = equal(env, native_exception, unsafe { &*left }, unsafe { &*right }, strict, recursive);
+    unsafe { write_outcome(result.map(u64::from), payload) }
+}
+
+fn order(
+    env: *mut c_void,
+    native_exception: *mut c_void,
+    left: &ArrayHandle,
+    right: &ArrayHandle,
+) -> RubyResult<Value> {
+    let zero = Value::from_nonnegative_fixnum(0);
+    let count = left.len().min(right.len());
+    let mut index = 0;
+    while index < count {
+        let left_element = left.get(index).unwrap_or(Value::NIL);
+        let right_element = right.get(index).unwrap_or(Value::NIL);
+        let result = compare_elements(env, native_exception, left_element, right_element, Comparison::Order)?;
+        if result.to_bits() != zero.to_bits() {
+            return Ok(result);
+        }
+        index = index.wrapping_add(1);
+    }
+
+    Ok(match left.len().cmp(&right.len()) {
+        core::cmp::Ordering::Less => Value::NEGATIVE_ONE,
+        core::cmp::Ordering::Equal => zero,
+        core::cmp::Ordering::Greater => Value::from_nonnegative_fixnum(1),
+    })
+}
+
+/// # Safety
+/// The environment and both array handles must stay live, and both outcome
+/// slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_compare_order(
+    env: *mut c_void,
+    native_exception: *mut c_void,
+    left: *const ArrayHandle,
+    right: *const ArrayHandle,
+    payload: *mut u64,
+) -> Status {
+    let result = order(env, native_exception, unsafe { &*left }, unsafe { &*right });
+    unsafe { write_value_outcome(result, payload) }
+}
+
+fn search_matches(block: &mut Block, element: Value, needle: Option<Value>) -> RubyResult<bool> {
+    match needle {
+        Some(needle) => elements_equal(block.env, block.native_exception, element, needle, false),
+        None => Ok(block.run(&[element])?.is_truthy()),
+    }
 }
 
 fn find_index(

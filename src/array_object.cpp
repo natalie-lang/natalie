@@ -210,92 +210,6 @@ Value ArrayObject::any(Env *env, Args &&args, Block *block) {
     return result;
 }
 
-bool ArrayObject::eq(Env *env, Value other) {
-    auto lambda = [&](bool is_recursive) {
-        if (other == this)
-            return true;
-
-        SymbolObject *equality = "=="_s;
-        if (!other.is_array()
-            && other.send(env, "respond_to?"_s, { "to_ary"_s }).is_truthy())
-            return other.send(env, equality, { this }).is_truthy();
-
-        if (!other.is_array())
-            return false;
-
-        auto other_array = other.as_array();
-        if (size() != other_array->size())
-            return false;
-
-        if (is_recursive)
-            // since == is an & of all the == of each value, this will just leave the expression uneffected
-            return true;
-
-        SymbolObject *object_id = "object_id"_s;
-        for (size_t i = 0; i < size(); ++i) {
-            Value this_item = (*this)[i];
-            Value item = (*other_array)[i];
-
-            if (this_item.respond_to(env, object_id) && item.respond_to(env, object_id)) {
-                Value same_object_id = this_item
-                                           .send(env, object_id)
-                                           .send(env, equality, { item.send(env, object_id) });
-
-                // This allows us to check NAN equality and other potentially similar constants
-                if (same_object_id.is_true())
-                    continue;
-            }
-
-            Value result = this_item.send(env, equality, { item }, nullptr);
-            if (result.is_falsey())
-                return false;
-        }
-
-        return true;
-    };
-
-    if (!other.has_heap_object())
-        return lambda(false);
-
-    TM::PairedRecursionGuard guard { this, other.object() };
-    return guard.run(lambda);
-}
-
-bool ArrayObject::eql(Env *env, Value other) {
-    auto lambda = [&](bool is_recursive) {
-        if (other == this)
-            return true;
-        if (!other.is_array())
-            return false;
-
-        if (!other.is_array()) {
-            return false;
-        }
-
-        auto other_array = other.as_array();
-        if (size() != other_array->size())
-            return false;
-
-        if (is_recursive)
-            // since eql is an & of all the eql of each value, this will just leave the expression uneffected
-            return true;
-
-        for (size_t i = 0; i < size(); ++i) {
-            Value result = (*this)[i].send(env, "eql?"_s, { (*other_array)[i] }, nullptr);
-            if (result.is_false())
-                return false;
-        }
-
-        return true;
-    };
-
-    if (!other.has_heap_object())
-        return lambda(false);
-
-    TM::PairedRecursionGuard guard { this, other.object() };
-    return guard.run(lambda);
-}
-
 Value ArrayObject::fill(Env *env, Optional<Value> obj_arg, Optional<Value> start_arg, Optional<Value> length_arg, Block *block) {
     assert_not_frozen(env);
 
@@ -569,41 +483,6 @@ Value ArrayObject::join(Env *env, Optional<Value> joiner_arg) {
             }
             return (Value)out;
         }
-    });
-}
-
-Value ArrayObject::cmp(Env *env, Value other) {
-    Value other_converted = try_convert(env, other);
-
-    if (other_converted.is_nil()) {
-        return other_converted;
-    }
-
-    ArrayObject *other_array = other_converted.as_array();
-    TM::RecursionGuard guard { this };
-    return guard.run([&](bool is_recursive) {
-        if (is_recursive)
-            return Value::integer(0);
-
-        for (size_t i = 0; i < size(); i++) {
-            if (i >= other_array->size()) {
-                return Value::integer(1);
-            }
-            Value item = (*other_array)[i];
-            Value cmp_obj = (*this)[i].send(env, "<=>"_s, { item });
-
-            if (!cmp_obj.is_integer()) {
-                return cmp_obj;
-            }
-
-            auto cmp = cmp_obj.integer();
-            if (cmp < 0) return Value::integer(-1);
-            if (cmp > 0) return Value::integer(1);
-        }
-        if (other_array->size() > size()) {
-            return Value::integer(-1);
-        }
-        return Value::integer(0);
     });
 }
 

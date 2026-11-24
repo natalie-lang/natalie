@@ -255,6 +255,26 @@ describe 'array' do
       (%w[a b C] <=> %w[a b c]).should == -1
     end
 
+    it 'returns the first nonzero comparison result unchanged' do
+      item = Object.new
+      def item.<=>(other)
+        225
+      end
+
+      ([item] <=> [0]).should == 225
+    end
+
+    it 'reads nil when a comparison removes a later element' do
+      right = [0, 1]
+      item = Object.new
+      item.define_singleton_method(:<=>) do |_|
+        right.pop
+        0
+      end
+
+      ([item, 1] <=> right).should be_nil
+    end
+
     it 'raises TypeError if #to_ary returns a non-array' do
       x = Object.new
       def x.to_ary
@@ -1090,6 +1110,17 @@ describe 'array' do
       a << a
       a.should_not == [[2]]
     end
+
+    it 'rechecks the lengths after an element comparison mutates the peer' do
+      right = [0, 1]
+      item = Object.new
+      item.define_singleton_method(:==) do |_|
+        right.clear
+        true
+      end
+
+      ([item, 1] == right).should == false
+    end
   end
 
   describe 'eql?' do
@@ -1097,6 +1128,15 @@ describe 'array' do
       a = []
       a << a
       a.should_not eql [[2]]
+    end
+
+    it 'treats a nil element comparison result as false' do
+      item = Object.new
+      def item.eql?(other)
+        nil
+      end
+
+      [item].eql?([0]).should == false
     end
   end
 

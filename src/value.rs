@@ -7,6 +7,7 @@ pub(crate) struct Value(u64);
 impl Value {
     const FALSE: Self = Self(0);
     pub(crate) const NIL: Self = Self(4);
+    pub(crate) const NEGATIVE_ONE: Self = Self(u64::MAX);
 
     pub(crate) fn from_bits(bits: u64) -> Self {
         Self(bits)
