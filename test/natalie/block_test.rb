@@ -12,6 +12,24 @@ end
 
 describe 'block' do
   describe 'arguments' do
+    it 'keeps keyword arguments separate across a fixed send and yield' do
+      receiver =
+        Class
+          .new do
+            def forward(value, label:, **rest)
+              yield value, label: label, count: rest.size
+            end
+          end
+          .new
+
+      receiver
+        .forward({ position: true }, label: :keyword, extra: 1) do |value, label:, count:|
+          GC.start
+          [value, label, count]
+        end
+        .should == [{ position: true }, :keyword, 1]
+    end
+
     it 'can assign any number of arguments' do
       proc { |a| a }.call.should == nil
       proc { |a| a }.call(1).should == 1

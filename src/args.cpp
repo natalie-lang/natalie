@@ -60,16 +60,17 @@ Args::Args(Args &other)
         tl_current_arg_stack->push(other[i]);
 }
 
-Args::Args(BorrowedStackFrame, size_t start, size_t size)
+Args::Args(BorrowedStackFrame, size_t start, size_t size, bool has_keyword_hash)
     : m_args_start_index { start }
     , m_args_original_start_index { start }
     , m_args_size { size }
+    , m_keyword_hash_index { has_keyword_hash ? static_cast<ssize_t>(start) + static_cast<ssize_t>(size) - 1 : -1 }
     , m_owns_stack_frame { false } {
     assert(start + size == tl_current_arg_stack->size());
 }
 
-Args Args::borrow_stack_frame(size_t start, size_t size) {
-    return Args(BorrowedStackFrame {}, start, size);
+Args Args::borrow_stack_frame(size_t start, size_t size, bool has_keyword_hash) {
+    return Args(BorrowedStackFrame {}, start, size, has_keyword_hash);
 }
 
 Value Args::shift(Env *env, bool include_keyword_hash) {

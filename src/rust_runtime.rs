@@ -56,7 +56,8 @@ impl Block {
     }
 
     fn run(&mut self, arguments: &[Value]) -> RubyResult<Value> {
-        let args = unsafe { Args::push(arguments, self.native_exception) }?;
+        let args =
+            unsafe { Args::push(arguments.as_ptr(), arguments.len(), false, self.native_exception) }?;
         let mut payload = 0;
         let status = unsafe {
             nat_rust_yield(

@@ -123,7 +123,8 @@ boundary.
   Rust block wrapper to pass positional arguments as a slice. Rust owns the
   argument frame and restores its starting offset with `Drop`. The bridge
   copies values onto the current fiber's traced argument stack and gives the
-  C++ block invocation a borrowed view.
+  C++ block invocation a borrowed view. Fixed-argument LLVM sends and yields
+  use the same frame, including whether its final value is a keyword hash.
 - Use `RubyResult` for Rust operations that can raise or exit non-locally. Use
   `?` to propagate an exit and match it when the Ruby operation should handle
   it. The shared C++ capture helper turns exceptions into a status and payload

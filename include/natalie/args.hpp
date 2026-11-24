@@ -29,7 +29,7 @@ public:
     Args(std::initializer_list<Value> args, bool has_keyword_hash = false);
     Args(Args &other);
     // The caller owns the current fiber's top argument frame.
-    static Args borrow_stack_frame(size_t start, size_t size);
+    static Args borrow_stack_frame(size_t start, size_t size, bool has_keyword_hash = false);
 
     Args(Args &&other)
         : m_args_start_index { other.m_args_start_index }
@@ -114,7 +114,7 @@ public:
 
 private:
     struct BorrowedStackFrame { };
-    Args(BorrowedStackFrame, size_t start, size_t size);
+    Args(BorrowedStackFrame, size_t start, size_t size, bool has_keyword_hash);
 
     // Args cannot be heap-allocated, because the GC is not aware of it.
     void *operator new(size_t size) = delete;

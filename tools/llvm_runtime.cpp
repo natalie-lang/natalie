@@ -64,18 +64,23 @@ extern "C" uint64_t nat_llvm_const(Env *env, uint64_t namespace_bits, uint64_t s
     return nat_llvm_pack(Object::const_find_with_autoload(env, nat_llvm_unpack(namespace_bits), nat_llvm_unpack(self_bits), SymbolObject::intern(name), search, failure).value());
 }
 
-static uint64_t llvm_send(Env *env, uint64_t self_bits, uint64_t receiver_bits, const char *name, uint64_t argc, const uint64_t *argv, int public_only, int keywords, const char *file, uint64_t line, uint64_t block_bits, Rust::CheckedExit *exit) {
-    env->set_file(file);
-    env->set_line(line);
-    TM::Vector<Value> values;
-    for (uint64_t i = 0; i < argc; ++i)
-        values.push(nat_llvm_unpack(argv[i]));
-    Args args(values, keywords);
-    auto receiver = nat_llvm_unpack(receiver_bits);
-    auto symbol = SymbolObject::intern(name);
-    if (public_only)
-        return nat_llvm_pack(receiver.public_send(env, symbol, std::move(args), to_block(env, nat_llvm_unpack(block_bits)), nat_llvm_unpack(self_bits), exit));
-    return nat_llvm_pack(receiver.send(env, symbol, std::move(args), to_block(env, nat_llvm_unpack(block_bits)), exit));
+using ArgFrameCallback = Rust::Status (*)(void *, size_t, size_t, bool, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_with_args(size_t, const uint64_t *, bool, void *, ArgFrameCallback, std::exception_ptr *, uint64_t *) noexcept;
+
+template <typename Operation>
+static Rust::Status with_fixed_args(size_t argc, const uint64_t *argv, bool keywords, Operation operation, uint64_t *payload) {
+    auto invoke = [](void *context, size_t start, size_t size, bool has_keywords, std::exception_ptr *native_exception, uint64_t *result) noexcept {
+        return Rust::capture_status([&] {
+            auto args = Args::borrow_stack_frame(start, size, has_keywords);
+            return (*static_cast<Operation *>(context))(std::move(args), result);
+        },
+            native_exception, result);
+    };
+    std::exception_ptr native_exception;
+    auto status = nat_rust_with_args(argc, argv, keywords, &operation, invoke, &native_exception, payload);
+    if (status == Rust::Status::NativeException)
+        std::rethrow_exception(native_exception);
+    return status;
 }
 
 template <typename Operation>
@@ -90,7 +95,21 @@ static Rust::Status checked_send(Operation operation, uint64_t *payload) {
 }
 
 extern "C" Rust::Status nat_llvm_send_checked(Env *env, uint64_t self, uint64_t receiver, const char *name, uint64_t argc, const uint64_t *argv, int public_only, int keywords, const char *file, uint64_t line, uint64_t block, uint64_t *payload) {
-    return checked_send([&](auto *exit) { return llvm_send(env, self, receiver, name, argc, argv, public_only, keywords, file, line, block, exit); }, payload);
+    env->set_file(file);
+    env->set_line(line);
+    auto dispatch = [&](Args &&args, uint64_t *result) {
+        return checked_send([&](auto *exit) {
+            auto target = nat_llvm_unpack(receiver);
+            auto symbol = SymbolObject::intern(name);
+            auto passed_block = to_block(env, nat_llvm_unpack(block));
+            auto value = public_only
+                ? target.public_send(env, symbol, std::move(args), passed_block, nat_llvm_unpack(self), exit)
+                : target.send(env, symbol, std::move(args), passed_block, exit);
+            return nat_llvm_pack(value);
+        },
+            result);
+    };
+    return with_fixed_args(argc, argv, keywords, dispatch, payload);
 }
 
 extern "C" void nat_llvm_set_zero(Env *env, const char *path) {
@@ -232,13 +251,6 @@ extern "C" uint64_t nat_llvm_args(Env *env, Args *args, int for_block, int64_t m
     return nat_llvm_pack(for_block ? args->to_array_for_block(env, min, max, autosplat, keywords) : args->to_array(keywords));
 }
 
-static Args llvm_yield_args(uint64_t argc, const uint64_t *argv, int keywords) {
-    TM::Vector<Value> values;
-    for (uint64_t i = 0; i < argc; ++i)
-        values.push(nat_llvm_unpack(argv[i]));
-    return Args(values, keywords);
-}
-
 static Rust::Status llvm_run_yield_checked(Env *env, Args &&args, uint64_t *payload) {
     std::exception_ptr native_exception;
     auto status = env->nearest_block()->run_checked(env, std::move(args), nullptr, &native_exception, payload);
@@ -248,7 +260,7 @@ static Rust::Status llvm_run_yield_checked(Env *env, Args &&args, uint64_t *payl
 }
 
 extern "C" Rust::Status nat_llvm_yield_checked(Env *env, uint64_t argc, const uint64_t *argv, int keywords, uint64_t *payload) {
-    return Rust::capture_ruby_exit([&] { return llvm_run_yield_checked(env, llvm_yield_args(argc, argv, keywords), payload); }, payload);
+    return with_fixed_args(argc, argv, keywords, [&](Args &&args, uint64_t *result) { return llvm_run_yield_checked(env, std::move(args), result); }, payload);
 }
 
 extern "C" uint64_t nat_llvm_global_get(Env *env, const char *name) {
