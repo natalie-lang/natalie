@@ -5,6 +5,22 @@
 #include "tm/recursion_guard.hpp"
 #include "tm/vector.hpp"
 
+namespace Natalie {
+
+extern "C" Rust::Status nat_rust_hash_keys_match(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_hash_key_eql(Env *env, uint64_t key, uint64_t entry_key, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        Rust::CheckedExit exit;
+        auto result = nat_llvm_unpack(key).send(env, "eql?"_s, Args { nat_llvm_unpack(entry_key) }, nullptr, &exit);
+        *payload = exit.status == Rust::Status::Ok ? result.is_truthy() : exit.payload;
+        return exit.status;
+    },
+        native_exception, payload);
+}
+
+}
+
 namespace TM {
 
 size_t HashKeyHandler<Natalie::HashKey *>::hash(Natalie::HashKey *key) {
@@ -18,10 +34,10 @@ bool HashKeyHandler<Natalie::HashKey *>::compare(Natalie::HashKey *a, Natalie::H
     if (!env)
         return a == b;
 
-    if (Natalie::Object::object_id(a->key) == Natalie::Object::object_id(b->key) && a->hash == b->hash)
-        return true;
-
-    return a->key.send((Natalie::Env *)env, Natalie::SymbolObject::intern("eql?"), { b->key }).is_truthy();
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = Natalie::nat_rust_hash_keys_match(static_cast<Natalie::Env *>(env), nat_llvm_pack(a->key), nat_llvm_pack(b->key), &native_exception, &payload);
+    return Natalie::Rust::unwrap(status, payload, native_exception) != 0;
 }
 
 }
@@ -151,8 +167,7 @@ void HashObject::put(Env *env, Value key, Value val) {
         if (m_is_iterating) {
             env->raise("RuntimeError", "can't add a new key into hash during iteration");
         }
-        auto *key_container = key_list_append(key, hash, val);
-        m_hashmap.put(key_container, val, env);
+        insert_entry(key, hash, val);
     }
 }
 
@@ -170,7 +185,7 @@ bool HashObject::put_if_absent(Env *env, Value key, Value val) {
     if (m_is_iterating)
         env->raise("RuntimeError", "can't add a new key into hash during iteration");
 
-    m_hashmap.put(key_list_append(key, lookup.hash, val), val);
+    insert_entry(key, lookup.hash, val);
     return true;
 }
 
@@ -232,10 +247,12 @@ extern "C" void nat_rust_hash_link_key(HashKey **head, HashKey *node, size_t lin
 extern "C" void nat_rust_hash_unlink_key(HashKey **head, HashKey *node, size_t links_offset) noexcept;
 extern "C" HashKey *nat_rust_hash_next_key(HashKey *head, HashKey *node, size_t links_offset) noexcept;
 
-HashKey *HashObject::key_list_append(Value key, nat_int_t hash, Value val) {
+void HashObject::insert_entry(Value key, nat_int_t hash, Value val) {
     auto *node = HashKey::create(key, val, hash);
+    // The lookup already checked Ruby equality. Publish the new node to the
+    // table by identity before linking it into the iteration order.
+    m_hashmap.put(node, val);
     nat_rust_hash_link_key(&m_key_list, node, node->links_offset());
-    return node;
 }
 
 void HashObject::key_list_remove_node(HashKey *node) {

@@ -245,7 +245,7 @@ private:
     HashObject &operator=(HashObject &&);
 
     void key_list_remove_node(HashKey *);
-    HashKey *key_list_append(Value, nat_int_t, Value);
+    void insert_entry(Value, nat_int_t, Value);
     nat_int_t generate_key_hash(Env *, Value) const;
 
     HashKey *m_key_list { nullptr };

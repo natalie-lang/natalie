@@ -175,6 +175,13 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_trace_default(
 }
 
 extern "C" {
+    fn nat_rust_hash_key_eql(
+        env: *mut c_void,
+        key: Value,
+        entry_key: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_hash_lookup(
         env: *mut c_void,
         hash: *mut c_void,
@@ -205,6 +212,31 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+}
+
+/// # Safety
+///
+/// Both keys and the environment must stay live across a Ruby call. The
+/// caller has already matched the cached hashes. Both outcome slots must be
+/// valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_keys_match(
+    env: *mut c_void,
+    key: Value,
+    entry_key: Value,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let result = if key.to_bits() == entry_key.to_bits() {
+        Ok(1)
+    } else {
+        let mut payload = 0;
+        let status = unsafe {
+            nat_rust_hash_key_eql(env, key, entry_key, native_exception, &mut payload)
+        };
+        read_outcome(status, payload)
+    };
+    unsafe { write_outcome(result, payload) }
 }
 
 // The hash and environment must remain live throughout the lookup.

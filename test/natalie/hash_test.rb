@@ -382,6 +382,40 @@ describe 'hash' do
     hash.should == { x => 2 }
   end
 
+  it 'does not compare colliding keys again after publishing a new entry' do
+    first = Object.new
+    first.define_singleton_method(:hash) { 42 }
+    second = Object.new
+    second.define_singleton_method(:hash) { 42 }
+    compared = []
+    second.define_singleton_method(:eql?) do |key|
+      raise 'duplicate collision check' unless compared.empty?
+      compared << key
+      false
+    end
+    hash = { first => 1 }
+
+    hash[second] = 2
+    compared.should == [first]
+    hash.size.should == 2
+    hash.keys.should == [first, second]
+    hash.values.should == [1, 2]
+  end
+
+  it 'leaves entries unchanged when collision comparison exits' do
+    first = Object.new
+    first.define_singleton_method(:hash) { 42 }
+    second = Object.new
+    second.define_singleton_method(:hash) { 42 }
+    second.define_singleton_method(:eql?) { |key| throw :collision, key }
+    hash = { first => 1 }
+
+    caught = catch(:collision) { hash[second] = 2 }
+    caught.should equal(first)
+    hash.size.should == 1
+    hash.keys.should == [first]
+  end
+
   describe 'merge/update' do
     it 'creates a new copy of the hash with the given hashes merged in' do
       h = { 0 => 0, 1 => 1 }
