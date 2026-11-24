@@ -106,7 +106,8 @@ public:
     void make_method_alias(Env *, SymbolObject *, SymbolObject *);
     void method_alias(Env *, SymbolObject *, SymbolObject *);
 
-    Value eval_body(Env *, Value (*)(Env *, Value));
+    void prepare_body_env(Env *caller, Env &body_env);
+    void reset_body_defaults();
 
     Optional<String> name() const {
         return m_name;

@@ -178,6 +178,44 @@ class CompilerTest < Minitest::Test
     RUBY
   end
 
+  def test_checked_type_bodies_propagate_throw_through_nested_definitions
+    code = <<~'RUBY'
+      result = catch(:done) do
+        module CheckedScope
+          TOKEN = :payload
+          begin
+            class Nested
+              begin
+                class << self
+                  begin
+                    throw :done, TOKEN
+                  ensure
+                    puts :singleton_cleanup
+                  end
+                end
+              ensure
+                puts :class_cleanup
+              end
+            end
+          ensure
+            puts :module_cleanup
+          end
+        end
+      end
+      p result
+      body_value = class CheckedScope::Nested
+        :reopened
+      end
+      p body_value
+    RUBY
+    assert_program(code, "singleton_cleanup\nclass_cleanup\nmodule_cleanup\n:payload\n:reopened\n")
+
+    ir, stderr, status = run_cli('--emit-llvm', '-e', code)
+    assert status.success?, stderr
+    assert_includes ir, 'call i32 @nat_llvm_define_type_checked'
+    assert_includes ir, 'call i32 @nat_llvm_with_singleton_checked'
+  end
+
   def test_discovers_llvm_through_llvm_config
     require_relative '../../lib/natalie/compiler/backends/llvm_backend/native'
     library = Natalie::Compiler::LlvmBackend::Native.new.send(:library)

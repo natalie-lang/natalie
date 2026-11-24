@@ -264,6 +264,10 @@ Rust identifies a return that belongs to the file being loaded. The loader
 keeps the feature registered on success and rolls it back before propagating
 a failed require.
 
+Class, module, and singleton-class bodies return checked outcomes from their
+lexical environments. Nested definitions carry their callbacks directly and
+propagate exits to the surrounding frame.
+
 Literal caches live in the shared runtime, with GC roots and a recursive guard.
 Both backends skip `/o` interpolation after successful initialization, retry it
 after an exception or local jump, and serialize concurrent initialization.

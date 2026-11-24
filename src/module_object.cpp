@@ -396,15 +396,15 @@ void ModuleObject::method_alias(Env *env, SymbolObject *new_name, SymbolObject *
     make_method_alias(env, new_name, old_name);
 }
 
-Value ModuleObject::eval_body(Env *env, Value (*fn)(Env *, Value)) {
-    Env body_env {};
-    body_env.set_lexical_scope(new LexicalScope { env->lexical_scope(), this });
-    body_env.set_caller(env);
+void ModuleObject::prepare_body_env(Env *caller, Env &body_env) {
+    body_env.set_lexical_scope(new LexicalScope { caller->lexical_scope(), this });
+    body_env.set_caller(caller);
     body_env.set_module(this);
-    Value result = fn(&body_env, this);
+}
+
+void ModuleObject::reset_body_defaults() {
     m_method_visibility = MethodVisibility::Public;
     m_module_function = false;
-    return result;
 }
 
 ModuleObject *ModuleObject::cvar_scope_target() {

@@ -32,11 +32,12 @@ module Natalie
       def generate_llvm(transform)
         transform.set_location(@file, @line)
         body = transform.fetch_block_of_instructions(expected_label: :define_class)
-        fn = transform.function(body, scope: env)
+        fn = transform.function(body, scope: env, checked: true)
         namespace = transform.pop
         superclass = transform.pop
-        transform.push_call(
-          "call i64 @nat_llvm_define_type(ptr %env, i64 #{namespace}, i64 %self, ptr #{transform.string(@name.to_s)}, i64 #{superclass}, ptr #{fn}, i32 #{private? ? 1 : 0}, i32 0)",
+        transform.push_checked_call(
+          'nat_llvm_define_type_checked',
+          "ptr %env, i64 #{namespace}, i64 %self, ptr #{transform.string(@name.to_s)}, i64 #{superclass}, ptr #{fn}, i32 #{private? ? 1 : 0}, i32 0",
         )
       end
     end

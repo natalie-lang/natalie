@@ -344,20 +344,26 @@ extern "C" void nat_llvm_const_set(Env *env, uint64_t ns, const char *name, uint
         Object::const_set_not_strict(env, SymbolObject::intern(name), nat_llvm_unpack(value));
 }
 
-// Class/module bodies execute synchronously; preserve the callback across nested definitions.
-static thread_local LlvmFn llvm_type_body;
-static Value llvm_eval_type(Env *env, Value self) {
+static Rust::Status llvm_eval_type(Env *env, ModuleObject *type, LlvmCheckedFn fn, uint64_t *payload) {
+    Env body_env;
+    type->prepare_body_env(env, body_env);
     Args args;
-    return nat_llvm_unpack(llvm_type_body(env, nat_llvm_pack(self), &args, nullptr));
+    auto status = fn(&body_env, nat_llvm_pack(type), &args, nullptr, payload);
+    if (status == Rust::Status::Ok)
+        type->reset_body_defaults();
+    return status;
 }
-extern "C" uint64_t nat_llvm_define_type(Env *env, uint64_t ns, uint64_t self, const char *name, uint64_t superclass, LlvmFn fn, int is_private, int is_module) {
-    auto previous = llvm_type_body;
-    Defer restore([&] { llvm_type_body = previous; });
-    llvm_type_body = fn;
-    auto mode = is_private ? Object::ConstLookupSearchMode::StrictPrivate : Object::ConstLookupSearchMode::Strict;
-    if (is_module)
-        return nat_llvm_pack(Object::define_module(env, nat_llvm_unpack(ns), nat_llvm_unpack(self), SymbolObject::intern(name), mode, llvm_eval_type));
-    return nat_llvm_pack(Object::define_class(env, nat_llvm_unpack(ns), nat_llvm_unpack(self), SymbolObject::intern(name), mode, nat_llvm_unpack(superclass), llvm_eval_type));
+
+extern "C" Rust::Status nat_llvm_define_type_checked(Env *env, uint64_t ns, uint64_t self, const char *name, uint64_t superclass, LlvmCheckedFn fn, int is_private, int is_module, uint64_t *payload) {
+    return Rust::capture_ruby_exit([&] {
+        auto mode = is_private ? Object::ConstLookupSearchMode::StrictPrivate : Object::ConstLookupSearchMode::Strict;
+        auto symbol = SymbolObject::intern(name);
+        auto type = is_module
+            ? Object::define_module(env, nat_llvm_unpack(ns), nat_llvm_unpack(self), symbol, mode)
+            : Object::define_class(env, nat_llvm_unpack(ns), nat_llvm_unpack(self), symbol, mode, nat_llvm_unpack(superclass));
+        return llvm_eval_type(env, type, fn, payload);
+    },
+        payload);
 }
 
 extern "C" bool nat_rust_matches_file_return(Rust::Status, uint64_t, int64_t) noexcept;
@@ -624,12 +630,8 @@ extern "C" uint64_t nat_llvm_singleton_class(Env *env, uint64_t object) {
     return nat_llvm_pack(Object::singleton_class(env, nat_llvm_unpack(object)));
 }
 
-extern "C" uint64_t nat_llvm_with_singleton(Env *env, uint64_t object, LlvmFn fn) {
-    auto previous = llvm_type_body;
-    Defer restore([&] { llvm_type_body = previous; });
-    llvm_type_body = fn;
-    auto klass = Object::singleton_class(env, nat_llvm_unpack(object));
-    return nat_llvm_pack(klass->eval_body(env, llvm_eval_type));
+extern "C" Rust::Status nat_llvm_with_singleton_checked(Env *env, uint64_t object, LlvmCheckedFn fn, uint64_t *payload) {
+    return Rust::capture_ruby_exit([&] { return llvm_eval_type(env, Object::singleton_class(env, nat_llvm_unpack(object)), fn, payload); }, payload);
 }
 
 extern "C" void nat_llvm_alias(Env *env, uint64_t self, uint64_t new_name, uint64_t old_name) {

@@ -110,8 +110,8 @@ public:
     static Value const_set(Env *, Value, SymbolObject *, MethodFnPtr, StringObject *);
     static Value const_set(Env *, Value, SymbolObject *, Block *, StringObject *);
 
-    static Value define_class(Env *, Value, Value, SymbolObject *, ConstLookupSearchMode, Value, Value (*)(Env *, Value));
-    static Value define_module(Env *, Value, Value, SymbolObject *, ConstLookupSearchMode, Value (*)(Env *, Value));
+    static ClassObject *define_class(Env *, Value, Value, SymbolObject *, ConstLookupSearchMode, Value);
+    static ModuleObject *define_module(Env *, Value, Value, SymbolObject *, ConstLookupSearchMode);
 
     static bool ivar_defined(Env *, Value, SymbolObject *);
     static Value ivar_get(Env *, Value, SymbolObject *);

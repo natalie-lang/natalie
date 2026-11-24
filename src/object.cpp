@@ -419,7 +419,7 @@ Value Object::const_set(Env *env, Value ns, SymbolObject *name, Block *autoload_
         env->raise("TypeError", "{} is not a class/module", ns.inspected(env));
 }
 
-Value Object::define_class(Env *env, Value ns, Value self, SymbolObject *name, ConstLookupSearchMode search_mode, Value superclass, Value (*fn)(Env *, Value)) {
+ClassObject *Object::define_class(Env *env, Value ns, Value self, SymbolObject *name, ConstLookupSearchMode search_mode, Value superclass) {
     Value klass;
 
     auto klass_found = Object::const_find_with_autoload(env, ns, self, name, search_mode, Object::ConstLookupFailureMode::None);
@@ -435,10 +435,10 @@ Value Object::define_class(Env *env, Value ns, Value self, SymbolObject *name, C
         Object::const_set(env, ns, name, klass);
     }
 
-    return klass.as_class()->eval_body(env, fn);
+    return klass.as_class();
 }
 
-Value Object::define_module(Env *env, Value ns, Value self, SymbolObject *name, ConstLookupSearchMode search_mode, Value (*fn)(Env *, Value)) {
+ModuleObject *Object::define_module(Env *env, Value ns, Value self, SymbolObject *name, ConstLookupSearchMode search_mode) {
     Value mod;
 
     auto mod_found = Object::const_find_with_autoload(env, ns, self, name, search_mode, Object::ConstLookupFailureMode::None);
@@ -452,7 +452,7 @@ Value Object::define_module(Env *env, Value ns, Value self, SymbolObject *name, 
         Object::const_set(env, ns, name, mod);
     }
 
-    return mod.as_module()->eval_body(env, fn);
+    return mod.as_module();
 }
 
 bool Object::ivar_defined(Env *env, Value self, SymbolObject *name) {
