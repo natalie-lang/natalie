@@ -26,6 +26,17 @@ void Cell::operator delete(void *) {
 }
 
 extern "C" bool nat_rust_push_mark_cell(void *, const Cell *) noexcept;
+extern "C" void nat_rust_clear_cell_mark(bool *) noexcept;
+
+size_t Cell::mark_offset() {
+    // Cell is polymorphic. Measure its member offset on a live base object.
+    Cell cell;
+    return reinterpret_cast<uintptr_t>(&cell.m_marked) - reinterpret_cast<uintptr_t>(&cell);
+}
+
+void Cell::unmark() const {
+    nat_rust_clear_cell_mark(&m_marked);
+}
 
 void MarkingVisitor::visit(const Value val) {
     if (val.is_pointer())
@@ -33,7 +44,7 @@ void MarkingVisitor::visit(const Value val) {
 }
 
 void MarkingVisitor::visit(const Cell *cell) {
-    if (!cell || cell->is_marked()) return;
+    if (!cell) return;
     if (!nat_rust_push_mark_cell(m_worklist, cell))
         throw std::bad_alloc {};
 }
@@ -123,7 +134,7 @@ void Collection::gather_roots(void *worklist) {
         mark_profiler_event->end_now();
 }
 
-extern "C" Rust::Status nat_rust_run_gc_cycle(Collection *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_run_gc_cycle(Collection *, size_t, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_gc_pause_threads(std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
@@ -151,7 +162,6 @@ extern "C" Rust::Status nat_rust_gc_gather_roots(Collection *collection, void *w
 
 extern "C" Rust::Status nat_rust_visit_marked_cell(Collection *collection, const Cell *cell, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
-        cell->mark();
         cell->visit_children(collection->visitor);
         return Rust::Status::Ok;
     },
@@ -183,7 +193,7 @@ void Heap::collect() {
     Collection collection { *this, {} };
     std::exception_ptr native_exception;
     uint64_t payload = NIL_VALUE;
-    auto status = nat_rust_run_gc_cycle(&collection, &native_exception, &payload);
+    auto status = nat_rust_run_gc_cycle(&collection, Cell::mark_offset(), &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
 }
 
@@ -192,32 +202,24 @@ struct SweepBlock {
     Allocator *allocator;
 };
 
-// Keep these layouts in sync with SweepCell and SweepStats in src/gc.rs.
-struct SweepCell {
-    Cell *cell;
-    bool marked;
-    bool collectible;
-};
-
+// Keep this layout in sync with SweepStats in src/gc.rs.
 struct SweepStats {
     size_t live;
     size_t dead;
 };
 
-extern "C" Rust::Status nat_rust_sweep_block(SweepBlock *, void *, const bool *, size_t, SweepStats *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_sweep_block(SweepBlock *, void *, const bool *, size_t, size_t, SweepStats *, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_read_sweep_cell(SweepBlock *sweep, size_t index, SweepCell *state, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Cell *nat_rust_sweep_cell_at(SweepBlock *sweep, size_t index) noexcept {
+    return sweep->block->cell_from_index(index);
+}
+
+extern "C" Rust::Status nat_rust_sweep_cell_collectible(Cell *cell, bool *collectible, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
-        auto cell = sweep->block->cell_from_index(index);
-        bool marked = cell->is_marked();
-        *state = { cell, marked, !marked && cell->is_collectible() };
+        *collectible = cell->is_collectible();
         return Rust::Status::Ok;
     },
         native_exception, payload);
-}
-
-extern "C" void nat_rust_unmark_sweep_cell(Cell *cell) noexcept {
-    cell->unmark();
 }
 
 extern "C" Rust::Status nat_rust_reclaim_sweep_cell(SweepBlock *sweep, Cell *cell, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -233,6 +235,7 @@ extern "C" Rust::Status nat_rust_reclaim_sweep_cell(SweepBlock *sweep, Cell *cel
 }
 
 void Heap::sweep() {
+    auto mark_offset = Cell::mark_offset();
     static auto is_profiled = NativeProfiler::the()->enabled();
     NativeProfilerEvent *profiler_event = nullptr;
     if (is_profiled)
@@ -254,7 +257,7 @@ void Heap::sweep() {
             SweepBlock sweep { block, allocator };
             std::exception_ptr native_exception;
             uint64_t payload = NIL_VALUE;
-            auto status = nat_rust_sweep_block(&sweep, &m_allocation, block->m_slots.occupied, block->total_count(), stats, &native_exception, &payload);
+            auto status = nat_rust_sweep_block(&sweep, &m_allocation, block->m_slots.occupied, block->total_count(), mark_offset, stats, &native_exception, &payload);
             Rust::unwrap(status, payload, native_exception);
         }
     }

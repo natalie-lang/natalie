@@ -46,15 +46,12 @@ public:
         return m_marked;
     }
 
-    void mark() const {
-        m_marked = true;
-    }
-
-    void unmark() const {
-        m_marked = false;
-    }
+    void unmark() const;
 
 private:
+    friend class Heap;
+
+    static size_t mark_offset();
     mutable bool m_marked { false };
 };
 

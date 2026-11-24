@@ -168,6 +168,8 @@ boundary.
   borrows an opaque handle while supplying roots and visiting cells through
   the virtual interface. The worklist grows outside the Ruby heap and can
   accept more cells while tracing children.
+- Rust reads and writes mark bits using the offset supplied by the C++
+  cell header. This also covers cells embedded in other objects.
 - Rust walks occupied slots during sweep and decides which cells to reclaim.
   C++ still owns cell destruction.
 - Rust initializes each heap block's slot metadata and owns its free list
