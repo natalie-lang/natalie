@@ -197,22 +197,25 @@ void Heap::collect() {
     Rust::unwrap(status, payload, native_exception);
 }
 
-struct SweepBlock {
-    HeapBlock *block;
+// Keep these layouts in sync with the sweep descriptors in src/gc.rs.
+struct SweepAllocator {
     Allocator *allocator;
+    const void *registry;
 };
 
-// Keep this layout in sync with SweepStats in src/gc.rs.
+struct SweepLayout {
+    size_t slots_offset;
+    size_t memory_offset;
+    size_t next_block_offset;
+    size_t mark_offset;
+};
+
 struct SweepStats {
     size_t live;
     size_t dead;
 };
 
-extern "C" Rust::Status nat_rust_sweep_block(SweepBlock *, void *, const bool *, size_t, size_t, SweepStats *, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Cell *nat_rust_sweep_cell_at(SweepBlock *sweep, size_t index) noexcept {
-    return sweep->block->cell_from_index(index);
-}
+extern "C" Rust::Status nat_rust_sweep_heap(const SweepAllocator *, size_t, const SweepLayout *, void *, SweepStats *, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_sweep_cell_collectible(Cell *cell, bool *collectible, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
@@ -222,20 +225,18 @@ extern "C" Rust::Status nat_rust_sweep_cell_collectible(Cell *cell, bool *collec
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_reclaim_sweep_cell(SweepBlock *sweep, Cell *cell, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_reclaim_sweep_cell(Allocator *allocator, HeapBlock *block, Cell *cell, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
-        auto block = sweep->block;
         bool had_free = block->has_free();
         block->return_cell_to_free_list(cell);
         if (!had_free)
-            sweep->allocator->add_free_block(block);
+            allocator->add_free_block(block);
         return Rust::Status::Ok;
     },
         native_exception, payload);
 }
 
 void Heap::sweep() {
-    auto mark_offset = Cell::mark_offset();
     static auto is_profiled = NativeProfiler::the()->enabled();
     NativeProfilerEvent *profiler_event = nullptr;
     if (is_profiled)
@@ -252,15 +253,19 @@ void Heap::sweep() {
     SweepStats *stats = nullptr;
 #endif
 
-    for (auto allocator : m_allocators) {
-        for (auto block = allocator->first_block(); block; block = block->next_registered_block()) {
-            SweepBlock sweep { block, allocator };
-            std::exception_ptr native_exception;
-            uint64_t payload = NIL_VALUE;
-            auto status = nat_rust_sweep_block(&sweep, &m_allocation, block->m_slots.occupied, block->total_count(), mark_offset, stats, &native_exception, &payload);
-            Rust::unwrap(status, payload, native_exception);
-        }
-    }
+    std::array<SweepAllocator, std::tuple_size_v<decltype(m_allocators)>> allocators;
+    for (size_t i = 0; i < m_allocators.size(); ++i)
+        allocators[i] = { m_allocators[i], &m_allocators[i]->m_blocks };
+    SweepLayout layout {
+        offsetof(HeapBlock, m_slots),
+        offsetof(HeapBlock, m_memory),
+        offsetof(HeapBlock, m_next_registered_block),
+        Cell::mark_offset(),
+    };
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = nat_rust_sweep_heap(allocators.data(), allocators.size(), &layout, &m_allocation, stats, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
 
 #ifdef NAT_GC_PRINT_STATS
     printf("GC sweep complete. Live objects: %zu (%zu bytes); Dead objects: %zu (%zu bytes)\n", totals.live, totals.live * sizeof(Cell), totals.dead, totals.dead * sizeof(Cell));

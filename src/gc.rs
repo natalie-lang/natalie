@@ -19,6 +19,20 @@ pub(crate) struct SweepStats {
 }
 
 #[repr(C)]
+pub(crate) struct SweepAllocator {
+    allocator: *mut c_void,
+    registry: *const BlockRegistry,
+}
+
+#[repr(C)]
+pub(crate) struct SweepLayout {
+    slots_offset: usize,
+    memory_offset: usize,
+    next_block_offset: usize,
+    mark_offset: usize,
+}
+
+#[repr(C)]
 pub(crate) struct HeapAllocationState {
     free_cells: usize,
     total_cells: usize,
@@ -483,7 +497,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_sweep_cell_at(sweep: *mut c_void, index: usize) -> *mut c_void;
     fn nat_rust_sweep_cell_collectible(
         cell: *mut c_void,
         collectible: *mut bool,
@@ -491,7 +504,8 @@ extern "C" {
         payload: *mut u64,
     ) -> Status;
     fn nat_rust_reclaim_sweep_cell(
-        sweep: *mut c_void,
+        allocator: *mut c_void,
+        block: *mut u8,
         cell: *mut c_void,
         native_exception: *mut c_void,
         payload: *mut u64,
@@ -513,21 +527,61 @@ pub(crate) unsafe extern "C" fn nat_rust_clear_cell_mark(mark: *mut bool) {
 
 /// # Safety
 ///
-/// The caller holds the heap lock and keeps the block, its occupancy map, and
-/// exception outputs live. Reclaiming a slot may change the map. When non-null,
-/// stats points to initialized totals for this collection. The mark offset
-/// identifies the mutable mark bit within a C++ Cell.
+/// The caller holds the heap lock and supplies live registries, allocators,
+/// allocation state, and exception outputs. The layout describes their live
+/// blocks and C++ cells. When non-null, stats points to initialized totals.
+/// A reclaim callback can add blocks, but must preserve existing block links.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_sweep_block(
-    sweep: *mut c_void,
+pub(crate) unsafe extern "C" fn nat_rust_sweep_heap(
+    allocators: *const SweepAllocator,
+    count: usize,
+    layout: *const SweepLayout,
     allocation: *mut HeapAllocationState,
-    occupied: *const bool,
-    length: usize,
-    mark_offset: usize,
     stats: *mut SweepStats,
     native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
+    let layout = unsafe { &*layout };
+    let mut index = 0;
+    while index < count {
+        let allocator = unsafe { &*allocators.add(index) };
+        let mut block = unsafe { (*allocator.registry).first.cast::<u8>() };
+        while !block.is_null() {
+            let status = unsafe {
+                sweep_block(
+                    block,
+                    allocator.allocator,
+                    layout,
+                    allocation,
+                    stats,
+                    native_exception,
+                    payload,
+                )
+            };
+            if !matches!(status, Status::Ok) {
+                return status;
+            }
+            block = unsafe { block.add(layout.next_block_offset).cast::<*mut u8>().read() };
+        }
+        index = index.wrapping_add(1);
+    }
+    Status::Ok
+}
+
+unsafe fn sweep_block(
+    block: *mut u8,
+    allocator: *mut c_void,
+    layout: &SweepLayout,
+    allocation: *mut HeapAllocationState,
+    stats: *mut SweepStats,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let slots = unsafe { block.add(layout.slots_offset).cast::<BlockSlots>() };
+    let occupied = unsafe { core::ptr::addr_of!((*slots).occupied).cast::<bool>() };
+    let length = unsafe { (*slots).total_count };
+    let stride = unsafe { (*slots).cell_size };
+    let memory = unsafe { block.add(layout.memory_offset) };
     let mut index = 0;
     while index < length {
         let slot = index;
@@ -535,8 +589,8 @@ pub(crate) unsafe extern "C" fn nat_rust_sweep_block(
         if !unsafe { occupied.add(slot).read() } {
             continue;
         }
-        let cell = unsafe { nat_rust_sweep_cell_at(sweep, slot) };
-        let mark = unsafe { mark_bit(cell, mark_offset) };
+        let cell = unsafe { memory.add(slot.wrapping_mul(stride)).cast() };
+        let mark = unsafe { mark_bit(cell, layout.mark_offset) };
         let mut collectible = false;
         if !unsafe { mark.read() } {
             let status = unsafe {
@@ -548,7 +602,7 @@ pub(crate) unsafe extern "C" fn nat_rust_sweep_block(
         }
         if collectible {
             let status = unsafe {
-                nat_rust_reclaim_sweep_cell(sweep, cell, native_exception, payload)
+                nat_rust_reclaim_sweep_cell(allocator, block, cell, native_exception, payload)
             };
             if !matches!(status, Status::Ok) {
                 return status;
