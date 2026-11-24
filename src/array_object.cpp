@@ -451,30 +451,6 @@ bool ArrayObject::eql(Env *env, Value other) {
     return guard.run(lambda);
 }
 
-Value ArrayObject::each(Env *env, Block *block) {
-    if (!block) {
-        Block *size_block = Block::create(*env, this, ArrayObject::size_fn, 0);
-        return send(env, "enum_for"_s, { "each"_s }, size_block);
-    }
-
-    for (size_t i = 0; i < size(); ++i) {
-        block->run(env, { (*this)[i] }, nullptr);
-    }
-    return this;
-}
-
-Value ArrayObject::each_index(Env *env, Block *block) {
-    if (!block) {
-        Block *size_block = Block::create(*env, this, ArrayObject::size_fn, 0);
-        return send(env, "enum_for"_s, { "each_index"_s }, size_block);
-    }
-
-    for (size_t i = 0; i < size(); ++i) {
-        block->run(env, { Value::integer(static_cast<nat_int_t>(i)) }, nullptr);
-    }
-    return this;
-}
-
 Value ArrayObject::map_in_place(Env *env, Block *block) {
     if (!block) {
         Block *size_block = Block::create(*env, this, ArrayObject::size_fn, 0);
@@ -1584,19 +1560,6 @@ Value ArrayObject::reverse(Env *env) {
     ArrayObject *copy = ArrayObject::create(m_vector);
     copy->reverse_in_place(env);
     return copy;
-}
-
-Value ArrayObject::reverse_each(Env *env, Block *block) {
-    if (!block) {
-        Block *size_block = Block::create(*env, this, ArrayObject::size_fn, 0);
-        return send(env, "enum_for"_s, { "reverse_each"_s }, size_block);
-    }
-
-    for (size_t i = m_vector.size(); i > 0; --i) {
-        block->run(env, { (*this)[i - 1] }, nullptr);
-    }
-
-    return this;
 }
 
 Value ArrayObject::reverse_in_place(Env *env) {

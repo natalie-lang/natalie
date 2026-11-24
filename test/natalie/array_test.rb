@@ -20,6 +20,20 @@ describe 'array' do
     -> { a = [Array::FOO] }.should raise_error(NameError)
   end
 
+  describe 'Array#reverse_each' do
+    it 'skips removed elements when the block shrinks the receiver' do
+      array = [0, 1, 2, 3, 4, 5]
+      seen = []
+
+      array.reverse_each do |value|
+        seen << value
+        array.pop(4) if value == 5
+      end
+
+      seen.should == [5, 1, 0]
+    end
+  end
+
   describe 'Array()' do
     it 'returns an empty array given nil' do
       Array(nil).should == []

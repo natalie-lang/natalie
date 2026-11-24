@@ -5,10 +5,17 @@
 
 namespace Natalie {
 
+extern "C" Rust::Status nat_rust_array_each(Env *, Block *, std::exception_ptr *, ArrayObject *, uint64_t *payload) noexcept;
+extern "C" Rust::Status nat_rust_array_each_index(Env *, Block *, std::exception_ptr *, ArrayObject *, uint64_t *payload) noexcept;
+extern "C" Rust::Status nat_rust_array_reverse_each(Env *, Block *, std::exception_ptr *, ArrayObject *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_drop_while(Env *, Block *, std::exception_ptr *, ArrayObject *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_map(Env *, Block *, std::exception_ptr *, ArrayObject *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_filter(Env *, Block *, std::exception_ptr *, ArrayObject *, bool keep_truthy, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_minmax(Env *, Block *, std::exception_ptr *, ArrayObject *, uint64_t *payload) noexcept;
+
+extern "C" size_t nat_rust_array_size(ArrayObject *array) noexcept {
+    return array->size();
+}
 
 extern "C" bool nat_rust_array_get(ArrayObject *array, size_t index, uint64_t *value) noexcept {
     if (index >= array->size())
@@ -38,6 +45,31 @@ extern "C" Rust::Status nat_rust_array_pair(uint64_t first, uint64_t second, std
         return nat_llvm_pack(ArrayObject::create({ nat_llvm_unpack(first), nat_llvm_unpack(second) }));
     },
         native_exception, payload);
+}
+
+static Value iterate_array(Env *env, Block *block, ArrayObject *array, SymbolObject *name, decltype(&nat_rust_array_each) iterate) {
+    if (!block) {
+        auto *size_block = Block::create(*env, array, ArrayObject::size_fn, 0);
+        return array->send(env, "enum_for"_s, { name }, size_block);
+    }
+
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = iterate(env, block, &native_exception, array, &payload);
+    Rust::unwrap(status, payload, native_exception);
+    return array;
+}
+
+Value ArrayObject::each(Env *env, Block *block) {
+    return iterate_array(env, block, this, "each"_s, nat_rust_array_each);
+}
+
+Value ArrayObject::each_index(Env *env, Block *block) {
+    return iterate_array(env, block, this, "each_index"_s, nat_rust_array_each_index);
+}
+
+Value ArrayObject::reverse_each(Env *env, Block *block) {
+    return iterate_array(env, block, this, "reverse_each"_s, nat_rust_array_reverse_each);
 }
 
 Value ArrayObject::drop_while(Env *env, Block *block) {

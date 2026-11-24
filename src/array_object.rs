@@ -5,6 +5,7 @@ use crate::{
 use core::ffi::c_void;
 
 extern "C" {
+    fn nat_rust_array_size(array: *mut c_void) -> usize;
     fn nat_rust_array_get(array: *mut c_void, index: usize, value: *mut Value) -> bool;
     fn nat_rust_array_replace_element(array: *mut c_void, index: usize, value: Value);
     fn nat_rust_array_comparison(
@@ -27,6 +28,10 @@ extern "C" {
 struct Array(*mut c_void);
 
 impl Array {
+    fn len(&self) -> usize {
+        unsafe { nat_rust_array_size(self.0) }
+    }
+
     fn get(&self, index: usize) -> Option<Value> {
         let mut element = Value::NIL;
         if unsafe { nat_rust_array_get(self.0, index, &mut element) } {
@@ -35,6 +40,88 @@ impl Array {
             None
         }
     }
+}
+
+fn each(array: Array, block: &mut Block) -> RubyResult<u64> {
+    let mut index = 0;
+    while let Some(element) = array.get(index) {
+        block.run(&[element])?;
+        index = index.wrapping_add(1);
+    }
+    Ok(0)
+}
+
+fn each_index(array: Array, block: &mut Block) -> RubyResult<u64> {
+    let mut index = 0;
+    while index < array.len() {
+        // The backing buffer stores at least one machine word per index,
+        // so a valid index fits in a fixnum.
+        block.run(&[Value::from_nonnegative_fixnum(index)])?;
+        index = index.wrapping_add(1);
+    }
+    Ok(0)
+}
+
+fn reverse_each(array: Array, block: &mut Block) -> RubyResult<u64> {
+    let mut remaining = array.len();
+    while remaining != 0 {
+        remaining = remaining.wrapping_sub(1);
+        let Some(element) = array.get(remaining) else {
+            break;
+        };
+        block.run(&[element])?;
+        // A block can delete unread elements. Growth leaves the cursor alone.
+        remaining = remaining.min(array.len());
+    }
+    Ok(0)
+}
+
+/// # Safety
+///
+/// The runtime must provide a live environment, block, and array, initialized
+/// native exception storage, and writable storage for the returned payload.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_each(
+    env: *mut c_void,
+    block: *mut c_void,
+    native_exception: *mut c_void,
+    array: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let mut block = unsafe { Block::new(env, block, native_exception) };
+    unsafe { write_outcome(each(Array(array), &mut block), payload) }
+}
+
+/// # Safety
+///
+/// The runtime must provide a live environment, block, and array, initialized
+/// native exception storage, and writable storage for the returned payload.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_each_index(
+    env: *mut c_void,
+    block: *mut c_void,
+    native_exception: *mut c_void,
+    array: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let mut block = unsafe { Block::new(env, block, native_exception) };
+    unsafe { write_outcome(each_index(Array(array), &mut block), payload) }
+}
+
+/// # Safety
+///
+/// The runtime must provide a live environment, block, and array, initialized
+/// native exception storage, and writable storage for the returned payload.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_reverse_each(
+    env: *mut c_void,
+    block: *mut c_void,
+    native_exception: *mut c_void,
+    array: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let mut block = unsafe { Block::new(env, block, native_exception) };
+    unsafe { write_outcome(reverse_each(Array(array), &mut block), payload) }
 }
 
 fn drop_while(array: Array, block: &mut Block) -> RubyResult<u64> {

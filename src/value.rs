@@ -12,6 +12,11 @@ impl Value {
         Self(bits)
     }
 
+    // The caller must supply a number within the positive fixnum range.
+    pub(crate) fn from_nonnegative_fixnum(number: usize) -> Self {
+        Self(((number as u64) << 1) | 1)
+    }
+
     pub(crate) fn to_bits(self) -> u64 {
         self.0
     }
