@@ -224,10 +224,25 @@ extern "C" {
         env: *mut c_void, string: *mut c_void, offset: *mut usize, reverse: bool,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_apply_string_trim(
-        string: *mut c_void, start: usize, length: usize, inplace: bool,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
+    fn nat_rust_truncate_string(string: *mut c_void, length: usize);
+}
+
+// Callers resolve the span against the live contents. The in-place callers
+// also check that the receiver is writable before applying the edit.
+fn apply_string_trim(
+    string: *mut c_void, start: usize, length: usize, inplace: bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    if !inplace {
+        return copy_string_span(string, start, length, native_exception);
+    }
+    unsafe {
+        if start != 0 && length != 0 {
+            let bytes = nat_rust_string_bytes(string);
+            memmove(bytes.cast_mut().cast(), bytes.add(start).cast(), length);
+        }
+        nat_rust_truncate_string(string, length);
+    }
+    Ok(Value::from_bits(string as u64))
 }
 
 fn trim_boundary(
@@ -280,10 +295,7 @@ unsafe extern "C" fn nat_rust_trim_string(
         if inplace && start == 0 && end == length {
             return Ok(Value::NIL);
         }
-        let status = unsafe {
-            nat_rust_apply_string_trim(string, start, end.wrapping_sub(start), inplace, native_exception, &mut detail)
-        };
-        read_value_outcome(status, detail)
+        apply_string_trim(string, start, end.wrapping_sub(start), inplace, native_exception)
     })();
     unsafe { write_value_outcome(outcome, payload) }
 }
@@ -430,10 +442,7 @@ unsafe extern "C" fn nat_rust_remove_string_end(
             };
             read_outcome(status, detail)?;
         }
-        let status = unsafe {
-            nat_rust_apply_string_trim(string, 0, end, inplace, native_exception, &mut detail)
-        };
-        read_value_outcome(status, detail)
+        apply_string_trim(string, 0, end, inplace, native_exception)
     })();
     unsafe { write_value_outcome(outcome, payload) }
 }
@@ -481,10 +490,7 @@ unsafe extern "C" fn nat_rust_delete_string_affix(
             };
             read_outcome(status, detail)?;
         }
-        let status = unsafe {
-            nat_rust_apply_string_trim(string, start, retained, inplace, native_exception, &mut detail)
-        };
-        read_value_outcome(status, detail)
+        apply_string_trim(string, start, retained, inplace, native_exception)
     })();
     unsafe { write_value_outcome(outcome, payload) }
 }
@@ -570,11 +576,7 @@ unsafe extern "C" fn nat_rust_string_byteslice(
     let outcome = (|| {
         let bounds = byteslice_bounds(env, string, index, has_count.then_some(count), native_exception)?;
         let Some((start, length)) = bounds else { return Ok(Value::NIL) };
-        let mut detail = 0;
-        let status = unsafe {
-            nat_rust_apply_string_trim(string, start, length, false, native_exception, &mut detail)
-        };
-        read_value_outcome(status, detail)
+        copy_string_span(string, start, length, native_exception)
     })();
     unsafe { write_value_outcome(outcome, payload) }
 }
@@ -857,6 +859,7 @@ enum StringBuildError {
 
 extern "C" {
     fn memcpy(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
+    fn memmove(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
     fn nat_rust_string_encoding(string: *mut c_void) -> *mut c_void;
     fn nat_rust_string_character_count(env: *mut c_void, string: *mut c_void) -> usize;
     fn nat_rust_string_single_byte_encoding(string: *mut c_void) -> bool;
@@ -892,6 +895,18 @@ fn allocate_sized_string(
     let mut detail = 0;
     let status = unsafe { nat_rust_allocate_sized_string(size, encoding, &mut bytes, native_exception, &mut detail) };
     Ok((read_value_outcome(status, detail)?, bytes))
+}
+
+fn copy_string_span(
+    string: *mut c_void, start: usize, length: usize, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let encoding = unsafe { nat_rust_string_encoding(string) };
+    let (result, bytes) = allocate_sized_string(length, encoding, native_exception)?;
+    if length != 0 {
+        // Read the buffer after allocation, which can run the collector.
+        unsafe { memcpy(bytes.cast(), nat_rust_string_bytes(string).add(start).cast(), length) };
+    }
+    Ok(result)
 }
 
 fn compatible_string_encoding(
@@ -1008,11 +1023,7 @@ unsafe extern "C" fn nat_rust_pad_string(
         let needed = width.saturating_sub(unsafe { nat_rust_string_character_count(env, string) });
         let length = unsafe { nat_rust_string_length(string) };
         if needed == 0 {
-            let mut detail = 0;
-            let status = unsafe {
-                nat_rust_apply_string_trim(string, 0, length, false, native_exception, &mut detail)
-            };
-            return read_value_outcome(status, detail);
+            return copy_string_span(string, 0, length, native_exception);
         }
         let left = match alignment {
             StringAlignment::Left => 0,

@@ -30,7 +30,6 @@ namespace Rust {
 }
 
 extern "C" Rust::Status nat_rust_next_string_element(Env *, StringObject *, Rust::StringIteration, size_t *, std::exception_ptr *, uint64_t *) noexcept;
-extern "C" Rust::Status nat_rust_apply_string_trim(StringObject *, size_t, size_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
 class StringObject : public Object {
 public:
@@ -547,7 +546,6 @@ public:
 
 private:
     friend Rust::Status nat_rust_next_string_element(Env *, StringObject *, Rust::StringIteration, size_t *, std::exception_ptr *, uint64_t *) noexcept;
-    friend Rust::Status nat_rust_apply_string_trim(StringObject *, size_t, size_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
     Value convert_integer(int base, int default_base) const;
 

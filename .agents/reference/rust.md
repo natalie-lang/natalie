@@ -373,8 +373,9 @@ boundary.
   string. The native bridge supplies encoding-specific decoding, sizes
   enumerators, and allocates character and grapheme strings.
 - Rust computes the retained byte range for both sides of string trimming
-  from decoded codepoints. The native bridge validates the encoding and
-  applies the selected range to a copy or the original string.
+  from decoded codepoints and copies or compacts the retained bytes. The
+  native bridge validates the encoding, allocates the output for copies, or
+  truncates the receiver and resets cached validity for in-place edits.
 - Rust computes the suffix removed by chomp and chop. It handles newline
   pairs and paragraph mode at codepoint boundaries and reads the string
   after separator coercion. Both operations reuse the trimming write path.

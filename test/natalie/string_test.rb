@@ -1041,6 +1041,16 @@ describe 'string' do
   end
 
   describe '#chop!' do
+    it 'recomputes encoding validity after removing an invalid final byte' do
+      ['x', ''].each do |prefix|
+        string = prefix + "\xFF"
+        string.valid_encoding?.should == false
+        string.chop!.should equal(string)
+        string.should == prefix
+        string.valid_encoding?.should == true
+      end
+    end
+
     # Test Utf32LeEncodingObject::prev_char method
     describe 'UTF-32LE' do
       it 'removes the last character' do

@@ -3453,20 +3453,9 @@ extern "C" Rust::Status nat_rust_string_trim_codepoint(Env *env, StringObject *s
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_apply_string_trim(StringObject *string, size_t start, size_t length, bool inplace, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        if (inplace) {
-            if (start && length)
-                memmove(&string->m_string[0], string->c_str() + start, length);
-            string->truncate(length);
-            return nat_llvm_pack(string);
-        }
-        String copy;
-        if (length)
-            copy = String(string->c_str() + start, length);
-        return nat_llvm_pack(StringObject::create(std::move(copy), string->encoding()));
-    },
-        native_exception, payload);
+extern "C" void nat_rust_truncate_string(StringObject *string, size_t length) noexcept {
+    string->truncate(length);
+    string->force_validity(StringObject::Validity::Unknown);
 }
 
 static Value trim_string(Env *env, const StringObject *string, TrimSide side, bool inplace) {
