@@ -784,23 +784,19 @@ extern "C" Rust::Status nat_rust_invoke_method_missing(Env *env, uint64_t bits, 
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_raise_missing_method(Env *env, uint64_t receiver, SymbolObject *name, Args *args, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_raise_missing_method(Env *, uint64_t receiver, SymbolObject *, const Args *, std::exception_ptr *, uint64_t *) noexcept;
+
+Rust::Status Object::method_missing_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status {
-        env->raise_no_method_error(nat_llvm_unpack(receiver), name, GlobalEnv::the()->method_missing_reason(), std::move(*args));
+        if (args.size() == 0)
+            env->raise("ArgError", "no method name given");
+        if (!args[0].is_symbol())
+            env->raise("ArgError", "method name must be a Symbol but {} is given", args[0].klass()->inspect_module());
+
+        auto name = args.shift(env).as_symbol();
+        return nat_rust_raise_missing_method(env->caller(), nat_llvm_pack(self), name, &args, native_exception, payload);
     },
         native_exception, payload);
-}
-
-Value Object::method_missing(Env *env, Value self, Args &&args, Block *block) {
-    if (args.size() == 0) {
-        env->raise("ArgError", "no method name given");
-    } else if (!args[0].is_symbol()) {
-        env->raise("ArgError", "method name must be a Symbol but {} is given", args[0].klass()->inspect_module());
-    } else {
-        auto name = args.shift(env).as_symbol();
-        env = env->caller();
-        env->raise_no_method_error(self, name, GlobalEnv::the()->method_missing_reason(), std::move(args));
-    }
 }
 
 // The denial tags match MethodMissingReason and src/method.rs.
@@ -817,6 +813,10 @@ static_assert(static_cast<int>(MethodVisibility::Private) == 0
 static_assert(static_cast<uint32_t>(MethodMissingReason::Private) == static_cast<uint32_t>(MethodAccess::Private)
     && static_cast<uint32_t>(MethodMissingReason::Protected) == static_cast<uint32_t>(MethodAccess::Protected)
     && static_cast<uint32_t>(MethodMissingReason::Undefined) == static_cast<uint32_t>(MethodAccess::Undefined));
+
+extern "C" MethodAccess nat_rust_missing_method_reason() noexcept {
+    return static_cast<MethodAccess>(GlobalEnv::the()->method_missing_reason());
+}
 
 extern "C" Rust::Status nat_rust_method_access(Env *, ModuleObject *, bool defined, MethodVisibility, MethodVisibility minimum, const uint64_t *caller, MethodAccess *, std::exception_ptr *, uint64_t *) noexcept;
 

@@ -2,7 +2,7 @@ use crate::{
     array_storage::{nat_rust_array_storage_resize, ArrayStorage},
     backtrace::BacktraceData, block::calling_environment, exception_object::is_local_jump,
     nat_rust_visit_cell, nat_rust_visit_value, read_outcome, throw_catch_exception::catch_tags_equal,
-    write_outcome, RubyResult, Status, Value,
+    write_outcome, RubyExit, RubyResult, Status, Value,
 };
 use core::ffi::{c_char, c_void};
 use core::mem::MaybeUninit;
@@ -45,6 +45,12 @@ const _: () = assert!(core::mem::offset_of!(EnvLocation, transparent) == 16);
 
 extern "C" {
     fn nat_rust_env_references(env: *const c_void) -> *const EnvReferences;
+    fn nat_rust_env_prepare_raised_exception(
+        env: *mut c_void,
+        exception: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_local_variables_storage(variables: *mut c_void) -> *mut ArrayStorage;
     fn nat_rust_new_local_variables(
         size: usize,
@@ -207,6 +213,28 @@ pub(crate) unsafe extern "C" fn nat_rust_find_env_exception(
 pub(crate) unsafe fn current_exception(env: *const c_void) -> *mut c_void {
     let references = unsafe { nat_rust_env_references(env) };
     unsafe { nat_rust_find_env_exception(references) }
+}
+
+/// # Safety
+///
+/// The environment and exception must be live. The native exception slot
+/// must be writable.
+pub(crate) unsafe fn raise_prepared(
+    env: *mut c_void,
+    exception: u64,
+    native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let mut result = 0;
+    let status = unsafe {
+        nat_rust_env_prepare_raised_exception(
+            env,
+            exception as *mut c_void,
+            native_exception,
+            &mut result,
+        )
+    };
+    read_outcome(status, result)?;
+    Err(RubyExit::Exception(exception))
 }
 
 pub(crate) struct ExceptionScope {

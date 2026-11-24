@@ -243,39 +243,35 @@ void Env::raise_invalid_byte_sequence_error(const EncodingObject *encoding) {
     raise("ArgumentError", "invalid byte sequence in {}", name);
 }
 
-void Env::raise_no_method_error(Value receiver, SymbolObject *name, MethodMissingReason reason, Args &&args) {
+static String missing_method_receiver_label(Env *env, Value receiver) {
     String inspect_module;
     if (receiver.is_nil() || receiver.is_true() || receiver.is_false()) {
-        inspect_module = receiver.inspected(this);
+        inspect_module = receiver.inspected(env);
     } else if (receiver.is_integer()) {
         inspect_module = String::format("an instance of {}", receiver.klass()->inspect_module());
     } else if (receiver->is_main_object()) {
         inspect_module = "main";
     } else if (receiver.is_class()) {
-        inspect_module = String::format("class {}", receiver.inspected(this));
+        inspect_module = String::format("class {}", receiver.inspected(env));
     } else if (receiver.is_module()) {
-        inspect_module = String::format("module {}", receiver.inspected(this));
+        inspect_module = String::format("module {}", receiver.inspected(env));
     } else {
         inspect_module = String::format("an instance of {}", receiver.klass()->inspect_module());
     }
-    String message;
-    switch (reason) {
-    case MethodMissingReason::Private:
-        message = String::format("private method '{}' called for {}", name->string(), inspect_module);
-        break;
-    case MethodMissingReason::Protected:
-        message = String::format("protected method '{}' called for {}", name->string(), inspect_module);
-        break;
-    case MethodMissingReason::Undefined:
-        message = String::format("undefined method '{}' for {}", name->string(), inspect_module);
-        break;
-    default:
-        NAT_UNREACHABLE();
-    }
-    auto NoMethodError = find_top_level_const(this, "NoMethodError"_s);
-    auto kwargs = HashObject::create(this, { "receiver"_s, receiver });
-    auto exception = Object::_new(this, NoMethodError, Args { { StringObject::create(std::move(message)), name, args.to_array(), kwargs }, true }, nullptr).as_exception();
-    this->raise_exception(exception);
+    return inspect_module;
+}
+
+extern "C" Rust::Status nat_rust_new_missing_method_exception(Env *env, uint64_t bits, SymbolObject *name, const Args *args, const char *prefix, const char *preposition, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto receiver = nat_llvm_unpack(bits);
+        auto label = missing_method_receiver_label(env, receiver);
+        auto message = String::format("{} '{}' {} {}", prefix, name->string(), preposition, label);
+        auto error_class = find_top_level_const(env, "NoMethodError"_s);
+        auto kwargs = HashObject::create(env, { "receiver"_s, receiver });
+        auto exception = Object::_new(env, error_class, Args { { StringObject::create(std::move(message)), name, args->to_array(), kwargs }, true }, nullptr).as_exception();
+        return reinterpret_cast<uintptr_t>(exception);
+    },
+        native_exception, payload);
 }
 
 void Env::raise_name_error(SymbolObject *name, String message) {

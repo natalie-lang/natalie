@@ -295,6 +295,10 @@ boundary.
   immediate values. It preserves their respective hook probes and forwards
   exits from probes and handlers to checked callers. The native bridge
   prepends the missing name while preserving keyword arguments and the block.
+  Rust selects the diagnostic wording and returns the prepared
+  `NoMethodError` as a checked outcome. The default handler and the
+  fallback without a handler share this path and propagate exits from
+  constructing the exception.
 - Array and Hash comparisons track the ordered pair and comparison method
   in a Rust stack frame. The current fiber holds the head pointer. Rust
   restores it when the comparison returns or propagates a Ruby exit.

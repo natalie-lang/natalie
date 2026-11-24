@@ -1025,6 +1025,34 @@ class CompilerTest < Minitest::Test
       error = DispatchProbe.checked_exception(Object.new, :unavailable)
       p [error.class, error.name, error.args]
 
+      class NoMissingHandler < BasicObject
+        undef_method :method_missing
+      end
+      fallback = NoMissingHandler.new
+      error = DispatchProbe.checked_throw(fallback, :absent, :first, :second)
+      p [error.name, error.args, error.receiver.equal?(fallback)]
+
+      class NoMethodError
+        DIAGNOSTIC_ERROR = RuntimeError.new('interrupted diagnostic')
+        alias original_initialize initialize
+
+        def initialize(*arguments, **keywords)
+          case arguments[1]
+          when :throw_from_diagnostic
+            GC.start
+            throw :target, keywords[:receiver]
+          when :raise_from_diagnostic
+            raise DIAGNOSTIC_ERROR
+          end
+          original_initialize(*arguments, **keywords)
+        end
+      end
+      target = Object.new
+      p catch(:target) {
+        [:checked, DispatchProbe.checked_throw(target, :throw_from_diagnostic).equal?(target)]
+      }
+      p DispatchProbe.checked_exception(fallback, :raise_from_diagnostic).equal?(NoMethodError::DIAGNOSTIC_ERROR)
+
       class MissingReceiver < BasicObject
         undef_method :method_missing
         def respond_to_missing?(name, *)
@@ -1044,6 +1072,9 @@ class CompilerTest < Minitest::Test
     assert_program(code, <<~OUTPUT)
       [:checked, [:virtual, :keyword]]
       [NoMethodError, :unavailable, []]
+      [:absent, [:first, :second], true]
+      [:checked, true]
+      true
       [:checked, [:heap_probe, :method_missing]]
       [:checked, [:immediate_probe, :method_missing, true]]
     OUTPUT

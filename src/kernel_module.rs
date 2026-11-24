@@ -1,5 +1,5 @@
 use crate::{
-    env::{current_exception, has_catch},
+    env::{current_exception, has_catch, raise_prepared},
     read_outcome, read_value_outcome, throw_catch_exception, write_value_outcome, Block, RubyExit,
     RubyResult, Status, Value,
 };
@@ -43,12 +43,6 @@ extern "C" {
         env: *mut c_void,
         args: *mut c_void,
         current: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_env_prepare_raised_exception(
-        env: *mut c_void,
-        exception: *mut c_void,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -156,24 +150,6 @@ pub(crate) unsafe extern "C" fn nat_rust_dynamic_send(
             env, receiver, name, args, block, public_only, native_exception, payload,
         )
     }
-}
-
-unsafe fn raise_prepared(
-    env: *mut c_void,
-    exception: u64,
-    native_exception: *mut c_void,
-) -> RubyResult<Value> {
-    let mut result = 0;
-    let status = unsafe {
-        nat_rust_env_prepare_raised_exception(
-            env,
-            exception as *mut c_void,
-            native_exception,
-            &mut result,
-        )
-    };
-    read_outcome(status, result)?;
-    Err(RubyExit::Exception(exception))
 }
 
 /// # Safety

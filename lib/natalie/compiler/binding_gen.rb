@@ -501,7 +501,7 @@ gen.static_binding_as_instance_method('BasicObject', '!=', 'Object', 'neq', argc
 gen.static_binding_as_instance_method('BasicObject', 'initialize', 'Object', 'initialize', argc: 0, pass_env: true, pass_block: false, return_type: :Value, visibility: :private)
 gen.static_binding_as_instance_method('BasicObject', 'instance_eval', 'Object', 'instance_eval', argc: :any, pass_env: true, pass_block: true, return_type: :Value)
 gen.static_binding_as_instance_method('BasicObject', 'instance_exec', 'Object', 'instance_exec', argc: :any, pass_env: true, pass_block: true, return_type: :Value)
-gen.static_binding_as_instance_method('BasicObject', 'method_missing', 'Object', 'method_missing', argc: :any, pass_env: true, pass_block: true, return_type: :Value, visibility: :private)
+gen.static_binding_as_instance_method('BasicObject', 'method_missing', 'Object', 'method_missing_checked', argc: :any, pass_env: true, pass_block: true, return_type: :checked, visibility: :private)
 
 gen.binding('Binding', 'source_location', 'BindingObject', 'source_location', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
 

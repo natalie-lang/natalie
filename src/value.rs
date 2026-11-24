@@ -1,10 +1,11 @@
 use crate::{
+    env::raise_prepared,
     hash_object::nat_rust_hash_ref,
     kernel_module::respond_to_method,
-    method::{forward_checked_exit, CheckedExit},
-    read_value_outcome, write_value_outcome, Status,
+    method::{forward_checked_exit, CheckedExit, MethodAccess},
+    read_outcome, read_value_outcome, write_value_outcome, RubyResult, Status,
 };
-use core::ffi::c_void;
+use core::ffi::{c_char, c_void};
 
 // The word layout matches nat_llvm_pack and nat_llvm_unpack. Heap values
 // carry an address whose lifetime is managed by Natalie's collector.
@@ -68,11 +69,14 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_raise_missing_method(
+    fn nat_rust_missing_method_reason() -> MethodAccess;
+    fn nat_rust_new_missing_method_exception(
         env: *mut c_void,
         receiver: Value,
         name: *mut c_void,
-        args: *mut c_void,
+        args: *const c_void,
+        prefix: *const c_char,
+        preposition: *const c_char,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -117,6 +121,46 @@ extern "C" {
     ) -> Status;
 }
 
+unsafe fn raise_missing_method(
+    env: *mut c_void,
+    receiver: Value,
+    name: *mut c_void,
+    args: *const c_void,
+    native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let (prefix, preposition) = match unsafe { nat_rust_missing_method_reason() } {
+        MethodAccess::Private => (c"private method", c"called for"),
+        MethodAccess::Protected => (c"protected method", c"called for"),
+        MethodAccess::Undefined | MethodAccess::Allowed => (c"undefined method", c"for"),
+    };
+    let mut result = 0;
+    let status = unsafe {
+        nat_rust_new_missing_method_exception(
+            env, receiver, name, args, prefix.as_ptr(), preposition.as_ptr(),
+            native_exception, &mut result,
+        )
+    };
+    let exception = read_outcome(status, result)?;
+    unsafe { raise_prepared(env, exception, native_exception) }
+}
+
+/// # Safety
+///
+/// The environment, receiver, name and argument frame must be live across
+/// callbacks, and both outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_raise_missing_method(
+    env: *mut c_void,
+    receiver: Value,
+    name: *mut c_void,
+    args: *const c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let outcome = unsafe { raise_missing_method(env, receiver, name, args, native_exception) };
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
 /// # Safety
 ///
 /// The environment, tagged receiver, symbols, arguments and optional block
@@ -147,18 +191,13 @@ pub(crate) unsafe extern "C" fn nat_rust_dispatch_missing(
         } else {
             unsafe { respond_to_method(env, receiver, hook, true, native_exception) }?
         };
-        let status = if has_hook {
-            unsafe {
-                nat_rust_invoke_method_missing(
-                    env, receiver, name, args, block, immediate, native_exception, &mut result,
-                )
-            }
-        } else {
-            unsafe {
-                nat_rust_raise_missing_method(
-                    env, receiver, name, args, native_exception, &mut result,
-                )
-            }
+        if !has_hook {
+            return unsafe { raise_missing_method(env, receiver, name, args, native_exception) };
+        }
+        let status = unsafe {
+            nat_rust_invoke_method_missing(
+                env, receiver, name, args, block, immediate, native_exception, &mut result,
+            )
         };
         read_value_outcome(status, result)
     })();
