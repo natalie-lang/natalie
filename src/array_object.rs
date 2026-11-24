@@ -71,13 +71,7 @@ impl ArrayHandle {
     // Only use this on a private copy at initialized indices.
     unsafe fn swap_in_copy(&self, left: usize, right: usize) {
         if left != right {
-            let storage = unsafe { &mut *self.storage };
-            let left_value = unsafe { storage.get_unchecked(left) };
-            let right_value = unsafe { storage.get_unchecked(right) };
-            unsafe {
-                storage.replace(left, right_value);
-                storage.replace(right, left_value);
-            }
+            unsafe { (*self.storage).swap(left, right) };
         }
     }
 

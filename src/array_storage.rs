@@ -49,6 +49,16 @@ impl ArrayStorage {
         unsafe { self.data.add(index).write(value) };
     }
 
+    // The caller must provide two indices in the initialized prefix.
+    pub(crate) unsafe fn swap(&mut self, left: usize, right: usize) {
+        let left_value = unsafe { self.get_unchecked(left) };
+        let right_value = unsafe { self.get_unchecked(right) };
+        unsafe {
+            self.replace(left, right_value);
+            self.replace(right, left_value);
+        }
+    }
+
     fn reserve(&mut self, capacity: usize) {
         if capacity <= self.capacity {
             return;
@@ -70,6 +80,20 @@ impl ArrayStorage {
             let doubled = self.capacity.wrapping_mul(2).min(MAX_CAPACITY);
             self.reserve(required.max(doubled));
         }
+    }
+
+    // The caller must provide an index within or immediately after the prefix.
+    unsafe fn insert(&mut self, index: usize, value: Value) {
+        let size = self.size;
+        self.grow(size.wrapping_add(1));
+        unsafe {
+            let slot = self.data.add(index);
+            if index != size {
+                memmove(slot.add(1).cast(), slot.cast(), byte_len(size.wrapping_sub(index)));
+            }
+            slot.write(value);
+        }
+        self.size = size.wrapping_add(1);
     }
 }
 
@@ -150,17 +174,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_insert(
     index: usize,
     value: Value,
 ) {
-    let storage = unsafe { &mut *storage };
-    let size = storage.size;
-    storage.grow(size.wrapping_add(1));
-    unsafe {
-        let slot = storage.data.add(index);
-        if index != size {
-            memmove(slot.add(1).cast(), slot.cast(), byte_len(size.wrapping_sub(index)));
-        }
-        slot.write(value);
-    }
-    storage.size = size.wrapping_add(1);
+    unsafe { (*storage).insert(index, value) };
 }
 
 #[no_mangle]
@@ -209,4 +223,53 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_append(
         memcpy(storage.data.add(size).cast(), source_data.add(start).cast(), byte_len(count))
     };
     storage.size = new_size;
+}
+
+/// # Safety
+///
+/// The source and destination must be valid, distinct buffers. The destination
+/// must be exclusively accessible during the copy.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_storage_copy_non_nil(
+    source: *const ArrayStorage,
+    destination: *mut ArrayStorage,
+) {
+    let source = unsafe { &*source };
+    let destination = unsafe { &mut *destination };
+    let mut index = 0;
+    while let Some(value) = source.get(index) {
+        if !value.is_nil() {
+            unsafe { destination.insert(destination.size, value) };
+        }
+        index = index.wrapping_add(1);
+    }
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_storage_compact(storage: *mut ArrayStorage) -> bool {
+    let storage = unsafe { &mut *storage };
+    let mut read = 0;
+    let mut write = 0;
+    while let Some(value) = storage.get(read) {
+        if !value.is_nil() {
+            if write != read {
+                unsafe { storage.replace(write, value) };
+            }
+            write = write.wrapping_add(1);
+        }
+        read = read.wrapping_add(1);
+    }
+    storage.size = write;
+    write != read
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_storage_reverse(storage: *mut ArrayStorage) {
+    let storage = unsafe { &mut *storage };
+    let mut left = 0;
+    while left < storage.size / 2 {
+        let right = storage.size.wrapping_sub(1).wrapping_sub(left);
+        unsafe { storage.swap(left, right) };
+        left = left.wrapping_add(1);
+    }
 }

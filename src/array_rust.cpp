@@ -12,6 +12,9 @@ extern "C" void nat_rust_array_storage_resize(ArrayStorage *, size_t, uint64_t) 
 extern "C" void nat_rust_array_storage_insert(ArrayStorage *, size_t, uint64_t) noexcept;
 extern "C" void nat_rust_array_storage_erase(ArrayStorage *, size_t, size_t) noexcept;
 extern "C" void nat_rust_array_storage_append(ArrayStorage *, const ArrayStorage *, size_t, size_t) noexcept;
+extern "C" void nat_rust_array_storage_copy_non_nil(const ArrayStorage *, ArrayStorage *) noexcept;
+extern "C" bool nat_rust_array_storage_compact(ArrayStorage *) noexcept;
+extern "C" void nat_rust_array_storage_reverse(ArrayStorage *) noexcept;
 extern "C" Rust::Status nat_rust_trace_array_storage(const ArrayStorage *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
 static_assert(std::is_standard_layout_v<ArrayStorage>);
@@ -81,6 +84,33 @@ void ArrayObject::visit_children(Visitor &visitor) const {
     uint64_t payload { 0 };
     auto status = nat_rust_trace_array_storage(&m_vector, &visitor, &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
+}
+
+Value ArrayObject::compact(Env *) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    auto *copy = ArrayObject::create();
+    nat_rust_array_storage_copy_non_nil(&m_vector, &copy->m_vector);
+    return copy;
+}
+
+Value ArrayObject::compact_in_place(Env *env) {
+    assert_not_frozen(env);
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    if (nat_rust_array_storage_compact(&m_vector))
+        return this;
+    return Value::nil();
+}
+
+Value ArrayObject::reverse(Env *env) {
+    auto *copy = ArrayObject::create(m_vector);
+    return copy->reverse_in_place(env);
+}
+
+Value ArrayObject::reverse_in_place(Env *env) {
+    assert_not_frozen(env);
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    nat_rust_array_storage_reverse(&m_vector);
+    return this;
 }
 
 // Keep this descriptor on the native stack so the collector sees the

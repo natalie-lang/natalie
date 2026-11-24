@@ -1083,33 +1083,6 @@ Value ArrayObject::multiply(Env *env, Value factor) {
     return accumulator;
 }
 
-Value ArrayObject::compact(Env *env) {
-    auto ary = ArrayObject::create();
-    for (auto item : *this) {
-        if (item.is_nil()) continue;
-        ary->push(item);
-    }
-    return ary;
-}
-
-Value ArrayObject::compact_in_place(Env *env) {
-    this->assert_not_frozen(env);
-
-    bool changed { false };
-    for (size_t i = size(); i > 0; --i) {
-        auto item = (*this)[i - 1];
-        if (item.is_nil()) {
-            changed = true;
-            m_vector.remove(i - 1);
-        }
-    }
-
-    if (changed)
-        return this;
-
-    return Value::nil();
-}
-
 Value ArrayObject::cycle(Env *env, Optional<Value> count, Block *block) {
     // FIXME: delegating to Enumerable#cycle like this does not have the same semantics as MRI,
     // i.e. one can override Enumerable#cycle in MRI and it won't affect Array#cycle.
@@ -1384,21 +1357,6 @@ Value ArrayObject::unshift(Env *env, Args &&args) {
     assert_not_frozen(env);
     for (size_t i = 0; i < args.size(); i++) {
         m_vector.insert(i, args[i]);
-    }
-    return this;
-}
-
-Value ArrayObject::reverse(Env *env) {
-    ArrayObject *copy = ArrayObject::create(m_vector);
-    copy->reverse_in_place(env);
-    return copy;
-}
-
-Value ArrayObject::reverse_in_place(Env *env) {
-    assert_not_frozen(env);
-
-    for (size_t i = 0; i < size() / 2; i++) {
-        std::swap(m_vector[i], m_vector[size() - 1 - i]);
     }
     return this;
 }

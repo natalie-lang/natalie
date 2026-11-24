@@ -22,6 +22,10 @@ impl Value {
     }
 
     pub(crate) fn is_truthy(self) -> bool {
-        self.0 != Self::FALSE.0 && self.0 != Self::NIL.0
+        self.0 != Self::FALSE.0 && !self.is_nil()
+    }
+
+    pub(crate) fn is_nil(self) -> bool {
+        self.0 == Self::NIL.0
     }
 }
