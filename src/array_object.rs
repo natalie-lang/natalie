@@ -1313,7 +1313,7 @@ impl ArrayHandle {
         }
     }
 
-    fn store(&self, block: &Block, index: usize, element: Value) -> RubyResult<()> {
+    pub(crate) fn store(&self, block: &Block, index: usize, element: Value) -> RubyResult<()> {
         unsafe { store_value(self.owner, block, index, element) }
     }
 

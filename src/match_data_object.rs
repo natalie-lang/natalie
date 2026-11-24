@@ -1,9 +1,11 @@
 use crate::{
-    array_object::ArrayHandle, array_storage::{range_width, resolve_index},
+    args::nat_rust_argument_value, array_object::ArrayHandle,
+    array_storage::{range_width, resolve_index, MAX_CAPACITY},
     read_outcome, string_object::{coerce_string_index, copy_string_span, range_endpoints},
-    write_value_outcome, RubyResult, Status, Value,
+    write_value_outcome, Block, RubyResult, Status, Value,
 };
 use core::ffi::c_void;
+use core::ptr::null_mut;
 
 extern "C" {
     fn nat_rust_match_capture_count(matched: *const c_void) -> usize;
@@ -17,6 +19,12 @@ extern "C" {
     ) -> Status;
     fn nat_rust_collect_array_element(
         array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_array_values_range_error(
+        env: *mut c_void, args: *const c_void, index: usize, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_match_values_size_error(
+        env: *mut c_void, size: usize, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
 }
 
@@ -45,24 +53,68 @@ fn single_capture(
     }
 }
 
-fn capture_array(
-    matched: *const c_void, start: usize, count: usize, native_exception: *mut c_void,
-) -> RubyResult<Value> {
-    let (_, array) = ArrayHandle::create(count, native_exception)?;
+fn append_capture_value(array: Value, value: Value, native_exception: *mut c_void) -> RubyResult<()> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_collect_array_element(array, value, native_exception, &mut detail) };
+    read_outcome(status, detail).map(|_| ())
+}
+
+fn append_captures(
+    array: Value, matched: *const c_void, start: usize, count: usize, native_exception: *mut c_void,
+) -> RubyResult<()> {
     let end = start.wrapping_add(count);
     let mut index = start;
     while index < end {
         let value = capture(matched, index, native_exception)?;
-        let mut detail = 0;
-        let status = unsafe { nat_rust_collect_array_element(array, value, native_exception, &mut detail) };
-        read_outcome(status, detail)?;
+        append_capture_value(array, value, native_exception)?;
         index = index.wrapping_add(1);
     }
+    Ok(())
+}
+
+fn capture_array(
+    matched: *const c_void, start: usize, count: usize, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let (_, array) = ArrayHandle::create(count, native_exception)?;
+    append_captures(array, matched, start, count, native_exception)?;
     Ok(array)
 }
 
 fn slice_start(length: usize, index: i64) -> Option<usize> {
     if index == length as i64 { Some(length) } else { resolve_index(length, index) }
+}
+
+fn capture_key(
+    env: *mut c_void, matched: *const c_void, length: usize, key: Value, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_lookup_capture_name(env, matched, key, native_exception, &mut detail) };
+    let named = read_outcome(status, detail)?;
+    if named != u64::MAX {
+        return capture(matched, named as usize, native_exception);
+    }
+    let index = coerce_string_index(env, key, native_exception)?;
+    if i32::try_from(index).is_err() {
+        let status = unsafe { nat_rust_match_capture_index_error(env, index, native_exception, &mut detail) };
+        read_outcome(status, detail)?;
+    }
+    single_capture(matched, length, index, native_exception)
+}
+
+fn capture_range(
+    env: *mut c_void, length: usize, (begin, end, exclude_end): (Value, Value, bool),
+    native_exception: *mut c_void,
+) -> RubyResult<Option<(usize, usize)>> {
+    let first = if begin.is_nil() { 0 } else { coerce_string_index(env, begin, native_exception)? };
+    let last = if end.is_nil() { -1 } else { coerce_string_index(env, end, native_exception)? };
+    let start = if first < 0 {
+        let Some(start) = resolve_index(length, first) else { return Ok(None) };
+        start
+    } else {
+        first as usize
+    };
+    let width = range_width(length, start as i64, last, end.is_nil() || !exclude_end) as usize;
+    Ok(Some((start, width)))
 }
 
 /// # Safety
@@ -106,26 +158,56 @@ unsafe extern "C" fn nat_rust_match_capture_ref(
             return capture_array(matched, start, (count as usize).min(length.wrapping_sub(start)), native_exception);
         }
 
-        let mut detail = 0;
-        let status = unsafe { nat_rust_lookup_capture_name(env, matched, index, native_exception, &mut detail) };
-        let named = read_outcome(status, detail)?;
-        if named != u64::MAX {
-            return capture(matched, named as usize, native_exception);
-        }
-        if let Some((begin, end, exclude_end)) = range_endpoints(index) {
-            let first = if begin.is_nil() { 0 } else { coerce_string_index(env, begin, native_exception)? };
-            let last = if end.is_nil() { -1 } else { coerce_string_index(env, end, native_exception)? };
-            let Some(start) = slice_start(length, first) else { return Ok(Value::NIL) };
-            let width = range_width(length, start as i64, last, end.is_nil() || !exclude_end) as usize;
+        if let Some(range) = range_endpoints(index) {
+            let Some((start, width)) = capture_range(env, length, range, native_exception)?.filter(|&(start, _)| start <= length) else {
+                return Ok(Value::NIL);
+            };
             return capture_array(matched, start, width.min(length.wrapping_sub(start)), native_exception);
         }
+        capture_key(env, matched, length, index, native_exception)
+    })();
+    unsafe { write_value_outcome(result, payload) }
+}
 
-        let index = coerce_string_index(env, index, native_exception)?;
-        if i32::try_from(index).is_err() {
-            let status = unsafe { nat_rust_match_capture_index_error(env, index, native_exception, &mut detail) };
-            read_outcome(status, detail)?;
+/// # Safety
+///
+/// The caller keeps the MatchData and argument frame live through coercion
+/// and allocation and supplies writable outcome slots.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_match_values_at(
+    env: *mut c_void, matched: *const c_void, args: *const c_void, count: usize,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let result = (|| {
+        let length = unsafe { nat_rust_match_capture_count(matched) };
+        let (destination, array) = ArrayHandle::create(count, native_exception)?;
+        let context = unsafe { Block::new(env, null_mut(), native_exception) };
+        let mut arg = 0;
+        while arg < count {
+            let key = unsafe { nat_rust_argument_value(args, arg) };
+            if let Some(range) = range_endpoints(key) {
+                let mut detail = 0;
+                let Some((start, width)) = capture_range(env, length, range, native_exception)? else {
+                    let status = unsafe { nat_rust_array_values_range_error(env, args, arg, native_exception, &mut detail) };
+                    return read_outcome(status, detail).map(|_| array);
+                };
+                let size = destination.len().saturating_add(width);
+                if size > MAX_CAPACITY {
+                    let status = unsafe { nat_rust_match_values_size_error(env, size, native_exception, &mut detail) };
+                    return read_outcome(status, detail).map(|_| array);
+                }
+                let available = width.min(length.saturating_sub(start));
+                append_captures(array, matched, start, available, native_exception)?;
+                if available < width {
+                    destination.store(&context, size.wrapping_sub(1), Value::NIL)?;
+                }
+            } else {
+                let value = capture_key(env, matched, length, key, native_exception)?;
+                append_capture_value(array, value, native_exception)?;
+            }
+            arg = arg.wrapping_add(1);
         }
-        single_capture(matched, length, index, native_exception)
+        Ok(array)
     })();
     unsafe { write_value_outcome(result, payload) }
 }

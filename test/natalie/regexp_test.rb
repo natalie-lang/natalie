@@ -28,6 +28,43 @@ describe 'regexp' do
     end
   end
 
+  describe 'capture values_at' do
+    it 'coerces range endpoints and computes padding without calling Range#size' do
+      endpoint =
+        Class.new do
+          def initialize(index)
+            @index = index
+          end
+
+          def <=>(other)
+            0
+          end
+
+          def to_int
+            GC.start
+            @index
+          end
+        end
+      range =
+        Class.new(Range) do
+          def size
+            raise 'unexpected Range#size'
+          end
+        end
+      matched = /(é)(x)?(a)/.match('éa')
+      matched.values_at(1, range.new(endpoint.new(-2), endpoint.new(5)), ..0).should == ['é', nil, 'a', nil, nil, 'éa']
+    end
+
+    it 'rejects ranges whose coerced start falls before the first capture' do
+      endpoint = Object.new
+      endpoint.define_singleton_method(:<=>) { |_| 0 }
+      endpoint.define_singleton_method(:to_int) { -5 }
+      matched = /(é)(x)?(a)/.match('éa')
+      -> { matched.values_at(Range.new(endpoint, 0)) }.should raise_error(RangeError)
+      -> { matched.values_at(1, 0...(1 << 62)) }.should raise_error(IndexError, 'index 4611686018427387905 too big')
+    end
+  end
+
   describe 'checked matching' do
     it 'coerces the position before the subject and keeps predicate match state' do
       events = []

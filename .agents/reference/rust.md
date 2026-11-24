@@ -396,8 +396,9 @@ boundary.
   yields MatchData through the checked block path. The native bridge runs
   Onigmo and owns the region until a MatchData object takes it.
 - Rust selects MatchData groups and builds capture arrays, including slices
-  with unmatched groups. The native bridge reads Onigmo capture spans and
-  resolves names using the match region.
+  with unmatched groups. `values_at` shares capture lookup and range
+  normalization with `[]` and pads ranges in the result array. The native
+  bridge reads Onigmo capture spans and resolves names using the match region.
 - Rust computes the retained byte range for both sides of string trimming
   from decoded codepoints and copies or compacts the retained bytes. The
   native bridge validates the encoding, allocates the output for copies, or

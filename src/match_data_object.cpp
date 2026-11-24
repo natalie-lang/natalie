@@ -325,30 +325,20 @@ Value MatchDataObject::to_s(Env *env) const {
     return group(0);
 }
 
+extern "C" Rust::Status nat_rust_match_values_at(Env *, const MatchDataObject *, const Args *, size_t, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_match_values_size_error(Env *env, size_t size, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        env->raise("IndexError", "index {} too big", size);
+    },
+        native_exception, payload);
+}
+
 ArrayObject *MatchDataObject::values_at(Env *env, Args &&args) {
-    auto result = ArrayObject::create();
-    for (size_t i = 0; i < args.size(); i++) {
-        auto key = args[i];
-        if (key.is_range()) {
-            auto range = key.as_range();
-            if (range->begin().is_integer() && range->begin().integer() < -static_cast<nat_int_t>(size()))
-                env->raise("RangeError", "{} out of range", range->inspected(env));
-            auto append = ref(env, range);
-            if (!append.is_nil())
-                result->concat(env, { append });
-            if (range->begin().is_integer()) {
-                auto size = range->send(env, "size"_s);
-                auto copied = append.is_array() ? append.as_array()->size() : 0;
-                if (size.is_integer() && size.integer() > static_cast<nat_int_t>(copied)) {
-                    for (nat_int_t i = copied; i < size.integer().to_nat_int_t(); i++)
-                        result->push(Value::nil());
-                }
-            }
-        } else {
-            result->push(ref(env, key));
-        }
-    }
-    return result;
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_match_values_at(env, this, &args, args.size(), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_array();
 }
 
 ssize_t MatchDataObject::lookup_capture_name(Env *env, Value name) const {
