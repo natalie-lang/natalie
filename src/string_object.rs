@@ -500,17 +500,17 @@ struct ByteSliceRange {
 
 extern "C" {
     fn nat_rust_string_byteslice_range(value: Value, range: *mut ByteSliceRange) -> bool;
-    fn nat_rust_string_byteslice_integer(
+    fn nat_rust_coerce_string_index(
         env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
 }
 
-fn byteslice_integer(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<i64> {
+fn coerce_string_index(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<i64> {
     if let Some(integer) = value.as_fixnum() {
         return Ok(integer);
     }
     let mut detail = 0;
-    let status = unsafe { nat_rust_string_byteslice_integer(env, value, native_exception, &mut detail) };
+    let status = unsafe { nat_rust_coerce_string_index(env, value, native_exception, &mut detail) };
     Ok(read_outcome(status, detail)? as i64)
 }
 
@@ -527,8 +527,8 @@ fn byteslice_bounds(
         // Range bounds are normalized against the original length, even if
         // converting an endpoint changes the string.
         let size = unsafe { nat_rust_string_length(string) };
-        let begin = if range.begin.is_nil() { 0 } else { byteslice_integer(env, range.begin, native_exception)? };
-        let end = if range.end.is_nil() { -1 } else { byteslice_integer(env, range.end, native_exception)? };
+        let begin = if range.begin.is_nil() { 0 } else { coerce_string_index(env, range.begin, native_exception)? };
+        let end = if range.end.is_nil() { -1 } else { coerce_string_index(env, range.end, native_exception)? };
         let Some(start) = byteslice_start(size, begin, true) else { return Ok(None) };
         let width = range_width(size, start as i64, end, range.end.is_nil() || !range.exclude_end);
         let width = (width as usize).min(size.wrapping_sub(start));
@@ -540,9 +540,9 @@ fn byteslice_bounds(
         };
     }
 
-    let start = byteslice_integer(env, index, native_exception)?;
+    let start = coerce_string_index(env, index, native_exception)?;
     let (width, allow_end) = if let Some(count) = count {
-        let count = byteslice_integer(env, count, native_exception)?;
+        let count = coerce_string_index(env, count, native_exception)?;
         if count < 0 {
             return Ok(None);
         }
@@ -574,9 +574,9 @@ unsafe extern "C" fn nat_rust_string_byteslice(
     unsafe { write_value_outcome(outcome, payload) }
 }
 
-// Keep this in sync with ByteSpliceError in string_object.cpp.
+// Keep this in sync with ByteEditError in string_object.cpp.
 #[repr(u8)]
-enum ByteSpliceError {
+enum ByteEditError {
     Arity,
     RangeType,
     RangeBounds,
@@ -589,8 +589,8 @@ extern "C" {
     fn abort() -> !;
     fn nat_rust_bytesplice_is_integer(value: Value) -> bool;
     fn nat_rust_bytesplice_boundary(string: *mut c_void, offset: usize) -> bool;
-    fn nat_rust_bytesplice_error(
-        env: *mut c_void, error: ByteSpliceError, detail: u64,
+    fn nat_rust_string_byte_edit_error(
+        env: *mut c_void, error: ByteEditError, detail: u64,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_apply_bytesplice(
@@ -611,23 +611,27 @@ struct ByteSplice {
     native_exception: *mut c_void,
 }
 
+fn byte_edit_error<T>(
+    env: *mut c_void, kind: ByteEditError, detail: u64, native_exception: *mut c_void,
+) -> RubyResult<T> {
+    let mut payload = 0;
+    let status = unsafe { nat_rust_string_byte_edit_error(env, kind, detail, native_exception, &mut payload) };
+    read_outcome(status, payload)?;
+    // The diagnostic adapter always raises.
+    unsafe { abort() }
+}
+
 impl ByteSplice {
     fn argument(&self, index: usize) -> Value {
         unsafe { nat_rust_argument_value(self.args, index) }
     }
 
     fn integer(&self, index: usize) -> RubyResult<i64> {
-        byteslice_integer(self.env, self.argument(index), self.native_exception)
+        coerce_string_index(self.env, self.argument(index), self.native_exception)
     }
 
-    fn error<T>(&self, kind: ByteSpliceError, detail: u64) -> RubyResult<T> {
-        let mut payload = 0;
-        let status = unsafe {
-            nat_rust_bytesplice_error(self.env, kind, detail, self.native_exception, &mut payload)
-        };
-        read_outcome(status, payload)?;
-        // The diagnostic adapter always raises.
-        unsafe { abort() }
+    fn error<T>(&self, kind: ByteEditError, detail: u64) -> RubyResult<T> {
+        byte_edit_error(self.env, kind, detail, self.native_exception)
     }
 
     fn replacement(&self, index: usize) -> RubyResult<*mut c_void> {
@@ -641,13 +645,13 @@ impl ByteSplice {
     fn range(&self, string: *mut c_void, operand: Value) -> RubyResult<ByteSpliceBounds> {
         let mut range = ByteSliceRange { begin: Value::NIL, end: Value::NIL, exclude_end: false };
         if !unsafe { nat_rust_string_byteslice_range(operand, &mut range) } {
-            return self.error(ByteSpliceError::RangeType, operand.to_bits());
+            return self.error(ByteEditError::RangeType, operand.to_bits());
         }
         let size = unsafe { nat_rust_string_length(string) };
-        let begin = if range.begin.is_nil() { 0 } else { byteslice_integer(self.env, range.begin, self.native_exception)? };
-        let end = if range.end.is_nil() { -1 } else { byteslice_integer(self.env, range.end, self.native_exception)? };
+        let begin = if range.begin.is_nil() { 0 } else { coerce_string_index(self.env, range.begin, self.native_exception)? };
+        let end = if range.end.is_nil() { -1 } else { coerce_string_index(self.env, range.end, self.native_exception)? };
         let Some(start) = byteslice_start(size, begin, true) else {
-            return self.error(ByteSpliceError::RangeBounds, operand.to_bits());
+            return self.error(ByteEditError::RangeBounds, operand.to_bits());
         };
         let width = range_width(size, start as i64, end, range.end.is_nil() || !range.exclude_end);
         Ok(ByteSpliceBounds { start: start as i64, count: width.min(size.wrapping_sub(start) as i64) })
@@ -656,25 +660,25 @@ impl ByteSplice {
     fn span(&self, string: *mut c_void, bounds: ByteSpliceBounds) -> RubyResult<(usize, usize)> {
         let size = unsafe { nat_rust_string_length(string) };
         let Some(start) = byteslice_start(size, bounds.start, true) else {
-            return self.error(ByteSpliceError::Index, bounds.start as u64);
+            return self.error(ByteEditError::Index, bounds.start as u64);
         };
         if bounds.count < 0 {
-            return self.error(ByteSpliceError::Length, bounds.count as u64);
+            return self.error(ByteEditError::Length, bounds.count as u64);
         }
         let count = (bounds.count as usize).min(size.wrapping_sub(start));
         let end = start.wrapping_add(count);
         if !unsafe { nat_rust_bytesplice_boundary(string, start) } {
-            return self.error(ByteSpliceError::Boundary, start as u64);
+            return self.error(ByteEditError::Boundary, start as u64);
         }
         if !unsafe { nat_rust_bytesplice_boundary(string, end) } {
-            return self.error(ByteSpliceError::Boundary, end as u64);
+            return self.error(ByteEditError::Boundary, end as u64);
         }
         Ok((start, count))
     }
 
     fn splice(&self, string: *mut c_void, argc: usize) -> RubyResult<Value> {
         if !matches!(argc, 2 | 3 | 5) {
-            return self.error(ByteSpliceError::Arity, argc as u64);
+            return self.error(ByteEditError::Arity, argc as u64);
         }
         let mut detail = 0;
         let status = unsafe {
@@ -726,4 +730,65 @@ unsafe extern "C" fn nat_rust_string_bytesplice(
 ) -> Status {
     let operation = ByteSplice { env, args, native_exception };
     unsafe { write_value_outcome(operation.splice(string, argc), payload) }
+}
+
+extern "C" {
+    fn nat_rust_coerce_string_byte(
+        env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+/// # Safety
+///
+/// The caller keeps the receiver, argument, and environment live.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_string_getbyte(
+    env: *mut c_void, string: *mut c_void, index: Value, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let index = coerce_string_index(env, index, native_exception)?;
+        let size = unsafe { nat_rust_string_length(string) };
+        let Some(offset) = resolve_index(size, index) else { return Ok(Value::NIL) };
+        let byte = unsafe { nat_rust_string_byte_at(string, offset) };
+        Ok(if byte < 0 { Value::NIL } else { Value::from_fixnum(i64::from(byte)) })
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// The caller keeps the operands live and applies a successful edit without
+/// further Ruby callbacks.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_string_setbyte(
+    env: *mut c_void, string: *mut c_void, index: Value, argument: Value, offset: *mut usize,
+    byte: *mut u8, apply: *mut bool, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let index = coerce_string_index(env, index, native_exception)?;
+        let size = unsafe { nat_rust_string_length(string) };
+        let Some(index_in_bytes) = resolve_index(size, index) else {
+            return byte_edit_error(env, ByteEditError::Index, index as u64, native_exception);
+        };
+        let mut detail = 0;
+        let value = if let Some(integer) = argument.as_fixnum() {
+            integer as u8
+        } else {
+            let status = unsafe { nat_rust_coerce_string_byte(env, argument, native_exception, &mut detail) };
+            read_outcome(status, detail)? as u8
+        };
+        let status = unsafe {
+            nat_rust_prepare_string_trim(env, string, false, true, native_exception, &mut detail)
+        };
+        read_outcome(status, detail)?;
+        // Coercion can resize the receiver. Keep the resolved offset and
+        // leave the string alone if its new contents no longer contain it.
+        unsafe {
+            offset.write(index_in_bytes);
+            byte.write(value);
+            apply.write(index_in_bytes < nat_rust_string_length(string));
+        }
+        Ok(argument)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }

@@ -1341,29 +1341,29 @@ Value StringObject::scrub_in_place(Env *env, Optional<Value> replacement_arg, Bl
     return this;
 }
 
-Value StringObject::setbyte(Env *env, Value index_obj, Value value_obj) {
-    assert_not_frozen(env);
-    m_validity = Validity::Unknown;
+extern "C" Rust::Status nat_rust_string_setbyte(Env *, StringObject *, uint64_t, uint64_t, size_t *, uint8_t *, bool *, std::exception_ptr *, uint64_t *) noexcept;
 
-    nat_int_t index = IntegerMethods::convert_to_nat_int_t(env, index_obj);
-    nat_int_t value = IntegerMethods::convert_to_nat_int_t(env, value_obj);
-    nat_int_t length = static_cast<nat_int_t>(m_string.length());
-    nat_int_t index_original = index;
+extern "C" Rust::Status nat_rust_coerce_string_byte(Env *env, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto value = nat_llvm_unpack(argument).to_int(env);
+        return static_cast<uint64_t>((value & Integer { 255 }).to_nat_int_t());
+    },
+        native_exception, payload);
+}
 
-    if (index < 0) {
-        index += length;
+Value StringObject::setbyte(Env *env, Value index, Value value) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    size_t offset = 0;
+    uint8_t byte = 0;
+    bool apply = false;
+    auto status = nat_rust_string_setbyte(env, this, nat_llvm_pack(index), nat_llvm_pack(value), &offset, &byte, &apply, &native_exception, &payload);
+    auto result = nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+    if (apply) {
+        m_string[offset] = static_cast<char>(byte);
+        m_validity = Validity::Unknown;
     }
-
-    if (index < 0) {
-        env->raise("IndexError", "index {} out of string", index_original);
-    }
-
-    if (index >= length) {
-        env->raise("IndexError", "index {} out of string", index_original);
-    }
-
-    m_string[index] = value % 256;
-    return value_obj;
+    return result;
 }
 
 Value StringObject::size(Env *env) const {
@@ -1925,7 +1925,7 @@ extern "C" bool nat_rust_string_byteslice_range(uint64_t argument, ByteSliceRang
     return true;
 }
 
-extern "C" Rust::Status nat_rust_string_byteslice_integer(Env *env, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_coerce_string_index(Env *env, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         return static_cast<uint64_t>(IntegerMethods::convert_to_nat_int_t(env, nat_llvm_unpack(argument)));
     },
@@ -1949,8 +1949,8 @@ Value StringObject::byteslice(Env *env, Value index, Optional<Value> count) {
  * bytesplice(range, str) → string
  * bytesplice(range, str, str_range) → string
  */
-// Keep this in sync with ByteSpliceError in string_object.rs.
-enum class ByteSpliceError : uint8_t {
+// Keep this in sync with ByteEditError in string_object.rs.
+enum class ByteEditError : uint8_t {
     Arity,
     RangeType,
     RangeBounds,
@@ -1967,22 +1967,22 @@ extern "C" bool nat_rust_bytesplice_boundary(StringObject *string, size_t offset
     return offset == string->length() || string->encoding()->is_valid_codepoint_boundary(string->string(), offset);
 }
 
-extern "C" Rust::Status nat_rust_bytesplice_error(Env *env, ByteSpliceError kind, uint64_t detail, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_string_byte_edit_error(Env *env, ByteEditError kind, uint64_t detail, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status {
         switch (kind) {
-        case ByteSpliceError::Arity:
+        case ByteEditError::Arity:
             if (detail == 4)
                 env->raise("ArgumentError", "wrong number of arguments (given 4, expected 2, 3, or 5)");
             env->raise("ArgumentError", "wrong number of arguments (given {}, expected 2..5)", static_cast<size_t>(detail));
-        case ByteSpliceError::RangeType:
+        case ByteEditError::RangeType:
             env->raise("TypeError", "wrong argument type {} (expected Range)", nat_llvm_unpack(detail).klass()->inspect_module());
-        case ByteSpliceError::RangeBounds:
+        case ByteEditError::RangeBounds:
             env->raise("RangeError", "{} out of range", nat_llvm_unpack(detail).inspected(env));
-        case ByteSpliceError::Index:
+        case ByteEditError::Index:
             env->raise("IndexError", "index {} out of string", static_cast<int64_t>(detail));
-        case ByteSpliceError::Length:
+        case ByteEditError::Length:
             env->raise("IndexError", "negative length {}", static_cast<int64_t>(detail));
-        case ByteSpliceError::Boundary:
+        case ByteEditError::Boundary:
             env->raise("IndexError", "offset {} does not land on character boundary", static_cast<size_t>(detail));
         }
         abort();
@@ -2635,24 +2635,13 @@ Value StringObject::gsub_in_place(Env *env, Value find, Optional<Value> replacem
     return this;
 }
 
-Value StringObject::getbyte(Env *env, Value index_obj) const {
-    nat_int_t index = IntegerMethods::convert_to_nat_int_t(env, index_obj);
-    nat_int_t length = static_cast<nat_int_t>(m_string.length());
+extern "C" Rust::Status nat_rust_string_getbyte(Env *, const StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
-    if (index < 0) {
-        index += length;
-    }
-
-    if (index < 0) {
-        return Value::nil();
-    }
-
-    if (index >= length) {
-        return Value::nil();
-    }
-
-    unsigned char byte = m_string[index];
-    return Integer(byte);
+Value StringObject::getbyte(Env *env, Value index) const {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_string_getbyte(env, this, nat_llvm_pack(index), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 void StringObject::regexp_sub(Env *env, TM::String &out, StringObject *orig_string, RegexpObject *find, Optional<Value> replacement_arg, MatchDataObject **match, StringObject **expanded_replacement, size_t byte_index, Block *block) {

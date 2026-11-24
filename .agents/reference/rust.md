@@ -387,6 +387,9 @@ boundary.
   Rust also resolves both byte splice ranges and checks their character
   boundaries. The native bridge assembles the replacement from both
   strings before committing the new storage and encoding.
+- Rust resolves single-byte indices for getbyte and setbyte. For setbyte,
+  it keeps the resolved offset across value coercion and checks the live
+  receiver before handing the edit to the native storage bridge.
 - Modules own Rust constant tables keyed by interned symbol identity.
   Included modules share their owner's table. A module copy gets its own
   table, with the original constant cells traced from both tables.

@@ -644,6 +644,52 @@ describe 'string' do
     end
   end
 
+  describe '#setbyte' do
+    it 'uses the low byte of large integers and returns the original value' do
+      string = +'a'
+      value = (1 << 100) + 254
+      string.setbyte(0, value).should equal(value)
+      string.getbyte(0).should == 254
+      negative = -(1 << 100) + 255
+      string.setbyte(0, negative).should equal(negative)
+      string.getbyte(0).should == 255
+    end
+
+    it 'keeps the resolved offset when coercion grows the receiver' do
+      string = +'ab'
+      value = Object.new
+      value.define_singleton_method(:to_int) do
+        GC.start
+        string.replace('abc')
+        106
+      end
+      string.setbyte(-1, value).should equal(value)
+      string.should == 'ajc'
+    end
+
+    it 'leaves the new contents alone when coercion removes the resolved offset' do
+      string = +'abc'
+      value = Object.new
+      value.define_singleton_method(:to_int) do
+        string.replace('x')
+        90
+      end
+      string.setbyte(2, value).should equal(value)
+      string.should == 'x'
+    end
+
+    it 'raises if byte coercion freezes the receiver' do
+      string = +'abc'
+      value = Object.new
+      value.define_singleton_method(:to_int) do
+        string.freeze
+        90
+      end
+      -> { string.setbyte(2, value) }.should raise_error(FrozenError)
+      string.should == 'abc'
+    end
+  end
+
   describe '#byteslice' do
     it 'converts length even at the end and clamps a large length' do
       maximum = (1 << 63) - 1
