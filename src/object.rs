@@ -122,8 +122,8 @@ pub(crate) unsafe extern "C" fn nat_rust_define_type(
     name: *mut c_void,
     mode: c_int,
     superclass: Value,
-    object_class: Value,
     is_module: bool,
+    explicit_superclass: bool,
     native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
@@ -150,7 +150,7 @@ pub(crate) unsafe extern "C" fn nat_rust_define_type(
             DefinitionError::ExpectedModule
         } else if !is_module && kind != DefinitionKind::Class {
             DefinitionError::ExpectedClass
-        } else if !is_module && superclass.to_bits() != object_class.to_bits() {
+        } else if !is_module && explicit_superclass {
             let status = unsafe {
                 nat_rust_type_definition_superclass(env, value, native_exception, &mut result)
             };

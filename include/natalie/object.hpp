@@ -104,7 +104,7 @@ public:
 
     static ClassObject *define_class(Env *, Value, Value, SymbolObject *, ConstLookupSearchMode, Value);
     static ModuleObject *define_module(Env *, Value, Value, SymbolObject *, ConstLookupSearchMode);
-    static Rust::Status define_type_checked(Env *, Value, Value, SymbolObject *, ConstLookupSearchMode, Value, bool is_module, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status define_type_checked(Env *, Value, Value, SymbolObject *, ConstLookupSearchMode, Value, bool is_module, bool explicit_superclass, std::exception_ptr *, uint64_t *) noexcept;
 
     static bool ivar_defined(Env *, Value, SymbolObject *);
     static Value ivar_get(Env *, Value, SymbolObject *);

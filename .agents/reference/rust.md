@@ -237,8 +237,10 @@ boundary.
   exits to LLVM so protected regions can run their handlers. Compiled
   and reflected reads share Rust's autoload decision and subsequent probe.
 - Rust decides whether a class or module declaration creates or reopens a
-  type and checks the superclass on reopening. The native bridge allocates
-  and registers new types. LLVM runs the body after a successful definition.
+  type. Compiled class declarations distinguish an omitted superclass from an
+  explicit superclass so Rust can validate the latter on reopening. The
+  bridge allocates and registers new types. LLVM runs the body after a
+  successful definition.
 - Constant entries place their Rust payload inline in a C++ GC cell. Rust
   initializes and drops the payload and traces its name, value, or autoload
   references through the collector's visitor. The C++ cell still provides

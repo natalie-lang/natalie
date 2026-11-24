@@ -212,7 +212,7 @@ class CompilerTest < Minitest::Test
 
     ir, stderr, status = run_cli('--emit-llvm', '-e', code)
     assert status.success?, stderr
-    assert_includes ir, 'call i32 @nat_llvm_define_type_checked'
+    assert_includes ir, 'call i32 @nat_llvm_declare_type_checked'
     assert_includes ir, 'call i32 @nat_llvm_with_singleton_checked'
   end
 

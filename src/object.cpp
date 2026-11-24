@@ -569,23 +569,23 @@ extern "C" Rust::Status nat_rust_create_type_definition(Env *env, uint64_t ns, S
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_define_type(Env *, uint64_t ns, uint64_t self, SymbolObject *, Object::ConstLookupSearchMode, uint64_t superclass, uint64_t object_class, bool is_module, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_define_type(Env *, uint64_t ns, uint64_t self, SymbolObject *, Object::ConstLookupSearchMode, uint64_t superclass, bool is_module, bool explicit_superclass, std::exception_ptr *, uint64_t *) noexcept;
 
-Rust::Status Object::define_type_checked(Env *env, Value ns, Value self, SymbolObject *name, ConstLookupSearchMode mode, Value superclass, bool is_module, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return nat_rust_define_type(env, nat_llvm_pack(ns), nat_llvm_pack(self), name, mode, nat_llvm_pack(superclass), nat_llvm_pack(GlobalEnv::the()->Object()), is_module, native_exception, payload);
+Rust::Status Object::define_type_checked(Env *env, Value ns, Value self, SymbolObject *name, ConstLookupSearchMode mode, Value superclass, bool is_module, bool explicit_superclass, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return nat_rust_define_type(env, nat_llvm_pack(ns), nat_llvm_pack(self), name, mode, nat_llvm_pack(superclass), is_module, explicit_superclass, native_exception, payload);
 }
 
 ClassObject *Object::define_class(Env *env, Value ns, Value self, SymbolObject *name, ConstLookupSearchMode search_mode, Value superclass) {
     std::exception_ptr native_exception;
     uint64_t payload = NIL_VALUE;
-    auto status = define_type_checked(env, ns, self, name, search_mode, superclass, false, &native_exception, &payload);
+    auto status = define_type_checked(env, ns, self, name, search_mode, superclass, false, superclass != GlobalEnv::the()->Object(), &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_class();
 }
 
 ModuleObject *Object::define_module(Env *env, Value ns, Value self, SymbolObject *name, ConstLookupSearchMode search_mode) {
     std::exception_ptr native_exception;
     uint64_t payload = NIL_VALUE;
-    auto status = define_type_checked(env, ns, self, name, search_mode, Value::nil(), true, &native_exception, &payload);
+    auto status = define_type_checked(env, ns, self, name, search_mode, Value::nil(), true, false, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_module();
 }
 

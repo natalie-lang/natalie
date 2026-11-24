@@ -48,7 +48,7 @@ module Natalie
           declare i32 @nat_llvm_ivar_get_checked(ptr, i64, ptr, ptr)
           declare i32 @nat_llvm_ivar_set_checked(ptr, i64, ptr, i64, ptr)
           declare void @nat_llvm_const_set(ptr, i64, ptr, i64, i32)
-          declare i32 @nat_llvm_define_type_checked(ptr, i64, i64, ptr, i64, ptr, i32, i32, ptr)
+          declare i32 @nat_llvm_declare_type_checked(ptr, i64, i64, ptr, i64, ptr, i32, i32, i32, ptr)
           declare i32 @nat_llvm_load_checked(ptr, ptr, ptr, i32, i64, ptr)
           declare i64 @nat_llvm_args_empty(ptr, ptr, i32)
           declare i64 @nat_llvm_args_shift(ptr, ptr, i32)

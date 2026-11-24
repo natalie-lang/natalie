@@ -884,6 +884,7 @@ module Natalie
         instructions << DefineClassInstruction.new(
           name: name,
           is_private: is_private,
+          explicit_superclass: !node.superclass.nil?,
           file: @file.path,
           line: node.location.start_line,
         )
