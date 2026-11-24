@@ -19,8 +19,10 @@ module Natalie
       def generate_llvm(transform)
         body = transform.fetch_block_of_instructions(expected_label: :autoload_const)
         fn = transform.function(body, scope: env)
-        transform.emit "call void @nat_llvm_autoload(ptr %env, i64 %self, ptr #{transform.string(@name.to_s)}, ptr #{transform.string(@path)}, ptr #{fn})"
-        transform.push('4')
+        transform.push_checked_call(
+          'nat_llvm_autoload_checked',
+          "ptr %env, i64 %self, ptr #{transform.string(@name.to_s)}, ptr #{transform.string(@path)}, ptr #{fn}",
+        )
       end
     end
   end

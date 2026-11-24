@@ -224,6 +224,9 @@ boundary.
   entry's flags and controls first-assignment naming of class and module values.
 - `const_get` and `const_defined?` share the Rust constant-path walk. The
   predicate checks the final entry without loading it or calling `const_missing`.
+- Rust registers compiled autoloads without replacing initialized constants.
+  `autoload?` walks pending registrations with optional inheritance and
+  returns their frozen paths without running loaders.
 - Method listings walk the same chain in Rust and select names by their
   effective visibility. Rust owns the symbol-keyed method tables, copies
   their entries, and traces their method cells. Included modules share the

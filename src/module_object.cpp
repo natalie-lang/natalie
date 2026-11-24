@@ -384,15 +384,25 @@ Constant *ModuleObject::find_constant_in_class_hierarchy(SymbolObject *name, boo
     return nat_rust_find_in_constant_hierarchy(this, name, object_boundary, basic_object_boundary, found_in_module);
 }
 
-Value ModuleObject::is_autoload(Env *env, Value name) const {
-    auto name_sym = name.to_symbol(env, Value::Conversion::Strict);
-    auto constant = get_own_constant(name_sym);
-    if (constant && constant->needs_load()) {
-        auto path = constant->autoload_path();
-        assert(path);
-        return path;
-    }
-    return Value::nil();
+extern "C" StringObject *nat_rust_find_autoload(ModuleObject *, SymbolObject *, bool inherit) noexcept;
+
+extern "C" Rust::Status nat_rust_probe_autoload_locked(uint64_t owner, SymbolObject *name, bool inherit, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+        auto *path = nat_rust_find_autoload(nat_llvm_unpack(owner).as_module(), name, inherit);
+        return nat_llvm_pack(path ? Value(path) : Value::nil());
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_query_autoload(Env *, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
+
+Rust::Status ModuleObject::autoload_query_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_between(env, 1, 2);
+        return nat_rust_query_autoload(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), args.at(1, Value::True()).is_truthy(), native_exception, payload);
+    },
+        native_exception, payload);
 }
 
 Optional<Value> ModuleObject::handle_missing_constant(Env *env, Value name, ConstLookupFailureMode failure_mode) {
@@ -497,13 +507,37 @@ Value ModuleObject::const_set(SymbolObject *name, Value val) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Value ModuleObject::const_set(SymbolObject *name, MethodFnPtr autoload_fn, StringObject *autoload_path) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+extern "C" Rust::Status nat_rust_create_autoload_cell(SymbolObject *name, Block *block, StringObject *path, uintptr_t native_fn, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        if (!path->is_frozen()) {
+            path = StringObject::create(*path);
+            path->freeze();
+        }
+        auto *constant = block ? new Constant { name, block, path } : new Constant { name, reinterpret_cast<MethodFnPtr>(native_fn), path };
+        return reinterpret_cast<uintptr_t>(constant);
+    },
+        native_exception, payload);
+}
 
-    if (auto constant = nat_rust_const_table_get(m_constants, name); constant && constant->value())
-        return Value::nil();
-    nat_rust_const_table_set(&m_constants, name, new Constant { name, autoload_fn, autoload_path });
-    return Value::nil();
+extern "C" Rust::Status nat_rust_register_autoload(Env *, uint64_t, Rust::Constants **, SymbolObject *, Block *, StringObject *, uintptr_t, std::exception_ptr *, uint64_t *) noexcept;
+
+static Rust::Status register_autoload(Env *env, ModuleObject *owner, SymbolObject *name, Block *block, StringObject *path, MethodFnPtr fn, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+        return nat_rust_register_autoload(env, nat_llvm_pack(owner), &owner->constants_table(), name, block, path, reinterpret_cast<uintptr_t>(fn), native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+Value ModuleObject::const_set(SymbolObject *name, MethodFnPtr autoload_fn, StringObject *autoload_path) {
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = register_autoload(nullptr, this, name, nullptr, autoload_path, autoload_fn, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
+Rust::Status ModuleObject::register_autoload_checked(Env *env, SymbolObject *name, Block *block, StringObject *path, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return register_autoload(env, this, name, block, path, nullptr, native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_assign_reflected_constant(Env *, uint64_t, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
@@ -517,12 +551,10 @@ Rust::Status ModuleObject::const_set_checked(Env *env, Value self, Args &&args, 
 }
 
 Value ModuleObject::const_set(SymbolObject *name, Block *autoload_block, StringObject *autoload_path) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    if (auto constant = nat_rust_const_table_get(m_constants, name); constant && constant->value())
-        return Value::nil();
-    nat_rust_const_table_set(&m_constants, name, new Constant { name, autoload_block, autoload_path });
-    return Value::nil();
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = register_autoload_checked(nullptr, name, autoload_block, autoload_path, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 void ModuleObject::remove_const(SymbolObject *name) {

@@ -85,7 +85,8 @@ public:
     Value mixin_notification(Value) { return Value::nil(); }
     Value extend_object(Env *, Value);
 
-    Value is_autoload(Env *, Value) const;
+    static Rust::Status autoload_query_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    Rust::Status register_autoload_checked(Env *, SymbolObject *, Block *, StringObject *, std::exception_ptr *, uint64_t *) noexcept;
 
     Optional<Value> handle_missing_constant(Env *, Value, ConstLookupFailureMode);
     Rust::Status handle_missing_constant_checked(Env *, Value, ConstLookupFailureMode, Optional<Value> *, std::exception_ptr *, uint64_t *) noexcept;

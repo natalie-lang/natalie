@@ -3,6 +3,44 @@ require_relative '../support/runtime_test_helper'
 class RuntimeConstantsTest < Minitest::Test
   include RuntimeTestHelper
 
+  def test_registering_and_querying_pending_autoloads
+    Dir.mktmpdir('natalie-autoload-registry') do |dir|
+      first = File.join(dir, 'first.rb')
+      replacement = File.join(dir, 'replacement.rb')
+      [first, replacement].each { |path| File.write(path, 'raise "autoload ran"') }
+
+      assert_program(<<~RUBY, "[true, true, nil]\n[true, nil]\n[true, nil]\n")
+        module AutoloadRegistry
+          autoload :Pending, #{first.inspect}
+          autoload :Pending, #{replacement.inspect}
+          Existing = nil
+          autoload :Existing, #{first.inspect}
+        end
+        path = AutoloadRegistry.autoload?(:Pending)
+        p [path == #{replacement.inspect}, path.frozen?, AutoloadRegistry.autoload?(:Existing)]
+
+        class AutoloadRegistryChild
+          include AutoloadRegistry
+          Pending = nil
+        end
+        p [AutoloadRegistryChild.autoload?(:Pending) == path, AutoloadRegistryChild.autoload?(:Pending, false)]
+
+        module FrozenAutoloadRegistry
+          Existing = nil
+          freeze
+          autoload :Existing, #{first.inspect}
+          rejected = begin
+            autoload :Rejected, #{first.inspect}
+            false
+          rescue FrozenError => error
+            error.receiver.equal?(self)
+          end
+          p [rejected, autoload?(:Rejected)]
+        end
+      RUBY
+    end
+  end
+
   def test_const_defined_loads_intermediate_autoloads_but_not_the_final_entry
     Dir.mktmpdir('natalie-constant-defined') do |dir|
       intermediate = File.join(dir, 'intermediate.rb')

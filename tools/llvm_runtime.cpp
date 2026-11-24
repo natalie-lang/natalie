@@ -218,6 +218,25 @@ extern "C" void nat_llvm_autoload(Env *env, uint64_t self, const char *name, con
     Object::const_set(env, receiver, SymbolObject::intern(name), loader, StringObject::create(path));
 }
 
+extern "C" Rust::Status nat_llvm_autoload_checked(Env *env, uint64_t self, const char *name, const char *path, LlvmCheckedFn fn, uint64_t *payload) {
+    return Rust::capture_ruby_exit([&] {
+        auto receiver = nat_llvm_unpack(self);
+        auto *global = GlobalEnv::the();
+        if (receiver == global->main_obj())
+            receiver = global->Object();
+        else if (!receiver.is_module())
+            env->raise("TypeError", "{} is not a class/module", receiver.inspected(env));
+
+        auto *loader = llvm_block(env, nat_llvm_unpack(self), fn, 0, false, 0);
+        std::exception_ptr native_exception;
+        auto status = receiver.as_module()->register_autoload_checked(env, SymbolObject::intern(name), loader, StringObject::create(path), &native_exception, payload);
+        if (status == Rust::Status::NativeException)
+            std::rethrow_exception(native_exception);
+        return status;
+    },
+        payload);
+}
+
 // Each closure adds a callback environment between the invocation's locals
 // and the captured Ruby environment. Copies share their local variable cell.
 static Env *llvm_outer(Env *env, uint64_t depth) {

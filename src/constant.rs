@@ -2,7 +2,7 @@ use crate::{
     args::nat_rust_argument_value,
     instance_variables::{allocate, SymbolTable},
     lexical_scope,
-    module_object::{define_method_name, nat_rust_check_module_mutable, nat_rust_find_in_constant_hierarchy, probe_constant},
+    module_object::{define_method_name, nat_rust_check_module_mutable, nat_rust_find_in_constant_hierarchy, nat_rust_read_ancestor_links, probe_constant},
     nat_rust_append_symbol, nat_rust_visit_cell, nat_rust_visit_value, read_outcome,
     read_value_outcome, write_outcome, write_value_outcome, RubyResult, Status,
 };
@@ -27,6 +27,14 @@ pub(crate) enum ConstantMutation {
 
 extern "C" {
     fn free(address: *mut c_void);
+    fn nat_rust_probe_autoload_locked(
+        owner: Value, name: *mut c_void, inherit: bool,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_create_autoload_cell(
+        name: *mut c_void, block: *mut c_void, path: *mut c_void, native_fn: usize,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
     fn nat_rust_constant_module(value: Value) -> *mut c_void;
     fn nat_rust_invalid_constant_namespace(
         env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
@@ -372,6 +380,78 @@ pub(crate) unsafe extern "C" fn nat_rust_const_table_set(
     if !inserted {
         unsafe { (*entry).value = constant };
     }
+}
+
+/// # Safety
+///
+/// The caller holds the constant-table lock and provides the live table slot,
+/// name and loader cells. A null environment denotes an internal registration.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_register_autoload(
+    env: *mut c_void, owner: Value, table: *mut *mut Constants, name: *mut c_void,
+    block: *mut c_void, path: *mut c_void, native_fn: usize,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let previous = unsafe { nat_rust_const_table_get(table.read(), name) };
+        if !previous.is_null() && unsafe { nat_rust_constant_cell_has_value(previous) } {
+            return Ok(Value::NIL);
+        }
+        let mut result = 0;
+        if !env.is_null() {
+            let status = unsafe { nat_rust_check_module_mutable(env, owner, native_exception, &mut result) };
+            read_outcome(status, result)?;
+        }
+        let status = unsafe {
+            nat_rust_create_autoload_cell(name, block, path, native_fn, native_exception, &mut result)
+        };
+        let constant = read_outcome(status, result)? as *mut c_void;
+        unsafe { nat_rust_const_table_set(table, name, constant) };
+        Ok(Value::NIL)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// The caller holds the native constant-table lock and supplies live ancestors
+/// and an interned name. The returned path is an existing Ruby string.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_find_autoload(
+    mut owner: *mut c_void, name: *mut c_void, inherit: bool,
+) -> *mut c_void {
+    while !owner.is_null() {
+        let constant = unsafe { probe_constant(owner, name, null_mut()) };
+        if !constant.is_null() && unsafe { nat_rust_constant_cell_needs_load(constant) } {
+            let data = unsafe { nat_rust_constant_data(constant).cast::<ConstantData>() };
+            return unsafe { nat_rust_constant_path(data) };
+        }
+        if !inherit {
+            break;
+        }
+        let mut is_iclass = false;
+        let mut is_hollow = false;
+        owner = unsafe { nat_rust_read_ancestor_links(owner, &mut is_iclass, &mut is_hollow) };
+    }
+    null_mut()
+}
+
+/// # Safety
+///
+/// The environment and values must remain live across name coercion, and both
+/// outcome slots must be writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_query_autoload(
+    env: *mut c_void, owner: Value, name: Value, inherit: bool,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let name = unsafe { define_method_name(env, name, native_exception) }?.to_bits() as *mut c_void;
+        let mut result = 0;
+        let status = unsafe { nat_rust_probe_autoload_locked(owner, name, inherit, native_exception, &mut result) };
+        read_value_outcome(status, result)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 /// # Safety
