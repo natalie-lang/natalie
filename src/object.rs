@@ -1,4 +1,4 @@
-use crate::Status;
+use crate::{lexical_scope, Status};
 use core::ffi::{c_int, c_void};
 
 // The native bridge performs each table search without deciding its order.
@@ -21,7 +21,6 @@ extern "C" {
     fn nat_rust_lexical_constant(
         lookup: *mut c_void,
         scope: *mut c_void,
-        parent: *mut *mut c_void,
         constant: *mut *mut c_void,
         native_exception: *mut c_void,
         payload: *mut u64,
@@ -47,9 +46,9 @@ pub(crate) unsafe extern "C" fn nat_rust_find_constant(
 
     if mode == NOT_STRICT {
         while !scope.is_null() {
-            let mut parent = core::ptr::null_mut();
+            let (parent, module) = unsafe { lexical_scope::links(scope) };
             let status = unsafe {
-                nat_rust_lexical_constant(lookup, scope, &mut parent, constant, native_exception, payload)
+                nat_rust_lexical_constant(lookup, module, constant, native_exception, payload)
             };
             if !matches!(status, Status::Ok) || !unsafe { constant.read() }.is_null() {
                 return status;

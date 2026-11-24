@@ -465,6 +465,7 @@ file 'build/rust_runtime.rs.o' => %w[
        src/gc.rs
        src/hash_object.rs
        src/kernel_module.rs
+       src/lexical_scope.rs
        src/llvm_runtime.rs
        src/method.rs
        src/module_object.rs

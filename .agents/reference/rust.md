@@ -159,6 +159,9 @@ boundary.
 - `Module#constants` walks the receiver and inherited constant tables in
   Rust. `Module.nesting` walks the caller's lexical chain and uses the same
   module appender as `Module#ancestors`.
+- Lexical scope cells hold an inline Rust payload for the parent scope
+  and module. Rust initializes, copies, drops, and traces the links and reads
+  them directly during constant lookup and nesting.
 - Rust orders lexical, namespace, and top-level constant searches and walks
   ancestor chains for inherited constants. The bridge owns table access,
   constant diagnostics, and autoload callback invocation. Rust removes an

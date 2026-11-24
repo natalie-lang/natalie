@@ -769,11 +769,6 @@ extern "C" Rust::Status nat_rust_append_module(ArrayObject *result, ModuleObject
         native_exception, payload);
 }
 
-extern "C" LexicalScope *nat_rust_read_lexical_scope(LexicalScope *scope, ModuleObject **module) noexcept {
-    *module = scope->module();
-    return scope->parent();
-}
-
 extern "C" Rust::Status nat_rust_collect_nesting(LexicalScope *, ArrayObject *, std::exception_ptr *, uint64_t *) noexcept;
 
 Value ModuleObject::nesting(Env *env) {

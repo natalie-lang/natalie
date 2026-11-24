@@ -1,4 +1,4 @@
-use crate::Status;
+use crate::{lexical_scope, Status};
 use core::ffi::c_void;
 
 // A missing entry has found=false. An undef entry has no method pointer.
@@ -32,7 +32,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_read_lexical_scope(scope: *mut c_void, module: *mut *mut c_void) -> *mut c_void;
     fn nat_rust_append_constant_names(
         module: *mut c_void,
         result: *mut c_void,
@@ -259,12 +258,12 @@ pub(crate) unsafe extern "C" fn nat_rust_collect_nesting(
     payload: *mut u64,
 ) -> Status {
     while !scope.is_null() {
-        let mut module = core::ptr::null_mut();
-        scope = unsafe { nat_rust_read_lexical_scope(scope, &mut module) };
+        let (parent, module) = unsafe { lexical_scope::links(scope) };
         let status = unsafe { nat_rust_append_module(result, module, native_exception, payload) };
         if !matches!(status, Status::Ok) {
             return status;
         }
+        scope = parent;
     }
     Status::Ok
 }

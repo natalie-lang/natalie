@@ -326,10 +326,9 @@ static_assert(static_cast<int>(Object::ConstLookupSearchMode::NotStrict) == 0
 using ConstantScopeSearch = Rust::Status (*)(ConstantLookup *, ConstantSearch, Constant **, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_find_constant(ConstantLookup *, LexicalScope *, Object::ConstLookupSearchMode, ConstantScopeSearch, Constant **, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_lexical_constant(ConstantLookup *lookup, LexicalScope *scope, LexicalScope **parent, Constant **constant, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_lexical_constant(ConstantLookup *lookup, ModuleObject *scope, Constant **constant, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
-        *constant = scope->module()->get_constant(lookup->name, lookup->owner);
-        *parent = scope->parent();
+        *constant = scope->get_constant(lookup->name, lookup->owner);
         return Rust::Status::Ok;
     },
         native_exception, payload);

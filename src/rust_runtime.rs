@@ -9,6 +9,7 @@ mod constant;
 mod gc;
 mod hash_object;
 mod kernel_module;
+mod lexical_scope;
 mod llvm_runtime;
 mod method;
 mod module_object;
