@@ -24,6 +24,15 @@ Value LlvmFixture_argument_lookup(Env *, Value, Args &&args, Block *) {
     return ArrayObject::create({ args.at(0), args.at(args.size(), Value::False()), args.at(SIZE_MAX, Value::nil()) });
 }
 
+Value LlvmFixture_lookup_method_owner(Env *env, Value, Args &&args, Block *) {
+    auto *module = args[0].as_module();
+    auto *name = args[1].as_symbol();
+    module->find_method(env, name);
+    ModuleObject *owner = nullptr;
+    module->find_method(env, name, &owner);
+    return owner ? Value(owner) : Value::nil();
+}
+
 double llvm_fixture_scale(double number, int factor) {
     return number * factor;
 }

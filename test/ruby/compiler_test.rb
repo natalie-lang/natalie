@@ -1131,6 +1131,29 @@ class CompilerTest < Minitest::Test
     OUTPUT
   end
 
+  def test_method_lookup_reports_the_matching_owner_after_cache_warmup
+    code = <<~RUBY
+      require 'natalie/inline'
+      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
+      class DispatchProbe
+        __bind_static_method__ :lookup_owner, :LlvmFixture_lookup_method_owner, 2
+      end
+
+      mod = Module.new do
+        def target
+          :body
+        end
+      end
+      klass = Class.new { include mod }
+      p DispatchProbe.lookup_owner(klass, :target).equal?(mod)
+      klass.send(:private, :target)
+      p DispatchProbe.lookup_owner(klass, :target).equal?(klass)
+      klass.send(:undef_method, :target)
+      p DispatchProbe.lookup_owner(klass, :target)
+    RUBY
+    assert_program(code, "true\ntrue\nnil\n")
+  end
+
   def test_missing_dispatch_returns_checked_exits_from_probes_and_handlers
     code = <<~RUBY
       require 'natalie/inline'

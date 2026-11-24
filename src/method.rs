@@ -9,8 +9,9 @@ use core::ptr::null_mut;
 // A present entry without a method is an explicit undef. The visibility tag
 // matches MethodVisibility in the native runtime.
 #[derive(Clone, Copy)]
+#[repr(C)]
 pub(crate) struct TableMethod {
-    method: *mut c_void,
+    pub(crate) method: *mut c_void,
     visibility: u32,
 }
 
@@ -44,20 +45,12 @@ pub(crate) unsafe extern "C" fn nat_rust_method_table_copy(
     unsafe { source.as_ref() }.map_or(null_mut(), |source| allocate(source.copy()))
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_method_table_get(
+pub(crate) unsafe fn table_method(
     table: *const MethodTable,
     name: *mut c_void,
-    method: *mut *mut c_void,
-    visibility: *mut u32,
-) -> bool {
-    let Some(table) = (unsafe { table.as_ref() }) else { return false };
-    let Some(entry) = (unsafe { table.find(name).as_ref() }) else { return false };
-    unsafe {
-        method.write(entry.value.method);
-        visibility.write(entry.value.visibility);
-    }
-    true
+) -> Option<TableMethod> {
+    let table = unsafe { table.as_ref() }?;
+    unsafe { table.find(name).as_ref() }.map(|entry| entry.value)
 }
 
 #[no_mangle]
@@ -84,28 +77,23 @@ fn store_method(table: &mut MethodTable, name: *mut c_void, method: *mut c_void,
 
 // Cache access happens under the native dispatch lock. A cache is allocated
 // on the first successful lookup, including lookup of an explicit undef.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_cached_method(
+pub(crate) unsafe fn cached_method(
     cache: *const MethodCache,
     current_version: c_int,
     name: *mut c_void,
-    method: *mut *mut c_void,
-    visibility: *mut u32,
-) -> bool {
-    let Some(cache) = (unsafe { cache.as_ref() }) else { return false };
+) -> Option<TableMethod> {
+    let cache = unsafe { cache.as_ref() }?;
     if cache.version != current_version {
-        return false;
+        return None;
     }
-    unsafe { nat_rust_method_table_get(&cache.table, name, method, visibility) }
+    unsafe { table_method(&cache.table, name) }
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_cache_method(
+pub(crate) unsafe fn cache_method(
     owner: *mut *mut MethodCache,
     current_version: c_int,
     name: *mut c_void,
-    method: *mut c_void,
-    visibility: u32,
+    entry: TableMethod,
 ) {
     if unsafe { owner.read() }.is_null() {
         let cache = allocate(MethodCache { version: current_version, table: MethodTable::new(32) });
@@ -116,7 +104,7 @@ pub(crate) unsafe extern "C" fn nat_rust_cache_method(
         cache.table.clear();
         cache.version = current_version;
     }
-    store_method(&mut cache.table, name, method, visibility);
+    store_method(&mut cache.table, name, entry.method, entry.visibility);
 }
 
 #[no_mangle]

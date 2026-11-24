@@ -149,8 +149,9 @@ boundary.
   and inserts the selected entries into a new Ruby hash.
 - Rust walks method lookup chains and handles the `super` anchor and
   `undef_method` entries. Rust also owns the versioned per-module lookup
-  cache and traces its method cells. The bridge supplies the lookup lock,
-  ancestor links, and the current runtime-wide cache version.
+  cache and traces its method cells. Lookups read each table directly in
+  Rust, including cache hits. The bridge supplies the lookup lock, ancestor
+  links, and the current runtime-wide cache version.
 - Rust resolves aliases to their original body. A copied method can retry
   `super` from its installed definition when the original anchor is absent.
 - Rust checks method visibility for heap objects and walks ancestor

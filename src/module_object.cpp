@@ -19,13 +19,10 @@ extern "C" void nat_rust_cvar_table_remove(Rust::ClassVariables *, SymbolObject 
 extern "C" Rust::Status nat_rust_trace_cvars(const Rust::ClassVariables *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" void nat_rust_method_table_drop(Rust::MethodTable *) noexcept;
 extern "C" Rust::MethodTable *nat_rust_method_table_copy(const Rust::MethodTable *) noexcept;
-extern "C" bool nat_rust_method_table_get(const Rust::MethodTable *, SymbolObject *, Method **, uint32_t *) noexcept;
 extern "C" void nat_rust_method_table_set(Rust::MethodTable **, SymbolObject *, Method *, uint32_t) noexcept;
 extern "C" bool nat_rust_method_table_remove(Rust::MethodTable *, SymbolObject *) noexcept;
 extern "C" Rust::Status nat_rust_snapshot_method_names(const Rust::MethodTable *, uint32_t, ArrayObject *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_trace_method_table(const Rust::MethodTable *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
-extern "C" bool nat_rust_cached_method(const Rust::MethodCache *, int version, SymbolObject *, Method **, uint32_t *) noexcept;
-extern "C" void nat_rust_cache_method(Rust::MethodCache **, int version, SymbolObject *, Method *, uint32_t) noexcept;
 extern "C" void nat_rust_method_cache_drop(Rust::MethodCache *) noexcept;
 extern "C" Rust::Status nat_rust_trace_method_cache(const Rust::MethodCache *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
@@ -614,42 +611,17 @@ void ModuleObject::define_method(Env *env, SymbolObject *name, Method *method, M
     nat_rust_method_table_set(&m_methods, name, method, static_cast<uint32_t>(visibility));
 }
 
-struct MethodLookup {
-    MethodInfo candidate;
-};
-
-template <typename Read>
-static MethodInfo read_method_info(Read read) {
+// Keep this layout in sync with TableMethod in src/method.rs.
+struct TableMethod {
     Method *method;
     uint32_t visibility;
-    if (!read(&method, &visibility))
-        return {};
-    auto access = static_cast<MethodVisibility>(visibility);
-    return method ? MethodInfo(access, method) : MethodInfo(access);
-}
-
-// Keep this layout in sync with MethodNode in src/module_object.rs.
-struct MethodNode {
-    ModuleObject *next;
-    const Method *method;
-    bool found;
 };
 
-extern "C" Rust::Status nat_rust_find_method(MethodLookup *, ModuleObject *, SymbolObject *, SymbolObject *, const Method *, bool *, ModuleObject **, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" bool nat_rust_find_method(ModuleObject *, SymbolObject *, SymbolObject *anchor_name, const Method *, bool *, Rust::MethodCache **, int version, ModuleObject **, TableMethod *) noexcept;
 
-extern "C" Rust::Status nat_rust_read_method_node(MethodLookup *lookup, ModuleObject *module, SymbolObject *name, MethodNode *node, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        lookup->candidate = module->is_origin_hollow() ? MethodInfo {} : read_method_info([&](auto method, auto visibility) {
-            return nat_rust_method_table_get(module->methods_table(), name, method, visibility);
-        });
-        *node = {
-            module->chain_super(),
-            lookup->candidate.is_defined() ? lookup->candidate.method() : nullptr,
-            static_cast<bool>(lookup->candidate),
-        };
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
+extern "C" ModuleObject *nat_rust_read_method_ancestor(ModuleObject *module, const Rust::MethodTable **table) noexcept {
+    *table = module->is_origin_hollow() ? nullptr : module->methods_table();
+    return module->chain_super();
 }
 
 // Returns the method and sets matching_class_or_module to its defining owner.
@@ -658,30 +630,17 @@ MethodInfo ModuleObject::find_method(Env *, SymbolObject *method_name, ModuleObj
 
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
-    if (!after_method) {
-        auto cached = read_method_info([&](auto method, auto visibility) {
-            return nat_rust_cached_method(m_method_cache, GlobalEnv::the()->method_cache_version(), method_name, method, visibility);
-        });
-        if (cached) return cached;
-    }
-
     auto anchor_name = after_method ? SymbolObject::intern(after_method->name()) : nullptr;
-    MethodLookup lookup {};
     ModuleObject *matched = nullptr;
-    std::exception_ptr native_exception;
-    uint64_t payload = NIL_VALUE;
-    auto status = nat_rust_find_method(&lookup, this, method_name, anchor_name, after_method, after_method_found, &matched, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    if (!matched)
+    auto *owner = matching_class_or_module ? &matched : nullptr;
+    TableMethod entry;
+    if (!nat_rust_find_method(this, method_name, anchor_name, after_method, after_method_found, &m_method_cache, GlobalEnv::the()->method_cache_version(), owner, &entry))
         return {};
 
-    if (lookup.candidate.is_defined() && matching_class_or_module)
+    if (matched)
         *matching_class_or_module = matched->defined_class();
-    if (!after_method) {
-        auto *method = lookup.candidate.is_defined() ? lookup.candidate.method() : nullptr;
-        nat_rust_cache_method(&m_method_cache, GlobalEnv::the()->method_cache_version(), method_name, method, static_cast<uint32_t>(lookup.candidate.visibility()));
-    }
-    return lookup.candidate;
+    auto visibility = static_cast<MethodVisibility>(entry.visibility);
+    return entry.method ? MethodInfo(visibility, entry.method) : MethodInfo(visibility);
 }
 
 MethodInfo ModuleObject::find_method(Env *env, SymbolObject *method_name, const Method *after_method) {

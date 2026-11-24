@@ -1,17 +1,11 @@
 use crate::{
     class_variables::{self, ClassVariables},
     instance_variables::SymbolTable,
-    lexical_scope, method::MethodTable, Status, Value,
+    lexical_scope,
+    method::{cache_method, cached_method, table_method, MethodCache, MethodTable, TableMethod},
+    Status, Value,
 };
-use core::ffi::c_void;
-
-// A missing entry has found=false. An undef entry has no method pointer.
-#[repr(C)]
-pub(crate) struct MethodNode {
-    next: *mut c_void,
-    method: *const c_void,
-    found: bool,
-}
+use core::ffi::{c_int, c_void};
 
 extern "C" {
     fn nat_rust_methods_table(module: *mut c_void) -> *const c_void;
@@ -50,14 +44,10 @@ extern "C" {
     ) -> Status;
     fn nat_rust_class_vars_table(module: *mut c_void) -> *const c_void;
     fn nat_rust_class_vars_slot(module: *mut c_void) -> *mut c_void;
-    fn nat_rust_read_method_node(
-        lookup: *mut c_void,
+    fn nat_rust_read_method_ancestor(
         module: *mut c_void,
-        name: *mut c_void,
-        node: *mut MethodNode,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
+        table: *mut *const c_void,
+    ) -> *mut c_void;
 }
 
 /// # Safety
@@ -391,47 +381,52 @@ pub(crate) unsafe extern "C" fn nat_rust_collect_class_variable_names(
 
 /// # Safety
 ///
-/// The lookup state, chain, names, and output slots must remain live while
-/// the native caller holds the method-table lock. A non-null anchor requires
-/// a valid anchor name and initialized anchor_found slot.
+/// The native caller holds the method-table lock and supplies a live chain,
+/// a cache slot, interned names, and writable output slots. An anchored
+/// lookup also supplies an initialized anchor_found slot.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_find_method(
-    lookup: *mut c_void,
     mut module: *mut c_void,
     name: *mut c_void,
     anchor_name: *mut c_void,
     anchor: *const c_void,
     anchor_found: *mut bool,
+    cache: *mut *mut MethodCache,
+    version: c_int,
     matched: *mut *mut c_void,
-    native_exception: *mut c_void,
-    payload: *mut u64,
-) -> Status {
+    result: *mut TableMethod,
+) -> bool {
+    // Cached entries only store the method and visibility. An owner request
+    // needs the matching ancestor, which can differ from the body's owner.
+    if anchor.is_null() && matched.is_null() {
+        if let Some(cached) = unsafe { cached_method(cache.read(), version, name) } {
+            unsafe { result.write(cached) };
+            return true;
+        }
+    }
     let mut past_anchor = anchor.is_null() || unsafe { anchor_found.read() };
-    let mut node = MethodNode {
-        next: core::ptr::null_mut(),
-        method: core::ptr::null(),
-        found: false,
-    };
+    let mut table = core::ptr::null();
     while !module.is_null() {
         let lookup_name = if past_anchor { name } else { anchor_name };
-        let status = unsafe {
-            nat_rust_read_method_node(lookup, module, lookup_name, &mut node, native_exception, payload)
-        };
-        if !matches!(status, Status::Ok) {
-            return status;
-        }
-        if !past_anchor {
-            if node.method == anchor {
+        let next = unsafe { nat_rust_read_method_ancestor(module, &mut table) };
+        if let Some(entry) = unsafe { table_method(table.cast::<MethodTable>(), lookup_name) } {
+            let method = entry.method.cast_const();
+            if !past_anchor && method == anchor {
                 unsafe { anchor_found.write(true) };
                 past_anchor = true;
+            } else if past_anchor && (method.is_null() || method != anchor) {
+                // Stop at undef. Skip visibility shims that repeat the anchor.
+                if anchor.is_null() {
+                    unsafe { cache_method(cache, version, name, entry) };
+                }
+                if !matched.is_null() && !method.is_null() {
+                    unsafe { matched.write(module) };
+                }
+                unsafe { result.write(entry) };
+                return true;
             }
-        } else if node.found && (node.method.is_null() || node.method != anchor) {
-            // Stop at undef. Skip visibility shims that repeat the anchor.
-            unsafe { matched.write(module) };
-            return Status::Ok;
         }
-        module = node.next;
+        module = next;
     }
-    unsafe { matched.write(core::ptr::null_mut()) };
-    Status::Ok
+    false
 }
