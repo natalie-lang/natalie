@@ -155,7 +155,41 @@ enum MethodBodyError {
     ClassOwner,
 }
 
+// Keep these tags in sync with the native reflection bridge.
+#[allow(dead_code)]
+#[repr(u32)]
+pub(crate) enum ClassVariableOperation {
+    Defined,
+    Get,
+    Set,
+    Remove,
+}
+
 extern "C" {
+    fn nat_rust_class_variable_name(
+        env: *mut c_void,
+        name: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_reflect_cvar_locked(
+        env: *mut c_void,
+        receiver: Value,
+        name: *mut c_void,
+        value: Value,
+        operation: ClassVariableOperation,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_class_variable_error(
+        env: *mut c_void,
+        receiver: Value,
+        name: *mut c_void,
+        removing: bool,
+        inherited: bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn abort() -> !;
     fn nat_rust_read_mixin_node(node: *mut c_void) -> MixinNode;
     fn nat_rust_module_ancestry(node: *const c_void) -> *const c_void;
@@ -218,7 +252,7 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_check_method_mutation_allowed(
+    fn nat_rust_check_module_mutable(
         env: *mut c_void,
         receiver: Value,
         native_exception: *mut c_void,
@@ -523,7 +557,7 @@ pub(crate) unsafe extern "C" fn nat_rust_module_set_method_visibility(
         };
         let mut result = 0;
         let status = unsafe {
-            nat_rust_check_method_mutation_allowed(env, owner, native_exception, &mut result)
+            nat_rust_check_module_mutable(env, owner, native_exception, &mut result)
         };
         read_outcome(status, result)?;
 
@@ -567,7 +601,7 @@ unsafe fn mutate_method(
     let name = unsafe { define_method_name(env, name, native_exception) }?;
     let mut result = 0;
     let status = unsafe {
-        nat_rust_check_method_mutation_allowed(env, receiver, native_exception, &mut result)
+        nat_rust_check_module_mutable(env, receiver, native_exception, &mut result)
     };
     read_outcome(status, result)?;
     let status = unsafe {
@@ -1309,11 +1343,111 @@ pub(crate) unsafe extern "C" fn nat_rust_set_class_variable(
 
 /// # Safety
 ///
+/// The environment and values must remain live across coercion. Both outcome
+/// slots must be writable and the operation must match the native enum.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_reflect_class_variable(
+    env: *mut c_void,
+    receiver: Value,
+    name: Value,
+    value: Value,
+    operation: ClassVariableOperation,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut result = 0;
+        let status = unsafe { nat_rust_class_variable_name(env, name, native_exception, &mut result) };
+        let name = read_outcome(status, result)? as *mut c_void;
+        let status = unsafe {
+            nat_rust_reflect_cvar_locked(env, receiver, name, value, operation, native_exception, &mut result)
+        };
+        read_value_outcome(status, result)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// The caller holds the native lock and supplies the live receiver, its
+/// class-variable lookup scope, and a validated class-variable name.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_apply_reflected_cvar(
+    env: *mut c_void,
+    receiver: Value,
+    scope: *mut c_void,
+    name: *mut c_void,
+    value: Value,
+    operation: ClassVariableOperation,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let module = receiver.to_bits() as *mut c_void;
+        let mut result = 0;
+        if matches!(operation, ClassVariableOperation::Remove) {
+            let status = unsafe {
+                nat_rust_check_module_mutable(env, receiver, native_exception, &mut result)
+            };
+            read_outcome(status, result)?;
+        }
+        let table = unsafe { nat_rust_class_vars_table(module) }.cast_mut().cast::<ClassVariables>();
+        if matches!(operation, ClassVariableOperation::Remove) {
+            if let Some(removed) = unsafe { class_variables::remove(table, name) } {
+                return Ok(removed);
+            }
+        }
+
+        let mut found = Value::NIL;
+        let owner = if scope != module {
+            if let Some(local) = unsafe { class_variables::get(table, name) } {
+                found = local;
+                module
+            } else {
+                unsafe { nat_rust_find_class_variable(scope, name, &mut found) }
+            }
+        } else {
+            unsafe { nat_rust_find_class_variable(scope, name, &mut found) }
+        };
+
+        match operation {
+            ClassVariableOperation::Defined => Ok(Value::from_bool(!owner.is_null())),
+            ClassVariableOperation::Get if !owner.is_null() => Ok(found),
+            ClassVariableOperation::Set => {
+                let target = if owner.is_null() { module } else { owner };
+                let owner = unsafe { nat_rust_constant_owner(target) };
+                let status = unsafe {
+                    nat_rust_check_module_mutable(
+                        env, Value::from_bits(owner as u64), native_exception, &mut result,
+                    )
+                };
+                read_outcome(status, result)?;
+                let slot = unsafe { nat_rust_class_vars_slot(target) }.cast::<*mut ClassVariables>();
+                unsafe { class_variables::set(slot, name, value) };
+                Ok(value)
+            }
+            _ => {
+                let status = unsafe {
+                    nat_rust_class_variable_error(
+                        env, receiver, name, matches!(operation, ClassVariableOperation::Remove),
+                        !owner.is_null(), native_exception, &mut result,
+                    )
+                };
+                read_value_outcome(status, result)
+            }
+        }
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
 /// The caller holds the native lookup lock and supplies a live receiver and
 /// ancestor chain, a result Array, and writable outcome slots.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_collect_class_variable_names(
     receiver: *mut c_void,
+    scope: *mut c_void,
     inherit: bool,
     result: *mut c_void,
     native_exception: *mut c_void,
@@ -1329,7 +1463,11 @@ pub(crate) unsafe extern "C" fn nat_rust_collect_class_variable_names(
     }
 
     let mut owner = core::ptr::null_mut();
-    let mut module = unsafe { nat_rust_read_ancestor(receiver, &mut owner) };
+    let mut module = if scope == receiver {
+        unsafe { nat_rust_read_ancestor(receiver, &mut owner) }
+    } else {
+        scope
+    };
     while !module.is_null() {
         let next = unsafe { nat_rust_read_ancestor(module, &mut owner) };
         if !owner.is_null() {

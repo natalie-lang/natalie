@@ -201,6 +201,35 @@ describe 'Module' do
       child.class_variables(false).should == []
     end
 
+    it 'checks whether the owner of an inherited variable is frozen' do
+      parent = Class.new
+      parent.class_variable_set(:@@shared, :initial)
+      child = Class.new(parent).freeze
+      child.class_variable_set(:@@shared, :updated).should == :updated
+      parent.class_variable_get(:@@shared).should == :updated
+
+      parent.freeze
+      -> { Class.new(parent).class_variable_set(:@@shared, :rejected) }.should raise_error(FrozenError) { |error|
+                   error.receiver.should equal(parent)
+                 }
+      parent.class_variable_get(:@@shared).should == :updated
+    end
+
+    it 'keeps local singleton variables separate from the attached class' do
+      klass = Class.new
+      klass.class_variable_set(:@@class_value, :class)
+      singleton = klass.singleton_class
+      singleton.class_variable_set(:@@local, nil).should be_nil
+      singleton.class_variable_defined?(:@@local).should be_true
+      singleton.class_variable_get(:@@local).should be_nil
+      klass.class_variable_defined?(:@@local).should be_false
+      singleton.class_variables.should == %i[@@local @@class_value]
+      singleton.class_variables(nil).should == [:@@local]
+      -> { singleton.remove_class_variable(:@@class_value) }.should raise_error(NameError)
+      singleton.remove_class_variable(:@@local).should be_nil
+      singleton.class_variable_defined?(:@@local).should be_false
+    end
+
     it 'shares the module table and preserves order across copying and removal' do
       mod = Module.new
       including_class = Class.new { include mod }
@@ -423,7 +452,7 @@ describe 'Module' do
       mixin.class_variable_set(:@@mixin, 3)
       receiver.prepend(mixin)
 
-      receiver.class_variables.should == [:@@own]
+      receiver.class_variables.should == %i[@@own @@mixin @@parent]
       receiver.class_variables(false).should == [:@@own]
       receiver.class_variables(nil).should == [:@@own]
       receiver.class_variables(true).should == %i[@@own @@mixin @@parent]

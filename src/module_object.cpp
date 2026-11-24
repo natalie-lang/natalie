@@ -14,7 +14,6 @@ extern "C" void nat_rust_const_table_remove(Rust::Constants *, SymbolObject *) n
 extern "C" Rust::Status nat_rust_trace_constant_table(const Rust::Constants *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" void nat_rust_cvar_table_drop(Rust::ClassVariables *) noexcept;
 extern "C" Rust::ClassVariables *nat_rust_cvar_table_copy(const Rust::ClassVariables *) noexcept;
-extern "C" void nat_rust_cvar_table_remove(Rust::ClassVariables *, SymbolObject *) noexcept;
 extern "C" Rust::Status nat_rust_trace_cvars(const Rust::ClassVariables *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" void nat_rust_method_table_drop(Rust::MethodTable *) noexcept;
 extern "C" Rust::MethodTable *nat_rust_method_table_copy(const Rust::MethodTable *) noexcept;
@@ -563,7 +562,7 @@ extern "C" Rust::ClassVariables **nat_rust_class_vars_slot(ModuleObject *module)
 
 extern "C" ModuleObject *nat_rust_find_class_variable(ModuleObject *, SymbolObject *, uint64_t *) noexcept;
 extern "C" void nat_rust_set_class_variable(ModuleObject *, SymbolObject *, uint64_t) noexcept;
-extern "C" Rust::Status nat_rust_collect_class_variable_names(const ModuleObject *, bool inherit, ArrayObject *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_collect_class_variable_names(ModuleObject *, ModuleObject *scope, bool inherit, ArrayObject *, std::exception_ptr *, uint64_t *) noexcept;
 
 Optional<Value> ModuleObject::cvar_get_maybe(Env *env, SymbolObject *name) {
     if (!name->is_cvar_name())
@@ -599,56 +598,85 @@ Value ModuleObject::cvar_set(Env *env, SymbolObject *name, Value val) {
     return set_cvar_in(cvar_scope_target());
 }
 
-bool ModuleObject::class_variable_defined(Env *env, Value name) {
-    auto *name_sym = name.to_symbol(env, Value::Conversion::Strict);
+// Keep these tags in sync with ClassVariableOperation in module_object.rs.
+enum class ClassVariableOperation : uint32_t {
+    Defined,
+    Get,
+    Set,
+    Remove,
+};
 
-    return cvar_get_maybe(env, name_sym).has_value();
+extern "C" Rust::Status nat_rust_class_variable_name(Env *env, uint64_t name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto *symbol = nat_llvm_unpack(name).to_symbol(env, Value::Conversion::Strict);
+        if (!symbol->is_cvar_name())
+            env->raise_name_error(symbol, "`{}' is not allowed as a class variable name", symbol->string());
+        return reinterpret_cast<uintptr_t>(symbol);
+    },
+        native_exception, payload);
 }
 
-Value ModuleObject::class_variable_get(Env *env, Value name) {
-    auto *name_sym = name.to_symbol(env, Value::Conversion::Strict);
-
-    auto val = cvar_get_maybe(env, name_sym);
-    if (!val) {
-        env->raise_name_error(name_sym, "uninitialized class variable {} in {}", name_sym->string(), inspect_module());
-    }
-    return val.value();
+extern "C" Rust::Status nat_rust_class_variable_error(Env *env, uint64_t receiver, SymbolObject *name, bool removing, bool inherited, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        auto *module = nat_llvm_unpack(receiver).as_module();
+        if (removing && inherited)
+            env->raise_name_error(name, "cannot remove {} for {}", name->string(), module->inspect_module());
+        if (removing)
+            env->raise_name_error(name, "class variable {} not defined for {}", name->string(), module->inspect_module());
+        env->raise_name_error(name, "uninitialized class variable {} in {}", name->string(), module->inspect_module());
+    },
+        native_exception, payload);
 }
 
-Value ModuleObject::class_variable_set(Env *env, Value name, Value value) {
-    assert_not_frozen(env);
+extern "C" Rust::Status nat_rust_apply_reflected_cvar(Env *, uint64_t, ModuleObject *, SymbolObject *, uint64_t, ClassVariableOperation, std::exception_ptr *, uint64_t *) noexcept;
 
-    return cvar_set(env, name.to_symbol(env, Value::Conversion::Strict), value);
+extern "C" Rust::Status nat_rust_reflect_cvar_locked(Env *env, uint64_t receiver, SymbolObject *name, uint64_t value, ClassVariableOperation operation, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+        auto *module = nat_llvm_unpack(receiver).as_module();
+        return nat_rust_apply_reflected_cvar(env, receiver, module->cvar_scope_target(), name, value, operation, native_exception, payload);
+    },
+        native_exception, payload);
 }
 
-ArrayObject *ModuleObject::class_variables(Optional<Value> inherit) const {
+extern "C" Rust::Status nat_rust_reflect_class_variable(Env *, uint64_t receiver, uint64_t name, uint64_t value, ClassVariableOperation, std::exception_ptr *, uint64_t *) noexcept;
+
+static Rust::Status reflect_class_variable(Env *env, Value self, Args &args, ClassVariableOperation operation, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto writes_value = operation == ClassVariableOperation::Set;
+        args.ensure_argc_is(env, writes_value ? 2 : 1);
+        auto value = writes_value ? args[1] : Value::nil();
+        return nat_rust_reflect_class_variable(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), nat_llvm_pack(value), operation, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+Rust::Status ModuleObject::class_variable_defined_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return reflect_class_variable(env, self, args, ClassVariableOperation::Defined, native_exception, payload);
+}
+
+Rust::Status ModuleObject::class_variable_get_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return reflect_class_variable(env, self, args, ClassVariableOperation::Get, native_exception, payload);
+}
+
+Rust::Status ModuleObject::class_variable_set_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return reflect_class_variable(env, self, args, ClassVariableOperation::Set, native_exception, payload);
+}
+
+Rust::Status ModuleObject::remove_class_variable_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return reflect_class_variable(env, self, args, ClassVariableOperation::Remove, native_exception, payload);
+}
+
+ArrayObject *ModuleObject::class_variables(Optional<Value> inherit) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
-    const ModuleObject *volatile owner = this;
+    ModuleObject *volatile owner = this;
     auto result = ArrayObject::create();
     std::exception_ptr native_exception;
     uint64_t payload = 0;
-    auto status = nat_rust_collect_class_variable_names(owner, inherit && inherit->is_truthy(), result, &native_exception, &payload);
+    auto status = nat_rust_collect_class_variable_names(owner, owner->cvar_scope_target(), !inherit || inherit->is_truthy(), result, &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
     return result;
-}
-
-Value ModuleObject::remove_class_variable(Env *env, Value name) {
-    assert_not_frozen(env);
-    auto *name_sym = name.to_symbol(env, Value::Conversion::Strict);
-
-    if (!name_sym->is_cvar_name())
-        env->raise_name_error(name_sym, "`{}' is not allowed as a class variable name", name_sym->string());
-
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    auto val = cvar_get_maybe(env, name_sym);
-    if (!val)
-        env->raise_name_error(name_sym, "uninitialized class variable {} in {}", name_sym->string(), inspect_module());
-
-    nat_rust_cvar_table_remove(m_class_vars, name_sym);
-
-    return val.value();
 }
 
 static_assert(static_cast<uint32_t>(MethodVisibility::Private) == 0);
@@ -708,7 +736,7 @@ SymbolObject *ModuleObject::define_checked_method(Env *env, SymbolObject *name, 
     return define_method(env, name, env->lexical_scope(), nullptr, arity, 0, definition_defaults().visibility, nullptr, fn);
 }
 
-extern "C" Rust::Status nat_rust_check_method_mutation_allowed(Env *env, uint64_t receiver, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_check_module_mutable(Env *env, uint64_t receiver, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         auto *module = nat_llvm_unpack(receiver).as_module();
         module->assert_not_frozen(env, module);

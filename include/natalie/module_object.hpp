@@ -168,11 +168,11 @@ public:
     // For a singleton class of a class/module, returns the attached object so
     // class variables track the lexical scope rather than landing on the singleton.
     ModuleObject *cvar_scope_target();
-    bool class_variable_defined(Env *, Value);
-    Value class_variable_get(Env *, Value);
-    Value class_variable_set(Env *, Value, Value);
-    ArrayObject *class_variables(Optional<Value> = {}) const;
-    Value remove_class_variable(Env *, Value);
+    static Rust::Status class_variable_defined_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status class_variable_get_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status class_variable_set_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    ArrayObject *class_variables(Optional<Value> = {});
+    static Rust::Status remove_class_variable_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     Value define_method(Env *, Value, Optional<Value>, Block *);
     static Rust::Status define_method_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;

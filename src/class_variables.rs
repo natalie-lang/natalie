@@ -50,13 +50,14 @@ impl ClassVariables {
         self.last = entry;
     }
 
-    fn remove(&mut self, name: *mut c_void) {
+    fn remove(&mut self, name: *mut c_void) -> Option<Value> {
         let entry = self.table.unlink(name);
         if entry.is_null() {
-            return;
+            return None;
         }
         let previous = unsafe { (*entry).value.previous };
         let next = unsafe { (*entry).value.next };
+        let value = unsafe { (*entry).value.value };
         if previous.is_null() {
             self.first = next;
         } else {
@@ -68,6 +69,7 @@ impl ClassVariables {
             unsafe { (*next).value.previous = previous };
         }
         unsafe { free(entry.cast()) };
+        Some(value)
     }
 }
 
@@ -118,14 +120,11 @@ pub(crate) unsafe fn set(
     unsafe { (*owner.read()).set(name, value) };
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_cvar_table_remove(
+pub(crate) unsafe fn remove(
     table: *mut ClassVariables,
     name: *mut c_void,
-) {
-    if let Some(table) = unsafe { table.as_mut() } {
-        table.remove(name);
-    }
+) -> Option<Value> {
+    unsafe { table.as_mut() }?.remove(name)
 }
 
 pub(crate) unsafe fn append_names(
