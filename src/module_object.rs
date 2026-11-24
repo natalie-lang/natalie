@@ -11,6 +11,19 @@ pub(crate) struct MethodNode {
 
 extern "C" {
     fn nat_rust_read_ancestor(module: *mut c_void, owner: *mut *mut c_void) -> *mut c_void;
+    fn nat_rust_read_constant_ancestor(
+        module: *mut c_void,
+        is_iclass: *mut bool,
+        is_hollow: *mut bool,
+    ) -> *mut c_void;
+    fn nat_rust_read_constant_table(
+        module: *mut c_void,
+        name: *mut c_void,
+        owner: *mut *mut c_void,
+        constant: *mut *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_read_method_node(
         lookup: *mut c_void,
         module: *mut c_void,
@@ -19,6 +32,58 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+}
+
+/// # Safety
+///
+/// The native caller supplies a live ancestor chain and symbol, and valid
+/// output slots. The owner slot may be null when the caller only needs presence.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_find_in_constant_hierarchy(
+    mut scope: *mut c_void,
+    name: *mut c_void,
+    object_boundary: *mut c_void,
+    basic_object_boundary: *mut c_void,
+    owner: *mut *mut c_void,
+    constant: *mut *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    while !scope.is_null() && scope != object_boundary && scope != basic_object_boundary {
+        let mut module = scope;
+        let mut next_scope = core::ptr::null_mut::<c_void>();
+        while !module.is_null() {
+            let mut is_iclass = false;
+            let mut is_hollow = false;
+            let next =
+                unsafe { nat_rust_read_constant_ancestor(module, &mut is_iclass, &mut is_hollow) };
+
+            if module != scope && !is_iclass {
+                if next_scope.is_null() {
+                    next_scope = module;
+                }
+                // A hollow superclass starts the next scope, but its prepends
+                // are still searched in this pass.
+                if !is_hollow {
+                    break;
+                }
+            }
+            if !is_hollow {
+                let status = unsafe {
+                    nat_rust_read_constant_table(
+                        module, name, owner, constant, native_exception, payload,
+                    )
+                };
+                if !matches!(status, Status::Ok) || !unsafe { constant.read() }.is_null() {
+                    return status;
+                }
+            }
+            module = next;
+        }
+        scope = next_scope;
+    }
+    unsafe { constant.write(core::ptr::null_mut()) };
+    Status::Ok
 }
 
 /// # Safety

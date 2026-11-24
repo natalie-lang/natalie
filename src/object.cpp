@@ -348,7 +348,7 @@ Constant *Object::find_constant(Env *env, Value ns, SymbolObject *name, ConstLoo
             } else {
                 bool include_object = phase == ConstantSearch::TopLevel
                     || (lookup->mode == ConstLookupSearchMode::Strict && (scope == object_class || scope == GlobalEnv::the()->BasicObject()));
-                *result = scope->find_constant_in_class_hierarchy(lookup->env, lookup->name, lookup->mode, include_object, lookup->owner);
+                *result = scope->find_constant_in_class_hierarchy(lookup->name, include_object, lookup->owner);
             }
             return Rust::Status::Ok;
         },

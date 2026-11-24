@@ -190,11 +190,11 @@ Value ModuleObject::const_get(Env *env, Value name, Optional<Value> inherited) {
             if (!inherit)
                 return scope->get_constant(symbol, &owner);
             bool include_object = first || scope == GlobalEnv::the()->Object() || scope == GlobalEnv::the()->BasicObject();
-            auto constant = scope->find_constant_in_class_hierarchy(env, symbol, ConstLookupSearchMode::Strict, include_object, &owner);
+            auto constant = scope->find_constant_in_class_hierarchy(symbol, include_object, &owner);
             // A first-component lookup on a Module may fall back to Object;
             // nested modules do not implicitly acquire top-level constants.
             if (!constant && first && scope->type() == Type::Module)
-                constant = GlobalEnv::the()->Object()->find_constant_in_class_hierarchy(env, symbol, ConstLookupSearchMode::Strict, true, &owner);
+                constant = GlobalEnv::the()->Object()->find_constant_in_class_hierarchy(symbol, true, &owner);
             return constant;
         };
         auto constant = lookup();
@@ -231,35 +231,31 @@ Value ModuleObject::const_fetch(SymbolObject *name) const {
     return constant.value();
 }
 
-Constant *ModuleObject::find_constant_in_modules(Env *env, SymbolObject *name, ConstLookupSearchMode search_mode, ModuleObject **found_in_module) {
-    if (search_mode == ConstLookupSearchMode::StrictPrivate)
-        return this->get_constant(name, found_in_module);
+extern "C" Rust::Status nat_rust_find_in_constant_hierarchy(ModuleObject *, SymbolObject *, ModuleObject *, ModuleObject *, ModuleObject **, Constant **, std::exception_ptr *, uint64_t *) noexcept;
 
-    for (ModuleObject *p = this; p; p = p->m_superclass) {
-        if (p->is_origin_hollow()) continue;
-        // Stop at the first real class above `this` — class-hierarchy traversal is the caller's job.
-        if (!p->is_iclass() && p != this) break;
-        if (auto constant = p->get_constant(name, found_in_module))
-            return constant;
-    }
-    return nullptr;
+extern "C" ModuleObject *nat_rust_read_constant_ancestor(ModuleObject *module, bool *is_iclass, bool *is_hollow) noexcept {
+    *is_iclass = module->is_iclass();
+    *is_hollow = module->is_origin_hollow();
+    return module->chain_super();
 }
 
-Constant *ModuleObject::find_constant_in_class_hierarchy(Env *env, SymbolObject *name, ConstLookupSearchMode search_mode, bool include_object, ModuleObject **found_in_module) {
-    if (!include_object && (this == GlobalEnv::the()->Object() || this == GlobalEnv::the()->BasicObject()))
-        return nullptr;
+extern "C" Rust::Status nat_rust_read_constant_table(ModuleObject *module, SymbolObject *name, ModuleObject **owner, Constant **constant, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        *constant = module->get_constant(name, owner);
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
 
-    if (auto constant = find_constant_in_modules(env, name, search_mode, found_in_module))
-        return constant;
-
-    // Skip iclasses (already searched by find_constant_in_modules) to reach the next real class.
-    // Hollow wrappers must NOT be skipped — their constants live on the wrapper itself, reached
-    // via the recursive call below.
-    ClassObject *parent = m_superclass;
-    while (parent && parent->is_iclass())
-        parent = parent->chain_super();
-    if (parent) return parent->find_constant_in_class_hierarchy(env, name, search_mode, include_object, found_in_module);
-    return nullptr;
+Constant *ModuleObject::find_constant_in_class_hierarchy(SymbolObject *name, bool include_object, ModuleObject **found_in_module) {
+    auto object_boundary = include_object ? nullptr : GlobalEnv::the()->Object();
+    auto basic_object_boundary = include_object ? nullptr : GlobalEnv::the()->BasicObject();
+    Constant *constant = nullptr;
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = nat_rust_find_in_constant_hierarchy(this, name, object_boundary, basic_object_boundary, found_in_module, &constant, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
+    return constant;
 }
 
 Value ModuleObject::is_autoload(Env *env, Value name) const {
@@ -1170,7 +1166,7 @@ bool ModuleObject::const_defined(Env *env, Value name_value, Optional<Value> inh
     if (inherited && inherited->is_falsey()) {
         return !!m_constants.get(name);
     }
-    return !!find_constant_in_class_hierarchy(env, name, ConstLookupSearchMode::Strict, /*include_object*/ true, /*found_in_module*/ nullptr) || (type() == Type::Module && !!GlobalEnv::the()->Object()->find_constant_in_class_hierarchy(env, name, ConstLookupSearchMode::Strict, /*include_object*/ true, /*found_in_module*/ nullptr));
+    return !!find_constant_in_class_hierarchy(name, /*include_object*/ true, /*found_in_module*/ nullptr) || (type() == Type::Module && !!GlobalEnv::the()->Object()->find_constant_in_class_hierarchy(name, /*include_object*/ true, /*found_in_module*/ nullptr));
 }
 
 Value ModuleObject::alias_method(Env *env, Value new_name_value, Value old_name_value) {

@@ -87,8 +87,7 @@ public:
     virtual ModuleObject *defined_class() { return this; }
 
     virtual bool is_iclass() const { return false; }
-    Constant *find_constant_in_modules(Env *, SymbolObject *, ConstLookupSearchMode, ModuleObject **);
-    Constant *find_constant_in_class_hierarchy(Env *, SymbolObject *, ConstLookupSearchMode, bool, ModuleObject **);
+    Constant *find_constant_in_class_hierarchy(SymbolObject *, bool include_object, ModuleObject **);
 
     Optional<Value> const_get(SymbolObject *) const;
     Value const_get(Env *, Value, Optional<Value> = {});
