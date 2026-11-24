@@ -205,7 +205,8 @@ boundary.
 - Rust validates the full argument list for `include` and `prepend` before
   dispatching feature and notification hooks through checked Ruby calls.
   Rust selects insertion points and propagates changes to existing includers.
-  The native bridge allocates and links ancestor cells under the GC lock.
+  Module cells embed Rust-owned next and origin links and a traced includer
+  list. The native bridge allocates proxy cells under the GC lock.
 - Method listings walk the same chain in Rust and select names by their
   effective visibility. Rust owns the symbol-keyed method tables, copies
   their entries, and traces their method cells. Included modules share the

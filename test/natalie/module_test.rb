@@ -134,6 +134,28 @@ describe 'Module' do
       [%i[head middle tail parent], %i[head middle tail parent]]
   end
 
+  it 'traces a growing includer list and gives module copies their own list' do
+    shared = Module.new { def shared_marker = :shared }
+    original = Module.new { include shared }
+    copy = original.dup
+    original_class = Class.new { include original }
+    copy_class = Class.new { include copy }
+    24.times { Class.new { include original } }
+    GC.start
+
+    original.include(Module.new { def original_marker = :original })
+    copy.prepend(Module.new { def copy_marker = :copy })
+
+    original_instance = original_class.new
+    copy_instance = copy_class.new
+    original_instance.shared_marker.should == :shared
+    copy_instance.shared_marker.should == :shared
+    original_instance.original_marker.should == :original
+    copy_instance.copy_marker.should == :copy
+    original_instance.respond_to?(:copy_marker).should be_false
+    copy_instance.respond_to?(:original_marker).should be_false
+  end
+
   describe '#class_variable_set' do
     it 'updates an inherited class variable whose value is nil' do
       parent = Class.new

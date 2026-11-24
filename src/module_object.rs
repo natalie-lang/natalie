@@ -1,12 +1,13 @@
 use crate::{
     array_object::ArrayHandle,
+    array_storage::{nat_rust_array_storage_drop, ArrayStorage},
     args::nat_rust_argument_value,
     class_variables::{self, ClassVariables},
     constant::{append_table_names, nat_rust_const_table_get, Constants},
     instance_variables::SymbolTable,
     lexical_scope,
     method::{cache_method, cached_method, table_method, MethodCache, MethodTable, TableMethod},
-    nat_rust_run_block_with_args, object::singleton_class, read_outcome, read_value_outcome,
+    nat_rust_run_block_with_args, nat_rust_visit_cell, object::singleton_class, read_outcome, read_value_outcome,
     write_value_outcome, Block, EvalScopeGuard, RubyResult, Status, Value,
 };
 use core::{
@@ -38,6 +39,111 @@ struct MixinNode {
     next: *mut c_void,
     owner: *mut c_void,
     is_iclass: bool,
+}
+
+pub(crate) struct ModuleAncestry {
+    next: *mut c_void,
+    origin: *mut c_void,
+    // Strong references to every proxy that wraps this module in an includer.
+    includers: ArrayStorage,
+}
+
+const _: () = assert!(core::mem::size_of::<ModuleAncestry>() <= 5 * core::mem::size_of::<*mut c_void>());
+const _: () = assert!(core::mem::align_of::<ModuleAncestry>() <= core::mem::align_of::<*mut c_void>());
+
+impl Drop for ModuleAncestry {
+    fn drop(&mut self) {
+        unsafe { nat_rust_array_storage_drop(&mut self.includers) };
+    }
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_init_module_ancestry(
+    data: *mut ModuleAncestry,
+    next: *mut c_void,
+) {
+    unsafe { data.write(ModuleAncestry {
+        next,
+        origin: ptr::null_mut(),
+        includers: ArrayStorage::empty(),
+    }) };
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_drop_module_ancestry(data: *mut ModuleAncestry) {
+    unsafe { data.drop_in_place() };
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_module_chain_next(data: *const ModuleAncestry) -> *mut c_void {
+    unsafe { (*data).next }
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_set_module_chain_next(data: *mut ModuleAncestry, next: *mut c_void) {
+    unsafe { (*data).next = next };
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_module_origin(data: *const ModuleAncestry) -> *mut c_void {
+    unsafe { (*data).origin }
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_register_mixin_proxy(
+    receiver: *mut ModuleAncestry,
+    after: *mut ModuleAncestry,
+    wrapped: *mut ModuleAncestry,
+    proxy: *mut c_void,
+    origin: bool,
+) {
+    if origin {
+        unsafe { (*receiver).origin = proxy };
+    } else {
+        unsafe { (*wrapped).includers.push(Value::from_bits(proxy as u64)) };
+    }
+    unsafe { (*after).next = proxy };
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_module_inclusion_at(
+    data: *const ModuleAncestry,
+    index: usize,
+) -> *mut c_void {
+    unsafe { (*data).includers.get(index) }
+        .map_or(ptr::null_mut(), |value| value.to_bits() as *mut c_void)
+}
+
+/// # Safety
+///
+/// The payload and visitor must be live and both outcome slots writable.
+/// The GC lock prevents changes to the ancestry while it is being traced.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_trace_module_ancestry(
+    data: *const ModuleAncestry,
+    visitor: *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let data = unsafe { &*data };
+    let visit = |child| unsafe { nat_rust_visit_cell(visitor, child, native_exception, payload) };
+    let status = visit(data.next);
+    if !matches!(status, Status::Ok) {
+        return status;
+    }
+    let status = visit(data.origin);
+    if !matches!(status, Status::Ok) {
+        return status;
+    }
+    let mut index = 0usize;
+    while let Some(proxy) = data.includers.get(index) {
+        let status = visit(proxy.to_bits() as *mut c_void);
+        if !matches!(status, Status::Ok) {
+            return status;
+        }
+        index = index.wrapping_add(1);
+    }
+    Status::Ok
 }
 
 // Keep these tags in sync with MethodBodyKind and MethodBodyError in module_object.cpp.

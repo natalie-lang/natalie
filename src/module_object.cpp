@@ -25,6 +25,14 @@ extern "C" Rust::Status nat_rust_trace_method_table(const Rust::MethodTable *, C
 extern "C" void nat_rust_method_cache_drop(Rust::MethodCache *) noexcept;
 extern "C" Rust::Status nat_rust_trace_method_cache(const Rust::MethodCache *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" bool nat_rust_ancestors_include(ModuleObject *, ModuleObject *) noexcept;
+extern "C" void nat_rust_init_module_ancestry(void *, ClassObject *) noexcept;
+extern "C" void nat_rust_drop_module_ancestry(void *) noexcept;
+extern "C" ClassObject *nat_rust_module_chain_next(const void *) noexcept;
+extern "C" void nat_rust_set_module_chain_next(void *, ClassObject *) noexcept;
+extern "C" ClassObject *nat_rust_module_origin(const void *) noexcept;
+extern "C" void nat_rust_register_mixin_proxy(void *receiver, void *after, void *wrapped, IClassObject *, bool origin) noexcept;
+extern "C" IClassObject *nat_rust_module_inclusion_at(const void *, size_t) noexcept;
+extern "C" Rust::Status nat_rust_trace_module_ancestry(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
 ModuleObject::ModuleObject()
     : ModuleObject { Object::Type::Module, GlobalEnv::the()->Module() } { }
@@ -35,19 +43,22 @@ ModuleObject::ModuleObject(const char *name)
 }
 
 ModuleObject::ModuleObject(Type type, ClassObject *klass)
-    : Object { type, klass } { }
+    : Object { type, klass } {
+    nat_rust_init_module_ancestry(m_ancestry, nullptr);
+}
 
 ModuleObject::ModuleObject(const ModuleObject &other)
     : Object { other.type(), other.klass() }
-    , m_superclass { other.m_superclass }
     , m_owner { other.m_owner } {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    nat_rust_init_module_ancestry(m_ancestry, other.chain_super());
     m_constants = nat_rust_const_table_copy(other.m_constants);
     m_methods = nat_rust_method_table_copy(other.m_methods);
     m_class_vars = nat_rust_cvar_table_copy(other.m_class_vars);
 }
 
 ModuleObject::~ModuleObject() {
+    nat_rust_drop_module_ancestry(m_ancestry);
     nat_rust_const_table_drop(m_constants);
     nat_rust_method_table_drop(m_methods);
     nat_rust_method_cache_drop(m_method_cache);
@@ -125,7 +136,20 @@ Value ModuleObject::prepend(Env *env, Args &&args) {
 }
 
 bool ModuleObject::is_origin_hollow() const {
-    return m_origin && m_origin != this;
+    auto *original = origin();
+    return original && original != this;
+}
+
+ClassObject *ModuleObject::chain_super() const {
+    return nat_rust_module_chain_next(m_ancestry);
+}
+
+void ModuleObject::set_chain_super(ClassObject *next) {
+    nat_rust_set_module_chain_next(m_ancestry, next);
+}
+
+ClassObject *ModuleObject::origin() const {
+    return nat_rust_module_origin(m_ancestry);
 }
 
 // Keep this layout in sync with MixinNode in src/module_object.rs.
@@ -144,9 +168,9 @@ extern "C" ClassObject *nat_rust_mixin_origin(ModuleObject *node) noexcept {
 }
 
 extern "C" IClassObject *nat_rust_mixin_inclusion_at(ModuleObject *module, size_t index, ModuleObject **includer) noexcept {
-    if (index >= module->m_iclasses.size())
+    auto *iclass = nat_rust_module_inclusion_at(module->m_ancestry, index);
+    if (!iclass)
         return nullptr;
-    auto *iclass = module->m_iclasses[index];
     *includer = iclass->includer();
     assert(*includer);
     return iclass;
@@ -155,13 +179,9 @@ extern "C" IClassObject *nat_rust_mixin_inclusion_at(ModuleObject *module, size_
 extern "C" Rust::Status nat_rust_insert_mixin_node(ModuleObject *receiver, ModuleObject *after, ModuleObject *wrapped, bool origin, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         auto *iclass = IClassObject::create(wrapped, after->chain_super());
-        if (origin) {
-            receiver->set_origin(iclass);
-        } else {
+        if (!origin)
             iclass->set_includer(receiver);
-            wrapped->m_iclasses.push(iclass);
-        }
-        after->set_chain_super(iclass);
+        nat_rust_register_mixin_proxy(receiver->m_ancestry, after->m_ancestry, wrapped->m_ancestry, iclass, origin);
         return reinterpret_cast<uintptr_t>(iclass);
     },
         native_exception, payload);
@@ -1118,7 +1138,7 @@ ArrayObject *ModuleObject::attr_accessor(Env *env, Args &&args) {
 void ModuleObject::included_modules(Env *env, ArrayObject *modules) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
-    for (ModuleObject *p = this; p; p = p->m_superclass) {
+    for (ModuleObject *p = this; p; p = p->chain_super()) {
         if (p == this) continue;
         if (p->is_origin_hollow()) continue;
         ModuleObject *visible = p->defined_class();
@@ -1534,9 +1554,13 @@ Value ModuleObject::ruby2_keywords(Env *env, Value name) {
 
 void ModuleObject::visit_children(Visitor &visitor) const {
     Object::visit_children(visitor);
-    visitor.visit(m_superclass);
-    visitor.visit(m_origin);
     visitor.visit(m_owner);
+    {
+        std::exception_ptr native_exception;
+        uint64_t payload = 0;
+        auto status = nat_rust_trace_module_ancestry(m_ancestry, &visitor, &native_exception, &payload);
+        Rust::unwrap(status, payload, native_exception);
+    }
     if (m_constants) {
         std::exception_ptr native_exception;
         uint64_t payload = 0;
@@ -1560,9 +1584,6 @@ void ModuleObject::visit_children(Visitor &visitor) const {
         uint64_t payload = 0;
         auto status = nat_rust_trace_cvars(m_class_vars, &visitor, &native_exception, &payload);
         Rust::unwrap(status, payload, native_exception);
-    }
-    for (auto iclass : m_iclasses) {
-        visitor.visit(iclass);
     }
 }
 

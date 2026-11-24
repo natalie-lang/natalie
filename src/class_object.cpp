@@ -106,7 +106,7 @@ extern "C" Rust::Status nat_rust_finish_subclass(ClassObject *subclass, ClassObj
             full_name.append_char('>', singleton_depth);
             subclass->set_name(std::move(full_name));
         }
-        subclass->m_superclass = parent;
+        subclass->set_chain_super(parent);
         return reinterpret_cast<uintptr_t>(&subclass->m_class_data);
     },
         native_exception, payload);
@@ -189,7 +189,6 @@ ClassObject *ClassObject::bootstrap_class_class(Env *env) {
 ClassObject *ClassObject::bootstrap_basic_object(Env *env, ClassObject *Class) {
     ClassObject *BasicObject = ClassObject::create();
     BasicObject->m_klass = Class;
-    BasicObject->m_superclass = nullptr;
     nat_rust_mark_class_initialized(&BasicObject->m_class_data, Type::Object);
     BasicObject->set_name("BasicObject");
     auto singleton = ClassObject::create(Class);

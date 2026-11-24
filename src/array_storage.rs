@@ -27,6 +27,14 @@ fn byte_len(count: usize) -> usize {
 }
 
 impl ArrayStorage {
+    pub(crate) const fn empty() -> Self {
+        Self { size: 0, capacity: 0, data: ptr::null_mut() }
+    }
+
+    pub(crate) fn push(&mut self, value: Value) {
+        unsafe { self.insert(self.size, value) };
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.size
     }
@@ -564,11 +572,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_move(
     if ptr::eq(destination, source) {
         return;
     }
-    let empty = ArrayStorage {
-        size: 0,
-        capacity: 0,
-        data: ptr::null_mut(),
-    };
+    let empty = ArrayStorage::empty();
     unsafe {
         let previous = (*destination).data;
         destination.write(source.read());

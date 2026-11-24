@@ -1,6 +1,7 @@
 #pragma once
 
 #include <assert.h>
+#include <cstddef>
 #include <string.h>
 
 #include "natalie/constant.hpp"
@@ -140,18 +141,17 @@ public:
         m_name = String(name);
     }
 
-    virtual ClassObject *superclass(Env *) { return m_superclass; }
-    void set_superclass_DANGEROUSLY(ClassObject *superclass) { m_superclass = superclass; }
+    virtual ClassObject *superclass(Env *) { return chain_super(); }
+    void set_superclass_DANGEROUSLY(ClassObject *superclass) { set_chain_super(superclass); }
 
     // Raw next-node pointer for walks that need to traverse iclass nodes (find_method,
     // ancestors, etc.). Differs from `superclass()` which skips iclasses.
-    ClassObject *chain_super() const { return m_superclass; }
-    void set_chain_super(ClassObject *s) { m_superclass = s; }
+    ClassObject *chain_super() const;
+    void set_chain_super(ClassObject *);
 
     // Set on the first prepend into this module/class. Points at the origin iclass
     // that holds the original method table so prepended modules' `super` calls find it.
-    ClassObject *origin() const { return m_origin; }
-    void set_origin(ClassObject *origin) { m_origin = origin; }
+    ClassObject *origin() const;
 
     // True for a class that has been prepended into and is now a "hollow" wrapper
     // — chain walks should skip it and read from the origin iclass instead.
@@ -286,17 +286,12 @@ protected:
 
     Rust::Constants *m_constants { nullptr };
     Optional<String> m_name {};
-    ClassObject *m_superclass { nullptr };
-    ClassObject *m_origin { nullptr };
+    // Capacity and alignment are checked by ModuleAncestry in Rust.
+    alignas(void *) std::byte m_ancestry[5 * sizeof(void *)];
     ModuleObject *m_owner { nullptr };
     Rust::MethodCache *m_method_cache { nullptr };
     Rust::MethodTable *m_methods { nullptr };
     Rust::ClassVariables *m_class_vars { nullptr };
-    // Every iclass currently wrapping this module in some other class's super chain.
-    // Used to propagate late includes/prepends back into already-including classes.
-    // Strong-references each iclass and (transitively) its includer class — a class
-    // that includes a module is kept alive as long as the module is.
-    Vector<IClassObject *> m_iclasses {};
     Rust::ModuleEvalDefaults &definition_defaults();
     Value change_method_visibility(Env *, Args &, MethodVisibility, bool class_method);
     void install_method_body(Env *, SymbolObject *, Method *, MethodVisibility);
