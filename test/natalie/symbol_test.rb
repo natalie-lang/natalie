@@ -10,6 +10,13 @@ describe 'symbol' do
   end
 
   describe '#inspect' do
+    it 'quotes global-like names containing a NUL byte or a leading zero' do
+      "$\0".to_sym.inspect.should =~ /\A:"\$\\(?:u0000|x00)"\z/
+      '$01'.to_sym.inspect.should == ':"$01"'
+      :$0.inspect.should == ':$0'
+      :$12.inspect.should == ':$12'
+    end
+
     it 'returns a code representation of the symbol' do
       :foo.inspect.should == ':foo'
       :FooBar123.inspect.should == ':FooBar123'

@@ -12,10 +12,80 @@ extern "C" {
     fn abort() -> !;
     fn memcmp(left: *const c_void, right: *const c_void, len: usize) -> c_int;
     fn nat_rust_default_symbol_encoding(ascii: bool) -> *mut c_void;
+    fn nat_rust_symbol_allows_non_ascii(encoding: *mut c_void) -> bool;
     fn nat_rust_create_interned_symbol(
-        bytes: *const u8, len: usize, encoding: *mut c_void, stored_bytes: *mut *const u8,
-        native_exception: *mut c_void, payload: *mut u64,
+        bytes: *const u8, len: usize, encoding: *mut c_void, name_type: NameType,
+        stored_bytes: *mut *const u8, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
+}
+
+// Keep this C ABI enum in sync with SymbolNameType in symbol_object.hpp.
+#[repr(u8)]
+enum NameType {
+    Local,
+    Const,
+    Global,
+    IVar,
+    CVar,
+    AttrSet,
+    Junk,
+    Invalid,
+}
+
+fn identifier_start(byte: u8, non_ascii: bool) -> bool {
+    byte.is_ascii_alphabetic() || byte == b'_' || (non_ascii && !byte.is_ascii())
+}
+
+fn identifier_continue(byte: u8, non_ascii: bool) -> bool {
+    byte.is_ascii_digit() || identifier_start(byte, non_ascii)
+}
+
+fn is_identifier(name: &[u8], non_ascii: bool) -> bool {
+    match name {
+        [first, rest @ ..] => {
+            identifier_start(*first, non_ascii)
+                && rest.iter().all(|&byte| identifier_continue(byte, non_ascii))
+        }
+        [] => false,
+    }
+}
+
+fn is_global_name(name: &[u8], non_ascii: bool) -> bool {
+    match name {
+        [b'!' | b'?' | b'~' | b'&' | b'`' | b'\'' | b'+' | b'=' | b'\\' | b'/' | b','
+            | b';' | b'.' | b'<' | b'>' | b':' | b'"' | b'*' | b'$' | b'@' | b'0'] => true,
+        [b'-', byte] => identifier_continue(*byte, non_ascii),
+        [b'1'..=b'9', rest @ ..] => rest.iter().all(u8::is_ascii_digit),
+        _ => is_identifier(name, non_ascii),
+    }
+}
+
+fn classify_name(name: &[u8], non_ascii: bool) -> NameType {
+    match name {
+        [b'$', rest @ ..] if is_global_name(rest, non_ascii) => NameType::Global,
+        [b'@', b'@', rest @ ..] if is_identifier(rest, non_ascii) => NameType::CVar,
+        [b'@', rest @ ..] if is_identifier(rest, non_ascii) => NameType::IVar,
+        b"!" | b"!=" | b"!~" | b"%" | b"&" | b"/" | b"^" | b"`" | b"|" | b"~"
+        | b"*" | b"**" | b"+" | b"+@" | b"-" | b"-@" | b"<" | b"<<" | b"<=" | b"<=>"
+        | b">" | b">>" | b">=" | b"==" | b"=~" | b"===" | b"[]" | b"[]=" => NameType::Junk,
+        [first, rest @ ..] if identifier_start(*first, non_ascii) => {
+            let mut suffix = rest;
+            while let [byte, tail @ ..] = suffix {
+                if !identifier_continue(*byte, non_ascii) {
+                    break;
+                }
+                suffix = tail;
+            }
+            match suffix {
+                [] if first.is_ascii_uppercase() => NameType::Const,
+                [] => NameType::Local,
+                [b'='] => NameType::AttrSet,
+                [b'?' | b'!'] => NameType::Junk,
+                _ => NameType::Invalid,
+            }
+        }
+        _ => NameType::Invalid,
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -129,10 +199,15 @@ unsafe fn intern(
     }
 
     let encoding = if ascii { unsafe { nat_rust_default_symbol_encoding(true) } } else { encoding };
+    let non_ascii = !ascii && unsafe { nat_rust_symbol_allows_non_ascii(encoding) };
+    let name = unsafe { &*core::ptr::slice_from_raw_parts(bytes, len) };
+    let name_type = classify_name(name, non_ascii);
     let mut stored_bytes = null();
     let mut result = 0;
     let status = unsafe {
-        nat_rust_create_interned_symbol(bytes, len, encoding, &mut stored_bytes, native_exception, &mut result)
+        nat_rust_create_interned_symbol(
+            bytes, len, encoding, name_type, &mut stored_bytes, native_exception, &mut result,
+        )
     };
     let symbol = read_outcome(status, result)? as *mut c_void;
     let key = SymbolKey { bytes: stored_bytes, ..key };

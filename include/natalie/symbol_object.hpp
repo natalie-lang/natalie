@@ -13,7 +13,19 @@
 
 namespace Natalie {
 
-extern "C" Rust::Status nat_rust_create_interned_symbol(const char *, size_t, EncodingObject *, const char **, std::exception_ptr *, uint64_t *) noexcept;
+// Keep this C ABI enum in sync with NameType in src/symbol_object.rs.
+enum class SymbolNameType : uint8_t {
+    Local, // foo, _bar, föö
+    Const, // Foo
+    Global, // $foo, $0, $!, $-w
+    IVar, // @foo
+    CVar, // @@foo
+    AttrSet, // foo=
+    Junk, // foo?, foo!, and operator names (==, <<, []=, ...)
+    Invalid, // anything that can't be written as a bare symbol literal
+};
+
+extern "C" Rust::Status nat_rust_create_interned_symbol(const char *, size_t, EncodingObject *, SymbolNameType, const char **, std::exception_ptr *, uint64_t *) noexcept;
 
 class SymbolObject : public Object {
 public:
@@ -38,18 +50,7 @@ public:
 
     Value cmp(Env *, Value);
 
-    // Classification of a symbol name in the style of MRI's rb_enc_symname_type.
-    // Computed once in the constructor and cached; symbols are immutable.
-    enum class NameType : uint8_t {
-        Local, // foo, _bar, föö
-        Const, // Foo
-        Global, // $foo, $0, $!, $-w
-        IVar, // @foo
-        CVar, // @@foo
-        AttrSet, // foo=
-        Junk, // foo?, foo!, and operator names (==, <<, []=, ...)
-        Invalid, // anything that can't be written as a bare symbol literal
-    };
+    using NameType = SymbolNameType;
 
     NameType name_type() const { return m_type; }
 
@@ -92,26 +93,24 @@ public:
     static void visit_all_symbols(Visitor &);
 
 private:
-    friend Rust::Status nat_rust_create_interned_symbol(const char *, size_t, EncodingObject *, const char **, std::exception_ptr *, uint64_t *) noexcept;
+    friend Rust::Status nat_rust_create_interned_symbol(const char *, size_t, EncodingObject *, NameType, const char **, std::exception_ptr *, uint64_t *) noexcept;
 
-    SymbolObject(String name, EncodingObject *encoding)
+    SymbolObject(String name, EncodingObject *encoding, NameType type)
         : Object { Object::Type::Symbol, GlobalEnv::the()->Symbol() }
         , m_name { std::move(name) }
-        , m_encoding { encoding } {
+        , m_encoding { encoding }
+        , m_type { type } {
         // Bootstrap interns names before the encoding registry is populated.
         if (m_encoding == nullptr) m_encoding = EncodingObject::default_internal();
         if (m_encoding == nullptr) m_encoding = EncodingObject::default_external();
-        m_type = classify_name();
         freeze();
     }
-
-    NameType classify_name() const;
 
     const TM::String m_name {};
 
     StringObject *m_string = nullptr;
     EncodingObject *m_encoding = nullptr;
-    NameType m_type { NameType::Invalid };
+    const NameType m_type;
 };
 
 [[nodiscard]] __attribute__((always_inline)) inline SymbolObject *operator""_s(const char *cstring, size_t length) {
