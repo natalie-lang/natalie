@@ -208,6 +208,8 @@ boundary.
   Module cells embed Rust-owned next and origin links and a traced includer
   list. Rust also owns and traces each proxy's wrapped module and includer.
   The native bridge allocates proxy cells under the GC lock.
+- `Module#included_modules` uses the Rust ancestor walk and reports each
+  module occurrence in lookup order, including includes and prepends.
 - Method listings walk the same chain in Rust and select names by their
   effective visibility. Rust owns the symbol-keyed method tables, copies
   their entries, and traces their method cells. Included modules share the

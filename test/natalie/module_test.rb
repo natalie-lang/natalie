@@ -111,6 +111,37 @@ describe 'Module' do
     end
   end
 
+  describe '#included_modules' do
+    it 'keeps both occurrences when a module is included and prepended' do
+      mod = Module.new
+      target =
+        Class.new do
+          include mod
+          prepend mod
+        end
+
+      target.included_modules.should == [mod, mod, Kernel]
+    end
+
+    it 'skips the receiver behind a prepend origin and never calls Ruby equality' do
+      first = Module.new
+      second = Module.new
+      first.define_singleton_method(:==) { |_| raise 'unexpected comparison' }
+      second.define_singleton_method(:==) { |_| raise 'unexpected comparison' }
+      target =
+        Module.new do
+          include second
+          prepend first
+        end
+
+      modules = target.included_modules
+      modules.size.should == 2
+      modules.first.should equal(first)
+      modules.last.should equal(second)
+      target.include?(target).should be_false
+    end
+  end
+
   it 'updates existing direct and indirect includers when a module gains mixins' do
     parent = Class.new { def mixin_order = [:parent] }
     middle = Module.new { def mixin_order = [:middle, *super] }

@@ -159,7 +159,6 @@ public:
 
     ModuleObject *owner() const { return m_owner; }
 
-    void included_modules(Env *, ArrayObject *);
     Value included_modules(Env *);
     bool does_include_module(Env *, Value);
 

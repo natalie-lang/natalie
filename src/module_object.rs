@@ -315,6 +315,7 @@ extern "C" {
         payload: *mut u64,
     ) -> Status;
     fn nat_rust_read_ancestor(module: *mut c_void, owner: *mut *mut c_void) -> *mut c_void;
+    fn nat_rust_is_module_owner(owner: *const c_void) -> bool;
     fn nat_rust_append_module(
         result: *mut c_void,
         module: *mut c_void,
@@ -1180,20 +1181,25 @@ pub(crate) unsafe extern "C" fn nat_rust_compare_ancestors(
 /// array, and writable exception and payload slots.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_collect_ancestors(
-    mut module: *mut c_void,
+    receiver: *mut c_void,
     ancestors: *mut c_void,
+    included_only: bool,
     native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
+    let mut module = receiver;
     while !module.is_null() {
         let mut owner = core::ptr::null_mut();
         module = unsafe { nat_rust_read_ancestor(module, &mut owner) };
-        if !owner.is_null() {
-            let status =
-                unsafe { nat_rust_append_module(ancestors, owner, native_exception, payload) };
-            if !matches!(status, Status::Ok) {
-                return status;
-            }
+        if owner.is_null() {
+            continue;
+        }
+        if included_only && (owner == receiver || !unsafe { nat_rust_is_module_owner(owner) }) {
+            continue;
+        }
+        let status = unsafe { nat_rust_append_module(ancestors, owner, native_exception, payload) };
+        if !matches!(status, Status::Ok) {
+            return status;
         }
     }
     Status::Ok

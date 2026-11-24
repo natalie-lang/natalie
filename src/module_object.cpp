@@ -886,7 +886,7 @@ Value ModuleObject::public_instance_methods(Env *env, Optional<Value> inherit) {
     return collect_method_names(env, this, inherit, ReflectedPublic);
 }
 
-extern "C" Rust::Status nat_rust_collect_ancestors(ModuleObject *, ArrayObject *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_collect_ancestors(ModuleObject *, ArrayObject *, bool included_only, std::exception_ptr *, uint64_t *) noexcept;
 
 // Keep these tags in sync with AncestorRelation in src/module_object.rs.
 enum class AncestorRelation : int8_t {
@@ -901,6 +901,10 @@ extern "C" AncestorRelation nat_rust_compare_ancestors(ModuleObject *, ModuleObj
 extern "C" ModuleObject *nat_rust_read_ancestor(ModuleObject *module, ModuleObject **owner) noexcept {
     *owner = module->is_origin_hollow() ? nullptr : module->defined_class();
     return module->chain_super();
+}
+
+extern "C" bool nat_rust_is_module_owner(const ModuleObject *owner) noexcept {
+    return owner->type() == Object::Type::Module;
 }
 
 extern "C" Rust::Status nat_rust_append_module(ArrayObject *result, ModuleObject *module, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -937,14 +941,18 @@ Value ModuleObject::constants(Env *, Optional<Value> inherit) const {
     return result;
 }
 
-ArrayObject *ModuleObject::ancestors(Env *) {
+static ArrayObject *collect_ancestor_modules(ModuleObject *receiver, bool included_only) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     auto ancestors = ArrayObject::create();
     std::exception_ptr native_exception;
     uint64_t payload = NIL_VALUE;
-    auto status = nat_rust_collect_ancestors(this, ancestors, &native_exception, &payload);
+    auto status = nat_rust_collect_ancestors(receiver, ancestors, included_only, &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
     return ancestors;
+}
+
+ArrayObject *ModuleObject::ancestors(Env *) {
+    return collect_ancestor_modules(this, false);
 }
 
 bool ModuleObject::ancestors_includes(Env *, ModuleObject *module) {
@@ -1123,30 +1131,16 @@ ArrayObject *ModuleObject::attr_accessor(Env *env, Args &&args) {
     return ary;
 }
 
-void ModuleObject::included_modules(Env *env, ArrayObject *modules) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    for (ModuleObject *p = this; p; p = p->chain_super()) {
-        if (p == this) continue;
-        if (p->is_origin_hollow()) continue;
-        ModuleObject *visible = p->defined_class();
-        if (visible->type() == Type::Class) continue;
-        if (modules->include(env, visible)) continue;
-        modules->push(visible);
-    }
-}
-
-Value ModuleObject::included_modules(Env *env) {
-    ArrayObject *modules = ArrayObject::create();
-    included_modules(env, modules);
-    return modules;
+Value ModuleObject::included_modules(Env *) {
+    return collect_ancestor_modules(this, true);
 }
 
 bool ModuleObject::does_include_module(Env *env, Value module) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
     module.assert_type(env, Object::Type::Module, "Module");
-    return nat_rust_ancestors_include(chain_super(), module.as_module());
+    auto *sought = module.as_module();
+    return sought != this && nat_rust_ancestors_include(chain_super(), sought);
 }
 
 extern "C" Rust::Status nat_rust_define_method_name(Env *env, uint64_t name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
