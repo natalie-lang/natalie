@@ -20,6 +20,8 @@ extern "C" Status nat_rust_begin_require(LoadedFiles **, Env *, SymbolObject *, 
 extern "C" Status nat_rust_cancel_require(LoadedFiles *, Env *, SymbolObject *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Status nat_rust_visit_loaded_files(const LoadedFiles *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" void nat_rust_drop_loaded_files(LoadedFiles *) noexcept;
+extern "C" void nat_rust_register_literal_strings(StringObject **, size_t) noexcept;
+extern "C" Status nat_rust_trace_literal_strings(Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Status nat_rust_create_global_info(SymbolObject *name, uint64_t value, bool present, bool readonly, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
@@ -155,8 +157,9 @@ bool GlobalEnv::show_deprecation_warnings(Env *env) {
     return Object()->const_fetch("Warning"_s).send(env, "[]"_s, { "deprecated"_s }).is_truthy();
 }
 
-void GlobalEnv::set_interned_strings(StringObject **interned_strings, const size_t interned_strings_size) {
-    m_interned_strings.push({ interned_strings, interned_strings_size });
+void GlobalEnv::set_interned_strings(StringObject **interned_strings, size_t count) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    nat_rust_register_literal_strings(interned_strings, count);
 }
 
 void GlobalEnv::visit_children(Visitor &visitor) const {
@@ -169,9 +172,8 @@ void GlobalEnv::visit_children(Visitor &visitor) const {
         visitor.visit(m_Encodings[i]);
     status = nat_rust_visit_loaded_files(m_files, &visitor, &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
-    for (const auto &span : m_interned_strings)
-        for (auto str : span)
-            visitor.visit(str);
+    status = nat_rust_trace_literal_strings(&visitor, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
     visitor.visit(m_Array);
     visitor.visit(m_BasicObject);
     visitor.visit(m_Binding);

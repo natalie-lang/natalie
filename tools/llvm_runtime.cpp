@@ -26,21 +26,27 @@ extern "C" uint64_t nat_llvm_complex(uint64_t imaginary) {
     return nat_llvm_pack(ComplexObject::create(Value::integer(0), nat_llvm_unpack(imaginary)));
 }
 
+extern "C" Rust::Status nat_rust_load_string_literal(Env *, const char *, uint64_t, const char *, int, StringObject **, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_create_literal_string(Env *env, const char *bytes, uint64_t size, const char *encoding_name, int status, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto encoding = EncodingObject::find_encoding_by_name(env, TM::String(encoding_name));
+        auto string = StringObject::create(bytes, size, encoding);
+        if (status == 1)
+            string->set_chilled(StringObject::Chilled::String);
+        else if (status == 2)
+            string->freeze();
+        return nat_llvm_pack(string);
+    },
+        native_exception, payload);
+}
+
 extern "C" uint64_t nat_llvm_string(Env *env, const char *bytes, uint64_t size, const char *encoding_name, int status, StringObject **cache) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    if (cache && *cache)
-        return nat_llvm_pack(*cache);
-    auto encoding = EncodingObject::find_encoding_by_name(env, TM::String(encoding_name));
-    auto string = StringObject::create(bytes, size, encoding);
-    if (status == 1)
-        string->set_chilled(StringObject::Chilled::String);
-    else if (status == 2)
-        string->freeze();
-    if (cache) {
-        GlobalEnv::the()->set_interned_strings(cache, 1);
-        *cache = string;
-    }
-    return nat_llvm_pack(string);
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto result = nat_rust_load_string_literal(env, bytes, size, encoding_name, status, cache, &native_exception, &payload);
+    return Rust::unwrap(result, payload, native_exception);
 }
 
 extern "C" uint64_t nat_llvm_symbol(const char *name, uint64_t size) {

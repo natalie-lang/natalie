@@ -365,6 +365,9 @@ boundary.
   It tracks recursive ownership by native thread, commits completed values,
   clears failed evaluations, and exposes cached values to the collector.
   The native bridge handles interruptible waits and regexp construction.
+- Rust reads and fills the cache slots for frozen string literals and traces
+  registered string slots, including arrays registered by native units.
+  The native bridge allocates strings and applies their chilled or frozen state.
 - Modules own Rust constant tables keyed by interned symbol identity.
   Included modules share their owner's table. A module copy gets its own
   table, with the original constant cells traced from both tables.

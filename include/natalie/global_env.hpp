@@ -8,7 +8,6 @@
 #include "natalie/gc.hpp"
 #include "natalie/global_variable_info.hpp"
 #include "natalie/value.hpp"
-#include "tm/span.hpp"
 
 namespace Natalie {
 
@@ -146,8 +145,6 @@ private:
     Natalie::Object *m_main_obj { nullptr };
 
     ClassObject *m_Encodings[EncodingCount];
-
-    Vector<Span<StringObject *>> m_interned_strings {};
 
     Env *m_main_env { nullptr };
 
