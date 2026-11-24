@@ -792,3 +792,180 @@ unsafe extern "C" fn nat_rust_string_setbyte(
     })();
     unsafe { write_value_outcome(outcome, payload) }
 }
+
+// Keep these tags in sync with string_object.cpp.
+#[repr(u8)]
+#[derive(Clone, Copy)]
+#[allow(dead_code)] // The native wrappers select the alignment.
+enum StringAlignment {
+    Left,
+    Center,
+    Right,
+}
+
+#[repr(u8)]
+enum StringBuildError {
+    NegativeRepeat,
+    TooLarge,
+    EmptyPadding,
+}
+
+extern "C" {
+    fn memcpy(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
+    fn nat_rust_string_encoding(string: *mut c_void) -> *mut c_void;
+    fn nat_rust_string_character_count(env: *mut c_void, string: *mut c_void) -> usize;
+    fn nat_rust_string_next_padding_char(string: *mut c_void, offset: *mut usize) -> bool;
+    fn nat_rust_string_padding_encoding(
+        env: *mut c_void, string: *mut c_void, padding: *mut c_void,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_allocate_sized_string(
+        size: usize, encoding: *mut c_void, bytes: *mut *mut u8,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_string_build_error(
+        env: *mut c_void, error: StringBuildError, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+const MAX_STRING_BYTES: usize = (isize::MAX as usize) - 1; // Includes room for the terminator.
+
+fn string_build_error<T>(
+    env: *mut c_void, error: StringBuildError, native_exception: *mut c_void,
+) -> RubyResult<T> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_string_build_error(env, error, native_exception, &mut detail) };
+    read_outcome(status, detail)?;
+    unsafe { abort() }
+}
+
+fn allocate_sized_string(
+    size: usize, encoding: *mut c_void, native_exception: *mut c_void,
+) -> RubyResult<(Value, *mut u8)> {
+    let mut bytes = null_mut();
+    let mut detail = 0;
+    let status = unsafe { nat_rust_allocate_sized_string(size, encoding, &mut bytes, native_exception, &mut detail) };
+    Ok((read_value_outcome(status, detail)?, bytes))
+}
+
+// The input and output buffers are distinct. The destination has room for
+// full repeats followed by an optional prefix of the same byte pattern.
+unsafe fn write_pattern(output: *mut u8, pattern: *const u8, pattern_len: usize, total: usize) {
+    if total == 0 {
+        return;
+    }
+    let mut written = pattern_len.min(total);
+    unsafe { memcpy(output.cast(), pattern.cast(), written) };
+    while written < total {
+        let count = written.min(total.wrapping_sub(written));
+        unsafe { memcpy(output.add(written).cast(), output.cast(), count) };
+        written = written.wrapping_add(count);
+    }
+}
+
+/// # Safety
+///
+/// The native caller keeps the string and argument live across conversion and allocation.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_repeat_string(
+    env: *mut c_void, string: *mut c_void, count: Value, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let count = coerce_string_index(env, count, native_exception)?;
+        if count < 0 {
+            return string_build_error(env, StringBuildError::NegativeRepeat, native_exception);
+        }
+        let length = unsafe { nat_rust_string_length(string) };
+        let Some(size) = length.checked_mul(count as usize).filter(|&size| size <= MAX_STRING_BYTES) else {
+            return string_build_error(env, StringBuildError::TooLarge, native_exception);
+        };
+        let encoding = unsafe { nat_rust_string_encoding(string) };
+        let (result, bytes) = allocate_sized_string(size, encoding, native_exception)?;
+        if size != 0 {
+            unsafe { write_pattern(bytes, nat_rust_string_bytes(string), length, size) };
+        }
+        Ok(result)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+fn padding_bytes(pad: *mut c_void, chars: usize, pattern_chars: usize, pattern_len: usize) -> Option<usize> {
+    let repeats = chars.checked_div(pattern_chars)?;
+    let partial_chars = chars.wrapping_sub(repeats.wrapping_mul(pattern_chars));
+    let mut bytes = 0;
+    let mut remaining = partial_chars;
+    while remaining > 0 && unsafe { nat_rust_string_next_padding_char(pad, &mut bytes) } {
+        remaining = remaining.wrapping_sub(1);
+    }
+    repeats.checked_mul(pattern_len)?.checked_add(bytes)
+}
+
+/// # Safety
+///
+/// The native caller keeps the operands and environment live across callbacks.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_pad_string(
+    env: *mut c_void, string: *mut c_void, width: Value, padding: Value, supplied: bool,
+    alignment: StringAlignment, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let width = coerce_string_index(env, width, native_exception)?.max(0) as usize;
+        let mut encoding = unsafe { nat_rust_string_encoding(string) };
+        let mut pad = null_mut();
+        let mut pad_len = 1;
+        if supplied {
+            let mut detail = 0;
+            let status = unsafe { nat_rust_coerce_string_affix(env, padding, native_exception, &mut detail) };
+            pad = read_value_outcome(status, detail)?.to_bits() as *mut c_void;
+            pad_len = unsafe { nat_rust_string_length(pad) };
+            if pad_len == 0 {
+                return string_build_error(env, StringBuildError::EmptyPadding, native_exception);
+            }
+            let status = unsafe {
+                nat_rust_string_padding_encoding(env, string, pad, native_exception, &mut detail)
+            };
+            encoding = read_outcome(status, detail)? as *mut c_void;
+        }
+        let needed = width.saturating_sub(unsafe { nat_rust_string_character_count(env, string) });
+        let length = unsafe { nat_rust_string_length(string) };
+        if needed == 0 {
+            let mut detail = 0;
+            let status = unsafe {
+                nat_rust_apply_string_trim(string, 0, length, false, native_exception, &mut detail)
+            };
+            return read_value_outcome(status, detail);
+        }
+        let left = match alignment {
+            StringAlignment::Left => 0,
+            StringAlignment::Center => needed >> 1,
+            StringAlignment::Right => needed,
+        };
+        let right = needed.wrapping_sub(left);
+        let sizes = if pad.is_null() {
+            Some((left, right))
+        } else {
+            let chars = unsafe { nat_rust_string_character_count(env, pad) };
+            if chars == 0 {
+                return string_build_error(env, StringBuildError::EmptyPadding, native_exception);
+            }
+            padding_bytes(pad, left, chars, pad_len).zip(padding_bytes(pad, right, chars, pad_len))
+        };
+        let Some((left, right)) = sizes else {
+            return string_build_error(env, StringBuildError::TooLarge, native_exception);
+        };
+        let Some(size) = left.checked_add(length).and_then(|size| size.checked_add(right)).filter(|&size| size <= MAX_STRING_BYTES) else {
+            return string_build_error(env, StringBuildError::TooLarge, native_exception);
+        };
+        let (result, bytes) = allocate_sized_string(size, encoding, native_exception)?;
+        let pattern = if pad.is_null() { b" ".as_ptr() } else { unsafe { nat_rust_string_bytes(pad) } };
+        unsafe {
+            write_pattern(bytes, pattern, pad_len, left);
+            if length != 0 {
+                memcpy(bytes.add(left).cast(), nat_rust_string_bytes(string).cast(), length);
+            }
+            write_pattern(bytes.add(left.wrapping_add(length)), pattern, pad_len, right);
+        }
+        Ok(result)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}

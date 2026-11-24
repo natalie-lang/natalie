@@ -390,6 +390,9 @@ boundary.
 - Rust resolves single-byte indices for getbyte and setbyte. For setbyte,
   it keeps the resolved offset across value coercion and checks the live
   receiver before handing the edit to the native storage bridge.
+- Rust computes and fills the output for repetition and justification.
+  The bridge provides character decoding, encoding compatibility, and the
+  destination string allocation.
 - Modules own Rust constant tables keyed by interned symbol identity.
   Included modules share their owner's table. A module copy gets its own
   table, with the original constant cells traced from both tables.

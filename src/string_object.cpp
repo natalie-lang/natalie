@@ -264,60 +264,78 @@ Value StringObject::grapheme_clusters(Env *env, Block *block) {
     return iterate_string(env, this, block, StringIteration::Grapheme, true);
 }
 
-static StringObject *resolve_padstr(Env *env, Optional<Value> pad_arg) {
-    auto padstr = pad_arg ? pad_arg->to_str(env) : StringObject::create(" ");
-    if (padstr->string().is_empty())
-        env->raise("ArgumentError", "zero width padding");
-    return padstr;
+// Keep these tags in sync with string_object.rs.
+enum class StringAlignment : uint8_t {
+    Left,
+    Center,
+    Right,
+};
+
+enum class StringBuildError : uint8_t {
+    NegativeRepeat,
+    TooLarge,
+    EmptyPadding,
+};
+
+extern "C" EncodingObject *nat_rust_string_encoding(StringObject *string) noexcept {
+    return string->encoding();
 }
 
-static void append_padstr(TM::String &buffer, Env *env, StringObject *padstr, size_t n, EncodingObject *encoding) {
-    if (n == 0) return;
-    const TM::String &f = padstr->string();
-    if (f.size() == 1) {
-        buffer.append_char(f[0], n);
-        return;
-    }
-    const size_t pad_chars = padstr->char_count(env);
-    size_t chars = 0;
-    while (chars + pad_chars <= n) {
-        buffer.append(f);
-        chars += pad_chars;
-    }
-    if (chars < n) {
-        size_t byte_len = 0;
-        size_t counted = 0;
-        while (counted < n - chars) {
-            auto [valid, view] = encoding->next_char(f, &byte_len);
-            if (view.is_empty()) break;
-            counted++;
+extern "C" size_t nat_rust_string_character_count(Env *env, StringObject *string) noexcept {
+    return string->char_count(env);
+}
+
+extern "C" bool nat_rust_string_next_padding_char(StringObject *string, size_t *offset) noexcept {
+    return !string->next_char(offset).is_empty();
+}
+
+extern "C" Rust::Status nat_rust_string_padding_encoding(Env *env, StringObject *string, StringObject *padding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto encoding = EncodingObject::compatible(string, padding);
+        if (!encoding)
+            string->encoding()->raise_compatibility_error(env, padding->encoding());
+        return reinterpret_cast<uint64_t>(encoding);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_allocate_sized_string(size_t size, EncodingObject *encoding, char **bytes, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto *string = StringObject::create(String(size, '\0'), encoding);
+        *bytes = const_cast<char *>(string->c_str());
+        if (size)
+            (*bytes)[size] = '\0';
+        return nat_llvm_pack(string);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_string_build_error(Env *env, StringBuildError error, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        switch (error) {
+        case StringBuildError::NegativeRepeat:
+            env->raise("ArgumentError", "negative argument");
+        case StringBuildError::TooLarge:
+            env->raise("ArgumentError", "argument too big");
+        case StringBuildError::EmptyPadding:
+            env->raise("ArgumentError", "zero width padding");
         }
-        buffer.append(f.c_str(), byte_len);
-    }
+        abort();
+    },
+        native_exception, payload);
 }
 
-Value StringObject::center(Env *env, Value length_obj, Optional<Value> pad_arg) {
-    nat_int_t length_i = length_obj.to_int(env).to_nat_int_t();
-    size_t length = length_i < 0 ? 0 : length_i;
+extern "C" Rust::Status nat_rust_pad_string(Env *, const StringObject *, uint64_t, uint64_t, bool, StringAlignment, std::exception_ptr *, uint64_t *) noexcept;
 
-    auto padstr = resolve_padstr(env, pad_arg);
-    auto compatible_encoding = EncodingObject::compatible(this, padstr);
-    if (!compatible_encoding)
-        m_encoding->raise_compatibility_error(env, padstr->encoding());
+static Value pad_string(Env *env, const StringObject *string, Value width, Optional<Value> padding, StringAlignment alignment) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_pad_string(env, string, nat_llvm_pack(width), nat_llvm_pack(padding.value_or(Value::nil())), padding.has_value(), alignment, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
 
-    size_t my_chars = char_count(env);
-    if (length <= my_chars)
-        return StringObject::create(m_string, compatible_encoding);
-
-    size_t total_padding = length - my_chars;
-    size_t left_padding = total_padding / 2;
-    size_t right_padding = total_padding - left_padding;
-
-    TM::String buffer;
-    append_padstr(buffer, env, padstr, left_padding, compatible_encoding);
-    buffer.append(m_string);
-    append_padstr(buffer, env, padstr, right_padding, compatible_encoding);
-    return StringObject::create(std::move(buffer), compatible_encoding);
+Value StringObject::center(Env *env, Value width, Optional<Value> padding) {
+    return pad_string(env, this, width, padding, StringAlignment::Center);
 }
 
 extern "C" Rust::Status nat_rust_remove_string_end(Env *, StringObject *, uint64_t, bool, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
@@ -950,21 +968,13 @@ Value StringObject::append_as_bytes(Env *env, Args &&args) {
     return this;
 }
 
-Value StringObject::mul(Env *env, Value arg) const {
-    auto int_arg = arg.to_int(env);
-    if (int_arg.is_negative())
-        env->raise("ArgumentError", "negative argument");
+extern "C" Rust::Status nat_rust_repeat_string(Env *, const StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
-    auto nat_int = IntegerMethods::convert_to_nat_int_t(env, int_arg);
-    if (nat_int && (std::numeric_limits<size_t>::max() / nat_int) < length())
-        env->raise("ArgumentError", "argument too big");
-
-    String new_string { length() * nat_int, '\0' };
-    if (!is_empty()) {
-        for (nat_int_t i = 0; i < nat_int; i++)
-            new_string.replace_bytes(i * length(), length(), string());
-    }
-    return StringObject::create(std::move(new_string), m_encoding);
+Value StringObject::mul(Env *env, Value count) const {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_repeat_string(env, this, nat_llvm_pack(count), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value StringObject::clear(Env *env) {
@@ -3471,21 +3481,8 @@ Value StringObject::lines(Env *env, Optional<Value> separator, Optional<Value> c
     return ary;
 }
 
-Value StringObject::ljust(Env *env, Value length_obj, Optional<Value> pad_arg) const {
-    nat_int_t length_i = length_obj.to_int(env).to_nat_int_t();
-    size_t length = length_i < 0 ? 0 : length_i;
-
-    auto padstr = resolve_padstr(env, pad_arg);
-    auto compatible_encoding = EncodingObject::compatible(this, padstr);
-    if (!compatible_encoding)
-        m_encoding->raise_compatibility_error(env, padstr->encoding());
-
-    size_t my_chars = char_count(env);
-    size_t padding_chars = length < my_chars ? 0 : length - my_chars;
-
-    TM::String buffer = m_string;
-    append_padstr(buffer, env, padstr, padding_chars, compatible_encoding);
-    return StringObject::create(std::move(buffer), compatible_encoding);
+Value StringObject::ljust(Env *env, Value width, Optional<Value> padding) const {
+    return pad_string(env, this, width, padding, StringAlignment::Left);
 }
 
 // Keep this in sync with TrimSide in string_object.rs.
@@ -3575,22 +3572,8 @@ Value StringObject::lstrip_in_place(Env *env) {
     return trim_string(env, this, TrimSide::Left, true);
 }
 
-Value StringObject::rjust(Env *env, Value length_obj, Optional<Value> pad_arg) const {
-    nat_int_t length_i = length_obj.to_int(env).to_nat_int_t();
-    size_t length = length_i < 0 ? 0 : length_i;
-
-    auto padstr = resolve_padstr(env, pad_arg);
-    auto compatible_encoding = EncodingObject::compatible(this, padstr);
-    if (!compatible_encoding)
-        m_encoding->raise_compatibility_error(env, padstr->m_encoding.ptr());
-
-    size_t my_chars = char_count(env);
-    size_t padding_chars = length < my_chars ? 0 : length - my_chars;
-
-    TM::String buffer;
-    append_padstr(buffer, env, padstr, padding_chars, compatible_encoding);
-    buffer.append(m_string);
-    return StringObject::create(std::move(buffer), compatible_encoding);
+Value StringObject::rjust(Env *env, Value width, Optional<Value> padding) const {
+    return pad_string(env, this, width, padding, StringAlignment::Right);
 }
 
 Value StringObject::rstrip(Env *env) const {

@@ -608,6 +608,31 @@ describe 'string' do
     end
   end
 
+  describe 'string repetition and padding' do
+    it 'repeats live bytes after count coercion and retains the encoding' do
+      string = 'old'.b
+      count = Object.new
+      count.define_singleton_method(:to_int) do
+        GC.start
+        string.replace("a\x00\xFE".b)
+        3
+      end
+      result = string * count
+      result.bytes.should == [97, 0, 254, 97, 0, 254, 97, 0, 254]
+      result.encoding.should == Encoding::BINARY
+      -> { 'abc' * ((1 << 63) - 1) }.should raise_error(ArgumentError, 'argument too big')
+    end
+
+    it 'pads by characters and keeps the encoding when there is no padding' do
+      'x'.center(6, 'é🙂').should == 'é🙂xé🙂é'
+      'x'.ljust(4, 'é🙂').should == 'xé🙂é'
+      'x'.rjust(4, 'é🙂').should == 'é🙂éx'
+
+      ascii = 'x'.encode('US-ASCII')
+      %i[center ljust rjust].each { |method| ascii.public_send(method, 1, 'é').encoding.should == Encoding::US_ASCII }
+    end
+  end
+
   describe '#ljust' do
     it 'returns a padded copy using spaces to reach the desired length' do
       s = 'tim'
