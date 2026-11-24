@@ -29,9 +29,11 @@ const _: () = assert!(core::mem::offset_of!(ObjectData, ivars) == 32);
 const COLLECTED: c_int = 0;
 // Object type discriminants checked in object.cpp.
 const ARRAY: c_int = 1;
+const BIGINT: c_int = 2;
 const CLASS: c_int = 4;
 const FLOAT: c_int = 17;
 const HASH: c_int = 18;
+const MODULE: c_int = 24;
 const STRING: c_int = 32;
 const SYMBOL: c_int = 33;
 
@@ -265,7 +267,9 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_copy_source_data(source: Value) -> *const c_void;
+    fn nat_rust_read_object_data(object: *const c_void) -> *const c_void;
+    fn nat_rust_builtin_class(builtin: BuiltinClass) -> *mut c_void;
+    fn nat_rust_ancestor_contains_locked(root: *mut c_void, sought: *mut c_void) -> bool;
     fn nat_rust_native_cell_copiers(count: *mut usize) -> *const Option<CopyCell>;
     fn nat_rust_unsupported_copy(
         env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64,
@@ -320,7 +324,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_lookup_singleton(receiver: Value, result: *mut Value) -> SingletonLookup;
     fn nat_rust_singleton_unsupported(
         env: *mut c_void,
         native_exception: *mut c_void,
@@ -375,14 +378,114 @@ pub(crate) unsafe extern "C" fn nat_rust_method_alias(
     unsafe { write_value_outcome(outcome, payload) }
 }
 
-// Keep these tags in sync with src/object.cpp.
-#[allow(dead_code)] // The native bridge produces these tags.
+// Keep these tags in sync with src/value.cpp.
 #[repr(u32)]
+enum BuiltinClass {
+    Integer,
+    Nil,
+    True,
+    False,
+}
+
+fn heap_data(value: Value) -> *const ObjectData {
+    let bits = value.to_bits();
+    if bits != 0 && bits & 7 == 0 {
+        unsafe { nat_rust_read_object_data(bits as *const c_void) }.cast()
+    } else {
+        core::ptr::null()
+    }
+}
+
+fn class_of(value: Value, data: Option<&ObjectData>) -> *mut c_void {
+    let builtin = if let Some(data) = data {
+        if data.object_type != BIGINT {
+            return data.klass;
+        }
+        BuiltinClass::Integer
+    } else if value.as_fixnum().is_some() {
+        BuiltinClass::Integer
+    } else if value.is_nil() {
+        BuiltinClass::Nil
+    } else if value.is_true() {
+        BuiltinClass::True
+    } else {
+        BuiltinClass::False
+    };
+    unsafe { nat_rust_builtin_class(builtin) }
+}
+
+fn existing_singleton(value: Value, data: Option<&ObjectData>) -> *mut c_void {
+    if let Some(data) = data {
+        if matches!(data.object_type, BIGINT | FLOAT | SYMBOL) {
+            return null_mut();
+        }
+        return data.singleton_class;
+    }
+    if value.is_nil() || value.is_boolean() {
+        return class_of(value, data);
+    }
+    null_mut()
+}
+
+/// # Safety
+///
+/// Heap values must refer to live objects.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_value_class(value: Value) -> *mut c_void {
+    class_of(value, unsafe { heap_data(value).as_ref() })
+}
+
+/// # Safety
+///
+/// Heap values must refer to live objects.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_value_singleton_class(value: Value) -> *mut c_void {
+    existing_singleton(value, unsafe { heap_data(value).as_ref() })
+}
+
+/// # Safety
+///
+/// Heap values must refer to live objects. The bridge locks the ancestor walk.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_value_is_a(value: Value, sought: Value) -> bool {
+    let Some(target) = (unsafe { heap_data(sought).as_ref() }) else { return false };
+    if !matches!(target.object_type, CLASS | MODULE) {
+        return false;
+    }
+    let sought = sought.to_bits() as *mut c_void;
+    let data = unsafe { heap_data(value).as_ref() };
+    let class = class_of(value, data);
+    if class == sought {
+        return true;
+    }
+    let singleton = existing_singleton(value, data);
+    if singleton == sought {
+        return true;
+    }
+    let root = if singleton.is_null() { class } else { singleton };
+    !root.is_null() && unsafe { nat_rust_ancestor_contains_locked(root, sought) }
+}
+
 enum SingletonLookup {
     Unsupported,
-    Existing,
+    Existing(Value),
     Class,
-    Object,
+    Object(Value),
+}
+
+unsafe fn lookup_singleton(value: Value) -> SingletonLookup {
+    let data = unsafe { heap_data(value).as_ref() };
+    if value.as_fixnum().is_some() || data.is_some_and(|data| matches!(data.object_type, BIGINT | FLOAT | SYMBOL)) {
+        return SingletonLookup::Unsupported;
+    }
+    let existing = existing_singleton(value, data);
+    if !existing.is_null() {
+        return SingletonLookup::Existing(Value::from_bits(existing as u64));
+    }
+    if data.is_some_and(|data| data.object_type == CLASS) {
+        return SingletonLookup::Class;
+    }
+    SingletonLookup::Object(Value::from_bits(class_of(value, data) as u64))
 }
 
 struct SingletonName(*mut c_void);
@@ -398,31 +501,29 @@ pub(crate) unsafe fn singleton_class(
     receiver: Value,
     native_exception: *mut c_void,
 ) -> RubyResult<Value> {
-    let mut candidate = Value::NIL;
-    let lookup = unsafe { nat_rust_lookup_singleton(receiver, &mut candidate) };
     let mut result = 0;
-    match lookup {
+    let parent_hint = match unsafe { lookup_singleton(receiver) } {
         SingletonLookup::Unsupported => {
             let status = unsafe { nat_rust_singleton_unsupported(env, native_exception, &mut result) };
             return read_value_outcome(status, result);
         }
-        SingletonLookup::Existing => return Ok(candidate),
-        SingletonLookup::Class | SingletonLookup::Object => {}
-    }
+        SingletonLookup::Existing(existing) => return Ok(existing),
+        SingletonLookup::Class => None,
+        SingletonLookup::Object(candidate) => Some(candidate),
+    };
 
     let status = unsafe {
         nat_rust_prepare_singleton_name(env, receiver, native_exception, &mut result)
     };
     let name = SingletonName(read_outcome(status, result)? as *mut c_void);
-    let parent = match lookup {
-        SingletonLookup::Class => {
-            let status = unsafe {
-                nat_rust_type_definition_superclass(env, receiver, native_exception, &mut result)
-            };
-            let superclass = read_value_outcome(status, result)?;
-            unsafe { singleton_class(env, superclass, native_exception) }?
-        }
-        _ => candidate,
+    let parent = if let Some(parent) = parent_hint {
+        parent
+    } else {
+        let status = unsafe {
+            nat_rust_type_definition_superclass(env, receiver, native_exception, &mut result)
+        };
+        let superclass = read_value_outcome(status, result)?;
+        unsafe { singleton_class(env, superclass, native_exception) }?
     };
     let singleton = unsafe { create_singleton_cell(parent, native_exception) }?;
     unsafe {
@@ -569,7 +670,12 @@ unsafe fn allocate_instance(
 }
 
 fn copy_source_data(source: Value) -> *const ObjectData {
-    unsafe { nat_rust_copy_source_data(source) }.cast()
+    let data = heap_data(source);
+    if unsafe { data.as_ref() }.is_some_and(|data| data.object_type == BIGINT) {
+        core::ptr::null()
+    } else {
+        data
+    }
 }
 
 unsafe fn copy_object_cell(

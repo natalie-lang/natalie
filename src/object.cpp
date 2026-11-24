@@ -204,29 +204,6 @@ void Object::set_singleton_class(ClassObject *klass) {
     m_data.singleton_class = klass;
 }
 
-// Keep the tags in sync with SingletonLookup in src/object.rs.
-enum class SingletonLookup : uint32_t {
-    Unsupported,
-    Existing,
-    Class,
-    Object,
-};
-
-extern "C" SingletonLookup nat_rust_lookup_singleton(uint64_t receiver, uint64_t *result) noexcept {
-    auto self = nat_llvm_unpack(receiver);
-    if (!self.can_have_singleton_class())
-        return SingletonLookup::Unsupported;
-    if (auto *existing = self.singleton_class()) {
-        *result = nat_llvm_pack(existing);
-        return SingletonLookup::Existing;
-    }
-    if (self.is_class())
-        return SingletonLookup::Class;
-
-    *result = nat_llvm_pack(self.klass());
-    return SingletonLookup::Object;
-}
-
 extern "C" Rust::Status nat_rust_singleton_unsupported(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status {
         env->raise("TypeError", "can't define singleton");
@@ -909,13 +886,11 @@ Method *Object::find_method(Env *env, SymbolObject *method_name, MethodVisibilit
 
 static_assert(static_cast<int>(ObjectType::Array) == 1 && static_cast<int>(ObjectType::Hash) == 18 && static_cast<int>(ObjectType::String) == 32);
 
+static_assert(static_cast<int>(ObjectType::BigInt) == 2 && static_cast<int>(ObjectType::Module) == 24);
 static_assert(static_cast<int>(ObjectType::Class) == 4 && static_cast<int>(ObjectType::Float) == 17 && static_cast<int>(ObjectType::Symbol) == 33);
 
-extern "C" const void *nat_rust_copy_source_data(uint64_t bits) noexcept {
-    auto source = nat_llvm_unpack(bits);
-    if (source.is_integer() || source.is_nil() || source.is_boolean())
-        return nullptr;
-    return &source->m_data;
+extern "C" const void *nat_rust_read_object_data(const Object *object) noexcept {
+    return &object->m_data;
 }
 
 using CopyCell = Rust::Status (*)(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;

@@ -1,6 +1,24 @@
 require_relative '../spec_helper'
 
 describe 'Object and module runtime behavior' do
+  it 'uses builtin integer classes and checks singleton ancestry for membership' do
+    [1, 1 << 100].each do |integer|
+      integer.class.should equal(Integer)
+      integer.is_a?(Numeric).should == true
+      -> { integer.singleton_class }.should raise_error(TypeError)
+    end
+    [nil, true, false].each { |value| value.singleton_class.should equal(value.class) }
+
+    extension = Module.new
+    object = Object.new
+    object.singleton_class.prepend(extension)
+    GC.start
+    object.class.should equal(Object)
+    object.is_a?(extension).should == true
+    (extension === object).should == true
+    Object.new.is_a?(extension).should == false
+  end
+
   it 'copies singleton methods onto a mutable singleton class when cloning without freezing' do
     hook_calls = []
     original = Object.new

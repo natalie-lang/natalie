@@ -65,30 +65,38 @@ Value Rust::dispatch_missing(Env *env, Value receiver, SymbolObject *name, Args 
     return nat_llvm_unpack(unwrap(status, payload, native_exception));
 }
 
+// Keep these tags in sync with BuiltinClass in src/object.rs.
+enum class BuiltinClass : uint32_t {
+    Integer,
+    Nil,
+    True,
+    False,
+};
+
+extern "C" ClassObject *nat_rust_builtin_class(BuiltinClass type) noexcept {
+    auto *global = GlobalEnv::the();
+    switch (type) {
+    case BuiltinClass::Integer:
+        return global->Integer();
+    case BuiltinClass::Nil:
+        return global->Object()->const_fetch("NilClass"_s).as_class();
+    case BuiltinClass::True:
+        return global->Object()->const_fetch("TrueClass"_s).as_class();
+    case BuiltinClass::False:
+        return global->Object()->const_fetch("FalseClass"_s).as_class();
+    }
+    NAT_UNREACHABLE();
+}
+
+extern "C" ClassObject *nat_rust_value_class(uint64_t) noexcept;
+extern "C" ClassObject *nat_rust_value_singleton_class(uint64_t) noexcept;
+
 ClassObject *Value::klass() const {
-    if (is_integer())
-        return GlobalEnv::the()->Integer();
-    if (is_nil())
-        return GlobalEnv::the()->Object()->const_fetch("NilClass"_s).as_class();
-    if (is_true())
-        return GlobalEnv::the()->Object()->const_fetch("TrueClass"_s).as_class();
-    if (is_false())
-        return GlobalEnv::the()->Object()->const_fetch("FalseClass"_s).as_class();
-    auto ptr = object();
-    if (ptr)
-        return ptr->klass();
-    return nullptr;
+    return nat_rust_value_class(nat_llvm_pack(*this));
 }
 
 ClassObject *Value::singleton_class() const {
-    if (is_integer() || is_float() || is_symbol())
-        return nullptr;
-    if (is_nil() || is_true() || is_false())
-        return klass();
-    auto ptr = object();
-    if (ptr)
-        return ptr->singleton_class();
-    return nullptr;
+    return nat_rust_value_singleton_class(nat_llvm_pack(*this));
 }
 
 ClassObject *Value::singleton_class(Env *env) {
@@ -247,19 +255,14 @@ void Value::assert_not_frozen(Env *env) const {
     object()->assert_not_frozen(env);
 }
 
-bool Value::is_a(Env *env, Value val) const {
-    if (!val.is_module())
-        return false;
+extern "C" bool nat_rust_ancestor_contains_locked(ModuleObject *root, ModuleObject *sought) noexcept {
+    return root->ancestors_includes(nullptr, sought);
+}
 
-    ModuleObject *module = val.as_module();
-    if (klass() == module || singleton_class() == module) {
-        return true;
-    } else {
-        ClassObject *the_klass = singleton_class();
-        if (!the_klass)
-            the_klass = klass();
-        return the_klass->ancestors_includes(env, module);
-    }
+extern "C" bool nat_rust_value_is_a(uint64_t, uint64_t) noexcept;
+
+bool Value::is_a(Env *, Value sought) const {
+    return nat_rust_value_is_a(nat_llvm_pack(*this), nat_llvm_pack(sought));
 }
 
 extern "C" Rust::Status nat_rust_value_respond_to(Env *, uint64_t receiver, uint64_t name, uint64_t hook, bool include_all, std::exception_ptr *, uint64_t *) noexcept;

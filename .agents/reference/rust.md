@@ -159,6 +159,10 @@ boundary.
   used by `method_missing`.
 - Module comparisons, `Module#include?`, and `Module#ancestors` use the Rust
   ancestor walk. The bridge reads chain nodes and fills Ruby arrays.
+- Rust resolves the Ruby class and existing singleton class for a tagged
+  value. `is_a?`, `kind_of?`, and module case equality start their ancestry
+  walk from the singleton class when present. The bridge supplies builtin
+  classes and locks the ancestor walk.
 - `Class#superclass` skips internal include and prepend nodes in Rust.
   Class declarations use the same checked lookup when validating a reopening.
 - Rust initializes and copies the class metadata and traces its attached
