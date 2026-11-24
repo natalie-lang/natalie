@@ -7,12 +7,11 @@ adapt calls into services still implemented in C++ at the boundary.
 
 ## Migration roadmap
 
-Every implementation choice in Natalie is open to revision, including the
-ones in this roadmap. Start with the existing design when it serves the port.
-Before changing it, name the problem the change would solve and weigh the
-benefit against the migration cost. Fixing a correctness bug, simplifying
-ownership or maintenance, and addressing a bottleneck found by profiling are
-all good reasons. Preserve observable Ruby behavior unless the change
+Every implementation choice in Natalie can change, including choices made
+during this port. Carry the current design forward while it serves us. Revisit
+it when we can name a concrete benefit that justifies the change, such as
+fixing a bug, simplifying ownership or maintenance, or addressing a bottleneck
+found through profiling. Preserve observable Ruby behavior unless the change
 deliberately corrects it.
 
 The first three ports exercise success, propagation, and handling of Ruby
