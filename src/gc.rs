@@ -20,8 +20,9 @@ pub(crate) struct SweepStats {
 
 #[repr(C)]
 pub(crate) struct SweepAllocator {
-    allocator: *mut c_void,
     registry: *const BlockRegistry,
+    free_blocks: *mut *mut BlockSlots,
+    free_cells: *mut usize,
 }
 
 #[repr(C)]
@@ -503,13 +504,7 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_reclaim_sweep_cell(
-        allocator: *mut c_void,
-        block: *mut u8,
-        cell: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
+    fn nat_rust_destroy_sweep_cell(cell: *mut c_void);
 }
 
 // The offset is supplied by C++ for its mutable mark bit in a live Cell.
@@ -550,7 +545,7 @@ pub(crate) unsafe extern "C" fn nat_rust_sweep_heap(
             let status = unsafe {
                 sweep_block(
                     block,
-                    allocator.allocator,
+                    allocator,
                     layout,
                     allocation,
                     stats,
@@ -570,7 +565,7 @@ pub(crate) unsafe extern "C" fn nat_rust_sweep_heap(
 
 unsafe fn sweep_block(
     block: *mut u8,
-    allocator: *mut c_void,
+    allocator: &SweepAllocator,
     layout: &SweepLayout,
     allocation: *mut HeapAllocationState,
     stats: *mut SweepStats,
@@ -578,7 +573,7 @@ unsafe fn sweep_block(
     payload: *mut u64,
 ) -> Status {
     let slots = unsafe { block.add(layout.slots_offset).cast::<BlockSlots>() };
-    let occupied = unsafe { core::ptr::addr_of!((*slots).occupied).cast::<bool>() };
+    let occupied = unsafe { core::ptr::addr_of_mut!((*slots).occupied).cast::<bool>() };
     let length = unsafe { (*slots).total_count };
     let stride = unsafe { (*slots).cell_size };
     let memory = unsafe { block.add(layout.memory_offset) };
@@ -601,11 +596,16 @@ unsafe fn sweep_block(
             }
         }
         if collectible {
-            let status = unsafe {
-                nat_rust_reclaim_sweep_cell(allocator, block, cell, native_exception, payload)
-            };
-            if !matches!(status, Status::Ok) {
-                return status;
+            // Hide this cell from scans while its destructor runs. A destructor
+            // can allocate and consume the block's remaining free slots.
+            unsafe {
+                occupied.add(slot).write(false);
+                nat_rust_destroy_sweep_cell(cell);
+                nat_rust_finish_release_slot(slots, cell.cast(), slot);
+                if nat_rust_link_free_block(allocator.free_blocks, slots) {
+                    let free = allocator.free_cells;
+                    free.write(free.read().wrapping_add((*slots).free_count));
+                }
             }
             let state = unsafe { &mut *allocation };
             state.free_cells = state.free_cells.wrapping_add(1);

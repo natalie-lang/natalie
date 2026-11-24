@@ -172,7 +172,8 @@ boundary.
   cell header. This also covers cells embedded in other objects.
 - Rust walks allocator block chains and occupied slots during sweep. C++
   supplies the native block layout, checks virtual collectibility, and
-  destroys reclaimed cells.
+  destroys reclaimed cells. Rust updates occupancy and the free lists around
+  destruction, checking the block's current list membership afterward.
 - Rust initializes each heap block's slot metadata and owns its free list
   and occupancy map. C++ constructs and destroys cells in place. Rust hides
   a slot from root scans before destruction and publishes it for reuse after

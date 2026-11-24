@@ -199,8 +199,9 @@ void Heap::collect() {
 
 // Keep these layouts in sync with the sweep descriptors in src/gc.rs.
 struct SweepAllocator {
-    Allocator *allocator;
     const void *registry;
+    void **free_blocks;
+    size_t *free_cells;
 };
 
 struct SweepLayout {
@@ -225,15 +226,8 @@ extern "C" Rust::Status nat_rust_sweep_cell_collectible(Cell *cell, bool *collec
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_reclaim_sweep_cell(Allocator *allocator, HeapBlock *block, Cell *cell, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        bool had_free = block->has_free();
-        block->return_cell_to_free_list(cell);
-        if (!had_free)
-            allocator->add_free_block(block);
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
+extern "C" void nat_rust_destroy_sweep_cell(Cell *cell) noexcept {
+    cell->~Cell();
 }
 
 void Heap::sweep() {
@@ -254,8 +248,10 @@ void Heap::sweep() {
 #endif
 
     std::array<SweepAllocator, std::tuple_size_v<decltype(m_allocators)>> allocators;
-    for (size_t i = 0; i < m_allocators.size(); ++i)
-        allocators[i] = { m_allocators[i], &m_allocators[i]->m_blocks };
+    for (size_t i = 0; i < m_allocators.size(); ++i) {
+        auto allocator = m_allocators[i];
+        allocators[i] = { &allocator->m_blocks, &allocator->m_first_free_block, &allocator->m_free_cells };
+    }
     SweepLayout layout {
         offsetof(HeapBlock, m_slots),
         offsetof(HeapBlock, m_memory),
