@@ -163,6 +163,9 @@ boundary.
   initializes and drops the payload and traces its name, value, or autoload
   references through the collector's visitor. The C++ cell still provides
   allocation and the native autoload function pointer.
+- Hash defaults use an inline Rust payload in the C++ Hash cell. Rust copies
+  the static value and proc together and traces both through the collector's
+  visitor.
 - Rust owns Array element buffer allocation, growth, copying, and movement.
   The descriptor is inline in the C++ Array cell. Rust visits only the
   initialized elements through the same checked visitor adapter as constants.

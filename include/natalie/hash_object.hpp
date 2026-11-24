@@ -1,6 +1,7 @@
 #pragma once
 
 #include <assert.h>
+#include <cstddef>
 
 #include "natalie/block.hpp"
 #include "natalie/class_object.hpp"
@@ -110,9 +111,9 @@ public:
 
     Value default_proc(Env *);
     Value set_default_proc(Env *, Value);
-    void set_default_proc(ProcObject *proc) { m_default_proc = proc; }
+    void set_default_proc(ProcObject *);
 
-    Value default_value() { return m_default_value; }
+    Value default_value();
 
     Value compact(Env *);
     Value compact_in_place(Env *);
@@ -239,31 +240,11 @@ private:
         }
     }
 
-    HashObject(ClassObject *klass)
-        : Object { Object::Type::Hash, klass }
-        , m_default_value { Value::nil() } { }
+    HashObject(ClassObject *);
 
-    HashObject(Env *env, const HashObject &other)
-        : Object { other }
-        , m_is_comparing_by_identity { other.m_is_comparing_by_identity }
-        , m_default_value { other.m_default_value }
-        , m_default_proc { other.m_default_proc } {
-        for (auto node : other) {
-            put(env, node.key, node.val);
-        }
-    }
+    HashObject(Env *, const HashObject &);
 
-    HashObject &operator=(HashObject &&other) {
-        Object::operator=(std::move(other));
-        m_hashmap.clear();
-        m_hashmap = std::move(other.m_hashmap);
-        m_key_list = other.m_key_list;
-        m_is_comparing_by_identity = other.m_is_comparing_by_identity;
-        m_default_value = other.m_default_value;
-        m_default_proc = other.m_default_proc;
-        other.m_key_list = nullptr;
-        return *this;
-    }
+    HashObject &operator=(HashObject &&);
 
     void key_list_remove_node(HashKey *);
     HashKey *key_list_append(Env *, Value, nat_int_t, Value);
@@ -285,7 +266,7 @@ private:
     bool m_is_iterating { false };
     bool m_is_comparing_by_identity { false };
     bool m_is_ruby2_keywords_hash { false };
-    Value m_default_value {};
-    ProcObject *m_default_proc { nullptr };
+    // Inline storage for HashDefault in src/hash_object.rs.
+    alignas(8) std::byte m_default[16];
 };
 }

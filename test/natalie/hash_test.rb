@@ -430,6 +430,26 @@ describe 'hash' do
     end
   end
 
+  describe 'copied defaults' do
+    it 'traces a default value and a default proc through copies after collection' do
+      copies =
+        Fiber
+          .new do
+            value_copy = Hash.new(String.new('value')).dup
+            captured = String.new('captured')
+            with_proc = Hash.new { |_, key| [captured, key] }
+            [value_copy, {}.replace(with_proc), with_proc.compact, Hash[with_proc]]
+          end
+          .resume
+
+      GC.start
+      copies[0][:missing].should == 'value'
+      copies[1][:missing].should == ['captured', :missing]
+      copies[2][:missing].should == ['captured', :missing]
+      copies[3][:missing].should == nil
+    end
+  end
+
   describe '#[]' do
     it 'propagates an exit from an overridden default after fiber suspension' do
       hash = { present: false }

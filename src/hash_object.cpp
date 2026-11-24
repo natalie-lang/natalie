@@ -71,11 +71,42 @@ nat_int_t HashObject::generate_key_hash(Env *env, Value key) const {
     }
 }
 
-extern "C" Rust::Status nat_rust_hash_get_default(Env *, HashObject *, uint64_t default_value, ProcObject *, const uint64_t *key, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" void nat_rust_hash_set_default(void *, uint64_t) noexcept;
+extern "C" void nat_rust_hash_copy_default(void *, const void *) noexcept;
+extern "C" void nat_rust_hash_set_default_proc(void *, uint64_t) noexcept;
+extern "C" uint64_t nat_rust_hash_default_proc(const void *) noexcept;
+extern "C" uint64_t nat_rust_hash_default_value(const void *) noexcept;
+extern "C" Rust::Status nat_rust_hash_trace_default(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_hash_get_default(Env *, HashObject *, const void *defaults, const uint64_t *key, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_hash_call_default_proc(Env *env, HashObject *hash, ProcObject *proc, uint64_t key, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+HashObject::HashObject(ClassObject *klass)
+    : Object { Object::Type::Hash, klass } {
+    nat_rust_hash_set_default(m_default, NIL_VALUE);
+}
+
+HashObject::HashObject(Env *env, const HashObject &other)
+    : Object { other }
+    , m_is_comparing_by_identity { other.m_is_comparing_by_identity } {
+    nat_rust_hash_copy_default(m_default, other.m_default);
+    for (auto node : other) {
+        put(env, node.key, node.val);
+    }
+}
+
+HashObject &HashObject::operator=(HashObject &&other) {
+    Object::operator=(std::move(other));
+    m_hashmap.clear();
+    m_hashmap = std::move(other.m_hashmap);
+    m_key_list = other.m_key_list;
+    m_is_comparing_by_identity = other.m_is_comparing_by_identity;
+    nat_rust_hash_copy_default(m_default, other.m_default);
+    other.m_key_list = nullptr;
+    return *this;
+}
+
+extern "C" Rust::Status nat_rust_hash_call_default_proc(Env *env, HashObject *hash, uint64_t proc, uint64_t key, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
-        return nat_llvm_pack(proc->call(env, { hash, nat_llvm_unpack(key) }, nullptr));
+        return nat_llvm_pack(nat_llvm_unpack(proc).as_proc()->call(env, { hash, nat_llvm_unpack(key) }, nullptr));
     },
         native_exception, payload);
 }
@@ -84,15 +115,18 @@ Value HashObject::get_default(Env *env, Optional<Value> key) {
     uint64_t argument = key ? nat_llvm_pack(key.value()) : 0;
     std::exception_ptr native_exception;
     uint64_t payload;
-    auto status = nat_rust_hash_get_default(env, this, nat_llvm_pack(m_default_value), m_default_proc, key ? &argument : nullptr, &native_exception, &payload);
+    auto status = nat_rust_hash_get_default(env, this, m_default, key ? &argument : nullptr, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value HashObject::set_default(Env *env, Value value) {
     assert_not_frozen(env);
-    m_default_value = value;
-    m_default_proc = nullptr;
+    nat_rust_hash_set_default(m_default, nat_llvm_pack(value));
     return value;
+}
+
+Value HashObject::default_value() {
+    return nat_llvm_unpack(nat_rust_hash_default_value(m_default));
 }
 
 void HashObject::put(Env *env, Value key, Value val) {
@@ -168,15 +202,17 @@ Value HashObject::clear(Env *env) {
 }
 
 Value HashObject::default_proc(Env *env) {
-    if (m_default_proc == nullptr)
-        return Value::nil();
-    return m_default_proc;
+    return nat_llvm_unpack(nat_rust_hash_default_proc(m_default));
+}
+
+void HashObject::set_default_proc(ProcObject *proc) {
+    nat_rust_hash_set_default_proc(m_default, proc ? nat_llvm_pack(proc) : NIL_VALUE);
 }
 
 Value HashObject::set_default_proc(Env *env, Value value) {
     assert_not_frozen(env);
     if (value == Value::nil()) {
-        m_default_proc = nullptr;
+        set_default_proc(nullptr);
         return value;
     }
     auto to_proc = "to_proc"_s;
@@ -188,7 +224,7 @@ Value HashObject::set_default_proc(Env *env, Value value) {
     auto arity = proc->arity();
     if (proc->is_lambda() && arity != 2)
         env->raise("TypeError", "default_proc takes two arguments (2 for {})", (long long)arity);
-    m_default_proc = proc;
+    set_default_proc(proc);
     return value;
 }
 
@@ -267,8 +303,7 @@ Value HashObject::square_new(Env *env, ClassObject *klass, Args &&args) {
             value = value.to_hash(env);
         if (value.is_hash()) {
             auto hash = HashObject::create(env, *value.as_hash());
-            hash->m_default_proc = nullptr;
-            hash->m_default_value = Value::nil();
+            nat_rust_hash_set_default(hash->m_default, NIL_VALUE);
             hash->m_is_comparing_by_identity = false;
             hash->m_klass = klass;
             return hash;
@@ -422,8 +457,7 @@ Value HashObject::replace(Env *env, Value other) {
     for (auto node : *other_hash) {
         put(env, node.key, node.val);
     }
-    m_default_value = other_hash->m_default_value;
-    m_default_proc = other_hash->m_default_proc;
+    nat_rust_hash_copy_default(m_default, other_hash->m_default);
     return this;
 }
 
@@ -775,14 +809,15 @@ void HashObject::visit_children(Visitor &visitor) const {
         if (pair.second)
             visitor.visit(pair.second.value());
     }
-    visitor.visit(m_default_value);
-    visitor.visit(m_default_proc);
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_hash_trace_default(m_default, &visitor, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
 }
 
 Value HashObject::compact(Env *env) {
     auto new_hash = HashObject::create();
-    new_hash->m_default_value = m_default_value;
-    new_hash->m_default_proc = m_default_proc;
+    nat_rust_hash_copy_default(new_hash->m_default, m_default);
     new_hash->m_is_comparing_by_identity = m_is_comparing_by_identity;
     for (auto pair : m_hashmap) {
         auto val = pair.second.value();

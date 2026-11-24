@@ -1,6 +1,76 @@
 use crate::array_object::fetch_into_array;
-use crate::{read_value_outcome, write_outcome, write_value_outcome, Block, RubyResult, Status, Value};
+use crate::{
+    nat_rust_visit_value, read_outcome, read_value_outcome, write_outcome, write_value_outcome,
+    Block, RubyResult, Status, Value,
+};
 use core::ffi::c_void;
+
+// The C++ Hash cell provides aligned inline storage. Both values are traced,
+// including the static value hidden while a default proc is installed.
+#[derive(Clone, Copy)]
+pub(crate) struct HashDefault {
+    value: Value,
+    proc: Value,
+}
+
+const _: () = assert!(core::mem::size_of::<HashDefault>() <= 16);
+const _: () = assert!(core::mem::align_of::<HashDefault>() <= 8);
+
+// These entry points require initialized storage except when writing the
+// whole payload with set_default or copy_default.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_set_default(defaults: *mut HashDefault, value: Value) {
+    unsafe { defaults.write(HashDefault { value, proc: Value::NIL }) };
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_copy_default(
+    destination: *mut HashDefault,
+    source: *const HashDefault,
+) {
+    unsafe { destination.write(source.read()) };
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_set_default_proc(
+    defaults: *mut HashDefault,
+    proc: Value,
+) {
+    unsafe { (*defaults).proc = proc };
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_default_proc(defaults: *const HashDefault) -> Value {
+    unsafe { (*defaults).proc }
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_default_value(defaults: *const HashDefault) -> Value {
+    unsafe { (*defaults).value }
+}
+
+/// # Safety
+///
+/// The payload, visitor, and both outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_trace_default(
+    defaults: *const HashDefault,
+    visitor: *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let defaults = unsafe { defaults.read() };
+    let visit = |value: Value| {
+        if value.is_nil() {
+            return Ok(0);
+        }
+        let mut payload = 0;
+        let status = unsafe { nat_rust_visit_value(visitor, value, native_exception, &mut payload) };
+        read_outcome(status, payload)
+    };
+    let result = visit(defaults.value).and_then(|_| visit(defaults.proc));
+    unsafe { write_outcome(result, payload) }
+}
 
 extern "C" {
     fn nat_rust_hash_lookup(
@@ -28,7 +98,7 @@ extern "C" {
     fn nat_rust_hash_call_default_proc(
         env: *mut c_void,
         hash: *mut c_void,
-        proc: *mut c_void,
+        proc: Value,
         key: Value,
         native_exception: *mut c_void,
         payload: *mut u64,
@@ -108,25 +178,27 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_ref(
 
 /// # Safety
 ///
-/// The environment, hash, and any non-null proc must stay live. The key
-/// pointer must be null or point to a live tagged value. Both outcome slots
-/// must be valid.
+/// The environment, hash, and initialized default payload must stay live.
+/// The key pointer must be null or point to a live tagged value. Both
+/// outcome slots must be valid.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_hash_get_default(
     env: *mut c_void,
     hash: *mut c_void,
-    default_value: Value,
-    proc: *mut c_void,
+    defaults: *const HashDefault,
     key: *const Value,
     native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
-    let result = if proc.is_null() {
-        Ok(default_value)
+    let defaults = unsafe { defaults.read() };
+    let result = if defaults.proc.is_nil() {
+        Ok(defaults.value)
     } else if let Some(&key) = unsafe { key.as_ref() } {
         let mut payload = 0;
         let status = unsafe {
-            nat_rust_hash_call_default_proc(env, hash, proc, key, native_exception, &mut payload)
+            nat_rust_hash_call_default_proc(
+                env, hash, defaults.proc, key, native_exception, &mut payload,
+            )
         };
         read_value_outcome(status, payload)
     } else {
