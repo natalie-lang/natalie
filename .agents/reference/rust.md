@@ -126,6 +126,8 @@ boundary.
   C++ invocation a borrowed view. LLVM sends, yields, and `super` use the same
   frame for fixed, splatted, and forwarded arguments. Forwarding reads from
   stack offsets so copying stays valid when appending grows the buffer.
+  Rust advances the live argument cursor for positional and keyword removal.
+  The original range remains available for implicit `super`.
 - Block invocation runs its `redo` loop in Rust. Rust matches LLVM block jump
   targets for `next`, `redo`, and local returns. The bridge supplies the
   invocation environment and fiber, and calls the checked or native body.

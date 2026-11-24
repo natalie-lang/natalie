@@ -7,11 +7,11 @@
 namespace Natalie {
 
 Value Args::operator[](size_t index) const {
-    return (*tl_current_arg_stack)[m_args_start_index + index];
+    return (*tl_current_arg_stack)[m_cursor.start + index];
 }
 
 Value Args::at(size_t index) const {
-    return tl_current_arg_stack->at(m_args_start_index + index);
+    return tl_current_arg_stack->at(m_cursor.start + index);
 }
 
 Value Args::at(size_t index, Value default_value) const {
@@ -22,52 +22,49 @@ Value Args::at(size_t index, Value default_value) const {
 }
 
 Optional<Value> Args::maybe_at(size_t index) const {
-    auto offset = m_args_start_index + index;
-    if (offset >= tl_current_arg_stack->size() || offset >= m_args_start_index + m_args_size)
+    auto offset = m_cursor.start + index;
+    if (offset >= tl_current_arg_stack->size() || offset >= m_cursor.start + m_cursor.len)
         return Optional<Value>();
     return (*tl_current_arg_stack)[offset];
 }
 
+static Rust::ArgsCursor make_cursor(size_t start, size_t size, bool has_keyword_hash) {
+    auto keyword_index = has_keyword_hash ? static_cast<ssize_t>(start) + static_cast<ssize_t>(size) - 1 : -1;
+    return { start, size, keyword_index };
+}
+
 Args::Args(size_t size, const Value *data, bool has_keyword_hash)
-    : m_args_size { size }
-    , m_keyword_hash_index { has_keyword_hash ? static_cast<ssize_t>(m_args_start_index) + static_cast<ssize_t>(m_args_size) - 1 : -1 } {
+    : m_cursor { make_cursor(tl_current_arg_stack->size(), size, has_keyword_hash) } {
     for (size_t i = 0; i < size; i++)
         tl_current_arg_stack->push(data[i]);
 }
 
 Args::Args(const TM::Vector<Value> &vec, bool has_keyword_hash)
-    : m_args_size { vec.size() }
-    , m_keyword_hash_index { has_keyword_hash ? static_cast<ssize_t>(m_args_start_index) + static_cast<ssize_t>(m_args_size) - 1 : -1 } {
+    : m_cursor { make_cursor(tl_current_arg_stack->size(), vec.size(), has_keyword_hash) } {
     for (auto arg : vec)
         tl_current_arg_stack->push(arg);
 }
 
 Args::Args(ArrayObject *array, bool has_keyword_hash)
-    : m_args_size { array->size() }
-    , m_keyword_hash_index { has_keyword_hash ? static_cast<ssize_t>(m_args_start_index) + static_cast<ssize_t>(m_args_size) - 1 : -1 } {
+    : m_cursor { make_cursor(tl_current_arg_stack->size(), array->size(), has_keyword_hash) } {
     for (Value arg : *array)
         tl_current_arg_stack->push(arg);
 }
 
 Args::Args(std::initializer_list<Value> args, bool has_keyword_hash)
-    : m_args_size { args.size() }
-    , m_keyword_hash_index { has_keyword_hash ? static_cast<ssize_t>(m_args_start_index) + static_cast<ssize_t>(m_args_size) - 1 : -1 } {
-    for (Value arg : args)
+    : m_cursor { make_cursor(tl_current_arg_stack->size(), args.size(), has_keyword_hash) } {
+    for (auto arg : args)
         tl_current_arg_stack->push(arg);
 }
 
 Args::Args(Args &other)
-    : m_args_size { other.m_args_size }
-    , m_keyword_hash_index { other.m_keyword_hash_index } {
+    : m_cursor { tl_current_arg_stack->size(), other.m_cursor.len, other.m_cursor.keyword_index } {
     for (size_t i = 0; i < other.size(); i++)
         tl_current_arg_stack->push(other[i]);
 }
 
 Args::Args(BorrowedStackFrame, size_t start, size_t size, bool has_keyword_hash)
-    : m_args_start_index { start }
-    , m_args_original_start_index { start }
-    , m_args_size { size }
-    , m_keyword_hash_index { has_keyword_hash ? static_cast<ssize_t>(start) + static_cast<ssize_t>(size) - 1 : -1 }
+    : m_cursor { make_cursor(start, size, has_keyword_hash) }
     , m_owns_stack_frame { false } {
     assert(start + size == tl_current_arg_stack->size());
 }
@@ -76,48 +73,45 @@ Args Args::borrow_stack_frame(size_t start, size_t size, bool has_keyword_hash) 
     return Args(BorrowedStackFrame {}, start, size, has_keyword_hash);
 }
 
-Value Args::shift(Env *env, bool include_keyword_hash) {
-    if (has_keyword_hash()) {
-        if (include_keyword_hash && m_args_size == 1)
-            return pop_keyword_hash();
-        assert(m_args_size > 1);
-    } else {
-        assert(m_args_size > 0);
-    }
-    auto value = (*tl_current_arg_stack)[m_args_start_index];
-    m_args_start_index++;
-    m_args_size--;
-    return value;
+// Keep these tags in sync with ArgTake in src/args.rs.
+enum class ArgTake : uint32_t {
+    Empty = 0,
+    Positional,
+    Keyword,
+};
+
+extern "C" ArgTake nat_rust_take_arg(Rust::ArgsCursor *, bool from_front, bool include_keywords, size_t *index) noexcept;
+extern "C" void nat_rust_remove_keyword_arg(Rust::ArgsCursor *) noexcept;
+
+Value Args::take(bool from_front, bool include_keyword_hash) {
+    size_t index;
+    auto kind = nat_rust_take_arg(&m_cursor, from_front, include_keyword_hash, &index);
+    if (kind == ArgTake::Keyword)
+        return pop_keyword_hash();
+    assert(kind == ArgTake::Positional);
+    return (*tl_current_arg_stack)[index];
 }
 
-Value Args::pop(Env *env, bool include_keyword_hash) {
-    size_t index;
-    if (has_keyword_hash()) {
-        if (include_keyword_hash)
-            return pop_keyword_hash();
-        assert(m_args_size > 1);
-        index = m_args_start_index + m_args_size - 2;
-    } else {
-        assert(m_args_size > 0);
-        index = m_args_start_index + m_args_size - 1;
-    }
-    auto value = (*tl_current_arg_stack)[index];
-    m_args_size--;
-    return value;
+Value Args::shift(Env *, bool include_keyword_hash) {
+    return take(true, include_keyword_hash);
+}
+
+Value Args::pop(Env *, bool include_keyword_hash) {
+    return take(false, include_keyword_hash);
 }
 
 Value Args::first() const {
-    assert(m_args_size > 0);
-    return (*tl_current_arg_stack)[m_args_start_index];
+    assert(m_cursor.len > 0);
+    return (*tl_current_arg_stack)[m_cursor.start];
 }
 
 Value Args::last() const {
-    assert(m_args_size > 0);
-    return (*tl_current_arg_stack)[m_args_start_index + m_args_size - 1];
+    assert(m_cursor.len > 0);
+    return (*tl_current_arg_stack)[m_cursor.start + m_cursor.len - 1];
 }
 
 ArrayObject *Args::to_array(bool include_keyword_hash) const {
-    return ArrayObject::create(size(include_keyword_hash), tl_current_arg_stack->data() + m_args_start_index);
+    return ArrayObject::create(size(include_keyword_hash), tl_current_arg_stack->data() + m_cursor.start);
 }
 
 ArrayObject *Args::to_array_for_block(Env *env, ssize_t min_count, ssize_t max_count, bool spread, bool include_keyword_hash) const {
@@ -134,7 +128,7 @@ ArrayObject *Args::to_array_for_block(Env *env, ssize_t min_count, ssize_t max_c
         return ary;
     }
     auto len = max_count >= 0 ? std::min(count, (size_t)max_count) : count;
-    auto ary = ArrayObject::create(len, tl_current_arg_stack->data() + m_args_start_index);
+    auto ary = ArrayObject::create(len, tl_current_arg_stack->data() + m_cursor.start);
     ssize_t ary_count = ary->size();
     if (ary_count < min_count)
         ary->fill(env, Value::nil(), Value::integer(ary->size()), Value::integer(min_count - ary->size()), nullptr);
@@ -282,11 +276,11 @@ String Args::argc_error_suffix(const Vector<String> &keywords) const {
 }
 
 Value *Args::data() const {
-    return &tl_current_arg_stack->data()[m_args_start_index];
+    return &tl_current_arg_stack->data()[m_cursor.start];
 }
 
 HashObject *Args::keyword_hash() const {
-    if (!has_keyword_hash() || m_args_size == 0)
+    if (!has_keyword_hash() || m_cursor.len == 0)
         return nullptr;
 
     auto hash = last();
@@ -301,8 +295,7 @@ HashObject *Args::pop_keyword_hash() {
     if (!hash)
         return nullptr;
 
-    m_args_size--;
-    m_keyword_hash_index = -1;
+    nat_rust_remove_keyword_arg(&m_cursor);
     return hash;
 }
 

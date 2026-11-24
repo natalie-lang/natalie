@@ -20,6 +20,15 @@ class Value;
 
 extern thread_local Vector<Value> *tl_current_arg_stack;
 
+namespace Rust {
+    // Keep this layout in sync with ArgsCursor in src/args.rs.
+    struct ArgsCursor {
+        size_t start;
+        size_t len;
+        ssize_t keyword_index;
+    };
+}
+
 class Args {
 public:
     Args() { }
@@ -32,14 +41,12 @@ public:
     static Args borrow_stack_frame(size_t start, size_t size, bool has_keyword_hash = false);
 
     Args(Args &&other)
-        : m_args_start_index { other.m_args_start_index }
+        : m_cursor { other.m_cursor }
         , m_args_original_start_index { other.m_args_original_start_index }
-        , m_args_size { other.m_args_size }
         , m_args_original_size { other.m_args_original_size }
-        , m_keyword_hash_index { other.m_keyword_hash_index }
         , m_owns_stack_frame { other.m_owns_stack_frame } {
         other.m_owns_stack_frame = false;
-        other.m_keyword_hash_index = -1;
+        other.m_cursor.keyword_index = -1;
     }
 
     ~Args() {
@@ -86,13 +93,13 @@ public:
 
     void check_keyword_args(Env *, const Vector<SymbolObject *> &, const Vector<SymbolObject *> &, KeywordRestType) const;
 
-    size_t start_index() const { return m_args_start_index; }
+    size_t start_index() const { return m_cursor.start; }
     size_t original_start_index() const { return m_args_original_start_index; }
 
     size_t size(bool include_keywords = true) const {
         if (has_keyword_hash())
-            return include_keywords ? m_args_size : m_args_size - 1;
-        return m_args_size;
+            return include_keywords ? m_cursor.len : m_cursor.len - 1;
+        return m_cursor.len;
     }
 
     size_t original_size(bool include_keywords = true) const {
@@ -103,7 +110,7 @@ public:
 
     Value *data() const;
 
-    bool has_keyword_hash() const { return m_keyword_hash_index != -1; }
+    bool has_keyword_hash() const { return m_cursor.keyword_index != -1; }
     HashObject *keyword_hash() const;
     HashObject *pop_keyword_hash();
     void pop_empty_keyword_hash();
@@ -115,17 +122,16 @@ public:
 private:
     struct BorrowedStackFrame { };
     Args(BorrowedStackFrame, size_t start, size_t size, bool has_keyword_hash);
+    Value take(bool from_front, bool include_keyword_hash);
 
     // Args cannot be heap-allocated, because the GC is not aware of it.
     void *operator new(size_t size) = delete;
 
     String argc_error_suffix(const Vector<String> &keywords) const;
 
-    size_t m_args_start_index { tl_current_arg_stack->size() };
-    size_t m_args_original_start_index { tl_current_arg_stack->size() };
-    size_t m_args_size { 0 };
-    size_t m_args_original_size { m_args_size };
-    ssize_t m_keyword_hash_index { -1 };
+    Rust::ArgsCursor m_cursor { tl_current_arg_stack->size(), 0, -1 };
+    size_t m_args_original_start_index { m_cursor.start };
+    size_t m_args_original_size { m_cursor.len };
     bool m_owns_stack_frame { true };
 };
 };

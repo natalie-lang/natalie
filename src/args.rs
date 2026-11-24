@@ -6,6 +6,62 @@ pub(crate) extern "C" fn nat_rust_argc_matches(count: usize, min: usize, max: us
     count >= min && count <= max
 }
 
+// Keep this layout in sync with Rust::ArgsCursor in args.hpp.
+#[repr(C)]
+pub(crate) struct ArgsCursor {
+    start: usize,
+    len: usize,
+    keyword_index: isize,
+}
+
+#[repr(u32)]
+pub(crate) enum ArgTake {
+    Empty = 0,
+    Positional,
+    Keyword,
+}
+
+/// # Safety
+///
+/// The cursor must describe a valid live frame and the index slot must be
+/// writable. The caller handles keyword removal after confirming its value.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_take_arg(
+    cursor: &mut ArgsCursor,
+    from_front: bool,
+    include_keywords: bool,
+    index: *mut usize,
+) -> ArgTake {
+    let keyword_count = usize::from(cursor.keyword_index != -1);
+    if include_keywords && keyword_count != 0 && (!from_front || cursor.len == 1) {
+        return ArgTake::Keyword;
+    }
+    if cursor.len <= keyword_count {
+        return ArgTake::Empty;
+    }
+    let offset = if from_front {
+        let offset = cursor.start;
+        cursor.start = cursor.start.wrapping_add(1);
+        offset
+    } else {
+        cursor
+            .start
+            .wrapping_add(cursor.len.wrapping_sub(keyword_count.wrapping_add(1)))
+    };
+    cursor.len = cursor.len.wrapping_sub(1);
+    unsafe { index.write(offset) };
+    ArgTake::Positional
+}
+
+/// # Safety
+///
+/// The cursor has a live, confirmed keyword hash.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_remove_keyword_arg(cursor: &mut ArgsCursor) {
+    cursor.len = cursor.len.wrapping_sub(1);
+    cursor.keyword_index = -1;
+}
+
 // Keep these layouts in sync with the keyword bridge in args.cpp.
 #[repr(C)]
 pub(crate) struct KeywordNames {
