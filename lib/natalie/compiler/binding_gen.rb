@@ -825,7 +825,7 @@ gen.static_binding_as_class_method('GC', 'enable', 'GCModule', 'enable', argc: 0
 gen.static_binding_as_class_method('GC', 'disable', 'GCModule', 'disable', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
 gen.static_binding_as_class_method('GC', 'dump', 'GCModule', 'dump', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
 gen.static_binding_as_class_method('GC', 'print_stats', 'GCModule', 'print_stats', argc: 0, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('GC', 'start', 'GCModule', 'start', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
+gen.static_binding_as_class_method('GC', 'start', 'GCModule', 'start', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
 
 gen.static_binding_as_class_method('Hash', '[]', 'HashObject', 'square_new', argc: :any, pass_env: true, pass_block: false, pass_klass: true, return_type: :Value)
 gen.static_binding_as_class_method('Hash', 'ruby2_keywords_hash?', 'HashObject', 'is_ruby2_keywords_hash', argc: 1, pass_env: true, pass_block: false, return_type: :bool)

@@ -24,6 +24,15 @@ describe 'GC' do
       GC.start
       $gc_ran.should == true
     end
+
+    it 'accepts collection hints and rejects unknown keywords and positional hashes' do
+      GC.start(full_mark: false, immediate_mark: false, immediate_sweep: false).should be_nil
+      -> { GC.start(other: true) }.should raise_error(ArgumentError, 'unknown keyword: :other')
+      -> { GC.start({ full_mark: true }) }.should raise_error(
+                   ArgumentError,
+                   'wrong number of arguments (given 1, expected 0)',
+                 )
+    end
   end
 
   describe '.enable and .disable' do

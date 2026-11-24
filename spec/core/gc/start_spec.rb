@@ -7,8 +7,6 @@ describe "GC.start" do
   end
 
   it "accepts keyword arguments" do
-    NATFIXME 'accept keyword argument (or just ignore them?)', exception: ArgumentError, message: 'wrong number of arguments (given 1, expected 0)' do
-      GC.start(full_mark: true, immediate_sweep: true).should == nil
-    end
+    GC.start(full_mark: true, immediate_sweep: true).should == nil
   end
 end

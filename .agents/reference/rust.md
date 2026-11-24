@@ -189,6 +189,9 @@ boundary.
   keeps the heap lock and the native allocation profiler.
 - Rust owns the GC enable and exit-collection flags. Ruby's enable and
   disable methods use a single exchange to report the previous state.
+- `GC.start` uses the shared argument validator and accepts `full_mark`,
+  `immediate_mark`, and `immediate_sweep`. Each combination runs the same
+  synchronous collection.
 - C++ reads raw stack and register words and passes batches to Rust for
   validation against the block registries and occupancy maps. The ASan
   path still examines each word for a fake-stack pointer before filtering.

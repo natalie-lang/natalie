@@ -611,6 +611,13 @@ extern "C" {
     fn memset(address: *mut c_void, value: c_int, size: usize) -> *mut c_void;
     fn realloc(address: *mut c_void, size: usize) -> *mut c_void;
     fn free(address: *mut c_void);
+    fn nat_rust_gc_validate_start(
+        env: *mut c_void,
+        args: *const c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_gc_collect_explicit(native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_gc_pause_threads(native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_gc_resume_threads(native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_gc_gather_roots(
@@ -645,6 +652,25 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+}
+
+/// # Safety
+///
+/// The native caller keeps the environment, argument frame, and outcome
+/// slots live across validation and collection. The bridge captures errors.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_gc_start(
+    env: *mut c_void,
+    args: *const c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let status = unsafe { nat_rust_gc_validate_start(env, args, native_exception, payload) };
+    if !matches!(status, Status::Ok) {
+        return status;
+    }
+    // All supported keyword combinations run the same synchronous collector.
+    unsafe { nat_rust_gc_collect_explicit(native_exception, payload) }
 }
 
 // The offset is supplied by C++ for its mutable mark bit in a live Cell.
