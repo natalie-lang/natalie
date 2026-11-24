@@ -7,7 +7,6 @@
 #include "natalie/forward.hpp"
 #include "natalie/gc.hpp"
 #include "natalie/global_variable_info.hpp"
-#include "natalie/method_missing_reason.hpp"
 #include "natalie/value.hpp"
 #include "tm/hashmap.hpp"
 #include "tm/span.hpp"
@@ -95,9 +94,6 @@ public:
     void set_main_env(Env *main_env) { m_main_env = main_env; }
     Env *main_env() { return m_main_env; }
 
-    MethodMissingReason method_missing_reason() const { return m_method_missing_reason; }
-    void set_method_missing_reason(MethodMissingReason reason) { m_method_missing_reason = reason; }
-
     bool rescued() const { return m_rescued; }
     void set_rescued(bool rescued) { m_rescued = rescued; }
 
@@ -151,7 +147,6 @@ private:
     Vector<Span<StringObject *>> m_interned_strings {};
 
     Env *m_main_env { nullptr };
-    MethodMissingReason m_method_missing_reason { MethodMissingReason::Undefined };
 
     int m_method_cache_version { 0 };
 

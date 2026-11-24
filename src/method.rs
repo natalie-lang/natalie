@@ -507,7 +507,7 @@ pub(crate) unsafe extern "C" fn nat_rust_resolve_super(
     status
 }
 
-// The denial tags match MethodMissingReason in the native bridge.
+#[derive(Clone, Copy)]
 #[repr(u32)]
 pub(crate) enum MethodAccess {
     Private = 0,

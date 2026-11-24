@@ -30,6 +30,7 @@ namespace Natalie {
 
 namespace Rust {
     struct InstanceEvalScope;
+    struct MissingDispatch;
     struct ModuleEvalScope;
 }
 
@@ -135,6 +136,7 @@ public:
     const RecursionFrame **recursion_slot() { return &m_recursion; }
     Rust::ModuleEvalScope **module_eval_slot() { return &m_module_eval_scope; }
     Rust::InstanceEvalScope **instance_eval_slot() { return &m_instance_eval_scope; }
+    Rust::MissingDispatch **missing_dispatch_slot() { return &m_missing_dispatch; }
 
     void set_redo_flag() { m_redo_flag = true; }
     bool check_redo_flag_and_clear() {
@@ -189,6 +191,7 @@ private:
     const RecursionFrame *m_recursion { nullptr };
     Rust::ModuleEvalScope *m_module_eval_scope { nullptr };
     Rust::InstanceEvalScope *m_instance_eval_scope { nullptr };
+    Rust::MissingDispatch *m_missing_dispatch { nullptr };
     ExceptionObject *m_error { nullptr };
     bool m_redo_flag { false };
 };

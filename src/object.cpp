@@ -832,27 +832,13 @@ Rust::Status Object::method_missing_checked(Env *env, Value self, Args &&args, B
         native_exception, payload);
 }
 
-// The denial tags match MethodMissingReason and src/method.rs.
-enum class MethodAccess : uint32_t {
-    Private = 0,
-    Protected,
-    Undefined,
-    Allowed,
-};
-
 static_assert(static_cast<int>(MethodVisibility::Private) == 0
     && static_cast<int>(MethodVisibility::Protected) == 1
     && static_cast<int>(MethodVisibility::Public) == 2);
-static_assert(static_cast<uint32_t>(MethodMissingReason::Private) == static_cast<uint32_t>(MethodAccess::Private)
-    && static_cast<uint32_t>(MethodMissingReason::Protected) == static_cast<uint32_t>(MethodAccess::Protected)
-    && static_cast<uint32_t>(MethodMissingReason::Undefined) == static_cast<uint32_t>(MethodAccess::Undefined));
 
-extern "C" MethodAccess nat_rust_missing_method_reason() noexcept {
-    return static_cast<MethodAccess>(GlobalEnv::the()->method_missing_reason());
-}
-
-extern "C" void nat_rust_set_missing_method_reason(MethodAccess access) noexcept {
-    GlobalEnv::the()->set_method_missing_reason(static_cast<MethodMissingReason>(access));
+extern "C" Rust::MissingDispatch **nat_rust_missing_dispatch_slot() noexcept {
+    auto *fiber = tl_current_thread ? FiberObject::current() : nullptr;
+    return fiber ? fiber->missing_dispatch_slot() : nullptr;
 }
 
 extern "C" Rust::Status nat_rust_lookup_send_method(Env *env, ModuleObject *scope, SymbolObject *name, MethodVisibility *visibility, std::exception_ptr *native_exception, uint64_t *payload) noexcept {

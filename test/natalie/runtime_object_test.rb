@@ -1,6 +1,58 @@
 require_relative '../spec_helper'
 
 describe 'Object and module runtime behavior' do
+  it 'keeps the missing-method reason with the fiber that dispatched it' do
+    receiver =
+      Class
+        .new do
+          private def hidden = :private
+
+          def method_missing(name, *)
+            Fiber.yield :in_handler
+            super
+          end
+        end
+        .new
+
+    fiber =
+      Fiber.new do
+        begin
+          receiver.public_send(:hidden)
+        rescue NoMethodError => error
+          [error.name, error.message]
+        end
+      end
+    fiber.resume.should == :in_handler
+    -> { Object.new.send(:method_missing, :runtime_missing_explicit) }.should raise_error(
+                 NoMethodError,
+                 /undefined method/,
+               )
+    name, message = fiber.resume
+    name.should == :hidden
+    message.should =~ /private method/
+  end
+
+  it 'restores the enclosing handler’s reason after a nested failure' do
+    receiver =
+      Class
+        .new do
+          private def hidden = :private
+
+          def method_missing(name, *)
+            if name == :hidden
+              begin
+                public_send(:runtime_missing_nested)
+              rescue NoMethodError
+              end
+            end
+            super
+          end
+        end
+        .new
+
+    -> { receiver.public_send(:hidden) }.should raise_error(NoMethodError, /private method/)
+  end
+
   it 'forwards the current argument window, keywords, and block to missing methods' do
     receiver =
       Class

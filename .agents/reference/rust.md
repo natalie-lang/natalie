@@ -154,9 +154,9 @@ boundary.
   links, and the current runtime-wide cache version.
 - Rust resolves aliases to their original body. A copied method can retry
   `super` from its installed definition when the original anchor is absent.
-- Rust checks method visibility for heap objects and walks ancestor
-  membership for protected calls. The bridge records the denial reason
-  used by `method_missing`.
+- Rust checks method visibility and walks ancestor membership for protected
+  calls. A missing send carries its denial reason into the handler. Rust
+  scopes that reason to the active fiber until the handler returns or exits.
 - Native value and object sends use the same Rust resolver and checked
   dispatch. Immediate receivers follow the same visibility rules. The bridge
   supplies locked lookup, argument normalization, and method invocation.
