@@ -17,6 +17,8 @@ static_assert(static_cast<int>(LocalJumpErrorType::Return) == 1
 extern "C" void nat_rust_init_exception_data(Rust::ExceptionData *, uint64_t) noexcept;
 extern "C" void nat_rust_copy_exception_data(Rust::ExceptionData *, const Rust::ExceptionData *) noexcept;
 extern "C" bool nat_rust_exception_matches_jump(const Rust::ExceptionData *, int64_t) noexcept;
+extern "C" Rust::Status nat_rust_exception_backtrace(ExceptionObject *, bool locations, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_exception_set_backtrace(Env *, ExceptionObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_trace_exception_data(const Rust::ExceptionData *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
 ExceptionObject::ExceptionObject()
@@ -191,38 +193,46 @@ Value ExceptionObject::detailed_message(Env *env, Args &&args) {
     return StringObject::format(fmt, message, klass()->inspect_module());
 }
 
-Value ExceptionObject::backtrace(Env *env) {
-    if (!m_data.backtrace && !m_data.backtrace_value)
-        return Value::nil();
-    if (!m_data.backtrace_value)
-        m_data.backtrace_value = m_data.backtrace->to_ruby_array();
-    return m_data.backtrace_value;
+extern "C" Rust::Status nat_rust_exception_render_backtrace(Backtrace *backtrace, bool locations, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(locations ? backtrace->to_ruby_backtrace_locations_array() : backtrace->to_ruby_array());
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_exception_wrap_backtrace_string(uint64_t backtrace, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(ArrayObject::create({ nat_llvm_unpack(backtrace) })); }, native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_exception_invalid_backtrace(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status { env->raise("TypeError", "backtrace must be Array of String"); }, native_exception, payload);
+}
+
+static Value exception_backtrace(ExceptionObject *exception, bool locations) {
+    // Backtrace rendering allocates Ruby objects while Rust holds the payload.
+    ExceptionObject *volatile owner = exception;
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_exception_backtrace(exception, locations, &native_exception, &payload);
+    static_cast<void>(owner);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
+Value ExceptionObject::backtrace(Env *) {
+    return exception_backtrace(this, false);
 }
 
 Value ExceptionObject::backtrace_locations() {
-    if (!m_data.backtrace)
-        return Value::nil();
-    if (!m_data.backtrace_locations)
-        m_data.backtrace_locations = m_data.backtrace->to_ruby_backtrace_locations_array();
-    return m_data.backtrace_locations;
+    return exception_backtrace(this, true);
 }
 
 Value ExceptionObject::set_backtrace(Env *env, Value backtrace) {
-    if (backtrace.is_array()) {
-        for (auto element : *backtrace.as_array()) {
-            if (!element.is_string())
-                env->raise("TypeError", "backtrace must be Array of String");
-        }
-        m_data.backtrace_value = backtrace.as_array();
-    } else if (backtrace.is_string()) {
-        m_data.backtrace_value = ArrayObject::create({ backtrace });
-    } else if (backtrace.is_nil()) {
-        m_data.backtrace_value = nullptr;
-        return Value::nil();
-    } else {
-        env->raise("TypeError", "backtrace must be Array of String");
-    }
-    return m_data.backtrace_value;
+    ExceptionObject *volatile owner = this;
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_exception_set_backtrace(env, this, nat_llvm_pack(backtrace), &native_exception, &payload);
+    static_cast<void>(owner);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value ExceptionObject::match_rescue_array(Env *env, Value ary) {

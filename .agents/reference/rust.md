@@ -193,6 +193,9 @@ boundary.
   cause from the active caller chain when applicable. Protected regions use
   a Rust scope guard to restore the previous `$!` on exit. Native code
   still publishes the raised exception to the thread's GC roots.
+- Rust caches exception backtrace strings and locations separately and
+  validates overrides from `Exception#set_backtrace`. The bridge constructs
+  the Ruby arrays and raises the existing type error for invalid overrides.
 - Backtrace cells hold a Rust frame buffer with owned file and label bytes.
   Rust walks the frames for strings and locations, and the bridge creates
   the Ruby objects for each frame.

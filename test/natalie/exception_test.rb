@@ -81,6 +81,24 @@ describe 'Exception#backtrace' do
     strings.map { |frame| frame.split(':in ', 2).first }.should ==
       locations.map { |frame| "#{frame.path}:#{frame.lineno}" }
   end
+
+  it 'keeps the string override and cached locations after a rejected replacement' do
+    error =
+      begin
+        raise 'original'
+      rescue RuntimeError => rescued
+        rescued
+      end
+    locations = error.backtrace_locations
+    override = [String.new('override.rb:42')]
+
+    error.set_backtrace(override).should equal(override)
+    -> { error.set_backtrace(['valid.rb:1', 42]) }.should raise_error(TypeError, 'backtrace must be Array of String')
+
+    GC.start
+    error.backtrace.should equal(override)
+    error.backtrace_locations.should equal(locations)
+  end
 end
 
 describe 'Exception#dup' do

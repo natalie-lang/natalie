@@ -1,4 +1,7 @@
-use crate::{env::current_exception, nat_rust_visit_cell, nat_rust_visit_value, Status, Value};
+use crate::{
+    array_object::ArrayHandle, env::current_exception, nat_rust_visit_cell, nat_rust_visit_value,
+    Status, Value,
+};
 use core::ffi::{c_int, c_void};
 use core::ptr::null_mut;
 
@@ -29,6 +32,23 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+    fn nat_rust_exception_render_backtrace(
+        backtrace: *mut c_void,
+        locations: bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_exception_wrap_backtrace_string(
+        value: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_exception_invalid_backtrace(
+        env: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_value_is_string(value: Value) -> bool;
 }
 
 impl ExceptionData {
@@ -141,6 +161,91 @@ pub(crate) unsafe extern "C" fn nat_rust_prepare_exception(
         if !cause.is_null() && cause != exception {
             unsafe { (*data).cause = cause };
         }
+    }
+    Status::Ok
+}
+
+/// # Safety
+///
+/// The receiver must stay live and writable across allocation. The outcome
+/// slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_exception_backtrace(
+    exception: *mut c_void,
+    locations: bool,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let data = unsafe { nat_rust_exception_data(exception) }.cast_mut();
+    let cache = if locations {
+        unsafe { &raw mut (*data).backtrace_locations }
+    } else {
+        unsafe { &raw mut (*data).backtrace_value }
+    };
+    let cached = unsafe { *cache };
+    if !cached.is_null() {
+        unsafe { *payload = cached as u64 };
+        return Status::Ok;
+    }
+    let backtrace = unsafe { (*data).backtrace };
+    if backtrace.is_null() {
+        unsafe { *payload = Value::NIL.to_bits() };
+        return Status::Ok;
+    }
+
+    let status = unsafe {
+        nat_rust_exception_render_backtrace(backtrace, locations, native_exception, payload)
+    };
+    if matches!(status, Status::Ok) {
+        unsafe { *cache = *payload as *mut c_void };
+    }
+    status
+}
+
+/// # Safety
+///
+/// The environment, receiver, and value must stay live across allocation.
+/// The receiver must be writable and the outcome slots valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_exception_set_backtrace(
+    env: *mut c_void,
+    exception: *mut c_void,
+    value: Value,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let data = unsafe { nat_rust_exception_data(exception) }.cast_mut();
+    if value.is_nil() {
+        unsafe {
+            (*data).backtrace_value = null_mut();
+            *payload = value.to_bits();
+        }
+        return Status::Ok;
+    }
+
+    let replacement = if let Some(array) = ArrayHandle::from_value(value) {
+        let mut index = 0;
+        while let Some(element) = array.get(index) {
+            if !unsafe { nat_rust_value_is_string(element) } {
+                return unsafe { nat_rust_exception_invalid_backtrace(env, native_exception, payload) };
+            }
+            index = index.wrapping_add(1);
+        }
+        value.to_bits()
+    } else if unsafe { nat_rust_value_is_string(value) } {
+        let status = unsafe {
+            nat_rust_exception_wrap_backtrace_string(value, native_exception, payload)
+        };
+        if !matches!(status, Status::Ok) {
+            return status;
+        }
+        unsafe { *payload }
+    } else {
+        return unsafe { nat_rust_exception_invalid_backtrace(env, native_exception, payload) };
+    };
+    unsafe {
+        (*data).backtrace_value = replacement as *mut c_void;
+        *payload = replacement;
     }
     Status::Ok
 }
