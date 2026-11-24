@@ -4,6 +4,9 @@
 #include <cstddef>
 
 namespace Natalie {
+class Constant;
+extern "C" void *nat_rust_constant_data(Constant *) noexcept;
+
 class Constant : public Cell {
 public:
     Constant(SymbolObject *, Value);
@@ -18,10 +21,8 @@ public:
     Optional<Value> value() const;
 
     bool is_private() const;
-    void set_private(bool);
 
     bool is_deprecated() const;
-    void set_deprecated(bool);
 
     MethodFnPtr autoload_fn() const { return m_autoload_fn; }
     void set_autoload_fn(MethodFnPtr fn) { m_autoload_fn = fn; }
@@ -36,6 +37,7 @@ public:
     virtual TM::String dbg_inspect(int indent = 0) const override;
 
 private:
+    friend void *nat_rust_constant_data(Constant *) noexcept;
     // Capacity and alignment are checked by ConstantData in src/constant.rs.
     alignas(8) std::byte m_data[40];
     MethodFnPtr m_autoload_fn { nullptr };

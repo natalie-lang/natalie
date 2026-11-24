@@ -474,18 +474,6 @@ void ModuleObject::remove_const(SymbolObject *name) {
     nat_rust_const_table_remove(m_constants, name);
 }
 
-Value ModuleObject::remove_const(Env *env, Value name) {
-    auto name_as_sym = name.to_symbol(env, Value::Conversion::Strict);
-    if (!name_as_sym->is_constant_name())
-        env->raise_name_error(name_as_sym, "wrong constant name {}", name_as_sym->string());
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    auto constant = nat_rust_const_table_get(m_constants, name_as_sym);
-    if (!constant)
-        env->raise("NameError", "constant {} not defined", name_as_sym->string());
-    nat_rust_const_table_remove(m_constants, name_as_sym);
-    return constant->value().value_or(Value::nil());
-}
-
 Value ModuleObject::const_missing(Env *env, Value name) {
     return handle_missing_constant(env, name, ConstLookupFailureMode::Raise).value();
 }
@@ -1455,37 +1443,74 @@ Value ModuleObject::module_function(Env *env, Args &&args) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Value ModuleObject::deprecate_constant(Env *env, Args &&args) {
-    for (size_t i = 0; i < args.size(); ++i) {
-        auto name = args[i].to_symbol(env, Value::Conversion::Strict);
-        auto constant = get_own_constant(name);
-        if (!constant)
-            env->raise_name_error(name, "constant {}::{} not defined", inspect_module(), name->string());
-        constant->set_deprecated(true);
-    }
-    return this;
+// Keep these tags in sync with ConstantMutation in constant.rs.
+enum class ConstantMutation : uint32_t {
+    Remove,
+    Private,
+    Public,
+    Deprecate,
+};
+
+extern "C" Rust::Status nat_rust_validate_remove_constant_name(Env *env, SymbolObject *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        if (!name->is_constant_name())
+            env->raise_name_error(name, "wrong constant name {}", name->string());
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
 }
 
-Value ModuleObject::private_constant(Env *env, Args &&args) {
-    for (size_t i = 0; i < args.size(); ++i) {
-        auto name = args[i].to_symbol(env, Value::Conversion::Strict);
-        auto constant = get_own_constant(name);
-        if (!constant)
-            env->raise_name_error(name, "constant {}::{} not defined", inspect_module(), name->string());
-        constant->set_private(true);
-    }
-    return this;
+extern "C" Rust::Status nat_rust_constant_not_defined(Env *env, uint64_t owner, SymbolObject *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        auto *module = nat_llvm_unpack(owner).as_module();
+        env->raise_name_error(name, "constant {}::{} not defined", module->inspect_module(), name->string());
+    },
+        native_exception, payload);
 }
 
-Value ModuleObject::public_constant(Env *env, Args &&args) {
-    for (size_t i = 0; i < args.size(); ++i) {
-        auto name = args[i].to_symbol(env, Value::Conversion::Strict);
-        auto constant = get_own_constant(name);
-        if (!constant)
-            env->raise_name_error(name, "constant {}::{} not defined", inspect_module(), name->string());
-        constant->set_private(false);
-    }
-    return this;
+extern "C" Rust::Status nat_rust_warn_deprecated_constant(Env *env, uint64_t owner, SymbolObject *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto *module = nat_llvm_unpack(owner).as_module();
+        if (module == GlobalEnv::the()->Object())
+            env->deprecation_warn("constant ::{} is deprecated", name->string());
+        else
+            env->deprecation_warn("constant {}::{} is deprecated", module->inspect_module(), name->string());
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_apply_constant_mutation(Env *, uint64_t owner, Rust::Constants *, SymbolObject *, ConstantMutation, bool *, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_apply_constant_mutation_locked(Env *env, uint64_t owner, SymbolObject *name, ConstantMutation operation, bool *deprecated, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+        auto *module = nat_llvm_unpack(owner).as_module();
+        return nat_rust_apply_constant_mutation(env, owner, module->constants_table(), name, operation, deprecated, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_mutate_constants(Env *, uint64_t owner, const Args *, size_t, ConstantMutation, std::exception_ptr *, uint64_t *) noexcept;
+
+Rust::Status ModuleObject::deprecate_constant_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return nat_rust_mutate_constants(env, nat_llvm_pack(self), &args, args.size(), ConstantMutation::Deprecate, native_exception, payload);
+}
+
+Rust::Status ModuleObject::private_constant_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return nat_rust_mutate_constants(env, nat_llvm_pack(self), &args, args.size(), ConstantMutation::Private, native_exception, payload);
+}
+
+Rust::Status ModuleObject::public_constant_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return nat_rust_mutate_constants(env, nat_llvm_pack(self), &args, args.size(), ConstantMutation::Public, native_exception, payload);
+}
+
+Rust::Status ModuleObject::remove_const_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 1);
+        return nat_rust_mutate_constants(env, nat_llvm_pack(self), &args, args.size(), ConstantMutation::Remove, native_exception, payload);
+    },
+        native_exception, payload);
 }
 
 bool ModuleObject::const_defined(Env *env, Value name_value, Optional<Value> inherited) {

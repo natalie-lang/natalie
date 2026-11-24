@@ -3,6 +3,21 @@ require_relative '../support/runtime_test_helper'
 class RuntimeConstantsTest < Minitest::Test
   include RuntimeTestHelper
 
+  def test_removing_a_pending_autoload_does_not_run_its_file
+    Dir.mktmpdir('natalie-remove-autoload') do |dir|
+      path = File.join(dir, 'pending.rb')
+      File.write(path, 'raise "autoload ran"')
+      assert_program(<<~RUBY, "true\nnil\nfalse\n")
+        module RemovableAutoload
+          autoload :Pending, #{path.inspect}
+        end
+        p RemovableAutoload.const_defined?(:Pending, false)
+        p RemovableAutoload.send(:remove_const, :Pending)
+        p RemovableAutoload.const_defined?(:Pending, false)
+      RUBY
+    end
+  end
+
   def test_type_declarations_reopen_autoloaded_types_and_propagate_load_exits
     Dir.mktmpdir('natalie-llvm-autoload') do |dir|
       klass = File.join(dir, 'class.rb')

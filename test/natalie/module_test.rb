@@ -442,6 +442,41 @@ describe 'Module' do
     end
   end
 
+  describe 'constant mutation' do
+    it 'checks frozen modules in Ruby argument order' do
+      mod = Module.new
+      mod.const_set(:Present, nil)
+      mod.freeze
+
+      -> { mod.private_constant }.should raise_error(FrozenError)
+      -> { mod.public_constant(:Present) }.should raise_error(FrozenError)
+      -> { mod.deprecate_constant(1) }.should raise_error(FrozenError)
+      -> { mod.send(:remove_const, 1) }.should raise_error(TypeError)
+      -> { mod.send(:remove_const, :invalid) }.should raise_error(NameError)
+      -> { mod.send(:remove_const, :Present) }.should raise_error(FrozenError)
+      mod.const_get(:Present, false).should be_nil
+    end
+
+    it 'applies visibility changes in argument order across name coercion' do
+      mod = Module.new
+      mod.const_set(:First, nil)
+      mod.const_set(:Last, :last)
+      name = Object.new
+      name.define_singleton_method(:to_str) do
+        GC.start
+        'Missing'
+      end
+
+      -> { mod.private_constant(:First, name, :Last) }.should raise_error(NameError) { |error|
+                   error.name.should == :Missing
+                 }
+      -> { mod::First }.should raise_error(NameError)
+      mod::Last.should == :last
+      mod.send(:remove_const, :First).should be_nil
+      mod.const_defined?(:First, false).should be_false
+    end
+  end
+
   describe '#class_variables' do
     it 'lists the receiver first and preserves prepend chain order when requested' do
       parent = Class.new

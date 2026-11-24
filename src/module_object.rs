@@ -266,7 +266,7 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_check_module_mutable(
+    pub(crate) fn nat_rust_check_module_mutable(
         env: *mut c_void,
         receiver: Value,
         native_exception: *mut c_void,

@@ -118,7 +118,7 @@ public:
     Value const_set(Env *, Value, Value);
 
     void remove_const(SymbolObject *);
-    Value remove_const(Env *, Value);
+    static Rust::Status remove_const_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value constants(Env *, Optional<Value>) const;
     Value const_missing(Env *, Value);
 
@@ -239,9 +239,9 @@ public:
     Value module_function(Env *, Args &&) override;
     static Rust::Status module_function_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
-    Value deprecate_constant(Env *, Args &&);
-    Value private_constant(Env *, Args &&);
-    Value public_constant(Env *, Args &&);
+    static Rust::Status deprecate_constant_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status private_constant_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status public_constant_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     bool const_defined(Env *, Value, Optional<Value> = {});
     Value alias_method(Env *, Value, Value);

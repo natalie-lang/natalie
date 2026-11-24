@@ -1,6 +1,7 @@
 use crate::{
+    args::nat_rust_argument_value,
     instance_variables::{allocate, SymbolTable},
-    module_object::{nat_rust_find_in_constant_hierarchy, probe_constant},
+    module_object::{define_method_name, nat_rust_check_module_mutable, nat_rust_find_in_constant_hierarchy, probe_constant},
     nat_rust_append_symbol, nat_rust_visit_cell, nat_rust_visit_value, read_outcome,
     read_value_outcome, write_outcome, write_value_outcome, RubyResult, Status,
 };
@@ -12,8 +13,49 @@ use core::ptr::null_mut;
 // Table nodes borrow constant cells owned by the Ruby heap.
 pub(crate) type Constants = SymbolTable<*mut c_void>;
 
+// Keep these tags in sync with the native constant mutation bridge.
+#[allow(dead_code)]
+#[repr(u32)]
+#[derive(Clone, Copy)]
+pub(crate) enum ConstantMutation {
+    Remove,
+    Private,
+    Public,
+    Deprecate,
+}
+
 extern "C" {
     fn free(address: *mut c_void);
+    fn nat_rust_constant_data(constant: *mut c_void) -> *mut c_void;
+    fn nat_rust_validate_remove_constant_name(
+        env: *mut c_void,
+        name: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_apply_constant_mutation_locked(
+        env: *mut c_void,
+        owner: Value,
+        name: *mut c_void,
+        operation: ConstantMutation,
+        deprecated: *mut bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_constant_not_defined(
+        env: *mut c_void,
+        owner: Value,
+        name: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_warn_deprecated_constant(
+        env: *mut c_void,
+        owner: Value,
+        name: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_intern_constant_component(
         env: *mut c_void,
         name: Value,
@@ -277,9 +319,112 @@ pub(crate) unsafe extern "C" fn nat_rust_const_table_set(
 
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_const_table_remove(table: *mut Constants, name: *mut c_void) {
-    if let Some(table) = unsafe { table.as_mut() } {
-        unsafe { free(table.unlink(name).cast()) };
+    unsafe { take_constant(table, name) };
+}
+
+unsafe fn take_constant(table: *mut Constants, name: *mut c_void) -> *mut c_void {
+    let Some(table) = (unsafe { table.as_mut() }) else { return null_mut() };
+    let entry = table.unlink(name);
+    let Some(item) = (unsafe { entry.as_ref() }) else { return null_mut() };
+    let constant = item.value;
+    unsafe { free(entry.cast()) };
+    constant
+}
+
+/// # Safety
+///
+/// The caller holds the GC lock. The environment, owner and symbol must be
+/// live, and the deprecated flag and outcome slots must be writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_apply_constant_mutation(
+    env: *mut c_void,
+    owner: Value,
+    table: *mut Constants,
+    name: *mut c_void,
+    operation: ConstantMutation,
+    deprecated: *mut bool,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let constant = if matches!(operation, ConstantMutation::Remove) {
+        unsafe { take_constant(table, name) }
+    } else {
+        unsafe { nat_rust_const_table_get(table, name) }
+    };
+    if constant.is_null() {
+        return unsafe { nat_rust_constant_not_defined(env, owner, name, native_exception, payload) };
     }
+    let data = unsafe { &mut *nat_rust_constant_data(constant).cast::<ConstantData>() };
+    let value = match operation {
+        ConstantMutation::Remove => {
+            unsafe { deprecated.write(data.is_deprecated) };
+            match data.entry {
+                ConstantEntry::Value(value) => value,
+                ConstantEntry::Autoload { .. } => Value::NIL,
+            }
+        }
+        ConstantMutation::Private | ConstantMutation::Public => {
+            data.is_private = matches!(operation, ConstantMutation::Private);
+            Value::NIL
+        }
+        ConstantMutation::Deprecate => {
+            data.is_deprecated = true;
+            Value::NIL
+        }
+    };
+    unsafe { write_value_outcome(Ok(value), payload) }
+}
+
+/// # Safety
+///
+/// The environment, owner, and argument frame must remain live across
+/// callbacks. Removal requires exactly one argument. Outcome slots are writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_mutate_constants(
+    env: *mut c_void,
+    owner: Value,
+    args: *const c_void,
+    count: usize,
+    operation: ConstantMutation,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut result = 0;
+        let removing = matches!(operation, ConstantMutation::Remove);
+        if !removing {
+            let status = unsafe { nat_rust_check_module_mutable(env, owner, native_exception, &mut result) };
+            read_outcome(status, result)?;
+        }
+        let mut index = 0usize;
+        while index < count {
+            let name = unsafe { nat_rust_argument_value(args, index) };
+            let name = unsafe { define_method_name(env, name, native_exception) }?.to_bits() as *mut c_void;
+            if removing {
+                let status = unsafe { nat_rust_validate_remove_constant_name(env, name, native_exception, &mut result) };
+                read_outcome(status, result)?;
+                let status = unsafe { nat_rust_check_module_mutable(env, owner, native_exception, &mut result) };
+                read_outcome(status, result)?;
+            }
+            let mut deprecated = false;
+            let status = unsafe {
+                nat_rust_apply_constant_mutation_locked(
+                    env, owner, name, operation, &mut deprecated, native_exception, &mut result,
+                )
+            };
+            let value = read_value_outcome(status, result)?;
+            if removing {
+                if deprecated {
+                    let status = unsafe { nat_rust_warn_deprecated_constant(env, owner, name, native_exception, &mut result) };
+                    read_outcome(status, result)?;
+                }
+                return Ok(value);
+            }
+            index = index.wrapping_add(1);
+        }
+        Ok(owner)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 pub(crate) unsafe fn append_table_names(
@@ -398,21 +543,8 @@ pub(crate) unsafe extern "C" fn nat_rust_constant_is_private(data: *const Consta
 }
 
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_constant_set_private(data: *mut ConstantData, private: bool) {
-    unsafe { (*data).is_private = private };
-}
-
-#[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_constant_is_deprecated(data: *const ConstantData) -> bool {
     unsafe { (*data).is_deprecated }
-}
-
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_constant_set_deprecated(
-    data: *mut ConstantData,
-    deprecated: bool,
-) {
-    unsafe { (*data).is_deprecated = deprecated };
 }
 
 #[no_mangle]

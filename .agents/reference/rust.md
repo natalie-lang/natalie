@@ -216,6 +216,9 @@ boundary.
 - Compiled class-variable reads and writes use checked Rust outcomes and
   select their owner from the captured lexical scope. Only `||=` treats an
   undefined variable as nil before deciding whether to assign.
+- Rust removes local constants and applies constant visibility and deprecation
+  flags through checked outcomes. Removal unlinks the entry before issuing a
+  deprecation warning and returns nil for an untriggered autoload.
 - Method listings walk the same chain in Rust and select names by their
   effective visibility. Rust owns the symbol-keyed method tables, copies
   their entries, and traces their method cells. Included modules share the

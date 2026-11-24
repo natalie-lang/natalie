@@ -10,9 +10,7 @@ extern "C" void nat_rust_drop_constant(void *) noexcept;
 extern "C" Cell *nat_rust_constant_name(const void *) noexcept;
 extern "C" bool nat_rust_constant_value(const void *, uint64_t *) noexcept;
 extern "C" bool nat_rust_constant_is_private(const void *) noexcept;
-extern "C" void nat_rust_constant_set_private(void *, bool) noexcept;
 extern "C" bool nat_rust_constant_is_deprecated(const void *) noexcept;
-extern "C" void nat_rust_constant_set_deprecated(void *, bool) noexcept;
 extern "C" bool nat_rust_constant_needs_load(const void *, bool) noexcept;
 extern "C" Cell *nat_rust_constant_path(const void *) noexcept;
 extern "C" Cell *nat_rust_constant_block(const void *) noexcept;
@@ -50,16 +48,12 @@ bool Constant::is_private() const {
     return nat_rust_constant_is_private(m_data);
 }
 
-void Constant::set_private(bool is_private) {
-    nat_rust_constant_set_private(m_data, is_private);
+extern "C" void *nat_rust_constant_data(Constant *constant) noexcept {
+    return constant->m_data;
 }
 
 bool Constant::is_deprecated() const {
     return nat_rust_constant_is_deprecated(m_data);
-}
-
-void Constant::set_deprecated(bool is_deprecated) {
-    nat_rust_constant_set_deprecated(m_data, is_deprecated);
 }
 
 bool Constant::needs_load() const {
