@@ -381,6 +381,9 @@ boundary.
 - Prefix and suffix deletion use Rust's affix check and shared trimming
   write path. Rust computes the range from the receiver after string
   coercion and reports whether a bang method removed bytes.
+- Rust resolves byte slice indices and widths, sharing signed index and
+  range arithmetic with Array. It normalizes ranges against the original
+  length and clamps the slice to the live bytes after endpoint coercion.
 - Modules own Rust constant tables keyed by interned symbol identity.
   Included modules share their owner's table. A module copy gets its own
   table, with the original constant cells traced from both tables.

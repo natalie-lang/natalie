@@ -644,6 +644,51 @@ describe 'string' do
     end
   end
 
+  describe '#byteslice' do
+    it 'converts length even at the end and clamps a large length' do
+      maximum = (1 << 63) - 1
+      'abc'.byteslice(3, -1).should be_nil
+      -> { 'abc'.byteslice(3, maximum + 1) }.should raise_error(RangeError)
+      'abc'.byteslice(2, maximum).should == 'c'
+      'abc'.byteslice(0..maximum).should == ''
+      'abc'.byteslice(1..maximum).should == 'bc'
+    end
+
+    it 'uses the current bytes after coercion and bounds a range by its original length' do
+      endpoint =
+        Class.new do
+          def initialize(&convert)
+            @convert = convert
+          end
+
+          def to_int
+            @convert.call
+          end
+
+          def <=>(_)
+            0
+          end
+        end
+      string = +'ab'
+      index =
+        endpoint.new do
+          GC.start
+          string.replace('xyz')
+          2
+        end
+      string.byteslice(index).should == 'z'
+
+      string.replace('abc')
+      last =
+        endpoint.new do
+          GC.start
+          string.replace('z')
+          -1
+        end
+      string.byteslice(endpoint.new { -2 }..last).should == ''
+    end
+  end
+
   describe 'prefix and suffix deletion' do
     it 'returns a base String without invoking duplication hooks on a miss' do
       subclass =

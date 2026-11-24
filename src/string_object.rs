@@ -1,5 +1,6 @@
 use crate::{
-    array_object::ArrayHandle, instance_variables::allocate, nat_rust_visit_cell, read_outcome,
+    array_object::ArrayHandle, array_storage::{range_width, resolve_index},
+    instance_variables::allocate, nat_rust_visit_cell, read_outcome,
     read_value_outcome, write_outcome, write_value_outcome, Block, RubyResult, Status, Value,
 };
 use core::ffi::{c_char, c_int, c_void};
@@ -483,6 +484,90 @@ unsafe extern "C" fn nat_rust_delete_string_affix(
         }
         let status = unsafe {
             nat_rust_apply_string_trim(string, start, retained, inplace, native_exception, &mut detail)
+        };
+        read_value_outcome(status, detail)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+// Keep this in sync with ByteSliceRange in string_object.cpp.
+#[repr(C)]
+struct ByteSliceRange {
+    begin: Value,
+    end: Value,
+    exclude_end: bool,
+}
+
+extern "C" {
+    fn nat_rust_string_byteslice_range(value: Value, range: *mut ByteSliceRange) -> bool;
+    fn nat_rust_string_byteslice_integer(
+        env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+fn byteslice_integer(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<i64> {
+    if let Some(integer) = value.as_fixnum() {
+        return Ok(integer);
+    }
+    let mut detail = 0;
+    let status = unsafe { nat_rust_string_byteslice_integer(env, value, native_exception, &mut detail) };
+    Ok(read_outcome(status, detail)? as i64)
+}
+
+fn byteslice_start(size: usize, index: i64, allow_end: bool) -> Option<usize> {
+    if allow_end && index == size as i64 { Some(size) } else { resolve_index(size, index) }
+}
+
+fn byteslice_bounds(
+    env: *mut c_void, string: *mut c_void, index: Value, count: Option<Value>,
+    native_exception: *mut c_void,
+) -> RubyResult<Option<(usize, usize)>> {
+    let mut range = ByteSliceRange { begin: Value::NIL, end: Value::NIL, exclude_end: false };
+    if count.is_none() && unsafe { nat_rust_string_byteslice_range(index, &mut range) } {
+        // Range bounds are normalized against the original length, even if
+        // converting an endpoint changes the string.
+        let size = unsafe { nat_rust_string_length(string) };
+        let begin = if range.begin.is_nil() { 0 } else { byteslice_integer(env, range.begin, native_exception)? };
+        let end = if range.end.is_nil() { -1 } else { byteslice_integer(env, range.end, native_exception)? };
+        let Some(start) = byteslice_start(size, begin, true) else { return Ok(None) };
+        let width = range_width(size, start as i64, end, range.end.is_nil() || !range.exclude_end);
+        let width = (width as usize).min(size.wrapping_sub(start));
+        let current_size = unsafe { nat_rust_string_length(string) };
+        return if start <= current_size {
+            Ok(Some((start, width.min(current_size.wrapping_sub(start)))))
+        } else {
+            Ok(None)
+        };
+    }
+
+    let start = byteslice_integer(env, index, native_exception)?;
+    let (width, allow_end) = if let Some(count) = count {
+        let count = byteslice_integer(env, count, native_exception)?;
+        if count < 0 {
+            return Ok(None);
+        }
+        (count as usize, true)
+    } else {
+        (1, false)
+    };
+    let size = unsafe { nat_rust_string_length(string) };
+    Ok(byteslice_start(size, start, allow_end).map(|start| (start, width.min(size.wrapping_sub(start)))))
+}
+
+/// # Safety
+///
+/// The native caller supplies a live environment, receiver, arguments, and outcome slots.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_string_byteslice(
+    env: *mut c_void, string: *mut c_void, index: Value, count: Value, has_count: bool,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let bounds = byteslice_bounds(env, string, index, has_count.then_some(count), native_exception)?;
+        let Some((start, length)) = bounds else { return Ok(Value::NIL) };
+        let mut detail = 0;
+        let status = unsafe {
+            nat_rust_apply_string_trim(string, start, length, false, native_exception, &mut detail)
         };
         read_value_outcome(status, detail)
     })();
