@@ -184,8 +184,9 @@ boundary.
   potential root. Sweep follows a separate registration chain so adding a
   block cannot reorder the chain already being traversed.
 - Rust selects the allocation size class, tracks heap-wide free capacity,
-  and schedules automatic collection. The bridge runs collection under
-  the existing heap lock and maintains the native allocation profiler.
+  and schedules automatic collection. The C++ heap holds an opaque handle
+  to Rust's allocator state, address bounds, and registries. The bridge
+  keeps the heap lock and the native allocation profiler.
 - C++ reads raw stack and register words and passes batches to Rust for
   validation against the block registries and occupancy maps. The ASan
   path still examines each word for a fake-stack pointer before filtering.

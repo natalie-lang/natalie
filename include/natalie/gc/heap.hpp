@@ -7,7 +7,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "natalie/gc/allocator.hpp"
 #include "natalie/gc/marking_visitor.hpp"
 #include "natalie/macros.hpp"
 #include "tm/hashmap.hpp"
@@ -17,15 +16,13 @@ namespace Natalie {
 
 extern std::recursive_mutex g_gc_recursive_mutex;
 struct Collection;
-struct RootScan;
+struct HeapStorage;
 
 using namespace TM;
 
 class Heap {
 public:
     NAT_MAKE_NONCOPYABLE(Heap);
-
-    constexpr static int initial_blocks_per_allocator = 10;
 
     static Heap &the() {
         if (s_instance)
@@ -34,10 +31,7 @@ public:
         return *s_instance;
     }
 
-    ~Heap() {
-        for (auto *allocator : m_allocators)
-            delete allocator;
-    }
+    ~Heap();
 
     void *allocate(size_t size);
 
@@ -75,40 +69,20 @@ public:
     void scan_memory(Cell::Visitor &visitor, void *start, void *end, std::function<void(Cell *)> fn);
 
 private:
-    friend Allocator;
     friend struct Collection;
 
     inline static Heap *s_instance = nullptr;
 
-    Heap() {
-        m_allocators[0] = new Allocator(64);
-        m_allocators[1] = new Allocator(128);
-        m_allocators[2] = new Allocator(256);
-        m_allocators[3] = new Allocator(512);
-        m_allocators[4] = new Allocator(1024);
-    }
-
-    std::array<Allocator *, 5> m_allocators;
-
-    Allocator &find_allocator_of_size(size_t size);
+    Heap();
 
     void visit_roots_from_asan_fake_stack(Cell::Visitor &, Cell *);
     void visit_roots(Cell::Visitor &);
 
     void sweep();
 
-    RootScan root_scan() const;
-
+    HeapStorage *m_storage;
     bool m_gc_enabled { false };
     bool m_collect_all_at_exit { false };
-    // Keep this C ABI layout in sync with HeapAllocationState in src/gc.rs.
-    struct {
-        size_t free_cells { 0 };
-        size_t total_cells { 0 };
-        size_t allocations_since_check { 0 };
-    } m_allocation;
-    uintptr_t m_lowest_pointer_address { 0 };
-    uintptr_t m_highest_pointer_address { 0 };
 };
 
 }
