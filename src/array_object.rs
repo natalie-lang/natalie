@@ -209,11 +209,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_array_warn_block_overrides_default(
-        env: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_array_fetch_error(
         env: *mut c_void,
         index: i64,
@@ -841,10 +836,7 @@ fn initialize(
         return read_outcome(status, payload);
     }
     if default.is_some() {
-        let status = unsafe {
-            nat_rust_array_warn_block_overrides_default(block.env, block.native_exception, &mut payload)
-        };
-        read_outcome(status, payload)?;
+        block.warn_overrides_default()?;
     }
 
     let mut index = 0;
@@ -1126,18 +1118,7 @@ impl ArrayHandle {
     }
 
     fn store(&self, block: &Block, index: usize, element: Value) -> RubyResult<()> {
-        let mut payload = 0;
-        let status = unsafe {
-            nat_rust_array_store(
-                block.env,
-                self.owner,
-                index,
-                element,
-                block.native_exception,
-                &mut payload,
-            )
-        };
-        read_outcome(status, payload).map(|_| ())
+        unsafe { store_value(self.owner, block, index, element) }
     }
 
     fn erase_range(&self, block: &Block, start: usize, end: usize) -> RubyResult<()> {
@@ -1214,10 +1195,7 @@ fn fetch(
     let has_block = !block.block.is_null();
     let mut payload = 0;
     if has_block && default_value.is_some() {
-        let status = unsafe {
-            nat_rust_array_warn_block_overrides_default(block.env, block.native_exception, &mut payload)
-        };
-        read_outcome(status, payload)?;
+        block.warn_overrides_default()?;
     }
 
     let status = unsafe {
@@ -1573,36 +1551,63 @@ pub(crate) unsafe extern "C" fn nat_rust_array_fetch(
     unsafe { write_value_outcome(result, payload) }
 }
 
+unsafe fn store_value(
+    array: *mut c_void,
+    block: &Block,
+    index: usize,
+    value: Value,
+) -> RubyResult<()> {
+    let mut payload = 0;
+    let status = unsafe {
+        nat_rust_array_store(block.env, array, index, value, block.native_exception, &mut payload)
+    };
+    read_outcome(status, payload).map(|_| ())
+}
+
 /// # Safety
 ///
-/// The environment, distinct array handles, and any non-null block must stay
-/// live. Only this call may mutate the destination, which starts empty.
-/// The argument frame must stay live with at least count elements.
-/// The native exception and outcome slots must be valid.
+/// The destination must be a live, initially empty Array owned by this call.
+/// The argument frame must remain live with at least count elements.
+pub(crate) unsafe fn fetch_into_array(
+    destination: *mut c_void,
+    args: *const c_void,
+    count: usize,
+    block: &mut Block,
+    mut fetch: impl FnMut(&mut Block, Value) -> RubyResult<Value>,
+) -> RubyResult<u64> {
+    let mut index = 0;
+    while index < count {
+        let key = unsafe { nat_rust_argument_value(args, index) };
+        let value = fetch(block, key)?;
+        unsafe { store_value(destination, block, index, value) }?;
+        index = index.wrapping_add(1);
+    }
+    Ok(0)
+}
+
+/// # Safety
+///
+/// All handles must stay live. The destination must be a distinct, initially
+/// empty Array owned by this call. The argument frame must have at least count
+/// elements. The native exception and outcome slots must be valid.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_array_fetch_values(
     env: *mut c_void,
     block: *mut c_void,
     native_exception: *mut c_void,
     source: *const ArrayHandle,
-    destination: *const ArrayHandle,
+    destination: *mut c_void,
     args: *const c_void,
     count: usize,
     payload: *mut u64,
 ) -> Status {
     let mut block = unsafe { Block::new(env, block, native_exception) };
     let source = unsafe { &*source };
-    let destination = unsafe { &*destination };
-    let result = (|| {
-        let mut index = 0;
-        while index < count {
-            let requested_index = unsafe { nat_rust_argument_value(args, index) };
-            let value = fetch(source, &mut block, requested_index, None)?;
-            destination.store(&block, index, value)?;
-            index = index.wrapping_add(1);
-        }
-        Ok(0)
-    })();
+    let result = unsafe {
+        fetch_into_array(destination, args, count, &mut block, |block, index| {
+            fetch(source, block, index, None)
+        })
+    };
     unsafe { write_outcome(result, payload) }
 }
 

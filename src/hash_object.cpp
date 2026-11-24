@@ -1,5 +1,6 @@
 #include "natalie.hpp"
 #include "natalie/integer_methods.hpp"
+#include "natalie/llvm_runtime.hpp"
 #include "natalie/rust_runtime.hpp"
 #include "tm/recursion_guard.hpp"
 #include "tm/vector.hpp"
@@ -554,32 +555,41 @@ Value HashObject::except(Env *env, Args &&args) {
     return new_hash;
 }
 
-Value HashObject::fetch(Env *env, Value key, Optional<Value> default_value, Block *block) {
-    if (block && default_value)
-        env->warn("block supersedes default value argument");
+extern "C" Rust::Status nat_rust_hash_fetch(Env *, Block *, std::exception_ptr *, HashObject *, uint64_t key, const uint64_t *default_value, uint64_t *payload) noexcept;
+extern "C" Rust::Status nat_rust_hash_fetch_values(Env *, Block *, std::exception_ptr *, HashObject *, ArrayObject *, const Args *, size_t count, uint64_t *payload) noexcept;
 
-    auto value = get(env, key);
-    if (!value) {
-        if (block) {
-            Value args[] = { key };
-            value = block->run(env, Args(1, args), nullptr);
-        } else if (default_value) {
-            value = default_value.value();
-        } else {
-            env->raise_key_error(this, key);
-        }
-    }
-    return value.value();
+extern "C" Rust::Status nat_rust_hash_lookup(Env *env, HashObject *hash, uint64_t key, bool *found, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto value = hash->get(env, nat_llvm_unpack(key));
+        *found = value.has_value();
+        return nat_llvm_pack(value.value_or(Value::nil()));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_hash_fetch_error(Env *env, HashObject *hash, uint64_t key, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        env->raise_key_error(hash, nat_llvm_unpack(key));
+    },
+        native_exception, payload);
+}
+
+Value HashObject::fetch(Env *env, Value key, Optional<Value> default_value, Block *block) {
+    uint64_t fallback = default_value ? nat_llvm_pack(default_value.value()) : 0;
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_hash_fetch(env, block, &native_exception, this, nat_llvm_pack(key), default_value ? &fallback : nullptr, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value HashObject::fetch_values(Env *env, Args &&args, Block *block) {
-    if (args.size() == 0) return ArrayObject::create();
-
-    auto array = ArrayObject::create(args.size());
-    for (size_t i = 0; i < args.size(); ++i) {
-        array->push(fetch(env, args[i], {}, block));
-    }
-    return array;
+    auto count = args.size();
+    auto *result = ArrayObject::create(count);
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_hash_fetch_values(env, block, &native_exception, this, result, &args, count, &payload);
+    Rust::unwrap(status, payload, native_exception);
+    return result;
 }
 
 Value HashObject::keys(Env *env) {

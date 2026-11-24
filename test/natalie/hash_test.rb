@@ -459,4 +459,27 @@ describe 'hash' do
       -> { h.fetch('a', 'default') { 'block' } }.should complain(/block supersedes default value argument/)
     end
   end
+
+  describe '#fetch_values' do
+    it 'keeps fetched values across suspension and looks up later keys on the current hash' do
+      hash = { first: String.new('held') }
+      missing = Object.new
+      count = ->(*arguments) { arguments.size }
+      many = Array.new(150, :argument)
+      fiber =
+        Fiber.new do
+          hash.fetch_values(:first, missing, :later) do |key|
+            key.should equal(missing)
+            hash.clear
+            hash[:later] = nil
+            Fiber.yield(:paused)
+            count.call(*many)
+          end
+        end
+
+      fiber.resume.should == :paused
+      GC.start
+      fiber.resume.should == ['held', 150, nil]
+    end
+  end
 end

@@ -778,7 +778,7 @@ extern "C" Rust::Status nat_rust_array_find_index(Env *, Block *, std::exception
 extern "C" Rust::Status nat_rust_array_delete(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t target, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_bsearch(Env *, Block *, std::exception_ptr *, const ArrayHandle *, bool return_index, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_fetch(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t index, const uint64_t *default_value, uint64_t *payload) noexcept;
-extern "C" Rust::Status nat_rust_array_fetch_values(Env *, Block *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const Args *, size_t count, uint64_t *payload) noexcept;
+extern "C" Rust::Status nat_rust_array_fetch_values(Env *, Block *, std::exception_ptr *, const ArrayHandle *, ArrayObject *, const Args *, size_t count, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_each(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_each_index(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_reverse_each(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
@@ -946,14 +946,6 @@ extern "C" Rust::Status nat_rust_array_index_to_i64(Env *env, uint64_t index, st
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_array_warn_block_overrides_default(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        env->warn("block supersedes default value argument");
-        return 0;
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_array_fetch_error(Env *env, int64_t index, size_t size, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status {
         env->raise("IndexError", "index {} outside of array bounds: {}...{}", index, -static_cast<int64_t>(size), size);
@@ -974,10 +966,9 @@ Value ArrayObject::fetch_values(Env *env, Args &&args, Block *block) {
     auto count = args.size();
     auto *result = ArrayObject::create(count);
     auto source = ArrayHandle::from(this);
-    auto destination = ArrayHandle::from(result);
     std::exception_ptr native_exception;
     uint64_t payload;
-    auto status = nat_rust_array_fetch_values(env, block, &native_exception, &source, &destination, &args, count, &payload);
+    auto status = nat_rust_array_fetch_values(env, block, &native_exception, &source, result, &args, count, &payload);
     Rust::unwrap(status, payload, native_exception);
     return result;
 }

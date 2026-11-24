@@ -7,6 +7,7 @@ mod block;
 mod bsearch;
 mod constant;
 mod gc;
+mod hash_object;
 mod kernel_module;
 mod llvm_runtime;
 mod method;
@@ -47,6 +48,11 @@ extern "C" {
         block: *mut c_void,
         start: usize,
         count: usize,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_warn_block_overrides_default(
+        env: *mut c_void,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -105,6 +111,14 @@ impl Block {
             )
         };
         read_value_outcome(status, payload)
+    }
+
+    fn warn_overrides_default(&self) -> RubyResult<()> {
+        let mut payload = 0;
+        let status = unsafe {
+            nat_rust_warn_block_overrides_default(self.env, self.native_exception, &mut payload)
+        };
+        read_outcome(status, payload).map(|_| ())
     }
 }
 

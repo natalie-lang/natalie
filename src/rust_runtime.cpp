@@ -53,6 +53,14 @@ extern "C" Status nat_rust_yield(Env *env, Block *block, size_t start, size_t co
         native_exception, payload);
 }
 
+extern "C" Status nat_rust_warn_block_overrides_default(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return capture([&] {
+        env->warn("block supersedes default value argument");
+        return 0;
+    },
+        native_exception, payload);
+}
+
 uint64_t unwrap(Status status, uint64_t payload, const std::exception_ptr &native_exception) {
     switch (status) {
     case Status::Ok:
