@@ -189,6 +189,10 @@ boundary.
 - Exception cells use a shared payload initialized, copied, and traced in
   Rust. It holds the message, backtrace links, cause, and jump metadata.
   Rust reads it directly when checked exits match a jump target.
+- Rust captures the first backtrace for a raised exception and inherits a
+  cause from the active caller chain when applicable. Protected regions use
+  a Rust scope guard to restore the previous `$!` on exit. Native code
+  still publishes the raised exception to the thread's GC roots.
 - Backtrace cells hold a Rust frame buffer with owned file and label bytes.
   Rust walks the frames for strings and locations, and the bridge creates
   the Ruby objects for each frame.

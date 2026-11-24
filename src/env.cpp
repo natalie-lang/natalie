@@ -20,6 +20,7 @@ static_assert(offsetof(Rust::EnvLocation, transparent) == 16);
 extern "C" void nat_rust_init_env_references(Rust::EnvReferences *, Env *) noexcept;
 extern "C" void nat_rust_capture_env_references(Rust::EnvReferences *, const Rust::EnvReferences *) noexcept;
 extern "C" ExceptionObject *nat_rust_find_env_exception(const Rust::EnvReferences *) noexcept;
+extern "C" Rust::Status nat_rust_prepare_exception(Env *, ExceptionObject *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" const Method *nat_rust_env_current_method(Env *) noexcept;
 extern "C" Block *nat_rust_env_nearest_block(Env *) noexcept;
 extern "C" Env *nat_rust_env_non_block_frame(Env *) noexcept;
@@ -174,15 +175,17 @@ void Env::raise_exception(ExceptionObject *exception) {
 void Env::prepare_exception(ExceptionObject *exception) {
     tl_current_exception = exception;
 
-    if (!exception->backtrace()) {
-        // only build a backtrace the first time the exception is raised (not on a re-raise)
-        exception->build_backtrace(this);
-    }
-    if (!exception->cause()) {
-        auto cause = exception_object();
-        if (cause.is_exception() && cause != exception)
-            exception->set_cause(cause.as_exception());
-    }
+    // Keep the frame visible to GC while Rust captures a backtrace.
+    Env *volatile owner = this;
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_prepare_exception(this, exception, &native_exception, &payload);
+    static_cast<void>(owner);
+    Rust::unwrap(status, payload, native_exception);
+}
+
+extern "C" Rust::Status nat_rust_env_capture_backtrace(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return reinterpret_cast<uintptr_t>(env->backtrace()); }, native_exception, payload);
 }
 
 void Env::raise_key_error(Value receiver, Value key) {

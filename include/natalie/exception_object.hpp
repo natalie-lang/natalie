@@ -59,7 +59,6 @@ public:
     Value detailed_message(Env *, Args &&);
 
     Backtrace *backtrace() { return m_data.backtrace; }
-    void build_backtrace(Env *env) { m_data.backtrace = env->backtrace(); }
     Value backtrace(Env *);
     Value backtrace_locations();
     Value set_backtrace(Env *, Value);

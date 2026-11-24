@@ -1,8 +1,8 @@
 use crate::{
     array_storage::{nat_rust_array_storage_resize, ArrayStorage},
-    backtrace::BacktraceData, block::calling_environment, nat_rust_visit_cell, nat_rust_visit_value,
-    read_outcome, throw_catch_exception::catch_tags_equal, write_outcome, RubyResult, Status,
-    Value,
+    backtrace::BacktraceData, block::calling_environment, exception_object::is_local_jump,
+    nat_rust_visit_cell, nat_rust_visit_value, read_outcome, throw_catch_exception::catch_tags_equal,
+    write_outcome, RubyResult, Status, Value,
 };
 use core::ffi::{c_char, c_void};
 use core::mem::MaybeUninit;
@@ -198,6 +198,41 @@ pub(crate) unsafe extern "C" fn nat_rust_find_env_exception(
             return env.exception;
         }
         references = unsafe { nat_rust_env_references(env.caller) };
+    }
+}
+
+/// # Safety
+///
+/// The environment and its caller chain must be live.
+pub(crate) unsafe fn current_exception(env: *const c_void) -> *mut c_void {
+    let references = unsafe { nat_rust_env_references(env) };
+    unsafe { nat_rust_find_env_exception(references) }
+}
+
+pub(crate) struct ExceptionScope {
+    env: *mut c_void,
+    previous: *mut c_void,
+}
+
+impl ExceptionScope {
+    /// # Safety
+    ///
+    /// The environment must be live and writable and the exception payload
+    /// valid. The environment and saved exception must outlive the scope.
+    pub(crate) unsafe fn enter(env: *mut c_void, exception: u64, in_ensure: bool) -> Self {
+        let previous = unsafe { current_exception(env) };
+        if !in_ensure || !unsafe { is_local_jump(exception) } {
+            let references = unsafe { nat_rust_env_references(env) }.cast_mut();
+            unsafe { (*references).exception = exception as *mut c_void };
+        }
+        Self { env, previous }
+    }
+}
+
+impl Drop for ExceptionScope {
+    fn drop(&mut self) {
+        let references = unsafe { nat_rust_env_references(self.env) }.cast_mut();
+        unsafe { (*references).exception = self.previous };
     }
 }
 

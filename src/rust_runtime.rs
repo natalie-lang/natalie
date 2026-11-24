@@ -104,27 +104,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_enter_exception(env: *mut c_void, exception: u64, in_ensure: bool) -> *mut c_void;
-    fn nat_rust_restore_exception(env: *mut c_void, previous: *mut c_void);
-}
-
-struct ExceptionScope {
-    env: *mut c_void,
-    previous: *mut c_void,
-}
-
-impl ExceptionScope {
-    // The environment and exception must stay live until the scope is dropped.
-    unsafe fn enter(env: *mut c_void, exception: u64, in_ensure: bool) -> Self {
-        let previous = unsafe { nat_rust_enter_exception(env, exception, in_ensure) };
-        Self { env, previous }
-    }
-}
-
-impl Drop for ExceptionScope {
-    fn drop(&mut self) {
-        unsafe { nat_rust_restore_exception(self.env, self.previous) };
-    }
 }
 
 struct Block {

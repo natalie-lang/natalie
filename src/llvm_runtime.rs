@@ -1,6 +1,6 @@
 use crate::{
-    exception_object::matches_jump,
-    read_outcome, read_value_outcome, write_value_outcome, ExceptionScope, RubyExit, RubyResult,
+    env::ExceptionScope, exception_object::matches_jump,
+    read_outcome, read_value_outcome, write_value_outcome, RubyExit, RubyResult,
     Status, Value,
 };
 use core::ffi::c_void;

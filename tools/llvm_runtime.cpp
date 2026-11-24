@@ -465,18 +465,6 @@ extern "C" Rust::Status nat_rust_call_region(Env *env, uint64_t self, Args *args
         native_exception, payload);
 }
 
-extern "C" ExceptionObject *nat_rust_enter_exception(Env *env, uint64_t payload, bool in_ensure) noexcept {
-    auto exception = reinterpret_cast<ExceptionObject *>(payload);
-    auto previous = env->exception();
-    if (!in_ensure || exception->local_jump_error_type() == LocalJumpErrorType::None)
-        env->set_exception(exception);
-    return previous;
-}
-
-extern "C" void nat_rust_restore_exception(Env *env, ExceptionObject *previous) noexcept {
-    env->set_exception(previous);
-}
-
 extern "C" void nat_rust_set_rescued(bool rescued) noexcept {
     GlobalEnv::the()->set_rescued(rescued);
 }

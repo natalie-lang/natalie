@@ -1,4 +1,4 @@
-use crate::{nat_rust_visit_cell, nat_rust_visit_value, Status, Value};
+use crate::{env::current_exception, nat_rust_visit_cell, nat_rust_visit_value, Status, Value};
 use core::ffi::{c_int, c_void};
 use core::ptr::null_mut;
 
@@ -24,6 +24,11 @@ const _: () = assert!(core::mem::offset_of!(ExceptionData, jump_type) == 48);
 
 extern "C" {
     fn nat_rust_exception_data(exception: *const c_void) -> *const ExceptionData;
+    fn nat_rust_env_capture_backtrace(
+        env: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
 }
 
 impl ExceptionData {
@@ -101,6 +106,43 @@ pub(crate) unsafe fn matches_jump(payload: u64, target: i64) -> bool {
 pub(crate) unsafe fn is_return_jump(payload: u64) -> bool {
     let data = unsafe { nat_rust_exception_data(payload as *const c_void) };
     unsafe { (*data).jump_type == RETURN_JUMP }
+}
+
+/// # Safety
+///
+/// The payload must identify a live native ExceptionObject.
+pub(crate) unsafe fn is_local_jump(payload: u64) -> bool {
+    let data = unsafe { nat_rust_exception_data(payload as *const c_void) };
+    unsafe { (*data).jump_type != NO_JUMP }
+}
+
+/// # Safety
+///
+/// The native caller keeps the frame and writable exception live across
+/// backtrace capture and supplies valid outcome slots.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_prepare_exception(
+    env: *mut c_void,
+    exception: *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let data = unsafe { nat_rust_exception_data(exception) }.cast_mut();
+    // A re-raise keeps the backtrace already captured for this exception.
+    if unsafe { (*data).backtrace.is_null() } {
+        let status = unsafe { nat_rust_env_capture_backtrace(env, native_exception, payload) };
+        if !matches!(status, Status::Ok) {
+            return status;
+        }
+        unsafe { (*data).backtrace = *payload as *mut c_void };
+    }
+    if unsafe { (*data).cause.is_null() } {
+        let cause = unsafe { current_exception(env) };
+        if !cause.is_null() && cause != exception {
+            unsafe { (*data).cause = cause };
+        }
+    }
+    Status::Ok
 }
 
 /// # Safety

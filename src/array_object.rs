@@ -1,11 +1,12 @@
 use crate::args::nat_rust_argument_value;
 use crate::array_storage::{range_width, resolve_index, ArrayStorage, MAX_CAPACITY};
 use crate::bsearch;
+use crate::env::ExceptionScope;
 use crate::{
     append_hash, box_hash, compare_elements, elements_equal, hash_as_i64, nat_rust_string_append_parts,
     nat_rust_string_create, read_outcome, read_value_outcome, value_hash, with_comparison,
     with_hashing, with_inspection, with_joining, write_outcome, write_value_outcome,
-    Block, Comparison, ExceptionScope, RecursionFrame, RubyExit, RubyResult, Status, Value,
+    Block, Comparison, RecursionFrame, RubyExit, RubyResult, Status, Value,
     ORDERED_HASH_SEED,
 };
 use core::ffi::c_void;
