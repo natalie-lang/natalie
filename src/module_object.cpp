@@ -1,10 +1,19 @@
 #include "natalie.hpp"
 #include "natalie/global_env.hpp"
+#include "natalie/llvm_runtime.hpp"
 #include "natalie/rust_runtime.hpp"
 #include "tm/owned_ptr.hpp"
 #include <optional>
 
 namespace Natalie {
+
+extern "C" void nat_rust_cvar_table_drop(Rust::ClassVariables *) noexcept;
+extern "C" Rust::ClassVariables *nat_rust_cvar_table_copy(const Rust::ClassVariables *) noexcept;
+extern "C" bool nat_rust_cvar_table_get(const Rust::ClassVariables *, SymbolObject *, uint64_t *) noexcept;
+extern "C" void nat_rust_cvar_table_set(Rust::ClassVariables **, SymbolObject *, uint64_t) noexcept;
+extern "C" void nat_rust_cvar_table_remove(Rust::ClassVariables *, SymbolObject *) noexcept;
+extern "C" Rust::Status nat_rust_cvar_append_names(const Rust::ClassVariables *, ArrayObject *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_trace_cvars(const Rust::ClassVariables *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
 ModuleObject::ModuleObject()
     : ModuleObject { Object::Type::Module, GlobalEnv::the()->Module() } { }
@@ -16,6 +25,20 @@ ModuleObject::ModuleObject(const char *name)
 
 ModuleObject::ModuleObject(Type type, ClassObject *klass)
     : Object { type, klass } { }
+
+ModuleObject::ModuleObject(const ModuleObject &other)
+    : Object { other.type(), other.klass() }
+    , m_constants { other.m_constants }
+    , m_superclass { other.m_superclass }
+    , m_owner { other.m_owner }
+    , m_methods { other.m_methods } {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    m_class_vars = nat_rust_cvar_table_copy(other.m_class_vars);
+}
+
+ModuleObject::~ModuleObject() {
+    nat_rust_cvar_table_drop(m_class_vars);
+}
 
 Value ModuleObject::initialize(Env *env, Block *block) {
     if (block) {
@@ -396,7 +419,6 @@ ModuleObject *ModuleObject::cvar_scope_target() {
 }
 
 struct ClassVariableLookup {
-    Env *env;
     SymbolObject *name;
     Optional<Value> value;
 
@@ -405,13 +427,12 @@ struct ClassVariableLookup {
 
 extern "C" Rust::Status nat_rust_find_class_variable(ClassVariableLookup *, ModuleObject *, ModuleObject **, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_read_class_variable(ClassVariableLookup *lookup, ModuleObject *module, bool *found, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        lookup->value = module->class_vars_table().get(lookup->name, lookup->env);
-        *found = lookup->value.has_value();
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
+extern "C" Rust::Status nat_rust_read_class_variable(ClassVariableLookup *lookup, ModuleObject *module, bool *found, std::exception_ptr *, uint64_t *) noexcept {
+    uint64_t bits;
+    *found = nat_rust_cvar_table_get(module->class_vars_table(), lookup->name, &bits);
+    if (*found)
+        lookup->value = nat_llvm_unpack(bits);
+    return Rust::Status::Ok;
 }
 
 ModuleObject *ClassVariableLookup::find(ModuleObject *scope) {
@@ -429,7 +450,7 @@ Optional<Value> ModuleObject::cvar_get_maybe(Env *env, SymbolObject *name) {
 
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
-    ClassVariableLookup lookup { env, name, {} };
+    ClassVariableLookup lookup { name, {} };
     lookup.find(cvar_scope_target());
     return lookup.value;
 }
@@ -441,9 +462,10 @@ Value ModuleObject::cvar_set(Env *env, SymbolObject *name, Value val) {
 
         std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
-        ClassVariableLookup lookup { env, name, {} };
+        ClassVariableLookup lookup { name, {} };
         auto owner = lookup.find(module);
-        (owner ? owner : module)->class_vars_table().put(name, val, env);
+        auto &table = (owner ? owner : module)->class_vars_table();
+        nat_rust_cvar_table_set(&table, name, nat_llvm_pack(val));
         return val;
     };
 
@@ -484,14 +506,19 @@ Value ModuleObject::class_variable_set(Env *env, Value name, Value value) {
 ArrayObject *ModuleObject::class_variables(Optional<Value> inherit) const {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
+    const ModuleObject *volatile owner = this;
     auto result = ArrayObject::create();
-    for (auto [cvar, _] : class_vars_table())
-        result->push(cvar);
+    auto append_names = [result](const Rust::ClassVariables *table) {
+        std::exception_ptr native_exception;
+        uint64_t payload = 0;
+        auto status = nat_rust_cvar_append_names(table, result, &native_exception, &payload);
+        Rust::unwrap(status, payload, native_exception);
+    };
+    append_names(owner->class_vars_table());
     if (inherit && inherit->is_truthy()) {
-        for (ClassObject *p = m_superclass; p; p = p->chain_super()) {
+        for (ClassObject *p = owner->m_superclass; p; p = p->chain_super()) {
             if (p->is_origin_hollow()) continue;
-            for (auto [cvar, _] : p->class_vars_table())
-                result->push(cvar);
+            append_names(p->class_vars_table());
         }
     }
     return result;
@@ -510,7 +537,7 @@ Value ModuleObject::remove_class_variable(Env *env, Value name) {
     if (!val)
         env->raise_name_error(name_sym, "uninitialized class variable {} in {}", name_sym->string(), inspect_module());
 
-    m_class_vars.remove(name_sym);
+    nat_rust_cvar_table_remove(m_class_vars, name_sym);
 
     return val.value();
 }
@@ -1284,10 +1311,11 @@ void ModuleObject::visit_children(Visitor &visitor) const {
         visitor.visit(pair.first);
         pair.second.visit_children(visitor);
     }
-    for (auto pair : m_class_vars) {
-        visitor.visit(pair.first);
-        if (pair.second)
-            visitor.visit(pair.second.value());
+    if (m_class_vars) {
+        std::exception_ptr native_exception;
+        uint64_t payload = 0;
+        auto status = nat_rust_trace_cvars(m_class_vars, &visitor, &native_exception, &payload);
+        Rust::unwrap(status, payload, native_exception);
     }
     for (auto iclass : m_iclasses) {
         visitor.visit(iclass);

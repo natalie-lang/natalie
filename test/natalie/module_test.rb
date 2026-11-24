@@ -124,6 +124,30 @@ describe 'Module' do
       parent.class_variable_get(:@@shared).should be_false
       child.class_variables(false).should == []
     end
+
+    it 'shares the module table and preserves order across copying and removal' do
+      mod = Module.new
+      including_class = Class.new { include mod }
+      names = 80.times.map { |index| :"@@value_#{index}" }
+      names.each_with_index { |name, index| mod.class_variable_set(name, String.new("value-#{index}")) }
+      including_class.class_variable_set(names[1], false)
+      mod.class_variable_get(names[1]).should be_false
+      including_class.class_variables(true).should == names
+
+      copy = mod.dup
+      mod.remove_class_variable(names.first).should == 'value-0'
+      names.drop(8).each { |name| mod.remove_class_variable(name) }
+      mod.class_variable_set(names.first, nil)
+
+      GC.start
+      including_class.class_variables(true).should == names.take(8).drop(1) + [names.first]
+      including_class.class_variable_defined?(names.first).should be_true
+      including_class.class_variable_get(names.first).should be_nil
+      copy.class_variables(false).should == names
+      names.each_with_index do |name, index|
+        copy.class_variable_get(name).should == (index == 1 ? false : "value-#{index}")
+      end
+    end
   end
 
   describe '#const_get' do

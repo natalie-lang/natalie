@@ -13,9 +13,12 @@
 #include "natalie/method_visibility.hpp"
 #include "natalie/object.hpp"
 #include "tm/optional.hpp"
-#include "tm/ordered_hashmap.hpp"
 
 namespace Natalie {
+
+namespace Rust {
+    struct ClassVariables;
+}
 
 using namespace TM;
 
@@ -47,6 +50,7 @@ public:
     }
 
     Object &operator=(Object &&other) = delete;
+    ~ModuleObject() override;
 
     static Value nesting(Env *);
 
@@ -77,8 +81,8 @@ public:
     virtual const TM::Hashmap<SymbolObject *, MethodInfo> &methods_table() const { return m_methods; }
     virtual TM::Hashmap<SymbolObject *, Constant *> &constants_table() { return m_constants; }
     virtual const TM::Hashmap<SymbolObject *, Constant *> &constants_table() const { return m_constants; }
-    virtual TM::OrderedHashmap<SymbolObject *, Optional<Value>> &class_vars_table() { return m_class_vars; }
-    virtual const TM::OrderedHashmap<SymbolObject *, Optional<Value>> &class_vars_table() const { return m_class_vars; }
+    virtual Rust::ClassVariables *&class_vars_table() { return m_class_vars; }
+    virtual const Rust::ClassVariables *class_vars_table() const { return m_class_vars; }
 
     // For iclasses, returns the wrapped module; otherwise returns `this`. Use this
     // when reporting the owner of a method or constant to user code so that iclasses
@@ -252,13 +256,7 @@ protected:
     ModuleObject(ClassObject *klass)
         : ModuleObject { Type::Module, klass } { }
 
-    ModuleObject(const ModuleObject &other)
-        : Object { other.type(), other.klass() }
-        , m_constants { other.m_constants }
-        , m_superclass { other.m_superclass }
-        , m_owner { other.m_owner }
-        , m_methods { other.m_methods }
-        , m_class_vars { other.m_class_vars } { }
+    ModuleObject(const ModuleObject &);
 
     TM::Hashmap<SymbolObject *, Constant *> m_constants {};
     Optional<String> m_name {};
@@ -268,7 +266,7 @@ protected:
     TM::Hashmap<SymbolObject *, MethodInfo> m_method_cache {};
     int m_method_cache_version { 0 };
     TM::Hashmap<SymbolObject *, MethodInfo> m_methods {};
-    TM::OrderedHashmap<SymbolObject *, Optional<Value>> m_class_vars {};
+    Rust::ClassVariables *m_class_vars { nullptr };
     // Every iclass currently wrapping this module in some other class's super chain.
     // Used to propagate late includes/prepends back into already-including classes.
     // Strong-references each iclass and (transitively) its includer class — a class

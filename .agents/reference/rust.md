@@ -373,7 +373,9 @@ boundary.
   and root gathering operations. On a tracing error, Rust clears partial
   marks and resumes workers before propagating the exit.
 - The same Rust class-variable lookup serves reads and inherited writes.
-  The bridge resolves the lexical scope and accesses the existing tables.
+  Rust owns the symbol-keyed tables and their insertion order. Included
+  module nodes forward to the owning module's table. Rust copies and traces
+  the entries, and the bridge resolves the lexical scope.
 - Rust uses the same parameter table to reflect method and proc signatures.
   The bridge creates the Ruby arrays and interns parameter names.
 - Use `RubyResult` for Rust operations that can raise or exit non-locally. Use

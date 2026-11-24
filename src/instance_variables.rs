@@ -103,23 +103,25 @@ pub(crate) unsafe extern "C" fn nat_rust_reflect_ivar(
     unsafe { write_value_outcome(outcome, payload) }
 }
 
-struct Entry {
-    name: *mut c_void,
-    value: Value,
+pub(crate) struct Entry<T> {
+    pub(crate) name: *mut c_void,
+    pub(crate) value: T,
     hash: usize,
-    next: *mut Entry,
+    next: *mut Entry<T>,
 }
 
-const MAX_BUCKETS: usize = (isize::MAX as usize) / size_of::<*mut Entry>();
+const MAX_BUCKETS: usize = (isize::MAX as usize) / size_of::<*mut c_void>();
 
 // The object owns an opaque table pointer and serializes access with the GC lock.
-pub(crate) struct InstanceVariables {
-    buckets: *mut *mut Entry,
+pub(crate) struct SymbolTable<T: Copy> {
+    buckets: *mut *mut Entry<T>,
     capacity: usize,
     len: usize,
 }
 
-fn allocate<T>(value: T) -> *mut T {
+pub(crate) type InstanceVariables = SymbolTable<Value>;
+
+pub(crate) fn allocate<T>(value: T) -> *mut T {
     let address = unsafe { malloc(size_of::<T>()) }.cast::<T>();
     if address.is_null() {
         unsafe { abort() };
@@ -128,16 +130,16 @@ fn allocate<T>(value: T) -> *mut T {
     address
 }
 
-impl InstanceVariables {
-    fn new(capacity: usize) -> Self {
-        let buckets = unsafe { calloc(capacity, size_of::<*mut Entry>()) }.cast::<*mut Entry>();
+impl<T: Copy> SymbolTable<T> {
+    pub(crate) fn new(capacity: usize) -> Self {
+        let buckets = unsafe { calloc(capacity, size_of::<*mut Entry<T>>()) }.cast::<*mut Entry<T>>();
         if buckets.is_null() {
             unsafe { abort() };
         }
         Self { buckets, capacity, len: 0 }
     }
 
-    unsafe fn slot(&self, name: *mut c_void, hash: usize) -> *mut *mut Entry {
+    unsafe fn slot(&self, name: *mut c_void, hash: usize) -> *mut *mut Entry<T> {
         let mut slot = unsafe { self.buckets.add(hash & self.capacity.wrapping_sub(1)) };
         loop {
             let entry = unsafe { slot.read() };
@@ -153,7 +155,7 @@ impl InstanceVariables {
             >= (self.capacity as u128).wrapping_mul(percent as u128)
     }
 
-    fn entries(&self) -> Entries {
+    fn entries(&self) -> Entries<T> {
         Entries {
             buckets: self.buckets,
             capacity: self.capacity,
@@ -186,17 +188,59 @@ impl InstanceVariables {
         unsafe { free(self.buckets.cast()) };
         *self = replacement;
     }
+
+    pub(crate) fn find(&self, name: *mut c_void) -> *mut Entry<T> {
+        unsafe { self.slot(name, identity_hash(name as u64)).read() }
+    }
+
+    // Rehashing moves bucket links and preserves entry addresses.
+    pub(crate) fn insert(&mut self, name: *mut c_void, value: T) -> (*mut Entry<T>, bool) {
+        if self.at_least_load_percent(76) {
+            self.rehash();
+        }
+        let hash = identity_hash(name as u64);
+        let slot = unsafe { self.slot(name, hash) };
+        let entry = unsafe { slot.read() };
+        if !entry.is_null() {
+            return (entry, false);
+        }
+        let entry = allocate(Entry { name, value, hash, next: null_mut() });
+        unsafe { slot.write(entry) };
+        self.len = self.len.wrapping_add(1);
+        (entry, true)
+    }
+
+    pub(crate) fn unlink(&mut self, name: *mut c_void) -> *mut Entry<T> {
+        let slot = unsafe { self.slot(name, identity_hash(name as u64)) };
+        let entry = unsafe { slot.read() };
+        if entry.is_null() {
+            return null_mut();
+        }
+        unsafe { slot.write((*entry).next) };
+        self.len = self.len.wrapping_sub(1);
+        if !self.at_least_load_percent(25) {
+            self.rehash();
+        }
+        entry
+    }
+
+    pub(crate) fn free_entries(self) {
+        for entry in self.entries() {
+            unsafe { free(entry.cast()) };
+        }
+        unsafe { free(self.buckets.cast()) };
+    }
 }
 
-struct Entries {
-    buckets: *const *mut Entry,
+struct Entries<T> {
+    buckets: *const *mut Entry<T>,
     capacity: usize,
     index: usize,
-    next: *mut Entry,
+    next: *mut Entry<T>,
 }
 
-impl Iterator for Entries {
-    type Item = *mut Entry;
+impl<T> Iterator for Entries<T> {
+    type Item = *mut Entry<T>;
 
     fn next(&mut self) -> Option<Self::Item> {
         while self.next.is_null() {
@@ -216,12 +260,9 @@ impl Iterator for Entries {
 // The native owner holds the GC lock for access and gives drop exclusive access.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_ivar_table_drop(table: *mut InstanceVariables) {
-    if let Some(table_ref) = unsafe { table.as_ref() } {
-        for entry in table_ref.entries() {
-            unsafe { free(entry.cast()) };
-        }
+    if !table.is_null() {
         unsafe {
-            free(table_ref.buckets.cast());
+            table.read().free_entries();
             free(table.cast());
         }
     }
@@ -262,7 +303,7 @@ pub(crate) unsafe extern "C" fn nat_rust_ivar_table_get(
     value: *mut Value,
 ) -> bool {
     let Some(table) = (unsafe { table.as_ref() }) else { return false };
-    let entry = unsafe { table.slot(name, identity_hash(name as u64)).read() };
+    let entry = table.find(name);
     if entry.is_null() {
         return false;
     }
@@ -282,16 +323,8 @@ pub(crate) unsafe extern "C" fn nat_rust_ivar_table_set(
         unsafe { owner.write(allocate(InstanceVariables::new(32))) };
     }
     let table = unsafe { &mut *owner.read() };
-    if table.at_least_load_percent(76) {
-        table.rehash();
-    }
-    let hash = identity_hash(name as u64);
-    let slot = unsafe { table.slot(name, hash) };
-    let entry = unsafe { slot.read() };
-    if entry.is_null() {
-        unsafe { slot.write(allocate(Entry { name, value, hash, next: null_mut() })) };
-        table.len = table.len.wrapping_add(1);
-    } else {
+    let (entry, inserted) = table.insert(name, value);
+    if !inserted {
         unsafe { (*entry).value = value };
     }
 }
@@ -303,19 +336,13 @@ pub(crate) unsafe extern "C" fn nat_rust_ivar_table_remove(
     value: *mut Value,
 ) -> bool {
     let Some(table) = (unsafe { table.as_mut() }) else { return false };
-    let slot = unsafe { table.slot(name, identity_hash(name as u64)) };
-    let entry = unsafe { slot.read() };
+    let entry = table.unlink(name);
     if entry.is_null() {
         return false;
     }
     unsafe {
         value.write((*entry).value);
-        slot.write((*entry).next);
         free(entry.cast());
-    }
-    table.len = table.len.wrapping_sub(1);
-    if !table.at_least_load_percent(25) {
-        table.rehash();
     }
     true
 }

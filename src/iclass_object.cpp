@@ -33,12 +33,12 @@ const TM::Hashmap<SymbolObject *, Constant *> &IClassObject::constants_table() c
     return m_wrapped_module->constants_table();
 }
 
-TM::OrderedHashmap<SymbolObject *, Optional<Value>> &IClassObject::class_vars_table() {
+Rust::ClassVariables *&IClassObject::class_vars_table() {
     return m_wrapped_module->class_vars_table();
 }
 
-const TM::OrderedHashmap<SymbolObject *, Optional<Value>> &IClassObject::class_vars_table() const {
-    return m_wrapped_module->class_vars_table();
+const Rust::ClassVariables *IClassObject::class_vars_table() const {
+    return static_cast<const ModuleObject *>(m_wrapped_module)->class_vars_table();
 }
 
 void IClassObject::visit_children(Visitor &visitor) const {
