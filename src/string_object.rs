@@ -121,7 +121,7 @@ extern "C" {
     fn nat_rust_check_string_encoding(
         env: *mut c_void, string: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_collect_string_element(
+    fn nat_rust_collect_array_element(
         array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
 }
@@ -190,7 +190,7 @@ unsafe extern "C" fn nat_rust_iterate_string(
             match &mut destination {
                 IterationDestination::Block(block) => { block.run(&[value])?; }
                 IterationDestination::Array(array) => {
-                    let status = unsafe { nat_rust_collect_string_element(*array, value, native_exception, &mut detail) };
+                    let status = unsafe { nat_rust_collect_array_element(*array, value, native_exception, &mut detail) };
                     read_outcome(status, detail)?;
                 }
             }
@@ -266,7 +266,7 @@ unsafe extern "C" fn nat_rust_scan_string(
                     }
                 }
                 IterationDestination::Array(array) => {
-                    let status = unsafe { nat_rust_collect_string_element(*array, element, native_exception, &mut detail) };
+                    let status = unsafe { nat_rust_collect_array_element(*array, element, native_exception, &mut detail) };
                     read_outcome(status, detail)?;
                 }
             }
@@ -560,17 +560,17 @@ unsafe extern "C" fn nat_rust_partition_string(
         let (_, result) = ArrayHandle::create(3, native_exception)?;
         let (before, after) = span.unwrap_or(if reverse { (0, 0) } else { (length, length) });
         let prefix = copy_string_span(string, 0, before, native_exception)?;
-        let status = unsafe { nat_rust_collect_string_element(result, prefix, native_exception, &mut detail) };
+        let status = unsafe { nat_rust_collect_array_element(result, prefix, native_exception, &mut detail) };
         read_outcome(status, detail)?;
         let middle = if span.is_some() && !regexp {
             Value::from_bits(separator as u64)
         } else {
             copy_string_span(string, before, after.wrapping_sub(before), native_exception)?
         };
-        let status = unsafe { nat_rust_collect_string_element(result, middle, native_exception, &mut detail) };
+        let status = unsafe { nat_rust_collect_array_element(result, middle, native_exception, &mut detail) };
         read_outcome(status, detail)?;
         let suffix = copy_string_span(string, after, length.wrapping_sub(after), native_exception)?;
-        let status = unsafe { nat_rust_collect_string_element(result, suffix, native_exception, &mut detail) };
+        let status = unsafe { nat_rust_collect_array_element(result, suffix, native_exception, &mut detail) };
         read_outcome(status, detail)?;
         Ok(result)
     })();
@@ -883,6 +883,12 @@ extern "C" {
     fn nat_rust_coerce_string_index(
         env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
+}
+
+pub(crate) fn range_endpoints(value: Value) -> Option<(Value, Value, bool)> {
+    let mut range = ByteSliceRange { begin: Value::NIL, end: Value::NIL, exclude_end: false };
+    unsafe { nat_rust_string_byteslice_range(value, &mut range) }
+        .then_some((range.begin, range.end, range.exclude_end))
 }
 
 pub(crate) fn coerce_string_index(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<i64> {
@@ -1275,7 +1281,7 @@ fn allocate_sized_string(
     Ok((read_value_outcome(status, detail)?, bytes))
 }
 
-fn copy_string_span(
+pub(crate) fn copy_string_span(
     string: *mut c_void, start: usize, length: usize, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
     let encoding = unsafe { nat_rust_string_encoding(string) };

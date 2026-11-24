@@ -21,9 +21,7 @@ describe "MatchData#[]" do
     /(.)(.)(\d+)(\d)/.match("THX1138.")[-30, 2].should == nil
 
     # positive index larger than number of match values
-    NATFIXME 'positive index larger than number of match values', exception: SpecFailedException do
-      /(.)(.)(\d+)(\d)/.match("THX1138.")[5, 2].should == []
-    end
+    /(.)(.)(\d+)(\d)/.match("THX1138.")[5, 2].should == []
     /(.)(.)(\d+)(\d)/.match("THX1138.")[6, 2].should == nil
     /(.)(.)(\d+)(\d)/.match("THX1138.")[30, 2].should == nil
 

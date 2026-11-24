@@ -225,7 +225,7 @@ extern "C" Rust::Status nat_rust_check_string_encoding(Env *env, StringObject *s
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_collect_string_element(uint64_t array, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_collect_array_element(uint64_t array, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         nat_llvm_unpack(array).as_array()->push(nat_llvm_unpack(value));
         return Rust::Status::Ok;

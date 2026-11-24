@@ -1,4 +1,6 @@
 #include "natalie.hpp"
+#include "natalie/llvm_runtime.hpp"
+#include "natalie/rust_runtime.hpp"
 
 namespace Natalie {
 
@@ -11,13 +13,28 @@ namespace {
     };
 };
 
+extern "C" Rust::Status nat_rust_match_capture_array(const MatchDataObject *, size_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_match_capture(const MatchDataObject *, int64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_match_capture_ref(Env *, MatchDataObject *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" size_t nat_rust_match_capture_count(const MatchDataObject *match) noexcept {
+    return match->size();
+}
+
+extern "C" const StringObject *nat_rust_match_subject(const MatchDataObject *match) noexcept {
+    return match->string();
+}
+
+extern "C" ssize_t nat_rust_match_capture_span(const MatchDataObject *match, size_t index, ssize_t *end) noexcept {
+    *end = match->end_byte_index(index);
+    return match->beg_byte_index(index);
+}
+
 Value MatchDataObject::array(int start) {
-    auto size = (size_t)(m_region->num_regs - start);
-    auto array = ArrayObject::create(size);
-    for (int i = start; i < m_region->num_regs; i++) {
-        array->push(group(i));
-    }
-    return array;
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_match_capture_array(this, start, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 size_t MatchDataObject::bytesize() const {
@@ -73,26 +90,11 @@ bool MatchDataObject::is_empty() const {
     return m_region->beg[0] == m_region->end[0];
 }
 
-/**
- * Return the capture indicated by the given index. This function supports
- * negative indices as well, provided they are within one overall length of the
- * number of captures.
- */
 Value MatchDataObject::group(int index) const {
-    if (index + m_region->num_regs <= 0 || index >= m_region->num_regs)
-        return Value::nil();
-
-    if (index < 0)
-        index += m_region->num_regs;
-
-    assert(index >= 0);
-
-    if (m_region->beg[index] == -1)
-        return Value::nil();
-
-    const char *str = &m_string->c_str()[m_region->beg[index]];
-    size_t length = m_region->end[index] - m_region->beg[index];
-    return StringObject::create(str, length, m_string->encoding());
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_match_capture(this, index, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value MatchDataObject::offset(Env *env, Value n) {
@@ -332,11 +334,13 @@ ArrayObject *MatchDataObject::values_at(Env *env, Args &&args) {
             if (range->begin().is_integer() && range->begin().integer() < -static_cast<nat_int_t>(size()))
                 env->raise("RangeError", "{} out of range", range->inspected(env));
             auto append = ref(env, range);
-            result->concat(env, { append });
+            if (!append.is_nil())
+                result->concat(env, { append });
             if (range->begin().is_integer()) {
                 auto size = range->send(env, "size"_s);
-                if (append.is_array() && size.is_integer() && size.integer() > static_cast<nat_int_t>(append.as_array()->size())) {
-                    for (nat_int_t i = append.as_array()->size(); i < size.integer().to_nat_int_t(); i++)
+                auto copied = append.is_array() ? append.as_array()->size() : 0;
+                if (size.is_integer() && size.integer() > static_cast<nat_int_t>(copied)) {
+                    for (nat_int_t i = copied; i < size.integer().to_nat_int_t(); i++)
                         result->push(Value::nil());
                 }
             }
@@ -347,69 +351,37 @@ ArrayObject *MatchDataObject::values_at(Env *env, Args &&args) {
     return result;
 }
 
-Value MatchDataObject::ref(Env *env, Value index_value, Optional<Value> size_arg) {
-    if (index_value.is_string() || index_value.is_symbol()) {
-        const auto &str = index_value.type() == Object::Type::String ? index_value.as_string()->string() : index_value.as_symbol()->string();
-        const nat_int_t index = onig_name_to_backref_number(m_regexp->m_regex, reinterpret_cast<const UChar *>(str.c_str()), reinterpret_cast<const UChar *>(str.c_str() + str.size()), m_region);
+ssize_t MatchDataObject::lookup_capture_name(Env *env, Value name) const {
+    if (!name.is_string() && !name.is_symbol())
+        return -1;
 
-        if (index < 0)
-            env->raise("IndexError", "undefined group name reference: {}", str);
+    const auto &bytes = name.is_string() ? name.as_string()->string() : name.as_symbol()->string();
+    const auto *begin = reinterpret_cast<const UChar *>(bytes.c_str());
+    auto index = onig_name_to_backref_number(m_regexp->m_regex, begin, begin + bytes.size(), m_region);
+    if (index < 0)
+        env->raise("IndexError", "undefined group name reference: {}", bytes);
+    return index;
+}
 
-        return group(index);
-    }
-    if (index_value.is_range()) {
-        auto range = index_value.as_range();
-        const nat_int_t first = range->begin().is_nil() ? 0 : IntegerMethods::convert_to_nat_int_t(env, range->begin());
-        nat_int_t last = range->end().is_nil() ? size() - 1 : IntegerMethods::convert_to_nat_int_t(env, range->end());
-        if (last < 0)
-            last += size();
-        if (range->exclude_end())
-            last--;
-        if (last < first)
-            return ArrayObject::create();
-        if (first + static_cast<nat_int_t>(size()) <= 0)
-            return Value::nil();
-        auto result = ArrayObject::create();
-        if (last >= static_cast<nat_int_t>(size())) last = size() - 1;
-        for (auto i = first; i <= last; i++) {
-            auto next_result = group(i);
-            result->push(next_result);
-        }
-        return result;
-    }
-    nat_int_t index;
-    if (index_value.is_integer()) {
-        index = index_value.integer().to_nat_int_t();
-    } else {
-        index = IntegerMethods::convert_to_nat_int_t(env, index_value);
-    }
-    if (size_arg && !size_arg->is_nil()) {
-        auto size_value = size_arg.value();
-        nat_int_t size;
-        if (size_value.is_integer()) {
-            size = size_value.integer().to_nat_int_t();
-        } else {
-            size = IntegerMethods::convert_to_nat_int_t(env, size_value);
-        }
+extern "C" Rust::Status nat_rust_lookup_capture_name(Env *env, const MatchDataObject *match, uint64_t name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return static_cast<uint64_t>(match->lookup_capture_name(env, nat_llvm_unpack(name)));
+    },
+        native_exception, payload);
+}
 
-        if (size < 0)
-            return Value::nil();
-        if (size == 0)
-            return ArrayObject::create();
+extern "C" Rust::Status nat_rust_match_capture_index_error(Env *env, int64_t index, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        env->raise("RangeError", "integer {} too {} to convert to 'int'", index, index < 0 ? "small" : "big");
+    },
+        native_exception, payload);
+}
 
-        auto first_result = group(index);
-        if (first_result.is_nil())
-            return Value::nil();
-
-        auto result = ArrayObject::create({ first_result });
-        for (auto i = index + 1; i < index + size; i++) {
-            auto next_result = group(i);
-            if (next_result.is_nil()) break;
-            result->push(next_result);
-        }
-        return result;
-    }
-    return group(index);
+Value MatchDataObject::ref(Env *env, Value index, Optional<Value> count) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_match_capture_ref(env, this, nat_llvm_pack(index), nat_llvm_pack(count.value_or(Value::nil())), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 String MatchDataObject::dbg_inspect(int indent) const {

@@ -1,6 +1,33 @@
 require_relative '../spec_helper'
 
 describe 'regexp' do
+  describe 'capture slices' do
+    it 'keeps unmatched groups inside a slice and allows the full match at its negative start' do
+      matched = /(é)(x)?(a)(z)?/.match('éa')
+      matched[1, 4].should == ['é', nil, 'a', nil]
+      matched[2, 3].should == [nil, 'a', nil]
+      matched[-matched.size].should be_nil
+      matched[-matched.size, 2].should == %w[éa é]
+      matched[-matched.size..2].should == ['éa', 'é', nil]
+      matched[8..9].should be_nil
+      matched.values_at(8..9).should == [nil, nil]
+    end
+
+    it 'keeps captured text alive when a slice index is coerced' do
+      string = +'éa'
+      matched = /(é)(a)/.match(string)
+      index = Object.new
+      index.define_singleton_method(:to_int) do
+        GC.start
+        string.replace('other')
+        1
+      end
+      matched[index, 1 << 40].should == %w[é a]
+      matched.to_a.should == %w[éa é a]
+      -> { matched[1 << 40] }.should raise_error(RangeError)
+    end
+  end
+
   describe 'checked matching' do
     it 'coerces the position before the subject and keeps predicate match state' do
       events = []
