@@ -8,7 +8,7 @@ use crate::{
     instance_variables::SymbolTable,
     lexical_scope,
     method::{cache_method, cached_method, table_method, MethodCache, MethodTable, TableMethod},
-    nat_rust_run_block_with_args, nat_rust_visit_cell, object::singleton_class, read_outcome, read_value_outcome,
+    nat_rust_append_symbol, nat_rust_run_block_with_args, nat_rust_visit_cell, object::singleton_class, read_outcome, read_value_outcome,
     write_value_outcome, Block, EvalScopeGuard, RubyResult, Status, Value,
 };
 use core::{
@@ -305,6 +305,16 @@ pub(crate) enum LexicalClassVariableOperation {
 }
 
 extern "C" {
+    fn nat_rust_warn_attribute_boolean(
+        env: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_attribute_name(
+        env: *mut c_void, name: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_install_attribute(
+        env: *mut c_void, module: Value, name: *mut c_void, writer: bool,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
     fn nat_rust_cvar_singleton_scope(module: *mut c_void) -> bool;
     fn nat_rust_raise_top_level_cvar(
         env: *mut c_void,
@@ -815,6 +825,64 @@ pub(crate) unsafe fn define_method_name(
     let mut result = 0;
     let status = unsafe { nat_rust_define_method_name(env, name, native_exception, &mut result) };
     read_value_outcome(status, result)
+}
+
+// Keep the tags in sync with the checked Module bindings.
+#[allow(dead_code)]
+#[repr(u32)]
+pub(crate) enum AttributeOperation {
+    Attr,
+    Reader,
+    Writer,
+    Accessor,
+}
+
+/// # Safety
+///
+/// The live argument frame must contain count values. The environment, module
+/// and both outcome slots must remain valid across Ruby callbacks.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_define_attributes(
+    env: *mut c_void, module: Value, args: *const c_void, mut count: usize,
+    mut operation: AttributeOperation, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut detail = 0;
+        if matches!(operation, AttributeOperation::Attr) && count == 2 {
+            let flag = unsafe { nat_rust_argument_value(args, 1) };
+            if flag.is_boolean() {
+                let status = unsafe { nat_rust_warn_attribute_boolean(env, native_exception, &mut detail) };
+                read_outcome(status, detail)?;
+                if flag.is_true() {
+                    operation = AttributeOperation::Accessor;
+                }
+                count = 1;
+            }
+        }
+
+        let writers: &[bool] = match operation {
+            AttributeOperation::Attr | AttributeOperation::Reader => &[false],
+            AttributeOperation::Writer => &[true],
+            AttributeOperation::Accessor => &[false, true],
+        };
+        let capacity = count.saturating_mul(writers.len());
+        let (_, result) = ArrayHandle::create(capacity, native_exception)?;
+        let mut index = 0usize;
+        while index < count {
+            let argument = unsafe { nat_rust_argument_value(args, index) };
+            let status = unsafe { nat_rust_attribute_name(env, argument, native_exception, &mut detail) };
+            let name = read_outcome(status, detail)? as *mut c_void;
+            for &writer in writers {
+                let status = unsafe { nat_rust_install_attribute(env, module, name, writer, native_exception, &mut detail) };
+                let installed = read_outcome(status, detail)? as *mut c_void;
+                let status = unsafe { nat_rust_append_symbol(result.to_bits() as *mut c_void, installed, native_exception, &mut detail) };
+                read_outcome(status, detail)?;
+            }
+            index = index.wrapping_add(1);
+        }
+        Ok(result)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 pub(crate) unsafe fn define_copied_method(

@@ -189,6 +189,9 @@ boundary.
 - Rust selects the body for `Module#define_method` and checks the owner of a
   copied method against the receiving class. The bridge coerces names and
   allocates the chosen method cell.
+- The four `Module#attr` bindings share Rust's attribute definition loop.
+  Rust handles the legacy boolean form and installs each reader before its
+  writer. The bridge validates names and creates the attribute method bodies.
 - `Kernel#define_singleton_method` shares Rust's body classification and
   owner validation. A copied method runs with the new singleton receiver.
 - Rust selects the owner and installs method aliases with the original

@@ -1193,39 +1193,22 @@ String ModuleObject::backtrace_name() const {
     return String::format("<module:{}>", local_name.value());
 }
 
-ArrayObject *ModuleObject::attr(Env *env, Args &&args) {
-    bool accessor = false;
-    auto size = args.size();
-    if (args.size() > 1 && args[size - 1].is_boolean()) {
+extern "C" Rust::Status nat_rust_warn_attribute_boolean(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
         env->verbose_warn("optional boolean argument is obsoleted");
-        accessor = args[size - 1].is_truthy();
-        args.pop(env, true);
-    }
-    if (accessor) {
-        return attr_accessor(env, Args(args));
-    } else {
-        return attr_reader(env, Args(args));
-    }
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
 }
 
-ArrayObject *ModuleObject::attr_reader(Env *env, Args &&args) {
-    auto ary = ArrayObject::create(args.size());
-    for (size_t i = 0; i < args.size(); i++) {
-        auto name = attr_reader(env, args[i]);
-        ary->push(name);
-    }
-    return ary;
-}
-
-SymbolObject *ModuleObject::attr_reader(Env *env, Value obj) {
-    auto name = obj.to_symbol(env, Value::Conversion::Strict);
-    if (!name->is_local_name() && !name->is_constant_name())
-        env->raise_name_error(name, "invalid attribute name '{}'", name->string());
-    OwnedPtr<Env> block_env { Env::create() };
-    block_env->var_set("name", 0, true, name);
-    Block *attr_block = Block::create(std::move(block_env), this, ModuleObject::attr_reader_block_fn, 0);
-    define_method(env, name, attr_block);
-    return name;
+extern "C" Rust::Status nat_rust_attribute_name(Env *env, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto *name = nat_llvm_unpack(argument).to_symbol(env, Value::Conversion::Strict);
+        if (!name->is_local_name() && !name->is_constant_name())
+            env->raise_name_error(name, "invalid attribute name '{}'", name->string());
+        return nat_llvm_pack(name);
+    },
+        native_exception, payload);
 }
 
 Value ModuleObject::attr_reader_block_fn(Env *env, Value self, Args &&args, Block *block) {
@@ -1233,27 +1216,6 @@ Value ModuleObject::attr_reader_block_fn(Env *env, Value self, Args &&args, Bloc
     assert(name_obj.is_symbol());
     SymbolObject *ivar_name = SymbolObject::intern(TM::String::format("@{}", name_obj.as_symbol()->string()));
     return Object::ivar_get(env, self, ivar_name);
-}
-
-ArrayObject *ModuleObject::attr_writer(Env *env, Args &&args) {
-    auto ary = ArrayObject::create(args.size());
-    for (size_t i = 0; i < args.size(); i++) {
-        auto name = attr_writer(env, args[i]);
-        ary->push(name);
-    }
-    return ary;
-}
-
-SymbolObject *ModuleObject::attr_writer(Env *env, Value obj) {
-    auto name = obj.to_symbol(env, Value::Conversion::Strict);
-    if (!name->is_local_name() && !name->is_constant_name())
-        env->raise_name_error(name, "invalid attribute name '{}'", name->string());
-    auto method_name = SymbolObject::intern(TM::String::format("{}=", name->string()));
-    OwnedPtr<Env> block_env { Env::create() };
-    block_env->var_set("name", 0, true, name);
-    Block *attr_block = Block::create(std::move(block_env), this, ModuleObject::attr_writer_block_fn, 1);
-    define_method(env, method_name, attr_block);
-    return method_name;
 }
 
 Value ModuleObject::attr_writer_block_fn(Env *env, Value self, Args &&args, Block *block) {
@@ -1265,13 +1227,43 @@ Value ModuleObject::attr_writer_block_fn(Env *env, Value self, Args &&args, Bloc
     return val;
 }
 
-ArrayObject *ModuleObject::attr_accessor(Env *env, Args &&args) {
-    auto ary = ArrayObject::create(args.size() * 2);
-    for (size_t i = 0; i < args.size(); i++) {
-        ary->push(attr_reader(env, args[i]));
-        ary->push(attr_writer(env, args[i]));
-    }
-    return ary;
+extern "C" Rust::Status nat_rust_install_attribute(Env *env, uint64_t receiver, SymbolObject *name, bool writer, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto *module = nat_llvm_unpack(receiver).as_module();
+        auto *method_name = writer ? SymbolObject::intern(String::format("{}=", name->string())) : name;
+        OwnedPtr<Env> block_env { Env::create() };
+        block_env->var_set("name", 0, true, name);
+        auto body = writer ? ModuleObject::attr_writer_block_fn : ModuleObject::attr_reader_block_fn;
+        auto *block = Block::create(std::move(block_env), module, body, writer ? 1 : 0);
+        return nat_llvm_pack(module->define_method(env, method_name, block));
+    },
+        native_exception, payload);
+}
+
+// Keep these tags in sync with src/module_object.rs.
+enum class AttributeOperation : uint32_t {
+    Attr,
+    Reader,
+    Writer,
+    Accessor,
+};
+
+extern "C" Rust::Status nat_rust_define_attributes(Env *, uint64_t, const Args *, size_t, AttributeOperation, std::exception_ptr *, uint64_t *) noexcept;
+
+Rust::Status ModuleObject::attr_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return nat_rust_define_attributes(env, nat_llvm_pack(self), &args, args.size(), AttributeOperation::Attr, native_exception, payload);
+}
+
+Rust::Status ModuleObject::attr_reader_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return nat_rust_define_attributes(env, nat_llvm_pack(self), &args, args.size(), AttributeOperation::Reader, native_exception, payload);
+}
+
+Rust::Status ModuleObject::attr_writer_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return nat_rust_define_attributes(env, nat_llvm_pack(self), &args, args.size(), AttributeOperation::Writer, native_exception, payload);
+}
+
+Rust::Status ModuleObject::attr_accessor_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return nat_rust_define_attributes(env, nat_llvm_pack(self), &args, args.size(), AttributeOperation::Accessor, native_exception, payload);
 }
 
 Value ModuleObject::included_modules(Env *) {

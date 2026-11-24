@@ -495,7 +495,7 @@ fn product_size_error(block: &Block) -> RubyResult<Value> {
 }
 
 fn product(receiver: Value, args: *const c_void, count: usize, block: &mut Block) -> RubyResult<Value> {
-    let (operands, _) = ArrayHandle::create(count.wrapping_add(1), block)?;
+    let (operands, _) = ArrayHandle::create(count.wrapping_add(1), block.native_exception)?;
     operands.store(block, 0, receiver)?;
     let mut index = 0;
     while index < count {
@@ -523,10 +523,10 @@ fn product(receiver: Value, args: *const c_void, count: usize, block: &mut Block
         return product_size_error(block);
     }
 
-    let (rows, result) = ArrayHandle::create(combinations, block)?;
+    let (rows, result) = ArrayHandle::create(combinations, block.native_exception)?;
     let mut iteration = 0;
     while iteration < combinations {
-        let (row, row_value) = ArrayHandle::create(width, block)?;
+        let (row, row_value) = ArrayHandle::create(width, block.native_exception)?;
         let mut remaining = iteration;
         let mut stride = combinations;
         let mut column = 0;
@@ -1253,11 +1253,11 @@ impl ArrayHandle {
         Self { owner: core::ptr::null_mut(), storage: core::ptr::null_mut() }
     }
 
-    fn create(capacity: usize, block: &Block) -> RubyResult<(Self, Value)> {
+    pub(crate) fn create(capacity: usize, native_exception: *mut c_void) -> RubyResult<(Self, Value)> {
         let mut handle = Self::null();
         let mut payload = 0;
         let status = unsafe {
-            nat_rust_array_create(capacity, &mut handle, block.native_exception, &mut payload)
+            nat_rust_array_create(capacity, &mut handle, native_exception, &mut payload)
         };
         Ok((handle, read_value_outcome(status, payload)?))
     }
@@ -1837,7 +1837,7 @@ pub(crate) unsafe fn fetch_values(
     block: &mut Block,
     mut fetch: impl FnMut(&mut Block, Value) -> RubyResult<Value>,
 ) -> RubyResult<Value> {
-    let (destination, result) = ArrayHandle::create(count, block)?;
+    let (destination, result) = ArrayHandle::create(count, block.native_exception)?;
     let mut index = 0;
     while index < count {
         let key = unsafe { nat_rust_argument_value(args, index) };
@@ -2216,7 +2216,7 @@ fn ranked_extremes(
         return read_value_outcome(status, payload);
     }
     let limit = count as usize;
-    let (ranked, result) = ArrayHandle::create(limit.min(array.len()), block)?;
+    let (ranked, result) = ArrayHandle::create(limit.min(array.len()), block.native_exception)?;
     if limit == 0 {
         return Ok(result);
     }

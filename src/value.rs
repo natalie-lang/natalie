@@ -59,6 +59,10 @@ impl Value {
         self.0 == Self::TRUE.0
     }
 
+    pub(crate) fn is_boolean(self) -> bool {
+        self.0 == Self::FALSE.0 || self.is_true()
+    }
+
     pub(crate) fn as_fixnum(self) -> Option<i64> {
         (self.0 & 1 != 0).then_some((self.0 as i64) >> 1)
     }

@@ -506,6 +506,44 @@ describe 'Module' do
                )
   end
 
+  describe 'attribute definitions' do
+    it 'coerces each name once and installs names in argument order' do
+      calls = []
+      klass = Class.new
+      first = Object.new
+      first.define_singleton_method(:to_str) do
+        GC.start
+        calls << :first
+        'first'
+      end
+      second = Object.new
+      second.define_singleton_method(:to_str) do
+        GC.start
+        klass.instance_methods(false).sort.should == %i[first first=]
+        calls << :second
+        'second'
+      end
+
+      klass.attr_accessor(first, second).should == %i[first first= second second=]
+      calls.should == %i[first second]
+      obj = klass.new
+      obj.first = 10
+      obj.second = 20
+      [obj.first, obj.second].should == [10, 20]
+    end
+
+    it 'returns an empty list when given no names' do
+      klass = Class.new
+      %i[attr attr_reader attr_writer attr_accessor].each { |method| klass.send(method).should == [] }
+    end
+
+    it 'treats a trailing boolean as a name when attr receives more than two arguments' do
+      klass = Class.new
+      -> { klass.attr(:first, :second, true) }.should raise_error(TypeError)
+      klass.instance_methods(false).sort.should == %i[first second]
+    end
+  end
+
   describe 'qualified module names' do
     it 'updates nested names when their outer namespace acquires a name' do
       outer = Module.new

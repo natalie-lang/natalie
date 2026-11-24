@@ -201,12 +201,10 @@ public:
     Value name(Env *) const;
     virtual String backtrace_name() const;
 
-    ArrayObject *attr(Env *, Args &&);
-    ArrayObject *attr_reader(Env *, Args &&);
-    SymbolObject *attr_reader(Env *, Value);
-    ArrayObject *attr_writer(Env *, Args &&);
-    SymbolObject *attr_writer(Env *, Value);
-    ArrayObject *attr_accessor(Env *, Args &&);
+    static Rust::Status attr_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status attr_reader_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status attr_writer_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status attr_accessor_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     static Value attr_reader_block_fn(Env *, Value, Args &&, Block *);
     static Value attr_writer_block_fn(Env *, Value, Args &&, Block *);
