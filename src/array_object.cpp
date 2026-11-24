@@ -109,26 +109,6 @@ Value ArrayObject::ltlt(Env *env, Value arg) {
     return this;
 }
 
-Value ArrayObject::sub(Env *env, Value other) {
-    ArrayObject *other_array = other.to_ary(env);
-
-    ArrayObject *new_array = ArrayObject::create();
-    for (auto &item : *this) {
-        int found = 0;
-        for (auto &compare_item : *other_array) {
-            if ((item.send(env, "eql?"_s, { compare_item }).is_truthy() && item.send(env, "hash"_s).send(env, "eql?"_s, { compare_item.send(env, "hash"_s) }).is_truthy())
-                || item.send(env, "=="_s, { compare_item }).is_truthy()) {
-                found = 1;
-                break;
-            }
-        }
-        if (!found) {
-            new_array->push(item);
-        }
-    }
-    return new_array;
-}
-
 Value ArrayObject::sum(Env *env, Args &&args, Block *block) {
     // FIXME: this is not exactly the way ruby does it
     auto Enumerable = GlobalEnv::the()->Object()->const_fetch("Enumerable"_s).as_module();
@@ -221,16 +201,6 @@ bool ArrayObject::_flatten_in_place(Env *env, nat_int_t depth, Hashmap<ArrayObje
     }
 
     return changed;
-}
-
-Value ArrayObject::difference(Env *env, Args &&args) {
-    Value last = ArrayObject::create(m_vector);
-
-    for (size_t i = 0; i < args.size(); i++) {
-        last = last.as_array()->sub(env, args[i]);
-    }
-
-    return last;
 }
 
 Value ArrayObject::dig(Env *env, Args &&args) {

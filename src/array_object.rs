@@ -6,6 +6,8 @@ use crate::{
 };
 use core::ffi::c_void;
 
+const SMALL_ARRAY_LEN: usize = 16;
+
 #[repr(u8)]
 #[derive(Clone, Copy, PartialEq)]
 enum Comparison {
@@ -15,7 +17,7 @@ enum Comparison {
 }
 
 extern "C" {
-    fn nat_rust_array_union_convert(
+    fn nat_rust_array_stage_set_operand(
         env: *mut c_void,
         args: *const c_void,
         index: usize,
@@ -23,8 +25,15 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_array_union_handle(array: Value, handle: *mut ArrayHandle);
-    fn nat_rust_array_union_prepare(
+    fn nat_rust_array_set_handle(value: Value, handle: *mut ArrayHandle) -> bool;
+    fn nat_rust_array_set_contains(
+        env: *mut c_void,
+        hash: *mut c_void,
+        value: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_array_prepare_set(
         small: bool,
         result: *mut ArrayHandle,
         native_exception: *mut c_void,
@@ -223,6 +232,41 @@ extern "C" {
     ) -> Status;
 }
 
+fn contains_eql(array: &ArrayHandle, block: &Block, item: Value) -> RubyResult<bool> {
+    let mut index = 0;
+    while let Some(candidate) = array.get(index) {
+        if elements_equal(block.env, block.native_exception, item, candidate, Comparison::Eql)? {
+            return Ok(true);
+        }
+        index = index.wrapping_add(1);
+    }
+    Ok(false)
+}
+
+fn stage_set_operand(
+    staged: &ArrayHandle,
+    args: *const c_void,
+    index: usize,
+    block: &Block,
+) -> RubyResult<usize> {
+    let mut payload = 0;
+    let status = unsafe {
+        nat_rust_array_stage_set_operand(
+            block.env, args, index, staged.owner, block.native_exception, &mut payload,
+        )
+    };
+    Ok(read_outcome(status, payload)? as usize)
+}
+
+fn prepare_set(small: bool, block: &Block) -> RubyResult<(ArrayHandle, Value)> {
+    let mut result = ArrayHandle::null();
+    let mut payload = 0;
+    let status = unsafe {
+        nat_rust_array_prepare_set(small, &mut result, block.native_exception, &mut payload)
+    };
+    Ok((result, read_value_outcome(status, payload)?))
+}
+
 fn append_union_operand(
     operand: &ArrayHandle,
     result: &ArrayHandle,
@@ -236,15 +280,8 @@ fn append_union_operand(
 
     let mut index = 0;
     while let Some(item) = operand.get(index) {
-        let mut candidate = 0;
-        while let Some(existing) = result.get(candidate) {
-            if elements_equal(block.env, block.native_exception, item, existing, Comparison::Eql)? {
-                break;
-            }
-            candidate = candidate.wrapping_add(1);
-        }
-        if candidate == result.len() {
-            result.store(block, candidate, item)?;
+        if !contains_eql(result, block, item)? {
+            result.store(block, result.len(), item)?;
         }
         index = index.wrapping_add(1);
     }
@@ -259,31 +296,20 @@ fn union(
     count: usize,
     block: &mut Block,
 ) -> RubyResult<Value> {
-    const SMALL_ARRAY_LEN: usize = 16;
     let mut total = receiver.len();
-    let mut payload = 0;
     if let Some(other) = other {
         total = total.saturating_add(other.len());
     }
     if let Some(staged) = staged {
         let mut index = 0;
         while index < count {
-            let status = unsafe {
-                nat_rust_array_union_convert(
-                    block.env, args, index, staged.owner, block.native_exception, &mut payload,
-                )
-            };
-            total = total.saturating_add(read_outcome(status, payload)? as usize);
+            total = total.saturating_add(stage_set_operand(staged, args, index, block)?);
             index = index.wrapping_add(1);
         }
     }
 
     let small = total <= SMALL_ARRAY_LEN;
-    let mut result = ArrayHandle { owner: core::ptr::null_mut(), storage: core::ptr::null_mut() };
-    let status = unsafe {
-        nat_rust_array_union_prepare(small, &mut result, block.native_exception, &mut payload)
-    };
-    let owner = read_value_outcome(status, payload)?;
+    let (result, owner) = prepare_set(small, block)?;
     let hash = if small { core::ptr::null_mut() } else { owner.to_bits() as *mut c_void };
     append_union_operand(receiver, &result, block, hash)?;
     if let Some(other) = other {
@@ -291,9 +317,7 @@ fn union(
     }
     if let Some(staged) = staged {
         let mut index = 0;
-        while let Some(array) = staged.get(index) {
-            let mut operand = ArrayHandle { owner: core::ptr::null_mut(), storage: core::ptr::null_mut() };
-            unsafe { nat_rust_array_union_handle(array, &mut operand) };
+        while let Some(operand) = staged.get(index).and_then(ArrayHandle::from_set_value) {
             append_union_operand(&operand, &result, block, hash)?;
             index = index.wrapping_add(1);
         }
@@ -302,10 +326,119 @@ fn union(
     if small {
         return Ok(owner);
     }
+    let mut payload = 0;
     let status = unsafe {
         nat_rust_array_union_values(block.env, hash, block.native_exception, &mut payload)
     };
     read_value_outcome(status, payload)
+}
+
+fn build_set(array: &ArrayHandle, block: &mut Block) -> RubyResult<Value> {
+    let (_, hash) = prepare_set(false, block)?;
+    collect_unique(array, block, hash.to_bits() as *mut c_void)?;
+    Ok(hash)
+}
+
+fn hash_contains(hash: Value, block: &Block, item: Value) -> RubyResult<bool> {
+    let mut payload = 0;
+    let status = unsafe {
+        nat_rust_array_set_contains(
+            block.env, hash.to_bits() as *mut c_void, item, block.native_exception, &mut payload,
+        )
+    };
+    Ok(read_outcome(status, payload)? != 0)
+}
+
+fn excluded_by_operands(staged: &ArrayHandle, block: &Block, item: Value) -> RubyResult<bool> {
+    let mut index = 0;
+    while let Some(operand) = staged.get(index) {
+        let found = if let Some(array) = ArrayHandle::from_set_value(operand) {
+            contains_eql(&array, block, item)?
+        } else {
+            hash_contains(operand, block, item)?
+        };
+        if found {
+            return Ok(true);
+        }
+        index = index.wrapping_add(1);
+    }
+    Ok(false)
+}
+
+fn difference(
+    receiver: &ArrayHandle,
+    other: Option<&ArrayHandle>,
+    staged: Option<&ArrayHandle>,
+    args: *const c_void,
+    count: usize,
+    block: &mut Block,
+) -> RubyResult<Value> {
+    let (result, owner) = prepare_set(true, block)?;
+    let large_receiver = receiver.len() > SMALL_ARRAY_LEN;
+    let mut other_hash = None;
+    if let Some(other) = other {
+        if large_receiver && other.len() > SMALL_ARRAY_LEN {
+            other_hash = Some(build_set(other, block)?);
+        }
+    }
+    if let Some(staged) = staged {
+        let mut index = 0;
+        while index < count {
+            let length = stage_set_operand(staged, args, index, block)?;
+            if large_receiver && length > SMALL_ARRAY_LEN {
+                if let Some(array) = staged.get(index).and_then(ArrayHandle::from_set_value) {
+                    let hash = build_set(&array, block)?;
+                    staged.store(block, index, hash)?;
+                }
+            }
+            index = index.wrapping_add(1);
+        }
+    }
+
+    let mut index = 0;
+    while let Some(item) = receiver.get(index) {
+        let excluded = if let Some(hash) = other_hash {
+            hash_contains(hash, block, item)?
+        } else if let Some(other) = other {
+            contains_eql(other, block, item)?
+        } else if let Some(staged) = staged {
+            excluded_by_operands(staged, block, item)?
+        } else {
+            false
+        };
+        if !excluded {
+            // Binary subtraction reads the slot again after a hash lookup.
+            let item = if other_hash.is_some() {
+                receiver.get(index).unwrap_or(Value::NIL)
+            } else {
+                item
+            };
+            result.store(block, result.len(), item)?;
+        }
+        index = index.wrapping_add(1);
+    }
+    Ok(owner)
+}
+
+/// # Safety
+/// The receiver, environment, and any non-null handles must stay live.
+/// For a variadic call, the staged array must be empty and the argument
+/// frame must contain count entries. Both outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_difference(
+    env: *mut c_void,
+    native_exception: *mut c_void,
+    receiver: *const ArrayHandle,
+    other: *const ArrayHandle,
+    staged: *const ArrayHandle,
+    args: *const c_void,
+    count: usize,
+    payload: *mut u64,
+) -> Status {
+    let mut block = unsafe { Block::new(env, core::ptr::null_mut(), native_exception) };
+    let (receiver, other, staged) = unsafe { (&*receiver, other.as_ref(), staged.as_ref()) };
+    let result = difference(receiver, other, staged, args, count, &mut block);
+    unsafe { write_value_outcome(result, payload) }
 }
 
 /// # Safety
@@ -671,6 +804,15 @@ pub(crate) struct ArrayHandle {
 }
 
 impl ArrayHandle {
+    fn null() -> Self {
+        Self { owner: core::ptr::null_mut(), storage: core::ptr::null_mut() }
+    }
+
+    fn from_set_value(value: Value) -> Option<Self> {
+        let mut handle = Self::null();
+        unsafe { nat_rust_array_set_handle(value, &mut handle) }.then_some(handle)
+    }
+
     fn len(&self) -> usize {
         unsafe { (*self.storage).len() }
     }

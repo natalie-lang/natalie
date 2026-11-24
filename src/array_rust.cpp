@@ -1204,7 +1204,7 @@ Value ArrayObject::uniq_in_place(Env *env, Block *block) {
 
 extern "C" Rust::Status nat_rust_array_union(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const ArrayHandle *, const Args *, size_t, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_array_union_convert(Env *env, const Args *args, size_t index, ArrayObject *staged, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_array_stage_set_operand(Env *env, const Args *args, size_t index, ArrayObject *staged, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         auto *source = (*args)[index].to_ary(env);
         staged->push(source);
@@ -1213,11 +1213,15 @@ extern "C" Rust::Status nat_rust_array_union_convert(Env *env, const Args *args,
         native_exception, payload);
 }
 
-extern "C" void nat_rust_array_union_handle(uint64_t array, ArrayHandle *handle) noexcept {
-    *handle = ArrayHandle::from(nat_llvm_unpack(array).as_array());
+extern "C" bool nat_rust_array_set_handle(uint64_t operand, ArrayHandle *handle) noexcept {
+    auto value = nat_llvm_unpack(operand);
+    if (!value.is_array())
+        return false;
+    *handle = ArrayHandle::from(value.as_array());
+    return true;
 }
 
-extern "C" Rust::Status nat_rust_array_union_prepare(bool small, ArrayHandle *result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_array_prepare_set(bool small, ArrayHandle *result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         if (!small)
             return nat_llvm_pack(HashObject::create());
@@ -1249,6 +1253,34 @@ Value ArrayObject::union_of(Env *env, Args &&args) {
         return union_arrays(env, receiver, nullptr, nullptr, nullptr, 0);
     auto staged = ArrayHandle::from(ArrayObject::create(args.size()));
     return union_arrays(env, receiver, nullptr, &staged, &args, args.size());
+}
+
+extern "C" Rust::Status nat_rust_array_difference(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const ArrayHandle *, const Args *, size_t, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_array_set_contains(Env *env, HashObject *hash, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return hash->has_key(env, nat_llvm_unpack(value)); }, native_exception, payload);
+}
+
+static Value difference_arrays(Env *env, const ArrayHandle &receiver, const ArrayHandle *other, const ArrayHandle *staged, const Args *args, size_t count) {
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_array_difference(env, &native_exception, &receiver, other, staged, args, count, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
+Value ArrayObject::sub(Env *env, Value other) {
+    auto *converted = other.to_ary(env);
+    if (converted->is_empty())
+        return ArrayObject::create(m_vector);
+    auto right = ArrayHandle::from(converted);
+    return difference_arrays(env, ArrayHandle::from(this), &right, nullptr, nullptr, 0);
+}
+
+Value ArrayObject::difference(Env *env, Args &&args) {
+    if (args.size() == 0)
+        return ArrayObject::create(m_vector);
+    auto staged = ArrayHandle::from(ArrayObject::create(args.size()));
+    return difference_arrays(env, ArrayHandle::from(this), nullptr, &staged, &args, args.size());
 }
 
 Value ArrayObject::sort(Env *env, Block *block) {

@@ -2391,6 +2391,41 @@ describe 'array' do
     end
   end
 
+  describe '#difference' do
+    it 'keeps values that are == but have different eql? identities' do
+      ([1, 1, 2] - [1.0, 2]).should == [1, 1]
+      [1, 1, 2].difference([1.0], [2]).should == [1, 1]
+    end
+
+    it 'coerces the operands before scanning the receiver' do
+      receiver = [1, 2]
+      first = [1]
+      second = Object.new
+      second.define_singleton_method(:to_ary) do
+        receiver << 3
+        first.replace([2])
+        [3]
+      end
+
+      receiver.difference(first, second).should == [1]
+    end
+
+    it 're-reads the receiver slot after a hash lookup in binary subtraction' do
+      exclusions = [0] * 17
+      receiver = [1] * 17
+      item = Object.new
+      item.define_singleton_method(:hash) do
+        receiver[0] = :replacement
+        42
+      end
+      receiver[0] = item
+
+      (receiver - exclusions).first.should == :replacement
+      receiver[0] = item
+      receiver.difference(exclusions).first.should equal(item)
+    end
+  end
+
   describe '#union' do
     it 'removes duplicates when called without arguments' do
       [1, 1, 2, 1.0].union.should == [1, 2, 1.0]
