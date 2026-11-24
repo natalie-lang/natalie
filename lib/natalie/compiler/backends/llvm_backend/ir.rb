@@ -29,7 +29,7 @@ module Natalie
           declare i64 @nat_llvm_array_shift(i64)
           declare i64 @nat_llvm_array_pop(i64)
           declare i64 @nat_llvm_object_class()
-          declare i64 @nat_llvm_const(ptr, i64, i64, ptr, i32, i32)
+          declare i32 @nat_llvm_const_checked(ptr, i64, i64, ptr, i32, i32, ptr)
           declare i32 @nat_llvm_send_checked(ptr, i64, i64, ptr, i64, ptr, i32, i32, ptr, i64, i64, ptr)
           declare void @nat_llvm_build_vars(ptr, i64)
           declare void @nat_llvm_grow_vars(ptr, i64)

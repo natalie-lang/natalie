@@ -421,20 +421,36 @@ Optional<Value> Object::const_find(Env *env, Value ns, SymbolObject *name, Const
 }
 
 Optional<Value> Object::const_find_with_autoload(Env *env, Value ns, Value self, SymbolObject *name, ConstLookupSearchMode search_mode, ConstLookupFailureMode failure_mode) {
-    ModuleObject *found_in_module = nullptr;
-    auto constant = find_constant(env, ns, name, search_mode, &found_in_module);
+    Optional<Value> result;
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = const_find_with_autoload_checked(env, ns, self, name, search_mode, failure_mode, &result, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
+    return result;
+}
 
-    if (!constant) {
-        auto scope_module = get_scope_module_else_object_class(env, ns, search_mode);
-        return scope_module->handle_missing_constant(env, name, failure_mode);
-    }
-
-    if (constant->needs_load()) {
-        assert(found_in_module);
-        constant->autoload(env, self, found_in_module);
-    }
-
-    return const_find(env, ns, name, search_mode, failure_mode);
+Rust::Status Object::const_find_with_autoload_checked(Env *env, Value ns, Value self, SymbolObject *name, ConstLookupSearchMode search_mode, ConstLookupFailureMode failure_mode, Optional<Value> *result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        ModuleObject *found_in_module = nullptr;
+        auto constant = find_constant(env, ns, name, search_mode, &found_in_module);
+        if (constant) {
+            if (constant->needs_load()) {
+                assert(found_in_module);
+                auto status = constant->autoload_checked(env, self, found_in_module, native_exception, payload);
+                if (status != Rust::Status::Ok)
+                    return status;
+            }
+            constant = find_constant(env, ns, name, search_mode, nullptr);
+        }
+        if (!constant) {
+            auto scope_module = get_scope_module_else_object_class(env, ns, search_mode);
+            return scope_module->handle_missing_constant_checked(env, name, failure_mode, result, native_exception, payload);
+        }
+        *result = constant->value();
+        *payload = NIL_VALUE;
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
 }
 
 Value Object::const_fetch(Value ns, SymbolObject *name) {

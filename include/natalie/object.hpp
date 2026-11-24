@@ -94,6 +94,7 @@ public:
 
     static Optional<Value> const_find(Env *, Value, SymbolObject *, ConstLookupSearchMode = ConstLookupSearchMode::Strict, ConstLookupFailureMode = ConstLookupFailureMode::ConstMissing);
     static Optional<Value> const_find_with_autoload(Env *, Value, Value, SymbolObject *, ConstLookupSearchMode = ConstLookupSearchMode::Strict, ConstLookupFailureMode = ConstLookupFailureMode::ConstMissing);
+    static Rust::Status const_find_with_autoload_checked(Env *, Value, Value, SymbolObject *, ConstLookupSearchMode, ConstLookupFailureMode, Optional<Value> *, std::exception_ptr *, uint64_t *) noexcept;
 
     static Value const_fetch(Value, SymbolObject *);
     static Value const_set(Env *, Value, SymbolObject *, Value);

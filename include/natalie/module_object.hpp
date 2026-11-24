@@ -70,6 +70,7 @@ public:
     Value is_autoload(Env *, Value) const;
 
     Optional<Value> handle_missing_constant(Env *, Value, ConstLookupFailureMode);
+    Rust::Status handle_missing_constant_checked(Env *, Value, ConstLookupFailureMode, Optional<Value> *, std::exception_ptr *, uint64_t *) noexcept;
 
     Constant *get_constant(SymbolObject *, ModuleObject **found_in_module);
 

@@ -2096,6 +2096,36 @@ class CompilerTest < Minitest::Test
     end
   end
 
+  def test_compiled_constant_reads_return_checked_autoload_and_missing_exits
+    Dir.mktmpdir('natalie-llvm-autoload') do |dir|
+      file = File.join(dir, 'exit.rb')
+      File.write(file, 'throw :constant_exit, :from_autoload')
+      code = <<~RUBY
+        module LazyRead
+          autoload :Answer, #{file.inspect}
+
+          def self.const_missing(name)
+            throw :constant_exit, name
+          end
+        end
+        p catch(:constant_exit) {
+          begin
+            LazyRead::Answer
+          ensure
+            GC.start
+            puts :cleanup
+          end
+        }
+        p LazyRead.autoload?(:Answer) == #{file.inspect}
+        p catch(:constant_exit) { LazyRead::Missing }
+      RUBY
+      assert_program(code, "cleanup\n:from_autoload\ntrue\n:Missing\n")
+      ir, stderr, status = run_cli('--emit-llvm', '-e', code)
+      assert status.success?, stderr
+      assert_includes ir, 'call i32 @nat_llvm_const_checked'
+    end
+  end
+
   def test_autoload_shares_require_state_and_preserves_caller_locals
     Dir.mktmpdir('natalie-llvm-autoload') do |dir|
       file = File.join(dir, 'shared.rb')

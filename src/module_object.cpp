@@ -339,20 +339,40 @@ Value ModuleObject::is_autoload(Env *env, Value name) const {
 }
 
 Optional<Value> ModuleObject::handle_missing_constant(Env *env, Value name, ConstLookupFailureMode failure_mode) {
-    if (failure_mode == ConstLookupFailureMode::None)
-        return Optional<Value>();
+    Optional<Value> result;
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = handle_missing_constant_checked(env, name, failure_mode, &result, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
+    return result;
+}
 
-    if (failure_mode == ConstLookupFailureMode::Raise) {
-        auto name_str = name.to_s(env);
-        auto message = this == GlobalEnv::the()->Object()
-            ? String::format("uninitialized constant {}", name_str->string())
-            : String::format("uninitialized constant {}::{}", inspect_module(), name_str->string());
-        if (name.is_symbol())
-            env->raise_name_error(name.as_symbol(), std::move(message));
-        env->raise_name_error(name_str, std::move(message));
-    }
+Rust::Status ModuleObject::handle_missing_constant_checked(Env *env, Value name, ConstLookupFailureMode failure_mode, Optional<Value> *result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        if (failure_mode == ConstLookupFailureMode::None) {
+            *result = Optional<Value>();
+            *payload = NIL_VALUE;
+            return Rust::Status::Ok;
+        }
 
-    return send(env, "const_missing"_s, { name });
+        if (failure_mode == ConstLookupFailureMode::Raise) {
+            auto name_str = name.to_s(env);
+            auto message = this == GlobalEnv::the()->Object()
+                ? String::format("uninitialized constant {}", name_str->string())
+                : String::format("uninitialized constant {}::{}", inspect_module(), name_str->string());
+            if (name.is_symbol())
+                env->raise_name_error(name.as_symbol(), std::move(message));
+            env->raise_name_error(name_str, std::move(message));
+        }
+
+        Rust::CheckedExit exit;
+        auto value = send(env, "const_missing"_s, { name }, nullptr, MethodVisibility::Private, {}, &exit);
+        if (exit.status == Rust::Status::Ok)
+            *result = value;
+        *payload = exit.payload;
+        return exit.status;
+    },
+        native_exception, payload);
 }
 
 ClassObject *ModuleObject::as_class() { return static_cast<ClassObject *>(this); }

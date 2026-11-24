@@ -58,10 +58,17 @@ extern "C" uint64_t nat_llvm_object_class() {
     return nat_llvm_pack(GlobalEnv::the()->Object());
 }
 
-extern "C" uint64_t nat_llvm_const(Env *env, uint64_t namespace_bits, uint64_t self_bits, const char *name, int strict, int raise) {
+extern "C" Rust::Status nat_llvm_const_checked(Env *env, uint64_t namespace_bits, uint64_t self_bits, const char *name, int strict, int raise, uint64_t *payload) {
     auto search = strict ? Object::ConstLookupSearchMode::Strict : Object::ConstLookupSearchMode::NotStrict;
     auto failure = raise ? Object::ConstLookupFailureMode::Raise : Object::ConstLookupFailureMode::ConstMissing;
-    return nat_llvm_pack(Object::const_find_with_autoload(env, nat_llvm_unpack(namespace_bits), nat_llvm_unpack(self_bits), SymbolObject::intern(name), search, failure).value());
+    Optional<Value> result;
+    std::exception_ptr native_exception;
+    auto status = Object::const_find_with_autoload_checked(env, nat_llvm_unpack(namespace_bits), nat_llvm_unpack(self_bits), SymbolObject::intern(name), search, failure, &result, &native_exception, payload);
+    if (status == Rust::Status::NativeException)
+        std::rethrow_exception(native_exception);
+    if (status == Rust::Status::Ok)
+        *payload = nat_llvm_pack(result.value());
+    return status;
 }
 
 using ArgFrameCallback = Rust::Status (*)(void *, size_t, size_t, bool, std::exception_ptr *, uint64_t *) noexcept;
