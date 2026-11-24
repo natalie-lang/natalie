@@ -3,7 +3,8 @@ use crate::{
     read_outcome, read_value_outcome, write_value_outcome, RubyExit, RubyResult,
     Status, Value,
 };
-use core::ffi::c_void;
+use core::ffi::{c_char, c_void};
+use core::ptr::null_mut;
 
 type Callback = unsafe extern "C" fn(
     *mut c_void,
@@ -15,7 +16,22 @@ type Callback = unsafe extern "C" fn(
     *mut u64,
 ) -> Status;
 
+type LoadedFile = unsafe extern "C" fn(
+    *mut c_void, Value, *mut c_void, *mut c_void, *mut u64,
+) -> Status;
+
 extern "C" {
+    fn nat_rust_prepare_load(
+        env: *mut c_void, path: *const c_char, require_once: bool, filename: *mut *mut c_void,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_execute_loaded_file(
+        env: *mut c_void, path: *const c_char, body: LoadedFile,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_cancel_loaded_file(
+        env: *mut c_void, filename: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
     fn nat_rust_call_region(
         env: *mut c_void,
         receiver: Value,
@@ -30,6 +46,10 @@ extern "C" {
     fn nat_rust_set_rescued(rescued: bool);
 }
 
+unsafe fn is_file_return(exit: &RubyExit, point: i64) -> bool {
+    matches!(*exit, RubyExit::Exception(exception) if unsafe { matches_jump(exception, point) })
+}
+
 /// # Safety
 ///
 /// When the status is a Ruby exception, the payload points to a live exception.
@@ -39,8 +59,45 @@ pub(crate) unsafe extern "C" fn nat_rust_matches_file_return(
     payload: u64,
     point: i64,
 ) -> bool {
-    matches!(read_outcome(status, payload), Err(RubyExit::Exception(exception))
-        if unsafe { matches_jump(exception, point) })
+    matches!(read_outcome(status, payload), Err(exit) if unsafe { is_file_return(&exit, point) })
+}
+
+/// # Safety
+///
+/// The bridge supplies a live environment, path, file body, and outcome slots.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_load_file(
+    env: *mut c_void, path: *const c_char, body: LoadedFile, require_once: bool, return_point: i64,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut filename = null_mut();
+        let mut detail = 0;
+        let status = unsafe {
+            nat_rust_prepare_load(env, path, require_once, &mut filename, native_exception, &mut detail)
+        };
+        if !read_value_outcome(status, detail)?.is_truthy() {
+            return Ok(Value::from_bool(false));
+        }
+
+        unsafe { payload.write(Value::NIL.to_bits()) };
+        let status = unsafe { nat_rust_execute_loaded_file(env, path, body, native_exception, payload) };
+        match read_outcome(status, unsafe { *payload }) {
+            Ok(_) => Ok(Value::from_bool(true)),
+            Err(exit) if unsafe { is_file_return(&exit, return_point) } => Ok(Value::from_bool(true)),
+            Err(exit) => {
+                if require_once {
+                    // Leave the original exit in the caller's GC-visible slot during rollback.
+                    let status = unsafe {
+                        nat_rust_cancel_loaded_file(env, filename, native_exception, &mut detail)
+                    };
+                    read_outcome(status, detail)?;
+                }
+                Err(exit)
+            }
+        }
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 // Keep these values in sync with the LLVM switch and C++ bridge.

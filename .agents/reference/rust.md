@@ -357,7 +357,10 @@ boundary.
 - Rust owns the required-file table and updates `$LOADED_FEATURES`.
   The native bridge holds the GC lock across the initial lookup and
   registration. On a failed require, Rust removes the table entry and
-  compacts the loaded-features array in place.
+  compacts the loaded-features array in place. Rust handles file-level
+  returns and propagates other checked exits after rollback. The native
+  bridge constructs the file's environment and argument frame and invokes
+  the compiled body.
 - Modules own Rust constant tables keyed by interned symbol identity.
   Included modules share their owner's table. A module copy gets its own
   table, with the original constant cells traced from both tables.
