@@ -74,7 +74,7 @@ Value IoObject::initialize(Env *env, Args &&args, Block *block) {
     m_autoclose = wanted_flags.autoclose();
     m_path = wanted_flags.path();
     if (block)
-        env->warn("{}::new() does not take block; use {}::open() instead", m_klass->inspect_module(), m_klass->inspect_module());
+        env->warn("{}::new() does not take block; use {}::open() instead", klass()->inspect_module(), klass()->inspect_module());
     return this;
 }
 
@@ -141,7 +141,7 @@ Value IoObject::dup(Env *env) const {
     auto dup_fd = ::dup(fileno(env));
     if (dup_fd < 0)
         env->raise_errno();
-    auto dup_obj = _new(env, m_klass, { Value::integer(dup_fd) }, nullptr).as_io();
+    auto dup_obj = _new(env, klass(), { Value::integer(dup_fd) }, nullptr).as_io();
     dup_obj->set_close_on_exec(env, Value::True());
     dup_obj->autoclose(env, Value::True());
     return dup_obj;
@@ -1556,7 +1556,7 @@ Value IoObject::reopen(Env *env, Value first, Optional<Value> second) {
             }
 
             m_fmode = other_io->m_fmode;
-            m_klass = other_io->klass();
+            set_klass(other_io->klass());
             if (other_io->m_path)
                 m_path = other_io->m_path;
 

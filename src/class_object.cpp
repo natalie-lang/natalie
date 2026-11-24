@@ -180,7 +180,7 @@ ClassObject *ClassObject::bootstrap_class_class(Env *env) {
     ClassObject *Class = new ClassObject {
         reinterpret_cast<ClassObject *>(-1)
     };
-    Class->m_klass = Class;
+    Class->set_klass(Class);
     nat_rust_mark_class_initialized(&Class->m_class_data, Type::Class);
     Class->set_name("Class");
     return Class;
@@ -188,7 +188,7 @@ ClassObject *ClassObject::bootstrap_class_class(Env *env) {
 
 ClassObject *ClassObject::bootstrap_basic_object(Env *env, ClassObject *Class) {
     ClassObject *BasicObject = ClassObject::create();
-    BasicObject->m_klass = Class;
+    BasicObject->set_klass(Class);
     nat_rust_mark_class_initialized(&BasicObject->m_class_data, Type::Object);
     BasicObject->set_name("BasicObject");
     auto singleton = ClassObject::create(Class);

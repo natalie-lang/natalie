@@ -170,11 +170,11 @@ Value ExceptionObject::exception(Env *env, Optional<Value> val) {
 bool ExceptionObject::eq(Env *env, Value other) {
     if (!other.is_exception()) return false;
     auto exc = other.as_exception();
-    return m_klass == exc->m_klass && message(env).send(env, "=="_s, { exc->message(env) }).is_truthy() && backtrace(env).send(env, "=="_s, { exc->backtrace(env) }).is_truthy();
+    return klass() == exc->klass() && message(env).send(env, "=="_s, { exc->message(env) }).is_truthy() && backtrace(env).send(env, "=="_s, { exc->backtrace(env) }).is_truthy();
 }
 
 Value ExceptionObject::inspect(Env *env) {
-    auto klassname = m_klass->inspect_module();
+    auto klassname = klass()->inspect_module();
     auto msgstr = send(env, "to_s"_s);
     msgstr.assert_type(env, Object::Type::String, "String");
     if (msgstr.as_string()->is_empty())
@@ -186,7 +186,7 @@ Value ExceptionObject::inspect(Env *env) {
 
 StringObject *ExceptionObject::to_s(Env *env) {
     if (m_data.message.is_nil()) {
-        return StringObject::create(m_klass->inspect_module());
+        return StringObject::create(klass()->inspect_module());
     } else if (m_data.message.is_string()) {
         return m_data.message.as_string();
     }

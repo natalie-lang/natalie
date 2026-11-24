@@ -200,6 +200,10 @@ boundary.
 - Rust dispatches instance-variable table operations for compiled,
   reflective, and native callers, including name enumeration and missing
   removal. The bridge holds the GC lock and checks names and mutability.
+- The common object payload holds the class link, type tag, singleton class,
+  frozen flag, and ivar table. Rust initializes, copies, moves, and traces
+  the payload and releases its table on destruction. Native accessors read
+  the shared layout directly. Rust propagates freezing along singleton links.
 - `Kernel#define_singleton_method` shares Rust's body classification and
   owner validation. A copied method runs with the new singleton receiver.
 - Rust selects the owner and installs method aliases with the original

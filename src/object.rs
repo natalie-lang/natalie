@@ -1,11 +1,137 @@
 use crate::{
     class_object::{create_singleton_cell, initialize_subclass},
+    instance_variables::{nat_rust_ivar_table_copy, nat_rust_ivar_table_drop, nat_rust_trace_ivars, InstanceVariables},
     module_object::make_method_alias,
-    nat_rust_run_block_with_args, read_outcome, read_value_outcome, write_value_outcome,
+    nat_rust_run_block_with_args, nat_rust_visit_cell, read_outcome, read_value_outcome, write_value_outcome,
     Block, EvalScopeGuard, RubyResult, Status, Value,
 };
 use core::ffi::{c_int, c_void};
 use core::mem::MaybeUninit;
+use core::ptr::null_mut;
+
+// Shared with object.hpp while the C++ accessors still read this payload.
+#[repr(C)]
+pub(crate) struct ObjectData {
+    klass: *mut c_void,
+    object_type: c_int,
+    singleton_class: *mut c_void,
+    frozen: bool,
+    ivars: *mut InstanceVariables,
+}
+
+const _: () = assert!(core::mem::size_of::<ObjectData>() == 40);
+const _: () = assert!(core::mem::align_of::<ObjectData>() == 8);
+const _: () = assert!(core::mem::offset_of!(ObjectData, klass) == 0);
+const _: () = assert!(core::mem::offset_of!(ObjectData, object_type) == 8);
+const _: () = assert!(core::mem::offset_of!(ObjectData, singleton_class) == 16);
+const _: () = assert!(core::mem::offset_of!(ObjectData, frozen) == 24);
+const _: () = assert!(core::mem::offset_of!(ObjectData, ivars) == 32);
+
+const COLLECTED: c_int = 0;
+
+impl ObjectData {
+    fn new(klass: *mut c_void, object_type: c_int) -> Self {
+        Self { klass, object_type, singleton_class: null_mut(), frozen: false, ivars: null_mut() }
+    }
+}
+
+/// # Safety
+///
+/// The destination must be writable storage for the object payload.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_init_object_data(
+    data: *mut ObjectData, klass: *mut c_void, object_type: c_int,
+) {
+    unsafe { data.write(ObjectData::new(klass, object_type)) };
+}
+
+/// # Safety
+///
+/// The source must be live, protected by the GC lock, and distinct from the
+/// uninitialized destination.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_copy_object_data(data: *mut ObjectData, source: *const ObjectData) {
+    let source = unsafe { &*source };
+    let mut copy = ObjectData::new(source.klass, source.object_type);
+    copy.ivars = unsafe { nat_rust_ivar_table_copy(source.ivars) };
+    unsafe { data.write(copy) };
+}
+
+/// # Safety
+///
+/// Both payloads must be distinct, live, and protected by the GC lock.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_move_object_data(data: *mut ObjectData, source: *mut ObjectData) {
+    let (data, source) = unsafe { (&mut *data, &mut *source) };
+    unsafe { nat_rust_ivar_table_drop(data.ivars) };
+    data.object_type = source.object_type;
+    data.singleton_class = source.singleton_class;
+    data.frozen = source.frozen;
+    data.ivars = source.ivars;
+    *source = ObjectData::new(source.klass, COLLECTED);
+}
+
+/// # Safety
+///
+/// The destination is live and the source is null or live. The caller holds
+/// the GC lock. Both pointers may refer to the same object.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_copy_object_ivars(data: *mut ObjectData, source: *const ObjectData) {
+    let source = unsafe { source.as_ref() }.map_or(null_mut(), |source| source.ivars);
+    let copy = unsafe { nat_rust_ivar_table_copy(source) };
+    let data = unsafe { &mut *data };
+    unsafe { nat_rust_ivar_table_drop(data.ivars) };
+    data.ivars = copy;
+}
+
+/// # Safety
+///
+/// The payload must be live and exclusively available to the destructor.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_dispose_object_data(data: *mut ObjectData) {
+    let data = unsafe { &mut *data };
+    data.object_type = COLLECTED;
+    unsafe { nat_rust_ivar_table_drop(data.ivars) };
+    data.ivars = null_mut();
+}
+
+/// # Safety
+///
+/// The object data and its singleton-class chain must be live and writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_freeze_object_data(mut data: *mut ObjectData) {
+    loop {
+        let current = unsafe { &mut *data };
+        current.frozen = true;
+        if current.singleton_class.is_null() {
+            break;
+        }
+        data = unsafe { nat_rust_singleton_object_data(current.singleton_class) }.cast();
+    }
+}
+
+/// # Safety
+///
+/// The data and visitor must be live and the outcome slots writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_trace_object_data(
+    data: *const ObjectData, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let data = unsafe { &*data };
+    let status = unsafe { nat_rust_visit_cell(visitor, data.klass, native_exception, payload) };
+    if !matches!(status, Status::Ok) {
+        return status;
+    }
+    let status = unsafe { nat_rust_visit_cell(visitor, data.singleton_class, native_exception, payload) };
+    if !matches!(status, Status::Ok) {
+        return status;
+    }
+    unsafe { nat_rust_trace_ivars(data.ivars, visitor, native_exception, payload) }
+}
+
+extern "C" {
+    fn nat_rust_singleton_object_data(singleton: *mut c_void) -> *mut c_void;
+}
 
 #[repr(C)]
 struct AllocationTraits {

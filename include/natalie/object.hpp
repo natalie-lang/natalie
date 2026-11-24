@@ -18,6 +18,15 @@ namespace Natalie {
 namespace Rust {
     struct InstanceVariables;
     enum class IvarOperation : uint32_t;
+
+    // Shared with src/object.rs for the native object accessors.
+    struct ObjectData {
+        ClassObject *klass;
+        ObjectType type;
+        ClassObject *singleton_class;
+        bool frozen;
+        InstanceVariables *ivars;
+    };
 }
 
 extern "C" {
@@ -26,6 +35,7 @@ extern "C" {
 
 extern "C" Rust::Status nat_rust_allocate_object_cell(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_access_ivar(Env *, Object *, SymbolObject *, uint64_t, Rust::IvarOperation, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" void *nat_rust_singleton_object_data(ClassObject *) noexcept;
 
 class Object : public Cell {
 public:
@@ -78,14 +88,14 @@ public:
     static Value allocate(Env *, Value, Args &&, Block *);
     static Rust::Status allocate_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
-    Type type() const { return m_type; }
-    ClassObject *klass() const { return m_klass; }
+    Type type() const { return m_data.type; }
+    ClassObject *klass() const { return m_data.klass; }
 
     static Value initialize(Env *, Value);
 
     static SymbolObject *to_instance_variable_name(Env *, Value);
 
-    ClassObject *singleton_class() const { return m_singleton_class; }
+    ClassObject *singleton_class() const { return m_data.singleton_class; }
     static ClassObject *singleton_class(Env *, Value);
     static Rust::Status singleton_class_checked(Env *, Value, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status singleton_class_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
@@ -191,7 +201,7 @@ public:
     bool is_main_object() const { return this == GlobalEnv::the()->main_obj(); }
 
     void freeze();
-    bool is_frozen() const { return m_type == Type::Float || m_frozen; }
+    bool is_frozen() const { return type() == Type::Float || m_data.frozen; }
 
     static bool not_truthy(Value self) {
         return self.is_falsey();
@@ -219,36 +229,21 @@ public:
     virtual String dbg_inspect(int indent = 0) const override;
 
 protected:
-    Object()
-        : m_klass { GlobalEnv::the()->Object() } { }
-
-    Object(ClassObject *klass)
-        : m_klass { klass } {
-        assert(klass);
-    }
-
-    Object(Type type)
-        : m_type { type } { }
-
-    Object(Type type, ClassObject *klass)
-        : m_klass { klass }
-        , m_type { type } {
-        assert(klass);
-    }
-
+    Object();
+    Object(ClassObject *);
+    Object(Type);
+    Object(Type, ClassObject *);
     Object(const Object &);
 
-    ClassObject *m_klass { nullptr };
+    void set_klass(ClassObject *klass) { m_data.klass = klass; }
 
 private:
     friend Rust::Status nat_rust_allocate_object_cell(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
     friend Rust::Status nat_rust_access_ivar(Env *, Object *, SymbolObject *, uint64_t, Rust::IvarOperation, std::exception_ptr *, uint64_t *) noexcept;
+    friend void *nat_rust_singleton_object_data(ClassObject *) noexcept;
     static Optional<Value> create_instance(ClassObject *);
 
-    Type m_type { Type::Object };
-    ClassObject *m_singleton_class { nullptr };
-    bool m_frozen { false };
-    Rust::InstanceVariables *m_ivars { nullptr };
+    Rust::ObjectData m_data;
 };
 
 }

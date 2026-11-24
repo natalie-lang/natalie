@@ -7,39 +7,51 @@
 
 namespace Natalie {
 
-extern "C" void nat_rust_ivar_table_drop(Rust::InstanceVariables *) noexcept;
-extern "C" Rust::InstanceVariables *nat_rust_ivar_table_copy(const Rust::InstanceVariables *) noexcept;
-extern "C" Rust::Status nat_rust_access_ivar_table(Env *, Rust::InstanceVariables **, SymbolObject *, uint64_t, Rust::IvarOperation, std::exception_ptr *, uint64_t *) noexcept;
-extern "C" Rust::Status nat_rust_trace_ivars(const Rust::InstanceVariables *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
+static_assert(sizeof(Rust::ObjectData) == 40 && alignof(Rust::ObjectData) == 8);
+static_assert(offsetof(Rust::ObjectData, klass) == 0 && offsetof(Rust::ObjectData, type) == 8);
+static_assert(offsetof(Rust::ObjectData, singleton_class) == 16 && offsetof(Rust::ObjectData, frozen) == 24);
+static_assert(offsetof(Rust::ObjectData, ivars) == 32 && static_cast<int>(ObjectType::Collected) == 0);
 
-Object::Object(const Object &other)
-    : m_klass { other.m_klass }
-    , m_type { other.m_type }
-    , m_singleton_class { nullptr } {
+extern "C" void nat_rust_init_object_data(Rust::ObjectData *, ClassObject *, ObjectType) noexcept;
+extern "C" void nat_rust_copy_object_data(Rust::ObjectData *, const Rust::ObjectData *) noexcept;
+extern "C" void nat_rust_move_object_data(Rust::ObjectData *, Rust::ObjectData *) noexcept;
+extern "C" void nat_rust_copy_object_ivars(Rust::ObjectData *, const Rust::ObjectData *) noexcept;
+extern "C" void nat_rust_dispose_object_data(Rust::ObjectData *) noexcept;
+extern "C" void nat_rust_freeze_object_data(Rust::ObjectData *) noexcept;
+extern "C" Rust::Status nat_rust_trace_object_data(const Rust::ObjectData *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_access_ivar_table(Env *, Rust::InstanceVariables **, SymbolObject *, uint64_t, Rust::IvarOperation, std::exception_ptr *, uint64_t *) noexcept;
+
+Object::Object() {
+    nat_rust_init_object_data(&m_data, GlobalEnv::the()->Object(), Type::Object);
+}
+
+Object::Object(ClassObject *klass)
+    : Object { Type::Object, klass } { }
+
+Object::Object(Type type) {
+    nat_rust_init_object_data(&m_data, nullptr, type);
+}
+
+Object::Object(Type type, ClassObject *klass) {
+    assert(klass);
+    nat_rust_init_object_data(&m_data, klass, type);
+}
+
+Object::Object(const Object &other) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    m_ivars = nat_rust_ivar_table_copy(other.m_ivars);
+    nat_rust_copy_object_data(&m_data, &other.m_data);
 }
 
 Object &Object::operator=(Object &&other) {
-    if (this == &other)
-        return *this;
-
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    m_type = other.m_type;
-    m_singleton_class = other.m_singleton_class;
-    m_frozen = other.m_frozen;
-    nat_rust_ivar_table_drop(m_ivars);
-    m_ivars = other.m_ivars;
-    other.m_type = Type::Collected;
-    other.m_singleton_class = nullptr;
-    other.m_frozen = false;
-    other.m_ivars = nullptr;
+    if (this != &other) {
+        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+        nat_rust_move_object_data(&m_data, &other.m_data);
+    }
     return *this;
 }
 
 Object::~Object() {
-    m_type = Type::Collected;
-    nat_rust_ivar_table_drop(m_ivars);
+    nat_rust_dispose_object_data(&m_data);
 }
 
 Optional<Value> Object::create_instance(ClassObject *klass) {
@@ -52,7 +64,7 @@ Optional<Value> Object::create_instance(ClassObject *klass) {
 
     case Object::Type::Array:
         obj = ArrayObject::create();
-        obj->m_klass = klass;
+        obj->set_klass(klass);
         break;
 
     case Object::Type::Class:
@@ -283,7 +295,7 @@ SymbolObject *Object::to_instance_variable_name(Env *env, Value name) {
 void Object::set_singleton_class(ClassObject *klass) {
     klass->set_is_singleton(true);
     klass->set_attached_object(this);
-    m_singleton_class = klass;
+    m_data.singleton_class = klass;
 }
 
 // Keep the tags in sync with SingletonLookup in src/object.rs.
@@ -617,12 +629,12 @@ extern "C" Rust::Status nat_rust_access_ivar(Env *env, Object *receiver, SymbolO
                 env->raise("NameError", "`{}' is not allowed as an instance variable name", name->string());
             env->raise_name_error(name, "`{}' is not allowed as an instance variable name", name->string());
         }
-        if (operation == IvarOperation::List && receiver && receiver->m_type == Object::Type::Float)
+        if (operation == IvarOperation::List && receiver && receiver->type() == Object::Type::Float)
             receiver = nullptr;
 
         // Listing can allocate while Rust borrows the table slot.
         Object *volatile owner = receiver;
-        auto *table = receiver ? &receiver->m_ivars : nullptr;
+        auto *table = receiver ? &receiver->m_data.ivars : nullptr;
         auto status = nat_rust_access_ivar_table(env, table, name, bits, operation, native_exception, payload);
         static_cast<void>(owner);
         return status;
@@ -671,20 +683,20 @@ Value Object::cvar_get_or_raise(Env *env, SymbolObject *name) {
         return val.value();
     } else {
         ModuleObject *module;
-        if (m_type == Type::Module || m_type == Type::Class)
+        if (type() == Type::Module || type() == Type::Class)
             module = static_cast<ModuleObject *>(this);
         else
-            module = m_klass;
+            module = klass();
         env->raise_name_error(name, "uninitialized class variable {} in {}", name->string(), module->inspect_module());
     }
 }
 
 Optional<Value> Object::cvar_get_maybe(Env *env, SymbolObject *name) {
-    return m_klass->cvar_get_maybe(env, name);
+    return klass()->cvar_get_maybe(env, name);
 }
 
 Value Object::cvar_set(Env *env, SymbolObject *name, Value val) {
-    return m_klass->cvar_set(env, name, val);
+    return klass()->cvar_set(env, name, val);
 }
 
 extern "C" Rust::Status nat_rust_alias_unsupported(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -822,7 +834,7 @@ SymbolObject *Object::undefine_method(Env *env, Value self, SymbolObject *name) 
 }
 
 Value Object::main_obj_define_method(Env *env, Value name, Optional<Value> proc_or_unbound_method, Block *block) {
-    return m_klass->define_method(env, name, proc_or_unbound_method, block);
+    return klass()->define_method(env, name, proc_or_unbound_method, block);
 }
 
 Value Object::main_obj_inspect(Env *) {
@@ -834,7 +846,7 @@ Value Object::main_obj_private(Env *env, Args &&args) {
         GlobalEnv::the()->set_top_level_method_visibility(MethodVisibility::Private);
         return Value::nil();
     }
-    return m_klass->private_method(env, std::move(args));
+    return klass()->private_method(env, std::move(args));
 }
 
 Value Object::main_obj_protected(Env *env, Args &&args) {
@@ -842,7 +854,7 @@ Value Object::main_obj_protected(Env *env, Args &&args) {
         GlobalEnv::the()->set_top_level_method_visibility(MethodVisibility::Protected);
         return Value::nil();
     }
-    return m_klass->protected_method(env, std::move(args));
+    return klass()->protected_method(env, std::move(args));
 }
 
 Value Object::main_obj_public(Env *env, Args &&args) {
@@ -850,11 +862,11 @@ Value Object::main_obj_public(Env *env, Args &&args) {
         GlobalEnv::the()->set_top_level_method_visibility(MethodVisibility::Public);
         return Value::nil();
     }
-    return m_klass->public_method(env, std::move(args));
+    return klass()->public_method(env, std::move(args));
 }
 
 Value Object::main_obj_include(Env *env, Args &&args) {
-    return m_klass->include(env, std::move(args));
+    return klass()->include(env, std::move(args));
 }
 
 void Object::private_method(Env *env, SymbolObject *name) {
@@ -874,7 +886,7 @@ Value Object::private_method(Env *env, Args &&args) {
         printf("tried to call private_method on something that has no methods\n");
         abort();
     }
-    return m_klass->private_method(env, std::move(args));
+    return klass()->private_method(env, std::move(args));
 }
 
 Value Object::protected_method(Env *env, Args &&args) {
@@ -882,7 +894,7 @@ Value Object::protected_method(Env *env, Args &&args) {
         printf("tried to call protected_method on something that has no methods\n");
         abort();
     }
-    return m_klass->protected_method(env, std::move(args));
+    return klass()->protected_method(env, std::move(args));
 }
 
 Value Object::module_function(Env *env, Args &&args) {
@@ -971,7 +983,7 @@ extern "C" Rust::Status nat_rust_protected_caller(Env *env, uint64_t caller, Mod
 Method *Object::find_method(Env *env, SymbolObject *method_name, MethodVisibility visibility_at_least, Optional<Value> sent_from) const {
     ModuleObject *klass = singleton_class();
     if (!klass)
-        klass = m_klass;
+        klass = this->klass();
     assert(klass);
     auto method_info = klass->find_method(env, method_name);
 
@@ -990,7 +1002,7 @@ Method *Object::find_method(Env *env, SymbolObject *method_name, MethodVisibilit
 }
 
 Value Object::duplicate(Env *env) const {
-    switch (m_type) {
+    switch (type()) {
     case Object::Type::Array:
         return ArrayObject::create(*static_cast<const ArrayObject *>(this));
     case Object::Type::Class: {
@@ -1035,7 +1047,7 @@ Value Object::duplicate(Env *env) const {
     case Object::Type::MatchData:
         return MatchDataObject::create(*static_cast<const MatchDataObject *>(this));
     default:
-        fprintf(stderr, "I don't know how to dup this kind of object yet %s (type = %d).\n", m_klass->inspect_module().c_str(), static_cast<int>(m_type));
+        fprintf(stderr, "I don't know how to dup this kind of object yet %s (type = %d).\n", klass()->inspect_module().c_str(), static_cast<int>(type()));
         abort();
     }
 }
@@ -1070,7 +1082,7 @@ Value Object::clone(Env *env, Optional<Value> freeze_arg) {
 
     if (freeze_bool && is_frozen())
         duplicate->freeze();
-    else if (m_type == Type::String && static_cast<StringObject *>(this)->is_chilled())
+    else if (type() == Type::String && static_cast<StringObject *>(this)->is_chilled())
         duplicate.as_string()->set_chilled(static_cast<StringObject *>(this)->chilled());
 
     return duplicate;
@@ -1085,22 +1097,20 @@ Value Object::clone_obj(Env *env, Value self, Optional<Value> freeze_kwarg) {
 
 void Object::copy_instance_variables(const Value other) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    auto *source = other.is_integer() || other.is_nil() || other.is_true() || other.is_false()
+    const auto *source = other.is_integer() || other.is_nil() || other.is_true() || other.is_false()
         ? nullptr
-        : other.object()->m_ivars;
-    auto *copy = nat_rust_ivar_table_copy(source);
-    nat_rust_ivar_table_drop(m_ivars);
-    m_ivars = copy;
+        : &other.object()->m_data;
+    nat_rust_copy_object_ivars(&m_data, source);
 }
 
 const char *Object::defined(Env *env, SymbolObject *name, bool strict) {
     if (name->is_constant_name()) {
         Optional<Value> obj;
         if (strict) {
-            if (m_type == Type::Module || m_type == Type::Class)
+            if (type() == Type::Module || type() == Type::Class)
                 obj = static_cast<ModuleObject *>(this)->const_get(name);
         } else {
-            obj = Object::const_find(env, m_klass, name, ConstLookupSearchMode::NotStrict, ConstLookupFailureMode::None);
+            obj = Object::const_find(env, klass(), name, ConstLookupSearchMode::NotStrict, ConstLookupFailureMode::None);
         }
         if (obj) return "constant";
     } else if (name->is_global_name()) {
@@ -1129,16 +1139,19 @@ ProcObject *Object::to_proc(Env *env) {
     if (respond_to(env, to_proc_symbol)) {
         auto result = send(env, to_proc_symbol);
         if (!result.is_proc())
-            env->raise("TypeError", "can't convert {} to Proc ({}#to_proc gives {})", m_klass->inspect_module(), m_klass->inspect_module(), result.klass()->inspected(env));
+            env->raise("TypeError", "can't convert {} to Proc ({}#to_proc gives {})", klass()->inspect_module(), klass()->inspect_module(), result.klass()->inspected(env));
         return result.as_proc();
     } else {
-        env->raise("TypeError", "no implicit conversion of {} into Proc", m_klass->inspect_module());
+        env->raise("TypeError", "no implicit conversion of {} into Proc", klass()->inspect_module());
     }
 }
 
+extern "C" void *nat_rust_singleton_object_data(ClassObject *klass) noexcept {
+    return &klass->m_data;
+}
+
 void Object::freeze() {
-    m_frozen = true;
-    if (m_singleton_class) m_singleton_class->freeze();
+    nat_rust_freeze_object_data(&m_data);
 }
 
 extern "C" Rust::InstanceEvalScope **nat_rust_instance_eval_slot() noexcept {
@@ -1194,7 +1207,7 @@ Value Object::instance_exec(Env *env, Value self, Args &&args, Block *block) {
 void Object::assert_not_frozen(Env *env) {
     if (is_frozen()) {
         env->raise("FrozenError", "can't modify frozen {}: {}", klass()->inspect_module(), inspected(env));
-    } else if (m_type == Type::String && static_cast<StringObject *>(this)->is_chilled()) {
+    } else if (type() == Type::String && static_cast<StringObject *>(this)->is_chilled()) {
         if (static_cast<StringObject *>(this)->chilled() == StringObject::Chilled::String) {
             env->deprecation_warn("literal string will be frozen in the future");
         } else {
@@ -1233,7 +1246,7 @@ bool Object::neq(Env *env, Value self, Value other) {
 }
 
 String Object::dbg_inspect(int indent) const {
-    auto name = m_klass->name();
+    auto name = klass()->name();
     return String::format("<{} {h}>", name.value_or("Object"), this);
 }
 
@@ -1247,14 +1260,10 @@ Value Object::enum_for(Env *env, const char *method, Args &&args) {
 }
 
 void Object::visit_children(Visitor &visitor) const {
-    visitor.visit(m_klass);
-    visitor.visit(m_singleton_class);
-    if (m_ivars) {
-        std::exception_ptr native_exception;
-        uint64_t payload = 0;
-        auto status = nat_rust_trace_ivars(m_ivars, &visitor, &native_exception, &payload);
-        Rust::unwrap(status, payload, native_exception);
-    }
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_trace_object_data(&m_data, &visitor, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
 }
 
 }

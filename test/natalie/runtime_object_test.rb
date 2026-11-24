@@ -1,6 +1,37 @@
 require_relative '../spec_helper'
 
 describe 'Object and module runtime behavior' do
+  it 'retains class, singleton, and ivar state through collection and copying' do
+    object =
+      Class
+        .new do
+          attr_reader :payload
+
+          def initialize
+            @payload = ['state']
+          end
+        end
+        .new
+    def object.marker = :singleton
+    object.freeze
+    GC.start
+
+    object.singleton_class.frozen?.should == true
+    duplicate = object.dup
+    clone = object.clone
+    unfrozen_clone = object.clone(freeze: false)
+    [duplicate, clone, unfrozen_clone].each do |copy|
+      copy.class.should equal(object.class)
+      copy.payload.should equal(object.payload)
+    end
+    duplicate.frozen?.should == false
+    duplicate.respond_to?(:marker).should == false
+    clone.frozen?.should == true
+    clone.marker.should == :singleton
+    unfrozen_clone.frozen?.should == false
+    unfrozen_clone.marker.should == :singleton
+  end
+
   it 'distinguishes an unset compiled ivar from nil and propagates a frozen write' do
     receiver = Object.new
     receiver.instance_eval do

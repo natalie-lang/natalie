@@ -646,7 +646,7 @@ StringObject *StringObject::successive_in_place(Env *env) {
 }
 
 StringObject *StringObject::to_s() {
-    if (m_klass == GlobalEnv::the()->String()) {
+    if (klass() == GlobalEnv::the()->String()) {
         return this;
     } else {
         return StringObject::create(m_string, m_encoding);

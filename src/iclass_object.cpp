@@ -12,7 +12,7 @@ IClassObject::IClassObject(ModuleObject *wrapped, ClassObject *super, ModuleObje
     // We avoid going through GlobalEnv::the()->Class() because iclasses can be
     // allocated during early bootstrap before Class is wired up. The bogus -1
     // klass marker is replaced below if Class is available.
-    m_klass = GlobalEnv::the() ? GlobalEnv::the()->Class() : nullptr;
+    set_klass(GlobalEnv::the() ? GlobalEnv::the()->Class() : nullptr);
     nat_rust_init_iclass(m_data, wrapped, includer);
     set_superclass_DANGEROUSLY(super);
 }

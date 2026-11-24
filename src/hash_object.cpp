@@ -40,7 +40,7 @@ struct HashIterationHandle {
         if (owner->klass() == base_class)
             return owner;
         auto *copy = owner->duplicate(env).as_hash();
-        copy->m_klass = base_class;
+        copy->set_klass(base_class);
         return copy;
     }
 };
@@ -397,7 +397,7 @@ Value HashObject::square_new(Env *env, ClassObject *klass, Args &&args) {
             nat_rust_hash_set_default(hash->m_default, NIL_VALUE);
             if (hash->is_comparing_by_identity())
                 hash->rebuild(env, false);
-            hash->m_klass = klass;
+            hash->set_klass(klass);
             return hash;
         }
 

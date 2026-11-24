@@ -322,7 +322,7 @@ Value ThreadObject::to_s(Env *env) {
 
     auto formatted = String::format(
         "#<{}:{}{} {}>",
-        m_klass->inspect_module(),
+        klass()->inspect_module(),
         String::hex(Object::object_id(this), String::HexFormat::LowercaseAndPrefixed),
         location,
         status());

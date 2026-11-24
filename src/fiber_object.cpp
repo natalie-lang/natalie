@@ -84,13 +84,13 @@ FiberObject *FiberObject::initialize(Env *env, Optional<Value> blocking_kwarg, O
 
 Value FiberObject::hash(Env *env) {
     const TM::String file_and_line { m_file && m_line ? TM::String::format(" {}:{}", *m_file, *m_line) : "" };
-    const auto hash = HashKeyHandler<String>::hash(String::format("{}{}{}", m_klass->inspect_module(), String::hex(object_id(this), String::HexFormat::LowercaseAndPrefixed), file_and_line));
+    const auto hash = HashKeyHandler<String>::hash(String::format("{}{}{}", klass()->inspect_module(), String::hex(object_id(this), String::HexFormat::LowercaseAndPrefixed), file_and_line));
     return Value::integer(hash);
 }
 
 Value FiberObject::inspect(Env *env) {
     const TM::String file_and_line { m_file && m_line ? TM::String::format(" {}:{}", *m_file, *m_line) : "" };
-    return StringObject::format("#<{}:{}{} ({})>", m_klass->inspect_module(), String::hex(object_id(this), String::HexFormat::LowercaseAndPrefixed), file_and_line, status(env));
+    return StringObject::format("#<{}:{}{} ({})>", klass()->inspect_module(), String::hex(object_id(this), String::HexFormat::LowercaseAndPrefixed), file_and_line, status(env));
 }
 
 bool FiberObject::is_alive() const {
