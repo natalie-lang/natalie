@@ -1,26 +1,14 @@
 #include "natalie/rust_runtime.hpp"
 #include "natalie/llvm_runtime.hpp"
-#include "natalie/throw_catch_exception.hpp"
 
 namespace Natalie::Rust {
 
-// Carry the original exception or jump back to the C++ caller without
-// unwinding through Rust.
-extern "C" Status nat_rust_yield_one(Env *env, Block *block, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    try {
-        auto value = nat_llvm_unpack(argument);
-        *payload = nat_llvm_pack(block->run(env, Args(1, &value), nullptr));
-        return Status::Ok;
-    } catch (ExceptionObject *exception) {
-        *payload = reinterpret_cast<uintptr_t>(exception);
-        return Status::RubyException;
-    } catch (ThrowCatchException *jump) {
-        *payload = reinterpret_cast<uintptr_t>(jump);
-        return Status::RubyThrow;
-    } catch (...) {
-        *native_exception = std::current_exception();
-        return Status::NativeException;
-    }
+extern "C" Status nat_rust_yield(Env *env, Block *block, const uint64_t *argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return capture([&] {
+        auto args = argument ? Args { nat_llvm_unpack(*argument) } : Args {};
+        return nat_llvm_pack(block->run(env, std::move(args), nullptr));
+    },
+        native_exception, payload);
 }
 
 uint64_t unwrap(Status status, uint64_t payload, const std::exception_ptr &native_exception) {

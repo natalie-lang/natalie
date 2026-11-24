@@ -1077,31 +1077,6 @@ bool KernelModule::is_a(Env *env, Value self, Value module) {
     return self.is_a(env, module.as_module());
 }
 
-Value KernelModule::loop(Env *env, Value self, Block *block) {
-    if (!block) {
-        auto infinity_fn = [](Env *env, Value, Args &&, Block *) -> Value {
-            return FloatObject::positive_infinity(env);
-        };
-        auto size_block = Block::create(*env, self, infinity_fn, 0);
-        return self.send(env, "enum_for"_s, { "loop"_s }, size_block);
-    }
-
-    try {
-        for (;;) {
-            block->run(env, {}, nullptr);
-        }
-        return Value::nil();
-    } catch (ExceptionObject *exception) {
-        auto StopIteration = find_top_level_const(env, "StopIteration"_s);
-        if (Value(exception).is_a(env, StopIteration)) {
-            GlobalEnv::the()->set_rescued(true);
-            return exception->send(env, "result"_s);
-        } else {
-            throw exception;
-        }
-    }
-}
-
 Value KernelModule::method(Env *env, Value self, Value name) {
     auto name_symbol = name.to_symbol(env, Value::Conversion::Strict);
     auto singleton = self.singleton_class();

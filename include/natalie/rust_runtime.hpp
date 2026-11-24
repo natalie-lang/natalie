@@ -1,6 +1,7 @@
 #pragma once
 
-#include "natalie/forward.hpp"
+#include "natalie/exception_object.hpp"
+#include "natalie/throw_catch_exception.hpp"
 #include <cstdint>
 #include <exception>
 
@@ -12,6 +13,25 @@ enum class Status : uint32_t {
     RubyThrow = 2,
     NativeException = 3,
 };
+
+// Pass the original exception or jump back to the C++ caller without
+// unwinding through Rust.
+template <typename Operation>
+Status capture(Operation operation, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    try {
+        *payload = operation();
+        return Status::Ok;
+    } catch (ExceptionObject *exception) {
+        *payload = reinterpret_cast<uintptr_t>(exception);
+        return Status::RubyException;
+    } catch (ThrowCatchException *jump) {
+        *payload = reinterpret_cast<uintptr_t>(jump);
+        return Status::RubyThrow;
+    } catch (...) {
+        *native_exception = std::current_exception();
+        return Status::NativeException;
+    }
+}
 
 uint64_t unwrap(Status status, uint64_t payload, const std::exception_ptr &native_exception);
 

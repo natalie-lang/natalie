@@ -61,6 +61,40 @@ describe 'Kernel' do
     end
   end
 
+  describe '#loop' do
+    it 'propagates a StopIteration raised by the result method' do
+      stop = StopIteration.new
+      result_error = StopIteration.new('from result')
+      stop.define_singleton_method(:result) { raise result_error }
+
+      caught = nil
+      begin
+        loop { raise stop }
+      rescue StopIteration => error
+        caught = error
+      end
+      caught.should equal(result_error)
+    end
+
+    it 'propagates a break after running ensure' do
+      events = []
+      result =
+        loop do
+          begin
+            break :result
+          ensure
+            events << :ensure
+          end
+        end
+      result.should == :result
+      events.should == [:ensure]
+    end
+
+    it 'propagates throw to the matching catch' do
+      catch(:finished) { loop { throw :finished, :result } }.should == :result
+    end
+  end
+
   describe '#enum_for' do
     it 'returns a new Enumerator created by calling the given method' do
       a = [1, 2, 3]
