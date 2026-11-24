@@ -1,5 +1,142 @@
-use crate::{args::nat_rust_argc_matches, llvm_runtime::nat_rust_matches_jump, Status, Value};
+use crate::{
+    args::nat_rust_argc_matches, llvm_runtime::nat_rust_matches_jump, nat_rust_visit_cell,
+    nat_rust_visit_value, Status, Value,
+};
 use core::ffi::{c_char, c_int, c_void, CStr};
+
+// The native Method cell supplies inline storage for these GC references.
+pub(crate) struct MethodReferences {
+    owner: *mut c_void,
+    scope: *mut c_void,
+    env: *mut c_void,
+    original: *mut c_void,
+    bound_self: Option<Value>,
+}
+
+const _: () = assert!(core::mem::size_of::<MethodReferences>() <= 48);
+const _: () = assert!(core::mem::align_of::<MethodReferences>() <= 8);
+
+#[repr(C)]
+pub(crate) struct MethodInvocation {
+    env: *mut c_void,
+    scope: *mut c_void,
+    bound_self: Value,
+    has_bound_self: bool,
+}
+
+// Construction receives uninitialized storage. The remaining entry points
+// receive live payloads and valid output slots where applicable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_init_method_references(
+    references: *mut MethodReferences,
+    owner: *mut c_void,
+    scope: *mut c_void,
+    env: *mut c_void,
+    bound_self: *const Value,
+) {
+    let bound_self = unsafe { bound_self.as_ref() }.copied();
+    unsafe {
+        references.write(MethodReferences {
+            owner,
+            scope,
+            env,
+            original: core::ptr::null_mut(),
+            bound_self,
+        })
+    };
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_set_method_env(
+    references: *mut MethodReferences,
+    env: *mut c_void,
+) {
+    unsafe { (*references).env = env };
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_copy_method_closure(
+    destination: *mut MethodReferences,
+    source: *const MethodReferences,
+    original: *mut c_void,
+) {
+    let source = unsafe { &*source };
+    let destination = unsafe { &mut *destination };
+    destination.env = source.env;
+    destination.bound_self = source.bound_self;
+    destination.original = original;
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_drop_method_references(references: *mut MethodReferences) {
+    unsafe { references.drop_in_place() };
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_read_method_invocation(
+    references: *const MethodReferences,
+    result: *mut MethodInvocation,
+) {
+    let references = unsafe { &*references };
+    unsafe {
+        result.write(MethodInvocation {
+            env: references.env,
+            scope: references.scope,
+            bound_self: references.bound_self.unwrap_or(Value::NIL),
+            has_bound_self: references.bound_self.is_some(),
+        })
+    };
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_method_env(references: *const MethodReferences) -> *mut c_void {
+    unsafe { (*references).env }
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_method_owner(references: *const MethodReferences) -> *mut c_void {
+    unsafe { (*references).owner }
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_method_scope(references: *const MethodReferences) -> *mut c_void {
+    unsafe { (*references).scope }
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_method_original(references: *const MethodReferences) -> *mut c_void {
+    unsafe { (*references).original }
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_trace_method_references(
+    references: *const MethodReferences,
+    visitor: *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let references = unsafe { &*references };
+    let visit = |child| unsafe { nat_rust_visit_cell(visitor, child, native_exception, payload) };
+    let status = visit(references.owner);
+    if !matches!(status, Status::Ok) {
+        return status;
+    }
+    let status = visit(references.env);
+    if !matches!(status, Status::Ok) {
+        return status;
+    }
+    if let Some(value) = references.bound_self {
+        let status = unsafe { nat_rust_visit_value(visitor, value, native_exception, payload) };
+        if !matches!(status, Status::Ok) {
+            return status;
+        }
+    }
+    let status = visit(references.original);
+    if !matches!(status, Status::Ok) {
+        return status;
+    }
+    visit(references.scope)
+}
 
 // Keep the layout in sync with Rust::CheckedExit in the native bridge.
 #[repr(C)]
