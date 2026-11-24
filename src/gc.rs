@@ -470,6 +470,20 @@ extern "C" {
     fn memset(address: *mut c_void, value: c_int, size: usize) -> *mut c_void;
     fn realloc(address: *mut c_void, size: usize) -> *mut c_void;
     fn free(address: *mut c_void);
+    fn nat_rust_gc_pause_threads(native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_gc_resume_threads(native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_gc_gather_roots(
+        collection: *mut c_void,
+        visitor: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_gc_clear_marks(collection: *mut c_void);
+    fn nat_rust_gc_sweep(
+        collection: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_visit_marked_cell(
         visitor: *mut c_void,
         cell: *const c_void,
@@ -614,8 +628,7 @@ pub(crate) unsafe extern "C" fn nat_rust_push_mark_cell(
 ///
 /// The caller keeps the worklist, visitor, and output slots live. The visitor
 /// may enqueue more cells in this same worklist.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_mark_cells(
+unsafe fn mark_cells(
     stack: *mut MarkStack,
     visitor: *mut c_void,
     native_exception: *mut c_void,
@@ -633,4 +646,49 @@ pub(crate) unsafe extern "C" fn nat_rust_mark_cells(
             return status;
         }
     }
+}
+
+/// # Safety
+///
+/// The main thread holds the heap lock. The collection context, worklist,
+/// visitor, and outcome slots stay live throughout the cycle. Successful
+/// bridge callbacks leave the exception and payload slots untouched.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_run_gc_cycle(
+    collection: *mut c_void,
+    stack: *mut MarkStack,
+    visitor: *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let pause = unsafe { nat_rust_gc_pause_threads(native_exception, payload) };
+    if !matches!(pause, Status::Ok) {
+        return pause;
+    }
+
+    let roots =
+        unsafe { nat_rust_gc_gather_roots(collection, visitor, native_exception, payload) };
+    let mark = if matches!(roots, Status::Ok) {
+        unsafe { mark_cells(stack, visitor, native_exception, payload) }
+    } else {
+        roots
+    };
+    if !matches!(mark, Status::Ok) {
+        unsafe { nat_rust_gc_clear_marks(collection) };
+    }
+
+    let resume = unsafe { nat_rust_gc_resume_threads(native_exception, payload) };
+    if !matches!(resume, Status::Ok) {
+        unsafe { nat_rust_gc_clear_marks(collection) };
+        return resume;
+    }
+    if !matches!(mark, Status::Ok) {
+        return mark;
+    }
+
+    let sweep = unsafe { nat_rust_gc_sweep(collection, native_exception, payload) };
+    if !matches!(sweep, Status::Ok) {
+        unsafe { nat_rust_gc_clear_marks(collection) };
+    }
+    sweep
 }

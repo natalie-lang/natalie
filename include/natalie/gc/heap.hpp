@@ -16,6 +16,7 @@
 namespace Natalie {
 
 extern std::recursive_mutex g_gc_recursive_mutex;
+struct Collection;
 struct RootScan;
 
 using namespace TM;
@@ -77,6 +78,7 @@ public:
 
 private:
     friend Allocator;
+    friend struct Collection;
 
     inline static Heap *s_instance = nullptr;
 

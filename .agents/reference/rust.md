@@ -184,6 +184,9 @@ boundary.
 - C++ reads raw stack and register words and passes batches to Rust for
   validation against the block registries and occupancy maps. The ASan
   path still examines each word for a fake-stack pointer before filtering.
+- Rust coordinates the collection cycle. C++ supplies the thread suspension
+  and root gathering operations. On a tracing error, Rust clears partial
+  marks and resumes workers before propagating the exit.
 - The same Rust class-variable lookup serves reads and inherited writes.
   The bridge resolves the lexical scope and accesses the existing tables.
 - Rust uses the same parameter table to reflect method and proc signatures.

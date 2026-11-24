@@ -27,7 +27,6 @@ void Cell::operator delete(void *) {
 
 extern "C" void nat_rust_drop_mark_stack(void *) noexcept;
 extern "C" bool nat_rust_push_mark_cell(void *, const Cell *) noexcept;
-extern "C" Rust::Status nat_rust_mark_cells(void *, MarkingVisitor *, std::exception_ptr *, uint64_t *) noexcept;
 
 MarkingVisitor::~MarkingVisitor() {
     nat_rust_drop_mark_stack(&m_stack);
@@ -51,13 +50,6 @@ extern "C" Rust::Status nat_rust_visit_marked_cell(MarkingVisitor *visitor, cons
         return Rust::Status::Ok;
     },
         native_exception, payload);
-}
-
-void MarkingVisitor::visit_all() {
-    std::exception_ptr native_exception;
-    uint64_t payload = NIL_VALUE;
-    auto status = nat_rust_mark_cells(&m_stack, this, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
 }
 
 #ifdef __SANITIZE_ADDRESS__
@@ -97,44 +89,34 @@ NO_SANITIZE_ADDRESS void Heap::visit_roots(Cell::Visitor &visitor) {
     scan_memory(visitor, start, start + sizeof(jump_buf));
 }
 
-void Heap::collect() {
-    // Only collect on the main thread for now.
-    if (!ThreadObject::current()->is_main()) {
-#ifdef NAT_GC_PRINT_STATS
-        printf("GC::collect() called but not on main thread... m_free_cells=%zu m_total_cells=%zu (%zu pct)\n", m_allocation.free_cells, m_allocation.total_cells, m_allocation.total_cells ? m_allocation.free_cells * 100 / m_allocation.total_cells : 0);
-#endif
-        return;
-    }
-
-    std::lock_guard<std::recursive_mutex> gc_lock(g_gc_recursive_mutex);
-
-    ThreadObject::stop_the_world_and_save_context();
-
-    static auto is_profiled = NativeProfiler::the()->enabled();
-
+struct Collection {
+    Heap &heap;
     NativeProfilerEvent *collect_profiler_event = nullptr;
     NativeProfilerEvent *mark_profiler_event = nullptr;
 
+    void gather_roots(MarkingVisitor &);
+    void clear_marks() {
+        for (auto allocator : heap.m_allocators)
+            allocator->unmark_all_cells_in_all_blocks();
+    }
+    void sweep() { heap.sweep(); }
+
+    ~Collection() {
+        if (collect_profiler_event)
+            NativeProfiler::the()->push(collect_profiler_event->end_now());
+        if (mark_profiler_event)
+            NativeProfiler::the()->push(mark_profiler_event);
+    }
+};
+
+void Collection::gather_roots(MarkingVisitor &visitor) {
+    static auto is_profiled = NativeProfiler::the()->enabled();
     if (is_profiled) {
         collect_profiler_event = NativeProfilerEvent::named(NativeProfilerEvent::Type::GC, "GC_Collect")->start_now();
-        mark_profiler_event = NativeProfilerEvent::named(NativeProfilerEvent::Type::GC, "GC_Mark");
+        mark_profiler_event = NativeProfilerEvent::named(NativeProfilerEvent::Type::GC, "GC_Mark")->start_now();
     }
 
-    Defer log_event([&]() {
-        if (!is_profiled)
-            return;
-        NativeProfiler::the()->push(collect_profiler_event->end_now());
-        NativeProfiler::the()->push(mark_profiler_event);
-    });
-
-    if (is_profiled) {
-        mark_profiler_event->start_now();
-    }
-
-    MarkingVisitor visitor;
-
-    visit_roots(visitor);
-
+    heap.visit_roots(visitor);
     visitor.visit(GlobalEnv::the());
     visitor.visit(Value::nil());
     visitor.visit(Value::True());
@@ -149,14 +131,64 @@ void Heap::collect() {
     TrueMethods::visit_string(visitor);
     FalseMethods::visit_string(visitor);
 
-    if (is_profiled)
+    if (mark_profiler_event)
         mark_profiler_event->end_now();
+}
 
-    visitor.visit_all();
+extern "C" Rust::Status nat_rust_run_gc_cycle(Collection *, void *, MarkingVisitor *, std::exception_ptr *, uint64_t *) noexcept;
 
-    ThreadObject::wake_up_the_world();
+extern "C" Rust::Status nat_rust_gc_pause_threads(std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        ThreadObject::stop_the_world_and_save_context();
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
 
-    sweep();
+extern "C" Rust::Status nat_rust_gc_resume_threads(std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        ThreadObject::wake_up_the_world();
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_gc_gather_roots(Collection *collection, MarkingVisitor *visitor, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        collection->gather_roots(*visitor);
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+extern "C" void nat_rust_gc_clear_marks(Collection *collection) noexcept {
+    collection->clear_marks();
+}
+
+extern "C" Rust::Status nat_rust_gc_sweep(Collection *collection, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        collection->sweep();
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+void Heap::collect() {
+    // Only collect on the main thread for now.
+    if (!ThreadObject::current()->is_main()) {
+#ifdef NAT_GC_PRINT_STATS
+        printf("GC::collect() called but not on main thread... m_free_cells=%zu m_total_cells=%zu (%zu pct)\n", m_allocation.free_cells, m_allocation.total_cells, m_allocation.total_cells ? m_allocation.free_cells * 100 / m_allocation.total_cells : 0);
+#endif
+        return;
+    }
+
+    std::lock_guard<std::recursive_mutex> gc_lock(g_gc_recursive_mutex);
+    Collection collection { *this };
+    MarkingVisitor visitor;
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = nat_rust_run_gc_cycle(&collection, &visitor.m_stack, &visitor, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
 }
 
 struct SweepBlock {

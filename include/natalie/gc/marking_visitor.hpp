@@ -13,9 +13,9 @@ public:
     virtual void visit(Value val) override final;
     virtual void visit(const Cell *) override final;
 
-    void visit_all();
-
 private:
+    friend class Heap;
+
     // Keep this C ABI layout in sync with MarkStack in src/gc.rs.
     struct {
         const Cell **cells { nullptr };

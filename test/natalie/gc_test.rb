@@ -7,6 +7,7 @@ require_relative '../support/gc_helpers.cpp'
 __function__ 'GC_create_probe', [], 'void'
 __function__ 'GC_create_constant_probe', [], 'void'
 __function__ 'GC_remove_constant_probe', [], 'void'
+__function__ 'GC_check_failed_mark', [], 'void'
 
 describe 'GC' do
   def create_object
@@ -65,5 +66,23 @@ describe 'GC' do
     fiber.resume
     GC.start
     fiber.resume.should == Array.new(1024) { |index| "child #{index}" }
+  end
+
+  it 'resumes worker threads and can collect again after tracing raises' do
+    ready = Queue.new
+    release = Queue.new
+    worker =
+      Thread.new do
+        ready << true
+        release.pop
+      end
+    ready.pop
+
+    __call__('GC_check_failed_mark')
+    release << :resumed
+    worker.value.should == :resumed
+  ensure
+    worker&.kill
+    worker&.join
   end
 end
