@@ -1,6 +1,5 @@
 #include "natalie/llvm_runtime.hpp"
 #include "natalie/rust_runtime.hpp"
-#include "natalie/throw_catch_exception.hpp"
 #include <cstddef>
 
 using namespace Natalie;
@@ -79,19 +78,6 @@ static uint64_t llvm_send(Env *env, uint64_t self_bits, uint64_t receiver_bits, 
     return nat_llvm_pack(receiver.send(env, symbol, std::move(args), to_block(env, nat_llvm_unpack(block_bits)), exit));
 }
 
-extern "C" uint64_t nat_llvm_send(Env *env, uint64_t self, uint64_t receiver, const char *name, uint64_t argc, const uint64_t *argv, int public_only, int keywords, const char *file, uint64_t line, uint64_t block) {
-    return llvm_send(env, self, receiver, name, argc, argv, public_only, keywords, file, line, block, nullptr);
-}
-
-template <typename Operation>
-static Rust::Status checked_value(Operation operation, uint64_t *payload) {
-    return Rust::capture_ruby_exit([&] {
-        *payload = operation();
-        return Rust::Status::Ok;
-    },
-        payload);
-}
-
 template <typename Operation>
 static Rust::Status checked_send(Operation operation, uint64_t *payload) {
     return Rust::capture_ruby_exit([&] {
@@ -105,11 +91,6 @@ static Rust::Status checked_send(Operation operation, uint64_t *payload) {
 
 extern "C" Rust::Status nat_llvm_send_checked(Env *env, uint64_t self, uint64_t receiver, const char *name, uint64_t argc, const uint64_t *argv, int public_only, int keywords, const char *file, uint64_t line, uint64_t block, uint64_t *payload) {
     return checked_send([&](auto *exit) { return llvm_send(env, self, receiver, name, argc, argv, public_only, keywords, file, line, block, exit); }, payload);
-}
-
-extern "C" [[noreturn]] void nat_llvm_resume_exit(Rust::Status status, uint64_t payload) {
-    Rust::unwrap(status, payload, {});
-    std::terminate();
 }
 
 extern "C" void nat_llvm_set_zero(Env *env, const char *path) {
@@ -129,7 +110,6 @@ extern "C" void nat_llvm_warn(Env *env, uint64_t self_bits, const char *message,
 
 // A captured environment holds the callback separately from Ruby local slots.
 // This keeps the C++ calling convention inside the precompiled bridge.
-using LlvmFn = uint64_t (*)(Env *, uint64_t, Args *, Block *);
 using LlvmCheckedFn = Rust::Status (*)(Env *, uint64_t, Args *, Block *, uint64_t *);
 
 static Optional<Value> llvm_handle_callback_jump(Env *env, ExceptionObject *exception) {
@@ -142,18 +122,6 @@ static Optional<Value> llvm_handle_callback_jump(Env *env, ExceptionObject *exce
     if (return_point && exception->is_local_jump_error_with_break_point(return_point))
         return exception->ivar_get(env, "@exit_value"_s);
     return {};
-}
-
-static Value llvm_callback(Env *env, Value self, Args &&args, Block *block) {
-    auto address = env->outer()->var_get("llvm_callback", 0).integer().to_nat_int_t();
-    auto fn = reinterpret_cast<LlvmFn>(address);
-    try {
-        return nat_llvm_unpack(fn(env, nat_llvm_pack(self), &args, block));
-    } catch (ExceptionObject *exception) {
-        if (auto result = llvm_handle_callback_jump(env, exception))
-            return result.value();
-        throw;
-    }
 }
 
 static Rust::Status llvm_checked_block_callback(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -180,7 +148,7 @@ static Value llvm_checked_callback(Env *env, Value self, Args &&args, Block *blo
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-static Block *llvm_block(Env *env, Value self, intptr_t address, int arity, bool capture, int64_t return_point, bool has_return = false, int64_t redo_point = 0, const ParamDescriptor *parameters = nullptr, bool checked = false) {
+static Block *llvm_block(Env *env, Value self, LlvmCheckedFn fn, int arity, bool capture, int64_t return_point, bool has_return = false, int64_t redo_point = 0, const ParamDescriptor *parameters = nullptr) {
     auto closure = Env::create(capture ? Env::create(*env) : nullptr);
     // This environment holds adapter state, not an additional Ruby block.
     closure->set_code_location_transparent();
@@ -188,10 +156,10 @@ static Block *llvm_block(Env *env, Value self, intptr_t address, int arity, bool
     closure->set_file(env->file());
     closure->set_line(env->line());
     closure->build_vars(3);
-    closure->var_set("llvm_callback", 0, true, Value::integer(address));
+    closure->var_set("llvm_callback", 0, true, Value::integer(reinterpret_cast<intptr_t>(fn)));
     closure->var_set("llvm_return", 1, true, Value::integer(return_point));
     closure->var_set("llvm_redo", 2, true, Value::integer(redo_point));
-    return Block::create(*closure, self, checked ? llvm_checked_callback : llvm_callback, arity, has_return, Block::BlockType::Proc, parameters, checked ? llvm_checked_block_callback : nullptr);
+    return Block::create(*closure, self, llvm_checked_callback, arity, has_return, Block::BlockType::Proc, parameters, llvm_checked_block_callback);
 }
 
 extern "C" void nat_llvm_build_vars(Env *env, uint64_t count) {
@@ -205,9 +173,9 @@ extern "C" void nat_llvm_grow_vars(Env *env, uint64_t count) {
         env->var_set("llvm_local", count - 1, true, env->var_get("llvm_local", count - 1));
 }
 
-extern "C" void nat_llvm_autoload(Env *env, uint64_t self, const char *name, const char *path, LlvmFn fn) {
+extern "C" void nat_llvm_autoload(Env *env, uint64_t self, const char *name, const char *path, LlvmCheckedFn fn) {
     auto receiver = nat_llvm_unpack(self);
-    auto loader = llvm_block(env, receiver, reinterpret_cast<intptr_t>(fn), 0, false, 0);
+    auto loader = llvm_block(env, receiver, fn, 0, false, 0);
     Object::const_set(env, receiver, SymbolObject::intern(name), loader, StringObject::create(path));
 }
 
@@ -227,37 +195,21 @@ extern "C" void nat_llvm_var_set(Env *env, uint64_t depth, uint64_t index, uint6
     llvm_outer(env, depth)->var_set("llvm_local", index, true, nat_llvm_unpack(value));
 }
 
-static uint64_t llvm_proc(Env *env, uint64_t self, intptr_t address, int arity, int64_t return_point, int has_return, int64_t redo_point, const ParamDescriptor *parameters, const char *file, uint64_t line, bool checked) {
-    auto result = llvm_block(env, nat_llvm_unpack(self), address, arity, true, return_point, has_return, redo_point, parameters, checked);
+extern "C" uint64_t nat_llvm_block_checked(Env *env, uint64_t self, LlvmCheckedFn fn, int arity, int64_t return_point, int has_return, int64_t redo_point, const ParamDescriptor *parameters, const char *file, uint64_t line) {
+    auto result = llvm_block(env, nat_llvm_unpack(self), fn, arity, true, return_point, has_return, redo_point, parameters);
     result->env()->set_file(file);
     result->env()->set_line(line);
     return nat_llvm_pack(ProcObject::from_block_maybe(result));
 }
 
-extern "C" uint64_t nat_llvm_block(Env *env, uint64_t self, LlvmFn fn, int arity, int64_t return_point, int has_return, int64_t redo_point, const ParamDescriptor *parameters, const char *file, uint64_t line) {
-    return llvm_proc(env, self, reinterpret_cast<intptr_t>(fn), arity, return_point, has_return, redo_point, parameters, file, line, false);
-}
-
-extern "C" uint64_t nat_llvm_block_checked(Env *env, uint64_t self, LlvmCheckedFn fn, int arity, int64_t return_point, int has_return, int64_t redo_point, const ParamDescriptor *parameters, const char *file, uint64_t line) {
-    return llvm_proc(env, self, reinterpret_cast<intptr_t>(fn), arity, return_point, has_return, redo_point, parameters, file, line, true);
-}
-
-static void llvm_define_method(Env *env, uint64_t target, const char *name, intptr_t address, int arity, const char *file, uint64_t line, int64_t return_point, const ParamDescriptor *parameters, bool checked) {
+extern "C" void nat_llvm_define_method_checked(Env *env, uint64_t target, const char *name, LlvmCheckedFn fn, int arity, const char *file, uint64_t line, int64_t return_point, const ParamDescriptor *parameters) {
     env->set_file(file);
     env->set_line(line);
     auto self = nat_llvm_unpack(target);
-    auto block = llvm_block(env, self, address, arity, false, return_point, false, 0, parameters, checked);
+    auto block = llvm_block(env, self, fn, arity, false, return_point, false, 0, parameters);
     Object::define_method(env, self, SymbolObject::intern(name), block);
     if (self == GlobalEnv::the()->main_obj())
         self.klass()->set_method_visibility(env, SymbolObject::intern(name), GlobalEnv::the()->top_level_method_visibility());
-}
-
-extern "C" void nat_llvm_define_method(Env *env, uint64_t target, const char *name, LlvmFn fn, int arity, const char *file, uint64_t line, int64_t return_point, const ParamDescriptor *parameters) {
-    llvm_define_method(env, target, name, reinterpret_cast<intptr_t>(fn), arity, file, line, return_point, parameters, false);
-}
-
-extern "C" void nat_llvm_define_method_checked(Env *env, uint64_t target, const char *name, LlvmCheckedFn fn, int arity, const char *file, uint64_t line, int64_t return_point, const ParamDescriptor *parameters) {
-    llvm_define_method(env, target, name, reinterpret_cast<intptr_t>(fn), arity, file, line, return_point, parameters, true);
 }
 
 extern "C" uint64_t nat_llvm_arg(Args *args, uint64_t index) {
@@ -293,10 +245,6 @@ static Rust::Status llvm_run_yield_checked(Env *env, Args &&args, uint64_t *payl
     if (status == Rust::Status::NativeException)
         std::rethrow_exception(native_exception);
     return status;
-}
-
-extern "C" uint64_t nat_llvm_yield(Env *env, uint64_t argc, const uint64_t *argv, int keywords) {
-    return nat_llvm_pack(env->nearest_block()->run(env, llvm_yield_args(argc, argv, keywords)));
 }
 
 extern "C" Rust::Status nat_llvm_yield_checked(Env *env, uint64_t argc, const uint64_t *argv, int keywords, uint64_t *payload) {
@@ -398,12 +346,6 @@ extern "C" Rust::Status nat_llvm_load_checked(Env *env, const char *path, LlvmCh
     return Rust::capture_ruby_exit([&] { return llvm_load(env, path, fn, require_once, return_point, payload); }, payload);
 }
 
-extern "C" uint64_t nat_llvm_load(Env *env, const char *path, LlvmCheckedFn fn, int require_once, int64_t return_point) {
-    uint64_t payload = NIL_VALUE;
-    auto status = nat_llvm_load_checked(env, path, fn, require_once, return_point, &payload);
-    return Rust::unwrap(status, payload, {});
-}
-
 extern "C" uint64_t nat_llvm_args_empty(Env *env, Args *args, int keywords) {
     return nat_llvm_pack(bool_object(args->size(keywords) == 0));
 }
@@ -440,10 +382,6 @@ static uint64_t llvm_send_dynamic(Env *env, uint64_t self_bits, uint64_t receive
     return nat_llvm_pack(setter ? assigned : result);
 }
 
-extern "C" uint64_t nat_llvm_send_dynamic(Env *env, uint64_t self, uint64_t receiver, const char *name, uint64_t array, Args *forwarded, int public_only, int keywords, const char *file, uint64_t line, uint64_t block, int setter) {
-    return llvm_send_dynamic(env, self, receiver, name, array, forwarded, public_only, keywords, file, line, block, setter, nullptr);
-}
-
 extern "C" Rust::Status nat_llvm_send_dynamic_checked(Env *env, uint64_t self, uint64_t receiver, const char *name, uint64_t array, Args *forwarded, int public_only, int keywords, const char *file, uint64_t line, uint64_t block, int setter, uint64_t *payload) {
     return checked_send([&](auto *exit) { return llvm_send_dynamic(env, self, receiver, name, array, forwarded, public_only, keywords, file, line, block, setter, exit); }, payload);
 }
@@ -464,10 +402,6 @@ extern "C" uint64_t nat_llvm_splat(Env *env, uint64_t value) {
 
 extern "C" uint64_t nat_llvm_to_array(Env *env, uint64_t value) {
     return nat_llvm_pack(to_ary_for_masgn(env, nat_llvm_unpack(value)));
-}
-
-extern "C" uint64_t nat_llvm_yield_array(Env *env, uint64_t array, int keywords) {
-    return nat_llvm_pack(env->nearest_block()->run(env, Args(nat_llvm_unpack(array).as_array(), keywords)));
 }
 
 extern "C" Rust::Status nat_llvm_yield_array_checked(Env *env, uint64_t array, int keywords, uint64_t *payload) {
@@ -566,10 +500,6 @@ extern "C" Rust::Status nat_llvm_once_checked(Env *env, uint64_t self, Args *arg
     },
         payload);
 }
-extern "C" void nat_llvm_jump(Env *env, uint64_t value, int is_return, int64_t point) {
-    env->raise_local_jump_error(nat_llvm_unpack(value), is_return ? LocalJumpErrorType::Return : LocalJumpErrorType::Break, point);
-}
-
 extern "C" Rust::Status nat_llvm_jump_checked(Env *env, uint64_t value, int is_return, int64_t point, uint64_t *payload) {
     return Rust::capture_ruby_exit([&] {
         auto exception = env->prepare_local_jump_error(nat_llvm_unpack(value), is_return ? LocalJumpErrorType::Return : LocalJumpErrorType::Break, point);
@@ -615,10 +545,6 @@ static uint64_t llvm_super(Env *env, uint64_t receiver, uint64_t array, Args *fo
         : Args(nat_llvm_unpack(array).as_array(), keywords);
     auto block = with_block ? to_block(env, nat_llvm_unpack(block_bits)) : default_block;
     return nat_llvm_pack(super(env, nat_llvm_unpack(receiver), std::move(args), block, exit));
-}
-
-extern "C" uint64_t nat_llvm_super(Env *env, uint64_t receiver, uint64_t array, Args *forwarded, uint64_t block, Block *default_block, int with_block, int keywords) {
-    return llvm_super(env, receiver, array, forwarded, block, default_block, with_block, keywords, nullptr);
 }
 
 extern "C" Rust::Status nat_llvm_super_checked(Env *env, uint64_t receiver, uint64_t array, Args *forwarded, uint64_t block, Block *default_block, int with_block, int keywords, uint64_t *payload) {

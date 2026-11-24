@@ -27,8 +27,8 @@ module Natalie
         points = %i[break next redo].to_h { |kind| [kind, transform.break_point([:loop, env.object_id, kind])] }
         condition_fn = body_fn = nil
         transform.with_loop(points) do
-          condition_fn, = transform.region(condition, baseline, checked: true)
-          body_fn, = transform.region(body, baseline, checked: true)
+          condition_fn, = transform.region(condition, baseline)
+          body_fn, = transform.region(body, baseline)
         end
         frame = transform.argument_array(baseline)
         result = transform.slot('loop_result')

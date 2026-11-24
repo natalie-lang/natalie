@@ -14,7 +14,7 @@ module Natalie
       def generate_llvm(transform)
         body = transform.fetch_block_of_instructions(expected_label: :once)
         baseline = transform.stack.dup
-        fn, size = transform.region(body, baseline, checked: true)
+        fn, size = transform.region(body, baseline)
         frame = transform.argument_array(baseline)
         transform.stack.replace(baseline.take(size))
         cache = transform.literal_cache([:once, self])

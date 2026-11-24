@@ -243,7 +243,7 @@ A rescue region can restart its body when the retry target matches, including
 after an intervening ensure. The C++ bridge catches exceptions from legacy
 callbacks and resumes native unwinding after Rust returns.
 
-Generated Ruby blocks and methods also use the status-and-payload ABI. The
+All generated Ruby bodies use the status-and-payload ABI. The
 block adapter consumes matching `next` and `redo` outcomes. Checked yields and
 Rust builtins receive other exits directly, and legacy callers use the
 value-and-unwind adapter. Method dispatch consumes matching return outcomes,
@@ -278,11 +278,11 @@ as an undefined result and propagates other exits, including `throw`.
 
 Autoload uses compile-time restrictions: bare
 `autoload` calls with statically resolvable constant names and paths. The
-constant holds a GC-traced loader block until lookup triggers the compiled
-file. Literal lookup and `Module#const_get` trigger loading. If executing the
-file raises, the registration and failed require state are reset so the file
-can be retried. Loaded-file returns count as successful requires; explicit
-`load` does not modify require's feature state.
+constant holds a GC-traced checked loader block until lookup triggers the
+compiled file. Literal lookup and `Module#const_get` trigger loading. If
+executing the file raises, the registration and failed require state are
+reset so the file can be retried. Loaded-file returns count as successful
+requires. Explicit `load` leaves require's feature state intact.
 Dynamic runtime `Module#autoload` calls remain outside this static macro path.
 
 `--profile-app` and `--print-objects` use the shared native startup generator

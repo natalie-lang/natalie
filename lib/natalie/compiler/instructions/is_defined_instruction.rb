@@ -17,7 +17,7 @@ module Natalie
 
       def generate_llvm(transform)
         body = transform.fetch_block_of_instructions(expected_label: :is_defined)
-        fn, = transform.region(body, transform.stack.dup, checked: true)
+        fn, = transform.region(body, transform.stack.dup)
         frame = transform.argument_array(transform.stack)
         transform.push_checked_call(
           'nat_llvm_is_defined_checked',

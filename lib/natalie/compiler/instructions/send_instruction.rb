@@ -72,8 +72,8 @@ module Natalie
           receiver = transform.pop
           block = @with_block ? transform.pop : 4
           setter = @message.to_s.match?(/\w=$|\[\]=$/)
-          transform.push_runtime_call(
-            'nat_llvm_send_dynamic',
+          transform.push_checked_call(
+            'nat_llvm_send_dynamic_checked',
             "ptr %env, i64 %self, i64 #{receiver}, ptr #{transform.string(@message.to_s)}, i64 #{array}, ptr #{@forward_args ? '%args' : 'null'}, i32 #{@receiver_is_self ? 0 : 1}, i32 #{@has_keyword_hash ? 1 : 0}, ptr #{transform.string(@file || transform.source_path)}, i64 #{@line || 1}, i64 #{block}, i32 #{setter ? 1 : 0}",
           )
           return
@@ -85,7 +85,7 @@ module Natalie
         block = @with_block ? transform.pop : 4
         arguments =
           "ptr %env, i64 %self, i64 #{receiver}, ptr #{transform.string(@message.to_s)}, i64 #{argc}, ptr #{transform.argument_array(args)}, i32 #{@receiver_is_self ? 0 : 1}, i32 #{@has_keyword_hash ? 1 : 0}, ptr #{transform.string(@file || transform.source_path)}, i64 #{@line || 1}, i64 #{block}"
-        transform.push_runtime_call('nat_llvm_send', arguments)
+        transform.push_checked_call('nat_llvm_send_checked', arguments)
         if @message.to_s.match?(/\w=$|\[\]=$/)
           transform.pop
           transform.push(args.last)

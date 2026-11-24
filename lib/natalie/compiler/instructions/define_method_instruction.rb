@@ -38,7 +38,6 @@ module Natalie
             return_point: point,
             debug_name: @name.to_s,
             source_location: [@file, @line],
-            checked: true,
           )
         transform.emit "call void @nat_llvm_define_method_checked(ptr %env, i64 #{klass}, ptr #{transform.string(@name.to_s)}, ptr #{fn}, i32 #{@arity}, ptr #{transform.string(@file)}, i64 #{@line}, i64 #{point}, ptr #{transform.parameter_table(@parameters)})"
       end

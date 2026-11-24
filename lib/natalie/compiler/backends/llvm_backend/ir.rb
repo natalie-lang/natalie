@@ -30,20 +30,16 @@ module Natalie
           declare i64 @nat_llvm_array_pop(i64)
           declare i64 @nat_llvm_object_class()
           declare i64 @nat_llvm_const(ptr, i64, i64, ptr, i32, i32)
-          declare i64 @nat_llvm_send(ptr, i64, i64, ptr, i64, ptr, i32, i32, ptr, i64, i64)
           declare i32 @nat_llvm_send_checked(ptr, i64, i64, ptr, i64, ptr, i32, i32, ptr, i64, i64, ptr)
-          declare void @nat_llvm_resume_exit(i32, i64) noreturn
           declare void @nat_llvm_build_vars(ptr, i64)
           declare void @nat_llvm_grow_vars(ptr, i64)
           declare i64 @nat_llvm_var_get(ptr, i64, i64)
           declare void @nat_llvm_var_set(ptr, i64, i64, i64)
-          declare i64 @nat_llvm_block(ptr, i64, ptr, i32, i64, i32, i64, ptr, ptr, i64)
           declare i64 @nat_llvm_block_checked(ptr, i64, ptr, i32, i64, i32, i64, ptr, ptr, i64)
           declare void @nat_llvm_define_method_checked(ptr, i64, ptr, ptr, i32, ptr, i64, i64, ptr)
           declare i64 @nat_llvm_arg(ptr, i64)
           declare void @nat_llvm_check_args(ptr, ptr, i64, i64, i32, i64, ptr)
           declare i64 @nat_llvm_args(ptr, ptr, i32, i64, i64, i32, i32)
-          declare i64 @nat_llvm_yield(ptr, i64, ptr, i32)
           declare i32 @nat_llvm_yield_checked(ptr, i64, ptr, i32, ptr)
           declare i64 @nat_llvm_global_get(ptr, ptr)
           declare void @nat_llvm_global_set(ptr, ptr, i64)
@@ -53,20 +49,17 @@ module Natalie
           declare void @nat_llvm_ivar_set(ptr, i64, ptr, i64)
           declare void @nat_llvm_const_set(ptr, i64, ptr, i64, i32)
           declare i32 @nat_llvm_define_type_checked(ptr, i64, i64, ptr, i64, ptr, i32, i32, ptr)
-          declare i64 @nat_llvm_load(ptr, ptr, ptr, i32, i64)
           declare i32 @nat_llvm_load_checked(ptr, ptr, ptr, i32, i64, ptr)
           declare i64 @nat_llvm_args_empty(ptr, ptr, i32)
           declare i64 @nat_llvm_args_shift(ptr, ptr, i32)
           declare i64 @nat_llvm_args_pop(ptr, ptr, i32)
           declare i64 @nat_llvm_lambda(ptr, i64, i64)
           declare i64 @nat_llvm_push_block(ptr, ptr, i32)
-          declare i64 @nat_llvm_send_dynamic(ptr, i64, i64, ptr, i64, ptr, i32, i32, ptr, i64, i64, i32)
           declare i32 @nat_llvm_send_dynamic_checked(ptr, i64, i64, ptr, i64, ptr, i32, i32, ptr, i64, i64, i32, ptr)
           declare void @nat_llvm_array_concat(ptr, i64, i64)
           declare void @nat_llvm_array_push(i64, i64)
           declare i64 @nat_llvm_splat(ptr, i64)
           declare i64 @nat_llvm_to_array(ptr, i64)
-          declare i64 @nat_llvm_yield_array(ptr, i64, i32)
           declare i32 @nat_llvm_yield_array_checked(ptr, i64, i32, ptr)
           declare i64 @nat_llvm_regexp(ptr, ptr, i64, i32, i32, ptr)
           declare i32 @nat_llvm_once_checked(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr)
@@ -75,7 +68,6 @@ module Natalie
           declare i64 @nat_llvm_case_equal(ptr, i64, i64, i32)
           declare i32 @nat_llvm_rescue_checked(ptr, i64, ptr, ptr, ptr, ptr, ptr, i64, ptr)
           declare i32 @nat_llvm_ensure_checked(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr)
-          declare void @nat_llvm_jump(ptr, i64, i32, i64) noreturn
           declare i32 @nat_llvm_jump_checked(ptr, i64, i32, i64, ptr)
           declare i64 @nat_llvm_match_break(ptr, ptr, i64)
           declare i64 @nat_llvm_match_exception(ptr, ptr, i64)
@@ -83,7 +75,6 @@ module Natalie
           declare i64 @nat_llvm_singleton_class(ptr, i64)
           declare i32 @nat_llvm_with_singleton_checked(ptr, i64, ptr, ptr)
           declare void @nat_llvm_alias(ptr, i64, i64, i64)
-          declare i64 @nat_llvm_super(ptr, i64, i64, ptr, i64, ptr, i32, i32)
           declare i32 @nat_llvm_super_checked(ptr, i64, i64, ptr, i64, ptr, i32, i32, ptr)
           declare void @nat_llvm_check_keywords(ptr, ptr, i64, ptr, i64, ptr, i32)
           declare i64 @nat_llvm_keyword_get(ptr, ptr, ptr)
@@ -128,7 +119,6 @@ module Natalie
           units: nil,
           module_entry: false,
           region_stack: nil,
-          checked: false,
           return_point: nil,
           loop_points: nil,
           debug_info: false,
@@ -164,7 +154,6 @@ module Natalie
           @body = []
           @scope_env = @scope || top_scope
           @region_stack = region_stack
-          @checked = checked || @function_name == 'nat_llvm_eval' || @module_entry
           unless @region_stack || @shared[:repl] ||
                    @instructions.to_a.any? { |instruction|
                      SHARED_LOCAL_REGIONS.any? { |type| instruction.is_a?(type) }
@@ -182,8 +171,8 @@ module Natalie
           @parameters = %w[env self]
           @parameters += %w[args block] unless @function_name == 'nat_llvm_eval'
           @parameters += %w[frame exception] if @region_stack
-          @parameters << 'outcome' if @checked
-          @subprogram = @debug&.function(@debug_name, *@function_location, @parameters, checked: @checked)
+          @parameters << 'outcome'
+          @subprogram = @debug&.function(@debug_name, *@function_location, @parameters)
         end
 
         def generate
@@ -227,7 +216,7 @@ module Natalie
           result = @stack.last || 4
           emit_return(result)
           function = <<~LLVM
-            define #{@module_entry ? 'hidden' : 'internal'} #{@checked ? 'i32' : 'i64'} @#{llvm_function_name}(ptr %env, i64 %self#{@function_name == 'nat_llvm_eval' ? '' : ', ptr %args, ptr %block'}#{@region_stack ? ', ptr %frame, ptr %exception' : ''}#{@checked ? ', ptr %outcome' : ''}) uwtable#{@subprogram ? " !dbg #{@subprogram}" : ''} {
+            define #{@module_entry ? 'hidden' : 'internal'} i32 @#{llvm_function_name}(ptr %env, i64 %self#{@function_name == 'nat_llvm_eval' ? '' : ', ptr %args, ptr %block'}#{@region_stack ? ', ptr %frame, ptr %exception' : ''}, ptr %outcome) uwtable#{@subprogram ? " !dbg #{@subprogram}" : ''} {
             entry:
             #{@allocas.join("\n")}
             #{@debug&.parameters(@subprogram, *@function_location, @parameters)}
@@ -271,7 +260,7 @@ module Natalie
           @function_name == 'nat_llvm_eval' ? 'nat_llvm_eval_body' : @function_name
         end
 
-        def function(body, scope:, return_point: nil, debug_name: nil, source_location: @location, checked: false)
+        def function(body, scope:, return_point: nil, debug_name: nil, source_location: @location)
           fn = name('fn')
           @shared[:functions] << self
             .class
@@ -281,7 +270,6 @@ module Natalie
               shared: @shared,
               function_name: fn,
               scope: scope,
-              checked: checked,
               return_point: return_point,
               required_files: @required_files,
               native_extensions: @native_extensions,
@@ -329,7 +317,7 @@ module Natalie
           end
         end
 
-        def region(body, baseline, checked: false)
+        def region(body, baseline)
           fn = name('region')
           child =
             self.class.new(
@@ -341,7 +329,6 @@ module Natalie
               required_files: @required_files,
               native_extensions: @native_extensions,
               region_stack: baseline,
-              checked: checked,
               loop_points: @loop_points,
               return_point: @return_point,
               debug_name: "#{@debug_name} (callback)",
@@ -366,13 +353,8 @@ module Natalie
 
         def jump(value, point, return_jump:)
           arguments = "ptr %env, i64 #{value}, i32 #{return_jump ? 1 : 0}, i64 #{point}"
-          if @checked
-            status = self.value("call i32 @nat_llvm_jump_checked(#{arguments}, ptr %outcome)")
-            emit "ret i32 #{status}"
-          else
-            emit "call void @nat_llvm_jump(#{arguments})"
-            emit 'unreachable'
-          end
+          status = self.value("call i32 @nat_llvm_jump_checked(#{arguments}, ptr %outcome)")
+          emit "ret i32 #{status}"
           emit "#{name('unreachable')}:"
           push('4')
         end
@@ -393,12 +375,8 @@ module Natalie
         end
 
         def emit_return(value)
-          if @checked
-            emit "store volatile i64 #{value}, ptr %outcome"
-            emit 'ret i32 0'
-          else
-            emit "ret i64 #{value}"
-          end
+          emit "store volatile i64 #{value}, ptr %outcome"
+          emit 'ret i32 0'
         end
 
         def loaded_file(path)
@@ -423,7 +401,6 @@ module Natalie
               shared: @shared,
               function_name: fn,
               return_point: file_return_point(path),
-              checked: true,
               required_files: @required_files,
               native_extensions: @native_extensions,
               debug_name: "<required #{File.basename(path)}>",
@@ -563,14 +540,6 @@ module Natalie
           @stack << result
         end
 
-        def push_runtime_call(function, arguments)
-          if @checked
-            push_checked_call("#{function}_checked", arguments)
-          else
-            push_call("call i64 @#{function}(#{arguments})")
-          end
-        end
-
         def push_checked_call(function, arguments)
           payload = slot('outcome')
           status = value("call i32 @#{function}(#{arguments}, ptr #{payload})")
@@ -585,13 +554,8 @@ module Natalie
           emit "br i1 #{ok}, label %#{success}, label %#{exit}"
           emit "#{exit}:"
           pending = value("load volatile i64, ptr #{payload}")
-          if @checked
-            emit "store volatile i64 #{pending}, ptr %outcome"
-            emit "ret i32 #{status}"
-          else
-            emit "call void @nat_llvm_resume_exit(i32 #{status}, i64 #{pending})"
-            emit 'unreachable'
-          end
+          emit "store volatile i64 #{pending}, ptr %outcome"
+          emit "ret i32 #{status}"
           emit "#{success}:"
         end
 

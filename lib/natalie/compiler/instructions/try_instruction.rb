@@ -24,8 +24,8 @@ module Natalie
         body = transform.fetch_block_of_instructions(until_instruction: CatchInstruction)
         handler = transform.fetch_block_of_instructions(expected_label: :try)
         baseline = transform.stack.dup
-        protected_fn, protected_size = transform.region(body, baseline, checked: true)
-        catch_fn, catch_size = transform.region(handler, baseline, checked: true)
+        protected_fn, protected_size = transform.region(body, baseline)
+        catch_fn, catch_size = transform.region(handler, baseline)
         frame = transform.argument_array(baseline)
         transform.stack.replace(baseline.take([protected_size, catch_size].min))
         arguments =
