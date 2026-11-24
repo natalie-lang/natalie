@@ -181,9 +181,10 @@ boundary.
 - Catch-tag lookup searches the caller and outer environments in Rust.
   The native catch frame links to its caller so the active exception is
   visible to Ruby code inside the catch block.
-- Rust handles the checked outcome from a catch block and selects the
-  outcome for a throw. The bridge allocates the throw cell or constructs
-  the uncaught-throw error.
+- The checked bindings for `Kernel#catch` and `Kernel#throw` pass Rust
+  outcomes directly to compiled callers. The bridge allocates the throw
+  cell or constructs the uncaught-throw error, which Rust prepares and
+  returns as a Ruby exception.
 - The throw cell holds a Rust payload for the tag and optional value.
   Rust reads and traces both through the native cell bridge.
 - Exception cells use a shared payload initialized, copied, and traced in

@@ -19,7 +19,7 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_raise_uncaught_throw(
+    fn nat_rust_create_uncaught_throw(
         env: *mut c_void,
         tag: Value,
         value: Value,
@@ -40,6 +40,24 @@ extern "C" {
     ) -> Status;
 }
 
+unsafe fn raise_prepared(
+    env: *mut c_void,
+    exception: u64,
+    native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let mut result = 0;
+    let status = unsafe {
+        nat_rust_env_prepare_raised_exception(
+            env,
+            exception as *mut c_void,
+            native_exception,
+            &mut result,
+        )
+    };
+    read_outcome(status, result)?;
+    Err(RubyExit::Exception(exception))
+}
+
 /// # Safety
 ///
 /// The environment and argument frame must remain live across callbacks.
@@ -58,16 +76,7 @@ pub(crate) unsafe extern "C" fn nat_rust_kernel_raise(
             nat_rust_create_exception_for_raise(env, args, current, native_exception, &mut result)
         };
         let exception = read_outcome(status, result)?;
-        let status = unsafe {
-            nat_rust_env_prepare_raised_exception(
-                env,
-                exception as *mut c_void,
-                native_exception,
-                &mut result,
-            )
-        };
-        read_outcome(status, result)?;
-        Err(RubyExit::Exception(exception))
+        unsafe { raise_prepared(env, exception, native_exception) }
     })();
     unsafe { write_value_outcome(outcome, payload) }
 }
@@ -108,8 +117,9 @@ unsafe fn throw(
     } else {
         let mut payload = 0;
         let status =
-            unsafe { nat_rust_raise_uncaught_throw(env, tag, value, native_exception, &mut payload) };
-        read_value_outcome(status, payload)
+            unsafe { nat_rust_create_uncaught_throw(env, tag, value, native_exception, &mut payload) };
+        let exception = read_outcome(status, payload)?;
+        unsafe { raise_prepared(env, exception, native_exception) }
     }
 }
 

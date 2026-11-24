@@ -975,6 +975,33 @@ class CompilerTest < Minitest::Test
     RUBY
   end
 
+  def test_native_catch_and_throw_return_checked_exits
+    assert_program(<<~RUBY, "[true, true, [:throw, :catch]]\n[UncaughtThrowError, :missing, true]\n")
+      require 'natalie/inline'
+      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
+      class DispatchProbe
+        __bind_static_method__ :checked_throw, :LlvmFixture_checked_throw
+      end
+
+      payload = Object.new
+      returned = []
+      direct = Kernel.catch(:target) do
+        value = DispatchProbe.checked_throw(Kernel, :throw, :target, payload)
+        returned << :throw
+        value
+      end
+      nested = Kernel.catch(:target) do
+        value = DispatchProbe.checked_throw(Kernel, :catch, :inner) { Kernel.throw(:target, payload) }
+        returned << :catch
+        value
+      end
+      p [direct.equal?(payload), nested.equal?(payload), returned]
+
+      uncaught = DispatchProbe.checked_throw(Kernel, :throw, :missing, payload)
+      p [uncaught.class, uncaught.tag, uncaught.value.equal?(payload)]
+    RUBY
+  end
+
   def test_throw_from_ensure_replaces_the_pending_throw
     assert_program(<<~'RUBY', ":replacement\n")
       p catch(:done) {

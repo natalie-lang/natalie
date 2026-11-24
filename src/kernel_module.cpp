@@ -99,18 +99,19 @@ Value KernelModule::caller_locations(Env *env, Optional<Value> start_arg, Option
 
 extern "C" Rust::Status nat_rust_kernel_catch(Env *, Block *, uint64_t tag, std::exception_ptr *, uint64_t *) noexcept;
 
-Value KernelModule::catch_method(Env *env, Optional<Value> name_arg, Block *block) {
-    if (!block)
-        env->raise("LocalJumpError", "no block given");
-    auto name = name_arg.value_or([]() { return Object::create(); });
+Rust::Status KernelModule::catch_checked(Env *env, Value, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_between(env, 0, 1);
+        if (!block)
+            env->raise("LocalJumpError", "no block given");
+        auto name = args.size() ? args[0] : Value { Object::create() };
 
-    Env block_env { env };
-    block_env.set_caller(env);
-    block_env.set_catch(name);
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_kernel_catch(&block_env, block, nat_llvm_pack(name), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+        Env block_env { env };
+        block_env.set_caller(env);
+        block_env.set_catch(name);
+        return nat_rust_kernel_catch(&block_env, block, nat_llvm_pack(name), native_exception, payload);
+    },
+        native_exception, payload);
 }
 
 Value KernelModule::Complex(Env *env, Value real, Optional<Value> imaginary, Optional<Value> exception) {
@@ -904,24 +905,26 @@ Value KernelModule::this_method(Env *env) {
     return Value::nil();
 }
 
-extern "C" Rust::Status nat_rust_raise_uncaught_throw(Env *env, uint64_t tag, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
+extern "C" Rust::Status nat_rust_create_uncaught_throw(Env *env, uint64_t tag, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
         auto name = nat_llvm_unpack(tag);
         auto klass = GlobalEnv::the()->Object()->const_fetch("UncaughtThrowError"_s).as_class();
         auto message = StringObject::format("uncaught throw {}", name.inspected(env));
         auto exception = Object::_new(env, klass, { name, nat_llvm_unpack(value), message }, nullptr).as_exception();
-        env->raise_exception(exception);
+        return reinterpret_cast<uintptr_t>(exception);
     },
         native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_kernel_throw(Env *, uint64_t tag, uint64_t value, std::exception_ptr *, uint64_t *) noexcept;
 
-Value KernelModule::throw_method(Env *env, Value name, Optional<Value> value) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_kernel_throw(env, nat_llvm_pack(name), nat_llvm_pack(value.value_or(Value::nil())), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+Rust::Status KernelModule::throw_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_between(env, 1, 2);
+        auto value = args.at(1, Value::nil());
+        return nat_rust_kernel_throw(env, nat_llvm_pack(args[0]), nat_llvm_pack(value), native_exception, payload);
+    },
+        native_exception, payload);
 }
 
 Value KernelModule::klass_obj(Env *env, Value self) {

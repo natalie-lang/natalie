@@ -63,3 +63,16 @@ Value LlvmFixture_checked_exception(Env *env, Value, Args &&args, Block *) {
         env->raise("RuntimeError", "expected a checked exception");
     return reinterpret_cast<ExceptionObject *>(exit.payload);
 }
+
+Value LlvmFixture_checked_throw(Env *env, Value, Args &&args, Block *block) {
+    args.ensure_argc_between(env, 3, 4);
+    auto receiver = args.shift(env);
+    auto name = args.shift(env).as_symbol();
+    Rust::CheckedExit exit;
+    receiver.public_send(env, name, std::move(args), block, receiver, &exit);
+    if (exit.status == Rust::Status::RubyThrow)
+        return reinterpret_cast<ThrowCatchException *>(exit.payload)->get_value().value_or(Value::nil());
+    if (exit.status == Rust::Status::RubyException)
+        return reinterpret_cast<ExceptionObject *>(exit.payload);
+    env->raise("RuntimeError", "expected a checked throw or exception");
+}

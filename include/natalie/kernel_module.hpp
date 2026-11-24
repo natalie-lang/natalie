@@ -21,7 +21,7 @@ public:
     static bool block_given(Env *env, Block *block) { return !!block; }
     static Value caller(Env *env, Optional<Value> start = {}, Optional<Value> length = {});
     static Value caller_locations(Env *env, Optional<Value> start = {}, Optional<Value> length = {});
-    static Value catch_method(Env *, Optional<Value> = {}, Block * = nullptr);
+    static Rust::Status catch_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value Complex(Env *env, Value real, Optional<Value> imaginary, Optional<Value> exception);
     static Value Complex(Env *env, Value real, Optional<Value> imaginary, bool exception = true);
     static Value Complex(Env *env, StringObject *input, bool exception, bool string_to_c);
@@ -54,7 +54,7 @@ public:
     static Value String(Env *env, Value value);
     static Value test(Env *, Value, Value);
     static Value this_method(Env *env);
-    static Value throw_method(Env *, Value, Optional<Value> = {});
+    static Rust::Status throw_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     // instance methods (mixed into Object)
 
