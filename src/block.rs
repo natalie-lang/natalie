@@ -152,20 +152,27 @@ pub(crate) unsafe extern "C" fn nat_rust_block_jump(
 
 /// # Safety
 ///
-/// The block payload, invocation, fiber, and output slots must remain live for
-/// the entire call. The callback captures native exceptions before returning.
+/// The block payload, invocation, fiber, optional receiver, and output slots
+/// must remain live for the entire call. The callback captures native
+/// exceptions before returning.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_run_block(
     references: *const BlockReferences,
     invocation: *mut c_void,
     fiber: *mut c_void,
     call: BlockCallback,
+    receiver: Value,
+    has_receiver: bool,
     native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
     loop {
-        let receiver = unsafe { (*references).receiver };
-        let status = unsafe { call(invocation, receiver, native_exception, payload) };
+        let invocation_receiver = if has_receiver {
+            receiver
+        } else {
+            unsafe { (*references).receiver }
+        };
+        let status = unsafe { call(invocation, invocation_receiver, native_exception, payload) };
         if !matches!(status, Status::Ok) || !unsafe { nat_rust_take_block_redo(fiber) } {
             return status;
         }

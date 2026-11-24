@@ -9,7 +9,6 @@ use crate::{
 use core::ffi::{c_int, c_void};
 
 extern "C" {
-    fn nat_rust_set_block_self(block: *mut c_void, receiver: Value);
     fn nat_rust_methods_table(module: *mut c_void) -> *const c_void;
     fn nat_rust_reflected_method_visibility(
         list: *mut c_void,
@@ -47,9 +46,8 @@ pub(crate) unsafe fn initialize(
     native_exception: *mut c_void,
 ) -> RubyResult<Value> {
     if !block.is_null() {
-        unsafe { nat_rust_set_block_self(block, receiver) };
         let mut block = unsafe { Block::new(env, block, native_exception) };
-        block.run(&[receiver])?;
+        block.run_with_receiver(&[receiver], Some(receiver))?;
     }
     Ok(receiver)
 }

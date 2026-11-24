@@ -247,6 +247,30 @@ class CompilerTest < Minitest::Test
     RUBY
   end
 
+  def test_class_and_module_initializers_keep_a_reused_proc_receiver
+    assert_program(<<~RUBY, "[true, true, true, true, true, :exited, true]\n")
+      outer = self
+      checks = []
+      exit_early = false
+      initializer = proc do |receiver|
+        if receiver
+          checks << equal?(receiver)
+          checks << initializer.call
+          throw :initializer_exit, :exited if exit_early
+        else
+          equal?(outer)
+        end
+      end
+
+      Class.new(&initializer)
+      checks << initializer.call
+      exit_early = true
+      checks << catch(:initializer_exit) { Module.new(&initializer) }
+      checks << initializer.call
+      p checks
+    RUBY
+  end
+
   def test_type_declarations_reopen_autoloaded_types_and_propagate_load_exits
     Dir.mktmpdir('natalie-llvm-autoload') do |dir|
       klass = File.join(dir, 'class.rb')

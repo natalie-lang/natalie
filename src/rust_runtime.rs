@@ -107,6 +107,8 @@ extern "C" {
         block: *mut c_void,
         start: usize,
         count: usize,
+        receiver: Value,
+        has_receiver: bool,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -135,6 +137,14 @@ impl Block {
     }
 
     fn run(&mut self, arguments: &[Value]) -> RubyResult<Value> {
+        self.run_with_receiver(arguments, None)
+    }
+
+    fn run_with_receiver(
+        &mut self,
+        arguments: &[Value],
+        receiver: Option<Value>,
+    ) -> RubyResult<Value> {
         let source = ArgsSource::tagged(arguments);
         let args = unsafe { Args::push(&source, arguments.len(), false, self.native_exception) }?;
         let mut payload = 0;
@@ -144,6 +154,8 @@ impl Block {
                 self.block,
                 args.start(),
                 args.len(),
+                receiver.unwrap_or(Value::NIL),
+                receiver.is_some(),
                 self.native_exception,
                 &mut payload,
             )

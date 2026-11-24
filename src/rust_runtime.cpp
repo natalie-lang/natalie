@@ -122,10 +122,13 @@ extern "C" void nat_rust_pop_args(size_t start) noexcept {
     tl_current_arg_stack->set_size(start);
 }
 
-extern "C" Status nat_rust_yield(Env *env, Block *block, size_t start, size_t count, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Status nat_rust_yield(Env *env, Block *block, size_t start, size_t count, uint64_t receiver, bool has_receiver, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return capture_status([&] {
         auto args = Args::borrow_stack_frame(start, count);
-        return block->run_checked(env, std::move(args), nullptr, native_exception, payload);
+        Optional<Value> invocation_receiver;
+        if (has_receiver)
+            invocation_receiver = nat_llvm_unpack(receiver);
+        return block->run_checked(env, std::move(args), nullptr, native_exception, payload, invocation_receiver);
     },
         native_exception, payload);
 }

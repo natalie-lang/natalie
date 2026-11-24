@@ -45,6 +45,7 @@ public:
 
     Value run(Env *env, Args &&args = {}, Block *block = nullptr);
     Rust::Status run_checked(Env *, Args &&, Block *, std::exception_ptr *, uint64_t *);
+    Rust::Status run_checked(Env *, Args &&, Block *, std::exception_ptr *, uint64_t *, Optional<Value> receiver);
 
     int arity() const { return m_arity; }
     const ParamDescriptor *parameters() const { return m_parameters; }

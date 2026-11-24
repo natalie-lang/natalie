@@ -5,7 +5,7 @@
 namespace Natalie {
 
 using BlockCallback = Rust::Status (*)(void *, uint64_t receiver, std::exception_ptr *, uint64_t *) noexcept;
-extern "C" Rust::Status nat_rust_run_block(const void *, void *, FiberObject *, BlockCallback, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_run_block(const void *, void *, FiberObject *, BlockCallback, uint64_t receiver, bool has_receiver, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" void nat_rust_init_block_references(void *, uint64_t receiver) noexcept;
 extern "C" void nat_rust_drop_block_references(void *) noexcept;
 extern "C" Env *nat_rust_block_env(const void *) noexcept;
@@ -69,10 +69,6 @@ void Block::set_self(Value self) {
     nat_rust_set_block_receiver(m_references, nat_llvm_pack(self));
 }
 
-extern "C" void nat_rust_set_block_self(Block *block, uint64_t self) noexcept {
-    block->set_self(nat_llvm_unpack(self));
-}
-
 void Block::visit_children(Visitor &visitor) const {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
@@ -92,6 +88,10 @@ Value Block::run(Env *env, Args &&args, Block *block) {
 }
 
 Rust::Status Block::run_checked(Env *env, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) {
+    return run_checked(env, std::move(args), block, native_exception, payload, {});
+}
+
+Rust::Status Block::run_checked(Env *env, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload, Optional<Value> receiver) {
     struct Invocation {
         Block *callee;
         Env *env;
@@ -116,7 +116,7 @@ Rust::Status Block::run_checked(Env *env, Args &&args, Block *block, std::except
         invocation_env.set_lexical_scope(captured->lexical_scope());
         args.pop_empty_keyword_hash();
         Invocation invocation { this, &invocation_env, &args, block };
-        return nat_rust_run_block(m_references, &invocation, FiberObject::current(), call, native_exception, payload);
+        return nat_rust_run_block(m_references, &invocation, FiberObject::current(), call, nat_llvm_pack(receiver.value_or(Value::nil())), receiver.has_value(), native_exception, payload);
     },
         native_exception, payload);
 }
