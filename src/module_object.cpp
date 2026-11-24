@@ -710,14 +710,6 @@ extern "C" Rust::Status nat_rust_reflected_method_visibility(MethodList *list, S
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_append_method_name(ArrayObject *result, SymbolObject *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        result->push(name);
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_collect_method_names(MethodList *, ModuleObject *, bool include_super, uint8_t visibility, ArrayObject *, std::exception_ptr *, uint64_t *) noexcept;
 
 static Value collect_method_names(Env *env, ModuleObject *module, Optional<Value> inherit, uint8_t visibility) {

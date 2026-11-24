@@ -7,12 +7,43 @@
 
 namespace Natalie {
 
+extern "C" void nat_rust_ivar_table_drop(Rust::InstanceVariables *) noexcept;
+extern "C" Rust::InstanceVariables *nat_rust_ivar_table_copy(const Rust::InstanceVariables *) noexcept;
+extern "C" bool nat_rust_ivar_table_get(const Rust::InstanceVariables *, SymbolObject *, uint64_t *) noexcept;
+extern "C" void nat_rust_ivar_table_set(Rust::InstanceVariables **, SymbolObject *, uint64_t) noexcept;
+extern "C" bool nat_rust_ivar_table_remove(Rust::InstanceVariables *, SymbolObject *, uint64_t *) noexcept;
+extern "C" size_t nat_rust_ivar_table_size(const Rust::InstanceVariables *) noexcept;
+extern "C" Rust::Status nat_rust_ivar_append_names(const Rust::InstanceVariables *, ArrayObject *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_trace_ivars(const Rust::InstanceVariables *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
+
 Object::Object(const Object &other)
     : m_klass { other.m_klass }
     , m_type { other.m_type }
     , m_singleton_class { nullptr } {
-    if (other.m_ivars)
-        m_ivars = new TM::Hashmap<SymbolObject *, Optional<Value>> { *other.m_ivars };
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    m_ivars = nat_rust_ivar_table_copy(other.m_ivars);
+}
+
+Object &Object::operator=(Object &&other) {
+    if (this == &other)
+        return *this;
+
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    m_type = other.m_type;
+    m_singleton_class = other.m_singleton_class;
+    m_frozen = other.m_frozen;
+    nat_rust_ivar_table_drop(m_ivars);
+    m_ivars = other.m_ivars;
+    other.m_type = Type::Collected;
+    other.m_singleton_class = nullptr;
+    other.m_frozen = false;
+    other.m_ivars = nullptr;
+    return *this;
+}
+
+Object::~Object() {
+    m_type = Type::Collected;
+    nat_rust_ivar_table_drop(m_ivars);
 }
 
 Optional<Value> Object::create_instance(ClassObject *klass) {
@@ -533,17 +564,12 @@ Value Object::ivar_set(Env *env, Value self, SymbolObject *name, Value val) {
 }
 
 bool Object::ivar_defined(Env *env, SymbolObject *name) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+
     if (!name->is_ivar_name())
         env->raise_name_error(name, "`{}' is not allowed as an instance variable name", name->string());
 
-    if (!m_ivars)
-        return false;
-
-    auto val = m_ivars->get(name, env);
-    if (val)
-        return true;
-    else
-        return false;
+    return nat_rust_ivar_table_get(m_ivars, name, nullptr);
 }
 
 Value Object::ivar_get(Env *env, SymbolObject *name) {
@@ -552,14 +578,10 @@ Value Object::ivar_get(Env *env, SymbolObject *name) {
     if (!name->is_ivar_name())
         env->raise_name_error(name, "`{}' is not allowed as an instance variable name", name->string());
 
-    if (!m_ivars)
-        return Value::nil();
-
-    auto val = m_ivars->get(name, env);
-    if (val)
-        return val.value();
-    else
-        return Value::nil();
+    uint64_t bits;
+    if (nat_rust_ivar_table_get(m_ivars, name, &bits))
+        return nat_llvm_unpack(bits);
+    return Value::nil();
 }
 
 Value Object::ivar_remove(Env *env, SymbolObject *name) {
@@ -568,14 +590,10 @@ Value Object::ivar_remove(Env *env, SymbolObject *name) {
     if (!name->is_ivar_name())
         env->raise("NameError", "`{}' is not allowed as an instance variable name", name->string());
 
-    if (!m_ivars)
-        env->raise("NameError", "instance variable {} not defined", name->string());
-
-    auto val = m_ivars->remove(name, env);
-    if (val)
-        return val.value();
-    else
-        env->raise("NameError", "instance variable {} not defined", name->string());
+    uint64_t bits;
+    if (nat_rust_ivar_table_remove(m_ivars, name, &bits))
+        return nat_llvm_unpack(bits);
+    env->raise("NameError", "instance variable {} not defined", name->string());
 }
 
 Value Object::ivar_set(Env *env, SymbolObject *name, Value val) {
@@ -587,20 +605,22 @@ Value Object::ivar_set(Env *env, SymbolObject *name, Value val) {
     if (!name->is_ivar_name())
         env->raise_name_error(name, "`{}' is not allowed as an instance variable name", name->string());
 
-    if (!m_ivars)
-        m_ivars = new TM::Hashmap<SymbolObject *, Optional<Value>> {};
-
-    m_ivars->put(name, val, env);
+    nat_rust_ivar_table_set(&m_ivars, name, nat_llvm_pack(val));
     return val;
 }
 
 Value Object::instance_variables(Env *env) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+
     if (m_type == Type::Float || !m_ivars)
         return ArrayObject::create();
 
-    ArrayObject *ary = ArrayObject::create(m_ivars->size());
-    for (auto pair : *m_ivars)
-        ary->push(pair.first);
+    Object *volatile owner = this;
+    ArrayObject *ary = ArrayObject::create(nat_rust_ivar_table_size(m_ivars));
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_ivar_append_names(owner->m_ivars, ary, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
     return ary;
 }
 
@@ -985,14 +1005,13 @@ Value Object::clone_obj(Env *env, Value self, Optional<Value> freeze_kwarg) {
 }
 
 void Object::copy_instance_variables(const Value other) {
-    if (m_ivars)
-        delete m_ivars;
-    if (other.is_integer() || other.is_nil() || other.is_true() || other.is_false())
-        return;
-
-    auto ivars = other.object()->m_ivars;
-    if (ivars)
-        m_ivars = new TM::Hashmap<SymbolObject *, Optional<Value>> { *ivars };
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    auto *source = other.is_integer() || other.is_nil() || other.is_true() || other.is_false()
+        ? nullptr
+        : other.object()->m_ivars;
+    auto *copy = nat_rust_ivar_table_copy(source);
+    nat_rust_ivar_table_drop(m_ivars);
+    m_ivars = copy;
 }
 
 const char *Object::defined(Env *env, SymbolObject *name, bool strict) {
@@ -1136,11 +1155,10 @@ void Object::visit_children(Visitor &visitor) const {
     visitor.visit(m_klass);
     visitor.visit(m_singleton_class);
     if (m_ivars) {
-        for (auto pair : *m_ivars) {
-            visitor.visit(pair.first);
-            if (pair.second)
-                visitor.visit(pair.second.value());
-        }
+        std::exception_ptr native_exception;
+        uint64_t payload = 0;
+        auto status = nat_rust_trace_ivars(m_ivars, &visitor, &native_exception, &payload);
+        Rust::unwrap(status, payload, native_exception);
     }
 }
 

@@ -10,6 +10,28 @@ class Foo
 end
 
 describe 'instance variables' do
+  it 'preserves copied entries through resizing, removal, and collection' do
+    object = Object.new
+    names = 80.times.map { |index| :"@value_#{index}" }
+    names.each_with_index { |name, index| object.instance_variable_set(name, String.new("value-#{index}")) }
+    object.instance_variable_set(:@nil_value, nil)
+    object.instance_variable_set(:@false_value, false)
+
+    copy = object.dup
+    copy.instance_variables.should == object.instance_variables
+    names.drop(8).each { |name| object.remove_instance_variable(name) }
+    object.instance_variable_set(names[2], 'updated')
+
+    GC.start
+    object.instance_variables.sort.should == (names.take(8) + %i[@nil_value @false_value]).sort
+    object.instance_variable_get(names[2]).should == 'updated'
+    names.each_with_index { |name, index| copy.instance_variable_get(name).should == "value-#{index}" }
+    copy.instance_variable_defined?(:@nil_value).should == true
+    copy.remove_instance_variable(:@nil_value).should == nil
+    copy.instance_variable_defined?(:@nil_value).should == false
+    copy.remove_instance_variable(:@false_value).should == false
+  end
+
   describe '#instance_variables' do
     it 'returns an array of all instance variable names' do
       Foo.new(1).instance_variables.sort.should == %i[@x @y]

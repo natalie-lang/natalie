@@ -7,6 +7,12 @@ use crate::{
 };
 use core::ffi::{c_char, c_void};
 
+pub(crate) fn identity_hash(bits: u64) -> usize {
+    let mixed = (bits ^ (bits >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+    let mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d049bb133111eb);
+    (mixed ^ (mixed >> 31)) as usize
+}
+
 // The word layout matches nat_llvm_pack and nat_llvm_unpack. Heap values
 // carry an address whose lifetime is managed by Natalie's collector.
 #[repr(transparent)]

@@ -11,10 +11,13 @@
 #include "natalie/method_visibility.hpp"
 #include "natalie/object_type.hpp"
 #include "natalie/value.hpp"
-#include "tm/hashmap.hpp"
 #include "tm/optional.hpp"
 
 namespace Natalie {
+
+namespace Rust {
+    struct InstanceVariables;
+}
 
 extern "C" {
 #include "onigmo.h"
@@ -65,24 +68,8 @@ public:
 
     Object &operator=(const Object &) = delete;
 
-    Object &operator=(Object &&other) {
-        m_type = other.m_type;
-        m_singleton_class = other.m_singleton_class;
-        m_frozen = other.m_frozen;
-        if (m_ivars)
-            delete m_ivars;
-        m_ivars = other.m_ivars;
-        other.m_type = Type::Collected;
-        other.m_singleton_class = nullptr;
-        other.m_frozen = false;
-        other.m_ivars = nullptr;
-        return *this;
-    }
-
-    virtual ~Object() override {
-        m_type = ObjectType::Collected;
-        delete m_ivars;
-    }
+    Object &operator=(Object &&);
+    virtual ~Object() override;
 
     static Value _new(Env *, Value, Args &&, Block *);
     static Rust::Status new_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
@@ -254,7 +241,7 @@ private:
     Type m_type { Type::Object };
     ClassObject *m_singleton_class { nullptr };
     bool m_frozen { false };
-    TM::Hashmap<SymbolObject *, Optional<Value>> *m_ivars { nullptr };
+    Rust::InstanceVariables *m_ivars { nullptr };
 };
 
 }

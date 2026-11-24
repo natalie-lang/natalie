@@ -1,5 +1,6 @@
 use crate::args::nat_rust_argument_value;
 use crate::array_object::{fetch_values, nat_rust_array_pair, store_value, ArrayHandle};
+use crate::value::identity_hash;
 use crate::{
     append_hash, box_hash, elements_equal, hash_as_i64, nat_rust_string_append_parts, nat_rust_string_create, nat_rust_visit_cell, nat_rust_visit_value,
     read_outcome, read_value_outcome, value_hash, with_comparison, with_hashing, with_inspection, write_outcome,
@@ -1406,10 +1407,7 @@ impl HashTableHandle {
         if unsafe { (*self.table).compare_by_identity } && !unsafe { nat_rust_hash_key_is_numeric(key) } {
             // Mix the tagged identity word. It is the cell address for heap
             // objects and the identity itself for nil, true, and false.
-            let bits = key.to_bits();
-            let mixed = (bits ^ (bits >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-            let mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d049bb133111eb);
-            return Ok((mixed ^ (mixed >> 31)) as usize);
+            return Ok(identity_hash(key.to_bits()));
         }
         let mut payload = 0;
         let status = unsafe {

@@ -13,6 +13,7 @@ mod env;
 mod exception_object;
 mod gc;
 mod hash_object;
+mod instance_variables;
 mod kernel_module;
 mod lexical_scope;
 mod llvm_runtime;
@@ -90,6 +91,12 @@ extern "C" {
     fn nat_rust_visit_value(
         visitor: *mut c_void,
         value: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_append_symbol(
+        array: *mut c_void,
+        name: *mut c_void,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;

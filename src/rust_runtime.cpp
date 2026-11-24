@@ -80,6 +80,14 @@ extern "C" Status nat_rust_visit_value(Cell::Visitor *visitor, uint64_t bits, st
         native_exception, payload);
 }
 
+extern "C" Status nat_rust_append_symbol(ArrayObject *result, SymbolObject *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return capture_status([&] {
+        result->push(name);
+        return Status::Ok;
+    },
+        native_exception, payload);
+}
+
 extern "C" Status nat_rust_push_args(size_t count, const ArgsSource *source, size_t *start, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     auto &stack = *tl_current_arg_stack;
     *start = stack.size();

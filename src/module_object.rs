@@ -19,12 +19,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_append_method_name(
-        result: *mut c_void,
-        name: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_read_ancestor(module: *mut c_void, owner: *mut *mut c_void) -> *mut c_void;
     fn nat_rust_append_module(
         result: *mut c_void,
@@ -102,7 +96,7 @@ pub(crate) unsafe extern "C" fn nat_rust_collect_method_names(
                 }
                 if visibility_mask & visibility != 0 {
                     let status = unsafe {
-                        nat_rust_append_method_name(result, name, native_exception, payload)
+                        crate::nat_rust_append_symbol(result, name, native_exception, payload)
                     };
                     if !matches!(status, Status::Ok) {
                         return status;
