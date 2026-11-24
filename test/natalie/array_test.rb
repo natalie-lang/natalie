@@ -794,11 +794,39 @@ describe 'array' do
   end
 
   describe '#intersection' do
-    it 'should give a copy of self when no arguments given' do
-      a = [1, 2, 3]
+    it 'copies all elements when no arguments are given' do
+      a = [1, 2, 1]
       b = a.intersection
       a.should == b
       a.should_not equal(b)
+    end
+
+    it 'intersects each operand before coercing the next' do
+      first = [1]
+      second = Object.new
+      second.define_singleton_method(:to_ary) do
+        first.replace([2])
+        [1, 2]
+      end
+
+      [1, 2].intersection(first, second).should == [1]
+    end
+
+    it 'looks up and consumes a matching key once in a large intersection' do
+      left = Object.new
+      right = Object.new
+      calls = []
+      left.define_singleton_method(:hash) { 42 }
+      right.define_singleton_method(:hash) { 42 }
+      left.define_singleton_method(:eql?) do |other|
+        calls << other
+        true
+      end
+
+      result = ([left] * 17) & [right]
+      result.size.should == 1
+      result.first.should equal(left)
+      calls.should == [right]
     end
 
     it 'should give an empty array if any array is empty' do
@@ -813,6 +841,20 @@ describe 'array' do
       -> { [].intersection(-3, :foo) }.should raise_error(TypeError, 'no implicit conversion of Integer into Array')
       -> { [].intersection(:foo, -3) }.should raise_error(TypeError, 'no implicit conversion of Symbol into Array')
       -> { [].intersection('a', -3) }.should raise_error(TypeError, 'no implicit conversion of String into Array')
+    end
+  end
+
+  describe '#intersect?' do
+    it 'coerces the operand before testing whether the receiver is empty' do
+      array = []
+      operand = Object.new
+      operand.define_singleton_method(:to_ary) do
+        array << :common
+        [:common]
+      end
+
+      array.intersect?(operand).should == true
+      -> { [].intersect?(:invalid) }.should raise_error(TypeError)
     end
   end
 

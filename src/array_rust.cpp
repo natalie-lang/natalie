@@ -1257,8 +1257,12 @@ Value ArrayObject::union_of(Env *env, Args &&args) {
 
 extern "C" Rust::Status nat_rust_array_difference(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const ArrayHandle *, const Args *, size_t, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_array_set_contains(Env *env, HashObject *hash, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] { return hash->has_key(env, nat_llvm_unpack(value)); }, native_exception, payload);
+extern "C" Rust::Status nat_rust_array_lookup_set(Env *env, HashObject *hash, uint64_t value, bool remove, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto key = nat_llvm_unpack(value);
+        return remove ? hash->remove(env, key).has_value() : hash->has_key(env, key);
+    },
+        native_exception, payload);
 }
 
 static Value difference_arrays(Env *env, const ArrayHandle &receiver, const ArrayHandle *other, const ArrayHandle *staged, const Args *args, size_t count) {
@@ -1281,6 +1285,45 @@ Value ArrayObject::difference(Env *env, Args &&args) {
         return ArrayObject::create(m_vector);
     auto staged = ArrayHandle::from(ArrayObject::create(args.size()));
     return difference_arrays(env, ArrayHandle::from(this), nullptr, &staged, &args, args.size());
+}
+
+extern "C" Rust::Status nat_rust_array_intersection(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const Args *, size_t, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_array_intersects(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_array_intersection_operand(Env *env, const Args *args, size_t index, ArrayHandle *handle, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        *handle = ArrayHandle::from((*args)[index].to_ary(env));
+        return 0;
+    },
+        native_exception, payload);
+}
+
+static Value intersect_arrays(Env *env, const ArrayHandle &receiver, const ArrayHandle *other, const Args *args, size_t count) {
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_array_intersection(env, &native_exception, &receiver, other, args, count, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
+Value ArrayObject::intersection(Env *env, Value other) {
+    auto right = ArrayHandle::from(other.to_ary(env));
+    return intersect_arrays(env, ArrayHandle::from(this), &right, nullptr, 0);
+}
+
+Value ArrayObject::intersection(Env *env, Args &&args) {
+    auto *copy = ArrayObject::create(m_vector);
+    if (args.size() == 0)
+        return copy;
+    return intersect_arrays(env, ArrayHandle::from(copy), nullptr, &args, args.size());
+}
+
+bool ArrayObject::intersects(Env *env, Value other) {
+    auto right = ArrayHandle::from(other.to_ary(env));
+    auto left = ArrayHandle::from(this);
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_array_intersects(env, &native_exception, &left, &right, &payload);
+    return Rust::unwrap(status, payload, native_exception) != 0;
 }
 
 Value ArrayObject::sort(Env *env, Block *block) {

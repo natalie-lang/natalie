@@ -484,63 +484,6 @@ Value ArrayObject::hash(Env *env) {
     });
 }
 
-Value ArrayObject::intersection(Env *env, Value arg) {
-    return intersection(env, Args { arg });
-}
-
-bool ArrayObject::include_eql(Env *env, Value arg) {
-    auto eql = "eql?"_s;
-    for (auto &val : *this) {
-        if (object_id(arg) == object_id(val) || arg.send(env, eql, { val }).is_truthy())
-            return true;
-    }
-    return false;
-}
-
-Value ArrayObject::intersection(Env *env, Args &&args) {
-    auto *result = ArrayObject::create(m_vector);
-    result->uniq_in_place(env, nullptr);
-
-    TM::Vector<ArrayObject *> arrays;
-
-    for (size_t i = 0; i < args.size(); ++i) {
-        auto arg = args[i];
-        ArrayObject *other_array = arg.to_ary(env);
-
-        if (!other_array->is_empty())
-            arrays.push(other_array);
-    }
-
-    if (result->is_empty()) return result;
-    if (arrays.size() != args.size()) return ArrayObject::create();
-
-    for (size_t i = 0; i < result->size(); ++i) {
-        auto &item = result->at(i);
-        for (auto *array : arrays) {
-            if (!array->include_eql(env, item)) {
-                result->m_vector.remove(i--);
-                break;
-            }
-        }
-    }
-
-    return result;
-}
-
-bool ArrayObject::intersects(Env *env, Value arg) {
-    if (this->is_empty()) return false;
-
-    ArrayObject *other_array = arg.to_ary(env);
-
-    for (auto &item : *this) {
-        if (other_array->include_eql(env, item)) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 Value ArrayObject::fetch_values(Env *env, Args &&args, Block *block) {
     const auto size = args.size();
     auto result = new ArrayObject { size };

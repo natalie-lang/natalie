@@ -283,7 +283,6 @@ private:
     Value take_end(Env *, Optional<Value>, bool front);
     Value copy_portion(uint64_t count, ArrayPortion);
     Value find_index(Env *, Optional<Value>, Block *, bool = false);
-    bool include_eql(Env *, Value);
 };
 
 }

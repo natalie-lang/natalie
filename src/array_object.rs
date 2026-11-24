@@ -26,10 +26,19 @@ extern "C" {
         payload: *mut u64,
     ) -> Status;
     fn nat_rust_array_set_handle(value: Value, handle: *mut ArrayHandle) -> bool;
-    fn nat_rust_array_set_contains(
+    fn nat_rust_array_lookup_set(
         env: *mut c_void,
         hash: *mut c_void,
         value: Value,
+        remove: bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_array_intersection_operand(
+        env: *mut c_void,
+        args: *const c_void,
+        index: usize,
+        handle: *mut ArrayHandle,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -339,11 +348,11 @@ fn build_set(array: &ArrayHandle, block: &mut Block) -> RubyResult<Value> {
     Ok(hash)
 }
 
-fn hash_contains(hash: Value, block: &Block, item: Value) -> RubyResult<bool> {
+fn lookup_set(hash: Value, block: &Block, item: Value, remove: bool) -> RubyResult<bool> {
     let mut payload = 0;
     let status = unsafe {
-        nat_rust_array_set_contains(
-            block.env, hash.to_bits() as *mut c_void, item, block.native_exception, &mut payload,
+        nat_rust_array_lookup_set(
+            block.env, hash.to_bits() as *mut c_void, item, remove, block.native_exception, &mut payload,
         )
     };
     Ok(read_outcome(status, payload)? != 0)
@@ -355,7 +364,7 @@ fn excluded_by_operands(staged: &ArrayHandle, block: &Block, item: Value) -> Rub
         let found = if let Some(array) = ArrayHandle::from_set_value(operand) {
             contains_eql(&array, block, item)?
         } else {
-            hash_contains(operand, block, item)?
+            lookup_set(operand, block, item, false)?
         };
         if found {
             return Ok(true);
@@ -398,7 +407,7 @@ fn difference(
     let mut index = 0;
     while let Some(item) = receiver.get(index) {
         let excluded = if let Some(hash) = other_hash {
-            hash_contains(hash, block, item)?
+            lookup_set(hash, block, item, false)?
         } else if let Some(other) = other {
             contains_eql(other, block, item)?
         } else if let Some(staged) = staged {
@@ -418,6 +427,135 @@ fn difference(
         index = index.wrapping_add(1);
     }
     Ok(owner)
+}
+
+fn intersection_pair(
+    left: &ArrayHandle,
+    right: &ArrayHandle,
+    block: &mut Block,
+) -> RubyResult<(ArrayHandle, Value)> {
+    let (result, owner) = prepare_set(true, block)?;
+    if left.len() == 0 || right.len() == 0 {
+        return Ok((result, owner));
+    }
+
+    let hash = if left.len() > SMALL_ARRAY_LEN || right.len() > SMALL_ARRAY_LEN {
+        Some(build_set(right, block)?)
+    } else {
+        None
+    };
+    let mut index = 0;
+    while let Some(item) = left.get(index) {
+        let common = if let Some(hash) = hash {
+            // A matching key is removed so it cannot contribute twice.
+            lookup_set(hash, block, item, true)?
+        } else {
+            contains_eql(right, block, item)? && !contains_eql(&result, block, item)?
+        };
+        if common {
+            result.store(block, result.len(), item)?;
+        }
+        index = index.wrapping_add(1);
+    }
+    Ok((result, owner))
+}
+
+fn intersection(
+    receiver: &ArrayHandle,
+    other: Option<&ArrayHandle>,
+    args: *const c_void,
+    count: usize,
+    block: &mut Block,
+) -> RubyResult<Value> {
+    if let Some(other) = other {
+        return intersection_pair(receiver, other, block).map(|(_, owner)| owner);
+    }
+
+    let mut left = receiver;
+    let mut intermediate;
+    let mut owner = Value::NIL;
+    let mut index = 0;
+    while index < count {
+        let mut right = ArrayHandle::null();
+        let mut payload = 0;
+        let status = unsafe {
+            nat_rust_array_intersection_operand(
+                block.env, args, index, &mut right, block.native_exception, &mut payload,
+            )
+        };
+        read_outcome(status, payload)?;
+        (intermediate, owner) = intersection_pair(left, &right, block)?;
+        left = &intermediate;
+        index = index.wrapping_add(1);
+    }
+    Ok(owner)
+}
+
+fn intersects(left: &ArrayHandle, right: &ArrayHandle, block: &mut Block) -> RubyResult<bool> {
+    let left_len = left.len();
+    let right_len = right.len();
+    if left_len == 0 || right_len == 0 {
+        return Ok(false);
+    }
+
+    let (scan, hash) = if left_len <= SMALL_ARRAY_LEN && right_len <= SMALL_ARRAY_LEN {
+        (left, None)
+    } else if left_len <= right_len {
+        (right, Some(build_set(left, block)?))
+    } else {
+        (left, Some(build_set(right, block)?))
+    };
+
+    let mut index = 0;
+    while let Some(item) = scan.get(index) {
+        let found = if let Some(hash) = hash {
+            lookup_set(hash, block, item, false)?
+        } else {
+            contains_eql(right, block, item)?
+        };
+        if found {
+            return Ok(true);
+        }
+        index = index.wrapping_add(1);
+    }
+    Ok(false)
+}
+
+/// # Safety
+/// The receiver and any non-null operand handle must stay live. For a
+/// variadic call, the argument frame must contain count entries. The
+/// environment and both outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_intersection(
+    env: *mut c_void,
+    native_exception: *mut c_void,
+    receiver: *const ArrayHandle,
+    other: *const ArrayHandle,
+    args: *const c_void,
+    count: usize,
+    payload: *mut u64,
+) -> Status {
+    let mut block = unsafe { Block::new(env, core::ptr::null_mut(), native_exception) };
+    let (receiver, other) = unsafe { (&*receiver, other.as_ref()) };
+    let result = intersection(receiver, other, args, count, &mut block);
+    unsafe { write_value_outcome(result, payload) }
+}
+
+/// # Safety
+/// The environment and array handles must stay live. Both outcome slots
+/// must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_intersects(
+    env: *mut c_void,
+    native_exception: *mut c_void,
+    left: *const ArrayHandle,
+    right: *const ArrayHandle,
+    payload: *mut u64,
+) -> Status {
+    let mut block = unsafe { Block::new(env, core::ptr::null_mut(), native_exception) };
+    let (left, right) = unsafe { (&*left, &*right) };
+    let result = intersects(left, right, &mut block).map(u64::from);
+    unsafe { write_outcome(result, payload) }
 }
 
 /// # Safety

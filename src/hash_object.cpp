@@ -11,9 +11,10 @@ size_t HashKeyHandler<Natalie::HashKey *>::hash(Natalie::HashKey *key) {
 
 // this is used by the hashmap library to compare keys
 bool HashKeyHandler<Natalie::HashKey *>::compare(Natalie::HashKey *a, Natalie::HashKey *b, void *env) {
-    // Insertion of a known-absent key does not compare the bucket again.
+    // A known entry can be removed by node identity. A new entry has a
+    // distinct node, so insertion after an absence check cannot match.
     if (!env)
-        return false;
+        return a == b;
 
     if (Natalie::Object::object_id(a->key) == Natalie::Object::object_id(b->key) && a->hash == b->hash)
         return true;
@@ -139,10 +140,9 @@ Optional<Value> HashObject::remove(Env *env, Value key) {
     key_container.hash = hash;
     auto entry = m_hashmap.find_item(&key_container, hash, env);
     if (entry) {
-        key_list_remove_node((HashKey *)entry->key);
-        auto val = entry->value;
-        m_hashmap.remove(&key_container, env);
-        return val;
+        auto *node = entry->key;
+        key_list_remove_node(node);
+        return m_hashmap.remove(node);
     } else {
         return {};
     }
