@@ -728,7 +728,30 @@ class CompilerTest < Minitest::Test
     assert status.success?, stderr
     assert_includes ir, 'call i32 @nat_llvm_send_checked'
     assert_includes ir, 'call i32 @nat_llvm_ensure_checked'
+    assert_includes ir, 'call i64 @nat_llvm_block_checked'
     assert_match(/ret i32 %/, ir)
+  end
+
+  def test_checked_blocks_consume_redo_and_next_when_called_from_rust
+    assert_program(<<~RUBY, "[:receiver, 2]\n:returned\n")
+      visits = 0
+      result = :receiver.tap do
+        begin
+          visits += 1
+          redo if visits == 1
+          next :ignored
+        ensure
+          nil
+        end
+      end
+      p [result, visits]
+
+      def call_rust
+        :receiver.tap { return :returned }
+        :unreachable
+      end
+      p call_rust
+    RUBY
   end
 
   def test_checked_calls_preserve_exits_through_forwarding_super_and_splatted_yield

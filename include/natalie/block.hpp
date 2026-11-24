@@ -4,8 +4,13 @@
 #include "natalie/env.hpp"
 #include "natalie/forward.hpp"
 #include "tm/owned_ptr.hpp"
+#include <exception>
 
 namespace Natalie {
+
+namespace Rust {
+    enum class Status : uint32_t;
+}
 
 class Block : public Cell {
     friend ProcObject;
@@ -17,9 +22,11 @@ public:
         MethodProc // Method#to_proc: lambda semantics with a bound receiver
     };
 
-    static Block *create(Env &env, Value self, MethodFnPtr fn, int arity, bool has_return = false, BlockType type = BlockType::Proc, const ParamDescriptor *parameters = nullptr) {
+    using CheckedFn = Rust::Status (*)(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+
+    static Block *create(Env &env, Value self, MethodFnPtr fn, int arity, bool has_return = false, BlockType type = BlockType::Proc, const ParamDescriptor *parameters = nullptr, CheckedFn checked_fn = nullptr) {
         std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new Block(env, self, fn, arity, has_return, type, parameters);
+        return new Block(env, self, fn, arity, has_return, type, parameters, checked_fn);
     }
 
     static Block *create(Env &env, Value self, LexicalScope *lexical_scope, MethodFnPtr fn, int arity, bool has_return = false, BlockType type = BlockType::Proc, const ParamDescriptor *parameters = nullptr) {
@@ -33,6 +40,7 @@ public:
     }
 
     Value run(Env *env, Args &&args = {}, Block *block = nullptr);
+    Rust::Status run_checked(Env *, Args &&, Block *, std::exception_ptr *, uint64_t *);
 
     int arity() const { return m_arity; }
     const ParamDescriptor *parameters() const { return m_parameters; }
@@ -69,8 +77,9 @@ public:
     }
 
 private:
-    Block(Env &env, Value self, MethodFnPtr fn, int arity, bool has_return, BlockType type = BlockType::Proc, const ParamDescriptor *parameters = nullptr)
+    Block(Env &env, Value self, MethodFnPtr fn, int arity, bool has_return, BlockType type, const ParamDescriptor *parameters, CheckedFn checked_fn)
         : m_fn { fn }
+        , m_checked_fn { checked_fn }
         , m_arity { arity }
         , m_has_return { has_return }
         , m_env { Env::create(env) }
@@ -99,7 +108,10 @@ private:
         , m_type { type }
         , m_parameters { parameters } { }
 
+    void prepare_run(Env &invocation, Env *caller, Args &args);
+
     MethodFnPtr m_fn;
+    CheckedFn m_checked_fn { nullptr };
     int m_arity { 0 };
     bool m_has_return { false };
     Env *m_env { nullptr };

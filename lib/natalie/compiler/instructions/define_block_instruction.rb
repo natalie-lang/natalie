@@ -39,9 +39,10 @@ module Natalie
             return_point: point,
             debug_name: '<block>',
             source_location: [@file || transform.source_path, @line || 1],
+            checked: true,
           )
         transform.push_call(
-          "call i64 @nat_llvm_block(ptr %env, i64 %self, ptr #{fn}, i32 #{@arity}, i64 #{point}, i32 #{has_return? ? 1 : 0}, i64 #{@redo_point ? transform.break_point(@redo_point) : 0}, ptr #{transform.parameter_table(@parameters)}, ptr #{transform.string(@file || transform.source_path)}, i64 #{@line || 0})",
+          "call i64 @nat_llvm_block_checked(ptr %env, i64 %self, ptr #{fn}, i32 #{@arity}, i64 #{point}, i32 #{has_return? ? 1 : 0}, i64 #{@redo_point ? transform.break_point(@redo_point) : 0}, ptr #{transform.parameter_table(@parameters)}, ptr #{transform.string(@file || transform.source_path)}, i64 #{@line || 0})",
         )
       end
     end

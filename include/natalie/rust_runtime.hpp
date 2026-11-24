@@ -30,17 +30,23 @@ Status capture_ruby_exit(Operation operation, uint64_t *payload) {
 // Pass the original exception or jump back to the C++ caller without
 // unwinding through Rust.
 template <typename Operation>
-Status capture(Operation operation, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+Status capture_status(Operation operation, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     try {
-        return capture_ruby_exit([&] {
-            *payload = operation();
-            return Status::Ok;
-        },
-            payload);
+        return capture_ruby_exit(operation, payload);
     } catch (...) {
         *native_exception = std::current_exception();
+        *payload = 0;
         return Status::NativeException;
     }
+}
+
+template <typename Operation>
+Status capture(Operation operation, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return capture_status([&] {
+        *payload = operation();
+        return Status::Ok;
+    },
+        native_exception, payload);
 }
 
 uint64_t unwrap(Status status, uint64_t payload, const std::exception_ptr &native_exception);
