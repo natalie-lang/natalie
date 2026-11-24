@@ -243,13 +243,14 @@ A rescue region can restart its body when the retry target matches, including
 after an intervening ensure. The C++ bridge catches exceptions from legacy
 callbacks and resumes native unwinding after Rust returns.
 
-Generated Ruby blocks and methods also use the status-and-payload ABI. The block adapter
-consumes matching `next` and `redo` outcomes. Rust builtins receive other exits
-directly, and legacy callers use the existing value-and-unwind adapter. Method
-dispatch consumes matching return outcomes, including for aliases and methods
-defined from a Ruby block. Checked sends preserve remaining Ruby exits through
-dispatch, including `method_missing`. Native methods can still unwind into the
-checked call adapter.
+Generated Ruby blocks and methods also use the status-and-payload ABI. The
+block adapter consumes matching `next` and `redo` outcomes. Checked yields and
+Rust builtins receive other exits directly, and legacy callers use the
+value-and-unwind adapter. Method dispatch consumes matching return outcomes,
+including for aliases and methods defined from a Ruby block. Checked sends
+and `super` preserve remaining Ruby exits through dispatch, including
+`method_missing` for sends. Native methods can still unwind into the checked
+call adapter.
 
 Loop branches remain in LLVM; scoped body/condition callbacks use the bridge to
 translate local jumps into branch statuses after intervening ensure handlers run.

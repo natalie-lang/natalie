@@ -280,15 +280,27 @@ extern "C" uint64_t nat_llvm_args(Env *env, Args *args, int for_block, int64_t m
     return nat_llvm_pack(for_block ? args->to_array_for_block(env, min, max, autosplat, keywords) : args->to_array(keywords));
 }
 
-extern "C" uint64_t nat_llvm_yield(Env *env, uint64_t argc, const uint64_t *argv, int keywords) {
+static Args llvm_yield_args(uint64_t argc, const uint64_t *argv, int keywords) {
     TM::Vector<Value> values;
     for (uint64_t i = 0; i < argc; ++i)
         values.push(nat_llvm_unpack(argv[i]));
-    return nat_llvm_pack(env->nearest_block()->run(env, Args(values, keywords)));
+    return Args(values, keywords);
+}
+
+static Rust::Status llvm_run_yield_checked(Env *env, Args &&args, uint64_t *payload) {
+    std::exception_ptr native_exception;
+    auto status = env->nearest_block()->run_checked(env, std::move(args), nullptr, &native_exception, payload);
+    if (status == Rust::Status::NativeException)
+        std::rethrow_exception(native_exception);
+    return status;
+}
+
+extern "C" uint64_t nat_llvm_yield(Env *env, uint64_t argc, const uint64_t *argv, int keywords) {
+    return nat_llvm_pack(env->nearest_block()->run(env, llvm_yield_args(argc, argv, keywords)));
 }
 
 extern "C" Rust::Status nat_llvm_yield_checked(Env *env, uint64_t argc, const uint64_t *argv, int keywords, uint64_t *payload) {
-    return checked_value([&] { return nat_llvm_yield(env, argc, argv, keywords); }, payload);
+    return Rust::capture_ruby_exit([&] { return llvm_run_yield_checked(env, llvm_yield_args(argc, argv, keywords), payload); }, payload);
 }
 
 extern "C" uint64_t nat_llvm_global_get(Env *env, const char *name) {
@@ -442,7 +454,7 @@ extern "C" uint64_t nat_llvm_yield_array(Env *env, uint64_t array, int keywords)
 }
 
 extern "C" Rust::Status nat_llvm_yield_array_checked(Env *env, uint64_t array, int keywords, uint64_t *payload) {
-    return checked_value([&] { return nat_llvm_yield_array(env, array, keywords); }, payload);
+    return Rust::capture_ruby_exit([&] { return llvm_run_yield_checked(env, Args(nat_llvm_unpack(array).as_array(), keywords), payload); }, payload);
 }
 
 extern "C" uint64_t nat_llvm_regexp(Env *env, const char *bytes, uint64_t size, int options, int encoding_flag, OnceCache **cache) {
@@ -613,16 +625,20 @@ extern "C" void nat_llvm_alias(Env *env, uint64_t self, uint64_t new_name, uint6
     Object::method_alias(env, nat_llvm_unpack(self), nat_llvm_unpack(new_name), nat_llvm_unpack(old_name));
 }
 
-extern "C" uint64_t nat_llvm_super(Env *env, uint64_t receiver, uint64_t array, Args *forwarded, uint64_t block_bits, Block *default_block, int with_block, int keywords) {
+static uint64_t llvm_super(Env *env, uint64_t receiver, uint64_t array, Args *forwarded, uint64_t block_bits, Block *default_block, int with_block, int keywords, Rust::CheckedExit *exit) {
     Args args = forwarded
         ? Args(forwarded->original_size(), &tl_current_arg_stack->data()[forwarded->original_start_index()], forwarded->has_keyword_hash())
         : Args(nat_llvm_unpack(array).as_array(), keywords);
     auto block = with_block ? to_block(env, nat_llvm_unpack(block_bits)) : default_block;
-    return nat_llvm_pack(super(env, nat_llvm_unpack(receiver), std::move(args), block));
+    return nat_llvm_pack(super(env, nat_llvm_unpack(receiver), std::move(args), block, exit));
+}
+
+extern "C" uint64_t nat_llvm_super(Env *env, uint64_t receiver, uint64_t array, Args *forwarded, uint64_t block, Block *default_block, int with_block, int keywords) {
+    return llvm_super(env, receiver, array, forwarded, block, default_block, with_block, keywords, nullptr);
 }
 
 extern "C" Rust::Status nat_llvm_super_checked(Env *env, uint64_t receiver, uint64_t array, Args *forwarded, uint64_t block, Block *default_block, int with_block, int keywords, uint64_t *payload) {
-    return checked_value([&] { return nat_llvm_super(env, receiver, array, forwarded, block, default_block, with_block, keywords); }, payload);
+    return checked_send([&](auto *exit) { return llvm_super(env, receiver, array, forwarded, block, default_block, with_block, keywords, exit); }, payload);
 }
 
 static Vector<SymbolObject *> llvm_keyword_names(uint64_t count, const uint64_t *names) {

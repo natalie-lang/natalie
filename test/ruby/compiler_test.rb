@@ -539,6 +539,9 @@ class CompilerTest < Minitest::Test
         __bind_static_method__ :throw_cpp, :LlvmFixture_throw_cpp
         __bind_static_method__ :catch_cpp, :LlvmFixture_catch_cpp
       end
+      def invoke_native_block
+        yield
+      end
       result = NativeRegion.catch_cpp do
         begin
           raise 'enter rescue'
@@ -546,7 +549,7 @@ class CompilerTest < Minitest::Test
           begin
             raise 'enter ensure'
           ensure
-            NativeRegion.throw_cpp
+            invoke_native_block { NativeRegion.throw_cpp }
           end
         end
       end
