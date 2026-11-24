@@ -145,7 +145,6 @@ impl Region {
                 unsafe { nat_rust_set_rescued(false) };
                 return Ok(value);
             }
-            Err(RubyExit::NativeException) => return Err(RubyExit::NativeException),
             Err(exit) => exit,
         };
         let (exception, _scope) = match pending {
@@ -153,7 +152,9 @@ impl Region {
             _ => (0, None),
         };
 
-        // Keep the pending exit in the caller's GC-visible slot during cleanup.
+        // Keep Ruby payloads in the caller's GC-visible slot during cleanup.
+        // The native exception slot holds the original exception unless cleanup
+        // replaces it with another native exception.
         let mut replacement = 0;
         self.call(handler, exception, &mut replacement)?;
         if exception != 0 {

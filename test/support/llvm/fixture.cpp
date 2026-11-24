@@ -37,8 +37,8 @@ Value LlvmFixture_fail(Env *env, Value self, Args &&args, Block *block) {
     env->raise("RuntimeError", "native extension failure");
 }
 
-Value LlvmFixture_throw_cpp(Env *, Value, Args &&, Block *) {
-    throw std::runtime_error { "native failure after cleanup" };
+Value LlvmFixture_throw_cpp(Env *, Value, Args &&args, Block *) {
+    throw std::runtime_error { args.size() == 0 ? "native failure after cleanup" : args[0].as_string()->c_str() };
 }
 
 Value LlvmFixture_catch_cpp(Env *env, Value, Args &&, Block *block) {

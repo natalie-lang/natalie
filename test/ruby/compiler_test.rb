@@ -596,6 +596,63 @@ class CompilerTest < Minitest::Test
     assert_program(code, "\"native failure after cleanup\"\n")
   end
 
+  def test_native_cpp_exception_runs_ensure_and_can_be_replaced
+    code = <<~RUBY
+      require 'natalie/inline'
+      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
+      class NativeRegion
+        __bind_static_method__ :throw_cpp, :LlvmFixture_throw_cpp
+        __bind_static_method__ :catch_cpp, :LlvmFixture_catch_cpp
+      end
+
+      prior = RuntimeError.new('already rescued')
+      log = []
+      begin
+        raise prior
+      rescue RuntimeError
+        result = NativeRegion.catch_cpp do
+          begin
+            begin
+              NativeRegion.throw_cpp('original native error')
+            rescue RuntimeError
+              log << :unexpected_rescue
+            ensure
+              GC.start
+              log << [:inner, $!.equal?(prior)]
+            end
+          ensure
+            log << [:outer, $!.equal?(prior)]
+          end
+        end
+        p [result, log, $!.equal?(prior)]
+      end
+
+      p NativeRegion.catch_cpp {
+        begin
+          NativeRegion.throw_cpp('discarded native error')
+        ensure
+          NativeRegion.throw_cpp('replacement native error')
+        end
+      }
+
+      replacement = RuntimeError.new('replacement Ruby error')
+      begin
+        begin
+          NativeRegion.throw_cpp('discarded native error')
+        ensure
+          raise replacement
+        end
+      rescue RuntimeError => error
+        p error.equal?(replacement)
+      end
+    RUBY
+    assert_program(code, <<~OUTPUT)
+      ["original native error", [[:inner, true], [:outer, true]], true]
+      "replacement native error"
+      true
+    OUTPUT
+  end
+
   def test_checked_dispatch_returns_exceptions_from_methods_and_method_missing
     code = <<~RUBY
       require 'natalie/inline'

@@ -242,6 +242,9 @@ preserves the pending exit through cleanup, and restores `$!` on scope exit.
 A rescue region can restart its body when the retry target matches, including
 after an intervening ensure. The C++ bridge catches exceptions from legacy
 callbacks and resumes native unwinding after Rust returns.
+Native exceptions run Ruby ensure handlers while the bridge holds the
+pending exception. A cleanup exit can replace it. Ruby rescue clauses
+match Ruby exceptions, and native exits leave the active `$!` in place.
 
 All generated Ruby bodies use the status-and-payload ABI. The
 block adapter consumes matching `next` and `redo` outcomes. Checked yields and
