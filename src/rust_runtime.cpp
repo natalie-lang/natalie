@@ -106,6 +106,11 @@ extern "C" Status nat_rust_push_args(size_t count, const ArgsSource *source, siz
             break;
         }
         case ArgsSource::Kind::Stack:
+        case ArgsSource::Kind::PrefixedStack:
+            if (source->kind == ArgsSource::Kind::PrefixedStack) {
+                stack.push(nat_llvm_unpack(*static_cast<const uint64_t *>(source->data)));
+                --count;
+            }
             for (size_t i = 0; i < count; ++i) {
                 // Appending may relocate the backing buffer.
                 auto value = stack[source->offset + i];

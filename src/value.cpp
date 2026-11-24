@@ -45,6 +45,14 @@ Value Value::integer(TM::String &&str) {
 
 extern "C" Rust::Status nat_rust_send(Env *, uint64_t, SymbolObject *, Args *, Block *, MethodVisibility, const uint64_t *, Rust::CheckedExit *, std::exception_ptr *, uint64_t *) noexcept;
 
+extern "C" Rust::Status nat_rust_send_from_frame(Env *env, uint64_t receiver, SymbolObject *name, size_t start, size_t count, bool has_keywords, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto args = Args::borrow_stack_frame(start, count, has_keywords);
+        return nat_rust_send(env, receiver, name, &args, block, MethodVisibility::Private, nullptr, nullptr, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
 extern "C" Rust::Status nat_rust_method_missing_symbol(std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([] { return nat_llvm_pack("method_missing"_s); }, native_exception, payload);
 }

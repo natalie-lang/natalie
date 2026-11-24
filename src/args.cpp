@@ -6,6 +6,12 @@
 
 namespace Natalie {
 
+extern "C" size_t nat_rust_argument_window(const Args *args, size_t *start, bool *has_keywords) noexcept {
+    *start = args->start_index();
+    *has_keywords = args->has_keyword_hash();
+    return args->size();
+}
+
 extern "C" size_t nat_rust_argument_offset(const Rust::ArgsCursor *, size_t stack_len, size_t index) noexcept;
 
 Value Args::operator[](size_t index) const {

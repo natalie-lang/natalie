@@ -36,7 +36,8 @@ struct CheckedExit {
 struct ArgsSource {
     enum class Kind : uint32_t { Tagged = 0,
         Array,
-        Stack };
+        Stack,
+        PrefixedStack };
     Kind kind;
     const void *data { nullptr };
     size_t offset { 0 };

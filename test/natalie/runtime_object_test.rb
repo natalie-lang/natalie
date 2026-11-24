@@ -1,6 +1,28 @@
 require_relative '../spec_helper'
 
 describe 'Object and module runtime behavior' do
+  it 'forwards the current argument window, keywords, and block to missing methods' do
+    receiver =
+      Class
+        .new do
+          def respond_to_missing?(name, include_private)
+            name == :virtual || super
+          end
+
+          private
+
+          def method_missing(name, *values, tag:, &block)
+            GC.start
+            [name, values, tag, block.call(tag)]
+          end
+        end
+        .new
+
+    values = (0...512).to_a << { positional: true }
+    receiver.public_send(:virtual, *values, tag: :send) { |tag| [tag] }.should == [:virtual, values, :send, [:send]]
+    receiver.method(:virtual).call(*values, tag: :bound) { |tag| [tag] }.should == [:virtual, values, :bound, [:bound]]
+  end
+
   it 'checks private visibility on immediate and heap integer receivers' do
     Integer.class_eval { private def runtime_private_dispatch_marker = :called }
 

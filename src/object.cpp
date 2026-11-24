@@ -808,29 +808,13 @@ extern "C" Rust::Status nat_rust_invoke_send_method(Env *env, Method *method, ui
         native_exception, payload);
 }
 
-static Args prepend_missing_name(SymbolObject *name, const Args &args) {
-    Vector<Value> new_args(args.size() + 1);
-    new_args.push(name);
-    for (size_t i = 0; i < args.size(); i++)
-        new_args.push(args[i]);
-    return Args(new_args, args.has_keyword_hash());
-}
+extern "C" Rust::Status nat_rust_send_missing(Env *, uint64_t, SymbolObject *, const Args *, Block *, Rust::CheckedExit *, std::exception_ptr *, uint64_t *) noexcept;
 
 Value Object::method_missing_send(Env *env, SymbolObject *name, Args &&args, Block *block, Rust::CheckedExit *exit) {
-    return send(env, "method_missing"_s, prepend_missing_name(name, args), block, MethodVisibility::Private, {}, exit);
-}
-
-extern "C" Rust::Status nat_rust_invoke_method_missing(Env *env, uint64_t bits, SymbolObject *name, Args *args, Block *block, bool immediate, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        auto receiver = nat_llvm_unpack(bits);
-        Rust::CheckedExit exit;
-        auto result = immediate
-            ? receiver.send(env, "method_missing"_s, prepend_missing_name(name, *args), block, &exit)
-            : receiver->method_missing_send(env, name, std::move(*args), block, &exit);
-        *payload = exit.status == Rust::Status::Ok ? nat_llvm_pack(result) : exit.payload;
-        return exit.status;
-    },
-        native_exception, payload);
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_send_missing(env, nat_llvm_pack(this), name, &args, block, exit, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 extern "C" Rust::Status nat_rust_raise_missing_method(Env *, uint64_t receiver, SymbolObject *, const Args *, std::exception_ptr *, uint64_t *) noexcept;

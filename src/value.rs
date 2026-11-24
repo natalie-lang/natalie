@@ -1,4 +1,5 @@
 use crate::{
+    args::Args,
     env::raise_prepared,
     hash_object::nat_rust_hash_ref,
     kernel_module::respond_to_method,
@@ -81,15 +82,9 @@ extern "C" {
         env: *mut c_void, method: *mut c_void, receiver: Value, args: *mut c_void, block: *mut c_void,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_invoke_method_missing(
-        env: *mut c_void,
-        receiver: Value,
-        name: *mut c_void,
-        args: *mut c_void,
-        block: *mut c_void,
-        immediate: bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
+    fn nat_rust_send_from_frame(
+        env: *mut c_void, receiver: Value, name: *mut c_void, start: usize, count: usize,
+        has_keywords: bool, block: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_missing_method_reason() -> MethodAccess;
     fn nat_rust_new_missing_method_exception(
@@ -141,6 +136,40 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+}
+
+unsafe fn call_missing_hook(
+    env: *mut c_void, receiver: Value, name: *mut c_void, hook: Value,
+    args: *const c_void, block: *mut c_void, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let frame = unsafe { Args::copy_window(args, Some(Value::from_bits(name as u64)), native_exception) }?;
+    let mut result = 0;
+    let status = unsafe {
+        nat_rust_send_from_frame(
+            env, receiver, hook.to_bits() as *mut c_void, frame.start(), frame.len(), frame.has_keywords(),
+            block, native_exception, &mut result,
+        )
+    };
+    read_value_outcome(status, result)
+}
+
+/// # Safety
+///
+/// The receiver, argument frame, name, environment and optional block must
+/// stay live across dispatch. The supplied outcome slots must be writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_send_missing(
+    env: *mut c_void, receiver: Value, name: *mut c_void, args: *const c_void, block: *mut c_void,
+    exit: *mut CheckedExit, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut result = 0;
+        let status = unsafe { nat_rust_method_missing_symbol(native_exception, &mut result) };
+        let hook = read_value_outcome(status, result)?;
+        unsafe { call_missing_hook(env, receiver, name, hook, args, block, native_exception) }
+    })();
+    let status = unsafe { write_value_outcome(outcome, payload) };
+    unsafe { forward_checked_exit(status, payload, exit) }
 }
 
 unsafe fn resolve_send_method(
@@ -289,12 +318,7 @@ pub(crate) unsafe extern "C" fn nat_rust_dispatch_missing(
         if !has_hook {
             return unsafe { raise_missing_method(env, receiver, name, args, native_exception) };
         }
-        let status = unsafe {
-            nat_rust_invoke_method_missing(
-                env, receiver, name, args, block, immediate, native_exception, &mut result,
-            )
-        };
-        read_value_outcome(status, result)
+        unsafe { call_missing_hook(env, receiver, name, hook, args, block, native_exception) }
     })();
     let status = unsafe { write_value_outcome(result, payload) };
     unsafe { forward_checked_exit(status, payload, exit) }

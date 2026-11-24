@@ -21,10 +21,6 @@ extern "C" Rust::Status nat_rust_invoke_bound_method(Env *env, uint64_t receiver
     return capture_method_call([&](auto *exit) { return method->call(env, nat_llvm_unpack(receiver), std::move(*args), block, exit); }, native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_invoke_bound_method_missing(Env *env, uint64_t receiver, SymbolObject *name, Args *args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return capture_method_call([&](auto *exit) { return nat_llvm_unpack(receiver)->method_missing_send(env, name, std::move(*args), block, exit); }, native_exception, payload);
-}
-
 Rust::Status MethodObject::call_checked(Env *env, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return nat_rust_call_bound_method(env, nat_llvm_pack(m_object), m_method, m_method_missing_name, &args, block, native_exception, payload);
 }

@@ -5,6 +5,7 @@ extern "C" {
     /// Reads a valid index of a live argument frame on the current fiber.
     /// Nested Ruby calls can grow the backing stack, so resolve each read afresh.
     pub(crate) fn nat_rust_argument_value(args: *const c_void, index: usize) -> Value;
+    fn nat_rust_argument_window(args: *const c_void, start: *mut usize, has_keywords: *mut bool) -> usize;
 }
 
 #[no_mangle]
@@ -341,6 +342,24 @@ pub(crate) struct Args {
 }
 
 impl Args {
+    /// # Safety
+    ///
+    /// The original frame and exception slot must be live. The returned frame
+    /// must be dropped on the current fiber before the original.
+    pub(crate) unsafe fn copy_window(
+        args: *const c_void, prefix: Option<Value>, native_exception: *mut c_void,
+    ) -> RubyResult<Self> {
+        let mut offset = 0;
+        let mut has_keywords = false;
+        let len = unsafe { nat_rust_argument_window(args, &mut offset, &mut has_keywords) };
+        let source = if let Some(first) = prefix.as_ref() {
+            ArgsSource { kind: 3, data: (first as *const Value).cast(), offset }
+        } else {
+            ArgsSource { kind: 2, data: core::ptr::null(), offset }
+        };
+        unsafe { Self::push(&source, len.wrapping_add(usize::from(prefix.is_some())), has_keywords, native_exception) }
+    }
+
     // The caller supplies a live fiber and initialized native exception
     // storage. The source must contain at least len initialized values.
     // The frame must be dropped on the same fiber, in stack order.

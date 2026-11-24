@@ -160,6 +160,10 @@ boundary.
 - Native value and object sends use the same Rust resolver and checked
   dispatch. Immediate receivers follow the same visibility rules. The bridge
   supplies locked lookup, argument normalization, and method invocation.
+- Rust prepends the missing method name to a traced argument frame for
+  both ordinary dispatch and bound methods. The bridge copies the current
+  argument window by stack offset, preserving the keyword hash and block.
+  Dynamic sends use the same offset-based copy after consuming the name.
 - Module comparisons, `Module#include?`, and `Module#ancestors` use the Rust
   ancestor walk. The bridge reads chain nodes and fills Ruby arrays.
 - Rust resolves the Ruby class and existing singleton class for a tagged

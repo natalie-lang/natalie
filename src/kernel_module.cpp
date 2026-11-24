@@ -1226,13 +1226,14 @@ extern "C" Rust::Status nat_rust_take_send_name(Env *env, Args *args, std::excep
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_forward_send(Env *env, uint64_t receiver, SymbolObject *name, Args *args, Block *block, bool public_only, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_forward_send(Env *env, uint64_t receiver, SymbolObject *name, size_t start, size_t count, bool has_keywords, Block *block, bool public_only, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         auto self = nat_llvm_unpack(receiver);
+        auto args = Args::borrow_stack_frame(start, count, has_keywords);
         Rust::CheckedExit exit;
         auto result = public_only
-            ? self.public_send(env->caller(), name, args->copy(), block, &exit)
-            : self.send(env->caller(), name, args->copy(), block, &exit);
+            ? self.public_send(env->caller(), name, std::move(args), block, &exit)
+            : self.send(env->caller(), name, std::move(args), block, &exit);
         *payload = exit.status == Rust::Status::Ok ? nat_llvm_pack(result) : exit.payload;
         return exit.status;
     },
