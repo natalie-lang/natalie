@@ -19,7 +19,7 @@ extern "C" Rust::Status nat_rust_trace_cvars(const Rust::ClassVariables *, Cell:
 extern "C" void nat_rust_method_table_drop(Rust::MethodTable *) noexcept;
 extern "C" Rust::MethodTable *nat_rust_method_table_copy(const Rust::MethodTable *) noexcept;
 extern "C" void nat_rust_method_table_set(Rust::MethodTable **, SymbolObject *, Method *, uint32_t) noexcept;
-extern "C" bool nat_rust_method_table_remove(Rust::MethodTable *, SymbolObject *) noexcept;
+extern "C" bool nat_rust_mutate_method_table(Rust::MethodTable **, SymbolObject *, bool remove, uint32_t visibility) noexcept;
 extern "C" Rust::Status nat_rust_snapshot_method_names(const Rust::MethodTable *, uint32_t, ArrayObject *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_trace_method_table(const Rust::MethodTable *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" void nat_rust_method_cache_drop(Rust::MethodCache *) noexcept;
@@ -668,11 +668,34 @@ SymbolObject *ModuleObject::define_checked_method(Env *env, SymbolObject *name, 
     return define_method(env, name, env->lexical_scope(), nullptr, arity, 0, definition_defaults().visibility, nullptr, fn);
 }
 
-SymbolObject *ModuleObject::undefine_method(Env *env, SymbolObject *name) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+extern "C" Rust::Status nat_rust_check_method_mutation_allowed(Env *env, uint64_t receiver, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto *module = nat_llvm_unpack(receiver).as_module();
+        module->assert_not_frozen(env, module);
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
 
-    GlobalEnv::the()->increment_method_cache_version();
-    nat_rust_method_table_set(&m_methods, name, nullptr, static_cast<uint32_t>(MethodVisibility::Public));
+extern "C" Rust::Status nat_rust_mutate_method_under_lock(Env *env, uint64_t receiver, SymbolObject *name, bool remove, bool require_inherited_lookup, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+        auto *module = nat_llvm_unpack(receiver).as_module();
+        if (require_inherited_lookup)
+            module->assert_method_defined(env, name, module->find_method(env, name));
+        if (!nat_rust_mutate_method_table(&module->m_methods, name, remove, static_cast<uint32_t>(MethodVisibility::Public)))
+            env->raise_name_error(name, "method `{}' not defined in {}", name->string(), module->inspect_module());
+        GlobalEnv::the()->increment_method_cache_version();
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+SymbolObject *ModuleObject::undefine_method(Env *env, SymbolObject *name) {
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = nat_rust_mutate_method_under_lock(env, nat_llvm_pack(this), name, false, false, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
     return name;
 }
 
@@ -1381,25 +1404,33 @@ Rust::Status ModuleObject::alias_method_checked(Env *env, Value self, Args &&arg
         native_exception, payload);
 }
 
+extern "C" Rust::Status nat_rust_module_mutate_methods(Env *, uint64_t, const Args *, size_t, bool remove, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_module_undefine_method(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
+Rust::Status ModuleObject::undefine_method_checked(Env *env, Value name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return nat_rust_module_undefine_method(env, nat_llvm_pack(this), nat_llvm_pack(name), native_exception, payload);
+}
+
+Rust::Status ModuleObject::remove_method_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return nat_rust_module_mutate_methods(env, nat_llvm_pack(self), &args, args.size(), true, native_exception, payload);
+}
+
+Rust::Status ModuleObject::undef_method_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return nat_rust_module_mutate_methods(env, nat_llvm_pack(self), &args, args.size(), false, native_exception, payload);
+}
+
 Value ModuleObject::remove_method(Env *env, Args &&args) {
-    for (size_t i = 0; i < args.size(); ++i) {
-        auto name = args[i].to_symbol(env, Value::Conversion::Strict);
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        if (!nat_rust_method_table_remove(m_methods, name))
-            env->raise_name_error(name, "method `{}' not defined in {}", name->string(), this->inspect_module());
-        GlobalEnv::the()->increment_method_cache_version();
-    }
-    return this;
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = remove_method_checked(env, this, std::move(args), nullptr, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value ModuleObject::undef_method(Env *env, Args &&args) {
-    for (size_t i = 0; i < args.size(); ++i) {
-        auto name = args[i].to_symbol(env, Value::Conversion::Strict);
-        auto method_info = find_method(env, name);
-        assert_method_defined(env, name, method_info);
-        undefine_method(env, name);
-    }
-    return this;
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = undef_method_checked(env, this, std::move(args), nullptr, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value ModuleObject::ruby2_keywords(Env *env, Value name) {

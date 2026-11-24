@@ -142,6 +142,28 @@ pub(crate) unsafe extern "C" fn nat_rust_method_table_remove(
     true
 }
 
+/// # Safety
+///
+/// The slots and symbol must be live. The caller holds the method-table lock.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_mutate_method_table(
+    table: *mut *mut MethodTable,
+    name: *mut c_void,
+    remove: bool,
+    visibility: u32,
+) -> bool {
+    if remove {
+        let current = unsafe { table.read() };
+        if !unsafe { table_method(current, name) }.is_some_and(|entry| !entry.method.is_null()) {
+            return false;
+        }
+        unsafe { nat_rust_method_table_remove(current, name) }
+    } else {
+        unsafe { nat_rust_method_table_set(table, name, null_mut(), visibility) };
+        true
+    }
+}
+
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_snapshot_method_names(
     table: *const MethodTable,

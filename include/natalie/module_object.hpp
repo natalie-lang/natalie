@@ -30,6 +30,7 @@ namespace Rust {
 using namespace TM;
 
 extern "C" Rust::Status nat_rust_define_copied_method(Env *, uint64_t, SymbolObject *, Method *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_mutate_method_under_lock(Env *, uint64_t, SymbolObject *, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
 
 class ModuleObject : public Object {
 public:
@@ -175,6 +176,7 @@ public:
     SymbolObject *define_method(Env *, SymbolObject *, Block *);
     SymbolObject *define_checked_method(Env *, SymbolObject *, CheckedMethodFnPtr, int);
     SymbolObject *undefine_method(Env *, SymbolObject *);
+    Rust::Status undefine_method_checked(Env *, Value, std::exception_ptr *, uint64_t *) noexcept;
 
     void define_method(Env *, SymbolObject *, Method *, MethodVisibility);
     MethodInfo find_method(Env *, SymbolObject *, ModuleObject ** = nullptr, const Method * = nullptr, bool * = nullptr);
@@ -234,6 +236,8 @@ public:
     static Rust::Status alias_method_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value remove_method(Env *, Args &&);
     Value undef_method(Env *, Args &&);
+    static Rust::Status remove_method_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status undef_method_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value ruby2_keywords(Env *, Value);
 
     bool eqeqeq(Env *env, Value other) {
@@ -285,6 +289,7 @@ protected:
     Rust::ModuleEvalDefaults &definition_defaults();
     void install_method_body(Env *, SymbolObject *, Method *, MethodVisibility);
     friend Rust::Status nat_rust_define_copied_method(Env *, uint64_t, SymbolObject *, Method *, std::exception_ptr *, uint64_t *) noexcept;
+    friend Rust::Status nat_rust_mutate_method_under_lock(Env *, uint64_t, SymbolObject *, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
     Rust::ModuleEvalDefaults m_definition_defaults { MethodVisibility::Public, false };
 };
 

@@ -194,6 +194,9 @@ boundary.
 - Rust selects the owner and installs method aliases with the original
   method's visibility. Both the `alias` keyword and `Module#alias_method`
   report failures through checked outcomes.
+- Rust handles the method-table updates for `remove_method` and
+  `undef_method`. The bridge locks lookup and mutation and invalidates cached
+  results. Compiled `undef` uses the same checked validation as `undef_method`.
 - Method listings walk the same chain in Rust and select names by their
   effective visibility. Rust owns the symbol-keyed method tables, copies
   their entries, and traces their method cells. Included modules share the

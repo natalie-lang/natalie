@@ -511,6 +511,10 @@ gen.binding('Class', 'superclass', 'ClassObject', 'superclass', argc: 0, pass_en
 gen.binding('Class', 'singleton_class?', 'ClassObject', 'is_singleton', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
 
 gen.undefine_instance_method('Complex', 'new')
+# Hide these inherited methods before Numeric's Ruby definitions are loaded.
+gen.undefine_instance_method('Complex', 'i')
+gen.undefine_instance_method('Complex', 'positive?')
+gen.undefine_instance_method('Complex', 'negative?')
 gen.binding('Complex', 'imaginary', 'ComplexObject', 'imaginary', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
 gen.binding('Complex', 'real', 'ComplexObject', 'real', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
 
@@ -1206,10 +1210,10 @@ gen.binding('Module', 'public_instance_methods', 'ModuleObject', 'public_instanc
 gen.binding('Module', 'public_instance_method', 'ModuleObject', 'public_instance_method', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
 gen.binding('Module', 'remove_class_variable', 'ModuleObject', 'remove_class_variable', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
 gen.binding('Module', 'remove_const', 'ModuleObject', 'remove_const', argc: 1, pass_env: true, pass_block: false, return_type: :Value, visibility: :private)
-gen.binding('Module', 'remove_method', 'ModuleObject', 'remove_method', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
+gen.static_binding_as_instance_method('Module', 'remove_method', 'ModuleObject', 'remove_method_checked', argc: :any, pass_env: true, pass_block: false, return_type: :checked)
 gen.binding('Module', 'ruby2_keywords', 'ModuleObject', 'ruby2_keywords', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
 gen.binding('Module', 'to_s', 'ModuleObject', 'inspect', argc: 0, pass_env: true, pass_block: false, aliases: ['inspect'], return_type: :Value)
-gen.binding('Module', 'undef_method', 'ModuleObject', 'undef_method', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
+gen.static_binding_as_instance_method('Module', 'undef_method', 'ModuleObject', 'undef_method_checked', argc: :any, pass_env: true, pass_block: false, return_type: :checked)
 
 gen.undefine_singleton_method('NilClass', 'new')
 gen.static_binding_as_instance_method('NilClass', '&', 'NilMethods', 'and_method', argc: 1, pass_env: false, pass_block: false, return_type: :bool)

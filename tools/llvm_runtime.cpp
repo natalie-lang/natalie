@@ -756,6 +756,16 @@ extern "C" uint64_t nat_llvm_undef_method(Env *env, uint64_t self, uint64_t name
     return nat_llvm_pack(Object::undefine_method(env, nat_llvm_unpack(self), nat_llvm_unpack(name).to_symbol(env, Value::Conversion::Strict)));
 }
 
+extern "C" Rust::Status nat_llvm_undef_method_checked(Env *env, uint64_t self, uint64_t name, uint64_t *payload) {
+    auto receiver = nat_llvm_unpack(self);
+    auto *owner = receiver.is_module() ? receiver.as_module() : receiver.klass();
+    std::exception_ptr native_exception;
+    auto status = owner->undefine_method_checked(env, nat_llvm_unpack(name), &native_exception, payload);
+    if (status == Rust::Status::NativeException)
+        std::rethrow_exception(native_exception);
+    return status;
+}
+
 extern "C" Rust::Status nat_rust_probe_defined(Env *, uint64_t, Args *, Block *, LlvmCheckedRegionFn, uint64_t *, std::exception_ptr *, uint64_t *, bool *) noexcept;
 
 extern "C" Rust::Status nat_llvm_is_defined_checked(Env *env, uint64_t self, Args *args, Block *block, LlvmCheckedRegionFn fn, uint64_t *frame, const char *type, uint64_t *payload) {

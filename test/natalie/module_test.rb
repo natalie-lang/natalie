@@ -166,21 +166,51 @@ describe 'Module' do
       copy = mod.dup
       copy.instance_methods(false).should == mod.instance_methods(false)
       instance.public_send(names.last).should == 79
+      instance.public_send(names.first).should == 0
 
       names.drop(8).each { |name| mod.send(:remove_method, name) }
       instance.respond_to?(names.last).should be_false
       mod.send(:private, names[1])
       mod.private_instance_methods(false).should include(names[1])
       instance.respond_to?(names[1]).should be_false
-      mod.send(:undef_method, names.first)
-      instance.respond_to?(names.first).should be_false
       mod.send(:remove_method, names.first)
       instance.public_send(names.first).should == :parent
+      mod.define_method(names.first) { :replacement }
+      instance.public_send(names.first).should == :replacement
+      mod.send(:undef_method, names.first)
+      instance.respond_to?(names.first).should be_false
+      -> { mod.send(:remove_method, names.first) }.should raise_error(NameError)
+      instance.respond_to?(names.first).should be_false
 
       GC.start
       copy_instance = Class.new { include copy }.new
       names.each_with_index { |name, index| copy_instance.public_send(name).should == index }
     end
+  end
+
+  it 'applies method-table changes in argument order' do
+    klass =
+      Class.new do
+        def first = :first
+        def last = :last
+      end
+
+    -> { klass.remove_method('first', :missing, :last) }.should raise_error(NameError)
+    klass.instance_methods(false).should == [:last]
+    klass.undef_method.should equal(klass)
+    klass.undef_method('last', :to_s).should equal(klass)
+    klass.new.respond_to?(:last).should be_false
+    klass.new.respond_to?(:to_s).should be_false
+  end
+
+  it 'rejects method-table changes on a frozen class' do
+    klass = Class.new { def original = :retained }
+    klass.freeze
+
+    -> { klass.remove_method(:original) }.should raise_error(FrozenError)
+    -> { klass.undef_method(:original) }.should raise_error(FrozenError)
+    -> { klass.class_eval { undef original } }.should raise_error(FrozenError)
+    klass.new.original.should == :retained
   end
 
   describe '#class_variables' do

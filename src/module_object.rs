@@ -1,4 +1,5 @@
 use crate::{
+    args::nat_rust_argument_value,
     class_variables::{self, ClassVariables},
     constant::{append_table_names, nat_rust_const_table_get, Constants},
     instance_variables::SymbolTable,
@@ -48,6 +49,21 @@ enum MethodBodyError {
 }
 
 extern "C" {
+    fn nat_rust_check_method_mutation_allowed(
+        env: *mut c_void,
+        receiver: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_mutate_method_under_lock(
+        env: *mut c_void,
+        receiver: Value,
+        name: *mut c_void,
+        remove: bool,
+        require_inherited_lookup: bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_read_aliased_method(
         env: *mut c_void,
         owner: Value,
@@ -149,6 +165,69 @@ extern "C" {
         module: *mut c_void,
         table: *mut *const c_void,
     ) -> *mut c_void;
+}
+
+unsafe fn mutate_method(
+    env: *mut c_void,
+    receiver: Value,
+    name: Value,
+    remove: bool,
+    native_exception: *mut c_void,
+) -> RubyResult<()> {
+    let name = unsafe { define_method_name(env, name, native_exception) }?;
+    let mut result = 0;
+    let status = unsafe {
+        nat_rust_check_method_mutation_allowed(env, receiver, native_exception, &mut result)
+    };
+    read_outcome(status, result)?;
+    let status = unsafe {
+        nat_rust_mutate_method_under_lock(
+            env, receiver, name.to_bits() as *mut c_void, remove, !remove, native_exception,
+            &mut result,
+        )
+    };
+    read_outcome(status, result).map(|_| ())
+}
+
+/// # Safety
+///
+/// The environment, receiver, and argument frame must remain live across
+/// coercion. Both outcome slots must be writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_module_mutate_methods(
+    env: *mut c_void,
+    receiver: Value,
+    args: *const c_void,
+    count: usize,
+    remove: bool,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut index = 0usize;
+        while index < count {
+            let name = unsafe { nat_rust_argument_value(args, index) };
+            unsafe { mutate_method(env, receiver, name, remove, native_exception) }?;
+            index = index.wrapping_add(1);
+        }
+        Ok(receiver)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// The environment, module, name, and outcome slots must remain live.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_module_undefine_method(
+    env: *mut c_void,
+    receiver: Value,
+    name: Value,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let outcome = unsafe { mutate_method(env, receiver, name, false, native_exception) };
+    unsafe { write_value_outcome(outcome.map(|_| Value::NIL), payload) }
 }
 
 pub(crate) unsafe fn define_method_name(
