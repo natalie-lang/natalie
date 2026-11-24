@@ -20,6 +20,8 @@ extern "C" {
 #include "onigmo.h"
 }
 
+extern "C" Rust::Status nat_rust_allocate_object_for_new(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
 class Object : public Cell {
 public:
     using Type = ObjectType;
@@ -83,6 +85,7 @@ public:
     }
 
     static Value _new(Env *, Value, Args &&, Block *);
+    static Rust::Status new_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value allocate(Env *, Value, Args &&, Block *);
 
     Type type() const { return m_type; }
@@ -239,6 +242,7 @@ protected:
     ClassObject *m_klass { nullptr };
 
 private:
+    friend Rust::Status nat_rust_allocate_object_for_new(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
     static Optional<Value> create(Env *, ClassObject *);
 
     static ModuleObject *get_scope_module(Env *, Value, ConstLookupSearchMode);

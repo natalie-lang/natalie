@@ -1,4 +1,4 @@
-use crate::{lexical_scope, Status};
+use crate::{lexical_scope, read_outcome, read_value_outcome, write_value_outcome, Status, Value};
 use core::ffi::{c_int, c_void};
 
 // The native bridge performs each table search without deciding its order.
@@ -18,6 +18,20 @@ type ScopeSearch = unsafe extern "C" fn(
 ) -> Status;
 
 extern "C" {
+    fn nat_rust_allocate_object_for_new(
+        env: *mut c_void,
+        klass: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_invoke_initialize(
+        env: *mut c_void,
+        object: Value,
+        args: *mut c_void,
+        block: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_lexical_constant(
         lookup: *mut c_void,
         scope: *mut c_void,
@@ -25,6 +39,33 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+}
+
+/// # Safety
+///
+/// The environment, class, argument frame, and optional block must be
+/// live across callbacks. Both outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_object_new(
+    env: *mut c_void,
+    klass: Value,
+    args: *mut c_void,
+    block: *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut result = 0;
+        let status =
+            unsafe { nat_rust_allocate_object_for_new(env, klass, native_exception, &mut result) };
+        let object = read_value_outcome(status, result)?;
+        let status = unsafe {
+            nat_rust_invoke_initialize(env, object, args, block, native_exception, &mut result)
+        };
+        read_outcome(status, result)?;
+        Ok(object)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 /// # Safety

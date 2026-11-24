@@ -262,14 +262,16 @@ static String missing_method_receiver_label(Env *env, Value receiver) {
 }
 
 extern "C" Rust::Status nat_rust_new_missing_method_exception(Env *env, uint64_t bits, SymbolObject *name, const Args *args, const char *prefix, const char *preposition, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
+    return Rust::capture_status([&] {
         auto receiver = nat_llvm_unpack(bits);
         auto label = missing_method_receiver_label(env, receiver);
         auto message = String::format("{} '{}' {} {}", prefix, name->string(), preposition, label);
         auto error_class = find_top_level_const(env, "NoMethodError"_s);
         auto kwargs = HashObject::create(env, { "receiver"_s, receiver });
-        auto exception = Object::_new(env, error_class, Args { { StringObject::create(std::move(message)), name, args->to_array(), kwargs }, true }, nullptr).as_exception();
-        return reinterpret_cast<uintptr_t>(exception);
+        auto status = Object::new_checked(env, error_class, Args { { StringObject::create(std::move(message)), name, args->to_array(), kwargs }, true }, nullptr, native_exception, payload);
+        if (status == Rust::Status::Ok)
+            *payload = reinterpret_cast<uintptr_t>(nat_llvm_unpack(*payload).as_exception());
+        return status;
     },
         native_exception, payload);
 }

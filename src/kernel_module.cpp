@@ -906,12 +906,14 @@ Value KernelModule::this_method(Env *env) {
 }
 
 extern "C" Rust::Status nat_rust_create_uncaught_throw(Env *env, uint64_t tag, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
+    return Rust::capture_status([&] {
         auto name = nat_llvm_unpack(tag);
         auto klass = GlobalEnv::the()->Object()->const_fetch("UncaughtThrowError"_s).as_class();
         auto message = StringObject::format("uncaught throw {}", name.inspected(env));
-        auto exception = Object::_new(env, klass, { name, nat_llvm_unpack(value), message }, nullptr).as_exception();
-        return reinterpret_cast<uintptr_t>(exception);
+        auto status = Object::new_checked(env, klass, { name, nat_llvm_unpack(value), message }, nullptr, native_exception, payload);
+        if (status == Rust::Status::Ok)
+            *payload = reinterpret_cast<uintptr_t>(nat_llvm_unpack(*payload).as_exception());
+        return status;
     },
         native_exception, payload);
 }

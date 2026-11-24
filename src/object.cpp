@@ -157,17 +157,42 @@ Optional<Value> Object::create(Env *env, ClassObject *klass) {
     return obj;
 }
 
-Value Object::_new(Env *env, Value klass_value, Args &&args, Block *block) {
-    auto klass = klass_value.as_class();
-    auto obj = create(env, klass);
-    if (!obj)
-        NAT_UNREACHABLE();
+extern "C" Rust::Status nat_rust_allocate_object_for_new(Env *env, uint64_t klass_bits, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto *klass = nat_llvm_unpack(klass_bits).as_class();
+        auto obj = Object::create(env, klass);
+        if (!obj)
+            NAT_UNREACHABLE();
 
-    if (auto func = klass->alloc_func())
-        func(env, obj.value());
+        if (auto func = klass->alloc_func())
+            func(env, obj.value());
 
-    obj->send(env, "initialize"_s, std::move(args), block);
-    return obj.value();
+        return nat_llvm_pack(obj.value());
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_invoke_initialize(Env *env, uint64_t object, Args *args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        Rust::CheckedExit exit;
+        nat_llvm_unpack(object)->send(env, "initialize"_s, std::move(*args), block, MethodVisibility::Private, {}, &exit);
+        *payload = exit.payload;
+        return exit.status;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_object_new(Env *, uint64_t klass, Args *, Block *, std::exception_ptr *, uint64_t *) noexcept;
+
+Rust::Status Object::new_checked(Env *env, Value klass, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return nat_rust_object_new(env, nat_llvm_pack(klass), &args, block, native_exception, payload);
+}
+
+Value Object::_new(Env *env, Value klass, Args &&args, Block *block) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = new_checked(env, klass, std::move(args), block, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value Object::allocate(Env *env, Value klass_value, Args &&args, Block *block) {

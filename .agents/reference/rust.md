@@ -299,6 +299,11 @@ boundary.
   `NoMethodError` as a checked outcome. The default handler and the
   fallback without a handler share this path and propagate exits from
   constructing the exception.
+- Object construction requests native allocation and invokes private
+  `initialize` through checked dispatch. Rust returns the allocation after
+  successful initialization and propagates initializer exits to `Class#new`
+  and the runtime's exception constructors. The allocation bridge still
+  selects the C++ cell type and runs native allocator hooks.
 - Array and Hash comparisons track the ordered pair and comparison method
   in a Rust stack frame. The current fiber holds the head pointer. Rust
   restores it when the comparison returns or propagates a Ruby exit.

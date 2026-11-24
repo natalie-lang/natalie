@@ -91,12 +91,12 @@ extern "C" Rust::Status nat_rust_raise_convert(Env *env, uint64_t receiver, uint
 }
 
 extern "C" Rust::Status nat_rust_raise_new(Env *env, uint64_t klass, uint64_t message, bool has_message, bool coerce_exception, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
+    return Rust::capture_status([&] {
         auto argument = nat_llvm_unpack(message);
-        auto result = Object::_new(env, nat_llvm_unpack(klass), Args { static_cast<size_t>(has_message), &argument }, nullptr);
-        if (coerce_exception)
-            return nat_llvm_pack(result.as_exception_or_raise(env));
-        return nat_llvm_pack(result);
+        auto status = Object::new_checked(env, nat_llvm_unpack(klass), Args { static_cast<size_t>(has_message), &argument }, nullptr, native_exception, payload);
+        if (status == Rust::Status::Ok && coerce_exception)
+            *payload = nat_llvm_pack(nat_llvm_unpack(*payload).as_exception_or_raise(env));
+        return status;
     },
         native_exception, payload);
 }

@@ -1002,6 +1002,54 @@ class CompilerTest < Minitest::Test
     RUBY
   end
 
+  def test_object_construction_returns_checked_initializer_exits
+    code = <<~RUBY
+      require 'natalie/inline'
+      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
+      class DispatchProbe
+        __bind_static_method__ :checked_throw, :LlvmFixture_checked_throw
+        __bind_static_method__ :catch_cpp, :LlvmFixture_catch_cpp
+      end
+
+      $construction_events = []
+      class Constructed
+        attr_reader :value
+
+        def initialize(value:, error: nil)
+          @value = yield value if block_given?
+          raise error if error
+          false
+        ensure
+          $construction_events << value
+        end
+      end
+
+      instance = Constructed.new(value: :ok) { |value| [value] }
+      p [instance.class, instance.value]
+      p catch(:construction) {
+        result = DispatchProbe.checked_throw(Constructed, :new, value: :throw) do |value|
+          GC.start
+          throw :construction, value
+        end
+        [:checked, result]
+      }
+      error = RuntimeError.new('initializer failed')
+      p DispatchProbe.checked_throw(Constructed, :new, value: :raise, error: error).equal?(error)
+      class NativeInitializer
+        __bind_method__ :initialize, :LlvmFixture_throw_cpp
+      end
+      puts DispatchProbe.catch_cpp { NativeInitializer.new }
+      p $construction_events
+    RUBY
+    assert_program(code, <<~OUTPUT)
+      [Constructed, [:ok]]
+      [:checked, :throw]
+      true
+      native failure after cleanup
+      [:ok, :throw, :raise]
+    OUTPUT
+  end
+
   def test_missing_dispatch_returns_checked_exits_from_probes_and_handlers
     code = <<~RUBY
       require 'natalie/inline'
