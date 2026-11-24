@@ -14,6 +14,19 @@ use core::ffi::c_void;
 const SMALL_ARRAY_LEN: usize = 16;
 
 extern "C" {
+    fn nat_rust_array_map_enumerator(
+        env: *mut c_void,
+        array: *mut c_void,
+        in_place: bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_array_assert_mutable(
+        env: *mut c_void,
+        array: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_array_join_separator(
         env: *mut c_void,
         separator: Value,
@@ -1961,23 +1974,7 @@ fn map(copy: &ArrayHandle, block: &mut Block) -> RubyResult<()> {
     Ok(())
 }
 
-/// # Safety
-///
-/// The runtime must provide a live environment, block, and ArrayHandle for a private copy,
-/// initialized native exception storage, and writable storage for the payload.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_map(
-    env: *mut c_void,
-    block: *mut c_void,
-    native_exception: *mut c_void,
-    copy: *const ArrayHandle,
-    payload: *mut u64,
-) -> Status {
-    let mut block = unsafe { Block::new(env, block, native_exception) };
-    unsafe { write_outcome(map(&*copy, &mut block).map(|()| 0), payload) }
-}
-
-fn map_in_place(array: &ArrayHandle, block: &mut Block) -> RubyResult<u64> {
+fn map_in_place(array: &ArrayHandle, block: &mut Block) -> RubyResult<()> {
     let mut index = 0;
     while let Some(element) = array.get(index) {
         let mapped = block.run(&[element])?;
@@ -1985,23 +1982,50 @@ fn map_in_place(array: &ArrayHandle, block: &mut Block) -> RubyResult<u64> {
         array.store(block, index, mapped)?;
         index = index.wrapping_add(1);
     }
-    Ok(0)
+    Ok(())
 }
 
 /// # Safety
 ///
-/// The runtime must provide a live environment, block, and ArrayHandle, initialized
-/// native exception storage, and writable storage for the returned payload.
+/// The environment and array handle must stay live across callbacks. A
+/// non-null block must be live and both outcome slots must be valid.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_map_in_place(
+pub(crate) unsafe extern "C" fn nat_rust_array_map(
     env: *mut c_void,
     block: *mut c_void,
     native_exception: *mut c_void,
     array: *const ArrayHandle,
+    in_place: bool,
     payload: *mut u64,
 ) -> Status {
+    let array = unsafe { &*array };
+    if block.is_null() {
+        return unsafe {
+            nat_rust_array_map_enumerator(env, array.owner, in_place, native_exception, payload)
+        };
+    }
+
     let mut block = unsafe { Block::new(env, block, native_exception) };
-    unsafe { write_outcome(map_in_place(&*array, &mut block), payload) }
+    let result = (|| {
+        let mut scratch = 0;
+        if in_place {
+            let status = unsafe {
+                nat_rust_array_assert_mutable(env, array.owner, native_exception, &mut scratch)
+            };
+            read_outcome(status, scratch)?;
+            map_in_place(array, &mut block)?;
+            Ok(Value::from_bits(array.owner as u64))
+        } else {
+            let mut copy = ArrayHandle::null();
+            let status = unsafe {
+                nat_rust_array_copy(array, &mut copy, native_exception, &mut scratch)
+            };
+            read_outcome(status, scratch)?;
+            map(&copy, &mut block)?;
+            Ok(Value::from_bits(copy.owner as u64))
+        }
+    })();
+    unsafe { write_value_outcome(result, payload) }
 }
 
 fn filter(copy: &ArrayHandle, block: &mut Block, keep_truthy: bool) -> RubyResult<u64> {

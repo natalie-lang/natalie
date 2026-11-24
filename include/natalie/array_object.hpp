@@ -166,8 +166,8 @@ public:
     Value keep_if(Env *, Block *);
     Value last(Env *, Optional<Value>);
     Value ltlt(Env *, Value);
-    Value map(Env *, Block *);
-    Value map_in_place(Env *, Block *);
+    static Rust::Status map_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status map_in_place_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value max(Env *, Optional<Value>, Block *);
     Value min(Env *, Optional<Value>, Block *);
     Value minmax(Env *, Block *);

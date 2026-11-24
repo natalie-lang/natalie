@@ -781,8 +781,7 @@ extern "C" Rust::Status nat_rust_array_each(Env *, Block *, std::exception_ptr *
 extern "C" Rust::Status nat_rust_array_each_index(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_reverse_each(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_drop_while(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
-extern "C" Rust::Status nat_rust_array_map(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
-extern "C" Rust::Status nat_rust_array_map_in_place(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
+extern "C" Rust::Status nat_rust_array_map(Env *, Block *, std::exception_ptr *, const ArrayHandle *, bool in_place, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_filter(Env *, Block *, std::exception_ptr *, const ArrayHandle *, bool keep_truthy, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_filter_in_place(Env *, Block *, std::exception_ptr *, const ArrayHandle *, bool keep_truthy, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_minmax(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
@@ -1178,25 +1177,41 @@ Value ArrayObject::drop_while(Env *env, Block *block) {
     return copy_portion(offset, ArrayPortion::Drop);
 }
 
-Value ArrayObject::map(Env *env, Block *block) {
-    if (!block) {
-        Block *size_block = Block::create(*env, this, ArrayObject::size_fn, 0);
-        return send(env, "enum_for"_s, { "map"_s }, size_block);
-    }
-
-    auto *copy = ArrayObject::create(m_vector);
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    ArrayHandle handle { copy, &copy->m_vector };
-    auto status = nat_rust_array_map(env, block, &native_exception, &handle, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    return copy;
+extern "C" Rust::Status nat_rust_array_map_enumerator(Env *env, ArrayObject *array, bool in_place, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto *size_block = Block::create(*env, array, ArrayObject::size_fn, 0);
+        Rust::CheckedExit exit;
+        Value self { array };
+        auto result = self.send(env, "enum_for"_s, Args { in_place ? "map!"_s : "map"_s }, size_block, &exit);
+        *payload = exit.status == Rust::Status::Ok ? nat_llvm_pack(result) : exit.payload;
+        return exit.status;
+    },
+        native_exception, payload);
 }
 
-Value ArrayObject::map_in_place(Env *env, Block *block) {
-    if (block)
-        assert_not_frozen(env);
-    return iterate_array(env, block, { this, &m_vector }, "map!"_s, nat_rust_array_map_in_place);
+extern "C" Rust::Status nat_rust_array_assert_mutable(Env *env, ArrayObject *array, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        array->assert_not_frozen(env);
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+static Rust::Status map_array(Env *env, Value self, const Args &args, Block *block, bool in_place, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 0);
+        auto handle = ArrayHandle::from(self.as_array());
+        return nat_rust_array_map(env, block, native_exception, &handle, in_place, payload);
+    },
+        native_exception, payload);
+}
+
+Rust::Status ArrayObject::map_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return map_array(env, self, args, block, false, native_exception, payload);
+}
+
+Rust::Status ArrayObject::map_in_place_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return map_array(env, self, args, block, true, native_exception, payload);
 }
 
 static Value filter_array(Env *env, Block *block, const ArrayHandle &handle, bool keep_truthy) {

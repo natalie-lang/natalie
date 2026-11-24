@@ -1002,6 +1002,42 @@ class CompilerTest < Minitest::Test
     RUBY
   end
 
+  def test_native_array_map_returns_checked_block_exits
+    code = <<~RUBY
+      require 'natalie/inline'
+      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
+      class DispatchProbe
+        __bind_static_method__ :checked_throw, :LlvmFixture_checked_throw
+      end
+
+      [:map, :collect, :map!, :collect!].each do |method|
+        array = [1, 2, 3]
+        result = catch(:target) do
+          value = DispatchProbe.checked_throw(array, method) do |item|
+            GC.start
+            throw :target, :stopped if item == 2
+            item * 10
+          end
+          [:checked, value]
+        end
+        p [method, result, array]
+      end
+
+      array = []
+      def array.enum_for(*)
+        throw :target, :map_enumerator
+      end
+      p catch(:target) { [:checked, DispatchProbe.checked_throw(array, :map)] }
+    RUBY
+    assert_program(code, <<~OUTPUT)
+      [:map, [:checked, :stopped], [1, 2, 3]]
+      [:collect, [:checked, :stopped], [1, 2, 3]]
+      [:map!, [:checked, :stopped], [10, 2, 3]]
+      [:collect!, [:checked, :stopped], [10, 2, 3]]
+      [:checked, :map_enumerator]
+    OUTPUT
+  end
+
   def test_native_tap_and_loop_return_checked_block_exits
     assert_program(<<~RUBY, "[[:checked, :tap], [:checked, :loop], [:checked, :result], [:checked, :enum_for]]\n")
       require 'natalie/inline'
