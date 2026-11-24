@@ -13,6 +13,7 @@ mod class_variables;
 mod constant;
 mod env;
 mod global_env;
+mod global_variable_info;
 mod exception_object;
 mod gc;
 mod hash_object;

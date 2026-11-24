@@ -2,6 +2,34 @@ require_relative '../spec_helper'
 require_relative '../support/nat_binary'
 
 describe 'special globals' do
+  it 'stores a coerced line number only after its write hook succeeds' do
+    original = $.
+    number = Object.new
+    def number.to_int
+      GC.start
+      17
+    end
+    $. = number
+    $..should == 17
+
+    rejected = Object.new
+    def rejected.to_int
+      GC.start
+      raise 'line number rejected'
+    end
+    -> { $. = rejected }.should raise_error(RuntimeError, 'line number rejected')
+    $..should == 17
+  ensure
+    $. = original
+  end
+
+  it 'preserves read-only status through an alias of the process ID' do
+    alias $special_globals_pid $$
+    $special_globals_pid.should == Process.pid
+    -> { $special_globals_pid = 123 }.should raise_error(NameError, /read-only variable/)
+    $special_globals_pid.should == Process.pid
+  end
+
   describe '$0' do
     it 'returns the path to the initial ruby script executed/compiled' do
       `#{NAT_BINARY} test/support/dollar_zero.rb`.strip.should == '"test/support/dollar_zero.rb"'

@@ -26,24 +26,9 @@ extern "C" Status nat_rust_create_global_info(SymbolObject *name, uint64_t value
         native_exception, payload);
 }
 
-extern "C" Status nat_rust_read_global_info(Env *env, GlobalVariableInfo *info, bool *present, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto value = info->object(env);
-        *present = value.has_value();
-        return nat_llvm_pack(value.value_or(Value::nil()));
-    },
-        native_exception, payload);
-}
-
-extern "C" Status nat_rust_update_global_info(Env *env, SymbolObject *name, GlobalVariableInfo *info, uint64_t value, bool present, bool readonly, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        if (!readonly && info->is_readonly())
-            env->raise_name_error(name, "{} is a read-only variable", name->string());
-        if (readonly)
-            assert(info->is_readonly()); // Changing a global to read-only is not anticipated.
-        if (present)
-            info->set_object(env, nat_llvm_unpack(value));
-        return Status::Ok;
+extern "C" Status nat_rust_raise_global_readonly(Env *env, SymbolObject *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Status {
+        env->raise_name_error(name, "{} is a read-only variable", name->string());
     },
         native_exception, payload);
 }

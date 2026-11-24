@@ -5,9 +5,9 @@ namespace Natalie {
 
 namespace GlobalVariableAccessHooks::ReadHooks {
 
-    Optional<Value> getpid(Env *env, GlobalVariableInfo &info) {
+    Optional<Value> getpid(Env *, GlobalVariableInfo &info) {
         auto pid = Value::integer(::getpid());
-        info.set_object(env, pid);
+        info.cache_value(pid);
         info.set_read_hook(nullptr);
         return pid;
     }
