@@ -1,16 +1,11 @@
 use crate::{
-    env::{catch_tags_equal, has_catch},
-    read_outcome, read_value_outcome, write_value_outcome, Block, RubyExit, RubyResult, Status, Value,
+    env::has_catch,
+    read_outcome, read_value_outcome, throw_catch_exception, write_value_outcome, Block, RubyExit,
+    RubyResult, Status, Value,
 };
 use core::ffi::c_void;
 
 extern "C" {
-    fn nat_rust_new_throw_exit(
-        tag: Value,
-        value: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_raise_uncaught_throw(
         env: *mut c_void,
         tag: Value,
@@ -18,8 +13,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_throw_tag(jump: *const c_void) -> Value;
-    fn nat_rust_throw_value(jump: *const c_void) -> Value;
     fn nat_rust_is_stop_iteration(
         env: *mut c_void,
         exception: u64,
@@ -39,13 +32,8 @@ fn run_catch(block: &mut Block, tag: Value) -> RubyResult<Value> {
     let Err(RubyExit::Throw(jump)) = result else {
         return result;
     };
-    let cell = jump as *const c_void;
-    let target = unsafe { nat_rust_throw_tag(cell) };
-    if unsafe { catch_tags_equal(target, tag, block.native_exception) }? {
-        Ok(unsafe { nat_rust_throw_value(cell) })
-    } else {
-        Err(RubyExit::Throw(jump))
-    }
+    unsafe { throw_catch_exception::matching_value(jump, tag, block.native_exception) }?
+        .ok_or(RubyExit::Throw(jump))
 }
 
 /// # Safety
@@ -70,11 +58,10 @@ unsafe fn throw(
     value: Value,
     native_exception: *mut c_void,
 ) -> RubyResult<Value> {
-    let mut payload = 0;
     if unsafe { has_catch(env, tag, native_exception) }? {
-        let status = unsafe { nat_rust_new_throw_exit(tag, value, native_exception, &mut payload) };
-        Err(RubyExit::Throw(read_outcome(status, payload)?))
+        Err(unsafe { throw_catch_exception::new_exit(tag, value, native_exception) }?)
     } else {
+        let mut payload = 0;
         let status =
             unsafe { nat_rust_raise_uncaught_throw(env, tag, value, native_exception, &mut payload) };
         read_value_outcome(status, payload)

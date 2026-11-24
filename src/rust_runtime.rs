@@ -15,6 +15,7 @@ mod llvm_runtime;
 mod method;
 mod module_object;
 mod object;
+mod throw_catch_exception;
 mod value;
 
 use args::{Args, ArgsSource};

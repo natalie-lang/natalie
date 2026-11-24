@@ -1,5 +1,6 @@
 use crate::{
-    nat_rust_visit_cell, nat_rust_visit_value, read_outcome, RubyResult, Status, Value,
+    nat_rust_visit_cell, nat_rust_visit_value, throw_catch_exception::catch_tags_equal, RubyResult,
+    Status, Value,
 };
 use core::ffi::c_void;
 use core::ptr::null_mut;
@@ -29,12 +30,6 @@ const _: () = assert!(core::mem::offset_of!(EnvReferences, has_match) == 88);
 
 extern "C" {
     fn nat_rust_env_references(env: *const c_void) -> *const EnvReferences;
-    fn nat_rust_catch_tags_equal(
-        tag: Value,
-        candidate: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
 }
 
 impl EnvReferences {
@@ -106,19 +101,6 @@ pub(crate) unsafe extern "C" fn nat_rust_find_env_exception(
         }
         references = unsafe { nat_rust_env_references(env.caller) };
     }
-}
-
-/// # Safety
-///
-/// The tagged values must be live and the native exception slot initialized.
-pub(crate) unsafe fn catch_tags_equal(
-    tag: Value,
-    candidate: Value,
-    native_exception: *mut c_void,
-) -> RubyResult<bool> {
-    let mut payload = 0;
-    let status = unsafe { nat_rust_catch_tags_equal(tag, candidate, native_exception, &mut payload) };
-    Ok(read_outcome(status, payload)? != 0)
 }
 
 /// # Safety

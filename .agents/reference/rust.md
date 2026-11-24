@@ -178,6 +178,8 @@ boundary.
 - Rust handles the checked outcome from a catch block and selects the
   outcome for a throw. The bridge allocates the throw cell or constructs
   the uncaught-throw error.
+- The throw cell holds a Rust payload for the tag and optional value.
+  Rust reads and traces both through the native cell bridge.
 - Rust orders lexical, namespace, and top-level constant searches and walks
   ancestor chains for inherited constants. The bridge owns table access,
   constant diagnostics, and autoload callback invocation. Rust removes an

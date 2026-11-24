@@ -471,6 +471,7 @@ file 'build/rust_runtime.rs.o' => %w[
        src/method.rs
        src/module_object.rs
        src/object.rs
+       src/throw_catch_exception.rs
        src/value.rs
        .build
        Rakefile
