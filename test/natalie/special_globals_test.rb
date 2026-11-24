@@ -30,6 +30,14 @@ describe 'special globals' do
     $special_globals_pid.should == Process.pid
   end
 
+  it 'reads the child PID after the parent has read its own PID' do
+    parent_pid = $$
+    child_pid = fork { exit!($$ == Process.pid && $$ != parent_pid ? 0 : 1) }
+    Process.wait(child_pid)
+    $?.exitstatus.should == 0
+    $$.should == parent_pid
+  end
+
   describe '$0' do
     it 'returns the path to the initial ruby script executed/compiled' do
       `#{NAT_BINARY} test/support/dollar_zero.rb`.strip.should == '"test/support/dollar_zero.rb"'

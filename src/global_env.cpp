@@ -111,7 +111,7 @@ ArrayObject *GlobalEnv::global_list(Env *) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_array();
 }
 
-void GlobalEnv::global_set_read_hook(Env *env, SymbolObject *name, bool readonly, GlobalVariableInfo::read_hook_t read_hook) {
+void GlobalEnv::global_set_read_hook(Env *env, SymbolObject *name, bool readonly, Rust::ReadGlobalHook read_hook) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
     auto info = nat_rust_global_info(m_global_variables, name);

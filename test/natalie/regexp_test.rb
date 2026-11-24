@@ -225,6 +225,17 @@ describe 'regexp' do
   end
 
   describe 'magic global variables' do
+    it 'returns the last participating capture and the surrounding text' do
+      'before AB after' =~ /(A)(B)(C)?/
+      $+.should == 'B'
+      $`.should == 'before '
+      $'.should == ' after'
+      $&.should == 'AB'
+
+      'AB' =~ /AB/
+      $+.should be_nil
+    end
+
     it 'returns the most recent match' do
       'tim' =~ /t(i)(m)/
       $&.should == 'tim'

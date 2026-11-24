@@ -498,7 +498,7 @@ Env *build_top_env() {
     env->global_alias("$-v"_s, "$VERBOSE"_s);
     env->global_alias("$-w"_s, "$VERBOSE"_s);
 
-    GlobalEnv::the()->global_set_read_hook(env, "$$"_s, true, GlobalVariableAccessHooks::ReadHooks::getpid);
+    GlobalEnv::the()->global_set_read_hook(env, "$$"_s, true, Rust::ReadGlobalHook::ProcessId);
 
     // TODO - $: is just a dummy value for now; unused at runtime
     env->global_set("$:"_s, ArrayObject::create(), true);
@@ -515,16 +515,16 @@ Env *build_top_env() {
 
     env->global_set("$!"_s, Value::nil(), true);
     env->global_set("$@"_s, Value::nil());
-    GlobalEnv::the()->global_set_read_hook(env, "$!"_s, true, GlobalVariableAccessHooks::ReadHooks::last_exception);
-    GlobalEnv::the()->global_set_read_hook(env, "$@"_s, false, GlobalVariableAccessHooks::ReadHooks::last_exception_backtrace);
+    GlobalEnv::the()->global_set_read_hook(env, "$!"_s, true, Rust::ReadGlobalHook::LastException);
+    GlobalEnv::the()->global_set_read_hook(env, "$@"_s, false, Rust::ReadGlobalHook::ExceptionBacktrace);
     GlobalEnv::the()->global_set_write_hook(env, "$@"_s, GlobalVariableAccessHooks::WriteHooks::last_exception_backtrace);
 
-    GlobalEnv::the()->global_set_read_hook(env, "$~"_s, false, GlobalVariableAccessHooks::ReadHooks::last_match);
+    GlobalEnv::the()->global_set_read_hook(env, "$~"_s, false, Rust::ReadGlobalHook::LastMatch);
     GlobalEnv::the()->global_set_write_hook(env, "$~"_s, GlobalVariableAccessHooks::WriteHooks::last_match);
-    GlobalEnv::the()->global_set_read_hook(env, "$`"_s, true, GlobalVariableAccessHooks::ReadHooks::last_match_pre_match);
-    GlobalEnv::the()->global_set_read_hook(env, "$'"_s, true, GlobalVariableAccessHooks::ReadHooks::last_match_post_match);
-    GlobalEnv::the()->global_set_read_hook(env, "$+"_s, true, GlobalVariableAccessHooks::ReadHooks::last_match_last_group);
-    GlobalEnv::the()->global_set_read_hook(env, "$&"_s, true, GlobalVariableAccessHooks::ReadHooks::last_match_to_s);
+    GlobalEnv::the()->global_set_read_hook(env, "$`"_s, true, Rust::ReadGlobalHook::PreMatch);
+    GlobalEnv::the()->global_set_read_hook(env, "$'"_s, true, Rust::ReadGlobalHook::PostMatch);
+    GlobalEnv::the()->global_set_read_hook(env, "$+"_s, true, Rust::ReadGlobalHook::LastCapture);
+    GlobalEnv::the()->global_set_read_hook(env, "$&"_s, true, Rust::ReadGlobalHook::WholeMatch);
 
     Value ENV = new Natalie::EnvObject {};
     Object->const_set("ENV"_s, ENV);

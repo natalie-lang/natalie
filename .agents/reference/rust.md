@@ -351,8 +351,9 @@ boundary.
 - Rust owns the symbol-keyed global variable table and handles lookup,
   assignment, aliasing, listing, and tracing. Aliases share a Rust payload
   inside a GC cell. Rust stores its value and read-only state, selects
-  access hooks, and traces the payload. The native bridge invokes the
-  selected hooks and translates their exits.
+  access hooks, and traces the payload. Rust implements the read hooks for
+  the PID, current exception, and match state. The native bridge extracts
+  match strings, invokes write hooks, and translates native exits.
 - Modules own Rust constant tables keyed by interned symbol identity.
   Included modules share their owner's table. A module copy gets its own
   table, with the original constant cells traced from both tables.

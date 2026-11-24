@@ -4,17 +4,6 @@
 
 namespace Natalie {
 
-namespace GlobalVariableAccessHooks::ReadHooks {
-    Optional<Value> getpid(Env *, GlobalVariableInfo &);
-    Optional<Value> last_exception(Env *, GlobalVariableInfo &);
-    Optional<Value> last_exception_backtrace(Env *, GlobalVariableInfo &);
-    Optional<Value> last_match(Env *, GlobalVariableInfo &);
-    Optional<Value> last_match_pre_match(Env *, GlobalVariableInfo &);
-    Optional<Value> last_match_post_match(Env *, GlobalVariableInfo &);
-    Optional<Value> last_match_last_group(Env *, GlobalVariableInfo &);
-    Optional<Value> last_match_to_s(Env *, GlobalVariableInfo &);
-}
-
 namespace GlobalVariableAccessHooks::WriteHooks {
     Value as_string_or_raise(Env *, Value, GlobalVariableInfo &);
     Value as_string_or_raise_and_deprecated(Env *, Value, GlobalVariableInfo &);

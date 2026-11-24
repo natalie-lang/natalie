@@ -4,11 +4,14 @@ use crate::{
 };
 use core::ffi::c_void;
 
+mod read_hooks;
+use read_hooks::ReadHook;
+
 struct GlobalVariableData {
     name: *mut c_void,
     value: Option<Value>,
     readonly: bool,
-    read_hook: usize,
+    read_hook: ReadHook,
     write_hook: usize,
 }
 
@@ -17,10 +20,6 @@ const _: () = assert!(core::mem::align_of::<GlobalVariableData>() <= 8);
 
 extern "C" {
     fn nat_rust_global_data(info: *mut c_void) -> *mut c_void;
-    fn nat_rust_call_global_read_hook(
-        env: *mut c_void, info: *mut c_void, hook: usize, present: *mut bool,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_call_global_write_hook(
         env: *mut c_void, info: *mut c_void, hook: usize, value: Value,
         native_exception: *mut c_void, payload: *mut u64,
@@ -39,17 +38,8 @@ pub(crate) unsafe fn read_info(
         return Ok(None);
     }
     let data = unsafe { nat_rust_global_data(info) }.cast::<GlobalVariableData>();
-    let hook = unsafe { (*data).read_hook };
-    if hook == 0 {
-        return Ok(unsafe { (*data).value });
-    }
-    let mut present = false;
-    let mut detail = 0;
-    let status = unsafe {
-        nat_rust_call_global_read_hook(env, info, hook, &mut present, native_exception, &mut detail)
-    };
-    let value = read_value_outcome(status, detail)?;
-    Ok(present.then_some(value))
+    let (hook, stored) = unsafe { ((*data).read_hook, (*data).value) };
+    unsafe { hook.read(env, stored, native_exception) }
 }
 
 pub(crate) unsafe fn update_info(
@@ -90,7 +80,7 @@ unsafe extern "C" fn nat_rust_init_global_data(
     data: *mut GlobalVariableData, name: *mut c_void, value: Value, present: bool, readonly: bool,
 ) {
     unsafe {
-        data.write(GlobalVariableData { name, value: present.then_some(value), readonly, read_hook: 0, write_hook: 0 })
+        data.write(GlobalVariableData { name, value: present.then_some(value), readonly, read_hook: ReadHook::None, write_hook: 0 })
     };
 }
 
@@ -114,12 +104,7 @@ unsafe extern "C" fn nat_rust_global_stored_value(
 }
 
 #[no_mangle]
-unsafe extern "C" fn nat_rust_cache_global_value(data: *mut GlobalVariableData, value: Value) {
-    unsafe { (*data).value = Some(value) };
-}
-
-#[no_mangle]
-unsafe extern "C" fn nat_rust_install_global_read_hook(data: *mut GlobalVariableData, hook: usize) {
+unsafe extern "C" fn nat_rust_install_global_read_hook(data: *mut GlobalVariableData, hook: ReadHook) {
     unsafe { (*data).read_hook = hook };
 }
 

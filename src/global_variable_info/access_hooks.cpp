@@ -3,59 +3,6 @@
 
 namespace Natalie {
 
-namespace GlobalVariableAccessHooks::ReadHooks {
-
-    Optional<Value> getpid(Env *, GlobalVariableInfo &info) {
-        auto pid = Value::integer(::getpid());
-        info.cache_value(pid);
-        info.set_read_hook(nullptr);
-        return pid;
-    }
-
-    Optional<Value> last_exception(Env *env, GlobalVariableInfo &) {
-        return env->exception_object();
-    }
-
-    Optional<Value> last_exception_backtrace(Env *env, GlobalVariableInfo &) {
-        if (!env->exception_object().is_exception())
-            return {};
-        return env->exception_object().as_exception()->backtrace(env);
-    }
-
-    Optional<Value> last_match(Env *env, GlobalVariableInfo &) {
-        return env->last_match();
-    }
-
-    Optional<Value> last_match_pre_match(Env *env, GlobalVariableInfo &) {
-        auto last_match = env->last_match();
-        if (last_match.is_nil())
-            return {};
-        return last_match.as_match_data()->pre_match(env);
-    }
-
-    Optional<Value> last_match_post_match(Env *env, GlobalVariableInfo &) {
-        auto last_match = env->last_match();
-        if (last_match.is_nil())
-            return {};
-        return last_match.as_match_data()->post_match(env);
-    }
-
-    Optional<Value> last_match_last_group(Env *env, GlobalVariableInfo &) {
-        auto last_match = env->last_match();
-        if (last_match.is_nil())
-            return {};
-        return last_match.as_match_data()->captures(env).as_array()->compact(env).as_array()->last();
-    }
-
-    Optional<Value> last_match_to_s(Env *env, GlobalVariableInfo &) {
-        auto last_match = env->last_match();
-        if (last_match.is_nil())
-            return {};
-        return last_match.as_match_data()->to_s(env);
-    }
-
-}
-
 namespace GlobalVariableAccessHooks::WriteHooks {
 
     Value as_string_or_raise(Env *env, Value v, GlobalVariableInfo &info) {
