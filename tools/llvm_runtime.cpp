@@ -344,15 +344,19 @@ static Rust::Status llvm_eval_type(Env *env, ModuleObject *type, LlvmCheckedFn f
 }
 
 extern "C" Rust::Status nat_llvm_define_type_checked(Env *env, uint64_t ns, uint64_t self, const char *name, uint64_t superclass, LlvmCheckedFn fn, int is_private, int is_module, uint64_t *payload) {
-    return Rust::capture_ruby_exit([&] {
+    std::exception_ptr native_exception;
+    auto status = Rust::capture_status([&] {
         auto mode = is_private ? Object::ConstLookupSearchMode::StrictPrivate : Object::ConstLookupSearchMode::Strict;
         auto symbol = SymbolObject::intern(name);
-        auto type = is_module
-            ? Object::define_module(env, nat_llvm_unpack(ns), nat_llvm_unpack(self), symbol, mode)
-            : Object::define_class(env, nat_llvm_unpack(ns), nat_llvm_unpack(self), symbol, mode, nat_llvm_unpack(superclass));
-        return llvm_eval_type(env, type, fn, payload);
+        auto status = Object::define_type_checked(env, nat_llvm_unpack(ns), nat_llvm_unpack(self), symbol, mode, nat_llvm_unpack(superclass), is_module, &native_exception, payload);
+        if (status != Rust::Status::Ok)
+            return status;
+        return llvm_eval_type(env, nat_llvm_unpack(*payload).as_module(), fn, payload);
     },
-        payload);
+        &native_exception, payload);
+    if (status == Rust::Status::NativeException)
+        std::rethrow_exception(native_exception);
+    return status;
 }
 
 extern "C" bool nat_rust_matches_file_return(Rust::Status, uint64_t, int64_t) noexcept;

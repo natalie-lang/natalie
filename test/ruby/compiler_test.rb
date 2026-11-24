@@ -216,6 +216,54 @@ class CompilerTest < Minitest::Test
     assert_includes ir, 'call i32 @nat_llvm_with_singleton_checked'
   end
 
+  def test_type_declarations_reopen_autoloaded_types_and_propagate_load_exits
+    Dir.mktmpdir('natalie-llvm-autoload') do |dir|
+      klass = File.join(dir, 'class.rb')
+      mod = File.join(dir, 'module.rb')
+      interrupted = File.join(dir, 'interrupted.rb')
+      File.write(klass, <<~RUBY)
+        class LazyDefinitions::LoadedClass < DefinitionParent
+          def from_file
+            :class
+          end
+        end
+      RUBY
+      File.write(mod, <<~RUBY)
+        module LazyDefinitions::LoadedModule
+          def self.from_file
+            :module
+          end
+        end
+      RUBY
+      File.write(interrupted, 'throw :definition_exit, :from_autoload')
+      assert_program(<<~RUBY, "[:class, :module, true]\n:from_autoload\ntrue\n")
+        class DefinitionParent; end
+        module LazyDefinitions
+          autoload :LoadedClass, #{klass.inspect}
+          autoload :LoadedModule, #{mod.inspect}
+          autoload :Interrupted, #{interrupted.inspect}
+        end
+        class LazyDefinitions::LoadedClass < DefinitionParent
+          def self.reopened?
+            true
+          end
+        end
+        module LazyDefinitions::LoadedModule
+          GC.start
+        end
+        p [LazyDefinitions::LoadedClass.new.from_file, LazyDefinitions::LoadedModule.from_file,
+           LazyDefinitions::LoadedClass.reopened?]
+
+        p catch(:definition_exit) {
+          class LazyDefinitions::Interrupted
+            raise 'unexpected class body'
+          end
+        }
+        p LazyDefinitions.autoload?(:Interrupted) == #{interrupted.inspect}
+      RUBY
+    end
+  end
+
   def test_discovers_llvm_through_llvm_config
     require_relative '../../lib/natalie/compiler/backends/llvm_backend/native'
     library = Natalie::Compiler::LlvmBackend::Native.new.send(:library)

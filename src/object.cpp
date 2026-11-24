@@ -504,40 +504,89 @@ Value Object::const_set(Env *env, Value ns, SymbolObject *name, Block *autoload_
         env->raise("TypeError", "{} is not a class/module", ns.inspected(env));
 }
 
-ClassObject *Object::define_class(Env *env, Value ns, Value self, SymbolObject *name, ConstLookupSearchMode search_mode, Value superclass) {
-    Value klass;
-
-    auto klass_found = Object::const_find_with_autoload(env, ns, self, name, search_mode, Object::ConstLookupFailureMode::None);
-
-    if (klass_found) {
-        klass = klass_found.value();
-        if (!klass.is_class())
-            env->raise("TypeError", "{} is not a class", name->string());
-        if (superclass != GlobalEnv::the()->Object() && superclass != klass.as_class()->superclass(env))
-            env->raise("TypeError", "superclass mismatch for class {}", klass.as_class()->inspect_module());
-    } else {
-        klass = Object::subclass(env, superclass, name->string().c_str());
-        Object::const_set(env, ns, name, klass);
+extern "C" Rust::Status nat_rust_lookup_type_definition(Env *env, uint64_t ns, uint64_t self, SymbolObject *name, Object::ConstLookupSearchMode mode, bool *found, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    Optional<Value> result;
+    auto status = Object::const_find_with_autoload_checked(env, nat_llvm_unpack(ns), nat_llvm_unpack(self), name, mode, Object::ConstLookupFailureMode::None, &result, native_exception, payload);
+    if (status == Rust::Status::Ok) {
+        *found = result.has_value();
+        *payload = nat_llvm_pack(result.value_or(Value::nil()));
     }
+    return status;
+}
 
-    return klass.as_class();
+// Keep the tags in sync with src/object.rs.
+enum class DefinitionKind : uint32_t {
+    Other,
+    Class,
+    Module,
+};
+
+extern "C" DefinitionKind nat_rust_type_definition_kind(uint64_t bits) noexcept {
+    auto value = nat_llvm_unpack(bits);
+    if (value.is_class())
+        return DefinitionKind::Class;
+    if (value.is_module())
+        return DefinitionKind::Module;
+    return DefinitionKind::Other;
+}
+
+extern "C" Rust::Status nat_rust_type_definition_superclass(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(nat_llvm_unpack(value).as_class()->superclass(env));
+    },
+        native_exception, payload);
+}
+
+enum class DefinitionError : uint32_t {
+    ExpectedClass,
+    ExpectedModule,
+    SuperclassMismatch,
+};
+
+extern "C" Rust::Status nat_rust_type_definition_error(Env *env, SymbolObject *name, uint64_t value, DefinitionError error, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        switch (error) {
+        case DefinitionError::ExpectedClass:
+            env->raise("TypeError", "{} is not a class", name->string());
+        case DefinitionError::ExpectedModule:
+            env->raise("TypeError", "{} is not a module", name->string());
+        case DefinitionError::SuperclassMismatch:
+            env->raise("TypeError", "superclass mismatch for class {}", nat_llvm_unpack(value).as_class()->inspect_module());
+        }
+        NAT_UNREACHABLE();
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_create_type_definition(Env *env, uint64_t ns, SymbolObject *name, uint64_t superclass, bool is_module, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto *type = is_module
+            ? ModuleObject::create(name->string().c_str())
+            : Object::subclass(env, nat_llvm_unpack(superclass), name->string().c_str());
+        Object::const_set(env, nat_llvm_unpack(ns), name, type);
+        return nat_llvm_pack(type);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_define_type(Env *, uint64_t ns, uint64_t self, SymbolObject *, Object::ConstLookupSearchMode, uint64_t superclass, uint64_t object_class, bool is_module, std::exception_ptr *, uint64_t *) noexcept;
+
+Rust::Status Object::define_type_checked(Env *env, Value ns, Value self, SymbolObject *name, ConstLookupSearchMode mode, Value superclass, bool is_module, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return nat_rust_define_type(env, nat_llvm_pack(ns), nat_llvm_pack(self), name, mode, nat_llvm_pack(superclass), nat_llvm_pack(GlobalEnv::the()->Object()), is_module, native_exception, payload);
+}
+
+ClassObject *Object::define_class(Env *env, Value ns, Value self, SymbolObject *name, ConstLookupSearchMode search_mode, Value superclass) {
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = define_type_checked(env, ns, self, name, search_mode, superclass, false, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_class();
 }
 
 ModuleObject *Object::define_module(Env *env, Value ns, Value self, SymbolObject *name, ConstLookupSearchMode search_mode) {
-    Value mod;
-
-    auto mod_found = Object::const_find_with_autoload(env, ns, self, name, search_mode, Object::ConstLookupFailureMode::None);
-
-    if (mod_found) {
-        mod = mod_found.value();
-        if (!mod.is_module() || mod.is_class())
-            env->raise("TypeError", "{} is not a module", name->string());
-    } else {
-        mod = ModuleObject::create(name->string().c_str());
-        Object::const_set(env, ns, name, mod);
-    }
-
-    return mod.as_module();
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = define_type_checked(env, ns, self, name, search_mode, Value::nil(), true, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_module();
 }
 
 bool Object::ivar_defined(Env *env, Value self, SymbolObject *name) {

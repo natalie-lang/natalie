@@ -57,6 +57,116 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+    fn nat_rust_lookup_type_definition(
+        env: *mut c_void,
+        namespace: Value,
+        receiver: Value,
+        name: *mut c_void,
+        mode: c_int,
+        found: *mut bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_type_definition_kind(value: Value) -> DefinitionKind;
+    fn nat_rust_type_definition_superclass(
+        env: *mut c_void,
+        value: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_type_definition_error(
+        env: *mut c_void,
+        name: *mut c_void,
+        value: Value,
+        error: DefinitionError,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_create_type_definition(
+        env: *mut c_void,
+        namespace: Value,
+        name: *mut c_void,
+        superclass: Value,
+        is_module: bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+}
+
+// Keep the discriminants in sync with the native type-definition bridge.
+#[allow(dead_code)] // The native bridge also returns Other.
+#[derive(PartialEq)]
+#[repr(u32)]
+enum DefinitionKind {
+    Other,
+    Class,
+    Module,
+}
+
+#[repr(u32)]
+enum DefinitionError {
+    ExpectedClass,
+    ExpectedModule,
+    SuperclassMismatch,
+}
+
+/// # Safety
+///
+/// The environment, Ruby values, and interned name must remain live across
+/// callbacks. The native exception and payload slots must be writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_define_type(
+    env: *mut c_void,
+    namespace: Value,
+    receiver: Value,
+    name: *mut c_void,
+    mode: c_int,
+    superclass: Value,
+    object_class: Value,
+    is_module: bool,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut result = 0;
+        let mut found = false;
+        let status = unsafe {
+            nat_rust_lookup_type_definition(
+                env, namespace, receiver, name, mode, &mut found, native_exception, &mut result,
+            )
+        };
+        let value = read_value_outcome(status, result)?;
+        if !found {
+            let status = unsafe {
+                nat_rust_create_type_definition(
+                    env, namespace, name, superclass, is_module, native_exception, &mut result,
+                )
+            };
+            return read_value_outcome(status, result);
+        }
+
+        let kind = unsafe { nat_rust_type_definition_kind(value) };
+        let error = if is_module && kind != DefinitionKind::Module {
+            DefinitionError::ExpectedModule
+        } else if !is_module && kind != DefinitionKind::Class {
+            DefinitionError::ExpectedClass
+        } else if !is_module && superclass.to_bits() != object_class.to_bits() {
+            let status = unsafe {
+                nat_rust_type_definition_superclass(env, value, native_exception, &mut result)
+            };
+            if read_outcome(status, result)? == superclass.to_bits() {
+                return Ok(value);
+            }
+            DefinitionError::SuperclassMismatch
+        } else {
+            return Ok(value);
+        };
+        let status = unsafe {
+            nat_rust_type_definition_error(env, name, value, error, native_exception, &mut result)
+        };
+        read_value_outcome(status, result)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 unsafe fn allocate_instance(
