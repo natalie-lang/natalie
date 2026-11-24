@@ -2,6 +2,7 @@
 
 mod array_object;
 mod kernel_module;
+mod llvm_runtime;
 
 use core::ffi::c_void;
 

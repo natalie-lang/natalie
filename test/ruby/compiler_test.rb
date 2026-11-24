@@ -531,6 +531,30 @@ class CompilerTest < Minitest::Test
     refute_includes stderr, 'terminate called'
   end
 
+  def test_native_cpp_exception_from_ensure_crosses_rust_regions
+    code = <<~RUBY
+      require 'natalie/inline'
+      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
+      class NativeRegion
+        __bind_static_method__ :throw_cpp, :LlvmFixture_throw_cpp
+        __bind_static_method__ :catch_cpp, :LlvmFixture_catch_cpp
+      end
+      result = NativeRegion.catch_cpp do
+        begin
+          raise 'enter rescue'
+        rescue RuntimeError
+          begin
+            raise 'enter ensure'
+          ensure
+            NativeRegion.throw_cpp
+          end
+        end
+      end
+      p result
+    RUBY
+    assert_program(code, "\"native failure after cleanup\"\n")
+  end
+
   def test_native_extension_in_required_ruby_file
     Dir.mktmpdir('natalie-llvm-test') do |dir|
       file = File.join(dir, 'library.rb')

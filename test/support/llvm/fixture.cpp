@@ -1,4 +1,5 @@
 #include "natalie.hpp"
+#include <stdexcept>
 
 using namespace Natalie;
 
@@ -29,4 +30,17 @@ Value LlvmFixture_allocate(Env *env, Value self) {
 
 Value LlvmFixture_fail(Env *env, Value self, Args &&args, Block *block) {
     env->raise("RuntimeError", "native extension failure");
+}
+
+Value LlvmFixture_throw_cpp(Env *, Value, Args &&, Block *) {
+    throw std::runtime_error { "native failure after cleanup" };
+}
+
+Value LlvmFixture_catch_cpp(Env *env, Value, Args &&, Block *block) {
+    env->ensure_block_given(block);
+    try {
+        return block->run(env, {});
+    } catch (const std::runtime_error &error) {
+        return StringObject::create(error.what());
+    }
 }

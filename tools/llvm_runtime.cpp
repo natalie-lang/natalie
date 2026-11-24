@@ -395,60 +395,56 @@ extern "C" uint64_t nat_llvm_case_equal(Env *env, uint64_t value, uint64_t patte
 using LlvmRegionFn = uint64_t (*)(Env *, uint64_t, Args *, Block *, uint64_t *, ExceptionObject *);
 using LlvmCheckedRegionFn = Rust::Status (*)(Env *, uint64_t, Args *, Block *, uint64_t *, ExceptionObject *, uint64_t *);
 
-static Rust::Status call_checked_region(Env *env, uint64_t self, Args *args, Block *block, LlvmCheckedRegionFn callback, uint64_t *frame, ExceptionObject *exception, uint64_t *payload) {
-    return Rust::capture_ruby_exit([&] {
-        return callback(env, self, args, block, frame, exception, payload);
-    },
-        payload);
+extern "C" Rust::Status nat_rust_call_region(Env *env, uint64_t self, Args *args, Block *block, LlvmCheckedRegionFn callback, uint64_t *frame, uint64_t exception, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    try {
+        return Rust::capture_ruby_exit([&] {
+            return callback(env, self, args, block, frame, reinterpret_cast<ExceptionObject *>(exception), payload);
+        },
+            payload);
+    } catch (...) {
+        *native_exception = std::current_exception();
+        *payload = 0;
+        return Rust::Status::NativeException;
+    }
 }
 
-extern "C" Rust::Status nat_llvm_rescue_checked(Env *env, uint64_t self, Args *args, Block *block, LlvmCheckedRegionFn body, LlvmCheckedRegionFn handler, uint64_t *frame, int64_t retry_point, uint64_t *payload) {
-    for (;;) {
-        auto status = call_checked_region(env, self, args, block, body, frame, nullptr, payload);
-        if (status == Rust::Status::Ok)
-            GlobalEnv::the()->set_rescued(false);
-        if (status != Rust::Status::RubyException)
-            return status;
-
-        auto exception = reinterpret_cast<ExceptionObject *>(*payload);
-        auto previous = env->exception();
-        Defer restore([&] { env->set_exception(previous); });
+extern "C" ExceptionObject *nat_rust_enter_exception(Env *env, uint64_t payload, bool in_ensure) noexcept {
+    auto exception = reinterpret_cast<ExceptionObject *>(payload);
+    auto previous = env->exception();
+    if (!in_ensure || exception->local_jump_error_type() == LocalJumpErrorType::None)
         env->set_exception(exception);
-        status = call_checked_region(env, self, args, block, handler, frame, exception, payload);
-        if (status == Rust::Status::RubyException && reinterpret_cast<ExceptionObject *>(*payload)->is_local_jump_error_with_break_point(retry_point))
-            continue;
-        if (status == Rust::Status::Ok)
-            GlobalEnv::the()->set_rescued(true);
-        return status;
-    }
+    return previous;
+}
+
+extern "C" void nat_rust_restore_exception(Env *env, ExceptionObject *previous) noexcept {
+    env->set_exception(previous);
+}
+
+extern "C" bool nat_rust_matches_jump(uint64_t payload, int64_t point) noexcept {
+    return reinterpret_cast<ExceptionObject *>(payload)->is_local_jump_error_with_break_point(point);
+}
+
+extern "C" void nat_rust_set_rescued(bool rescued) noexcept {
+    GlobalEnv::the()->set_rescued(rescued);
+}
+
+extern "C" Rust::Status nat_rust_rescue_region(Env *, uint64_t, Args *, Block *, LlvmCheckedRegionFn, LlvmCheckedRegionFn, uint64_t *, int64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_ensure_region(Env *, uint64_t, Args *, Block *, LlvmCheckedRegionFn, LlvmCheckedRegionFn, uint64_t *, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_llvm_rescue_checked(Env *env, uint64_t self, Args *args, Block *block, LlvmCheckedRegionFn body, LlvmCheckedRegionFn handler, uint64_t *frame, int64_t retry_point, uint64_t *payload) {
+    std::exception_ptr native_exception;
+    auto status = nat_rust_rescue_region(env, self, args, block, body, handler, frame, retry_point, &native_exception, payload);
+    if (status == Rust::Status::NativeException)
+        std::rethrow_exception(native_exception);
+    return status;
 }
 
 extern "C" Rust::Status nat_llvm_ensure_checked(Env *env, uint64_t self, Args *args, Block *block, LlvmCheckedRegionFn body, LlvmCheckedRegionFn handler, uint64_t *frame, uint64_t *payload) {
-    auto pending = call_checked_region(env, self, args, block, body, frame, nullptr, payload);
-    if (pending == Rust::Status::Ok) {
-        GlobalEnv::the()->set_rescued(false);
-        return pending;
-    }
-
-    // Leave the pending value in the caller's GC-visible slot while cleanup runs.
-    auto exception = pending == Rust::Status::RubyException ? reinterpret_cast<ExceptionObject *>(*payload) : nullptr;
-    auto previous = env->exception();
-    Defer restore([&] {
-        if (exception)
-            env->set_exception(previous);
-    });
-    if (exception && exception->local_jump_error_type() == LocalJumpErrorType::None)
-        env->set_exception(exception);
-
-    uint64_t replacement;
-    auto cleanup = call_checked_region(env, self, args, block, handler, frame, exception, &replacement);
-    if (cleanup != Rust::Status::Ok) {
-        *payload = replacement;
-        return cleanup;
-    }
-    if (exception)
-        GlobalEnv::the()->set_rescued(true);
-    return pending;
+    std::exception_ptr native_exception;
+    auto status = nat_rust_ensure_region(env, self, args, block, body, handler, frame, &native_exception, payload);
+    if (status == Rust::Status::NativeException)
+        std::rethrow_exception(native_exception);
+    return status;
 }
 
 extern "C" uint64_t nat_llvm_once(Env *env, uint64_t self, Args *args, Block *block, OnceCache **cache, LlvmRegionFn body, uint64_t *frame) {

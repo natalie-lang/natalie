@@ -237,10 +237,11 @@ omit the script frame that has already finished.
 Exception bodies and handlers compile to LLVM callbacks that share their caller's
 environment. Rescue and ensure bodies and handlers return a status and payload.
 Fixed-arity sends and retry instructions in those callbacks return exits
-through that ABI. A rescue region can restart its body when the retry target
-matches, including after an intervening ensure. The C++ bridge catches exits
-from legacy operations, restores `$!`, and translates back to unwinding at
-legacy callers.
+through that ABI. The driver in `src/llvm_runtime.rs` selects handlers,
+preserves the pending exit through cleanup, and restores `$!` on scope exit.
+A rescue region can restart its body when the retry target matches, including
+after an intervening ensure. The C++ bridge catches exceptions from legacy
+callbacks and resumes native unwinding after Rust returns.
 
 Loop branches remain in LLVM; scoped body/condition callbacks use the bridge to
 translate local jumps into branch statuses after intervening ensure handlers run.
