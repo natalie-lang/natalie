@@ -584,6 +584,52 @@ describe 'hash' do
       h = { nil => :a }
       h.value?(:a).should == true
     end
+
+    it 'finds a surviving value after a comparison deletes entries and suspends' do
+      hash = {}
+      callback = Object.new
+      callback.define_singleton_method(:==) do |_other|
+        hash.delete(:callback)
+        hash.delete(:skip)
+        Fiber.yield(:paused)
+        false
+      end
+      hash[:callback] = callback
+      hash[:skip] = nil
+      hash[:last] = String.new('held')
+      fiber = Fiber.new { hash.value?(String.new('held')) }
+
+      fiber.resume.should == :paused
+      GC.start
+      fiber.resume.should == true
+    end
+  end
+
+  it 'uses Ruby truthiness and the subset value as the receiver of equality' do
+    narrower = Object.new
+    wider = Object.new
+    narrower.define_singleton_method(:==) { |other| :match if other.equal?(wider) }
+    wider.define_singleton_method(:==) { |_| nil }
+    small = { key: narrower }
+    large = { key: wider, extra: 1 }
+
+    small.value?(wider).should == true
+    large.value?(narrower).should == false
+    (small < large).should == true
+    (large > small).should == true
+    ({ key: wider } <= small).should == false
+  end
+
+  it 'coerces a strict subset operand once' do
+    conversions = 0
+    operand = Object.new
+    operand.define_singleton_method(:to_hash) do
+      conversions += 1
+      { key: 1, extra: 2 }
+    end
+
+    ({ key: 1 } < operand).should == true
+    conversions.should == 1
   end
 
   describe '#each' do

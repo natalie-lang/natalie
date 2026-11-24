@@ -290,6 +290,10 @@ Value HashObject::set_default_proc(Env *env, Value value) {
 
 extern "C" HashKey *nat_rust_hash_next_key(HashKey *head, HashKey *node, size_t data_offset) noexcept;
 
+extern "C" HashKey *nat_rust_hash_live_entry(HashKey *const volatile *cursor) noexcept {
+    return *cursor;
+}
+
 HashObject::iterator HashObject::iterator::operator++() {
     m_key = nat_rust_hash_next_key(m_hash->m_key_list, m_key, m_key->data_offset());
     return *this;
@@ -547,40 +551,33 @@ bool HashObject::eql(Env *env, Value other) {
     return compare_equal(env, other, true);
 }
 
-bool HashObject::gte(Env *env, Value other) {
-    auto other_hash = other.to_hash(env);
+extern "C" Rust::Status nat_rust_hash_is_subset(Env *, const HashIterationHandle *, HashObject *, size_t, size_t, bool strict, std::exception_ptr *, uint64_t *) noexcept;
 
-    for (auto &node : *other_hash) {
-        auto value = get(env, node.key());
-        if (!value || value->send(env, "=="_s, { node.val() }).is_false()) {
-            return false;
-        }
-    }
-    return true;
+bool HashObject::compare_subset(Env *env, Value other, bool reverse, bool strict) {
+    auto *operand = other.to_hash(env);
+    auto *subset = reverse ? operand : this;
+    auto *superset = reverse ? this : operand;
+    auto handle = HashIterationHandle::from(subset);
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_hash_is_subset(env, &handle, superset, subset->size(), superset->size(), strict, &native_exception, &payload);
+    return Rust::unwrap(status, payload, native_exception) != 0;
+}
+
+bool HashObject::gte(Env *env, Value other) {
+    return compare_subset(env, other, true, false);
 }
 
 bool HashObject::gt(Env *env, Value other) {
-    auto other_hash = other.to_hash(env);
-
-    return gte(env, other) && other_hash->size() != size();
+    return compare_subset(env, other, true, true);
 }
 
 bool HashObject::lte(Env *env, Value other) {
-    auto other_hash = other.to_hash(env);
-
-    for (auto &node : *this) {
-        auto value = other_hash->get(env, node.key());
-        if (!value || value->send(env, "=="_s, { node.val() }).is_false()) {
-            return false;
-        }
-    }
-    return true;
+    return compare_subset(env, other, false, false);
 }
 
 bool HashObject::lt(Env *env, Value other) {
-    auto other_hash = other.to_hash(env);
-
-    return lte(env, other) && other_hash->size() != size();
+    return compare_subset(env, other, false, true);
 }
 
 Value HashObject::each(Env *env, Block *block) {
@@ -750,13 +747,14 @@ bool HashObject::has_key(Env *env, Value key) {
     return get(env, key).has_value();
 }
 
+extern "C" Rust::Status nat_rust_hash_has_value(Env *, const HashIterationHandle *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
 bool HashObject::has_value(Env *env, Value value) {
-    for (auto &node : *this) {
-        if (node.val().send(env, "=="_s, { value }).is_true()) {
-            return true;
-        }
-    }
-    return false;
+    auto handle = HashIterationHandle::from(this);
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_hash_has_value(env, &handle, nat_llvm_pack(value), &native_exception, &payload);
+    return Rust::unwrap(status, payload, native_exception) != 0;
 }
 
 Value HashObject::merge(Env *env, Args &&args, Block *block) {

@@ -171,7 +171,8 @@ boundary.
   links so an active iterator can still reach a removed entry's successor.
 - Hash block iteration tracks active cursors with a depth counter. Rust
   decrements it when iteration finishes or propagates a Ruby exit. Each
-  advance reads the current order links after the callback.
+  advance reads the current order links after the callback. The cursor
+  keeps the current cell address in a stack slot while Ruby can unlink it.
 - Rust owns the Hash bucket array and probes cached hashes and entry links.
   It refreshes a probe after a Ruby equality callback changes the table.
   Rust updates the buckets and insertion order together when adding or

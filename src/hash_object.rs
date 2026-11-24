@@ -490,6 +490,7 @@ impl Drop for HashIteration {
 }
 
 extern "C" {
+    fn nat_rust_hash_live_entry(cursor: *const *mut c_void) -> *mut c_void;
     fn nat_rust_hash_delete_key(
         env: *mut c_void,
         hash: *mut c_void,
@@ -543,14 +544,95 @@ unsafe fn visit_entries(
     handle: &HashIterationHandle,
     mut visit: impl FnMut(Value, Value) -> RubyResult<()>,
 ) -> RubyResult<u64> {
+    unsafe {
+        walk_entries(handle, |entry| {
+            visit((*entry).key, (*entry).value)?;
+            Ok(false)
+        })
+    }?;
+    Ok(0)
+}
+
+// Keep the current cell start in a stack slot across the callback. A
+// callback can unlink it, and the collector cannot trace interior pointers.
+unsafe fn walk_entries(
+    handle: &HashIterationHandle,
+    mut matches: impl FnMut(*const HashKeyData) -> RubyResult<bool>,
+) -> RubyResult<bool> {
     let mut node = unsafe { handle.head.read() };
     while !node.is_null() {
-        let data = unsafe { key_data(node, handle.data_offset) };
-        visit(unsafe { (*data).key }, unsafe { (*data).value })?;
+        let current = unsafe { nat_rust_hash_live_entry(&node) };
+        let data = unsafe { key_data(current, handle.data_offset) };
+        if matches(data)? {
+            return Ok(true);
+        }
+        let previous = unsafe { nat_rust_hash_live_entry(&node) };
         let head = unsafe { handle.head.read() };
-        node = unsafe { nat_rust_hash_next_key(head, node, handle.data_offset) };
+        node = unsafe { nat_rust_hash_next_key(head, previous, handle.data_offset) };
     }
-    Ok(0)
+    Ok(false)
+}
+
+// The entry stays live for the predicate and until the cursor advances.
+unsafe fn any_entry(
+    handle: &HashIterationHandle,
+    matches: impl FnMut(*const HashKeyData) -> RubyResult<bool>,
+) -> RubyResult<bool> {
+    let _iteration = unsafe { HashIteration::enter(handle.depth) };
+    unsafe { walk_entries(handle, matches) }
+}
+
+/// # Safety
+///
+/// The Hash, needle, and environment must stay live across comparisons.
+/// Both outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_has_value(
+    env: *mut c_void,
+    handle: &HashIterationHandle,
+    needle: Value,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let result = unsafe {
+        any_entry(handle, |entry| {
+            elements_equal(env, native_exception, (*entry).value, needle, Comparison::Equal)
+        })
+    };
+    unsafe { write_outcome(result.map(u64::from), payload) }
+}
+
+/// # Safety
+///
+/// Both hashes and the environment must stay live across comparisons.
+/// The supplied sizes must describe the hashes on entry.
+/// Both outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_is_subset(
+    env: *mut c_void,
+    subset: &HashIterationHandle,
+    superset: *mut c_void,
+    subset_size: usize,
+    superset_size: usize,
+    strict: bool,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let result = if subset_size > superset_size || (strict && subset_size == superset_size) {
+        Ok(false)
+    } else {
+        unsafe {
+            any_entry(subset, |entry| {
+                let Some(other) = lookup(env, superset, (*entry).key, native_exception)? else {
+                    return Ok(true);
+                };
+                elements_equal(env, native_exception, (*entry).value, other, Comparison::Equal)
+                    .map(|equal| !equal)
+            })
+        }
+        .map(|mismatch| !mismatch)
+    };
+    unsafe { write_outcome(result.map(u64::from), payload) }
 }
 
 /// # Safety
@@ -644,21 +726,14 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_compare_equal(
             if recursive {
                 return Ok(true);
             }
-            let _iteration = HashIteration::enter(left.depth);
-            let mut node = left.head.read();
-            while !node.is_null() {
-                let data = key_data(node, left.data_offset);
-                let key = (*data).key;
-                let Some(peer) = lookup(env, right, key, native_exception)? else {
-                    return Ok(false);
+            any_entry(left, |entry| {
+                let Some(peer) = lookup(env, right, (*entry).key, native_exception)? else {
+                    return Ok(true);
                 };
-                let value = (*data).value;
-                if !elements_equal(env, native_exception, value, peer, comparison)? {
-                    return Ok(false);
-                }
-                node = nat_rust_hash_next_key(left.head.read(), node, left.data_offset);
-            }
-            Ok(true)
+                elements_equal(env, native_exception, (*entry).value, peer, comparison)
+                    .map(|equal| !equal)
+            })
+            .map(|mismatch| !mismatch)
         })
     };
     unsafe { write_outcome(result.map(u64::from), payload) }
@@ -697,11 +772,9 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_digest(
                 hash_as_i64(env, value, native_exception).map(Some)
             };
             let mut digest = 10889;
-            let mut node = handle.head.read();
-            while !node.is_null() {
-                let data = key_data(node, handle.data_offset);
-                let value = component((*data).value)?;
-                let key = component((*data).key)?;
+            walk_entries(handle, |entry| {
+                let value = component((*entry).value)?;
+                let key = component((*entry).key)?;
                 if value.is_some() || key.is_some() {
                     let mut entry = ORDERED_HASH_SEED;
                     if let Some(value) = value {
@@ -712,8 +785,8 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_digest(
                     }
                     digest ^= entry;
                 }
-                node = nat_rust_hash_next_key(handle.head.read(), node, handle.data_offset);
-            }
+                Ok(false)
+            })?;
             box_hash(digest, native_exception)
         })
     };
