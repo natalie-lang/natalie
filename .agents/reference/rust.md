@@ -163,6 +163,8 @@ boundary.
   value. `is_a?`, `kind_of?`, and module case equality start their ancestry
   walk from the singleton class when present. The bridge supplies builtin
   classes and locks the ancestor walk.
+- Rust classifies tagged values for native type predicates, frozen state, and
+  instance-variable eligibility. Heap bignums report the Ruby Integer type.
 - `Class#superclass` skips internal include and prepend nodes in Rust.
   Class declarations use the same checked lookup when validating a reopening.
 - Rust initializes and copies the class metadata and traces its attached

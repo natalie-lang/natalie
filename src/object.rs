@@ -34,6 +34,10 @@ const CLASS: c_int = 4;
 const FLOAT: c_int = 17;
 const HASH: c_int = 18;
 const MODULE: c_int = 24;
+const INTEGER: c_int = 19;
+const NIL: c_int = 25;
+const FALSE: c_int = 13;
+const TRUE: c_int = 39;
 const STRING: c_int = 32;
 const SYMBOL: c_int = 33;
 
@@ -396,35 +400,66 @@ fn heap_data(value: Value) -> *const ObjectData {
     }
 }
 
-fn class_of(value: Value, data: Option<&ObjectData>) -> *mut c_void {
-    let builtin = if let Some(data) = data {
-        if data.object_type != BIGINT {
-            return data.klass;
-        }
-        BuiltinClass::Integer
-    } else if value.as_fixnum().is_some() {
-        BuiltinClass::Integer
+fn value_type(value: Value, data: Option<&ObjectData>) -> c_int {
+    if let Some(data) = data {
+        return if data.object_type == BIGINT { INTEGER } else { data.object_type };
+    }
+    if value.as_fixnum().is_some() {
+        INTEGER
     } else if value.is_nil() {
-        BuiltinClass::Nil
+        NIL
     } else if value.is_true() {
-        BuiltinClass::True
+        TRUE
+    } else if value.is_boolean() {
+        FALSE
     } else {
-        BuiltinClass::False
+        COLLECTED
+    }
+}
+
+/// # Safety
+///
+/// Heap values must refer to live objects.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_value_type(value: Value) -> c_int {
+    value_type(value, unsafe { heap_data(value).as_ref() })
+}
+
+/// # Safety
+///
+/// Heap values must refer to live objects.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_value_is_frozen(value: Value) -> bool {
+    let data = unsafe { heap_data(value).as_ref() };
+    matches!(value_type(value, data), INTEGER | NIL | TRUE | FALSE | FLOAT)
+        || data.is_some_and(|data| data.frozen)
+}
+
+/// # Safety
+///
+/// Heap values must refer to live objects.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_value_has_instance_variables(value: Value) -> bool {
+    !matches!(unsafe { nat_rust_value_type(value) }, INTEGER | NIL | TRUE | FALSE | FLOAT | SYMBOL)
+}
+
+fn class_of(value: Value, data: Option<&ObjectData>) -> *mut c_void {
+    let builtin = match value_type(value, data) {
+        INTEGER => BuiltinClass::Integer,
+        NIL => BuiltinClass::Nil,
+        TRUE => BuiltinClass::True,
+        FALSE => BuiltinClass::False,
+        _ => return data.map_or(null_mut(), |data| data.klass),
     };
     unsafe { nat_rust_builtin_class(builtin) }
 }
 
 fn existing_singleton(value: Value, data: Option<&ObjectData>) -> *mut c_void {
-    if let Some(data) = data {
-        if matches!(data.object_type, BIGINT | FLOAT | SYMBOL) {
-            return null_mut();
-        }
-        return data.singleton_class;
+    match value_type(value, data) {
+        INTEGER | FLOAT | SYMBOL => null_mut(),
+        NIL | TRUE | FALSE => class_of(value, data),
+        _ => data.map_or(null_mut(), |data| data.singleton_class),
     }
-    if value.is_nil() || value.is_boolean() {
-        return class_of(value, data);
-    }
-    null_mut()
 }
 
 /// # Safety
@@ -475,7 +510,7 @@ enum SingletonLookup {
 
 unsafe fn lookup_singleton(value: Value) -> SingletonLookup {
     let data = unsafe { heap_data(value).as_ref() };
-    if value.as_fixnum().is_some() || data.is_some_and(|data| matches!(data.object_type, BIGINT | FLOAT | SYMBOL)) {
+    if matches!(value_type(value, data), INTEGER | FLOAT | SYMBOL) {
         return SingletonLookup::Unsupported;
     }
     let existing = existing_singleton(value, data);
