@@ -7,12 +7,12 @@ adapt calls into services still implemented in C++ at the boundary.
 
 ## Migration roadmap
 
-Any Natalie design can change, including designs introduced during this port.
-Carry the current design forward while it serves us. Before changing it, name
-the problem and explain how the proposed change earns its cost. A correctness
-fix, simpler ownership or maintenance, or a bottleneck identified by profiling
-can all justify a change. Preserve observable Ruby behavior unless the change
-deliberately corrects it.
+Every design decision in Natalie is open to revision, including decisions made
+during this port. Carry the current design forward while it serves us. Revisit
+it when there is a concrete reason to change it, such as a correctness issue,
+simpler ownership or maintenance, or a bottleneck identified by profiling.
+Explain how the proposed change addresses that need and earns its cost.
+Preserve observable Ruby behavior unless the change deliberately corrects it.
 
 The first three ports exercise success, propagation, and handling of Ruby
 control flow. `Kernel#tap` calls a Ruby block and returns its receiver.
