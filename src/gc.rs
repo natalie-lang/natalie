@@ -138,6 +138,17 @@ pub(crate) struct BlockRegistry {
 }
 
 impl BlockRegistry {
+    fn find(&self, address: usize) -> *mut u8 {
+        let index = self.lower_bound(address);
+        if index < self.count {
+            let block = unsafe { self.by_address.add(index).read() };
+            if block as usize == address {
+                return block.cast();
+            }
+        }
+        core::ptr::null_mut()
+    }
+
     fn lower_bound(&self, address: usize) -> usize {
         let mut start = 0;
         let mut end = self.count;
@@ -214,20 +225,6 @@ pub(crate) unsafe extern "C" fn nat_rust_register_heap_block(
 
 /// # Safety
 ///
-/// The initialized registry is live under the heap lock. The candidate is
-/// only compared by address.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_has_heap_block(
-    registry: *const BlockRegistry,
-    block: *const c_void,
-) -> bool {
-    let registry = unsafe { &*registry };
-    let index = registry.lower_bound(block as usize);
-    index < registry.count && unsafe { registry.by_address.add(index).read().cast_const() == block }
-}
-
-/// # Safety
-///
 /// The caller destroys the registry exactly once after its blocks are gone.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_drop_block_registry(registry: *mut BlockRegistry) {
@@ -247,9 +244,9 @@ impl BlockSlots {
         node.cast()
     }
 
-    fn index_of(&self, memory: *const u8, cell: *const c_void) -> Option<usize> {
+    fn index_of(&self, memory: *const u8, address: usize) -> Option<usize> {
         // A conservative candidate may be an arbitrary machine word.
-        let offset = (cell as usize).checked_sub(memory as usize)?;
+        let offset = address.checked_sub(memory as usize)?;
         let index = offset.checked_div(self.cell_size)?;
         if index < self.total_count && index.wrapping_mul(self.cell_size) == offset {
             Some(index)
@@ -360,7 +357,7 @@ pub(crate) unsafe extern "C" fn nat_rust_begin_release_slot(
     cell: *const c_void,
 ) -> usize {
     let slots = unsafe { &mut *slots };
-    let Some(index) = slots.index_of(memory, cell) else {
+    let Some(index) = slots.index_of(memory, cell as usize) else {
         return usize::MAX;
     };
     unsafe { slots.occupied.as_mut_ptr().add(index).write(false) };
@@ -385,21 +382,67 @@ pub(crate) unsafe extern "C" fn nat_rust_finish_release_slot(
     slots.free_count = slots.free_count.wrapping_add(1);
 }
 
+#[repr(C)]
+pub(crate) struct RootScan {
+    registries: [*const BlockRegistry; 5],
+    lowest_address: usize,
+    highest_address: usize,
+    block_mask: usize,
+    slots_offset: usize,
+    memory_offset: usize,
+}
+
+impl RootScan {
+    // All registries and their blocks must remain live under the heap lock.
+    unsafe fn find_root(&self, word: usize) -> Option<*mut c_void> {
+        if word == 0 || word & 0b111 != 0 || word < self.lowest_address || word > self.highest_address {
+            return None;
+        }
+        let address = word & self.block_mask;
+        let mut index = 0;
+        while index < self.registries.len() {
+            let registry = unsafe { &*self.registries.as_ptr().add(index).read() };
+            let block = registry.find(address);
+            if !block.is_null() {
+                // Use the registered block's pointer to access its storage.
+                let slots = unsafe { &*block.add(self.slots_offset).cast::<BlockSlots>() };
+                let memory = unsafe { block.add(self.memory_offset) };
+                let slot = slots.index_of(memory, word)?;
+                if unsafe { slots.occupied.as_ptr().add(slot).read() } {
+                    return Some(unsafe { memory.add(word.wrapping_sub(memory as usize)).cast() });
+                }
+                return None;
+            }
+            index = index.wrapping_add(1);
+        }
+        None
+    }
+}
+
 /// # Safety
 ///
-/// The native caller supplies an initialized block and its cell area. The
-/// candidate is compared by address and is never dereferenced.
+/// The caller holds the heap lock. The scan describes live registries and
+/// their C++ blocks. The input contains count initialized words and the
+/// output has room for up to count cell pointers.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_block_contains_live_slot(
-    slots: *const BlockSlots,
-    memory: *const u8,
-    cell: *const c_void,
-) -> bool {
-    let slots = unsafe { &*slots };
-    match slots.index_of(memory, cell) {
-        Some(index) => unsafe { slots.occupied.as_ptr().add(index).read() },
-        None => false,
+pub(crate) unsafe extern "C" fn nat_rust_find_roots(
+    scan: *const RootScan,
+    words: *const usize,
+    count: usize,
+    roots: *mut *mut c_void,
+) -> usize {
+    let scan = unsafe { &*scan };
+    let mut index = 0;
+    let mut found = 0usize;
+    while index < count {
+        let word = unsafe { words.add(index).read() };
+        if let Some(root) = unsafe { scan.find_root(word) } {
+            unsafe { roots.add(found).write(root) };
+            found = found.wrapping_add(1);
+        }
+        index = index.wrapping_add(1);
     }
+    found
 }
 
 /// # Safety

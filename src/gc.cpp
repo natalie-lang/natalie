@@ -305,7 +305,6 @@ void *Allocator::allocate() {
 
 extern "C" void *nat_rust_allocate_block_memory(size_t) noexcept;
 extern "C" bool nat_rust_register_heap_block(void *, HeapBlock *, HeapBlock **) noexcept;
-extern "C" bool nat_rust_has_heap_block(const void *, const HeapBlock *) noexcept;
 extern "C" void nat_rust_drop_block_registry(void *) noexcept;
 
 Allocator::~Allocator() {
@@ -317,10 +316,6 @@ Allocator::~Allocator() {
         block = next;
     }
     nat_rust_drop_block_registry(&m_blocks);
-}
-
-bool Allocator::is_my_block(HeapBlock *candidate) const {
-    return nat_rust_has_heap_block(&m_blocks, candidate);
 }
 
 void Allocator::add_heap_block() {
@@ -371,48 +366,73 @@ void Heap::dump(bool only_large) const {
     fprintf(stderr, "Total allocations: %lld\n", allocation_count);
 }
 
+// Keep this layout in sync with RootScan in src/gc.rs.
+struct RootScan {
+    const void *registries[5];
+    uintptr_t lowest_address;
+    uintptr_t highest_address;
+    uintptr_t block_mask;
+    size_t slots_offset;
+    size_t memory_offset;
+};
+
+extern "C" size_t nat_rust_find_roots(const RootScan *, const uintptr_t *, size_t, Cell **) noexcept;
+
+RootScan Heap::root_scan() const {
+    RootScan scan {
+        {},
+        m_lowest_pointer_address,
+        m_highest_pointer_address,
+        HEAP_BLOCK_MASK,
+        offsetof(HeapBlock, m_slots),
+        offsetof(HeapBlock, m_memory),
+    };
+    for (size_t i = 0; i < m_allocators.size(); ++i)
+        scan.registries[i] = &m_allocators[i]->m_blocks;
+    return scan;
+}
+
 NO_SANITIZE_ADDRESS void Heap::scan_memory(Cell::Visitor &visitor, void *start, void *end) {
-    for (auto *ptr = reinterpret_cast<std::byte *>(start); ptr < end; ptr += sizeof(intptr_t)) {
-        Cell *potential_cell = *reinterpret_cast<Cell **>(ptr); // NOLINT
-        if (!potential_cell)
-            continue;
-        if ((reinterpret_cast<uintptr_t>(potential_cell) & 0b111) != 0b000)
-            continue;
-        if (reinterpret_cast<uintptr_t>(potential_cell) < m_lowest_pointer_address || reinterpret_cast<uintptr_t>(potential_cell) > m_highest_pointer_address)
-            continue;
-        if (is_a_heap_cell_in_use(potential_cell))
-            visitor.visit(potential_cell);
+    constexpr size_t batch_size = 64;
+    uintptr_t words[batch_size];
+    Cell *roots[batch_size];
+    auto scan = root_scan();
+    auto ptr = static_cast<const std::byte *>(start);
+    auto limit = static_cast<const std::byte *>(end);
+    // Copy raw stack and register words here, then let Rust inspect the batch.
+    while (ptr < limit) {
+        size_t count = 0;
+        while (count < batch_size && ptr < limit) {
+            words[count++] = *reinterpret_cast<const uintptr_t *>(ptr); // NOLINT
+            ptr += sizeof(uintptr_t);
+        }
+        auto found = nat_rust_find_roots(&scan, words, count, roots);
+        for (size_t i = 0; i < found; ++i)
+            visitor.visit(roots[i]);
     }
 }
 
 NO_SANITIZE_ADDRESS void Heap::scan_memory(Cell::Visitor &visitor, void *start, void *end, std::function<void(Cell *)> fn) {
-    for (auto *ptr = reinterpret_cast<std::byte *>(start); ptr < end; ptr += sizeof(intptr_t)) {
-        Cell *potential_cell = *reinterpret_cast<Cell **>(ptr); // NOLINT
-        if (!potential_cell)
+    auto scan = root_scan();
+    for (auto ptr = static_cast<const std::byte *>(start); ptr < end; ptr += sizeof(uintptr_t)) {
+        auto word = *reinterpret_cast<const uintptr_t *>(ptr); // NOLINT
+        if (!word)
             continue;
-        fn(potential_cell); // this must be here for ASan to check if it's on the fake stack
-        if ((reinterpret_cast<uintptr_t>(potential_cell) & 0b111) != 0b000)
-            continue;
-        if (reinterpret_cast<uintptr_t>(potential_cell) < m_lowest_pointer_address || reinterpret_cast<uintptr_t>(potential_cell) > m_highest_pointer_address)
-            continue;
-        if (is_a_heap_cell_in_use(potential_cell))
-            visitor.visit(potential_cell);
+        fn(reinterpret_cast<Cell *>(word)); // ASan checks the fake stack before filtering.
+        Cell *root;
+        if (nat_rust_find_roots(&scan, &word, 1, &root))
+            visitor.visit(root);
     }
 }
 
 extern "C" void nat_rust_init_block_slots(void *, char *, size_t, size_t, size_t) noexcept;
 extern "C" size_t nat_rust_begin_release_slot(void *, const char *, const Cell *) noexcept;
 extern "C" void nat_rust_finish_release_slot(void *, Cell *, size_t) noexcept;
-extern "C" bool nat_rust_block_contains_live_slot(const void *, const char *, const Cell *) noexcept;
 extern "C" size_t nat_rust_next_occupied_slot(const void *, size_t) noexcept;
 
 HeapBlock::HeapBlock(size_t size) {
     auto memory_size = HEAP_BLOCK_SIZE - sizeof(HeapBlock);
     nat_rust_init_block_slots(&m_slots, m_memory, memory_size, size, memory_size / size);
-}
-
-bool HeapBlock::is_my_cell_and_in_use(const Cell *cell) const {
-    return nat_rust_block_contains_live_slot(&m_slots, m_memory, cell);
 }
 
 size_t HeapBlock::next_used_index_from(size_t index) const {

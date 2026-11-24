@@ -181,6 +181,9 @@ boundary.
 - Rust selects the allocation size class, tracks heap-wide free capacity,
   and schedules automatic collection. The bridge runs collection under
   the existing heap lock and maintains the native allocation profiler.
+- C++ reads raw stack and register words and passes batches to Rust for
+  validation against the block registries and occupancy maps. The ASan
+  path still examines each word for a fake-stack pointer before filtering.
 - The same Rust class-variable lookup serves reads and inherited writes.
   The bridge resolves the lexical scope and accesses the existing tables.
 - Rust uses the same parameter table to reflect method and proc signatures.

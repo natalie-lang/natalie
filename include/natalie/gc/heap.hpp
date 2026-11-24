@@ -16,6 +16,7 @@
 namespace Natalie {
 
 extern std::recursive_mutex g_gc_recursive_mutex;
+struct RootScan;
 
 using namespace TM;
 
@@ -42,15 +43,6 @@ public:
     void collect();
 
     void return_cell_to_free_list(Cell *cell);
-
-    bool is_a_heap_cell_in_use(Cell *potential_cell) {
-        auto potential_block = HeapBlock::from_cell(potential_cell);
-        if (is_a_heap_block(potential_block)) {
-            auto block = potential_block;
-            return block->is_my_cell_and_in_use(potential_cell);
-        }
-        return false;
-    }
 
     bool gc_enabled() const { return m_gc_enabled; }
 
@@ -105,13 +97,7 @@ private:
 
     void sweep();
 
-    bool is_a_heap_block(HeapBlock *block) {
-        for (auto *allocator : m_allocators) {
-            if (allocator->is_my_block(block))
-                return true;
-        }
-        return false;
-    }
+    RootScan root_scan() const;
 
     bool m_gc_enabled { false };
     bool m_collect_all_at_exit { false };

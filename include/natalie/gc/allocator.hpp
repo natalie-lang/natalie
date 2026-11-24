@@ -47,8 +47,6 @@ public:
 
     void add_free_block(HeapBlock *);
 
-    bool is_my_block(HeapBlock *) const;
-
     HeapBlock *first_block() const { return m_blocks.first; }
 
     void unmark_all_cells_in_all_blocks() {
@@ -68,6 +66,7 @@ public:
     }
 
 private:
+    friend class Heap;
     void add_heap_block();
 
     size_t m_cell_size;

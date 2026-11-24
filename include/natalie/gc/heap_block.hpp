@@ -36,9 +36,6 @@ public:
         return static_cast<Cell *>(cell);
     }
 
-    // returns true if the supposed Cell* belongs to this block and it's in use
-    bool is_my_cell_and_in_use(const Cell *cell) const;
-
     bool has_free() const {
         return free_count() > 0;
     }
