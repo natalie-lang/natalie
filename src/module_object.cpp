@@ -1,5 +1,6 @@
 #include "natalie.hpp"
 #include "natalie/global_env.hpp"
+#include "natalie/rust_runtime.hpp"
 #include "tm/owned_ptr.hpp"
 
 namespace Natalie {
@@ -594,7 +595,34 @@ void ModuleObject::define_method(Env *env, SymbolObject *name, Method *method, M
     m_methods.put(name, MethodInfo(visibility, method), env);
 }
 
-// returns the method and sets matching_class_or_module to where the method was found
+struct MethodLookup {
+    Env *env;
+    MethodInfo candidate;
+};
+
+// Keep this layout in sync with MethodNode in src/module_object.rs.
+struct MethodNode {
+    ModuleObject *next;
+    const Method *method;
+    bool found;
+};
+
+extern "C" Rust::Status nat_rust_find_method(MethodLookup *, ModuleObject *, SymbolObject *, SymbolObject *, const Method *, bool *, ModuleObject **, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_read_method_node(MethodLookup *lookup, ModuleObject *module, SymbolObject *name, MethodNode *node, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        lookup->candidate = module->is_origin_hollow() ? MethodInfo {} : module->methods_table().get(name, lookup->env);
+        *node = {
+            module->chain_super(),
+            lookup->candidate.is_defined() ? lookup->candidate.method() : nullptr,
+            static_cast<bool>(lookup->candidate),
+        };
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+// Returns the method and sets matching_class_or_module to its defining owner.
 MethodInfo ModuleObject::find_method(Env *env, SymbolObject *method_name, ModuleObject **matching_class_or_module, const Method *after_method, bool *after_method_found) {
     assert(!after_method || after_method_found);
 
@@ -605,35 +633,21 @@ MethodInfo ModuleObject::find_method(Env *env, SymbolObject *method_name, Module
         if (cached) return cached;
     }
 
-    bool should_return_match = !after_method || *after_method_found;
     auto anchor_name = after_method ? SymbolObject::intern(after_method->name()) : nullptr;
-    for (ModuleObject *p = this; p; p = p->m_superclass) {
-        if (p->is_origin_hollow()) continue;
-        if (!should_return_match) {
-            auto anchor = p->methods_table().get(anchor_name, env);
-            if (anchor.is_defined() && anchor.method() == after_method) {
-                *after_method_found = true;
-                should_return_match = true;
-            }
-            continue;
-        }
-        auto method_info = p->methods_table().get(method_name, env);
-        if (!method_info) continue;
-        if (!method_info.is_defined()) {
-            if (!after_method) cache_method(method_name, method_info, env);
-            return method_info;
-        }
-        // Visibility shims can expose the same method in more than one node.
-        // None of those copies is a superclass implementation of that method.
-        if (method_info.method() == after_method) continue;
-        if (should_return_match) {
-            if (matching_class_or_module) *matching_class_or_module = p->defined_class();
-            if (!after_method) cache_method(method_name, method_info, env);
-            return method_info;
-        }
-    }
+    MethodLookup lookup { env, {} };
+    ModuleObject *matched = nullptr;
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = nat_rust_find_method(&lookup, this, method_name, anchor_name, after_method, after_method_found, &matched, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
+    if (!matched)
+        return {};
 
-    return {};
+    if (lookup.candidate.is_defined() && matching_class_or_module)
+        *matching_class_or_module = matched->defined_class();
+    if (!after_method)
+        cache_method(method_name, lookup.candidate, env);
+    return lookup.candidate;
 }
 
 MethodInfo ModuleObject::find_method(Env *env, SymbolObject *method_name, const Method *after_method) {

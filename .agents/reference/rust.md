@@ -143,6 +143,9 @@ boundary.
   bridge reads the existing Ruby hash and formats the ordered diagnostics.
 - Rust builds keyword rest in source order. The bridge reads hash entries
   and inserts the selected entries into a new Ruby hash.
+- Rust walks method lookup chains and handles the `super` anchor and
+  `undef_method` entries. The bridge exposes each node's method table and
+  keeps the existing lookup lock and cache.
 - Rust uses the same parameter table to reflect method and proc signatures.
   The bridge creates the Ruby arrays and interns parameter names.
 - Use `RubyResult` for Rust operations that can raise or exit non-locally. Use

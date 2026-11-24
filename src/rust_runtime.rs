@@ -6,6 +6,7 @@ mod block;
 mod kernel_module;
 mod llvm_runtime;
 mod method;
+mod module_object;
 mod value;
 
 use args::{Args, ArgsSource};

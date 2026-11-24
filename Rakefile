@@ -462,6 +462,7 @@ file 'build/rust_runtime.rs.o' => %w[
        src/kernel_module.rs
        src/llvm_runtime.rs
        src/method.rs
+       src/module_object.rs
        src/value.rs
        .build
        Rakefile

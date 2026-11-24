@@ -1,0 +1,68 @@
+use crate::Status;
+use core::ffi::c_void;
+
+// A missing entry has found=false. An undef entry has no method pointer.
+#[repr(C)]
+pub(crate) struct MethodNode {
+    next: *mut c_void,
+    method: *const c_void,
+    found: bool,
+}
+
+extern "C" {
+    fn nat_rust_read_method_node(
+        lookup: *mut c_void,
+        module: *mut c_void,
+        name: *mut c_void,
+        node: *mut MethodNode,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+}
+
+/// # Safety
+///
+/// The lookup state, chain, names, and output slots must remain live while
+/// the native caller holds the method-table lock. A non-null anchor requires
+/// a valid anchor name and initialized anchor_found slot.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_find_method(
+    lookup: *mut c_void,
+    mut module: *mut c_void,
+    name: *mut c_void,
+    anchor_name: *mut c_void,
+    anchor: *const c_void,
+    anchor_found: *mut bool,
+    matched: *mut *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let mut past_anchor = anchor.is_null() || unsafe { anchor_found.read() };
+    let mut node = MethodNode {
+        next: core::ptr::null_mut(),
+        method: core::ptr::null(),
+        found: false,
+    };
+    while !module.is_null() {
+        let lookup_name = if past_anchor { name } else { anchor_name };
+        let status = unsafe {
+            nat_rust_read_method_node(lookup, module, lookup_name, &mut node, native_exception, payload)
+        };
+        if !matches!(status, Status::Ok) {
+            return status;
+        }
+        if !past_anchor {
+            if node.method == anchor {
+                unsafe { anchor_found.write(true) };
+                past_anchor = true;
+            }
+        } else if node.found && (node.method.is_null() || node.method != anchor) {
+            // Stop at undef. Skip visibility shims that repeat the anchor.
+            unsafe { matched.write(module) };
+            return Status::Ok;
+        }
+        module = node.next;
+    }
+    unsafe { matched.write(core::ptr::null_mut()) };
+    Status::Ok
+}

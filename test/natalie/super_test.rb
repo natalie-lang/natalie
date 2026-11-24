@@ -124,6 +124,28 @@ class UppercasePirateGreeter < PirateGreeter
 end
 
 describe 'super' do
+  it 'stops at an undef entry after a prepended method' do
+    parent =
+      Class.new do
+        def probe
+          :parent
+        end
+      end
+    child = Class.new(parent) { undef_method :probe }
+    wrapper =
+      Module.new do
+        def probe
+          super
+        end
+      end
+    child.prepend(wrapper)
+    receiver = child.new
+
+    -> { receiver.probe }.should raise_error(NoMethodError)
+    child.define_method(:probe) { :replacement }
+    receiver.probe.should == :replacement
+  end
+
   it 'keeps forwarded positional arguments and keywords when the argument stack grows' do
     parent =
       Class.new do
