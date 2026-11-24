@@ -1,41 +1,55 @@
 #include "natalie.hpp"
+#include "natalie/llvm_runtime.hpp"
+#include "natalie/rust_runtime.hpp"
 #include "tm/owned_ptr.hpp"
 
 namespace Natalie {
 
-SymbolObject *SymbolObject::intern(const char *name, const size_t length, EncodingObject *encoding) {
+extern "C" EncodingObject *nat_rust_default_symbol_encoding(bool ascii) noexcept {
+    return EncodingObject::get(ascii ? Encoding::US_ASCII : Encoding::UTF_8);
+}
+
+extern "C" Rust::Status nat_rust_create_interned_symbol(const char *bytes, size_t length, EncodingObject *encoding, const char **stored_bytes, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        String name(bytes, length);
+        auto *symbol = new SymbolObject { std::move(name), encoding };
+        *stored_bytes = symbol->string().c_str();
+        return nat_llvm_pack(symbol);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_intern_symbol(const char *, size_t, EncodingObject *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_all_symbols(std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_visit_symbols(Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
+
+SymbolObject *SymbolObject::intern(const char *name, size_t length, EncodingObject *encoding) {
     assert(name);
-    return intern(String(name, length), encoding);
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_intern_symbol(name, length, encoding, &native_exception, &payload);
+    return reinterpret_cast<SymbolObject *>(Rust::unwrap(status, payload, native_exception));
 }
 
 SymbolObject *SymbolObject::intern(const String &name, EncodingObject *encoding) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    // Fast path: ASCII-only symbols are keyed by their bare bytes. A hit here
-    // skips the ascii-scan below and covers the common case (repeat :foo interns).
-    if (SymbolObject *existing = s_symbols.get(name))
-        return existing;
-    bool ascii_only = name.is_ascii_only();
-    EncodingObject *effective_encoding = ascii_only
-        ? EncodingObject::get(Encoding::US_ASCII)
-        : (encoding ? encoding : EncodingObject::get(Encoding::UTF_8));
-    String key = name;
-    if (!ascii_only) {
-        key.append_char('\0');
-        key.append(effective_encoding->name()->string());
-        if (SymbolObject *existing = s_symbols.get(key))
-            return existing;
-    }
-    SymbolObject *symbol = new SymbolObject { name, effective_encoding };
-    s_symbols.put(key, symbol);
-    return symbol;
+    return intern(name.c_str(), name.size(), encoding);
 }
 
-ArrayObject *SymbolObject::all_symbols(Env *env) {
-    ArrayObject *array = ArrayObject::create(s_symbols.size());
-    for (auto pair : s_symbols) {
-        array->push(pair.second);
-    }
-    return array;
+ArrayObject *SymbolObject::all_symbols(Env *) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_all_symbols(&native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_array();
+}
+
+void SymbolObject::visit_all_symbols(Visitor &visitor) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_visit_symbols(&visitor, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
 }
 
 StringObject *SymbolObject::to_s(Env *env) {

@@ -1,0 +1,206 @@
+use crate::{
+    array_object::ArrayHandle, nat_rust_append_symbol, nat_rust_visit_cell, read_outcome,
+    value::identity_hash, write_value_outcome, RubyResult, Status, Value,
+};
+use core::ffi::{c_int, c_void};
+use core::mem::size_of;
+use core::ptr::{addr_of_mut, null, null_mut};
+
+extern "C" {
+    fn calloc(count: usize, size: usize) -> *mut c_void;
+    fn free(address: *mut c_void);
+    fn abort() -> !;
+    fn memcmp(left: *const c_void, right: *const c_void, len: usize) -> c_int;
+    fn nat_rust_default_symbol_encoding(ascii: bool) -> *mut c_void;
+    fn nat_rust_create_interned_symbol(
+        bytes: *const u8, len: usize, encoding: *mut c_void, stored_bytes: *mut *const u8,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+#[derive(Clone, Copy)]
+struct SymbolKey {
+    bytes: *const u8,
+    len: usize,
+    // Null denotes the common ASCII namespace.
+    encoding: *mut c_void,
+    hash: usize,
+}
+
+#[derive(Clone, Copy)]
+struct Entry {
+    key: SymbolKey,
+    symbol: *mut c_void,
+}
+
+struct InternTable {
+    entries: *mut Entry,
+    capacity: usize,
+    len: usize,
+}
+
+// The native GC lock serializes reads, writes, and visits.
+static mut SYMBOLS: InternTable = InternTable { entries: null_mut(), capacity: 0, len: 0 };
+
+impl InternTable {
+    unsafe fn slot(&self, key: SymbolKey) -> *mut Entry {
+        let mask = self.capacity.wrapping_sub(1);
+        let mut index = key.hash & mask;
+        loop {
+            let entry = unsafe { self.entries.add(index) };
+            let existing = unsafe { &*entry };
+            if existing.symbol.is_null()
+                || (key.hash == existing.key.hash
+                    && key.encoding == existing.key.encoding
+                    && key.len == existing.key.len
+                    && unsafe { memcmp(key.bytes.cast(), existing.key.bytes.cast(), key.len) } == 0)
+            {
+                return entry;
+            }
+            index = index.wrapping_add(1) & mask;
+        }
+    }
+
+    unsafe fn find(&self, key: SymbolKey) -> *mut c_void {
+        if self.capacity == 0 {
+            return null_mut();
+        }
+        unsafe { (*self.slot(key)).symbol }
+    }
+
+    unsafe fn grow(&mut self) {
+        let capacity = self.capacity.saturating_mul(2).max(1024);
+        const MAX_CAPACITY: usize = (isize::MAX as usize) / size_of::<Entry>();
+        if capacity > MAX_CAPACITY {
+            unsafe { abort() };
+        }
+        let entries = unsafe { calloc(capacity, size_of::<Entry>()) }.cast::<Entry>();
+        if entries.is_null() {
+            unsafe { abort() };
+        }
+        let old_entries = self.entries;
+        let old_capacity = self.capacity;
+        self.entries = entries;
+        self.capacity = capacity;
+        let mut index = 0;
+        while index < old_capacity {
+            let entry = unsafe { old_entries.add(index).read() };
+            if !entry.symbol.is_null() {
+                unsafe { self.slot(entry.key).write(entry) };
+            }
+            index = index.wrapping_add(1);
+        }
+        unsafe { free(old_entries.cast()) };
+    }
+
+    unsafe fn insert(&mut self, entry: Entry) {
+        if self.len >= self.capacity.wrapping_sub(self.capacity >> 2) {
+            unsafe { self.grow() };
+        }
+        unsafe { self.slot(entry.key).write(entry) };
+        self.len = self.len.wrapping_add(1);
+    }
+}
+
+unsafe fn intern(
+    bytes: *const u8, len: usize, encoding: *mut c_void, native_exception: *mut c_void,
+) -> RubyResult<u64> {
+    let mut hash = 0xcbf29ce484222325u64;
+    let mut ascii = true;
+    let mut offset = 0;
+    while offset < len {
+        let byte = unsafe { *bytes.add(offset) };
+        ascii &= byte < 0x80;
+        hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+        offset = offset.wrapping_add(1);
+    }
+    let encoding = if ascii {
+        null_mut()
+    } else if encoding.is_null() {
+        unsafe { nat_rust_default_symbol_encoding(false) }
+    } else {
+        encoding
+    };
+    let key = SymbolKey { bytes, len, encoding, hash: identity_hash(hash ^ encoding as u64) };
+    let table = addr_of_mut!(SYMBOLS);
+    let existing = unsafe { (*table).find(key) };
+    if !existing.is_null() {
+        return Ok(existing as u64);
+    }
+
+    let encoding = if ascii { unsafe { nat_rust_default_symbol_encoding(true) } } else { encoding };
+    let mut stored_bytes = null();
+    let mut result = 0;
+    let status = unsafe {
+        nat_rust_create_interned_symbol(bytes, len, encoding, &mut stored_bytes, native_exception, &mut result)
+    };
+    let symbol = read_outcome(status, result)? as *mut c_void;
+    let key = SymbolKey { bytes: stored_bytes, ..key };
+    // The allocator can run the collector before returning the new cell.
+    let existing = unsafe { (*table).find(key) };
+    if !existing.is_null() {
+        return Ok(existing as u64);
+    }
+    unsafe { (*table).insert(Entry { key, symbol }) };
+    Ok(symbol as u64)
+}
+
+/// # Safety
+///
+/// The caller holds the GC lock and supplies live name bytes and writable outcomes.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_intern_symbol(
+    bytes: *const u8, len: usize, encoding: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = unsafe { intern(bytes, len, encoding, native_exception) };
+    unsafe { crate::write_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// The caller holds the GC lock and supplies writable outcome slots.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_all_symbols(
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let table = addr_of_mut!(SYMBOLS);
+        let (_, result) = ArrayHandle::create(unsafe { (*table).len }, native_exception)?;
+        let mut index = 0;
+        while index < unsafe { (*table).capacity } {
+            let symbol = unsafe { (*(*table).entries.add(index)).symbol };
+            if !symbol.is_null() {
+                let mut detail = 0;
+                let status = unsafe {
+                    nat_rust_append_symbol(result.to_bits() as *mut c_void, symbol, native_exception, &mut detail)
+                };
+                read_outcome(status, detail)?;
+            }
+            index = index.wrapping_add(1);
+        }
+        Ok::<Value, _>(result)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// The caller holds the GC lock and supplies a live visitor and writable outcomes.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_visit_symbols(
+    visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let table = addr_of_mut!(SYMBOLS);
+    let mut index = 0;
+    while index < unsafe { (*table).capacity } {
+        let symbol = unsafe { (*(*table).entries.add(index)).symbol };
+        if !symbol.is_null() {
+            let status = unsafe { nat_rust_visit_cell(visitor, symbol, native_exception, payload) };
+            if !matches!(status, Status::Ok) {
+                return status;
+            }
+        }
+        index = index.wrapping_add(1);
+    }
+    Status::Ok
+}

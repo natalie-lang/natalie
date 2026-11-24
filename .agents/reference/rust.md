@@ -344,6 +344,9 @@ boundary.
   references through the collector's visitor. Rust stores and selects both
   block and native autoload loaders. The bridge allocates cells and invokes
   the selected loader through its native ABI.
+- Rust owns the symbol intern table, which keys names by bytes and encoding
+  and enumerates symbols for Ruby and the collector. The native bridge
+  allocates symbol cells and serializes interning with the GC lock.
 - Modules own Rust constant tables keyed by interned symbol identity.
   Included modules share their owner's table. A module copy gets its own
   table, with the original constant cells traced from both tables.

@@ -8,10 +8,12 @@
 #include "natalie/global_env.hpp"
 #include "natalie/macros.hpp"
 #include "natalie/object.hpp"
+#include "natalie/rust_runtime.hpp"
 #include "natalie/string_object.hpp"
-#include "tm/hashmap.hpp"
 
 namespace Natalie {
+
+extern "C" Rust::Status nat_rust_create_interned_symbol(const char *, size_t, EncodingObject *, const char **, std::exception_ptr *, uint64_t *) noexcept;
 
 class SymbolObject : public Object {
 public:
@@ -87,33 +89,18 @@ public:
         return false;
     }
 
-    static void visit_all_symbols(Visitor &visitor) {
-        for (auto pair : s_symbols) {
-            visitor.visit(pair.second);
-        }
-    }
+    static void visit_all_symbols(Visitor &);
 
 private:
-    inline static TM::Hashmap<TM::String, SymbolObject *> s_symbols { 1000 };
+    friend Rust::Status nat_rust_create_interned_symbol(const char *, size_t, EncodingObject *, const char **, std::exception_ptr *, uint64_t *) noexcept;
 
-    SymbolObject(const String &name, EncodingObject *encoding)
+    SymbolObject(String name, EncodingObject *encoding)
         : Object { Object::Type::Symbol, GlobalEnv::the()->Symbol() }
-        , m_name { name }
+        , m_name { std::move(name) }
         , m_encoding { encoding } {
+        // Bootstrap interns names before the encoding registry is populated.
         if (m_encoding == nullptr) m_encoding = EncodingObject::default_internal();
         if (m_encoding == nullptr) m_encoding = EncodingObject::default_external();
-
-        if (m_encoding != nullptr && m_encoding->is_ascii_compatible()) {
-            auto us_ascii = EncodingObject::get(Encoding::US_ASCII);
-            bool all_ascii = true;
-            for (size_t i = 0; all_ascii && i < name.length(); i++) {
-                if (!us_ascii->in_encoding_codepoint_range(name[i])) {
-                    all_ascii = false;
-                    break;
-                }
-            }
-            if (all_ascii) m_encoding = EncodingObject::get(Encoding::US_ASCII);
-        }
         m_type = classify_name();
         freeze();
     }
