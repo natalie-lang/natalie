@@ -62,8 +62,7 @@ pub(crate) unsafe extern "C" fn nat_rust_const_table_remove(table: *mut Constant
     }
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_append_constant_table_names(
+pub(crate) unsafe fn append_table_names(
     table: *const Constants,
     result: *mut c_void,
     native_exception: *mut c_void,

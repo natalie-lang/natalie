@@ -377,59 +377,27 @@ void Object::check_valid(Env *env, Constant *constant, ModuleObject *scope_modul
     }
 }
 
-struct ConstantLookup {
-    Env *env;
-    Value ns;
-    SymbolObject *name;
-    Object::ConstLookupSearchMode mode;
-    ModuleObject **owner;
-};
-
-// Keep these tags in sync with ConstantSearch in src/object.rs.
-enum class ConstantSearch : uint32_t {
-    Hierarchy = 0,
-    Own,
-    TopLevel,
-};
-
 static_assert(static_cast<int>(Object::ConstLookupSearchMode::NotStrict) == 0
+    && static_cast<int>(Object::ConstLookupSearchMode::Strict) == 1
     && static_cast<int>(Object::ConstLookupSearchMode::StrictPrivate) == 2);
 
-using ConstantScopeSearch = Rust::Status (*)(ConstantLookup *, ConstantSearch, Constant **, std::exception_ptr *, uint64_t *) noexcept;
-extern "C" Rust::Status nat_rust_find_constant(ConstantLookup *, LexicalScope *, Object::ConstLookupSearchMode, ConstantScopeSearch, Constant **, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_lexical_constant(ConstantLookup *lookup, ModuleObject *scope, Constant **constant, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        *constant = scope->get_constant(lookup->name, lookup->owner);
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
+using ResolveConstantScope = Rust::Status (*)(Env *, uint64_t, Object::ConstLookupSearchMode, ModuleObject **, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_find_constant(Env *, uint64_t, LexicalScope *, SymbolObject *, Object::ConstLookupSearchMode, ResolveConstantScope, ModuleObject *, ModuleObject *, ModuleObject **, Constant **, std::exception_ptr *, uint64_t *) noexcept;
 
 Constant *Object::find_constant(Env *env, Value ns, SymbolObject *name, ConstLookupSearchMode search_mode, ModuleObject **found_in_module) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    auto search = [](ConstantLookup *lookup, ConstantSearch phase, Constant **result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    auto resolve_scope = [](Env *env, uint64_t ns, ConstLookupSearchMode mode, ModuleObject **scope, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
         return Rust::capture_status([&] {
-            auto object_class = GlobalEnv::the()->Object();
-            auto scope = phase == ConstantSearch::TopLevel ? object_class : get_scope_module(lookup->env, lookup->ns, lookup->mode);
-            if (!scope) {
-                *result = nullptr;
-            } else if (phase == ConstantSearch::Own) {
-                *result = scope->get_constant(lookup->name, lookup->owner);
-            } else {
-                bool include_object = phase == ConstantSearch::TopLevel
-                    || (lookup->mode == ConstLookupSearchMode::Strict && (scope == object_class || scope == GlobalEnv::the()->BasicObject()));
-                *result = scope->find_constant_in_class_hierarchy(lookup->name, include_object, lookup->owner);
-            }
+            *scope = get_scope_module(env, nat_llvm_unpack(ns), mode);
             return Rust::Status::Ok;
         },
             native_exception, payload);
     };
-    ConstantLookup lookup { env, ns, name, search_mode, found_in_module };
     Constant *constant = nullptr;
     std::exception_ptr native_exception;
     uint64_t payload = NIL_VALUE;
-    auto status = nat_rust_find_constant(&lookup, env->lexical_scope(), search_mode, search, &constant, &native_exception, &payload);
+    auto *global = GlobalEnv::the();
+    auto status = nat_rust_find_constant(env, nat_llvm_pack(ns), env->lexical_scope(), name, search_mode, resolve_scope, global->Object(), global->BasicObject(), found_in_module, &constant, &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
 
     if (constant) {

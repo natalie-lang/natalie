@@ -225,12 +225,12 @@ boundary.
   coercion.
 - Backtrace location cells store and trace their path, label, and line in
   Rust. The bridge creates the Ruby strings directly from the frame bytes.
-- Rust orders lexical, namespace, and top-level constant searches and walks
-  ancestor chains for inherited constants. The bridge owns table access,
-  constant diagnostics, and autoload callback invocation. Rust removes an
-  autoload registration before running its callback and requests rollback on
-  an exit. The bridge checks for a replacement registration and restores the
-  original entry under the same lock.
+- Rust probes constant tables directly for lexical, namespace, and top-level
+  searches and walks ancestor chains for inherited constants. The bridge
+  resolves the namespace and handles diagnostics and autoload callbacks.
+  Rust removes an autoload registration before running its callback and
+  requests rollback on an exit. The bridge checks for a replacement
+  registration and restores the original entry under the same lock.
 - Constant entries place their Rust payload inline in a C++ GC cell. Rust
   initializes and drops the payload and traces its name, value, or autoload
   references through the collector's visitor. The C++ cell still provides

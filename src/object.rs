@@ -1,8 +1,11 @@
 use crate::{
-    lexical_scope, read_outcome, read_value_outcome, write_value_outcome, RubyResult, Status, Value,
+    lexical_scope,
+    module_object::{nat_rust_find_in_constant_hierarchy, probe_constant},
+    read_outcome, read_value_outcome, write_value_outcome, RubyResult, Status, Value,
 };
 use core::ffi::{c_int, c_void};
 use core::mem::MaybeUninit;
+use core::ptr::null_mut;
 
 #[repr(C)]
 struct AllocationTraits {
@@ -21,17 +24,10 @@ enum AllocationError {
     Singleton,
 }
 
-// The native bridge performs each table search without deciding its order.
-#[repr(u32)]
-pub(crate) enum ConstantSearch {
-    Hierarchy = 0,
-    Own,
-    TopLevel,
-}
-
-type ScopeSearch = unsafe extern "C" fn(
+type ResolveScope = unsafe extern "C" fn(
     *mut c_void,
-    ConstantSearch,
+    Value,
+    c_int,
     *mut *mut c_void,
     *mut c_void,
     *mut u64,
@@ -58,13 +54,6 @@ extern "C" {
         object: Value,
         args: *mut c_void,
         block: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_lexical_constant(
-        lookup: *mut c_void,
-        scope: *mut c_void,
-        constant: *mut *mut c_void,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -143,44 +132,63 @@ pub(crate) unsafe extern "C" fn nat_rust_object_new(
 
 /// # Safety
 ///
-/// The caller holds the native lookup lock and supplies live lexical scopes,
-/// lookup state, and output slots. The callback captures native exceptions.
+/// The caller holds the native lookup lock and supplies live environment,
+/// lexical scope, class and symbol handles, and writable outcome slots.
+/// The scope resolver captures native exceptions.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_find_constant(
-    lookup: *mut c_void,
-    mut scope: *mut c_void,
+    env: *mut c_void,
+    namespace: Value,
+    mut lexical: *mut c_void,
+    name: *mut c_void,
     mode: c_int,
-    search_scope: ScopeSearch,
+    resolve_scope: ResolveScope,
+    object: *mut c_void,
+    basic_object: *mut c_void,
+    owner: *mut *mut c_void,
     constant: *mut *mut c_void,
     native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
     const NOT_STRICT: c_int = 0;
+    const STRICT: c_int = 1;
     const STRICT_PRIVATE: c_int = 2;
 
     if mode == NOT_STRICT {
-        while !scope.is_null() {
-            let (parent, module) = unsafe { lexical_scope::links(scope) };
-            let status = unsafe {
-                nat_rust_lexical_constant(lookup, module, constant, native_exception, payload)
-            };
-            if !matches!(status, Status::Ok) || !unsafe { constant.read() }.is_null() {
-                return status;
+        while !lexical.is_null() {
+            let (parent, module) = unsafe { lexical_scope::links(lexical) };
+            let found = unsafe { probe_constant(module, name, owner) };
+            if !found.is_null() {
+                unsafe { constant.write(found) };
+                return Status::Ok;
             }
-            scope = parent;
+            lexical = parent;
         }
     }
 
-    let search = if mode == STRICT_PRIVATE {
-        ConstantSearch::Own
+    let mut scope = null_mut();
+    let status =
+        unsafe { resolve_scope(env, namespace, mode, &mut scope, native_exception, payload) };
+    if !matches!(status, Status::Ok) {
+        return status;
+    }
+    let mut found = if scope.is_null() {
+        null_mut()
+    } else if mode == STRICT_PRIVATE {
+        unsafe { probe_constant(scope, name, owner) }
     } else {
-        ConstantSearch::Hierarchy
+        let include_object = mode == STRICT && (scope == object || scope == basic_object);
+        let (object_boundary, basic_boundary) =
+            if include_object { (null_mut(), null_mut()) } else { (object, basic_object) };
+        unsafe {
+            nat_rust_find_in_constant_hierarchy(scope, name, object_boundary, basic_boundary, owner)
+        }
     };
-    let status = unsafe { search_scope(lookup, search, constant, native_exception, payload) };
-    if matches!(status, Status::Ok) && mode == NOT_STRICT && unsafe { constant.read() }.is_null() {
-        return unsafe {
-            search_scope(lookup, ConstantSearch::TopLevel, constant, native_exception, payload)
+    if found.is_null() && mode == NOT_STRICT {
+        found = unsafe {
+            nat_rust_find_in_constant_hierarchy(object, name, null_mut(), null_mut(), owner)
         };
     }
-    status
+    unsafe { constant.write(found) };
+    Status::Ok
 }

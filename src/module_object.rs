@@ -1,5 +1,6 @@
 use crate::{
     class_variables::{self, ClassVariables},
+    constant::{append_table_names, nat_rust_const_table_get, Constants},
     instance_variables::SymbolTable,
     lexical_scope,
     method::{cache_method, cached_method, table_method, MethodCache, MethodTable, TableMethod},
@@ -23,25 +24,13 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_append_constant_names(
-        module: *mut c_void,
-        result: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
+    fn nat_rust_constant_table(module: *mut c_void) -> *const c_void;
+    fn nat_rust_constant_owner(module: *mut c_void) -> *mut c_void;
     fn nat_rust_read_constant_ancestor(
         module: *mut c_void,
         is_iclass: *mut bool,
         is_hollow: *mut bool,
     ) -> *mut c_void;
-    fn nat_rust_read_constant_table(
-        module: *mut c_void,
-        name: *mut c_void,
-        owner: *mut *mut c_void,
-        constant: *mut *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_class_vars_table(module: *mut c_void) -> *const c_void;
     fn nat_rust_class_vars_slot(module: *mut c_void) -> *mut c_void;
     fn nat_rust_read_method_ancestor(
@@ -110,8 +99,25 @@ pub(crate) unsafe extern "C" fn nat_rust_collect_method_names(
 
 /// # Safety
 ///
-/// The native caller supplies a live ancestor chain and symbol, and valid
-/// output slots. The owner slot may be null when the caller only needs presence.
+/// The caller holds the native lookup lock and supplies a live module and
+/// interned name. A non-null owner slot must be writable.
+pub(crate) unsafe fn probe_constant(
+    module: *mut c_void,
+    name: *mut c_void,
+    owner: *mut *mut c_void,
+) -> *mut c_void {
+    let table = unsafe { nat_rust_constant_table(module) }.cast::<Constants>();
+    let constant = unsafe { nat_rust_const_table_get(table, name) };
+    if !constant.is_null() && !owner.is_null() {
+        unsafe { owner.write(nat_rust_constant_owner(module)) };
+    }
+    constant
+}
+
+/// # Safety
+///
+/// The caller holds the native lookup lock and supplies a live ancestor chain
+/// and symbol. A non-null owner slot must be writable.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_find_in_constant_hierarchy(
     mut scope: *mut c_void,
@@ -119,10 +125,7 @@ pub(crate) unsafe extern "C" fn nat_rust_find_in_constant_hierarchy(
     object_boundary: *mut c_void,
     basic_object_boundary: *mut c_void,
     owner: *mut *mut c_void,
-    constant: *mut *mut c_void,
-    native_exception: *mut c_void,
-    payload: *mut u64,
-) -> Status {
+) -> *mut c_void {
     while !scope.is_null() && scope != object_boundary && scope != basic_object_boundary {
         let mut module = scope;
         let mut next_scope = core::ptr::null_mut::<c_void>();
@@ -143,21 +146,16 @@ pub(crate) unsafe extern "C" fn nat_rust_find_in_constant_hierarchy(
                 }
             }
             if !is_hollow {
-                let status = unsafe {
-                    nat_rust_read_constant_table(
-                        module, name, owner, constant, native_exception, payload,
-                    )
-                };
-                if !matches!(status, Status::Ok) || !unsafe { constant.read() }.is_null() {
-                    return status;
+                let constant = unsafe { probe_constant(module, name, owner) };
+                if !constant.is_null() {
+                    return constant;
                 }
             }
             module = next;
         }
         scope = next_scope;
     }
-    unsafe { constant.write(core::ptr::null_mut()) };
-    Status::Ok
+    core::ptr::null_mut()
 }
 
 /// # Safety
@@ -283,9 +281,8 @@ pub(crate) unsafe extern "C" fn nat_rust_collect_constant_names(
             core::ptr::null_mut()
         };
         if module == receiver || !hollow {
-            let status = unsafe {
-                nat_rust_append_constant_names(module, result, native_exception, payload)
-            };
+            let table = unsafe { nat_rust_constant_table(module) }.cast::<Constants>();
+            let status = unsafe { append_table_names(table, result, native_exception, payload) };
             if !matches!(status, Status::Ok) {
                 return status;
             }

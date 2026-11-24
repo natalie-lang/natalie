@@ -11,7 +11,6 @@ extern "C" Rust::Constants *nat_rust_const_table_copy(const Rust::Constants *) n
 extern "C" Constant *nat_rust_const_table_get(const Rust::Constants *, SymbolObject *) noexcept;
 extern "C" void nat_rust_const_table_set(Rust::Constants **, SymbolObject *, Constant *) noexcept;
 extern "C" void nat_rust_const_table_remove(Rust::Constants *, SymbolObject *) noexcept;
-extern "C" Rust::Status nat_rust_append_constant_table_names(const Rust::Constants *, ArrayObject *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_trace_constant_table(const Rust::Constants *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" void nat_rust_cvar_table_drop(Rust::ClassVariables *) noexcept;
 extern "C" Rust::ClassVariables *nat_rust_cvar_table_copy(const Rust::ClassVariables *) noexcept;
@@ -272,7 +271,7 @@ Value ModuleObject::const_fetch(SymbolObject *name) const {
     return constant.value();
 }
 
-extern "C" Rust::Status nat_rust_find_in_constant_hierarchy(ModuleObject *, SymbolObject *, ModuleObject *, ModuleObject *, ModuleObject **, Constant **, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Constant *nat_rust_find_in_constant_hierarchy(ModuleObject *, SymbolObject *, ModuleObject *, ModuleObject *, ModuleObject **) noexcept;
 
 extern "C" ModuleObject *nat_rust_read_constant_ancestor(ModuleObject *module, bool *is_iclass, bool *is_hollow) noexcept {
     *is_iclass = module->is_iclass();
@@ -280,23 +279,19 @@ extern "C" ModuleObject *nat_rust_read_constant_ancestor(ModuleObject *module, b
     return module->chain_super();
 }
 
-extern "C" Rust::Status nat_rust_read_constant_table(ModuleObject *module, SymbolObject *name, ModuleObject **owner, Constant **constant, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        *constant = module->get_constant(name, owner);
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
+extern "C" const Rust::Constants *nat_rust_constant_table(const ModuleObject *module) noexcept {
+    return module->constants_table();
+}
+
+extern "C" ModuleObject *nat_rust_constant_owner(ModuleObject *module) noexcept {
+    return module->defined_class();
 }
 
 Constant *ModuleObject::find_constant_in_class_hierarchy(SymbolObject *name, bool include_object, ModuleObject **found_in_module) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     auto object_boundary = include_object ? nullptr : GlobalEnv::the()->Object();
     auto basic_object_boundary = include_object ? nullptr : GlobalEnv::the()->BasicObject();
-    Constant *constant = nullptr;
-    std::exception_ptr native_exception;
-    uint64_t payload = NIL_VALUE;
-    auto status = nat_rust_find_in_constant_hierarchy(this, name, object_boundary, basic_object_boundary, found_in_module, &constant, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    return constant;
+    return nat_rust_find_in_constant_hierarchy(this, name, object_boundary, basic_object_boundary, found_in_module);
 }
 
 Value ModuleObject::is_autoload(Env *env, Value name) const {
@@ -788,10 +783,6 @@ Value ModuleObject::nesting(Env *env) {
     auto status = nat_rust_collect_nesting(scope, result, &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
     return result;
-}
-
-extern "C" Rust::Status nat_rust_append_constant_names(const ModuleObject *module, ArrayObject *result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return nat_rust_append_constant_table_names(module->constants_table(), result, native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_collect_constant_names(const ModuleObject *, const ModuleObject *object_boundary, bool inherit, ArrayObject *, std::exception_ptr *, uint64_t *) noexcept;
