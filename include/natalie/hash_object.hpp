@@ -22,6 +22,8 @@ struct HashKey : public Cell {
     struct Links {
         HashKey *prev { nullptr };
         HashKey *next { nullptr };
+        HashKey *bucket_next { nullptr };
+        size_t hash { 0 };
         bool removed { false };
     } links;
 
@@ -31,7 +33,6 @@ struct HashKey : public Cell {
 
     Value key;
     Value val;
-    size_t hash { 0 };
 
     virtual void visit_children(Visitor &visitor) const override final {
         visitor.visit(links.prev);
@@ -44,27 +45,11 @@ struct HashKey : public Cell {
         return TM::String::format("<HashKey {h} key={} val={}>", this, key.dbg_inspect(), val.dbg_inspect());
     }
 
-    HashKey() { }
-
     HashKey(Value key, Value val, size_t hash)
-        : key { key }
-        , val { val }
-        , hash { hash } { }
+        : links { nullptr, nullptr, nullptr, hash, false }
+        , key { key }
+        , val { val } { }
 };
-
-}
-
-namespace TM {
-
-template <>
-struct HashKeyHandler<Natalie::HashKey *> {
-    static size_t hash(Natalie::HashKey *);
-    static bool compare(Natalie::HashKey *, Natalie::HashKey *, void *);
-};
-
-}
-
-namespace Natalie {
 
 class HashObject : public Object {
 public:
@@ -102,10 +87,10 @@ public:
     static bool is_ruby2_keywords_hash(Env *, Value);
     static Value ruby2_keywords_hash(Env *, Value);
 
-    size_t size() const { return m_hashmap.size(); }
+    size_t size() const;
     Value size(Env *) const;
 
-    bool is_empty() { return m_hashmap.size() == 0; }
+    bool is_empty() { return size() == 0; }
 
     Optional<Value> get(Env *, Value);
     Value get_default(Env *, Optional<Value> = {});
@@ -209,9 +194,7 @@ public:
 
     virtual String dbg_inspect(int indent = 0) const override;
 
-    virtual bool is_large() override {
-        return m_hashmap.capacity() >= 100;
-    }
+    virtual bool is_large() override;
 
 private:
     HashObject()
@@ -246,10 +229,21 @@ private:
 
     void key_list_remove_node(HashKey *);
     void insert_entry(Value, nat_int_t, Value);
+    HashKey *find_entry(Env *, Value, size_t);
     nat_int_t generate_key_hash(Env *, Value) const;
 
+    struct Table {
+        Table();
+        ~Table();
+        Table(const Table &) = delete;
+        Table &operator=(const Table &) = delete;
+
+        // Inline storage for HashTable in src/hash_object.rs.
+        alignas(8) std::byte data[32];
+    };
+
     HashKey *m_key_list { nullptr };
-    TM::Hashmap<HashKey *, Optional<Value>> m_hashmap { 10 }; // TODO: profile and tune this initial capacity
+    Table m_table;
     bool m_is_iterating { false };
     bool m_is_comparing_by_identity { false };
     bool m_is_ruby2_keywords_hash { false };

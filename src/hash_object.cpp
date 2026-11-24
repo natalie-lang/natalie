@@ -7,7 +7,25 @@
 
 namespace Natalie {
 
-extern "C" Rust::Status nat_rust_hash_keys_match(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" void nat_rust_hash_table_init(void *) noexcept;
+extern "C" void nat_rust_hash_table_drop(void *) noexcept;
+extern "C" void nat_rust_hash_table_move(void *, void *) noexcept;
+extern "C" void nat_rust_hash_table_clear(void *) noexcept;
+extern "C" size_t nat_rust_hash_table_len(const void *) noexcept;
+extern "C" size_t nat_rust_hash_table_capacity(const void *) noexcept;
+extern "C" bool nat_rust_hash_table_reserve(void *, size_t, size_t) noexcept;
+extern "C" bool nat_rust_hash_table_insert(void *, HashKey *, size_t) noexcept;
+extern "C" void nat_rust_hash_table_remove(void *, HashKey *, size_t) noexcept;
+struct HashTableHandle {
+    const HashObject *owner;
+    const void *table;
+};
+extern "C" Rust::Status nat_rust_hash_table_find(const HashTableHandle *, Env *, uint64_t, size_t, size_t, HashKey **, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" void nat_rust_hash_clear_links(HashKey *, size_t) noexcept;
+
+extern "C" uint64_t nat_rust_hash_entry_key(const HashKey *node) noexcept {
+    return nat_llvm_pack(node->key);
+}
 
 extern "C" Rust::Status nat_rust_hash_key_eql(Env *env, uint64_t key, uint64_t entry_key, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
@@ -19,30 +37,21 @@ extern "C" Rust::Status nat_rust_hash_key_eql(Env *env, uint64_t key, uint64_t e
         native_exception, payload);
 }
 
+HashObject::Table::Table() {
+    nat_rust_hash_table_init(data);
 }
 
-namespace TM {
-
-size_t HashKeyHandler<Natalie::HashKey *>::hash(Natalie::HashKey *key) {
-    return key->hash;
+HashObject::Table::~Table() {
+    nat_rust_hash_table_drop(data);
 }
 
-// this is used by the hashmap library to compare keys
-bool HashKeyHandler<Natalie::HashKey *>::compare(Natalie::HashKey *a, Natalie::HashKey *b, void *env) {
-    // A known entry can be removed by node identity. A new entry has a
-    // distinct node, so insertion after an absence check cannot match.
-    if (!env)
-        return a == b;
-
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = Natalie::nat_rust_hash_keys_match(static_cast<Natalie::Env *>(env), nat_llvm_pack(a->key), nat_llvm_pack(b->key), &native_exception, &payload);
-    return Natalie::Rust::unwrap(status, payload, native_exception) != 0;
+size_t HashObject::size() const {
+    return nat_rust_hash_table_len(m_table.data);
 }
 
+bool HashObject::is_large() {
+    return nat_rust_hash_table_capacity(m_table.data) >= 100;
 }
-
-namespace Natalie {
 
 bool HashObject::is_ruby2_keywords_hash(Env *env, Value hash) {
     return hash.as_hash_or_raise(env)->m_is_ruby2_keywords_hash;
@@ -72,10 +81,22 @@ bool HashObject::is_comparing_by_identity() const {
 Optional<Value> HashObject::get(Env *env, Value key) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
-    HashKey key_container;
-    key_container.key = key;
-    key_container.hash = generate_key_hash(env, key);
-    return m_hashmap.get(&key_container, env);
+    auto hash = generate_key_hash(env, key);
+    if (auto *entry = find_entry(env, key, hash))
+        return entry->val;
+    return {};
+}
+
+HashKey *HashObject::find_entry(Env *env, Value key, size_t hash) {
+    auto offset = m_key_list ? m_key_list->links_offset() : 0;
+    // Keep the owning cell pointer on the stack across equality callbacks.
+    HashTableHandle table { this, m_table.data };
+    HashKey *entry;
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_hash_table_find(&table, env, nat_llvm_pack(key), hash, offset, &entry, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
+    return entry;
 }
 
 nat_int_t HashObject::generate_key_hash(Env *env, Value key) const {
@@ -110,9 +131,11 @@ HashObject::HashObject(Env *env, const HashObject &other)
 }
 
 HashObject &HashObject::operator=(HashObject &&other) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     Object::operator=(std::move(other));
-    m_hashmap.clear();
-    m_hashmap = std::move(other.m_hashmap);
+    if (m_key_list)
+        nat_rust_hash_clear_links(m_key_list, m_key_list->links_offset());
+    nat_rust_hash_table_move(m_table.data, other.m_table.data);
     m_key_list = other.m_key_list;
     m_is_comparing_by_identity = other.m_is_comparing_by_identity;
     nat_rust_hash_copy_default(m_default, other.m_default);
@@ -151,18 +174,13 @@ void HashObject::put(Env *env, Value key, Value val) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
     assert_not_frozen(env);
-    HashKey key_container;
     if (!m_is_comparing_by_identity && key.is_string() && !key->is_frozen()) {
         key = key.as_string()->duplicate(env);
     }
-    key_container.key = key;
-
     auto hash = generate_key_hash(env, key);
-    key_container.hash = hash;
-    auto entry = m_hashmap.find_item(&key_container, hash, env);
+    auto *entry = find_entry(env, key, hash);
     if (entry) {
-        ((HashKey *)entry->key)->val = val;
-        entry->value = val;
+        entry->val = val;
     } else {
         if (m_is_iterating) {
             env->raise("RuntimeError", "can't add a new key into hash during iteration");
@@ -177,30 +195,24 @@ bool HashObject::put_if_absent(Env *env, Value key, Value val) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
     assert_not_frozen(env);
-    HashKey lookup;
-    lookup.key = key;
-    lookup.hash = generate_key_hash(env, key);
-    if (m_hashmap.find_item(&lookup, lookup.hash, env))
+    auto hash = generate_key_hash(env, key);
+    if (find_entry(env, key, hash))
         return false;
     if (m_is_iterating)
         env->raise("RuntimeError", "can't add a new key into hash during iteration");
 
-    insert_entry(key, lookup.hash, val);
+    insert_entry(key, hash, val);
     return true;
 }
 
 Optional<Value> HashObject::remove(Env *env, Value key) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
-    HashKey key_container;
-    key_container.key = key;
     auto hash = generate_key_hash(env, key);
-    key_container.hash = hash;
-    auto entry = m_hashmap.find_item(&key_container, hash, env);
-    if (entry) {
-        auto *node = entry->key;
+    if (auto *node = find_entry(env, key, hash)) {
+        nat_rust_hash_table_remove(m_table.data, node, node->links_offset());
         key_list_remove_node(node);
-        return m_hashmap.remove(node);
+        return node->val;
     } else {
         return {};
     }
@@ -210,7 +222,9 @@ Value HashObject::clear(Env *env) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
     assert_not_frozen(env);
-    m_hashmap.clear();
+    if (m_key_list)
+        nat_rust_hash_clear_links(m_key_list, m_key_list->links_offset());
+    nat_rust_hash_table_clear(m_table.data);
     m_key_list = nullptr;
     m_is_iterating = false;
     return this;
@@ -251,7 +265,8 @@ void HashObject::insert_entry(Value key, nat_int_t hash, Value val) {
     auto *node = HashKey::create(key, val, hash);
     // The lookup already checked Ruby equality. Publish the new node to the
     // table by identity before linking it into the iteration order.
-    m_hashmap.put(node, val);
+    if (!nat_rust_hash_table_insert(m_table.data, node, node->links_offset()))
+        throw std::bad_alloc {};
     nat_rust_hash_link_key(&m_key_list, node, node->links_offset());
 }
 
@@ -269,8 +284,12 @@ Value HashObject::initialize(Env *env, Optional<Value> default_arg, Optional<Val
 
     if (capacity) {
         const auto capacity_int = IntegerMethods::convert_to_native_type<ssize_t>(env, capacity.value());
-        if (capacity_int > 0)
-            m_hashmap = TM::Hashmap<HashKey *, Optional<Value>> { static_cast<size_t>(capacity_int) };
+        if (capacity_int > 0) {
+            std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+            auto offset = m_key_list ? m_key_list->links_offset() : 0;
+            if (!nat_rust_hash_table_reserve(m_table.data, static_cast<size_t>(capacity_int), offset))
+                throw std::bad_alloc {};
+        }
     }
 
     if (block) {
@@ -793,13 +812,7 @@ Value HashObject::slice(Env *env, Args &&args) {
 
 void HashObject::visit_children(Visitor &visitor) const {
     Object::visit_children(visitor);
-    for (auto pair : m_hashmap) {
-        visitor.visit(pair.first);
-        visitor.visit(pair.first->key);
-        visitor.visit(pair.first->val);
-        if (pair.second)
-            visitor.visit(pair.second.value());
-    }
+    visitor.visit(m_key_list);
     std::exception_ptr native_exception;
     uint64_t payload;
     auto status = nat_rust_hash_trace_default(m_default, &visitor, &native_exception, &payload);
@@ -810,10 +823,9 @@ Value HashObject::compact(Env *env) {
     auto new_hash = HashObject::create();
     nat_rust_hash_copy_default(new_hash->m_default, m_default);
     new_hash->m_is_comparing_by_identity = m_is_comparing_by_identity;
-    for (auto pair : m_hashmap) {
-        auto val = pair.second.value();
-        if (!val.is_nil())
-            new_hash->put(env, pair.first->key, val);
+    for (auto &entry : *this) {
+        if (!entry.val.is_nil())
+            new_hash->put(env, entry.key, entry.val);
     }
     return new_hash;
 }
@@ -821,10 +833,9 @@ Value HashObject::compact(Env *env) {
 Value HashObject::compact_in_place(Env *env) {
     assert_not_frozen(env);
     auto to_remove = TM::Vector<Value> {};
-    for (auto pair : m_hashmap) {
-        auto val = pair.second.value();
-        if (val.is_nil())
-            to_remove.push(pair.first->key);
+    for (auto &entry : *this) {
+        if (entry.val.is_nil())
+            to_remove.push(entry.key);
     }
     for (auto key : to_remove)
         remove(env, key);

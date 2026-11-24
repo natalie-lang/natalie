@@ -169,6 +169,10 @@ boundary.
 - Rust links and unlinks Hash entries in insertion order and advances the
   iterator across removed entries. The C++ HashKey cells still trace their
   links so an active iterator can follow a removed entry to its successor.
+- Rust owns the Hash bucket array and probes cached hashes and entry links.
+  It refreshes a probe after a Ruby equality callback changes the table.
+  The C++ Hash cell traces the entry list, and each entry owns its key and
+  value.
 - Rust owns Array element buffer allocation, growth, copying, and movement.
   The descriptor is inline in the C++ Array cell. Rust visits only the
   initialized elements through the same checked visitor adapter as constants.

@@ -416,6 +416,44 @@ describe 'hash' do
     hash.keys.should == [first]
   end
 
+  it 'resumes a collision lookup after eql? removes the candidate' do
+    first = Object.new
+    first.define_singleton_method(:hash) { 42 }
+    last = Object.new
+    last.define_singleton_method(:hash) { 42 }
+    query = Object.new
+    query.define_singleton_method(:hash) { 42 }
+    hash = { first => :first, last => :last }
+    query.define_singleton_method(:eql?) do |key|
+      if key.equal?(first)
+        hash.delete(first)
+        GC.start
+        false
+      else
+        key.equal?(last)
+      end
+    end
+
+    hash[query].should == :last
+    hash.keys.should == [last]
+  end
+
+  it 'ends iteration when clear removes all entries' do
+    hash = { first: 1, last: 2 }
+    seen = []
+    hash.each do |key, _|
+      seen << key
+      break if seen.size > 1
+      hash.clear
+    end
+    seen.should == [:first]
+  end
+
+  it 'keeps insertion order when compact drops entries' do
+    hash = { 19 => :first, 2 => nil, 7 => :last }
+    hash.compact.keys.should == [19, 7]
+  end
+
   describe 'merge/update' do
     it 'creates a new copy of the hash with the given hashes merged in' do
       h = { 0 => 0, 1 => 1 }

@@ -22,6 +22,8 @@ const _: () = assert!(core::mem::align_of::<HashDefault>() <= 8);
 struct HashKeyLinks {
     prev: *mut c_void,
     next: *mut c_void,
+    bucket_next: *mut c_void,
+    hash: usize,
     removed: bool,
 }
 
@@ -43,7 +45,8 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_link_key(
     let links = unsafe { key_links(node, links_offset) };
     if first.is_null() {
         unsafe {
-            links.write(HashKeyLinks { prev: node, next: node, removed: false });
+            (*links).prev = node;
+            (*links).next = node;
             head.write(node);
         }
         return;
@@ -52,9 +55,262 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_link_key(
     let first_links = unsafe { key_links(first, links_offset) };
     let last = unsafe { (*first_links).prev };
     unsafe {
-        links.write(HashKeyLinks { prev: last, next: first, removed: false });
+        (*links).prev = last;
+        (*links).next = first;
         (*key_links(last, links_offset)).next = node;
         (*first_links).prev = node;
+    }
+}
+
+/// # Safety
+///
+/// The head must belong to a live circular list with the given offset.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_clear_links(
+    head: *mut c_void,
+    links_offset: usize,
+) {
+    let mut node = head;
+    loop {
+        let links = unsafe { key_links(node, links_offset) };
+        let next = unsafe { (*links).next };
+        unsafe {
+            (*links).removed = true;
+            (*links).prev = core::ptr::null_mut();
+            (*links).next = core::ptr::null_mut();
+        }
+        if next == head {
+            break;
+        }
+        node = next;
+    }
+}
+
+// C++ owns the entries and serializes table access with the collector lock.
+// The table owns only the bucket heads. Intrusive bucket links reuse entries
+// across resizes and keep the order of comparisons within a bucket.
+pub(crate) struct HashTable {
+    buckets: *mut *mut c_void,
+    capacity: usize,
+    len: usize,
+    revision: usize,
+}
+
+const _: () = assert!(core::mem::size_of::<HashTable>() <= 32);
+const _: () = assert!(core::mem::align_of::<HashTable>() <= 8);
+const DEFAULT_BUCKETS: usize = 32;
+const MAX_BUCKETS: usize = (isize::MAX as usize) / core::mem::size_of::<*mut c_void>();
+
+extern "C" {
+    fn calloc(count: usize, size: usize) -> *mut c_void;
+    fn free(address: *mut c_void);
+    fn nat_rust_hash_entry_key(node: *const c_void) -> Value;
+}
+
+fn bucket_capacity(entries: usize) -> Option<usize> {
+    let target = entries.max(4).checked_mul(2)?.checked_add(1)?;
+    if target > MAX_BUCKETS {
+        return None;
+    }
+    let mut capacity = 16usize;
+    while capacity < target {
+        capacity = capacity.wrapping_mul(2);
+    }
+    (capacity <= MAX_BUCKETS).then_some(capacity)
+}
+
+impl HashTable {
+    fn empty(capacity: usize, revision: usize) -> Self {
+        Self { buckets: core::ptr::null_mut(), capacity, len: 0, revision }
+    }
+
+    fn modified(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    unsafe fn resize(&mut self, capacity: usize, offset: usize) -> bool {
+        if !self.buckets.is_null() && capacity == self.capacity {
+            return true;
+        }
+        let buckets = unsafe { calloc(capacity, core::mem::size_of::<*mut c_void>()) }.cast::<*mut c_void>();
+        if buckets.is_null() {
+            return false;
+        }
+
+        let mut index = 0;
+        if !self.buckets.is_null() {
+            while index < self.capacity {
+                let mut node = unsafe { self.buckets.add(index).read() };
+                while !node.is_null() {
+                    let links = unsafe { key_links(node, offset) };
+                    let next = unsafe { (*links).bucket_next };
+                    let slot = unsafe { buckets.add((*links).hash & capacity.wrapping_sub(1)) };
+                    unsafe {
+                        (*links).bucket_next = slot.read();
+                        slot.write(node);
+                    }
+                    node = next;
+                }
+                index = index.wrapping_add(1);
+            }
+            // The prepend pass reverses each chain, including chains that
+            // merged on shrink. Reverse once to restore the old scan order.
+            index = 0;
+            while index < capacity {
+                let slot = unsafe { buckets.add(index) };
+                let mut node = unsafe { slot.read() };
+                let mut previous = core::ptr::null_mut();
+                while !node.is_null() {
+                    let links = unsafe { key_links(node, offset) };
+                    let next = unsafe { (*links).bucket_next };
+                    unsafe { (*links).bucket_next = previous };
+                    previous = node;
+                    node = next;
+                }
+                unsafe { slot.write(previous) };
+                index = index.wrapping_add(1);
+            }
+        }
+        unsafe { free(self.buckets.cast()) };
+        self.buckets = buckets;
+        self.capacity = capacity;
+        true
+    }
+
+    unsafe fn bucket(&self, hash: usize) -> *mut *mut c_void {
+        unsafe { self.buckets.add(hash & self.capacity.wrapping_sub(1)) }
+    }
+}
+
+impl Drop for HashTable {
+    fn drop(&mut self) {
+        unsafe { free(self.buckets.cast()) };
+    }
+}
+
+// These entry points use initialized inline storage except for init.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_table_init(table: *mut HashTable) {
+    unsafe { table.write(HashTable::empty(DEFAULT_BUCKETS, 0)) };
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_table_drop(table: *mut HashTable) {
+    unsafe { table.drop_in_place() };
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_table_move(
+    destination: *mut HashTable,
+    source: *mut HashTable,
+) {
+    let mut moved = unsafe { source.read() };
+    unsafe { source.write(HashTable::empty(DEFAULT_BUCKETS, moved.revision.wrapping_add(1))) };
+    moved.revision = unsafe { (*destination).revision }.wrapping_add(1);
+    unsafe {
+        destination.drop_in_place();
+        destination.write(moved);
+    }
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_table_clear(table: *mut HashTable) {
+    let capacity = unsafe { (*table).capacity };
+    let revision = unsafe { (*table).revision }.wrapping_add(1);
+    unsafe {
+        table.drop_in_place();
+        table.write(HashTable::empty(capacity, revision));
+    }
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_table_len(table: *const HashTable) -> usize {
+    unsafe { (*table).len }
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_table_capacity(table: *const HashTable) -> usize {
+    unsafe { (*table).capacity }
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_table_reserve(
+    table: *mut HashTable,
+    entries: usize,
+    offset: usize,
+) -> bool {
+    let Some(capacity) = bucket_capacity(entries) else { return false };
+    let table = unsafe { &mut *table };
+    if table.buckets.is_null() {
+        table.capacity = capacity;
+    } else if capacity > table.capacity {
+        if !unsafe { table.resize(capacity, offset) } {
+            return false;
+        }
+        table.modified();
+    }
+    true
+}
+
+/// # Safety
+///
+/// The node must be live and absent from this table. All nodes use the same offset.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_table_insert(
+    table: *mut HashTable,
+    node: *mut c_void,
+    offset: usize,
+) -> bool {
+    let table = unsafe { &mut *table };
+    if table.buckets.is_null() {
+        if !unsafe { table.resize(table.capacity, offset) } {
+            return false;
+        }
+    } else if table.len > (table.capacity >> 2).wrapping_mul(3) {
+        let Some(capacity) = bucket_capacity(table.len) else { return false };
+        if !unsafe { table.resize(capacity, offset) } {
+            return false;
+        }
+    }
+    let links = unsafe { key_links(node, offset) };
+    let mut slot = unsafe { table.bucket((*links).hash) };
+    while !unsafe { slot.read() }.is_null() {
+        slot = unsafe { &raw mut (*key_links(slot.read(), offset)).bucket_next };
+    }
+    unsafe {
+        (*links).bucket_next = core::ptr::null_mut();
+        slot.write(node);
+    }
+    table.len = table.len.wrapping_add(1);
+    table.modified();
+    true
+}
+
+/// # Safety
+///
+/// The node must be an entry in this table. All nodes use the same offset.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_table_remove(
+    table: *mut HashTable,
+    node: *mut c_void,
+    offset: usize,
+) {
+    let table = unsafe { &mut *table };
+    let links = unsafe { key_links(node, offset) };
+    let mut slot = unsafe { table.bucket((*links).hash) };
+    while unsafe { slot.read() } != node {
+        slot = unsafe { &raw mut (*key_links(slot.read(), offset)).bucket_next };
+    }
+    unsafe {
+        slot.write((*links).bucket_next);
+        (*links).bucket_next = core::ptr::null_mut();
+    }
+    table.len = table.len.wrapping_sub(1);
+    table.modified();
+    if table.len < table.capacity >> 2 {
+        if let Some(capacity) = bucket_capacity(table.len) {
+            unsafe { table.resize(capacity, offset) };
+        }
     }
 }
 
@@ -217,26 +473,86 @@ extern "C" {
 /// # Safety
 ///
 /// Both keys and the environment must stay live across a Ruby call. The
-/// caller has already matched the cached hashes. Both outcome slots must be
-/// valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_hash_keys_match(
+/// caller has already matched the cached hashes. The exception slot must
+/// be valid.
+unsafe fn keys_match(
     env: *mut c_void,
     key: Value,
     entry_key: Value,
     native_exception: *mut c_void,
+) -> RubyResult<bool> {
+    if key.to_bits() == entry_key.to_bits() {
+        return Ok(true);
+    }
+    let mut payload = 0;
+    let status = unsafe {
+        nat_rust_hash_key_eql(env, key, entry_key, native_exception, &mut payload)
+    };
+    read_outcome(status, payload).map(|value| value != 0)
+}
+
+/// # Safety
+///
+/// The handle, table, and query must remain live across Ruby callbacks.
+/// The offset locates the links in each node. All output slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_table_find(
+    handle: *const HashTableHandle,
+    env: *mut c_void,
+    key: Value,
+    hash: usize,
+    offset: usize,
+    found: *mut *mut c_void,
+    native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
-    let result = if key.to_bits() == entry_key.to_bits() {
-        Ok(1)
-    } else {
-        let mut payload = 0;
-        let status = unsafe {
-            nat_rust_hash_key_eql(env, key, entry_key, native_exception, &mut payload)
-        };
-        read_outcome(status, payload)
-    };
+    let table = unsafe { (*handle).table };
+    let result = (|| {
+        'restart: loop {
+            if unsafe { (*table).len } == 0 {
+                break;
+            }
+            let mut revision = unsafe { (*table).revision };
+            let mut node = unsafe { (*table).bucket(hash).read() };
+            while !node.is_null() {
+                let links = unsafe { key_links(node, offset) };
+                if unsafe { (*links).hash } == hash {
+                    let entry_key = unsafe { nat_rust_hash_entry_key(node) };
+                    let matches = unsafe { keys_match(env, key, entry_key, native_exception) }?;
+                    // Reacquire the bucket after changes made by Ruby.
+                    let current = unsafe { (*table).revision };
+                    if current != revision {
+                        if unsafe { (*table).len } == 0 {
+                            break 'restart;
+                        }
+                        let mut live = unsafe { (*table).bucket(hash).read() };
+                        while !live.is_null() && live != node {
+                            live = unsafe { (*key_links(live, offset)).bucket_next };
+                        }
+                        if live.is_null() {
+                            continue 'restart;
+                        }
+                        revision = current;
+                    }
+                    if matches {
+                        unsafe { found.write(node) };
+                        return Ok(0);
+                    }
+                }
+                node = unsafe { (*links).bucket_next };
+            }
+            break;
+        }
+        unsafe { found.write(core::ptr::null_mut()) };
+        Ok(0)
+    })();
     unsafe { write_outcome(result, payload) }
+}
+
+#[repr(C)]
+pub(crate) struct HashTableHandle {
+    _owner: *const c_void,
+    table: *const HashTable,
 }
 
 // The hash and environment must remain live throughout the lookup.
