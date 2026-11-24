@@ -28,20 +28,22 @@ public:
     Args(ArrayObject *array, bool has_keyword_hash = false);
     Args(std::initializer_list<Value> args, bool has_keyword_hash = false);
     Args(Args &other);
-    static Args from_tagged(size_t size, const uint64_t *values);
+    // The caller owns the current fiber's top argument frame.
+    static Args borrow_stack_frame(size_t start, size_t size);
 
     Args(Args &&other)
         : m_args_start_index { other.m_args_start_index }
         , m_args_original_start_index { other.m_args_original_start_index }
         , m_args_size { other.m_args_size }
         , m_args_original_size { other.m_args_original_size }
-        , m_keyword_hash_index { other.m_keyword_hash_index } {
-        other.m_moved_out = true;
+        , m_keyword_hash_index { other.m_keyword_hash_index }
+        , m_owns_stack_frame { other.m_owns_stack_frame } {
+        other.m_owns_stack_frame = false;
         other.m_keyword_hash_index = -1;
     }
 
     ~Args() {
-        if (!m_moved_out)
+        if (m_owns_stack_frame)
             tl_current_arg_stack->set_size(m_args_original_start_index);
     }
 
@@ -111,6 +113,9 @@ public:
     HashObject *keyword_arg_rest(Env *, const Vector<SymbolObject *> &) const;
 
 private:
+    struct BorrowedStackFrame { };
+    Args(BorrowedStackFrame, size_t start, size_t size);
+
     // Args cannot be heap-allocated, because the GC is not aware of it.
     void *operator new(size_t size) = delete;
 
@@ -121,6 +126,6 @@ private:
     size_t m_args_size { 0 };
     size_t m_args_original_size { m_args_size };
     ssize_t m_keyword_hash_index { -1 };
-    bool m_moved_out { false };
+    bool m_owns_stack_frame { true };
 };
 };

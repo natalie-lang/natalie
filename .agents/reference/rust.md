@@ -120,8 +120,10 @@ boundary.
   handles.
 - Keep raw pointer operations in small ABI adapters and document the caller's
   responsibility for handle lifetimes and writable output storage. Reuse the
-  Rust block wrapper to pass positional arguments as a slice. The bridge
-  copies the values onto the current fiber's argument stack.
+  Rust block wrapper to pass positional arguments as a slice. Rust owns the
+  argument frame and restores its starting offset with `Drop`. The bridge
+  copies values onto the current fiber's traced argument stack and gives the
+  C++ block invocation a borrowed view.
 - Use `RubyResult` for Rust operations that can raise or exit non-locally. Use
   `?` to propagate an exit and match it when the Ruby operation should handle
   it. The shared C++ capture helper turns exceptions into a status and payload

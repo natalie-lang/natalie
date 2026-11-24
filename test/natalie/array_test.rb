@@ -882,6 +882,23 @@ describe 'array' do
       result.should == %w[1 2 3]
     end
 
+    it 'keeps a block argument frame across fiber suspension and nested calls' do
+      count = ->(*arguments) { arguments.size }
+      many = Array.new(150, :argument)
+      fiber =
+        Fiber.new do
+          [String.new('held')].map do |value|
+            Fiber.yield(:paused)
+            [value, count.call(*many)]
+          end
+        end
+
+      fiber.resume.should == :paused
+      [1, 2].map { |value| value + 1 }.should == [2, 3]
+      GC.start
+      fiber.resume.should == [['held', 150]]
+    end
+
     it 'propagates a later block exception through ensure' do
       error = RuntimeError.new('from map')
       caught = nil

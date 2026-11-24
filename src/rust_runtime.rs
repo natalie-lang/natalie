@@ -1,10 +1,12 @@
 #![no_std]
 
+mod args;
 mod array_object;
 mod kernel_module;
 mod llvm_runtime;
 mod value;
 
+use args::Args;
 use core::ffi::c_void;
 use value::Value;
 
@@ -29,8 +31,8 @@ extern "C" {
     fn nat_rust_yield(
         env: *mut c_void,
         block: *mut c_void,
+        start: usize,
         count: usize,
-        arguments: *const Value,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -54,13 +56,14 @@ impl Block {
     }
 
     fn run(&mut self, arguments: &[Value]) -> RubyResult<Value> {
+        let args = unsafe { Args::push(arguments, self.native_exception) }?;
         let mut payload = 0;
         let status = unsafe {
             nat_rust_yield(
                 self.env,
                 self.block,
-                arguments.len(),
-                arguments.as_ptr(),
+                args.start(),
+                args.len(),
                 self.native_exception,
                 &mut payload,
             )
