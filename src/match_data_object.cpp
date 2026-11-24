@@ -53,11 +53,11 @@ ssize_t MatchDataObject::beg_byte_index(size_t index) const {
     return m_region->beg[index];
 }
 
-ssize_t MatchDataObject::beg_char_index(Env *env, size_t index) const {
-    if (index >= size()) return -1;
-    auto begin = m_region->beg[index];
+extern "C" ssize_t nat_rust_string_capture_char_index(const StringObject *, ssize_t) noexcept;
+extern "C" void nat_rust_string_capture_char_offsets(const StringObject *, ssize_t *, ssize_t *) noexcept;
 
-    return m_string->byte_index_to_char_index(begin);
+ssize_t MatchDataObject::beg_char_index(Env *, size_t index) const {
+    return nat_rust_string_capture_char_index(m_string, beg_byte_index(index));
 }
 
 ssize_t MatchDataObject::end_byte_index(size_t index) const {
@@ -65,11 +65,8 @@ ssize_t MatchDataObject::end_byte_index(size_t index) const {
     return m_region->end[index];
 }
 
-ssize_t MatchDataObject::end_char_index(Env *env, size_t index) const {
-    if (index >= size()) return -1;
-    auto end = m_region->end[index];
-
-    return m_string->byte_index_to_char_index(end);
+ssize_t MatchDataObject::end_char_index(Env *, size_t index) const {
+    return nat_rust_string_capture_char_index(m_string, end_byte_index(index));
 }
 
 bool MatchDataObject::is_empty() const {
@@ -116,24 +113,8 @@ Value MatchDataObject::offset(Env *env, Value n) {
     if (begin == -1)
         return ArrayObject::create({ Value::nil(), Value::nil() });
 
-    size_t current_byte_index = 0;
-    size_t current_char_index = 0;
-    TM::StringView view;
-    while ((size_t)begin > current_byte_index) {
-        view = m_string->next_char(&current_byte_index);
-        current_char_index++;
-        if (view.is_empty()) break;
-    }
-    size_t begin_char_index = current_char_index;
-
-    while ((size_t)end > current_byte_index) {
-        view = m_string->next_char(&current_byte_index);
-        current_char_index++;
-        if (view.is_empty()) break;
-    }
-    size_t end_char_index = current_char_index;
-
-    return ArrayObject::create({ Value::integer(begin_char_index), Value::integer(end_char_index) });
+    nat_rust_string_capture_char_offsets(m_string, &begin, &end);
+    return ArrayObject::create({ Value::integer(begin), Value::integer(end) });
 }
 
 Value MatchDataObject::begin(Env *env, Value start) const {

@@ -186,7 +186,7 @@ Value SymbolObject::match(Env *env, Value other, Block *block) const {
 
 bool SymbolObject::has_match(Env *env, Value other, Optional<Value> start) const {
     other.assert_type(env, Object::Type::Regexp, "Regexp");
-    return other.as_regexp()->has_match(env, name(env), start.value_or(Value::nil()));
+    return other.as_regexp()->has_match(env, name(env), start);
 }
 
 Value SymbolObject::name(Env *env) const {

@@ -841,6 +841,49 @@ describe 'string' do
     end
   end
 
+  describe 'regexp character offsets' do
+    it 'clamps large positive positions and clears the match on a negative miss' do
+      string = 'éa'
+      /$/.match(string, 1 << 40).offset(0).should == [2, 2]
+      /./.match(string, -3).should be_nil
+      $~.should be_nil
+      /./.match(string, -2)[0].should == 'é'
+    end
+
+    it 'bounds match? by character position while leaving the previous match intact' do
+      string = 'éa'
+      /old/.match('old')
+      /\Ga/.match?(string, 1).should == true
+      /$/.match?(string, 3).should == false
+      string.match?(/\Ga/, -1).should == true
+      :éa.match?(/\Ga/, -1).should == true
+      -> { string.match?(/./, nil) }.should raise_error(TypeError)
+      $~[0].should == 'old'
+    end
+
+    it 'checks the encoding of the bytes left by position coercion' do
+      string = +'x'
+      string.valid_encoding?.should == true
+      position = Object.new
+      position.define_singleton_method(:to_int) do
+        GC.start
+        string.replace("\xFF")
+        0
+      end
+      -> { /./.match(string, position) }.should raise_error(ArgumentError, 'invalid byte sequence in UTF-8')
+    end
+
+    it 'reports character spans for multibyte captures and nil for unmatched captures' do
+      matched = /(?<hit>🙂é)(?<missing>z)?/.match('ø🙂é')
+      matched.offset(:hit).should == [1, 3]
+      matched.begin(:hit).should == 1
+      matched.end(:hit).should == 3
+      matched.offset(:missing).should == [nil, nil]
+      matched.begin(:missing).should be_nil
+      matched.end(:missing).should be_nil
+    end
+  end
+
   describe 'string character search' do
     it 'converts large offsets and exposes zero-width regexp matches' do
       string = 'éa'

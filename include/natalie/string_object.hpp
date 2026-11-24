@@ -436,9 +436,6 @@ public:
 
     static size_t byte_index_to_char_index(ArrayObject *chars, size_t byte_index);
 
-    ssize_t char_index_to_byte_index(ssize_t) const;
-    ssize_t byte_index_to_char_index(size_t) const;
-
     static uint8_t check_case_options(Env *env, Value arg1, Value arg2, bool downcase = false);
     static uint8_t check_case_options(Env *env, Optional<Value> arg1, Optional<Value> arg2, bool downcase = false) {
         return check_case_options(env, arg1.value_or(Value::nil()), arg2.value_or(Value::nil()), downcase);

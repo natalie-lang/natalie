@@ -281,9 +281,7 @@ extern "C" EncodingObject *nat_rust_string_encoding(StringObject *string) noexce
     return string->encoding();
 }
 
-extern "C" size_t nat_rust_string_character_count(Env *env, StringObject *string) noexcept {
-    return string->char_count(env);
-}
+extern "C" size_t nat_rust_string_character_count(const StringObject *) noexcept;
 
 extern "C" bool nat_rust_string_single_byte_encoding(StringObject *string) noexcept {
     return string->encoding()->is_single_byte_encoding();
@@ -729,6 +727,7 @@ Value StringObject::initialize_copy(Env *env, Value arg) {
     auto string_obj = arg.to_str(env);
     m_string = string_obj->string();
     m_encoding = string_obj->encoding();
+    m_validity = string_obj->m_validity;
     return this;
 }
 
@@ -971,18 +970,8 @@ Value StringObject::each_byte(Env *env, Block *block) {
     return iterate_string(env, this, block, StringIteration::Byte, false);
 }
 
-size_t StringObject::char_count(Env *env) const {
-    if (m_encoding->is_single_byte_encoding())
-        return bytesize();
-
-    size_t index = 0;
-    size_t char_count = 0;
-    auto c = next_char(&index);
-    while (!c.is_empty()) {
-        char_count++;
-        c = next_char(&index);
-    }
-    return char_count;
+size_t StringObject::char_count(Env *) const {
+    return nat_rust_string_character_count(this);
 }
 
 extern "C" Rust::Status nat_rust_scan_string(Env *, Env *, StringObject *, uint64_t, Block *, std::exception_ptr *, uint64_t *) noexcept;
@@ -1306,7 +1295,7 @@ Value StringObject::force_encoding(Env *env, Value encoding) {
 
 bool StringObject::has_match(Env *env, Value other, Optional<Value> start) {
     other.assert_type(env, Object::Type::Regexp, "Regexp");
-    return other.as_regexp()->has_match(env, this, start.value_or(Value::nil()));
+    return other.as_regexp()->has_match(env, this, start);
 }
 
 /**
@@ -2089,49 +2078,6 @@ size_t StringObject::byte_index_to_char_index(ArrayObject *chars, size_t byte_in
         ++char_index;
     }
     return char_index;
-}
-
-ssize_t StringObject::char_index_to_byte_index(ssize_t char_index) const {
-    if (char_index < 0) {
-        size_t byte_index = bytesize();
-        ssize_t current_char_index = 0;
-        TM::StringView view;
-        while (char_index < current_char_index) {
-            if (byte_index == 0)
-                return -1;
-            view = prev_char(&byte_index);
-            current_char_index--;
-        }
-        return byte_index;
-    }
-
-    if (m_encoding->is_single_byte_encoding())
-        return char_index;
-
-    size_t current_byte_index = 0;
-    size_t current_char_index = 0;
-    TM::StringView view;
-    while (static_cast<size_t>(char_index) > current_char_index) {
-        view = next_char(&current_byte_index);
-        current_char_index++;
-        if (view.is_empty()) return -1;
-    }
-    return current_byte_index;
-}
-
-ssize_t StringObject::byte_index_to_char_index(size_t byte_index) const {
-    if (m_encoding->is_single_byte_encoding())
-        return byte_index;
-
-    size_t current_byte_index = 0;
-    size_t current_char_index = 0;
-    TM::StringView view;
-    while (byte_index > current_byte_index) {
-        view = next_char(&current_byte_index);
-        current_char_index++;
-        if (view.is_empty()) return -1;
-    }
-    return current_char_index;
 }
 
 Value StringObject::refeq(Env *env, Value arg1, Optional<Value> arg2, Optional<Value> value) {

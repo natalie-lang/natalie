@@ -449,6 +449,8 @@ Value RegexpObject::eqtilde(Env *env, Value other) {
     }
 }
 
+extern "C" ssize_t nat_rust_regexp_start_byte(const StringObject *, int64_t, bool clamp) noexcept;
+
 Value RegexpObject::match(Env *env, Value other, Optional<Value> start, Block *block) {
     assert_initialized(env);
 
@@ -463,13 +465,15 @@ Value RegexpObject::match(Env *env, Value other, Optional<Value> start, Block *b
     other.assert_type(env, Object::Type::String, "String");
     StringObject *str_obj = other.as_string();
 
-    if (!str_obj->valid_encoding())
-        env->raise_invalid_byte_sequence_error(str_obj->encoding());
-
-    nat_int_t start_byte_index = 0;
+    auto char_index = start ? IntegerMethods::convert_to_nat_int_t(env, start.value()) : 0;
+    str_obj->assert_valid_encoding(env);
+    ssize_t start_byte_index = 0;
     if (start) {
-        auto char_index = IntegerMethods::convert_to_native_type<ssize_t>(env, start.value());
-        start_byte_index = str_obj->char_index_to_byte_index(char_index);
+        start_byte_index = nat_rust_regexp_start_byte(str_obj, char_index, true);
+        if (start_byte_index < 0) {
+            caller_env->clear_match();
+            return Value::nil();
+        }
     }
 
     auto result = match_at_byte_offset(env, str_obj, start_byte_index);
@@ -518,11 +522,11 @@ bool RegexpObject::has_match(Env *env, Value other, Optional<Value> start) {
     other.assert_type(env, Object::Type::String, "String");
     StringObject *str_obj = other.as_string();
 
-    nat_int_t start_index = 0;
-    if (start && start->is_integer())
-        start_index = start->integer().to_nat_int_t();
+    auto char_index = start ? IntegerMethods::convert_to_nat_int_t(env, start.value()) : 0;
+    str_obj->assert_valid_encoding(env);
+    auto start_index = nat_rust_regexp_start_byte(str_obj, char_index, false);
     if (start_index < 0)
-        start_index += str_obj->length();
+        return false;
 
     int result = search(env, str_obj, start_index, nullptr, ONIG_OPTION_NONE);
 
