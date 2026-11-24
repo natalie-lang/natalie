@@ -141,6 +141,8 @@ boundary.
   preparing an arity error.
 - Rust validates required and unknown keywords and enforces `**nil`. The
   bridge reads the existing Ruby hash and formats the ordered diagnostics.
+- Rust builds keyword rest in source order. The bridge reads hash entries
+  and inserts the selected entries into a new Ruby hash.
 - Rust uses the same parameter table to reflect method and proc signatures.
   The bridge creates the Ruby arrays and interns parameter names.
 - Use `RubyResult` for Rust operations that can raise or exit non-locally. Use

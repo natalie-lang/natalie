@@ -339,25 +339,44 @@ HashObject *Args::keyword_arg_rest(Env *env, std::initializer_list<SymbolObject 
     return keyword_arg_rest(env, Vector<SymbolObject *>(without));
 }
 
+struct KeywordRestCursor {
+    HashObject::iterator current;
+    HashObject::iterator end;
+};
+
+extern "C" Rust::Status nat_rust_build_keyword_rest(Env *, KeywordRestCursor *, HashObject *result, SymbolObject *const *excluded, size_t excluded_len, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" bool nat_rust_keyword_rest_entry(KeywordRestCursor *cursor, uint64_t *key, uint64_t *value) noexcept {
+    if (cursor->current == cursor->end)
+        return false;
+    *key = nat_llvm_pack(cursor->current->key);
+    *value = nat_llvm_pack(cursor->current->val);
+    return true;
+}
+
+extern "C" void nat_rust_keyword_rest_advance(KeywordRestCursor *cursor) noexcept {
+    ++cursor->current;
+}
+
+extern "C" Rust::Status nat_rust_keyword_rest_insert(Env *env, HashObject *result, uint64_t key, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        result->put(env, nat_llvm_unpack(key), nat_llvm_unpack(value));
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
 HashObject *Args::keyword_arg_rest(Env *env, const Vector<SymbolObject *> &without) const {
     auto hash = keyword_hash();
+    auto result = HashObject::create();
     if (!hash)
-        return HashObject::create();
+        return result;
 
-    auto should_exclude = [&](SymbolObject *name) {
-        for (auto &key : without) {
-            if (key == name)
-                return true;
-        }
-        return false;
-    };
-
-    HashObject *new_hash = HashObject::create();
-    for (auto &node : *hash) {
-        if (node.key.is_symbol() && should_exclude(node.key.as_symbol()))
-            continue;
-        new_hash->put(env, node.key, node.val);
-    }
-    return new_hash;
+    KeywordRestCursor cursor { hash->begin(), hash->end() };
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = nat_rust_build_keyword_rest(env, &cursor, result, without.data(), without.size(), &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
+    return result;
 }
 }

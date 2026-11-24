@@ -171,6 +171,32 @@ extern "C" {
     ) -> Status;
     fn nat_rust_has_invalid_keywords(check: *const c_void) -> bool;
     fn nat_rust_has_keyword_entries(check: *const c_void) -> bool;
+    fn nat_rust_keyword_rest_entry(
+        cursor: *mut c_void,
+        key: *mut Value,
+        value: *mut Value,
+    ) -> bool;
+    fn nat_rust_keyword_rest_advance(cursor: *mut c_void);
+    fn nat_rust_keyword_rest_insert(
+        env: *mut c_void,
+        result: *mut c_void,
+        key: Value,
+        value: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+}
+
+unsafe fn keyword_list_contains(key: Value, list: *const *mut c_void, len: usize) -> bool {
+    let mut index = 0usize;
+    while index < len {
+        let name = unsafe { list.wrapping_add(index).read() };
+        if key.to_bits() == name as usize as u64 {
+            return true;
+        }
+        index = index.wrapping_add(1);
+    }
+    false
 }
 
 /// # Safety
@@ -178,18 +204,41 @@ extern "C" {
 /// Both name lists contain live symbol pointers for their stated lengths.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_keyword_declared(key: Value, names: &KeywordNames) -> bool {
-    let contains = |list: *const *mut c_void, len| {
-        let mut index = 0usize;
-        while index < len {
-            let name = unsafe { list.wrapping_add(index).read() };
-            if key.to_bits() == name as usize as u64 {
-                return true;
+    unsafe {
+        keyword_list_contains(key, names.required, names.required_len)
+            || keyword_list_contains(key, names.optional, names.optional_len)
+    }
+}
+
+/// # Safety
+///
+/// The cursor, result, environment, and output slots remain live across
+/// insertion. The exclusion list contains live symbol pointers.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_build_keyword_rest(
+    env: *mut c_void,
+    cursor: *mut c_void,
+    result: *mut c_void,
+    excluded: *const *mut c_void,
+    excluded_len: usize,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let mut key = Value::NIL;
+    let mut value = Value::NIL;
+    while unsafe { nat_rust_keyword_rest_entry(cursor, &mut key, &mut value) } {
+        if !unsafe { keyword_list_contains(key, excluded, excluded_len) } {
+            let status = unsafe {
+                nat_rust_keyword_rest_insert(env, result, key, value, native_exception, payload)
+            };
+            if !matches!(status, Status::Ok) {
+                return status;
             }
-            index = index.wrapping_add(1);
         }
-        false
-    };
-    contains(names.required, names.required_len) || contains(names.optional, names.optional_len)
+        // Insertion can invoke Ruby, so advance after it returns.
+        unsafe { nat_rust_keyword_rest_advance(cursor) };
+    }
+    Status::Ok
 }
 
 /// # Safety
