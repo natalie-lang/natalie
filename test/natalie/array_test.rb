@@ -2129,6 +2129,70 @@ describe 'array' do
       o2 = Object.new
       [o1, o1, o2].uniq.should == [o1, o2]
     end
+
+    it 'does not call the block for a singleton' do
+      [1].uniq { raise 'unexpected yield' }.should == [1]
+      [1].uniq! { raise 'unexpected yield' }.should be_nil
+    end
+
+    it 'visits elements appended by the key block' do
+      array = [1, 1]
+      seen = []
+      result =
+        array.uniq do |value|
+          seen << value
+          array << 2 if seen.size == 1
+          value
+        end
+
+      result.should == [1, 2]
+      seen.should == [1, 1, 2]
+    end
+
+    it 'does not hash or compare a colliding key again when adding it' do
+      first = Object.new
+      second = Object.new
+      calls = []
+      first.define_singleton_method(:hash) do
+        calls << :first_hash
+        42
+      end
+      second.define_singleton_method(:hash) do
+        calls << :second_hash
+        42
+      end
+      second.define_singleton_method(:eql?) do |_|
+        calls << :second_eql
+        false
+      end
+
+      [first, second].uniq.size.should == 2
+      calls.should == %i[first_hash second_hash second_eql]
+    end
+  end
+
+  describe '#uniq!' do
+    it 'preserves the receiver class and instance variables' do
+      subclass = Class.new(Array)
+      array = subclass[1, 1]
+      array.instance_variable_set(:@saved, :value)
+
+      array.uniq!.should equal(array)
+      array.class.should equal(subclass)
+      array.instance_variable_get(:@saved).should == :value
+      array.should == [1]
+    end
+
+    it 'checks whether key generation froze the receiver before replacing it' do
+      array = [1, 1]
+      -> do
+        array.uniq! do |value|
+          array.freeze
+          value
+        end
+      end.should raise_error(FrozenError)
+      array.should == [1, 1]
+    end
   end
 
   describe '#reverse' do

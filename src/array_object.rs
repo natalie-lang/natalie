@@ -15,6 +15,14 @@ enum Comparison {
 }
 
 extern "C" {
+    fn nat_rust_array_uniq_insert(
+        env: *mut c_void,
+        hash: *mut c_void,
+        key: Value,
+        item: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_array_initialize_from_array(
         env: *mut c_void,
         array: *mut c_void,
@@ -192,6 +200,40 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+}
+
+fn collect_unique(array: &ArrayHandle, block: &mut Block, hash: *mut c_void) -> RubyResult<usize> {
+    let has_block = !block.block.is_null();
+    let mut index = 0;
+    let mut count = 0usize;
+    let mut payload = 0;
+    while let Some(item) = array.get(index) {
+        let key = if has_block { block.run(&[item])? } else { item };
+        let status = unsafe {
+            nat_rust_array_uniq_insert(block.env, hash, key, item, block.native_exception, &mut payload)
+        };
+        count = count.wrapping_add(read_outcome(status, payload)? as usize);
+        index = index.wrapping_add(1);
+    }
+    Ok(count)
+}
+
+/// # Safety
+/// The array, temporary empty hash, environment, and any non-null block
+/// must stay live. Both outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_uniq(
+    env: *mut c_void,
+    block: *mut c_void,
+    native_exception: *mut c_void,
+    array: *const ArrayHandle,
+    hash: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let mut block = unsafe { Block::new(env, block, native_exception) };
+    let array = unsafe { &*array };
+    let result = collect_unique(array, &mut block, hash).map(|count| u64::from(count != array.len()));
+    unsafe { write_outcome(result, payload) }
 }
 
 fn initialize(

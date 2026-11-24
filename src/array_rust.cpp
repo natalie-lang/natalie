@@ -784,6 +784,7 @@ extern "C" Rust::Status nat_rust_array_map_in_place(Env *, Block *, std::excepti
 extern "C" Rust::Status nat_rust_array_filter(Env *, Block *, std::exception_ptr *, const ArrayHandle *, bool keep_truthy, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_filter_in_place(Env *, Block *, std::exception_ptr *, const ArrayHandle *, bool keep_truthy, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_minmax(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
+extern "C" Rust::Status nat_rust_array_uniq(Env *, Block *, std::exception_ptr *, const ArrayHandle *, HashObject *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_sort(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_sort_by(Env *, Block *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const ArrayHandle *, uint64_t *payload) noexcept;
 
@@ -1159,10 +1160,44 @@ static void sort_array(Env *env, Block *block, const ArrayHandle &copy) {
     Rust::unwrap(status, payload, native_exception);
 }
 
-static void install_sorted_array(Env *env, const ArrayHandle &receiver, const ArrayHandle &sorted) {
+static void install_array_storage(Env *env, const ArrayHandle &receiver, const ArrayHandle &source) {
     receiver.owner->assert_not_frozen(env);
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    *receiver.storage = std::move(*sorted.storage);
+    *receiver.storage = std::move(*source.storage);
+}
+
+extern "C" Rust::Status nat_rust_array_uniq_insert(Env *env, HashObject *hash, uint64_t key, uint64_t item, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return hash->put_if_absent(env, nat_llvm_unpack(key), nat_llvm_unpack(item)); }, native_exception, payload);
+}
+
+static bool collect_unique(Env *env, Block *block, const ArrayHandle &array, HashObject *hash) {
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_array_uniq(env, block, &native_exception, &array, hash, &payload);
+    return Rust::unwrap(status, payload, native_exception) != 0;
+}
+
+Value ArrayObject::uniq(Env *env, Block *block) {
+    if (size() < 2)
+        return ArrayObject::create(m_vector);
+
+    auto *hash = HashObject::create();
+    collect_unique(env, block, { this, &m_vector }, hash);
+    return hash->values(env);
+}
+
+Value ArrayObject::uniq_in_place(Env *env, Block *block) {
+    assert_not_frozen(env);
+    if (size() < 2)
+        return Value::nil();
+
+    auto *hash = HashObject::create();
+    ArrayHandle receiver { this, &m_vector };
+    if (!collect_unique(env, block, receiver, hash))
+        return Value::nil();
+
+    auto *values = hash->values(env).as_array();
+    install_array_storage(env, receiver, { values, &values->m_vector });
+    return this;
 }
 
 Value ArrayObject::sort(Env *env, Block *block) {
@@ -1181,7 +1216,7 @@ Value ArrayObject::sort_in_place(Env *env, Block *block) {
     auto *copy = ArrayObject::create(m_vector);
     ArrayHandle sorted { copy, &copy->m_vector };
     sort_array(env, block, sorted);
-    install_sorted_array(env, { this, &m_vector }, sorted);
+    install_array_storage(env, { this, &m_vector }, sorted);
     return this;
 }
 
@@ -1205,7 +1240,7 @@ Value ArrayObject::sort_by_in_place(Env *env, Block *block) {
     uint64_t payload;
     auto status = nat_rust_array_sort_by(env, block, &native_exception, &receiver, &sorted, &cached_keys, &payload);
     Rust::unwrap(status, payload, native_exception);
-    install_sorted_array(env, receiver, sorted);
+    install_array_storage(env, receiver, sorted);
     return this;
 }
 

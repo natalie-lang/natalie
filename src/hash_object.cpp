@@ -11,7 +11,9 @@ size_t HashKeyHandler<Natalie::HashKey *>::hash(Natalie::HashKey *key) {
 
 // this is used by the hashmap library to compare keys
 bool HashKeyHandler<Natalie::HashKey *>::compare(Natalie::HashKey *a, Natalie::HashKey *b, void *env) {
-    assert(env);
+    // Insertion of a known-absent key does not compare the bucket again.
+    if (!env)
+        return false;
 
     if (Natalie::Object::object_id(a->key) == Natalie::Object::object_id(b->key) && a->hash == b->hash)
         return true;
@@ -108,6 +110,24 @@ void HashObject::put(Env *env, Value key, Value val) {
         auto *key_container = key_list_append(env, key, hash, val);
         m_hashmap.put(key_container, val, env);
     }
+}
+
+bool HashObject::put_if_absent(Env *env, Value key, Value val) {
+    NAT_GC_GUARD_VALUE(key);
+    NAT_GC_GUARD_VALUE(val);
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+
+    assert_not_frozen(env);
+    HashKey lookup;
+    lookup.key = key;
+    lookup.hash = generate_key_hash(env, key);
+    if (m_hashmap.find_item(&lookup, lookup.hash, env))
+        return false;
+    if (m_is_iterating)
+        env->raise("RuntimeError", "can't add a new key into hash during iteration");
+
+    m_hashmap.put(key_list_append(env, key, lookup.hash, val), val);
+    return true;
 }
 
 Optional<Value> HashObject::remove(Env *env, Value key) {

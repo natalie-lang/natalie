@@ -484,36 +484,6 @@ Value ArrayObject::cycle(Env *env, Optional<Value> count, Block *block) {
     return method_info.method()->call(env, this, { std::move(args) }, block);
 }
 
-Value ArrayObject::uniq(Env *env, Block *block) {
-    ArrayObject *copy = ArrayObject::create(m_vector);
-    copy->uniq_in_place(env, block);
-    return copy;
-}
-
-Value ArrayObject::uniq_in_place(Env *env, Block *block) {
-    this->assert_not_frozen(env);
-
-    auto hash = HashObject::create();
-    for (auto item : *this) {
-        Value key = item;
-        if (block) {
-            key = block->run(env, { item }, nullptr);
-        }
-        if (!hash->has_key(env, key)) {
-            hash->put(env, key, item);
-        }
-    }
-
-    ArrayObject *values = hash->values(env).as_array();
-
-    if (m_vector.size() == values->size())
-        return Value::nil();
-
-    *this = std::move(*values);
-
-    return this;
-}
-
 Value ArrayObject::hash(Env *env) {
     TM::RecursionGuard guard { this };
     return guard.run([&](bool is_recursive) {

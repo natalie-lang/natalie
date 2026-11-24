@@ -103,6 +103,8 @@ public:
     Value set_default(Env *, Value);
 
     void put(Env *, Value, Value);
+    // Internal insertion that preserves the first value and keeps keys as given.
+    bool put_if_absent(Env *, Value, Value);
     Optional<Value> remove(Env *, Value);
     Value clear(Env *);
 
