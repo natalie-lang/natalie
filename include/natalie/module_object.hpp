@@ -19,6 +19,7 @@ namespace Natalie {
 namespace Rust {
     struct ClassVariables;
     struct Constants;
+    struct MethodTable;
 }
 
 using namespace TM;
@@ -73,8 +74,8 @@ public:
 
     // Virtual accessors that an IClassObject overrides to forward to its wrapped module.
     // For all non-iclass modules these return the module's own storage.
-    virtual TM::Hashmap<SymbolObject *, MethodInfo> &methods_table() { return m_methods; }
-    virtual const TM::Hashmap<SymbolObject *, MethodInfo> &methods_table() const { return m_methods; }
+    virtual const Rust::MethodTable *methods_table() const { return m_methods; }
+    ArrayObject *snapshot_method_names(uint32_t visibility_mask) const;
     virtual Rust::Constants *&constants_table() { return m_constants; }
     virtual const Rust::Constants *constants_table() const { return m_constants; }
     virtual Rust::ClassVariables *&class_vars_table() { return m_class_vars; }
@@ -263,7 +264,7 @@ protected:
     ModuleObject *m_owner { nullptr };
     TM::Hashmap<SymbolObject *, MethodInfo> m_method_cache {};
     int m_method_cache_version { 0 };
-    TM::Hashmap<SymbolObject *, MethodInfo> m_methods {};
+    Rust::MethodTable *m_methods { nullptr };
     Rust::ClassVariables *m_class_vars { nullptr };
     // Every iclass currently wrapping this module in some other class's super chain.
     // Used to propagate late includes/prepends back into already-including classes.

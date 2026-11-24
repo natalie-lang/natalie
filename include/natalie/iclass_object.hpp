@@ -31,8 +31,7 @@ public:
         return m_wrapped_module && m_wrapped_module->type() == Object::Type::Class;
     }
 
-    TM::Hashmap<SymbolObject *, MethodInfo> &methods_table() override;
-    const TM::Hashmap<SymbolObject *, MethodInfo> &methods_table() const override;
+    const Rust::MethodTable *methods_table() const override;
     Rust::Constants *&constants_table() override;
     const Rust::Constants *constants_table() const override;
     Rust::ClassVariables *&class_vars_table() override;

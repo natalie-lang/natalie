@@ -1343,13 +1343,14 @@ Value KernelModule::singleton_methods(Env *env, Value self, Optional<Value> recu
     auto result = ArrayObject::create();
     ClassObject *klass = self->singleton_class();
     if (!klass) return result;
+    constexpr uint32_t visible = (1u << static_cast<unsigned>(MethodVisibility::Public))
+        | (1u << static_cast<unsigned>(MethodVisibility::Protected));
     do {
-        for (auto pair : klass->methods_table()) {
-            auto vis = pair.second.visibility();
-            if (vis == MethodVisibility::Public || vis == MethodVisibility::Protected) {
-                if (!result->include(env, pair.first))
-                    result->push(pair.first);
-            }
+        ArrayObject *volatile names = klass->snapshot_method_names(visible);
+        for (size_t index = 0; index < names->size(); ++index) {
+            auto name = names->at(index);
+            if (!result->include(env, name))
+                result->push(name);
         }
         if (!recur) break;
         klass = klass->chain_super();

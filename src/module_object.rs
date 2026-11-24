@@ -1,7 +1,7 @@
 use crate::{
     class_variables::{self, ClassVariables},
     instance_variables::SymbolTable,
-    lexical_scope, Status, Value,
+    lexical_scope, method::MethodTable, Status, Value,
 };
 use core::ffi::c_void;
 
@@ -14,8 +14,7 @@ pub(crate) struct MethodNode {
 }
 
 extern "C" {
-    fn nat_rust_start_method_names(list: *mut c_void, module: *mut c_void);
-    fn nat_rust_next_method_name(list: *mut c_void) -> *mut c_void;
+    fn nat_rust_methods_table(module: *mut c_void) -> *const c_void;
     fn nat_rust_reflected_method_visibility(
         list: *mut c_void,
         name: *mut c_void,
@@ -75,15 +74,23 @@ pub(crate) unsafe extern "C" fn nat_rust_collect_method_names(
     native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
+    let mut seen = SymbolTable::new(16);
     let mut module = receiver;
     while !module.is_null() {
         let mut owner = core::ptr::null_mut();
         let next = unsafe { nat_rust_read_ancestor(module, &mut owner) };
         // A prepended receiver still owns the table of locally listed names.
-        if module == receiver || !owner.is_null() {
-            unsafe { nat_rust_start_method_names(list, module) };
-            let mut name = unsafe { nat_rust_next_method_name(list) };
-            while !name.is_null() {
+        let table = if module == receiver || !owner.is_null() {
+            unsafe { nat_rust_methods_table(module) }.cast::<MethodTable>()
+        } else {
+            core::ptr::null()
+        };
+        if let Some(table) = unsafe { table.as_ref() } {
+            for entry in table.entries() {
+                let name = unsafe { (*entry).name };
+                if !seen.insert(name, ()).1 {
+                    continue;
+                }
                 let mut visibility = 0;
                 let status = unsafe {
                     nat_rust_reflected_method_visibility(
@@ -101,7 +108,6 @@ pub(crate) unsafe extern "C" fn nat_rust_collect_method_names(
                         return status;
                     }
                 }
-                name = unsafe { nat_rust_next_method_name(list) };
             }
         }
         if !include_super {

@@ -1,8 +1,140 @@
 use crate::{
-    args::nat_rust_argc_matches, exception_object::{is_return_jump, matches_jump}, nat_rust_visit_cell,
+    args::nat_rust_argc_matches, exception_object::{is_return_jump, matches_jump},
+    instance_variables::{allocate, SymbolTable}, nat_rust_append_symbol, nat_rust_visit_cell,
     nat_rust_visit_value, Status, Value,
 };
 use core::ffi::{c_char, c_int, c_void, CStr};
+use core::ptr::null_mut;
+
+// A present entry without a method is an explicit undef. The visibility tag
+// matches MethodVisibility in the native runtime.
+#[derive(Clone, Copy)]
+pub(crate) struct TableMethod {
+    method: *mut c_void,
+    visibility: u32,
+}
+
+pub(crate) type MethodTable = SymbolTable<TableMethod>;
+
+extern "C" {
+    fn free(address: *mut c_void);
+}
+
+// The native module owns the table pointer and serializes access with the GC
+// lock. The GC owns method cells, including those referenced by copied tables.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_method_table_drop(table: *mut MethodTable) {
+    if !table.is_null() {
+        unsafe {
+            table.drop_in_place();
+            free(table.cast());
+        }
+    }
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_method_table_copy(
+    source: *const MethodTable,
+) -> *mut MethodTable {
+    unsafe { source.as_ref() }.map_or(null_mut(), |source| allocate(source.copy()))
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_method_table_get(
+    table: *const MethodTable,
+    name: *mut c_void,
+    method: *mut *mut c_void,
+    visibility: *mut u32,
+) -> bool {
+    let Some(table) = (unsafe { table.as_ref() }) else { return false };
+    let Some(entry) = (unsafe { table.find(name).as_ref() }) else { return false };
+    unsafe {
+        method.write(entry.value.method);
+        visibility.write(entry.value.visibility);
+    }
+    true
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_method_table_set(
+    owner: *mut *mut MethodTable,
+    name: *mut c_void,
+    method: *mut c_void,
+    visibility: u32,
+) {
+    if unsafe { owner.read() }.is_null() {
+        unsafe { owner.write(allocate(MethodTable::new(32))) };
+    }
+    let value = TableMethod { method, visibility };
+    let (entry, inserted) = unsafe { (*owner.read()).insert(name, value) };
+    if !inserted {
+        unsafe { (*entry).value = value };
+    }
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_method_table_remove(
+    table: *mut MethodTable,
+    name: *mut c_void,
+) -> bool {
+    let Some(table) = (unsafe { table.as_mut() }) else { return false };
+    let entry = table.unlink(name);
+    if entry.is_null() {
+        return false;
+    }
+    unsafe { free(entry.cast()) };
+    true
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_snapshot_method_names(
+    table: *const MethodTable,
+    visibility_mask: u32,
+    result: *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let Some(table) = (unsafe { table.as_ref() }) else { return Status::Ok };
+    for entry in table.entries() {
+        let entry = unsafe { &*entry };
+        let visibility = match entry.value.visibility {
+            0 => 1,
+            1 => 2,
+            2 => 4,
+            _ => 0,
+        };
+        if visibility & visibility_mask == 0 {
+            continue;
+        }
+        let status = unsafe { nat_rust_append_symbol(result, entry.name, native_exception, payload) };
+        if !matches!(status, Status::Ok) {
+            return status;
+        }
+    }
+    Status::Ok
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_trace_method_table(
+    table: *const MethodTable,
+    visitor: *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let Some(table) = (unsafe { table.as_ref() }) else { return Status::Ok };
+    for entry in table.entries() {
+        let (name, method) = unsafe { ((*entry).name, (*entry).value.method) };
+        let status = unsafe { nat_rust_visit_cell(visitor, name, native_exception, payload) };
+        if !matches!(status, Status::Ok) {
+            return status;
+        }
+        let status = unsafe { nat_rust_visit_cell(visitor, method, native_exception, payload) };
+        if !matches!(status, Status::Ok) {
+            return status;
+        }
+    }
+    Status::Ok
+}
 
 // The native Method cell supplies inline storage for these GC references.
 pub(crate) struct MethodReferences {

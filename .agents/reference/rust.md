@@ -158,8 +158,10 @@ boundary.
 - Module comparisons, `Module#include?`, and `Module#ancestors` use the Rust
   ancestor walk. The bridge reads chain nodes and fills Ruby arrays.
 - Method listings walk the same chain in Rust and select names by their
-  effective visibility. The bridge supplies table cursors, tracks visited
-  symbols by identity, and reuses the normal method lookup.
+  effective visibility. Rust owns the symbol-keyed method tables, copies
+  their entries, and traces their method cells. Included modules share the
+  owning module's table. Listings track visited symbols in Rust and use
+  the normal method lookup for effective visibility.
 - `Module#constants` walks the receiver and inherited constant tables in
   Rust. `Module.nesting` walks the caller's lexical chain and uses the same
   module appender as `Module#ancestors`.

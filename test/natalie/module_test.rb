@@ -150,6 +150,39 @@ describe 'Module' do
     end
   end
 
+  describe '#instance_methods' do
+    it 'copies methods independently and shares mutations with including classes' do
+      mod = Module.new
+      parent =
+        Class.new do
+          def copied_method_0
+            :parent
+          end
+        end
+      including_class = Class.new(parent) { include mod }
+      instance = including_class.new
+      names = 80.times.map { |index| :"copied_method_#{index}" }
+      names.each_with_index { |name, index| mod.define_method(name) { index } }
+      copy = mod.dup
+      copy.instance_methods(false).should == mod.instance_methods(false)
+      instance.public_send(names.last).should == 79
+
+      names.drop(8).each { |name| mod.send(:remove_method, name) }
+      instance.respond_to?(names.last).should be_false
+      mod.send(:private, names[1])
+      mod.private_instance_methods(false).should include(names[1])
+      instance.respond_to?(names[1]).should be_false
+      mod.send(:undef_method, names.first)
+      instance.respond_to?(names.first).should be_false
+      mod.send(:remove_method, names.first)
+      instance.public_send(names.first).should == :parent
+
+      GC.start
+      copy_instance = Class.new { include copy }.new
+      names.each_with_index { |name, index| copy_instance.public_send(name).should == index }
+    end
+  end
+
   describe '#class_variables' do
     it 'lists the receiver first and preserves prepend chain order when requested' do
       parent = Class.new

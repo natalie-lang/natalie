@@ -17,11 +17,7 @@ IClassObject *IClassObject::create(ModuleObject *wrapped, ClassObject *super) {
     return new IClassObject(wrapped, super);
 }
 
-TM::Hashmap<SymbolObject *, MethodInfo> &IClassObject::methods_table() {
-    return m_wrapped_module->methods_table();
-}
-
-const TM::Hashmap<SymbolObject *, MethodInfo> &IClassObject::methods_table() const {
+const Rust::MethodTable *IClassObject::methods_table() const {
     return m_wrapped_module->methods_table();
 }
 

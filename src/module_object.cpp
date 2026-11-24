@@ -3,7 +3,6 @@
 #include "natalie/llvm_runtime.hpp"
 #include "natalie/rust_runtime.hpp"
 #include "tm/owned_ptr.hpp"
-#include <optional>
 
 namespace Natalie {
 
@@ -18,6 +17,13 @@ extern "C" void nat_rust_cvar_table_drop(Rust::ClassVariables *) noexcept;
 extern "C" Rust::ClassVariables *nat_rust_cvar_table_copy(const Rust::ClassVariables *) noexcept;
 extern "C" void nat_rust_cvar_table_remove(Rust::ClassVariables *, SymbolObject *) noexcept;
 extern "C" Rust::Status nat_rust_trace_cvars(const Rust::ClassVariables *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" void nat_rust_method_table_drop(Rust::MethodTable *) noexcept;
+extern "C" Rust::MethodTable *nat_rust_method_table_copy(const Rust::MethodTable *) noexcept;
+extern "C" bool nat_rust_method_table_get(const Rust::MethodTable *, SymbolObject *, Method **, uint32_t *) noexcept;
+extern "C" void nat_rust_method_table_set(Rust::MethodTable **, SymbolObject *, Method *, uint32_t) noexcept;
+extern "C" bool nat_rust_method_table_remove(Rust::MethodTable *, SymbolObject *) noexcept;
+extern "C" Rust::Status nat_rust_snapshot_method_names(const Rust::MethodTable *, uint32_t, ArrayObject *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_trace_method_table(const Rust::MethodTable *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
 ModuleObject::ModuleObject()
     : ModuleObject { Object::Type::Module, GlobalEnv::the()->Module() } { }
@@ -33,15 +39,16 @@ ModuleObject::ModuleObject(Type type, ClassObject *klass)
 ModuleObject::ModuleObject(const ModuleObject &other)
     : Object { other.type(), other.klass() }
     , m_superclass { other.m_superclass }
-    , m_owner { other.m_owner }
-    , m_methods { other.m_methods } {
+    , m_owner { other.m_owner } {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     m_constants = nat_rust_const_table_copy(other.m_constants);
+    m_methods = nat_rust_method_table_copy(other.m_methods);
     m_class_vars = nat_rust_cvar_table_copy(other.m_class_vars);
 }
 
 ModuleObject::~ModuleObject() {
     nat_rust_const_table_drop(m_constants);
+    nat_rust_method_table_drop(m_methods);
     nat_rust_cvar_table_drop(m_class_vars);
 }
 
@@ -591,7 +598,7 @@ SymbolObject *ModuleObject::undefine_method(Env *env, SymbolObject *name) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
     GlobalEnv::the()->increment_method_cache_version();
-    m_methods.put(name, MethodInfo(MethodVisibility::Public), env);
+    nat_rust_method_table_set(&m_methods, name, nullptr, static_cast<uint32_t>(MethodVisibility::Public));
     return name;
 }
 
@@ -599,13 +606,21 @@ void ModuleObject::define_method(Env *env, SymbolObject *name, Method *method, M
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
     GlobalEnv::the()->increment_method_cache_version();
-    m_methods.put(name, MethodInfo(visibility, method), env);
+    nat_rust_method_table_set(&m_methods, name, method, static_cast<uint32_t>(visibility));
 }
 
 struct MethodLookup {
-    Env *env;
     MethodInfo candidate;
 };
+
+static MethodInfo read_method_table(const Rust::MethodTable *table, SymbolObject *name) {
+    Method *method;
+    uint32_t visibility;
+    if (!nat_rust_method_table_get(table, name, &method, &visibility))
+        return {};
+    auto access = static_cast<MethodVisibility>(visibility);
+    return method ? MethodInfo(access, method) : MethodInfo(access);
+}
 
 // Keep this layout in sync with MethodNode in src/module_object.rs.
 struct MethodNode {
@@ -618,7 +633,7 @@ extern "C" Rust::Status nat_rust_find_method(MethodLookup *, ModuleObject *, Sym
 
 extern "C" Rust::Status nat_rust_read_method_node(MethodLookup *lookup, ModuleObject *module, SymbolObject *name, MethodNode *node, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
-        lookup->candidate = module->is_origin_hollow() ? MethodInfo {} : module->methods_table().get(name, lookup->env);
+        lookup->candidate = module->is_origin_hollow() ? MethodInfo {} : read_method_table(module->methods_table(), name);
         *node = {
             module->chain_super(),
             lookup->candidate.is_defined() ? lookup->candidate.method() : nullptr,
@@ -641,7 +656,7 @@ MethodInfo ModuleObject::find_method(Env *env, SymbolObject *method_name, Module
     }
 
     auto anchor_name = after_method ? SymbolObject::intern(after_method->name()) : nullptr;
-    MethodLookup lookup { env, {} };
+    MethodLookup lookup {};
     ModuleObject *matched = nullptr;
     std::exception_ptr native_exception;
     uint64_t payload = NIL_VALUE;
@@ -707,35 +722,30 @@ enum ReflectedMethodVisibility : uint8_t {
     ReflectedPublic = 1 << static_cast<unsigned>(MethodVisibility::Public),
 };
 
-using MethodTable = TM::Hashmap<SymbolObject *, MethodInfo>;
-
 struct MethodList {
     Env *env;
     ModuleObject *receiver;
-    TM::Hashmap<SymbolObject *, bool> seen;
-    std::optional<MethodTable::iterator<MethodTable>> cursor;
 };
 
-extern "C" void nat_rust_start_method_names(MethodList *list, ModuleObject *module) noexcept {
-    list->cursor.emplace(module->methods_table().begin());
+extern "C" const Rust::MethodTable *nat_rust_methods_table(const ModuleObject *module) noexcept {
+    return module->methods_table();
 }
 
-extern "C" SymbolObject *nat_rust_next_method_name(MethodList *list) noexcept {
-    auto *name = list->cursor->key();
-    if (name)
-        ++*list->cursor;
-    return name;
+ArrayObject *ModuleObject::snapshot_method_names(uint32_t visibility_mask) const {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    const ModuleObject *volatile owner = this;
+    auto *result = ArrayObject::create();
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_snapshot_method_names(owner->methods_table(), visibility_mask, result, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
+    return result;
 }
 
 extern "C" Rust::Status nat_rust_reflected_method_visibility(MethodList *list, SymbolObject *name, uint8_t *visibility, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
-        *visibility = 0;
-        if (!list->seen.get(name)) {
-            list->seen.put(name, true);
-            auto info = list->receiver->find_method(list->env, name);
-            if (info.is_defined())
-                *visibility = 1 << static_cast<unsigned>(info.visibility());
-        }
+        auto info = list->receiver->find_method(list->env, name);
+        *visibility = info.is_defined() ? 1 << static_cast<unsigned>(info.visibility()) : 0;
         return Rust::Status::Ok;
     },
         native_exception, payload);
@@ -746,7 +756,7 @@ extern "C" Rust::Status nat_rust_collect_method_names(MethodList *, ModuleObject
 static Value collect_method_names(Env *env, ModuleObject *module, Optional<Value> inherit, uint8_t visibility) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     auto *result = ArrayObject::create();
-    MethodList list { env, module, {}, {} };
+    MethodList list { env, module };
     std::exception_ptr native_exception;
     uint64_t payload = 0;
     auto status = nat_rust_collect_method_names(&list, module, !inherit || inherit->is_truthy(), visibility, result, &native_exception, &payload);
@@ -1160,7 +1170,7 @@ void ModuleObject::set_method_visibility(Env *env, SymbolObject *name, MethodVis
     auto method_info = find_method(env, name, &matching_class_or_module);
     assert_method_defined(env, name, method_info);
     GlobalEnv::the()->increment_method_cache_version();
-    m_methods.put(name, MethodInfo(visibility, method_info.method()));
+    nat_rust_method_table_set(&m_methods, name, method_info.method(), static_cast<uint32_t>(visibility));
 }
 
 Value ModuleObject::module_function(Env *env, Args &&args) {
@@ -1178,7 +1188,7 @@ Value ModuleObject::module_function(Env *env, Args &&args) {
             auto singleton = Object::singleton_class(env, this);
             singleton->define_method(env, name, Method::from_other(name->string(), singleton, method), MethodVisibility::Public);
             GlobalEnv::the()->increment_method_cache_version();
-            m_methods.put(name, MethodInfo(MethodVisibility::Private, method));
+            nat_rust_method_table_set(&m_methods, name, method, static_cast<uint32_t>(MethodVisibility::Private));
             result.push(name);
         }
     } else {
@@ -1251,11 +1261,10 @@ Value ModuleObject::alias_method(Env *env, Value new_name_value, Value old_name_
 Value ModuleObject::remove_method(Env *env, Args &&args) {
     for (size_t i = 0; i < args.size(); ++i) {
         auto name = args[i].to_symbol(env, Value::Conversion::Strict);
-        auto method = m_methods.get(name, env);
-        if (!method)
+        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+        if (!nat_rust_method_table_remove(m_methods, name))
             env->raise_name_error(name, "method `{}' not defined in {}", name->string(), this->inspect_module());
         GlobalEnv::the()->increment_method_cache_version();
-        m_methods.remove(name, env);
     }
     return this;
 }
@@ -1305,9 +1314,11 @@ void ModuleObject::visit_children(Visitor &visitor) const {
         auto status = nat_rust_trace_constant_table(m_constants, &visitor, &native_exception, &payload);
         Rust::unwrap(status, payload, native_exception);
     }
-    for (auto pair : m_methods) {
-        visitor.visit(pair.first);
-        pair.second.visit_children(visitor);
+    if (m_methods) {
+        std::exception_ptr native_exception;
+        uint64_t payload = 0;
+        auto status = nat_rust_trace_method_table(m_methods, &visitor, &native_exception, &payload);
+        Rust::unwrap(status, payload, native_exception);
     }
     for (auto pair : m_method_cache) {
         visitor.visit(pair.first);
