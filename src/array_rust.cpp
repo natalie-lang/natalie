@@ -132,6 +132,93 @@ Value ArrayObject::rotate_in_place(Env *env, Optional<Value> value) {
     return this;
 }
 
+Value ArrayObject::ref(Env *env, Value index, Optional<Value> length) {
+    return slice(env, index, length, false);
+}
+
+Value ArrayObject::slice_in_place(Env *env, Value index, Optional<Value> length) {
+    assert_not_frozen(env);
+    return slice(env, index, length, true);
+}
+
+enum class ArraySliceEnd : uint8_t {
+    Length = 0,
+    Inclusive = 1,
+    Exclusive = 2,
+};
+
+struct ArraySliceBounds {
+    size_t start;
+    size_t count;
+};
+
+enum class ArraySliceResult : uint8_t {
+    Invalid = 0,
+    Valid = 1,
+    Overflow = 2,
+};
+
+extern "C" ArraySliceResult nat_rust_array_slice_bounds(size_t, int64_t, int64_t, ArraySliceEnd, bool remove, ArraySliceBounds *) noexcept;
+
+Value ArrayObject::slice(Env *env, Value index_obj, Optional<Value> length, bool remove) {
+    auto extract = [&](nat_int_t start, nat_int_t end, ArraySliceEnd end_kind) -> Value {
+        std::unique_lock<std::recursive_mutex> lock(g_gc_recursive_mutex);
+        ArraySliceBounds bounds;
+        auto status = nat_rust_array_slice_bounds(size(), start, end, end_kind, remove, &bounds);
+        if (status == ArraySliceResult::Invalid)
+            return Value::nil();
+        if (status == ArraySliceResult::Overflow) {
+            lock.unlock();
+            env->raise("ArgumentError", "array size too big");
+        }
+        if (remove && bounds.count != 0 && is_frozen()) {
+            lock.unlock();
+            assert_not_frozen(env);
+        }
+
+        auto *result = ArrayObject::create();
+        result->m_vector.concat_slice(m_vector, bounds.start, bounds.count);
+        if (remove)
+            m_vector.erase_range(bounds.start, bounds.start + bounds.count);
+        return result;
+    };
+
+    if (length) {
+        auto start = IntegerMethods::convert_to_nat_int_t(env, index_obj);
+        auto count = IntegerMethods::convert_to_nat_int_t(env, length.value());
+        return extract(start, count, ArraySliceEnd::Length);
+    }
+
+    if (index_obj.is_range()) {
+        auto *range = index_obj.as_range();
+        auto begin = range->begin();
+        auto end = range->end();
+        auto start = begin.is_nil() ? 0 : IntegerMethods::convert_to_nat_int_t(env, begin);
+        auto stop = end.is_nil() ? static_cast<nat_int_t>(size()) : IntegerMethods::convert_to_nat_int_t(env, end);
+        return extract(start, stop, range->exclude_end() ? ArraySliceEnd::Exclusive : ArraySliceEnd::Inclusive);
+    }
+
+    if (!remove && index_obj.is_enumerator_arithmetic_sequence())
+        return slice_sequence(env, index_obj);
+
+    if (!remove)
+        return at(env, index_obj);
+
+    auto offset = IntegerMethods::convert_to_nat_int_t(env, index_obj);
+    std::unique_lock<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    auto index = _resolve_index(offset);
+    if (index < 0)
+        return Value::nil();
+    if (is_frozen()) {
+        lock.unlock();
+        assert_not_frozen(env);
+    }
+
+    auto value = m_vector[index];
+    m_vector.remove(index);
+    return value;
+}
+
 nat_int_t ArrayObject::_resolve_index(nat_int_t index) const {
     return nat_rust_array_resolve_index(size(), index);
 }

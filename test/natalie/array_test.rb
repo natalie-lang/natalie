@@ -2090,6 +2090,19 @@ describe 'array' do
   end
 
   describe '#slice' do
+    it 'uses the receiver after the start argument is coerced' do
+      array = [1, 2, 3]
+      start = Object.new
+      start.define_singleton_method(:to_int) do
+        array.clear
+        array << :new
+        0
+      end
+
+      array.slice(start, 2).should == [:new]
+      array.should == [:new]
+    end
+
     it 'returns the item at the given index' do
       a = [1, 2, 3, 4, 5, 6]
       a.slice(0).should == 1
@@ -2168,6 +2181,24 @@ describe 'array' do
   end
 
   describe '#slice!' do
+    it 'raises before removing elements when the requested endpoint overflows' do
+      array = [1, 2, 3]
+      -> { array.slice!(1, 9_223_372_036_854_775_807) }.should raise_error(ArgumentError, 'array size too big')
+      array.should == [1, 2, 3]
+    end
+
+    it 'checks whether the start argument froze the receiver' do
+      array = [1, 2, 3]
+      start = Object.new
+      start.define_singleton_method(:to_int) do
+        array.freeze
+        0
+      end
+
+      -> { array.slice!(start, 2) }.should raise_error(FrozenError)
+      array.should == [1, 2, 3]
+    end
+
     context 'given one integer argument' do
       it 'should give nil for out of range elements' do
         a = []

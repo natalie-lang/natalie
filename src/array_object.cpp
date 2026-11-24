@@ -238,19 +238,6 @@ Value ArrayObject::sum(Env *env, Args &&args, Block *block) {
     return method_info.method()->call(env, this, std::move(args), block);
 }
 
-Value ArrayObject::ref(Env *env, Value index_obj, Optional<Value> size) {
-    if (!size) {
-        if (!index_obj.is_integer() && index_obj.respond_to(env, "to_int"_s))
-            index_obj = index_obj.send(env, "to_int"_s);
-
-        if (index_obj.is_integer())
-            return at(env, index_obj);
-    }
-
-    ArrayObject *copy = ArrayObject::create(*this);
-    return copy->slice_in_place(env, index_obj, size);
-}
-
 Value ArrayObject::refeq(Env *env, Value index_obj, Value size, Optional<Value> val_arg) {
     this->assert_not_frozen(env);
     nat_int_t start, width;
@@ -1479,154 +1466,36 @@ Value ArrayObject::product(Env *env, Args &&args, Block *block) {
     return products;
 }
 
-Value ArrayObject::slice_in_place(Env *env, Value index_obj, Optional<Value> size) {
-    this->assert_not_frozen(env);
-
-    Integer size_int;
-    if (size) {
-        index_obj = index_obj.to_int(env);
-        size_int = size->to_int(env);
-        IntegerMethods::assert_fixnum(env, size_int);
-    }
-
-    if (index_obj.is_integer()) {
-        IntegerMethods::assert_fixnum(env, index_obj.integer());
-
-        auto start = index_obj.integer().to_nat_int_t();
-
-        if (!size) {
-            start = _resolve_index(start);
-            if (start < 0 || start >= (nat_int_t)m_vector.size())
-                return Value::nil();
-
-            Value item = (*this)[start];
-            for (size_t i = start; i < this->size() - 1; i++) {
-                (*this)[i] = (*this)[i + 1];
-            }
-            m_vector.pop();
-            return item;
+Value ArrayObject::slice_sequence(Env *env, Value index_obj) {
+    auto seq = index_obj.as_enumerator_arithmetic_sequence();
+    auto *result = ArrayObject::create();
+    const auto step = IntegerMethods::convert_to_nat_int_t(env, seq->step());
+    if (step > 0) {
+        nat_int_t idx = seq->begin().is_nil() ? 0 : IntegerMethods::convert_to_nat_int_t(env, seq->begin());
+        if (idx < 0) idx = this->size() + idx;
+        nat_int_t end = seq->end().is_nil() ? this->size() : IntegerMethods::convert_to_nat_int_t(env, seq->end());
+        if (end < 0) end = this->size() + end;
+        if (seq->exclude_end()) end--;
+        while (idx <= end && static_cast<size_t>(idx) < this->size()) {
+            result->push(m_vector[idx]);
+            idx += step;
         }
-
-        auto length = size_int.to_nat_int_t();
-
-        if (length < 0)
-            return Value::nil();
-
-        if (start > (nat_int_t)m_vector.size())
-            return Value::nil();
-
-        if (start == (nat_int_t)m_vector.size())
-            return ArrayObject::create();
-
-        return _slice_in_place(start, _resolve_index(start) + length, true);
-    }
-
-    if (index_obj.is_range()) {
-        RangeObject *range = index_obj.as_range();
-        Value begin_obj = range->begin();
-        nat_int_t start;
-
-        if (begin_obj.is_nil()) {
-            start = 0;
+    } else {
+        const nat_int_t begin = seq->end().is_nil() ? 0 : IntegerMethods::convert_to_nat_int_t(env, seq->end());
+        nat_int_t idx = seq->begin().is_nil() ? this->size() : IntegerMethods::convert_to_nat_int_t(env, seq->begin());
+        if (begin < 0 && idx != 0) {
+            idx = -1; // break early
         } else {
-            start = IntegerMethods::convert_to_nat_int_t(env, begin_obj);
-        }
-
-        Value end_obj = range->end();
-
-        nat_int_t end;
-
-        if (end_obj.is_nil()) {
-            end = this->size();
-        } else {
-            end = IntegerMethods::convert_to_nat_int_t(env, end_obj);
-        }
-
-        return _slice_in_place(start, end, range->exclude_end());
-    }
-
-    if (index_obj.is_enumerator_arithmetic_sequence()) {
-        auto seq = index_obj.as_enumerator_arithmetic_sequence();
-        ArrayStorage result {};
-        const auto step = IntegerMethods::convert_to_nat_int_t(env, seq->step());
-        if (step > 0) {
-            nat_int_t idx = seq->begin().is_nil() ? 0 : IntegerMethods::convert_to_nat_int_t(env, seq->begin());
             if (idx < 0) idx = this->size() + idx;
-            nat_int_t end = seq->end().is_nil() ? this->size() : IntegerMethods::convert_to_nat_int_t(env, seq->end());
-            if (end < 0) end = this->size() + end;
-            if (seq->exclude_end()) end--;
-            while (idx <= end && static_cast<size_t>(idx) < this->size()) {
-                result.push(m_vector[idx]);
-                idx += step;
-            }
-        } else {
-            const nat_int_t begin = seq->end().is_nil() ? 0 : IntegerMethods::convert_to_nat_int_t(env, seq->end());
-            nat_int_t idx = seq->begin().is_nil() ? this->size() : IntegerMethods::convert_to_nat_int_t(env, seq->begin());
-            if (begin < 0 && idx != 0) {
-                idx = -1; // break early
-            } else {
-                if (idx < 0) idx = this->size() + idx;
-                if (seq->exclude_end()) idx--;
-            }
-            if (idx >= static_cast<nat_int_t>(this->size())) idx = this->size() - 1;
-            while (idx >= begin && idx >= 0) {
-                result.push(m_vector[idx]);
-                idx += step;
-            }
+            if (seq->exclude_end()) idx--;
         }
-        m_vector = std::move(result);
-        return this;
+        if (idx >= static_cast<nat_int_t>(this->size())) idx = this->size() - 1;
+        while (idx >= begin && idx >= 0) {
+            result->push(m_vector[idx]);
+            idx += step;
+        }
     }
-
-    return slice_in_place(env, index_obj.to_int(env), size);
-}
-
-Value ArrayObject::_slice_in_place(nat_int_t start, nat_int_t end, bool exclude_end) {
-    if (start > (nat_int_t)m_vector.size())
-        return Value::nil();
-
-    if (start == (nat_int_t)m_vector.size())
-        return ArrayObject::create();
-
-    start = _resolve_index(start);
-
-    if (start < 0)
-        return Value::nil();
-
-    if (end < 0)
-        end = _resolve_index(end);
-
-    nat_int_t length = end - start + (exclude_end ? 0 : 1);
-
-    if (length < 0)
-        length = 0;
-
-    if (length + start > (nat_int_t)this->size())
-        length = this->size() - start;
-
-    if (length < 0)
-        return Value::nil();
-
-    ArrayObject *newArr = ArrayObject::create();
-    if (length == 0) {
-        return newArr;
-    }
-
-    if (start + length > (nat_int_t)this->size()) {
-        length = this->size() - start;
-    }
-
-    newArr->m_vector.concat_slice(m_vector, start, length);
-
-    for (nat_int_t i = start + length; i < (nat_int_t)this->size(); i++) {
-        (*this)[i - length] = (*this)[i];
-    }
-
-    for (nat_int_t i = 0; i < length; i++) {
-        m_vector.pop();
-    }
-
-    return newArr;
+    return result;
 }
 
 Value ArrayObject::to_h(Env *env, Block *block) {

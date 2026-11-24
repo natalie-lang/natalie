@@ -132,6 +132,84 @@ pub(crate) extern "C" fn nat_rust_array_resolve_index(size: usize, index: i64) -
     resolve_index(size, index).map_or(-1, |index| index as i64)
 }
 
+// These tags match ArraySliceEnd in the C++ entry point.
+const SLICE_LENGTH: u8 = 0;
+const SLICE_INCLUSIVE: u8 = 1;
+const SLICE_EXCLUSIVE: u8 = 2;
+
+#[repr(C)]
+pub(crate) struct SliceBounds {
+    start: usize,
+    count: usize,
+}
+
+#[repr(u8)]
+pub(crate) enum SliceResult {
+    Invalid = 0,
+    Valid = 1,
+    Overflow = 2,
+}
+
+fn slice_bounds(
+    size: usize,
+    start: i64,
+    end: i64,
+    end_kind: u8,
+    remove: bool,
+) -> Result<SliceBounds, SliceResult> {
+    let start = if start == size as i64 {
+        size
+    } else {
+        resolve_index(size, start).ok_or(SliceResult::Invalid)?
+    };
+    let length = match end_kind {
+        SLICE_LENGTH => {
+            if end < 0 {
+                return Err(SliceResult::Invalid);
+            }
+            end
+        }
+        SLICE_INCLUSIVE | SLICE_EXCLUSIVE => {
+            let end = if end < 0 {
+                end.wrapping_add(size as i64)
+            } else {
+                end
+            };
+            // MRI forms the signed exclusive endpoint before clamping length.
+            end.wrapping_add(i64::from(end_kind == SLICE_INCLUSIVE))
+                .wrapping_sub(start as i64)
+                .max(0)
+        }
+        _ => return Err(SliceResult::Invalid),
+    };
+    if remove && (start as i64).checked_add(length).is_none() {
+        return Err(SliceResult::Overflow);
+    }
+    let count = (length as u64).min(size.wrapping_sub(start) as u64) as usize;
+    Ok(SliceBounds { start, count })
+}
+
+/// # Safety
+///
+/// The caller must supply a storage length and a writable bounds slot.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_slice_bounds(
+    size: usize,
+    start: i64,
+    end: i64,
+    end_kind: u8,
+    remove: bool,
+    bounds: *mut SliceBounds,
+) -> SliceResult {
+    match slice_bounds(size, start, end, end_kind, remove) {
+        Ok(slice) => {
+            unsafe { bounds.write(slice) };
+            SliceResult::Valid
+        }
+        Err(result) => result,
+    }
+}
+
 /// # Safety
 ///
 /// The descriptor and its initialized elements must be live during lookup.

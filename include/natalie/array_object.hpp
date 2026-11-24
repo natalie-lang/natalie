@@ -277,7 +277,8 @@ private:
 
     nat_int_t _resolve_index(nat_int_t) const;
     bool _flatten_in_place(Env *, nat_int_t depth, Hashmap<ArrayObject *> visited_arrays = Hashmap<ArrayObject *> {});
-    Value _slice_in_place(nat_int_t start, nat_int_t end, bool exclude_end);
+    Value slice(Env *, Value, Optional<Value> length, bool remove);
+    Value slice_sequence(Env *, Value);
     Value find_index(Env *, Optional<Value>, Block *, bool = false);
     bool include_eql(Env *, Value);
 };
