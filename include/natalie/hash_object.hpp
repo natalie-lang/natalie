@@ -27,7 +27,6 @@ struct HashKey : public Cell {
 
     Value key() const;
     Value val() const;
-    void set_val(Value);
 
     void visit_children(Visitor &) const override final;
 
@@ -214,10 +213,9 @@ private:
 
     HashObject &operator=(HashObject &&);
 
-    void key_list_remove_node(HashKey *);
-    void insert_entry(Value, nat_int_t, Value);
-    HashKey *find_entry(Env *, Value, size_t);
-    nat_int_t generate_key_hash(Env *, Value) const;
+    Optional<Value> key_lookup(Env *, Value, bool remove);
+    bool store_entry(Env *, Value, Value, bool only_if_absent);
+    friend struct HashTableHandle;
     enum class Iteration { Each,
         DeleteIf,
         KeepIf };

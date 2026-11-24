@@ -78,11 +78,6 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_entry_value(data: *const HashKeyDa
     unsafe { (*data).value }
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_hash_set_entry_value(data: *mut HashKeyData, value: Value) {
-    unsafe { (*data).value = value };
-}
-
 /// # Safety
 ///
 /// The initialized entry, visitor, and both outcome slots must be valid.
@@ -116,8 +111,7 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_trace_entry(
 ///
 /// The head slot must contain a valid circular list or null. The new node
 /// must be unlinked. The offset locates the links in every live node.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_hash_link_key(
+unsafe fn link_key(
     head: *mut *mut c_void,
     node: *mut c_void,
     data_offset: usize,
@@ -335,8 +329,7 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_table_reserve(
 /// # Safety
 ///
 /// The node must be live and absent from this table. All nodes use the same offset.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_hash_table_insert(
+unsafe fn table_insert(
     table: *mut HashTable,
     node: *mut c_void,
     offset: usize,
@@ -369,8 +362,7 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_table_insert(
 /// # Safety
 ///
 /// The node must be an entry in this table. All nodes use the same offset.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_hash_table_remove(
+unsafe fn table_remove(
     table: *mut HashTable,
     node: *mut c_void,
     offset: usize,
@@ -398,8 +390,7 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_table_remove(
 ///
 /// The node must belong to the live circular list in the head slot. The
 /// offset locates the links in every node.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_hash_unlink_key(
+unsafe fn unlink_key(
     head: *mut *mut c_void,
     node: *mut c_void,
     data_offset: usize,
@@ -866,68 +857,195 @@ unsafe fn keys_match(
     read_outcome(status, payload).map(|value| value != 0)
 }
 
-/// # Safety
-///
-/// The handle, table, and query must remain live across Ruby callbacks.
-/// The offset locates the links in each node. All output slots must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_hash_table_find(
-    handle: *const HashTableHandle,
+// The table and query remain live across Ruby callbacks. The offset is
+// shared by all entries in the table, including entries added by a callback.
+unsafe fn probe(
+    table: *const HashTable,
     env: *mut c_void,
     key: Value,
     hash: usize,
     offset: usize,
-    found: *mut *mut c_void,
     native_exception: *mut c_void,
-    payload: *mut u64,
-) -> Status {
-    let table = unsafe { (*handle).table };
-    let result = (|| {
-        'restart: loop {
-            if unsafe { (*table).len } == 0 {
-                break;
-            }
-            let mut revision = unsafe { (*table).revision };
-            let mut node = unsafe { (*table).bucket(hash).read() };
-            while !node.is_null() {
-                let links = unsafe { key_data(node, offset) };
-                if unsafe { (*links).hash } == hash {
-                    let entry_key = unsafe { (*links).key };
-                    let matches = unsafe { keys_match(env, key, entry_key, native_exception) }?;
-                    // Reacquire the bucket after changes made by Ruby.
-                    let current = unsafe { (*table).revision };
-                    if current != revision {
-                        if unsafe { (*table).len } == 0 {
-                            break 'restart;
-                        }
-                        let mut live = unsafe { (*table).bucket(hash).read() };
-                        while !live.is_null() && live != node {
-                            live = unsafe { (*key_data(live, offset)).bucket_next };
-                        }
-                        if live.is_null() {
-                            continue 'restart;
-                        }
-                        revision = current;
-                    }
-                    if matches {
-                        unsafe { found.write(node) };
-                        return Ok(0);
-                    }
-                }
-                node = unsafe { (*links).bucket_next };
-            }
+) -> RubyResult<*mut c_void> {
+    'restart: loop {
+        if unsafe { (*table).len } == 0 {
             break;
         }
-        unsafe { found.write(core::ptr::null_mut()) };
-        Ok(0)
-    })();
-    unsafe { write_outcome(result, payload) }
+        let mut revision = unsafe { (*table).revision };
+        let mut node = unsafe { (*table).bucket(hash).read() };
+        while !node.is_null() {
+            let links = unsafe { key_data(node, offset) };
+            if unsafe { (*links).hash } == hash {
+                let entry_key = unsafe { (*links).key };
+                let matches = unsafe { keys_match(env, key, entry_key, native_exception) }?;
+                // Reacquire the bucket after changes made by Ruby.
+                let current = unsafe { (*table).revision };
+                if current != revision {
+                    if unsafe { (*table).len } == 0 {
+                        break 'restart;
+                    }
+                    let mut live = unsafe { (*table).bucket(hash).read() };
+                    while !live.is_null() && live != node {
+                        live = unsafe { (*key_data(live, offset)).bucket_next };
+                    }
+                    if live.is_null() {
+                        continue 'restart;
+                    }
+                    revision = current;
+                }
+                if matches {
+                    return Ok(node);
+                }
+            }
+            node = unsafe { (*links).bucket_next };
+        }
+        break;
+    }
+    Ok(core::ptr::null_mut())
 }
 
 #[repr(C)]
 pub(crate) struct HashTableHandle {
-    _owner: *const c_void,
-    table: *const HashTable,
+    owner: *mut c_void,
+    table: *mut HashTable,
+    head: *mut *mut c_void,
+    iteration_depth: *const usize,
+}
+
+extern "C" {
+    fn nat_rust_hash_key_data_offset(entry: *const c_void) -> usize;
+    fn nat_rust_hash_key_hash(
+        env: *mut c_void,
+        owner: *mut c_void,
+        key: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_hash_allocate_entry(
+        key: Value,
+        value: Value,
+        hash: usize,
+        entry: *mut *mut c_void,
+        offset: *mut usize,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_hash_insert_error(
+        env: *mut c_void,
+        out_of_memory: bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+}
+
+impl HashTableHandle {
+    unsafe fn key_hash(
+        &self,
+        env: *mut c_void,
+        key: Value,
+        native_exception: *mut c_void,
+    ) -> RubyResult<usize> {
+        let mut payload = 0;
+        let status = unsafe {
+            nat_rust_hash_key_hash(env, self.owner, key, native_exception, &mut payload)
+        };
+        read_outcome(status, payload).map(|hash| hash as usize)
+    }
+
+    unsafe fn data_offset(&self) -> usize {
+        let head = unsafe { self.head.read() };
+        if head.is_null() {
+            return 0;
+        }
+        unsafe { nat_rust_hash_key_data_offset(head) }
+    }
+}
+
+/// # Safety
+///
+/// The handle and all its fields must remain valid while the caller holds
+/// the recursive collector lock. Both outcome slots and found must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_table_lookup(
+    env: *mut c_void,
+    handle: &HashTableHandle,
+    key: Value,
+    remove: bool,
+    found: *mut bool,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let result = (|| {
+        let hash = unsafe { handle.key_hash(env, key, native_exception) }?;
+        let offset = unsafe { handle.data_offset() };
+        let entry = unsafe { probe(handle.table, env, key, hash, offset, native_exception) }?;
+        unsafe { found.write(!entry.is_null()) };
+        if entry.is_null() {
+            return Ok(Value::NIL);
+        }
+        let value = unsafe { (*key_data(entry, offset)).value };
+        if remove {
+            unsafe {
+                table_remove(handle.table, entry, offset);
+                unlink_key(handle.head, entry, offset);
+            }
+        }
+        Ok(value)
+    })();
+    unsafe { write_value_outcome(result, payload) }
+}
+
+/// # Safety
+///
+/// The handle and all its fields must remain valid while the caller holds
+/// the recursive collector lock. Both outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_table_put(
+    env: *mut c_void,
+    handle: &HashTableHandle,
+    key: Value,
+    value: Value,
+    only_if_absent: bool,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let result = (|| {
+        let hash = unsafe { handle.key_hash(env, key, native_exception) }?;
+        let offset = unsafe { handle.data_offset() };
+        let entry = unsafe { probe(handle.table, env, key, hash, offset, native_exception) }?;
+        if !entry.is_null() {
+            if !only_if_absent {
+                unsafe { (*key_data(entry, offset)).value = value };
+            }
+            return Ok(0);
+        }
+        let mut payload = 0;
+        if unsafe { handle.iteration_depth.read() } != 0 {
+            let status = unsafe {
+                nat_rust_hash_insert_error(env, false, native_exception, &mut payload)
+            };
+            return read_outcome(status, payload);
+        }
+
+        let mut entry = core::ptr::null_mut();
+        let mut offset = 0;
+        let status = unsafe {
+            nat_rust_hash_allocate_entry(
+                key, value, hash, &mut entry, &mut offset, native_exception, &mut payload,
+            )
+        };
+        read_outcome(status, payload)?;
+        // Publish the bucket and insertion order together, without callbacks.
+        if !unsafe { table_insert(handle.table, entry, offset) } {
+            let status = unsafe {
+                nat_rust_hash_insert_error(env, true, native_exception, &mut payload)
+            };
+            return read_outcome(status, payload);
+        }
+        unsafe { link_key(handle.head, entry, offset) };
+        Ok(1)
+    })();
+    unsafe { write_outcome(result, payload) }
 }
 
 // The hash and environment must remain live throughout the lookup.

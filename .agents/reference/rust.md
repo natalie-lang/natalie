@@ -174,8 +174,8 @@ boundary.
   advance reads the current order links after the callback.
 - Rust owns the Hash bucket array and probes cached hashes and entry links.
   It refreshes a probe after a Ruby equality callback changes the table.
-  The C++ Hash cell traces the entry list, and each entry owns its key and
-  value.
+  Rust updates the buckets and insertion order together when adding or
+  removing a key. The C++ Hash cell traces the entry list.
 - Rust owns Array element buffer allocation, growth, copying, and movement.
   The descriptor is inline in the C++ Array cell. Rust visits only the
   initialized elements through the same checked visitor adapter as constants.

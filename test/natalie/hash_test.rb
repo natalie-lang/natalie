@@ -438,6 +438,29 @@ describe 'hash' do
     hash.keys.should == [last]
   end
 
+  it 'keeps the table consistent when a key hash callback clears it' do
+    hash = { seed: true }
+    key = Object.new
+    stored = Object.new
+    stored.define_singleton_method(:hash) { 42 }
+    key.define_singleton_method(:eql?) { |candidate| candidate.equal?(stored) }
+    inserted = false
+    key.define_singleton_method(:hash) do
+      unless inserted
+        inserted = true
+        hash.clear
+        hash[stored] = false
+        GC.start
+      end
+      42
+    end
+
+    hash[key]
+    hash[key].should == false
+    hash.delete(key).should == false
+    hash.should be_empty
+  end
+
   it 'ends iteration when clear removes all entries' do
     hash = { first: 1, last: 2 }
     seen = []

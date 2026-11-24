@@ -14,20 +14,24 @@ extern "C" void nat_rust_hash_table_clear(void *) noexcept;
 extern "C" size_t nat_rust_hash_table_len(const void *) noexcept;
 extern "C" size_t nat_rust_hash_table_capacity(const void *) noexcept;
 extern "C" bool nat_rust_hash_table_reserve(void *, size_t, size_t) noexcept;
-extern "C" bool nat_rust_hash_table_insert(void *, HashKey *, size_t) noexcept;
-extern "C" void nat_rust_hash_table_remove(void *, HashKey *, size_t) noexcept;
 struct HashTableHandle {
-    const HashObject *owner;
-    const void *table;
+    HashObject *owner;
+    void *table;
+    HashKey **head;
+    const size_t *iteration_depth;
+
+    static HashTableHandle from(HashObject *hash) {
+        return { hash, hash->m_table.data, &hash->m_key_list, &hash->m_iteration_depth };
+    }
 };
-extern "C" Rust::Status nat_rust_hash_table_find(const HashTableHandle *, Env *, uint64_t, size_t, size_t, HashKey **, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_hash_table_lookup(Env *, const HashTableHandle *, uint64_t, bool remove, bool *found, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_hash_table_put(Env *, const HashTableHandle *, uint64_t, uint64_t, bool only_if_absent, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" void nat_rust_hash_clear_links(HashKey *, size_t) noexcept;
 
 extern "C" void nat_rust_hash_key_init(void *, uint64_t, uint64_t, size_t) noexcept;
 extern "C" void nat_rust_hash_key_copy(void *, const void *) noexcept;
 extern "C" uint64_t nat_rust_hash_entry_key(const void *) noexcept;
 extern "C" uint64_t nat_rust_hash_entry_value(const void *) noexcept;
-extern "C" void nat_rust_hash_set_entry_value(void *, uint64_t) noexcept;
 extern "C" Rust::Status nat_rust_hash_trace_entry(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
 HashKey::HashKey(Value key, Value val, size_t hash) {
@@ -45,10 +49,6 @@ Value HashKey::key() const {
 
 Value HashKey::val() const {
     return nat_llvm_unpack(nat_rust_hash_entry_value(m_data));
-}
-
-void HashKey::set_val(Value value) {
-    nat_rust_hash_set_entry_value(m_data, nat_llvm_pack(value));
 }
 
 void HashKey::visit_children(Visitor &visitor) const {
@@ -109,34 +109,53 @@ bool HashObject::is_comparing_by_identity() const {
     }
 }
 
-Optional<Value> HashObject::get(Env *env, Value key) {
+Optional<Value> HashObject::key_lookup(Env *env, Value key, bool remove) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    auto hash = generate_key_hash(env, key);
-    if (auto *entry = find_entry(env, key, hash))
-        return entry->val();
+    auto handle = HashTableHandle::from(this);
+    bool found;
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_hash_table_lookup(env, &handle, nat_llvm_pack(key), remove, &found, &native_exception, &payload);
+    auto value = nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+    if (found)
+        return value;
     return {};
 }
 
-HashKey *HashObject::find_entry(Env *env, Value key, size_t hash) {
-    auto offset = m_key_list ? m_key_list->data_offset() : 0;
-    // Keep the owning cell pointer on the stack across equality callbacks.
-    HashTableHandle table { this, m_table.data };
-    HashKey *entry;
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_hash_table_find(&table, env, nat_llvm_pack(key), hash, offset, &entry, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    return entry;
+Optional<Value> HashObject::get(Env *env, Value key) {
+    return key_lookup(env, key, false);
 }
 
-nat_int_t HashObject::generate_key_hash(Env *env, Value key) const {
-    if (m_is_comparing_by_identity && !key.is_float() && !key.is_integer()) {
-        auto obj = key.object();
-        return TM::HashKeyHandler<void *>::hash(obj);
-    } else {
-        return key.send(env, "hash"_s).integer().to_nat_int_t();
-    }
+extern "C" size_t nat_rust_hash_key_data_offset(const HashKey *entry) noexcept {
+    return entry->data_offset();
+}
+
+extern "C" Rust::Status nat_rust_hash_key_hash(Env *env, HashObject *owner, uint64_t bits, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto key = nat_llvm_unpack(bits);
+        if (owner->is_comparing_by_identity() && !key.is_float() && !key.is_integer())
+            return static_cast<uint64_t>(TM::HashKeyHandler<void *>::hash(key.object()));
+        return static_cast<uint64_t>(key.send(env, "hash"_s).integer().to_nat_int_t());
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_hash_allocate_entry(uint64_t key, uint64_t value, size_t hash, HashKey **entry, size_t *data_offset, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        *entry = HashKey::create(nat_llvm_unpack(key), nat_llvm_unpack(value), hash);
+        *data_offset = (*entry)->data_offset();
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_hash_insert_error(Env *env, bool out_of_memory, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        if (out_of_memory)
+            throw std::bad_alloc {};
+        env->raise("RuntimeError", "can't add a new key into hash during iteration");
+    },
+        native_exception, payload);
 }
 
 extern "C" void nat_rust_hash_set_default(void *, uint64_t) noexcept;
@@ -199,54 +218,32 @@ Value HashObject::default_value() {
     return nat_llvm_unpack(nat_rust_hash_default_value(m_default));
 }
 
-void HashObject::put(Env *env, Value key, Value val) {
+bool HashObject::store_entry(Env *env, Value key, Value value, bool only_if_absent) {
     NAT_GC_GUARD_VALUE(key);
-    NAT_GC_GUARD_VALUE(val);
+    NAT_GC_GUARD_VALUE(value);
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
     assert_not_frozen(env);
-    if (!m_is_comparing_by_identity && key.is_string() && !key->is_frozen()) {
+    if (!only_if_absent && !m_is_comparing_by_identity && key.is_string() && !key->is_frozen())
         key = key.as_string()->duplicate(env);
-    }
-    auto hash = generate_key_hash(env, key);
-    auto *entry = find_entry(env, key, hash);
-    if (entry) {
-        entry->set_val(val);
-    } else {
-        if (m_iteration_depth != 0) {
-            env->raise("RuntimeError", "can't add a new key into hash during iteration");
-        }
-        insert_entry(key, hash, val);
-    }
+
+    auto handle = HashTableHandle::from(this);
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_hash_table_put(env, &handle, nat_llvm_pack(key), nat_llvm_pack(value), only_if_absent, &native_exception, &payload);
+    return Rust::unwrap(status, payload, native_exception) != 0;
 }
 
-bool HashObject::put_if_absent(Env *env, Value key, Value val) {
-    NAT_GC_GUARD_VALUE(key);
-    NAT_GC_GUARD_VALUE(val);
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+void HashObject::put(Env *env, Value key, Value value) {
+    store_entry(env, key, value, false);
+}
 
-    assert_not_frozen(env);
-    auto hash = generate_key_hash(env, key);
-    if (find_entry(env, key, hash))
-        return false;
-    if (m_iteration_depth != 0)
-        env->raise("RuntimeError", "can't add a new key into hash during iteration");
-
-    insert_entry(key, hash, val);
-    return true;
+bool HashObject::put_if_absent(Env *env, Value key, Value value) {
+    return store_entry(env, key, value, true);
 }
 
 Optional<Value> HashObject::remove(Env *env, Value key) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    auto hash = generate_key_hash(env, key);
-    if (auto *node = find_entry(env, key, hash)) {
-        nat_rust_hash_table_remove(m_table.data, node, node->data_offset());
-        key_list_remove_node(node);
-        return node->val();
-    } else {
-        return {};
-    }
+    return key_lookup(env, key, true);
 }
 
 Value HashObject::clear(Env *env) {
@@ -287,22 +284,7 @@ Value HashObject::set_default_proc(Env *env, Value value) {
     return value;
 }
 
-extern "C" void nat_rust_hash_link_key(HashKey **head, HashKey *node, size_t data_offset) noexcept;
-extern "C" void nat_rust_hash_unlink_key(HashKey **head, HashKey *node, size_t data_offset) noexcept;
 extern "C" HashKey *nat_rust_hash_next_key(HashKey *head, HashKey *node, size_t data_offset) noexcept;
-
-void HashObject::insert_entry(Value key, nat_int_t hash, Value val) {
-    auto *node = HashKey::create(key, val, hash);
-    // The lookup already checked Ruby equality. Publish the new node to the
-    // table by identity before linking it into the iteration order.
-    if (!nat_rust_hash_table_insert(m_table.data, node, node->data_offset()))
-        throw std::bad_alloc {};
-    nat_rust_hash_link_key(&m_key_list, node, node->data_offset());
-}
-
-void HashObject::key_list_remove_node(HashKey *node) {
-    nat_rust_hash_unlink_key(&m_key_list, node, node->data_offset());
-}
 
 HashObject::iterator HashObject::iterator::operator++() {
     m_key = nat_rust_hash_next_key(m_hash->m_key_list, m_key, m_key->data_offset());
