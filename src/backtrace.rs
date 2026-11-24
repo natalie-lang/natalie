@@ -1,6 +1,9 @@
-use crate::Status;
+use crate::{
+    array_storage::{range_width, resolve_index},
+    Status, Value,
+};
 use core::ffi::{c_char, c_void};
-use core::mem::size_of;
+use core::mem::{size_of, MaybeUninit};
 use core::ptr;
 
 struct Frame {
@@ -26,12 +29,42 @@ const _: () = assert!(size_of::<BacktraceData>() <= 24);
 const _: () = assert!(core::mem::align_of::<BacktraceData>() <= 8);
 const MAX_FRAMES: usize = (isize::MAX as usize) / size_of::<Frame>();
 
+#[repr(C)]
+struct CallerArguments {
+    start: i64,
+    end: i64,
+    range: bool,
+    inclusive: bool,
+}
+
+#[repr(C)]
+pub(crate) struct CallerWindow {
+    start: usize,
+    count: usize,
+}
+
 extern "C" {
     fn malloc(bytes: usize) -> *mut c_void;
     fn realloc(address: *mut c_void, bytes: usize) -> *mut c_void;
     fn free(address: *mut c_void);
     fn memcpy(destination: *mut c_void, source: *const c_void, bytes: usize) -> *mut c_void;
     fn abort() -> !;
+    fn nat_rust_read_caller_arguments(
+        env: *mut c_void,
+        start: Value,
+        length: Value,
+        size: usize,
+        arguments: *mut CallerArguments,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_negative_caller_argument(
+        env: *mut c_void,
+        value: i64,
+        length: bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_append_backtrace_item(
         output: *mut c_void,
         file: *const c_char,
@@ -43,6 +76,74 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+}
+
+fn caller_window(frame_count: usize, arguments: CallerArguments) -> Option<CallerWindow> {
+    let first = frame_count.min(1);
+    let size = frame_count.saturating_sub(first);
+    if !arguments.range && arguments.end == 0 {
+        return Some(CallerWindow { start: first, count: 0 });
+    }
+    let start = if arguments.start == size as i64 {
+        size
+    } else {
+        resolve_index(size, arguments.start)?
+    };
+    let length = if arguments.range {
+        range_width(size, start as i64, arguments.end, arguments.inclusive)
+    } else {
+        arguments.end
+    };
+    Some(CallerWindow {
+        start: first.wrapping_add(start),
+        count: (length as usize).min(size.wrapping_sub(start)),
+    })
+}
+
+/// # Safety
+///
+/// The Backtrace cell and tagged arguments must stay live across coercion.
+/// The exception and result slots must be valid. The window slot must be writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_select_caller(
+    data: *const BacktraceData,
+    env: *mut c_void,
+    start: Value,
+    length: Value,
+    window: *mut CallerWindow,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let frame_count = unsafe { (*data).len };
+    let mut arguments = MaybeUninit::uninit();
+    let status = unsafe {
+        nat_rust_read_caller_arguments(
+            env, start, length, frame_count.saturating_sub(1), arguments.as_mut_ptr(),
+            native_exception, payload,
+        )
+    };
+    if !matches!(status, Status::Ok) {
+        return status;
+    }
+    let arguments = unsafe { arguments.assume_init() };
+    if !arguments.range {
+        if arguments.start < 0 {
+            return unsafe {
+                nat_rust_negative_caller_argument(env, arguments.start, false, native_exception, payload)
+            };
+        }
+        if arguments.end < 0 {
+            return unsafe {
+                nat_rust_negative_caller_argument(env, arguments.end, true, native_exception, payload)
+            };
+        }
+    }
+    let selection = caller_window(frame_count, arguments);
+    unsafe { payload.write(u64::from(selection.is_some())) };
+    if let Some(selection) = selection {
+        unsafe { window.write(selection) };
+    }
+    Status::Ok
 }
 
 impl BacktraceData {
@@ -146,18 +247,22 @@ pub(crate) unsafe extern "C" fn nat_rust_push_backtrace_frame(
 /// # Safety
 ///
 /// The owning cell and its immutable frames must stay live through rendering.
-/// The output Array and both outcome slots must be valid.
+/// The window must be within the frame buffer. The output Array and both
+/// outcome slots must be valid.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_render_backtrace(
     data: *const BacktraceData,
     output: *mut c_void,
     locations: bool,
+    start: usize,
+    count: usize,
     native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
     let data = unsafe { &*data };
-    let mut index = 0;
-    while index < data.len {
+    let end = start.wrapping_add(count);
+    let mut index = start;
+    while index < end {
         let frame = unsafe { &*data.frames.add(index) };
         let status = unsafe {
             nat_rust_append_backtrace_item(

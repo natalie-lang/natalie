@@ -1,5 +1,28 @@
 require_relative '../spec_helper'
 
+describe 'caller frame selection' do
+  it 'handles zero and nil lengths and checks numeric arguments before selecting frames' do
+    %i[caller caller_locations].each do |name|
+      send(name, 100, 0).should == []
+      send(name, 0, nil).length.should == send(name, 0).length
+      -> { send(name, -2) }.should raise_error(ArgumentError, 'negative level (-2)')
+      -> { send(name, 100, -3) }.should raise_error(ArgumentError, 'negative size (-3)')
+      -> { send(name, 0..1, 1) }.should raise_error(TypeError)
+    end
+  end
+
+  it 'retains captured frames across Ruby coercion and collection' do
+    level = Object.new
+    def level.to_int
+      GC.start
+      0
+    end
+
+    caller(level, 1).size.should == 1
+    caller_locations(level, 1).size.should == 1
+  end
+end
+
 describe 'Exception#backtrace' do
   it 'orders caller frames and labels nested blocks by their lexical method' do
     receiver = Object.new

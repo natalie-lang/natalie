@@ -189,6 +189,9 @@ boundary.
 - During backtrace capture, Rust follows caller links for frames and
   lexical links for nested block labels. The bridge supplies source
   locations and formats method and module names.
+- `caller` and `caller_locations` select a frame window in Rust before
+  creating Ruby strings or locations. The bridge performs Ruby argument
+  coercion.
 - Rust orders lexical, namespace, and top-level constant searches and walks
   ancestor chains for inherited constants. The bridge owns table access,
   constant diagnostics, and autoload callback invocation. Rust removes an

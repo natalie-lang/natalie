@@ -90,33 +90,11 @@ Value KernelModule::binding(Env *env) {
 }
 
 Value KernelModule::caller(Env *env, Optional<Value> start_arg, Optional<Value> length) {
-    auto start = start_arg.value_or(Value::integer(1)); // 1 = remove the frame for the call site of Kernel#caller
-    auto backtrace = env->backtrace();
-    auto ary = backtrace->to_ruby_array();
-    ary->shift(); // remove the frame for Kernel#caller itself
-    if (start.is_range()) {
-        ary = ary->ref(env, start).as_array();
-    } else {
-        ary->shift(env, start);
-        if (length)
-            ary = ary->first(env, length).as_array();
-    }
-    return ary;
+    return env->backtrace()->caller(env, start_arg.value_or(Value::integer(1)), length.value_or(Value::nil()), false);
 }
 
 Value KernelModule::caller_locations(Env *env, Optional<Value> start_arg, Optional<Value> length) {
-    auto start = start_arg.value_or(Value::integer(1)); // 1 = remove the frame for the call site of Kernel#caller_locations
-    auto backtrace = env->backtrace();
-    auto ary = backtrace->to_ruby_backtrace_locations_array();
-    ary->shift(); // remove the frame for Kernel#caller_locations itself
-    if (start.is_range()) {
-        ary = ary->ref(env, start).as_array();
-    } else {
-        ary->shift(env, start);
-        if (length)
-            ary = ary->first(env, length).as_array();
-    }
-    return ary;
+    return env->backtrace()->caller(env, start_arg.value_or(Value::integer(1)), length.value_or(Value::nil()), true);
 }
 
 extern "C" Rust::Status nat_rust_kernel_catch(Env *, Block *, uint64_t tag, std::exception_ptr *, uint64_t *) noexcept;
