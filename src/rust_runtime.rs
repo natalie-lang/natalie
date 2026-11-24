@@ -8,6 +8,7 @@ mod backtrace;
 mod backtrace_location;
 mod block;
 mod bsearch;
+mod class_object;
 mod class_variables;
 mod constant;
 mod env;

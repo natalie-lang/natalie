@@ -531,10 +531,7 @@ extern "C" DefinitionKind nat_rust_type_definition_kind(uint64_t bits) noexcept 
 }
 
 extern "C" Rust::Status nat_rust_type_definition_superclass(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(nat_llvm_unpack(value).as_class()->superclass(env));
-    },
-        native_exception, payload);
+    return nat_llvm_unpack(value).as_class()->superclass_checked(env, native_exception, payload);
 }
 
 enum class DefinitionError : uint32_t {

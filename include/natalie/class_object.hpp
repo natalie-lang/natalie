@@ -26,16 +26,8 @@ public:
         return new ClassObject(other);
     }
 
-    ClassObject *superclass(Env *env) override {
-        if (!m_is_initialized)
-            env->raise("TypeError", "uninitialized class");
-        // m_superclass may point at iclass nodes that are internal-only.
-        // The user-visible superclass skips past them.
-        ClassObject *s = m_superclass;
-        while (s && s->is_iclass())
-            s = s->m_superclass;
-        return s;
-    }
+    ClassObject *superclass(Env *) override;
+    Rust::Status superclass_checked(Env *, std::exception_ptr *, uint64_t *) noexcept;
 
     ClassObject *subclass(Env *env, const char *name) {
         return subclass(env, name, m_object_type);

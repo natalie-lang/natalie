@@ -298,7 +298,7 @@ Value ModuleObject::const_fetch(SymbolObject *name) const {
 
 extern "C" Constant *nat_rust_find_in_constant_hierarchy(ModuleObject *, SymbolObject *, ModuleObject *, ModuleObject *, ModuleObject **) noexcept;
 
-extern "C" ModuleObject *nat_rust_read_constant_ancestor(ModuleObject *module, bool *is_iclass, bool *is_hollow) noexcept {
+extern "C" ModuleObject *nat_rust_read_ancestor_links(ModuleObject *module, bool *is_iclass, bool *is_hollow) noexcept {
     *is_iclass = module->is_iclass();
     *is_hollow = module->is_origin_hollow();
     return module->chain_super();

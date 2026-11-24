@@ -462,6 +462,7 @@ file 'build/rust_runtime.rs.o' => %w[
        src/backtrace.rs
        src/block.rs
        src/bsearch.rs
+       src/class_object.rs
        src/class_variables.rs
        src/constant.rs
        src/env.rs

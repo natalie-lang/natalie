@@ -159,6 +159,8 @@ boundary.
   used by `method_missing`.
 - Module comparisons, `Module#include?`, and `Module#ancestors` use the Rust
   ancestor walk. The bridge reads chain nodes and fills Ruby arrays.
+- `Class#superclass` skips internal include and prepend nodes in Rust.
+  Class declarations use the same checked lookup when validating a reopening.
 - Method listings walk the same chain in Rust and select names by their
   effective visibility. Rust owns the symbol-keyed method tables, copies
   their entries, and traces their method cells. Included modules share the

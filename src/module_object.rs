@@ -26,7 +26,7 @@ extern "C" {
     ) -> Status;
     fn nat_rust_constant_table(module: *mut c_void) -> *const c_void;
     fn nat_rust_constant_owner(module: *mut c_void) -> *mut c_void;
-    fn nat_rust_read_constant_ancestor(
+    pub(crate) fn nat_rust_read_ancestor_links(
         module: *mut c_void,
         is_iclass: *mut bool,
         is_hollow: *mut bool,
@@ -133,7 +133,7 @@ pub(crate) unsafe extern "C" fn nat_rust_find_in_constant_hierarchy(
             let mut is_iclass = false;
             let mut is_hollow = false;
             let next =
-                unsafe { nat_rust_read_constant_ancestor(module, &mut is_iclass, &mut is_hollow) };
+                unsafe { nat_rust_read_ancestor_links(module, &mut is_iclass, &mut is_hollow) };
 
             if module != scope && !is_iclass {
                 if next_scope.is_null() {
@@ -276,7 +276,7 @@ pub(crate) unsafe extern "C" fn nat_rust_collect_constant_names(
             break;
         }
         let next = if inherit {
-            unsafe { nat_rust_read_constant_ancestor(module, &mut iclass, &mut hollow) }
+            unsafe { nat_rust_read_ancestor_links(module, &mut iclass, &mut hollow) }
         } else {
             core::ptr::null_mut()
         };

@@ -1,6 +1,33 @@
 #include "natalie.hpp"
+#include "natalie/llvm_runtime.hpp"
+#include "natalie/rust_runtime.hpp"
 
 namespace Natalie {
+
+extern "C" Rust::Status nat_rust_uninitialized_class(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        env->raise("TypeError", "uninitialized class");
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_class_superclass(Env *, ClassObject *parent, bool initialized, std::exception_ptr *, uint64_t *) noexcept;
+
+Rust::Status ClassObject::superclass_checked(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+        return nat_rust_class_superclass(env, chain_super(), m_is_initialized, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+ClassObject *ClassObject::superclass(Env *env) {
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = superclass_checked(env, &native_exception, &payload);
+    auto parent = nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+    return parent.is_nil() ? nullptr : parent.as_class();
+}
 
 Value ClassObject::initialize(Env *env, Optional<Value> superclass_arg, Block *block) {
     if (m_is_initialized)

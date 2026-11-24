@@ -340,6 +340,27 @@ describe 'built-in class/object hierarchy' do
   end
 end
 
+describe 'Class#superclass' do
+  it 'skips internal include and prepend nodes' do
+    parent = Class.new { prepend Module.new }
+    child =
+      Class.new(parent) do
+        include Module.new
+        prepend Module.new
+      end
+
+    child.superclass.should equal(parent)
+    parent.superclass.should equal(Object)
+  end
+
+  it 'reports a superclass mismatch when reopening BasicObject with a parent' do
+    -> do
+      class ::BasicObject < Object
+      end
+    end.should raise_error(TypeError, /superclass mismatch/)
+  end
+end
+
 class SingletonAccess
   class << self
     def foo
