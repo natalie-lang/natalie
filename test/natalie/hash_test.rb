@@ -287,6 +287,34 @@ describe 'hash' do
     hash.size.should == 2
   end
 
+  it 'does not revisit earlier keys after deleting the current tail' do
+    hash = { first: 1, tail: 2 }
+    seen = []
+    hash.each do |key, _|
+      seen << key
+      hash.delete(key) if key == :tail
+    end
+    seen.should == %i[first tail]
+  end
+
+  it 'continues after deleting the current key and several successors before collection' do
+    hash = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5 }
+    seen = []
+    hash.each do |key, _|
+      seen << key
+      if key == :first
+        hash.delete(:first)
+        hash.delete(:second)
+        hash.delete(:third)
+        GC.start
+      end
+    end
+    seen.should == %i[first fourth fifth]
+    hash.keys.should == %i[fourth fifth]
+    hash[:last] = 6
+    hash.keys.should == %i[fourth fifth last]
+  end
+
   it 'can delete all keys during iteration' do
     hash = { 1 => 'one', 2 => 'two', 3 => 'three' }
     vals = []

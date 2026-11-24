@@ -16,6 +16,108 @@ pub(crate) struct HashDefault {
 const _: () = assert!(core::mem::size_of::<HashDefault>() <= 16);
 const _: () = assert!(core::mem::align_of::<HashDefault>() <= 8);
 
+// Keep in sync with HashKey::Links in hash_object.hpp. The links point to
+// GC cells so a cursor holding a removed entry keeps its successor reachable.
+#[repr(C)]
+struct HashKeyLinks {
+    prev: *mut c_void,
+    next: *mut c_void,
+    removed: bool,
+}
+
+unsafe fn key_links(node: *mut c_void, offset: usize) -> *mut HashKeyLinks {
+    unsafe { node.cast::<u8>().add(offset).cast() }
+}
+
+/// # Safety
+///
+/// The head slot must contain a valid circular list or null. The new node
+/// must be unlinked. The offset locates the links in every live node.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_link_key(
+    head: *mut *mut c_void,
+    node: *mut c_void,
+    links_offset: usize,
+) {
+    let first = unsafe { head.read() };
+    let links = unsafe { key_links(node, links_offset) };
+    if first.is_null() {
+        unsafe {
+            links.write(HashKeyLinks { prev: node, next: node, removed: false });
+            head.write(node);
+        }
+        return;
+    }
+
+    let first_links = unsafe { key_links(first, links_offset) };
+    let last = unsafe { (*first_links).prev };
+    unsafe {
+        links.write(HashKeyLinks { prev: last, next: first, removed: false });
+        (*key_links(last, links_offset)).next = node;
+        (*first_links).prev = node;
+    }
+}
+
+/// # Safety
+///
+/// The node must belong to the live circular list in the head slot. The
+/// offset locates the links in every node.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_unlink_key(
+    head: *mut *mut c_void,
+    node: *mut c_void,
+    links_offset: usize,
+) {
+    let links = unsafe { key_links(node, links_offset) };
+    let next = unsafe { (*links).next };
+    unsafe { (*links).removed = true };
+    if next == node {
+        unsafe {
+            (*links).prev = core::ptr::null_mut();
+            (*links).next = core::ptr::null_mut();
+            head.write(core::ptr::null_mut());
+        }
+        return;
+    }
+
+    let prev = unsafe { (*links).prev };
+    let first = unsafe { head.read() };
+    if first == node {
+        unsafe { head.write(next) };
+    } else if next == first {
+        // A cursor at the old tail is finished when that entry is removed.
+        unsafe { (*links).next = core::ptr::null_mut() };
+    }
+    // Removed entries keep their forward links to any remaining successors.
+    unsafe {
+        (*key_links(prev, links_offset)).next = next;
+        (*key_links(next, links_offset)).prev = prev;
+    }
+}
+
+/// # Safety
+///
+/// The head may be null. The cursor and its linked nodes must stay live.
+/// The offset locates the links in every node.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_next_key(
+    head: *mut c_void,
+    node: *mut c_void,
+    links_offset: usize,
+) -> *mut c_void {
+    let mut links = unsafe { key_links(node, links_offset) };
+    loop {
+        let next = unsafe { (*links).next };
+        if next.is_null() || (next == head && !unsafe { (*links).removed }) {
+            return core::ptr::null_mut();
+        }
+        links = unsafe { key_links(next, links_offset) };
+        if !unsafe { (*links).removed } {
+            return next;
+        }
+    }
+}
+
 // These entry points require initialized storage except when writing the
 // whole payload with set_default or copy_default.
 #[no_mangle]

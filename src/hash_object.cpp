@@ -151,7 +151,7 @@ void HashObject::put(Env *env, Value key, Value val) {
         if (m_is_iterating) {
             env->raise("RuntimeError", "can't add a new key into hash during iteration");
         }
-        auto *key_container = key_list_append(env, key, hash, val);
+        auto *key_container = key_list_append(key, hash, val);
         m_hashmap.put(key_container, val, env);
     }
 }
@@ -170,7 +170,7 @@ bool HashObject::put_if_absent(Env *env, Value key, Value val) {
     if (m_is_iterating)
         env->raise("RuntimeError", "can't add a new key into hash during iteration");
 
-    m_hashmap.put(key_list_append(env, key, lookup.hash, val), val);
+    m_hashmap.put(key_list_append(key, lookup.hash, val), val);
     return true;
 }
 
@@ -228,49 +228,23 @@ Value HashObject::set_default_proc(Env *env, Value value) {
     return value;
 }
 
-Natalie::HashKey *HashObject::key_list_append(Env *env, Value key, nat_int_t hash, Value val) {
-    if (m_key_list) {
-        HashKey *first = m_key_list;
-        HashKey *last = m_key_list->prev;
-        HashKey *new_last = HashKey::create(key, val, hash);
-        // <first> ... <last> <new_last> -|
-        // ^______________________________|
-        new_last->prev = last;
-        new_last->next = first;
-        new_last->removed = false;
-        first->prev = new_last;
-        last->next = new_last;
-        return new_last;
-    } else {
-        HashKey *node = HashKey::create(key, val, hash);
-        node->prev = node;
-        node->next = node;
-        node->removed = false;
-        m_key_list = node;
-        return node;
-    }
+extern "C" void nat_rust_hash_link_key(HashKey **head, HashKey *node, size_t links_offset) noexcept;
+extern "C" void nat_rust_hash_unlink_key(HashKey **head, HashKey *node, size_t links_offset) noexcept;
+extern "C" HashKey *nat_rust_hash_next_key(HashKey *head, HashKey *node, size_t links_offset) noexcept;
+
+HashKey *HashObject::key_list_append(Value key, nat_int_t hash, Value val) {
+    auto *node = HashKey::create(key, val, hash);
+    nat_rust_hash_link_key(&m_key_list, node, node->links_offset());
+    return node;
 }
 
 void HashObject::key_list_remove_node(HashKey *node) {
-    HashKey *prev = node->prev;
-    HashKey *next = node->next;
-    // <prev> <-> <node> <-> <next>
-    if (node == next) {
-        // <node> -|
-        // ^_______|
-        node->prev = nullptr;
-        node->next = nullptr;
-        node->removed = true;
-        m_key_list = nullptr;
-        return;
-    } else if (m_key_list == node) {
-        // starting point is the node to be removed, so shift them forward by one
-        m_key_list = next;
-    }
-    // remove the node
-    node->removed = true;
-    prev->next = next;
-    next->prev = prev;
+    nat_rust_hash_unlink_key(&m_key_list, node, node->links_offset());
+}
+
+HashObject::iterator HashObject::iterator::operator++() {
+    m_key = nat_rust_hash_next_key(m_hash->m_key_list, m_key, m_key->links_offset());
+    return *this;
 }
 
 Value HashObject::initialize(Env *env, Optional<Value> default_arg, Optional<Value> capacity, Block *block) {

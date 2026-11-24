@@ -18,16 +18,24 @@ struct HashKey : public Cell {
         return new HashKey { key, val, hash };
     }
 
-    HashKey *prev { nullptr };
-    HashKey *next { nullptr };
+    // Keep in sync with HashKeyLinks in src/hash_object.rs.
+    struct Links {
+        HashKey *prev { nullptr };
+        HashKey *next { nullptr };
+        bool removed { false };
+    } links;
+
+    size_t links_offset() const {
+        return reinterpret_cast<uintptr_t>(&links) - reinterpret_cast<uintptr_t>(this);
+    }
+
     Value key;
     Value val;
     size_t hash { 0 };
-    bool removed { false };
 
     virtual void visit_children(Visitor &visitor) const override final {
-        visitor.visit(prev);
-        visitor.visit(next);
+        visitor.visit(links.prev);
+        visitor.visit(links.next);
         visitor.visit(key);
         visitor.visit(val);
     }
@@ -127,17 +135,7 @@ public:
             : m_key { key }
             , m_hash { hash } { }
 
-        iterator operator++() {
-            if (m_key->next == nullptr || (!m_key->removed && m_key->next == m_hash->m_key_list)) {
-                m_key = nullptr;
-            } else if (m_key->next->removed) {
-                m_key = m_key->next;
-                return operator++();
-            } else {
-                m_key = m_key->next;
-            }
-            return *this;
-        }
+        iterator operator++();
 
         iterator operator++(int _) {
             iterator i = *this;
@@ -247,19 +245,8 @@ private:
     HashObject &operator=(HashObject &&);
 
     void key_list_remove_node(HashKey *);
-    HashKey *key_list_append(Env *, Value, nat_int_t, Value);
+    HashKey *key_list_append(Value, nat_int_t, Value);
     nat_int_t generate_key_hash(Env *, Value) const;
-
-    void destroy_key_list() {
-        if (!m_key_list) return;
-        HashKey *first_key = m_key_list;
-        HashKey *key = m_key_list;
-        do {
-            HashKey *next_key = key->next;
-            delete key;
-            key = next_key;
-        } while (key != first_key);
-    }
 
     HashKey *m_key_list { nullptr };
     TM::Hashmap<HashKey *, Optional<Value>> m_hashmap { 10 }; // TODO: profile and tune this initial capacity

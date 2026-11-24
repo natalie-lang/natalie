@@ -166,6 +166,9 @@ boundary.
 - Hash defaults use an inline Rust payload in the C++ Hash cell. Rust copies
   the static value and proc together and traces both through the collector's
   visitor.
+- Rust links and unlinks Hash entries in insertion order and advances the
+  iterator across removed entries. The C++ HashKey cells still trace their
+  links so an active iterator can follow a removed entry to its successor.
 - Rust owns Array element buffer allocation, growth, copying, and movement.
   The descriptor is inline in the C++ Array cell. Rust visits only the
   initialized elements through the same checked visitor adapter as constants.
