@@ -393,6 +393,9 @@ boundary.
 - Rust computes and fills the output for repetition and justification.
   The bridge provides character decoding, encoding compatibility, and the
   destination string allocation.
+- Rust builds the result for string addition and stages variadic appends
+  before changing the receiver. The native bridge checks encoding
+  compatibility, encodes integer operands, and appends bytes.
 - Modules own Rust constant tables keyed by interned symbol identity.
   Included modules share their owner's table. A module copy gets its own
   table, with the original constant cells traced from both tables.

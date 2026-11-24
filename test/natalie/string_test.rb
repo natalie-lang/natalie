@@ -608,6 +608,50 @@ describe 'string' do
     end
   end
 
+  describe 'string concatenation' do
+    it 'stages variadic appends until all coercion succeeds' do
+      string = +'a'
+      argument = Object.new
+      argument.define_singleton_method(:to_str) do
+        GC.start
+        string.should == 'a'
+        string.replace('x')
+        'c'
+      end
+      string.concat('b', argument, string).should equal(string)
+      string.should == 'xbcx'
+
+      -> { string.concat('d', 'é'.encode('UTF-16LE')) }.should raise_error(Encoding::CompatibilityError)
+      string.should == 'xbcx'
+    end
+
+    it 'appends a string to itself and checks for freezing during coercion' do
+      string = +'abc'
+      (string << string).should equal(string)
+      string.should == 'abcabc'
+
+      argument = Object.new
+      argument.define_singleton_method(:to_str) do
+        string.freeze
+        'd'
+      end
+      -> { string << argument }.should raise_error(FrozenError)
+      string.should == 'abcabc'
+    end
+
+    it 'adds to the live receiver after coercing the other string' do
+      string = +'old'
+      argument = Object.new
+      argument.define_singleton_method(:to_str) do
+        GC.start
+        string.replace('new')
+        '!'
+      end
+      (string + argument).should == 'new!'
+      string.should == 'new'
+    end
+  end
+
   describe 'string repetition and padding' do
     it 'repeats live bytes after count coercion and retains the encoding' do
       string = 'old'.b

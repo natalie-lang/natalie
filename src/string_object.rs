@@ -587,7 +587,7 @@ enum ByteEditError {
 
 extern "C" {
     fn abort() -> !;
-    fn nat_rust_bytesplice_is_integer(value: Value) -> bool;
+    fn nat_rust_value_is_integer(value: Value) -> bool;
     fn nat_rust_bytesplice_boundary(string: *mut c_void, offset: usize) -> bool;
     fn nat_rust_string_byte_edit_error(
         env: *mut c_void, error: ByteEditError, detail: u64,
@@ -687,7 +687,7 @@ impl ByteSplice {
         read_outcome(status, detail)?;
 
         let first = self.argument(0);
-        let numeric = argc == 5 || (argc == 3 && (first.as_fixnum().is_some() || unsafe { nat_rust_bytesplice_is_integer(first) }));
+        let numeric = argc == 5 || (argc == 3 && (first.as_fixnum().is_some() || unsafe { nat_rust_value_is_integer(first) }));
         let (target, replacement, source) = if numeric {
             let target = ByteSpliceBounds { start: self.integer(0)?, count: self.integer(1)? };
             let replacement = self.replacement(2)?;
@@ -815,7 +815,7 @@ extern "C" {
     fn nat_rust_string_encoding(string: *mut c_void) -> *mut c_void;
     fn nat_rust_string_character_count(env: *mut c_void, string: *mut c_void) -> usize;
     fn nat_rust_string_next_padding_char(string: *mut c_void, offset: *mut usize) -> bool;
-    fn nat_rust_string_padding_encoding(
+    fn nat_rust_compatible_string_encoding(
         env: *mut c_void, string: *mut c_void, padding: *mut c_void,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -846,6 +846,14 @@ fn allocate_sized_string(
     let mut detail = 0;
     let status = unsafe { nat_rust_allocate_sized_string(size, encoding, &mut bytes, native_exception, &mut detail) };
     Ok((read_value_outcome(status, detail)?, bytes))
+}
+
+fn compatible_string_encoding(
+    env: *mut c_void, left: *mut c_void, right: *mut c_void, native_exception: *mut c_void,
+) -> RubyResult<*mut c_void> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_compatible_string_encoding(env, left, right, native_exception, &mut detail) };
+    Ok(read_outcome(status, detail)? as *mut c_void)
 }
 
 // The input and output buffers are distinct. The destination has room for
@@ -921,10 +929,7 @@ unsafe extern "C" fn nat_rust_pad_string(
             if pad_len == 0 {
                 return string_build_error(env, StringBuildError::EmptyPadding, native_exception);
             }
-            let status = unsafe {
-                nat_rust_string_padding_encoding(env, string, pad, native_exception, &mut detail)
-            };
-            encoding = read_outcome(status, detail)? as *mut c_void;
+            encoding = compatible_string_encoding(env, string, pad, native_exception)?;
         }
         let needed = width.saturating_sub(unsafe { nat_rust_string_character_count(env, string) });
         let length = unsafe { nat_rust_string_length(string) };
@@ -965,6 +970,133 @@ unsafe extern "C" fn nat_rust_pad_string(
             }
             write_pattern(bytes.add(left.wrapping_add(length)), pattern, pad_len, right);
         }
+        Ok(result)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+extern "C" {
+    fn nat_rust_concat_codepoint(
+        env: *mut c_void, integer: Value, encoding: *mut c_void,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_append_compatible_string(
+        receiver: *mut c_void, operand: *mut c_void, encoding: *mut c_void,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+fn joined_string_size(
+    env: *mut c_void, left: usize, right: usize, native_exception: *mut c_void,
+) -> RubyResult<usize> {
+    if let Some(size) = left.checked_add(right).filter(|&size| size <= MAX_STRING_BYTES) {
+        Ok(size)
+    } else {
+        string_build_error(env, StringBuildError::TooLarge, native_exception)
+    }
+}
+
+fn concat_operand(
+    env: *mut c_void, receiver: *mut c_void, argument: Value, native_exception: *mut c_void,
+) -> RubyResult<*mut c_void> {
+    let mut detail = 0;
+    let status = if argument.as_fixnum().is_some() || unsafe { nat_rust_value_is_integer(argument) } {
+        let encoding = unsafe { nat_rust_string_encoding(receiver) };
+        unsafe { nat_rust_concat_codepoint(env, argument, encoding, native_exception, &mut detail) }
+    } else {
+        unsafe { nat_rust_coerce_string_affix(env, argument, native_exception, &mut detail) }
+    };
+    Ok(read_value_outcome(status, detail)?.to_bits() as *mut c_void)
+}
+
+fn append_string(
+    env: *mut c_void, receiver: *mut c_void, operand: *mut c_void, native_exception: *mut c_void,
+) -> RubyResult<()> {
+    let length = unsafe { nat_rust_string_length(operand) };
+    if length == 0 {
+        return Ok(());
+    }
+    joined_string_size(env, unsafe { nat_rust_string_length(receiver) }, length, native_exception)?;
+    let encoding = compatible_string_encoding(env, receiver, operand, native_exception)?;
+    let mut detail = 0;
+    let status = unsafe {
+        nat_rust_append_compatible_string(receiver, operand, encoding, native_exception, &mut detail)
+    };
+    read_outcome(status, detail).map(|_| ())
+}
+
+/// # Safety
+///
+/// The caller keeps the receiver and argument live through coercion and allocation.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_add_strings(
+    env: *mut c_void, receiver: *mut c_void, argument: Value, native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut detail = 0;
+        let status = unsafe { nat_rust_coerce_string_affix(env, argument, native_exception, &mut detail) };
+        let operand = read_value_outcome(status, detail)?.to_bits() as *mut c_void;
+        let encoding = compatible_string_encoding(env, receiver, operand, native_exception)?;
+        let left = unsafe { nat_rust_string_length(receiver) };
+        let right = unsafe { nat_rust_string_length(operand) };
+        let size = joined_string_size(env, left, right, native_exception)?;
+        let (result, bytes) = allocate_sized_string(size, encoding, native_exception)?;
+        unsafe {
+            if left != 0 {
+                memcpy(bytes.cast(), nat_rust_string_bytes(receiver).cast(), left);
+            }
+            if right != 0 {
+                memcpy(bytes.add(left).cast(), nat_rust_string_bytes(operand).cast(), right);
+            }
+        }
+        Ok(result)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// The caller keeps the receiver, argument frame, and environment live.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_concat_strings(
+    env: *mut c_void, receiver: *mut c_void, args: *const c_void, count: usize,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut detail = 0;
+        let status = unsafe {
+            nat_rust_prepare_string_trim(env, receiver, false, true, native_exception, &mut detail)
+        };
+        read_outcome(status, detail)?;
+        let result = Value::from_bits(receiver as u64);
+        if count == 0 {
+            return Ok(result);
+        }
+
+        let operand = if count == 1 {
+            let argument = unsafe { nat_rust_argument_value(args, 0) };
+            concat_operand(env, receiver, argument, native_exception)?
+        } else {
+            // Stage a variadic append so coercion observes only changes it
+            // made itself and a later error cannot expose a partial append.
+            let encoding = unsafe { nat_rust_string_encoding(receiver) };
+            let (buffer, _) = allocate_sized_string(0, encoding, native_exception)?;
+            let buffer = buffer.to_bits() as *mut c_void;
+            let mut index = 0;
+            while index < count {
+                let argument = unsafe { nat_rust_argument_value(args, index) };
+                let operand = concat_operand(env, buffer, argument, native_exception)?;
+                append_string(env, buffer, operand, native_exception)?;
+                index = index.wrapping_add(1);
+            }
+            buffer
+        };
+        let status = unsafe {
+            nat_rust_prepare_string_trim(env, receiver, false, true, native_exception, &mut detail)
+        };
+        read_outcome(status, detail)?;
+        append_string(env, receiver, operand, native_exception)?;
         Ok(result)
     })();
     unsafe { write_value_outcome(outcome, payload) }

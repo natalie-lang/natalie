@@ -289,7 +289,7 @@ extern "C" bool nat_rust_string_next_padding_char(StringObject *string, size_t *
     return !string->next_char(offset).is_empty();
 }
 
-extern "C" Rust::Status nat_rust_string_padding_encoding(Env *env, StringObject *string, StringObject *padding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_compatible_string_encoding(Env *env, StringObject *string, StringObject *padding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         auto encoding = EncodingObject::compatible(string, padding);
         if (!encoding)
@@ -941,12 +941,13 @@ Value StringObject::ltlt(Env *env, Value arg) {
     return this;
 }
 
+extern "C" Rust::Status nat_rust_add_strings(Env *, const StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
 Value StringObject::add(Env *env, Value arg) const {
-    StringObject *str = arg.to_str(env);
-    StringObject *new_string = StringObject::create(m_string, m_encoding);
-    Value args[] = { str };
-    new_string->concat(env, Args(1, args));
-    return new_string;
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_add_strings(env, this, nat_llvm_pack(arg), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value StringObject::append_as_bytes(Env *env, Args &&args) {
@@ -1022,59 +1023,33 @@ Value StringObject::cmp(Env *env, Value other) {
     return Value::integer(comparison);
 }
 
+extern "C" Rust::Status nat_rust_concat_codepoint(Env *env, uint64_t argument, EncodingObject *encoding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto integer = nat_llvm_unpack(argument).integer();
+        if (encoding->num() == Encoding::US_ASCII && integer.is_fixnum() && integer >= 128 && integer <= 255)
+            encoding = EncodingObject::get(Encoding::ASCII_8BIT);
+        return nat_llvm_pack(IntegerMethods::chr(env, integer, Value(encoding)));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_append_compatible_string(StringObject *receiver, StringObject *operand, EncodingObject *encoding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        receiver->append(operand->string());
+        receiver->set_encoding(encoding);
+        receiver->force_validity(StringObject::Validity::Unknown);
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_concat_strings(Env *, StringObject *, Args *, size_t, std::exception_ptr *, uint64_t *) noexcept;
+
 Value StringObject::concat(Env *env, Args &&args) {
-    assert_not_frozen(env);
-
-    StringObject *original = nullptr;
-    for (size_t i = 0; i < args.size(); i++) {
-        if (args[i] == this) {
-            original = StringObject::create(*this);
-            break;
-        }
-    }
-
-    for (size_t i = 0; i < args.size(); i++) {
-        auto arg = args[i];
-
-        if (arg == this)
-            arg = original;
-
-        StringObject *str_obj;
-        if (arg.is_string()) {
-            str_obj = arg.as_string();
-        } else if (arg.is_integer() && arg.integer().is_negative()) {
-            env->raise("RangeError", "{} out of char range", arg.integer().to_string());
-        } else if (arg.is_integer()) {
-            // Special case: US-ASCII << (128..255) will change the string to binary
-            if (m_encoding == EncodingObject::get(Encoding::US_ASCII) && arg.integer().is_fixnum()) {
-                const auto nat_int = arg.integer();
-                if (nat_int >= 128 && nat_int <= 255)
-                    m_encoding = EncodingObject::get(Encoding::ASCII_8BIT);
-            }
-            str_obj = arg.send(env, "chr"_s, { m_encoding.ptr() }).as_string();
-        } else {
-            str_obj = arg.to_str(env);
-        }
-
-        Value(str_obj).assert_type(env, Object::Type::String, "String");
-
-        // If the other string is empty, there's nothing to do.
-        if (str_obj->is_empty()) continue;
-
-        // If this string is empty, then we can just copy the other string and encoding.
-        if (is_empty()) {
-            m_string = str_obj->string();
-            m_encoding = str_obj->encoding();
-            continue;
-        }
-
-        assert_compatible_string_and_update_encoding(env, str_obj);
-        update_validity(str_obj);
-
-        append(str_obj->string());
-    }
-
-    return this;
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_concat_strings(env, this, &args, args.size(), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value StringObject::count(Env *env, Args &&args) {
@@ -1969,7 +1944,7 @@ enum class ByteEditError : uint8_t {
     Boundary,
 };
 
-extern "C" bool nat_rust_bytesplice_is_integer(uint64_t bits) noexcept {
+extern "C" bool nat_rust_value_is_integer(uint64_t bits) noexcept {
     return nat_llvm_unpack(bits).is_integer();
 }
 
