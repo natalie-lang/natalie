@@ -6,6 +6,7 @@ require_relative '../support/gc_helpers.cpp'
 
 __function__ 'GC_create_probe', [], 'void'
 __function__ 'GC_create_constant_probe', [], 'void'
+__function__ 'GC_remove_constant_probe', [], 'void'
 
 describe 'GC' do
   def create_object
@@ -38,13 +39,17 @@ describe 'GC' do
     end
   end
 
-  it 'traces an object held by a constant' do
+  it 'retains a constant value and reclaims it once the constant is removed' do
     $gc_ran = false
     __call__('GC_create_constant_probe')
     3.times { GC.start }
     $gc_ran.should == false
+
+    __call__('GC_remove_constant_probe')
+    3.times { GC.start }
+    $gc_ran.should == true
   ensure
-    Object.send(:remove_const, :GCConstantProbe)
+    __call__('GC_remove_constant_probe')
   end
 
   it 'traces a wide object graph from a suspended fiber' do

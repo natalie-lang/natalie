@@ -159,6 +159,53 @@ void Heap::collect() {
     sweep();
 }
 
+struct SweepBlock {
+    HeapBlock *block;
+    Allocator *allocator;
+    size_t *heap_free_cells;
+};
+
+// Keep these layouts in sync with SweepCell and SweepStats in src/gc.rs.
+struct SweepCell {
+    Cell *cell;
+    bool marked;
+    bool collectible;
+};
+
+struct SweepStats {
+    size_t live;
+    size_t dead;
+};
+
+extern "C" Rust::Status nat_rust_sweep_block(SweepBlock *, const bool *, size_t, SweepStats *, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_read_sweep_cell(SweepBlock *sweep, size_t index, SweepCell *state, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto cell = sweep->block->cell_from_index(index);
+        bool marked = cell->is_marked();
+        *state = { cell, marked, !marked && cell->is_collectible() };
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+extern "C" void nat_rust_unmark_sweep_cell(Cell *cell) noexcept {
+    cell->unmark();
+}
+
+extern "C" Rust::Status nat_rust_reclaim_sweep_cell(SweepBlock *sweep, Cell *cell, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto block = sweep->block;
+        bool had_free = block->has_free();
+        block->return_cell_to_free_list(cell);
+        if (!had_free)
+            sweep->allocator->add_free_block(block);
+        ++*sweep->heap_free_cells;
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
 void Heap::sweep() {
     static auto is_profiled = NativeProfiler::the()->enabled();
     NativeProfilerEvent *profiler_event = nullptr;
@@ -170,39 +217,25 @@ void Heap::sweep() {
     });
 
 #ifdef NAT_GC_PRINT_STATS
-    size_t live_objects = 0;
-    size_t live_objects_bytes = 0;
-    size_t dead_objects = 0;
-    size_t dead_objects_bytes = 0;
+    SweepStats totals {};
+    auto stats = &totals;
+#else
+    SweepStats *stats = nullptr;
 #endif
 
     for (auto allocator : m_allocators) {
         for (auto block_pair : *allocator) {
             auto *block = block_pair.first;
-            for (auto cell : *block) {
-                if (!cell->is_marked() && cell->is_collectible()) {
-#ifdef NAT_GC_PRINT_STATS
-                    dead_objects++;
-                    dead_objects_bytes += sizeof(*cell);
-#endif
-                    bool had_free = block->has_free();
-                    block->return_cell_to_free_list(cell);
-                    if (!had_free)
-                        allocator->add_free_block(block);
-                    m_free_cells++;
-                } else {
-#ifdef NAT_GC_PRINT_STATS
-                    live_objects++;
-                    live_objects_bytes += sizeof(*cell);
-#endif
-                    cell->unmark();
-                }
-            }
+            SweepBlock sweep { block, allocator, &m_free_cells };
+            std::exception_ptr native_exception;
+            uint64_t payload = NIL_VALUE;
+            auto status = nat_rust_sweep_block(&sweep, block->m_used_map, block->total_count(), stats, &native_exception, &payload);
+            Rust::unwrap(status, payload, native_exception);
         }
     }
 
 #ifdef NAT_GC_PRINT_STATS
-    printf("GC sweep complete. Live objects: %zu (%zu bytes); Dead objects: %zu (%zu bytes)\n", live_objects, live_objects_bytes, dead_objects, dead_objects_bytes);
+    printf("GC sweep complete. Live objects: %zu (%zu bytes); Dead objects: %zu (%zu bytes)\n", totals.live, totals.live * sizeof(Cell), totals.dead, totals.dead * sizeof(Cell));
 #endif
 }
 

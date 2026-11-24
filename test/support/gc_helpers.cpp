@@ -18,3 +18,7 @@ void GC_create_probe() {
 void GC_create_constant_probe() {
     GlobalEnv::the()->Object()->const_set("GCConstantProbe"_s, create_probe());
 }
+
+void GC_remove_constant_probe() {
+    GlobalEnv::the()->Object()->remove_const("GCConstantProbe"_s);
+}

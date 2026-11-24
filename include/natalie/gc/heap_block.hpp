@@ -130,6 +130,8 @@ public:
     }
 
 private:
+    friend class Heap;
+
     // returns -1 if it's a bad pointer or doesn't belong to this block
     ssize_t index_from_cell(const Cell *cell) const {
         auto diff = reinterpret_cast<const char *>(cell) - m_memory;

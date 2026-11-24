@@ -167,6 +167,8 @@ boundary.
 - Rust owns the collector's mark worklist and drains it. C++ supplies roots
   and visits cells through the current virtual interface. The worklist grows
   outside the Ruby heap and can accept more cells while tracing children.
+- Rust walks occupied slots during sweep and decides which cells to reclaim.
+  C++ still owns cell destruction and the allocator's free-block bookkeeping.
 - The same Rust class-variable lookup serves reads and inherited writes.
   The bridge resolves the lexical scope and accesses the existing tables.
 - Rust uses the same parameter table to reflect method and proc signatures.
