@@ -171,7 +171,9 @@ boundary.
   can grow the buffer, so keep indices across Ruby calls.
 - Rust sorts a private Array copy so comparison cannot invalidate its
   indices. The bridge installs the sorted buffer for `sort!` after success
-  and checks whether a comparator froze the receiver.
+  and checks whether a comparator froze the receiver. For `sort_by!`, Rust
+  reads the live receiver and caches each key once in a traced Array, then
+  sorts the keys and values together.
 - Each Rust collection owns and drains its mark worklist. The C++ visitor
   borrows an opaque handle while supplying roots and visiting cells through
   the virtual interface. The worklist grows outside the Ruby heap and can

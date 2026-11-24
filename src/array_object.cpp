@@ -948,32 +948,6 @@ void ArrayObject::expand_with_nil(Env *env, size_t total) {
     }
 }
 
-bool array_sort_by_compare(Env *env, Value a, Value b, Block *block) {
-    Value a_res = block->run(env, { a }, nullptr);
-    Value b_res = block->run(env, { b }, nullptr);
-
-    Value compare = a_res.send(env, "<=>"_s, { b_res });
-    if (compare.is_integer()) {
-        return compare.integer() < 0;
-    }
-    env->raise("ArgumentError", "comparison of {} with {} failed", a_res.klass()->inspect_module(), b_res.klass()->inspect_module());
-}
-
-Value ArrayObject::sort_by_in_place(Env *env, Block *block) {
-    if (!block) {
-        Block *size_block = Block::create(*env, this, ArrayObject::size_fn, 0);
-        return send(env, "enum_for"_s, { "sort_by!"_s }, size_block);
-    }
-
-    this->assert_not_frozen(env);
-
-    m_vector.sort([env, block](Value a, Value b) {
-        return array_sort_by_compare(env, a, b, block);
-    });
-
-    return this;
-}
-
 bool ArrayObject::select_in_place(std::function<bool(Value &)> predicate) {
     bool changed { false };
 

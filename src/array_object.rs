@@ -68,6 +68,19 @@ impl ArrayHandle {
         unsafe { (*self.storage).replace(index, value) };
     }
 
+    // Only use this on a private copy at initialized indices.
+    unsafe fn swap_in_copy(&self, left: usize, right: usize) {
+        if left != right {
+            let storage = unsafe { &mut *self.storage };
+            let left_value = unsafe { storage.get_unchecked(left) };
+            let right_value = unsafe { storage.get_unchecked(right) };
+            unsafe {
+                storage.replace(left, right_value);
+                storage.replace(right, left_value);
+            }
+        }
+    }
+
     fn store(&self, block: &Block, index: usize, element: Value) -> RubyResult<()> {
         let mut payload = 0;
         let status = unsafe {
@@ -423,9 +436,11 @@ fn sort_less(block: &mut Block, left: Value, right: Value) -> RubyResult<bool> {
     Ok(read_outcome(status, payload)? != 0)
 }
 
-// The range belongs to a private array copy that Ruby callbacks cannot mutate.
+// Both arrays, if present, have the same initialized range and are private to
+// the sort. Ruby callbacks cannot mutate either backing buffer.
 unsafe fn sort_range(
     copy: &ArrayHandle,
+    keys: Option<&ArrayHandle>,
     block: &mut Block,
     start: usize,
     end: usize,
@@ -435,27 +450,28 @@ unsafe fn sort_range(
     }
 
     let last = end.wrapping_sub(1);
-    let pivot = unsafe { (*copy.storage).get_unchecked(last) };
+    let comparisons = keys.unwrap_or(copy);
+    let pivot = unsafe { (*comparisons.storage).get_unchecked(last) };
     let mut partition = start;
     let mut index = start;
     while index < last {
-        let value = unsafe { (*copy.storage).get_unchecked(index) };
+        let value = unsafe { (*comparisons.storage).get_unchecked(index) };
         if sort_less(block, value, pivot)? {
-            let displaced = unsafe { (*copy.storage).get_unchecked(partition) };
-            unsafe {
-                copy.replace_in_copy(index, displaced);
-                copy.replace_in_copy(partition, value);
+            unsafe { copy.swap_in_copy(index, partition) };
+            if let Some(keys) = keys {
+                unsafe { keys.swap_in_copy(index, partition) };
             }
             partition = partition.wrapping_add(1);
         }
         index = index.wrapping_add(1);
     }
-    let displaced = unsafe { (*copy.storage).get_unchecked(partition) };
+    unsafe { copy.swap_in_copy(last, partition) };
+    if let Some(keys) = keys {
+        unsafe { keys.swap_in_copy(last, partition) };
+    }
     unsafe {
-        copy.replace_in_copy(last, displaced);
-        copy.replace_in_copy(partition, pivot);
-        sort_range(copy, block, start, partition)?;
-        sort_range(copy, block, partition.wrapping_add(1), end)
+        sort_range(copy, keys, block, start, partition)?;
+        sort_range(copy, keys, block, partition.wrapping_add(1), end)
     }
 }
 
@@ -474,6 +490,47 @@ pub(crate) unsafe extern "C" fn nat_rust_array_sort(
 ) -> Status {
     let copy = unsafe { &*copy };
     let mut block = unsafe { Block::new(env, block, native_exception) };
-    let outcome = unsafe { sort_range(copy, &mut block, 0, copy.len()) };
+    let outcome = unsafe { sort_range(copy, None, &mut block, 0, copy.len()) };
     unsafe { write_outcome(outcome.map(|()| 0), payload) }
+}
+
+fn sort_by(
+    array: &ArrayHandle,
+    values: &ArrayHandle,
+    keys: &ArrayHandle,
+    block: &mut Block,
+) -> RubyResult<u64> {
+    let mut index = 0;
+    // Read the live receiver after each callback. Keep completed entries in
+    // two private Ruby arrays so the collector traces both values and keys.
+    while let Some(value) = array.get(index) {
+        let key = block.run(&[value])?;
+        values.store(block, index, value)?;
+        keys.store(block, index, key)?;
+        index = index.wrapping_add(1);
+    }
+
+    let mut comparison =
+        unsafe { Block::new(block.env, core::ptr::null_mut(), block.native_exception) };
+    unsafe { sort_range(values, Some(keys), &mut comparison, 0, index)? };
+    Ok(0)
+}
+
+/// # Safety
+///
+/// The environment, receiver and block must be live for the call. The scratch
+/// arrays must be live, private, empty, and distinct from each other and the
+/// receiver. Both outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_sort_by(
+    env: *mut c_void,
+    block: *mut c_void,
+    native_exception: *mut c_void,
+    array: *const ArrayHandle,
+    values: *const ArrayHandle,
+    keys: *const ArrayHandle,
+    payload: *mut u64,
+) -> Status {
+    let mut block = unsafe { Block::new(env, block, native_exception) };
+    unsafe { write_outcome(sort_by(&*array, &*values, &*keys, &mut block), payload) }
 }

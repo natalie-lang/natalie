@@ -100,6 +100,7 @@ extern "C" Rust::Status nat_rust_array_filter(Env *, Block *, std::exception_ptr
 extern "C" Rust::Status nat_rust_array_filter_in_place(Env *, Block *, std::exception_ptr *, const ArrayHandle *, bool keep_truthy, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_minmax(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_sort(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
+extern "C" Rust::Status nat_rust_array_sort_by(Env *, Block *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const ArrayHandle *, uint64_t *payload) noexcept;
 
 extern "C" Rust::Status nat_rust_array_store(Env *env, ArrayObject *array, size_t index, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
@@ -295,6 +296,12 @@ static void sort_array(Env *env, Block *block, const ArrayHandle &copy) {
     Rust::unwrap(status, payload, native_exception);
 }
 
+static void install_sorted_array(Env *env, const ArrayHandle &receiver, const ArrayHandle &sorted) {
+    receiver.owner->assert_not_frozen(env);
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    *receiver.storage = std::move(*sorted.storage);
+}
+
 Value ArrayObject::sort(Env *env, Block *block) {
     auto *copy = ArrayObject::create(m_vector);
     sort_array(env, block, { copy, &copy->m_vector });
@@ -309,11 +316,33 @@ Value ArrayObject::sort_in_place(Env *env, Block *block) {
     // Ruby comparison can mutate the receiver. Sort a private buffer, then
     // install it only after all comparisons succeed.
     auto *copy = ArrayObject::create(m_vector);
-    sort_array(env, block, { copy, &copy->m_vector });
-    assert_not_frozen(env);
+    ArrayHandle sorted { copy, &copy->m_vector };
+    sort_array(env, block, sorted);
+    install_sorted_array(env, { this, &m_vector }, sorted);
+    return this;
+}
 
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    m_vector = std::move(copy->m_vector);
+Value ArrayObject::sort_by_in_place(Env *env, Block *block) {
+    if (!block) {
+        auto *size_block = Block::create(*env, this, ArrayObject::size_fn, 0);
+        return send(env, "enum_for"_s, { "sort_by!"_s }, size_block);
+    }
+
+    assert_not_frozen(env);
+    auto count = size();
+    if (count < 2)
+        return this;
+
+    auto *values = ArrayObject::create(count);
+    auto *keys = ArrayObject::create(count);
+    ArrayHandle receiver { this, &m_vector };
+    ArrayHandle sorted { values, &values->m_vector };
+    ArrayHandle cached_keys { keys, &keys->m_vector };
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_array_sort_by(env, block, &native_exception, &receiver, &sorted, &cached_keys, &payload);
+    Rust::unwrap(status, payload, native_exception);
+    install_sorted_array(env, receiver, sorted);
     return this;
 }
 

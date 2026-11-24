@@ -81,30 +81,7 @@ public:
     Iterator begin() const { return { this, 0 }; }
     Iterator end() const { return { this, m_size }; }
 
-    template <typename Compare>
-    void sort(Compare compare) {
-        quicksort(0, m_size, compare);
-    }
-
 private:
-    template <typename Compare>
-    void quicksort(size_t start, size_t end, Compare &compare) {
-        if (end - start < 2)
-            return;
-        auto last = end - 1;
-        auto pivot = m_data[last];
-        auto partition = start;
-        for (auto index = start; index < last; ++index) {
-            if (compare(m_data[index], pivot)) {
-                std::swap(m_data[index], m_data[partition]);
-                ++partition;
-            }
-        }
-        std::swap(m_data[last], m_data[partition]);
-        quicksort(start, partition, compare);
-        quicksort(partition + 1, end, compare);
-    }
-
     size_t m_size { 0 };
     size_t m_capacity { 0 };
     Value *m_data { nullptr };

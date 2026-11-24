@@ -179,6 +179,36 @@ describe 'array' do
     end
   end
 
+  describe 'Array#sort_by!' do
+    it 'caches one key per element in receiver order across garbage collection' do
+      array = %w[delta beta alpha charlie]
+      seen = []
+      result =
+        array.sort_by! do |value|
+          seen << value
+          GC.start
+          value.upcase
+        end
+
+      result.should equal(array)
+      seen.should == %w[delta beta alpha charlie]
+      array.should == %w[alpha beta charlie delta]
+    end
+
+    it 'visits elements added by the key block' do
+      array = [3, 1, 2]
+      seen = []
+      array.sort_by! do |value|
+        seen << value
+        array << 4 if value == 3
+        -value
+      end
+
+      seen.should == [3, 1, 2, 4]
+      array.should == [4, 3, 2, 1]
+    end
+  end
+
   describe 'Array()' do
     it 'returns an empty array given nil' do
       Array(nil).should == []
