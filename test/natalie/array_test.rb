@@ -1701,6 +1701,18 @@ describe 'array' do
       a.assoc(1).should == [1, 2]
       a.assoc(2).should == [2, 1]
     end
+
+    it 'skips a nil conversion and visits rows appended during conversion' do
+      row = [1, 2]
+      item = Object.new
+      rows = [item]
+      item.define_singleton_method(:to_ary) do
+        rows << row
+        nil
+      end
+
+      rows.assoc(1).should equal(row)
+    end
   end
 
   describe '#rassoc' do
@@ -1725,6 +1737,26 @@ describe 'array' do
       a = [[2, 1], [1, 2], [2, 1, 3], [1, 2, 3]]
       a.rassoc(1).should == [2, 1]
       a.rassoc(2).should == [1, 2]
+    end
+
+    it 'checks rows appended by the key comparison' do
+      row = [1, 2]
+      key = Object.new
+      rows = [[0, key]]
+      key.define_singleton_method(:==) do |_|
+        rows << row
+        false
+      end
+
+      rows.rassoc(2).should equal(row)
+    end
+
+    it 'matches an identical key without calling its equality method' do
+      key = Object.new
+      key.define_singleton_method(:==) { |_| raise 'unexpected comparison' }
+      row = [1, key]
+
+      [row].rassoc(key).should equal(row)
     end
   end
 

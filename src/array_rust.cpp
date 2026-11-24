@@ -553,6 +553,7 @@ enum class ArrayComparison : uint8_t { Equal,
 
 extern "C" Rust::Status nat_rust_array_compare_equal(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const ArrayComparisonFrame **, bool strict, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_array_compare_order(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const ArrayComparisonFrame **, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_array_find_association(Env *, std::exception_ptr *, const ArrayHandle *, uint64_t needle, size_t column, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_array_find_index(Env *, Block *, std::exception_ptr *, const ArrayHandle *, const uint64_t *needle, bool reverse, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_fetch(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t index, const uint64_t *default_value, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_each(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
@@ -629,6 +630,35 @@ Value ArrayObject::cmp(Env *env, Value other) {
     uint64_t payload;
     auto status = nat_rust_array_compare_order(env, &native_exception, &left_handle, &right_handle, FiberObject::current()->array_comparison_slot(), &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
+extern "C" Rust::Status nat_rust_array_association_row(Env *env, uint64_t item, size_t column, uint64_t *key, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto row = ArrayObject::try_convert(env, nat_llvm_unpack(item));
+        if (row.is_nil())
+            return nat_llvm_pack(Value::nil());
+        auto *array = row.as_array();
+        if (array->size() <= column)
+            return nat_llvm_pack(Value::nil());
+        *key = nat_llvm_pack((*array)[column]);
+        return nat_llvm_pack(row);
+    },
+        native_exception, payload);
+}
+
+static Value find_association(Env *env, const ArrayHandle &array, Value needle, size_t column) {
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_array_find_association(env, &native_exception, &array, nat_llvm_pack(needle), column, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
+Value ArrayObject::assoc(Env *env, Value needle) {
+    return find_association(env, { this, &m_vector }, needle, 0);
+}
+
+Value ArrayObject::rassoc(Env *env, Value needle) {
+    return find_association(env, { this, &m_vector }, needle, 1);
 }
 
 Value ArrayObject::find_index(Env *env, Optional<Value> object, Block *block, bool search_reverse) {

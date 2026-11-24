@@ -22,6 +22,14 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+    fn nat_rust_array_association_row(
+        env: *mut c_void,
+        item: Value,
+        column: usize,
+        key: *mut Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_array_concat_operand(
         env: *mut c_void,
         destination: *mut c_void,
@@ -302,6 +310,47 @@ fn elements_equal(
         return Ok(true);
     }
     Ok(compare_elements(env, native_exception, left, right, comparison)?.is_truthy())
+}
+
+fn find_association(
+    env: *mut c_void,
+    native_exception: *mut c_void,
+    array: &ArrayHandle,
+    needle: Value,
+    column: usize,
+) -> RubyResult<Value> {
+    let mut index = 0;
+    while let Some(item) = array.get(index) {
+        let mut key = Value::NIL;
+        let mut payload = 0;
+        let status = unsafe {
+            nat_rust_array_association_row(
+                env, item, column, &mut key, native_exception, &mut payload,
+            )
+        };
+        let row = read_value_outcome(status, payload)?;
+        if !row.is_nil() && elements_equal(env, native_exception, key, needle, Comparison::Equal)? {
+            return Ok(row);
+        }
+        index = index.wrapping_add(1);
+    }
+    Ok(Value::NIL)
+}
+
+/// # Safety
+/// The environment, array handle, and needle must stay live. Both outcome
+/// slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_find_association(
+    env: *mut c_void,
+    native_exception: *mut c_void,
+    array: *const ArrayHandle,
+    needle: Value,
+    column: usize,
+    payload: *mut u64,
+) -> Status {
+    let result = find_association(env, native_exception, unsafe { &*array }, needle, column);
+    unsafe { write_value_outcome(result, payload) }
 }
 
 fn equal(

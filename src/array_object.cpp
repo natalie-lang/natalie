@@ -690,23 +690,6 @@ Value ArrayObject::clear(Env *env) {
     return this;
 }
 
-Value ArrayObject::assoc(Env *env, Value needle) {
-    // TODO use common logic for this (see for example rassoc and index)
-    for (auto &item : *this) {
-        if (!item.is_array() && !item.respond_to(env, "to_ary"_s))
-            continue;
-
-        ArrayObject *sub_array = item.to_ary(env);
-        if (sub_array->is_empty())
-            continue;
-
-        if ((*sub_array)[0].send(env, "=="_s, { needle }).is_truthy())
-            return sub_array;
-    }
-
-    return Value::nil();
-}
-
 Value ArrayObject::bsearch(Env *env, Block *block) {
     if (!block) {
         return send(env, "enum_for"_s, { "bsearch"_s });
@@ -733,22 +716,6 @@ Value ArrayObject::bsearch_index(Env *env, Block *block) {
         return Value::nil();
 
     return Value::integer(result.value());
-}
-
-Value ArrayObject::rassoc(Env *env, Value needle) {
-    for (auto &item : *this) {
-        if (!item.is_array() && !item.respond_to(env, "to_ary"_s))
-            continue;
-
-        ArrayObject *sub_array = item.to_ary(env);
-        if (sub_array->size() < 2)
-            continue;
-
-        if (sub_array->at(1).send(env, "=="_s, { needle }).is_truthy())
-            return sub_array;
-    }
-
-    return Value::nil();
 }
 
 Value ArrayObject::hash(Env *env) {
