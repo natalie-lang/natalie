@@ -1002,6 +1002,70 @@ class CompilerTest < Minitest::Test
     RUBY
   end
 
+  def test_hash_splat_propagates_a_checked_conversion_exit
+    code = <<~'RUBY'
+      payload = Object.new
+      source = Object.new
+      source.define_singleton_method(:to_hash) { throw :target, payload }
+      result = catch(:target) do
+        begin
+          { first: 1, **source }
+        ensure
+          GC.start
+          puts :cleanup
+        end
+      end
+      p result.equal?(payload)
+    RUBY
+    assert_program(code, "cleanup\ntrue\n")
+    ir, stderr, status = run_cli('--emit-llvm', '-e', code)
+    assert status.success?, stderr
+    assert_includes ir, 'call i32 @nat_llvm_hash_merge_checked'
+  end
+
+  def test_native_hash_transformations_return_checked_block_exits
+    code = <<~RUBY
+      require 'natalie/inline'
+      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
+      class DispatchProbe
+        __bind_static_method__ :checked_throw, :LlvmFixture_checked_throw
+      end
+
+      hash = { first: 1, stop: 2 }
+      pair = Object.new
+      def pair.to_ary
+        GC.start
+        throw :target, :coercion
+      end
+      result = catch(:target) do
+        [:checked, DispatchProbe.checked_throw(hash, :to_h) { |key, value| key == :stop ? pair : [key, value] }]
+      end
+      hash[:inserted] = 3
+      p [result, hash.to_a]
+
+      [:merge, :merge!, :update].each do |method|
+        receiver = { first: 1, stop: 2 }
+        source = { first: 10, stop: 20, unread: 30 }
+        result = catch(:target) do
+          value = DispatchProbe.checked_throw(receiver, method, source) do |key, old, incoming|
+            GC.start
+            throw :target, :conflict if key == :stop
+            old + incoming
+          end
+          [:checked, value]
+        end
+        source[:inserted] = 40
+        p [method, result, receiver.to_a, source.keys]
+      end
+    RUBY
+    assert_program(code, <<~OUTPUT)
+      [[:checked, :coercion], [[:first, 1], [:stop, 2], [:inserted, 3]]]
+      [:merge, [:checked, :conflict], [[:first, 1], [:stop, 2]], [:first, :stop, :unread, :inserted]]
+      [:merge!, [:checked, :conflict], [[:first, 11], [:stop, 2]], [:first, :stop, :unread, :inserted]]
+      [:update, [:checked, :conflict], [[:first, 11], [:stop, 2]], [:first, :stop, :unread, :inserted]]
+    OUTPUT
+  end
+
   def test_native_hash_traversal_releases_its_cursor_before_returning_a_checked_throw
     code = <<~RUBY
       require 'natalie/inline'

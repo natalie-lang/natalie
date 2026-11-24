@@ -614,10 +614,18 @@ extern "C" uint64_t nat_llvm_pop_keywords(Args *args) {
     return nat_llvm_pack(args->has_keyword_hash() ? args->pop_keyword_hash() : HashObject::create());
 }
 
-extern "C" void nat_llvm_hash_merge(Env *env, uint64_t hash, uint64_t other) {
+extern "C" Rust::Status nat_llvm_hash_merge_checked(Env *env, uint64_t hash, uint64_t other, uint64_t *payload) {
     auto value = nat_llvm_unpack(other);
-    if (!value.is_nil())
-        nat_llvm_unpack(hash).as_hash()->merge_in_place(env, { value }, nullptr);
+    if (value.is_nil()) {
+        *payload = hash;
+        return Rust::Status::Ok;
+    }
+
+    std::exception_ptr native_exception;
+    auto status = HashObject::merge_in_place_checked(env, nat_llvm_unpack(hash), { value }, nullptr, &native_exception, payload);
+    if (status == Rust::Status::NativeException)
+        std::rethrow_exception(native_exception);
+    return status;
 }
 
 // Keep these values in sync with the Rust classifier and LLVM switch.

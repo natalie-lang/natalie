@@ -9,7 +9,12 @@ module Natalie
 
       def generate_llvm(transform)
         other = transform.pop
-        transform.emit "call void @nat_llvm_hash_merge(ptr %env, i64 #{transform.peek}, i64 #{other})"
+        payload = transform.slot('outcome')
+        status =
+          transform.value(
+            "call i32 @nat_llvm_hash_merge_checked(ptr %env, i64 #{transform.peek}, i64 #{other}, ptr #{payload})",
+          )
+        transform.check_outcome(status, payload)
       end
     end
   end

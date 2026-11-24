@@ -244,6 +244,11 @@ boundary.
 - The checked bindings for `Hash#each_pair`, `each`, `delete_if`, and
   `keep_if` release that cursor before returning a block exit. Rust
   selects the sized enumerator or the live traversal.
+- `Hash#to_h`, `merge`, `merge!`, and `update` also return checked outcomes.
+  Rust chooses the destination and releases source cursors before
+  propagating conversion or block exits. The bridge allocates and duplicates
+  Hash objects and performs Ruby coercion. Compiled Hash splats use the
+  same checked merge path.
 - Rust owns the Hash bucket array and probes cached hashes and entry links.
   It refreshes a probe after a Ruby equality callback changes the table.
   Rust updates the buckets and insertion order together when adding or

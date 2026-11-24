@@ -511,6 +511,24 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+    fn nat_rust_hash_to_h_without_block(
+        env: *mut c_void,
+        source: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_hash_prepare_to_h(
+        source: *mut c_void,
+        handle: *mut HashIterationHandle,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_hash_duplicate(
+        env: *mut c_void,
+        hash: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_hash_delete_key(
         env: *mut c_void,
         hash: *mut c_void,
@@ -1036,10 +1054,7 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_iterate(
     let result = (|| {
         let mut scratch = 0;
         if !pair_as_array {
-            let status = unsafe {
-                nat_rust_hash_assert_mutable(env, handle.owner, native_exception, &mut scratch)
-            };
-            read_outcome(status, scratch)?;
+            unsafe { assert_mutable(env, handle.owner, native_exception) }?;
         }
         if !unsafe { handle.head.read() }.is_null() {
             unsafe {
@@ -1063,50 +1078,73 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_iterate(
     unsafe { write_value_outcome(result, payload) }
 }
 
-/// # Safety
-///
-/// The handle, both Hash objects, the environment, and the non-null block
-/// must stay live. The destination belongs to this call. Both outcome slots
-/// must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_hash_to_h(
+unsafe fn assert_mutable(
     env: *mut c_void,
-    block: *mut c_void,
-    handle: &HashIterationHandle,
-    destination: *mut c_void,
+    hash: *mut c_void,
     native_exception: *mut c_void,
-    payload: *mut u64,
-) -> Status {
-    let mut block = unsafe { Block::new(env, block, native_exception) };
-    let result = unsafe {
-        iterate(handle, |key, value| {
-            let pair = block.run(&[key, value])?;
-            let mut key = Value::NIL;
-            let mut value = Value::NIL;
-            let mut payload = 0;
-            let status = nat_rust_hash_coerce_pair(
-                env, pair, &mut key, &mut value, native_exception, &mut payload,
-            );
-            read_outcome(status, payload)?;
-            let status = nat_rust_hash_store_pair(
-                env, destination, key, value, native_exception, &mut payload,
-            );
-            read_outcome(status, payload).map(|_| ())
-        })
-    };
-    unsafe { write_outcome(result, payload) }
+) -> RubyResult<()> {
+    let mut payload = 0;
+    let status = unsafe { nat_rust_hash_assert_mutable(env, hash, native_exception, &mut payload) };
+    read_outcome(status, payload).map(|_| ())
 }
 
 /// # Safety
 ///
-/// The destination, environment, any non-null block, and the argument
+/// The source, environment and any non-null block must stay live across
+/// callbacks. Both outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_to_h(
+    env: *mut c_void,
+    block: *mut c_void,
+    source: *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    if block.is_null() {
+        return unsafe { nat_rust_hash_to_h_without_block(env, source, native_exception, payload) };
+    }
+
+    let mut block = unsafe { Block::new(env, block, native_exception) };
+    let result = (|| {
+        let mut handle = core::mem::MaybeUninit::<HashIterationHandle>::uninit();
+        let mut payload = 0;
+        let status = unsafe {
+            nat_rust_hash_prepare_to_h(source, handle.as_mut_ptr(), native_exception, &mut payload)
+        };
+        let result = read_value_outcome(status, payload)?;
+        let destination = result.to_bits() as *mut c_void;
+        let handle = unsafe { handle.assume_init_ref() };
+        unsafe {
+            iterate(handle, |key, value| {
+                let pair = block.run(&[key, value])?;
+                let mut key = Value::NIL;
+                let mut value = Value::NIL;
+                let status = nat_rust_hash_coerce_pair(
+                    env, pair, &mut key, &mut value, native_exception, &mut payload,
+                );
+                read_outcome(status, payload)?;
+                let status = nat_rust_hash_store_pair(
+                    env, destination, key, value, native_exception, &mut payload,
+                );
+                read_outcome(status, payload).map(|_| ())
+            })?;
+        }
+        Ok(result)
+    })();
+    unsafe { write_value_outcome(result, payload) }
+}
+
+/// # Safety
+///
+/// The receiver, environment, any non-null block, and the argument
 /// frame must stay live across Ruby calls. The frame has count elements.
 /// Both outcome slots must be valid.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_hash_merge(
     env: *mut c_void,
     block: *mut c_void,
-    destination: *mut c_void,
+    receiver: *mut c_void,
+    in_place: bool,
     args: *const c_void,
     count: usize,
     native_exception: *mut c_void,
@@ -1114,8 +1152,19 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_merge(
 ) -> Status {
     let mut block = unsafe { Block::new(env, block, native_exception) };
     let result = (|| {
-        let mut index = 0;
         let mut payload = 0;
+        let result = if in_place {
+            Value::from_bits(receiver as u64)
+        } else {
+            let status = unsafe {
+                nat_rust_hash_duplicate(env, receiver, native_exception, &mut payload)
+            };
+            read_value_outcome(status, payload)?
+        };
+        let destination = result.to_bits() as *mut c_void;
+        unsafe { assert_mutable(env, destination, native_exception) }?;
+
+        let mut index = 0;
         while index < count {
             let argument = unsafe { nat_rust_argument_value(args, index) };
             let mut source = core::mem::MaybeUninit::<HashIterationHandle>::uninit();
@@ -1144,9 +1193,9 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_merge(
             }?;
             index = index.wrapping_add(1);
         }
-        Ok(0)
+        Ok(result)
     })();
-    unsafe { write_outcome(result, payload) }
+    unsafe { write_value_outcome(result, payload) }
 }
 
 // These entry points require initialized storage except when writing the

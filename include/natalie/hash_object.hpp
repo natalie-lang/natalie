@@ -167,8 +167,8 @@ public:
     Value keep_if(Env *, Block *);
     static Rust::Status keep_if_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value keys(Env *);
-    Value merge(Env *, Args &&, Block *);
-    Value merge_in_place(Env *, Args &&, Block *);
+    static Rust::Status merge_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status merge_in_place_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value ref(Env *, Value);
     Value refeq(Env *, Value, Value);
     Value slice(Env *, Args &&);
@@ -176,7 +176,7 @@ public:
     Value rehash(Env *);
     Value values(Env *);
 
-    Value to_h(Env *, Block *);
+    static Rust::Status to_h_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value to_hash() { return this; }
 
     virtual void visit_children(Visitor &) const override final;

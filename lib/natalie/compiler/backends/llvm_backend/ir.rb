@@ -81,7 +81,7 @@ module Natalie
           declare i64 @nat_llvm_keyword_present(ptr, ptr, ptr)
           declare i64 @nat_llvm_keyword_rest(ptr, ptr, i64, ptr)
           declare i64 @nat_llvm_pop_keywords(ptr)
-          declare void @nat_llvm_hash_merge(ptr, i64, i64)
+          declare i32 @nat_llvm_hash_merge_checked(ptr, i64, i64, ptr)
           declare i32 @nat_llvm_loop_step_checked(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr, i64, i64, i64, ptr)
           declare void @nat_llvm_redo()
           declare i1 @nat_rust_is_block_redo(i32, i64, i64)
