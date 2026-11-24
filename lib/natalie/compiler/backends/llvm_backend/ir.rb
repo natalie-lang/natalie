@@ -54,6 +54,7 @@ module Natalie
           declare void @nat_llvm_const_set(ptr, i64, ptr, i64, i32)
           declare i64 @nat_llvm_define_type(ptr, i64, i64, ptr, i64, ptr, i32, i32)
           declare i64 @nat_llvm_load(ptr, ptr, ptr, i32, i64)
+          declare i32 @nat_llvm_load_checked(ptr, ptr, ptr, i32, i64, ptr)
           declare i64 @nat_llvm_args_empty(ptr, ptr, i32)
           declare i64 @nat_llvm_args_shift(ptr, ptr, i32)
           declare i64 @nat_llvm_args_pop(ptr, ptr, i32)
@@ -163,7 +164,7 @@ module Natalie
           @body = []
           @scope_env = @scope || top_scope
           @region_stack = region_stack
-          @checked = checked || @function_name == 'nat_llvm_eval'
+          @checked = checked || @function_name == 'nat_llvm_eval' || @module_entry
           unless @region_stack || @shared[:repl] ||
                    @instructions.to_a.any? { |instruction|
                      SHARED_LOCAL_REGIONS.any? { |type| instruction.is_a?(type) }
@@ -405,7 +406,7 @@ module Natalie
             units.load(path)
             fn = units.entrypoint(path)
             unless @module_entry && path == @source_path
-              @shared[:external_files][[:file, path]] = "declare hidden i64 @#{fn}(ptr, i64, ptr, ptr)"
+              @shared[:external_files][[:file, path]] = "declare hidden i32 @#{fn}(ptr, i64, ptr, ptr, ptr)"
             end
             return "@#{fn}"
           end
@@ -422,6 +423,7 @@ module Natalie
               shared: @shared,
               function_name: fn,
               return_point: file_return_point(path),
+              checked: true,
               required_files: @required_files,
               native_extensions: @native_extensions,
               debug_name: "<required #{File.basename(path)}>",

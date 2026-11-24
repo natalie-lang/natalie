@@ -1030,6 +1030,36 @@ class CompilerTest < Minitest::Test
     end
   end
 
+  def test_failed_require_can_retry_after_checked_throw_and_exception
+    Dir.mktmpdir('natalie-llvm-require') do |dir|
+      file = File.join(dir, 'retry.rb')
+      File.write(file, <<~'RUBY')
+        $require_attempts = ($require_attempts || 0) + 1
+        begin
+          throw :failed, :thrown if $require_attempts == 1
+          raise $require_error if $require_attempts == 2
+          return
+        ensure
+          puts :cleanup
+        end
+      RUBY
+      assert_program(<<~RUBY, "cleanup\n:thrown\nfalse\ncleanup\ntrue\nfalse\ncleanup\ntrue\nfalse\ntrue\n")
+        $require_error = RuntimeError.new('require failed')
+        p catch(:failed) { require #{file.inspect} }
+        p $LOADED_FEATURES.include?(#{file.inspect})
+        begin
+          require #{file.inspect}
+        rescue RuntimeError => error
+          p error.equal?($require_error)
+        end
+        p $LOADED_FEATURES.include?(#{file.inspect})
+        p require(#{file.inspect})
+        p require(#{file.inspect})
+        p $LOADED_FEATURES.include?(#{file.inspect})
+      RUBY
+    end
+  end
+
   def test_defined_probes_preserve_nil_valued_variables_and_do_not_call_methods
     assert_program(
       '$g=nil; @i=nil; p [defined?($g),defined?($missing_g),defined?(@i),defined?(@missing_i),defined?(MissingConstant)]; def f; raise "not called"; end; p defined?(f); p defined?(does_not_exist); p defined?(puts); p defined?(f).frozen?',

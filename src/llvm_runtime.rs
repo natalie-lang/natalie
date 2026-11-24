@@ -29,6 +29,19 @@ extern "C" {
     fn nat_rust_set_rescued(rescued: bool);
 }
 
+/// # Safety
+///
+/// When the status is a Ruby exception, the payload points to a live exception.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_matches_file_return(
+    status: Status,
+    payload: u64,
+    point: i64,
+) -> bool {
+    matches!(read_outcome(status, payload), Err(RubyExit::Exception(exception))
+        if unsafe { nat_rust_matches_jump(exception, point) })
+}
+
 // Keep these values in sync with the LLVM switch and C++ bridge.
 #[repr(u64)]
 pub(crate) enum LoopBranch {

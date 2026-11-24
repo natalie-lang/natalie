@@ -360,10 +360,14 @@ extern "C" uint64_t nat_llvm_define_type(Env *env, uint64_t ns, uint64_t self, c
     return nat_llvm_pack(Object::define_class(env, nat_llvm_unpack(ns), nat_llvm_unpack(self), SymbolObject::intern(name), mode, nat_llvm_unpack(superclass), llvm_eval_type));
 }
 
-extern "C" uint64_t nat_llvm_load(Env *env, const char *path, LlvmFn fn, int require_once, int64_t return_point) {
+extern "C" bool nat_rust_matches_file_return(Rust::Status, uint64_t, int64_t) noexcept;
+
+static Rust::Status llvm_load(Env *env, const char *path, LlvmCheckedFn fn, int require_once, int64_t return_point, uint64_t *payload) {
     auto filename = SymbolObject::intern(path);
-    if (require_once && GlobalEnv::the()->has_file(filename))
-        return nat_llvm_pack(Value::False());
+    if (require_once && GlobalEnv::the()->has_file(filename)) {
+        *payload = FALSE_VALUE;
+        return Rust::Status::Ok;
+    }
     if (require_once)
         GlobalEnv::the()->add_file(env, filename);
     Env loaded;
@@ -371,20 +375,27 @@ extern "C" uint64_t nat_llvm_load(Env *env, const char *path, LlvmFn fn, int req
     loaded.set_lexical_scope(GlobalEnv::the()->main_env()->lexical_scope());
     loaded.set_file(path);
     Args args;
-    try {
-        fn(&loaded, nat_llvm_pack(GlobalEnv::the()->main_obj()), &args, nullptr);
-    } catch (ExceptionObject *exception) {
-        if (!exception->is_local_jump_error_with_break_point(return_point)) {
-            if (require_once)
-                GlobalEnv::the()->remove_file(env, filename);
-            throw;
-        }
-    } catch (...) {
-        if (require_once)
-            GlobalEnv::the()->remove_file(env, filename);
-        throw;
+    std::exception_ptr native_exception;
+    auto status = Rust::capture_status([&] { return fn(&loaded, nat_llvm_pack(GlobalEnv::the()->main_obj()), &args, nullptr, payload); }, &native_exception, payload);
+    if (status == Rust::Status::Ok || nat_rust_matches_file_return(status, *payload, return_point)) {
+        *payload = TRUE_VALUE;
+        return Rust::Status::Ok;
     }
-    return nat_llvm_pack(Value::True());
+    if (require_once)
+        GlobalEnv::the()->remove_file(env, filename);
+    if (status == Rust::Status::NativeException)
+        std::rethrow_exception(native_exception);
+    return status;
+}
+
+extern "C" Rust::Status nat_llvm_load_checked(Env *env, const char *path, LlvmCheckedFn fn, int require_once, int64_t return_point, uint64_t *payload) {
+    return Rust::capture_ruby_exit([&] { return llvm_load(env, path, fn, require_once, return_point, payload); }, payload);
+}
+
+extern "C" uint64_t nat_llvm_load(Env *env, const char *path, LlvmCheckedFn fn, int require_once, int64_t return_point) {
+    uint64_t payload = NIL_VALUE;
+    auto status = nat_llvm_load_checked(env, path, fn, require_once, return_point, &payload);
+    return Rust::unwrap(status, payload, {});
 }
 
 extern "C" uint64_t nat_llvm_args_empty(Env *env, Args *args, int keywords) {
@@ -711,7 +722,7 @@ using LlvmEntryFn = Rust::Status (*)(Env *, uint64_t, uint64_t *);
 extern "C" uint64_t nat_llvm_run_entry(Env *env, uint64_t self, LlvmEntryFn fn, int64_t point) {
     uint64_t payload = NIL_VALUE;
     auto status = Rust::capture_ruby_exit([&] { return fn(env, self, &payload); }, &payload);
-    if (status == Rust::Status::RubyException && nat_rust_matches_jump(payload, point))
+    if (status != Rust::Status::Ok && nat_rust_matches_file_return(status, payload, point))
         return nat_llvm_pack(reinterpret_cast<ExceptionObject *>(payload)->ivar_get(env, "@exit_value"_s));
     return Rust::unwrap(status, payload, {});
 }

@@ -259,7 +259,10 @@ branches for matching jumps and propagates the remaining Ruby exits.
 The main Ruby file returns checked outcomes for executables, relocatable and
 shared objects, and REPL snippets. The entry adapter returns normal values
 and matching top-level return values to the caller and resumes unwinding for
-other exits.
+other exits. Required and loaded file bodies also return checked outcomes.
+Rust identifies a return that belongs to the file being loaded. The loader
+keeps the feature registered on success and rolls it back before propagating
+a failed require.
 
 Literal caches live in the shared runtime, with GC roots and a recursive guard.
 Both backends skip `/o` interpolation after successful initialization, retry it
