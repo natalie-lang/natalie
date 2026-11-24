@@ -74,6 +74,7 @@ public:
     [[noreturn]] void raise_exception(ExceptionObject *);
     [[noreturn]] void raise_key_error(Value, Value);
     [[noreturn]] void raise_local_jump_error(Value, LocalJumpErrorType, nat_int_t break_point = 0);
+    ExceptionObject *prepare_local_jump_error(Value, LocalJumpErrorType, nat_int_t break_point);
     [[noreturn]] void raise_errno();
     [[noreturn]] static void raise_errno(Env *env) { env->raise_errno(); }
     [[noreturn]] void raise_errno(int);
@@ -230,6 +231,7 @@ public:
     Value set_last_lineno(Value);
 
 private:
+    void prepare_exception(ExceptionObject *);
     ManagedVector<Value> *m_vars { nullptr };
     Env *m_outer { nullptr };
     Block *m_block { nullptr };

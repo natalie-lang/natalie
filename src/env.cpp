@@ -105,6 +105,11 @@ void Env::raise(const char *class_name, String message) {
 }
 
 void Env::raise_exception(ExceptionObject *exception) {
+    prepare_exception(exception);
+    throw exception;
+}
+
+void Env::prepare_exception(ExceptionObject *exception) {
     tl_current_exception = exception;
 
     if (!exception->backtrace()) {
@@ -116,7 +121,6 @@ void Env::raise_exception(ExceptionObject *exception) {
         if (cause.is_exception() && cause != exception)
             exception->set_cause(cause.as_exception());
     }
-    throw exception;
 }
 
 void Env::raise_key_error(Value receiver, Value key) {
@@ -129,6 +133,10 @@ void Env::raise_key_error(Value receiver, Value key) {
 }
 
 void Env::raise_local_jump_error(Value exit_value, LocalJumpErrorType type, nat_int_t break_point) {
+    throw prepare_local_jump_error(exit_value, type, break_point);
+}
+
+ExceptionObject *Env::prepare_local_jump_error(Value exit_value, LocalJumpErrorType type, nat_int_t break_point) {
     auto message = StringObject::create(type == LocalJumpErrorType::Return ? "unexpected return" : "break from proc-closure");
     auto lje_class = find_top_level_const(this, "LocalJumpError"_s).as_class();
     ExceptionObject *exception = ExceptionObject::create(lje_class, message);
@@ -138,7 +146,8 @@ void Env::raise_local_jump_error(Value exit_value, LocalJumpErrorType type, nat_
         exception->set_break_point(break_point);
     if (type == LocalJumpErrorType::Break)
         assert(m_this_block);
-    this->raise_exception(exception);
+    prepare_exception(exception);
+    return exception;
 }
 
 void Env::raise_errno() {

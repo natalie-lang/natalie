@@ -79,12 +79,17 @@ extern "C" uint64_t nat_llvm_send(Env *env, uint64_t self_bits, uint64_t receive
     return nat_llvm_pack(receiver.send(env, symbol, std::move(args), to_block(env, nat_llvm_unpack(block_bits))));
 }
 
-extern "C" Rust::Status nat_llvm_send_checked(Env *env, uint64_t self, uint64_t receiver, const char *name, uint64_t argc, const uint64_t *argv, int public_only, int keywords, const char *file, uint64_t line, uint64_t block, uint64_t *payload) {
+template <typename Operation>
+static Rust::Status checked_value(Operation operation, uint64_t *payload) {
     return Rust::capture_ruby_exit([&] {
-        *payload = nat_llvm_send(env, self, receiver, name, argc, argv, public_only, keywords, file, line, block);
+        *payload = operation();
         return Rust::Status::Ok;
     },
         payload);
+}
+
+extern "C" Rust::Status nat_llvm_send_checked(Env *env, uint64_t self, uint64_t receiver, const char *name, uint64_t argc, const uint64_t *argv, int public_only, int keywords, const char *file, uint64_t line, uint64_t block, uint64_t *payload) {
+    return checked_value([&] { return nat_llvm_send(env, self, receiver, name, argc, argv, public_only, keywords, file, line, block); }, payload);
 }
 
 extern "C" [[noreturn]] void nat_llvm_resume_exit(Rust::Status status, uint64_t payload) {
@@ -220,6 +225,10 @@ extern "C" uint64_t nat_llvm_yield(Env *env, uint64_t argc, const uint64_t *argv
     return nat_llvm_pack(env->nearest_block()->run(env, Args(values, keywords)));
 }
 
+extern "C" Rust::Status nat_llvm_yield_checked(Env *env, uint64_t argc, const uint64_t *argv, int keywords, uint64_t *payload) {
+    return checked_value([&] { return nat_llvm_yield(env, argc, argv, keywords); }, payload);
+}
+
 extern "C" uint64_t nat_llvm_global_get(Env *env, const char *name) {
     return nat_llvm_pack(env->global_get(SymbolObject::intern(name)));
 }
@@ -340,6 +349,10 @@ extern "C" uint64_t nat_llvm_send_dynamic(Env *env, uint64_t self_bits, uint64_t
     return nat_llvm_pack(setter ? assigned : result);
 }
 
+extern "C" Rust::Status nat_llvm_send_dynamic_checked(Env *env, uint64_t self, uint64_t receiver, const char *name, uint64_t array, Args *forwarded, int public_only, int keywords, const char *file, uint64_t line, uint64_t block, int setter, uint64_t *payload) {
+    return checked_value([&] { return nat_llvm_send_dynamic(env, self, receiver, name, array, forwarded, public_only, keywords, file, line, block, setter); }, payload);
+}
+
 extern "C" void nat_llvm_array_concat(Env *env, uint64_t array, uint64_t other) {
     auto value = nat_llvm_unpack(other);
     if (!value.is_nil())
@@ -360,6 +373,10 @@ extern "C" uint64_t nat_llvm_to_array(Env *env, uint64_t value) {
 
 extern "C" uint64_t nat_llvm_yield_array(Env *env, uint64_t array, int keywords) {
     return nat_llvm_pack(env->nearest_block()->run(env, Args(nat_llvm_unpack(array).as_array(), keywords)));
+}
+
+extern "C" Rust::Status nat_llvm_yield_array_checked(Env *env, uint64_t array, int keywords, uint64_t *payload) {
+    return checked_value([&] { return nat_llvm_yield_array(env, array, keywords); }, payload);
 }
 
 extern "C" uint64_t nat_llvm_regexp(Env *env, const char *bytes, uint64_t size, int options, int encoding_flag, OnceCache **cache) {
@@ -493,11 +510,17 @@ extern "C" void nat_llvm_jump(Env *env, uint64_t value, int is_return, int64_t p
     env->raise_local_jump_error(nat_llvm_unpack(value), is_return ? LocalJumpErrorType::Return : LocalJumpErrorType::Break, point);
 }
 
-extern "C" Rust::Status nat_llvm_retry_checked(Env *env, int64_t point, uint64_t *payload) {
-    return Rust::capture_ruby_exit([&]() -> Rust::Status {
-        env->raise_local_jump_error(Value::nil(), LocalJumpErrorType::Return, point);
+extern "C" Rust::Status nat_llvm_jump_checked(Env *env, uint64_t value, int is_return, int64_t point, uint64_t *payload) {
+    return Rust::capture_ruby_exit([&] {
+        auto exception = env->prepare_local_jump_error(nat_llvm_unpack(value), is_return ? LocalJumpErrorType::Return : LocalJumpErrorType::Break, point);
+        *payload = reinterpret_cast<uintptr_t>(exception);
+        return Rust::Status::RubyException;
     },
         payload);
+}
+
+extern "C" Rust::Status nat_llvm_retry_checked(Env *env, int64_t point, uint64_t *payload) {
+    return nat_llvm_jump_checked(env, NIL_VALUE, 1, point, payload);
 }
 
 extern "C" uint64_t nat_llvm_match_break(Env *env, ExceptionObject *exception, int64_t point) {
@@ -536,6 +559,10 @@ extern "C" uint64_t nat_llvm_super(Env *env, uint64_t receiver, uint64_t array, 
         : Args(nat_llvm_unpack(array).as_array(), keywords);
     auto block = with_block ? to_block(env, nat_llvm_unpack(block_bits)) : default_block;
     return nat_llvm_pack(super(env, nat_llvm_unpack(receiver), std::move(args), block));
+}
+
+extern "C" Rust::Status nat_llvm_super_checked(Env *env, uint64_t receiver, uint64_t array, Args *forwarded, uint64_t block, Block *default_block, int with_block, int keywords, uint64_t *payload) {
+    return checked_value([&] { return nat_llvm_super(env, receiver, array, forwarded, block, default_block, with_block, keywords); }, payload);
 }
 
 static Vector<SymbolObject *> llvm_keyword_names(uint64_t count, const uint64_t *names) {

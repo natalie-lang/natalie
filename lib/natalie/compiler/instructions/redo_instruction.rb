@@ -19,10 +19,7 @@ module Natalie
         if @in_loop
           transform.loop_jump(:redo)
         elsif @redo_point
-          transform.emit "call void @nat_llvm_jump(ptr %env, i64 4, i32 1, i64 #{transform.break_point(@redo_point)})"
-          transform.emit 'unreachable'
-          transform.emit "#{transform.name('unreachable')}:"
-          transform.push('4')
+          transform.jump('4', transform.break_point(@redo_point), return_jump: true)
         else
           transform.emit 'call void @nat_llvm_redo()'
           transform.return_value('4')

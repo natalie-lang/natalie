@@ -43,6 +43,7 @@ module Natalie
           declare void @nat_llvm_check_args(ptr, ptr, i64, i64, i32, i64, ptr)
           declare i64 @nat_llvm_args(ptr, ptr, i32, i64, i64, i32, i32)
           declare i64 @nat_llvm_yield(ptr, i64, ptr, i32)
+          declare i32 @nat_llvm_yield_checked(ptr, i64, ptr, i32, ptr)
           declare i64 @nat_llvm_global_get(ptr, ptr)
           declare void @nat_llvm_global_set(ptr, ptr, i64)
           declare i64 @nat_llvm_hash(ptr, i64, ptr)
@@ -58,11 +59,13 @@ module Natalie
           declare i64 @nat_llvm_lambda(ptr, i64, i64)
           declare i64 @nat_llvm_push_block(ptr, ptr, i32)
           declare i64 @nat_llvm_send_dynamic(ptr, i64, i64, ptr, i64, ptr, i32, i32, ptr, i64, i64, i32)
+          declare i32 @nat_llvm_send_dynamic_checked(ptr, i64, i64, ptr, i64, ptr, i32, i32, ptr, i64, i64, i32, ptr)
           declare void @nat_llvm_array_concat(ptr, i64, i64)
           declare void @nat_llvm_array_push(i64, i64)
           declare i64 @nat_llvm_splat(ptr, i64)
           declare i64 @nat_llvm_to_array(ptr, i64)
           declare i64 @nat_llvm_yield_array(ptr, i64, i32)
+          declare i32 @nat_llvm_yield_array_checked(ptr, i64, i32, ptr)
           declare i64 @nat_llvm_regexp(ptr, ptr, i64, i32, i32, ptr)
           declare i64 @nat_llvm_once(ptr, i64, ptr, ptr, ptr, ptr, ptr)
           declare i64 @nat_llvm_string_regexp(ptr, i64, i32, i32)
@@ -71,7 +74,7 @@ module Natalie
           declare i32 @nat_llvm_rescue_checked(ptr, i64, ptr, ptr, ptr, ptr, ptr, i64, ptr)
           declare i32 @nat_llvm_ensure_checked(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr)
           declare void @nat_llvm_jump(ptr, i64, i32, i64) noreturn
-          declare i32 @nat_llvm_retry_checked(ptr, i64, ptr)
+          declare i32 @nat_llvm_jump_checked(ptr, i64, i32, i64, ptr)
           declare i64 @nat_llvm_match_break(ptr, ptr, i64)
           declare i64 @nat_llvm_match_exception(ptr, ptr, i64)
           declare i64 @nat_llvm_rescued()
@@ -79,6 +82,7 @@ module Natalie
           declare i64 @nat_llvm_with_singleton(ptr, i64, ptr)
           declare void @nat_llvm_alias(ptr, i64, i64, i64)
           declare i64 @nat_llvm_super(ptr, i64, i64, ptr, i64, ptr, i32, i32)
+          declare i32 @nat_llvm_super_checked(ptr, i64, i64, ptr, i64, ptr, i32, i32, ptr)
           declare void @nat_llvm_check_keywords(ptr, ptr, i64, ptr, i64, ptr, i32)
           declare i64 @nat_llvm_keyword_get(ptr, ptr, ptr)
           declare i64 @nat_llvm_keyword_present(ptr, ptr, ptr)
@@ -359,8 +363,18 @@ module Natalie
 
         def loop_jump(kind, value = '4')
           raise CompileError, "LLVM: #{kind} outside a loop" unless @loop_points
-          emit "call void @nat_llvm_jump(ptr %env, i64 #{value}, i32 1, i64 #{@loop_points.fetch(kind)})"
-          emit 'unreachable'
+          jump(value, @loop_points.fetch(kind), return_jump: true)
+        end
+
+        def jump(value, point, return_jump:)
+          arguments = "ptr %env, i64 #{value}, i32 #{return_jump ? 1 : 0}, i64 #{point}"
+          if @checked_region
+            status = self.value("call i32 @nat_llvm_jump_checked(#{arguments}, ptr %outcome)")
+            emit "ret i32 #{status}"
+          else
+            emit "call void @nat_llvm_jump(#{arguments})"
+            emit 'unreachable'
+          end
           emit "#{name('unreachable')}:"
           push('4')
         end
@@ -372,11 +386,10 @@ module Natalie
         def return_value(value)
           if @region_stack
             raise CompileError, 'LLVM: return from top-level exception region is unsupported' unless @return_point
-            emit "call void @nat_llvm_jump(ptr %env, i64 #{value}, i32 1, i64 #{@return_point})"
-            emit 'unreachable'
-          else
-            emit "ret i64 #{value}"
+            jump(value, @return_point, return_jump: true)
+            return
           end
+          emit "ret i64 #{value}"
           emit "#{name('unreachable')}:"
           push('4')
         end
@@ -542,7 +555,13 @@ module Natalie
           @stack << result
         end
 
-        def checked_region? = @checked_region
+        def push_runtime_call(function, arguments)
+          if @checked_region
+            push_checked_call("#{function}_checked", arguments)
+          else
+            push_call("call i64 @#{function}(#{arguments})")
+          end
+        end
 
         def push_checked_call(function, arguments)
           payload = slot('outcome')

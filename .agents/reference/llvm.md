@@ -236,7 +236,7 @@ omit the script frame that has already finished.
 
 Exception bodies and handlers compile to LLVM callbacks that share their caller's
 environment. Rescue and ensure bodies and handlers return a status and payload.
-Fixed-arity sends and retry instructions in those callbacks return exits
+Sends, `super`, yields, and non-local jumps in those callbacks return exits
 through that ABI. The driver in `src/llvm_runtime.rs` selects handlers,
 preserves the pending exit through cleanup, and restores `$!` on scope exit.
 A rescue region can restart its body when the retry target matches, including

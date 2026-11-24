@@ -731,6 +731,48 @@ class CompilerTest < Minitest::Test
     assert_match(/ret i32 %/, ir)
   end
 
+  def test_checked_calls_preserve_exits_through_forwarding_super_and_splatted_yield
+    code = <<~RUBY
+      class CheckedParent
+        def run(values, splatted)
+          if splatted
+            yield(*values)
+          else
+            yield values.first
+          end
+        ensure
+          puts :yield_cleanup
+        end
+      end
+
+      class CheckedChild < CheckedParent
+        def run(...)
+          super
+        ensure
+          puts :super_cleanup
+        end
+      end
+
+      def forward(...)
+        CheckedChild.new.run(...)
+      ensure
+        puts :forward_cleanup
+      end
+
+      p catch(:done) { forward([:pending], true) { |value| throw :done, value } }
+      p forward([:normal], false) { |value| value }
+    RUBY
+    assert_program(
+      code,
+      "yield_cleanup\nsuper_cleanup\nforward_cleanup\n:pending\nyield_cleanup\nsuper_cleanup\nforward_cleanup\n:normal\n",
+    )
+    ir, stderr, status = run_cli('--emit-llvm', '-e', code)
+    assert status.success?, stderr
+    %w[send_dynamic super yield_array yield].each do |operation|
+      assert_includes ir, "call i32 @nat_llvm_#{operation}_checked"
+    end
+  end
+
   def test_throw_runs_nested_ensures_and_preserves_the_pending_value_and_exception_state
     assert_program(<<~'RUBY', "[\"payload\", [[:inner, \"outer\"], [:outer, \"outer\"]]]\nnil\n")
       events = []
@@ -859,7 +901,7 @@ class CompilerTest < Minitest::Test
     ir, stderr, status = run_cli('--emit-llvm', '-e', code)
     assert status.success?, stderr
     assert_includes ir, 'call i32 @nat_llvm_rescue_checked'
-    assert_includes ir, 'call i32 @nat_llvm_retry_checked'
+    assert_includes ir, 'call i32 @nat_llvm_jump_checked'
     refute_includes ir, 'call i64 @nat_llvm_try'
   end
 
