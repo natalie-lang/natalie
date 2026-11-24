@@ -35,6 +35,7 @@ extern "C" Rust::Status nat_rust_mutate_method_under_lock(Env *, uint64_t, Symbo
 extern "C" Rust::ModuleEvalDefaults *nat_rust_method_definition_defaults(uint64_t) noexcept;
 extern "C" Rust::Status nat_rust_insert_mixin_node(ModuleObject *, ModuleObject *, ModuleObject *, bool, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" const void *nat_rust_module_ancestry(const ModuleObject *) noexcept;
+extern "C" void nat_rust_attach_constant_owner(ModuleObject *, ModuleObject *) noexcept;
 
 class ModuleObject : public Object {
 public:
@@ -115,7 +116,7 @@ public:
     Value const_set(SymbolObject *, Value);
     Value const_set(SymbolObject *, MethodFnPtr, StringObject *);
     Value const_set(SymbolObject *, Block *, StringObject *);
-    Value const_set(Env *, Value, Value);
+    static Rust::Status const_set_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     void remove_const(SymbolObject *);
     static Rust::Status remove_const_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
@@ -131,6 +132,8 @@ public:
     Optional<String> name() const {
         return m_name;
     }
+
+    bool has_name() const { return m_name.has_value(); }
 
     void set_name(String name) {
         m_name = std::move(name);
@@ -299,6 +302,7 @@ protected:
     friend Rust::ModuleEvalDefaults *nat_rust_method_definition_defaults(uint64_t) noexcept;
     friend Rust::Status nat_rust_insert_mixin_node(ModuleObject *, ModuleObject *, ModuleObject *, bool, std::exception_ptr *, uint64_t *) noexcept;
     friend const void *nat_rust_module_ancestry(const ModuleObject *) noexcept;
+    friend void nat_rust_attach_constant_owner(ModuleObject *, ModuleObject *) noexcept;
     Rust::ModuleEvalDefaults m_definition_defaults { MethodVisibility::Public, false };
 };
 

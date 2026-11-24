@@ -1183,7 +1183,7 @@ gen.binding('Module', 'class_variables', 'ModuleObject', 'class_variables', argc
 gen.binding('Module', 'const_defined?', 'ModuleObject', 'const_defined', argc: 1..2, pass_env: true, pass_block: false, return_type: :bool)
 gen.static_binding_as_instance_method('Module', 'const_get', 'ModuleObject', 'const_get_checked', argc: 1..2, pass_env: true, pass_block: false, return_type: :checked)
 gen.binding('Module', 'const_missing', 'ModuleObject', 'const_missing', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('Module', 'const_set', 'ModuleObject', 'const_set', argc: 2, pass_env: true, pass_block: false, return_type: :Value)
+gen.static_binding_as_instance_method('Module', 'const_set', 'ModuleObject', 'const_set_checked', argc: 2, pass_env: true, pass_block: false, return_type: :checked)
 gen.binding('Module', 'constants', 'ModuleObject', 'constants', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
 gen.static_binding_as_instance_method('Module', 'define_method', 'ModuleObject', 'define_method_checked', argc: 1..2, pass_env: true, pass_block: true, return_type: :checked)
 gen.static_binding_as_instance_method('Module', 'deprecate_constant', 'ModuleObject', 'deprecate_constant_checked', argc: :any, pass_env: true, pass_block: false, return_type: :checked)

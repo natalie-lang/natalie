@@ -416,31 +416,67 @@ Rust::Status ModuleObject::handle_missing_constant_checked(Env *env, Value name,
 
 ClassObject *ModuleObject::as_class() { return static_cast<ClassObject *>(this); }
 
+extern "C" ModuleObject *nat_rust_constant_module(uint64_t value) noexcept {
+    auto object = nat_llvm_unpack(value);
+    return object.is_module() ? object.as_module() : nullptr;
+}
+
+extern "C" Rust::Status nat_rust_invalid_constant_namespace(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        env->raise("TypeError", "{} is not a class/module", nat_llvm_unpack(value).inspected(env));
+    },
+        native_exception, payload);
+}
+
+extern "C" ClassObject *nat_rust_constant_module_singleton(ModuleObject *module) noexcept {
+    return module->singleton_class();
+}
+
+extern "C" bool nat_rust_constant_module_needs_name(ModuleObject *module) noexcept {
+    return !module->has_name();
+}
+
+extern "C" ModuleObject *nat_rust_constant_module_owner(ModuleObject *module) noexcept {
+    return module->owner();
+}
+
+extern "C" void nat_rust_attach_constant_owner(ModuleObject *module, ModuleObject *owner) noexcept {
+    module->m_owner = owner;
+}
+
+extern "C" Rust::Status nat_rust_assign_constant_name(ModuleObject *module, SymbolObject *name, ModuleObject *attached, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        module->set_name(attached ? String::format("#<Class:{}>", attached->inspect_module()) : name->string());
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_create_constant_cell(SymbolObject *name, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return reinterpret_cast<uintptr_t>(new Constant { name, nat_llvm_unpack(value) });
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_install_constant(ModuleObject *, Rust::Constants **, SymbolObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_assign_constant_locked(Env *env, uint64_t owner, SymbolObject *name, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+        auto *module = nat_llvm_unpack(owner).as_module();
+        if (env)
+            module->assert_not_frozen(env, module);
+        return nat_rust_install_constant(module, &module->constants_table(), name, value, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
 Value ModuleObject::const_set(SymbolObject *name, Value val) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    nat_rust_const_table_set(&m_constants, name, new Constant { name, val });
-    if (val.is_module()) {
-        auto module = val.as_module();
-        if (!module->owner()) {
-            module->m_owner = this;
-            if (module->singleton_class())
-                module->singleton_class()->m_owner = this;
-        }
-
-        if (!val.as_module()->name()) {
-            auto module_name = name->string();
-            val.as_module()->set_name(module_name);
-
-            auto singleton_class = val->singleton_class();
-            while (singleton_class) {
-                auto class_name = String::format("#<Class:{}>", module_name);
-                singleton_class->set_name(class_name);
-                singleton_class = singleton_class->singleton_class();
-            }
-        }
-    }
-    return val;
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = nat_rust_assign_constant_locked(nullptr, nat_llvm_pack(this), name, nat_llvm_pack(val), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value ModuleObject::const_set(SymbolObject *name, MethodFnPtr autoload_fn, StringObject *autoload_path) {
@@ -452,11 +488,14 @@ Value ModuleObject::const_set(SymbolObject *name, MethodFnPtr autoload_fn, Strin
     return Value::nil();
 }
 
-Value ModuleObject::const_set(Env *env, Value name, Value val) {
-    auto name_as_sym = name.to_symbol(env, Value::Conversion::Strict);
-    if (!name_as_sym->is_constant_name())
-        env->raise_name_error(name_as_sym, "wrong constant name {}", name_as_sym->string());
-    return const_set(name_as_sym, val);
+extern "C" Rust::Status nat_rust_assign_reflected_constant(Env *, uint64_t, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
+Rust::Status ModuleObject::const_set_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 2);
+        return nat_rust_assign_reflected_constant(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), nat_llvm_pack(args[1]), native_exception, payload);
+    },
+        native_exception, payload);
 }
 
 Value ModuleObject::const_set(SymbolObject *name, Block *autoload_block, StringObject *autoload_path) {
@@ -1451,7 +1490,7 @@ enum class ConstantMutation : uint32_t {
     Deprecate,
 };
 
-extern "C" Rust::Status nat_rust_validate_remove_constant_name(Env *env, SymbolObject *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_validate_constant_name(Env *env, SymbolObject *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         if (!name->is_constant_name())
             env->raise_name_error(name, "wrong constant name {}", name->string());

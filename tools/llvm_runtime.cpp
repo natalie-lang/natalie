@@ -349,6 +349,17 @@ extern "C" void nat_llvm_const_set(Env *env, uint64_t ns, const char *name, uint
         Object::const_set_not_strict(env, SymbolObject::intern(name), nat_llvm_unpack(value));
 }
 
+extern "C" Rust::Status nat_rust_assign_compiled_constant(Env *, uint64_t, SymbolObject *, uint64_t, bool, LexicalScope *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_llvm_const_set_checked(Env *env, uint64_t ns, const char *name, uint64_t value, int strict, uint64_t *payload) {
+    auto *global = GlobalEnv::the();
+    std::exception_ptr native_exception;
+    auto status = nat_rust_assign_compiled_constant(env, ns, SymbolObject::intern(name), value, strict, env->lexical_scope(), nat_llvm_pack(global->Object()), nat_llvm_pack(global->main_obj()), &native_exception, payload);
+    if (status == Rust::Status::NativeException)
+        std::rethrow_exception(native_exception);
+    return status;
+}
+
 static Rust::Status llvm_eval_type(Env *env, ModuleObject *type, LlvmCheckedFn fn, uint64_t *payload) {
     Env body_env;
     type->prepare_body_env(env, body_env);

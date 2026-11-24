@@ -1,6 +1,7 @@
 use crate::{
     args::nat_rust_argument_value,
     instance_variables::{allocate, SymbolTable},
+    lexical_scope,
     module_object::{define_method_name, nat_rust_check_module_mutable, nat_rust_find_in_constant_hierarchy, probe_constant},
     nat_rust_append_symbol, nat_rust_visit_cell, nat_rust_visit_value, read_outcome,
     read_value_outcome, write_outcome, write_value_outcome, RubyResult, Status,
@@ -26,8 +27,27 @@ pub(crate) enum ConstantMutation {
 
 extern "C" {
     fn free(address: *mut c_void);
+    fn nat_rust_constant_module(value: Value) -> *mut c_void;
+    fn nat_rust_invalid_constant_namespace(
+        env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_assign_constant_locked(
+        env: *mut c_void, owner: Value, name: *mut c_void, value: Value,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_create_constant_cell(
+        name: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_constant_module_singleton(module: *mut c_void) -> *mut c_void;
+    fn nat_rust_constant_module_needs_name(module: *mut c_void) -> bool;
+    fn nat_rust_constant_module_owner(module: *mut c_void) -> *mut c_void;
+    fn nat_rust_attach_constant_owner(module: *mut c_void, owner: *mut c_void);
+    fn nat_rust_assign_constant_name(
+        module: *mut c_void, name: *mut c_void, attached: *mut c_void,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
     fn nat_rust_constant_data(constant: *mut c_void) -> *mut c_void;
-    fn nat_rust_validate_remove_constant_name(
+    fn nat_rust_validate_constant_name(
         env: *mut c_void,
         name: *mut c_void,
         native_exception: *mut c_void,
@@ -317,6 +337,95 @@ pub(crate) unsafe extern "C" fn nat_rust_const_table_set(
     }
 }
 
+/// # Safety
+///
+/// The caller holds the GC lock and supplies live cells, an interned name,
+/// the owner's table slot, and writable outcome slots.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_install_constant(
+    owner: *mut c_void, table: *mut *mut Constants, name: *mut c_void, value: Value,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut result = 0;
+        let status = unsafe { nat_rust_create_constant_cell(name, value, native_exception, &mut result) };
+        let constant = read_outcome(status, result)? as *mut c_void;
+        let previous = unsafe { nat_rust_const_table_get(table.read(), name) };
+        if !previous.is_null() {
+            let previous = unsafe { &*nat_rust_constant_data(previous).cast::<ConstantData>() };
+            let data = unsafe { &mut *nat_rust_constant_data(constant).cast::<ConstantData>() };
+            data.is_private = previous.is_private;
+            data.is_deprecated = previous.is_deprecated;
+        }
+        unsafe { nat_rust_const_table_set(table, name, constant) };
+
+        let module = unsafe { nat_rust_constant_module(value) };
+        if module.is_null() {
+            return Ok(value);
+        }
+        let mut singleton = unsafe { nat_rust_constant_module_singleton(module) };
+        if unsafe { nat_rust_constant_module_owner(module) }.is_null() {
+            unsafe { nat_rust_attach_constant_owner(module, owner) };
+        }
+        if unsafe { nat_rust_constant_module_needs_name(module) } {
+            let status = unsafe { nat_rust_assign_constant_name(module, name, null_mut(), native_exception, &mut result) };
+            read_outcome(status, result)?;
+            let mut attached = module;
+            while !singleton.is_null() {
+                let status = unsafe { nat_rust_assign_constant_name(singleton, name, attached, native_exception, &mut result) };
+                read_outcome(status, result)?;
+                attached = singleton;
+                singleton = unsafe { nat_rust_constant_module_singleton(singleton) };
+            }
+        }
+        Ok(value)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// The environment, modules and values must be live, and both outcome slots
+/// must be writable. The supplied symbol has already been validated by parsing.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_assign_compiled_constant(
+    env: *mut c_void, namespace: Value, name: *mut c_void, value: Value, strict: bool,
+    scope: *mut c_void, root: Value, main: Value, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let owner = if strict && namespace.to_bits() != main.to_bits() {
+        if unsafe { nat_rust_constant_module(namespace) }.is_null() {
+            return unsafe { nat_rust_invalid_constant_namespace(env, namespace, native_exception, payload) };
+        }
+        namespace
+    } else if !strict && !scope.is_null() {
+        let (_, module) = unsafe { lexical_scope::links(scope) };
+        Value::from_bits(module as u64)
+    } else {
+        root
+    };
+    unsafe { nat_rust_assign_constant_locked(env, owner, name, value, native_exception, payload) }
+}
+
+/// # Safety
+///
+/// The environment and values must remain live across name coercion. Both
+/// outcome slots must be writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_assign_reflected_constant(
+    env: *mut c_void, owner: Value, name: Value, value: Value,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let name = unsafe { define_method_name(env, name, native_exception) }?.to_bits() as *mut c_void;
+        let mut result = 0;
+        let status = unsafe { nat_rust_validate_constant_name(env, name, native_exception, &mut result) };
+        read_outcome(status, result)?;
+        let status = unsafe { nat_rust_assign_constant_locked(env, owner, name, value, native_exception, &mut result) };
+        read_value_outcome(status, result)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_const_table_remove(table: *mut Constants, name: *mut c_void) {
     unsafe { take_constant(table, name) };
@@ -401,7 +510,7 @@ pub(crate) unsafe extern "C" fn nat_rust_mutate_constants(
             let name = unsafe { nat_rust_argument_value(args, index) };
             let name = unsafe { define_method_name(env, name, native_exception) }?.to_bits() as *mut c_void;
             if removing {
-                let status = unsafe { nat_rust_validate_remove_constant_name(env, name, native_exception, &mut result) };
+                let status = unsafe { nat_rust_validate_constant_name(env, name, native_exception, &mut result) };
                 read_outcome(status, result)?;
                 let status = unsafe { nat_rust_check_module_mutable(env, owner, native_exception, &mut result) };
                 read_outcome(status, result)?;

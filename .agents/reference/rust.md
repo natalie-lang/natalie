@@ -219,6 +219,9 @@ boundary.
 - Rust removes local constants and applies constant visibility and deprecation
   flags through checked outcomes. Removal unlinks the entry before issuing a
   deprecation warning and returns nil for an untriggered autoload.
+- Rust selects the owner of a compiled constant assignment and installs values
+  for compiled, reflective, and bootstrap writes. It preserves the previous
+  entry's flags and controls first-assignment naming of class and module values.
 - Method listings walk the same chain in Rust and select names by their
   effective visibility. Rust owns the symbol-keyed method tables, copies
   their entries, and traces their method cells. Included modules share the

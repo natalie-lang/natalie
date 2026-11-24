@@ -40,6 +40,9 @@ end
 class C2 < C1
 end
 
+module ConstantAssignmentScope
+end
+
 describe 'Module' do
   describe '.include?' do
     it 'returns true if the module includes the given module' do
@@ -474,6 +477,53 @@ describe 'Module' do
       mod::Last.should == :last
       mod.send(:remove_const, :First).should be_nil
       mod.const_defined?(:First, false).should be_false
+    end
+  end
+
+  describe 'constant assignment' do
+    it 'names anonymous classes on their first assignment' do
+      klass = Class.new
+      singleton = klass.singleton_class
+      nested_singleton = singleton.singleton_class
+      ConstantAssignmentScope.const_set(:Original, klass).should equal(klass)
+      ConstantAssignmentScope::Alias = klass
+
+      klass.name.should == 'ConstantAssignmentScope::Original'
+      singleton.inspect.should == '#<Class:ConstantAssignmentScope::Original>'
+      nested_singleton.inspect.should == '#<Class:#<Class:ConstantAssignmentScope::Original>>'
+      ConstantAssignmentScope::Alias.should equal(klass)
+    end
+
+    it 'propagates errors from compiled and reflective assignment' do
+      target = Module.new.freeze
+      events = []
+      -> do
+        begin
+          target::Rejected = :new
+        ensure
+          events << :ensure
+        end
+      end.should raise_error(FrozenError) { |error| error.receiver.should equal(target) }
+      -> { target.const_set(:Rejected, :new) }.should raise_error(FrozenError)
+      -> { target.const_set(:invalid, :new) }.should raise_error(NameError)
+      events.should == [:ensure]
+      target.const_defined?(:Rejected, false).should be_false
+
+      invalid_namespace = Object.new
+      -> { invalid_namespace::Rejected = :new }.should raise_error(TypeError)
+    end
+
+    it 'preserves constant visibility and deprecation on reassignment' do
+      mod = Module.new
+      mod.const_set(:Flagged, :old)
+      mod.private_constant(:Flagged)
+      mod.deprecate_constant(:Flagged)
+      mod::Flagged = :new
+
+      -> { mod::Flagged }.should raise_error(NameError)
+      removed = nil
+      -> { removed = mod.send(:remove_const, :Flagged) }.should complain(/constant .+::Flagged is deprecated/)
+      removed.should == :new
     end
   end
 
