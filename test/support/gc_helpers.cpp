@@ -23,6 +23,36 @@ void GC_remove_constant_probe() {
     GlobalEnv::the()->Object()->remove_const("GCConstantProbe"_s);
 }
 
+struct FailedGCDisableScope { };
+
+void GC_check_disabled_scope() {
+    auto &heap = Heap::the();
+    bool was_enabled = heap.gc_enable();
+    Defer restore([&] {
+        if (was_enabled)
+            heap.gc_enable();
+        else
+            heap.gc_disable();
+    });
+
+    bool caught = false;
+    try {
+        heap.with_gc_disabled([&] {
+            assert(!heap.gc_enabled());
+            heap.with_gc_disabled([&] { assert(!heap.gc_enabled()); });
+            assert(!heap.gc_enabled());
+            throw FailedGCDisableScope {};
+        });
+    } catch (const FailedGCDisableScope &) {
+        caught = true;
+    }
+    assert(caught && heap.gc_enabled());
+
+    heap.gc_disable();
+    heap.with_gc_disabled([&] { heap.gc_enable(); });
+    assert(!heap.gc_enabled());
+}
+
 struct FailedMark { };
 
 class MarkFailureProbe : public Object {

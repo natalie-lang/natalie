@@ -3,17 +3,11 @@
 namespace Natalie {
 
 bool GCModule::disable() {
-    if (!Heap::the().gc_enabled())
-        return true;
-    Heap::the().gc_disable();
-    return false;
+    return !Heap::the().gc_disable();
 }
 
 bool GCModule::enable() {
-    if (Heap::the().gc_enabled())
-        return false;
-    Heap::the().gc_enable();
-    return true;
+    return !Heap::the().gc_enable();
 }
 
 Value GCModule::dump() {

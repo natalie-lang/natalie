@@ -2,6 +2,7 @@ use crate::Status;
 use core::{
     ffi::{c_int, c_void},
     mem::size_of,
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 // The C++ visitor borrows an opaque handle during collection.
@@ -49,6 +50,8 @@ pub(crate) struct HeapStorage {
     allocations_since_check: usize,
     lowest_address: usize,
     highest_address: usize,
+    gc_enabled: AtomicBool,
+    collect_all_at_exit: AtomicBool,
 }
 
 #[no_mangle]
@@ -70,10 +73,56 @@ pub(crate) extern "C" fn nat_rust_create_heap_storage(cell_alignment: usize) -> 
                 allocations_since_check: 0,
                 lowest_address: usize::MAX,
                 highest_address: 0,
+                gc_enabled: AtomicBool::new(false),
+                collect_all_at_exit: AtomicBool::new(false),
             });
         }
     }
     heap
+}
+
+// These flags can be queried outside the heap lock. The native lock still
+// protects the heap contents.
+fn read_gc_flag(flag: &AtomicBool) -> bool {
+    // Without optimization, core's load emits a panic reference for invalid
+    // orderings. The standalone runtime object cannot link that handler.
+    if cfg!(debug_assertions) {
+        flag.fetch_or(false, Ordering::Relaxed)
+    } else {
+        flag.load(Ordering::Relaxed)
+    }
+}
+
+/// # Safety
+///
+/// The heap stays live throughout the read.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_gc_enabled(heap: *const HeapStorage) -> bool {
+    read_gc_flag(unsafe { &(*heap).gc_enabled })
+}
+
+/// # Safety
+///
+/// The heap stays live throughout the exchange.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_set_gc_enabled(heap: *mut HeapStorage, enabled: bool) -> bool {
+    unsafe { (*heap).gc_enabled.swap(enabled, Ordering::Relaxed) }
+}
+
+/// # Safety
+///
+/// The heap stays live throughout the read.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_collect_all_at_exit(heap: *const HeapStorage) -> bool {
+    read_gc_flag(unsafe { &(*heap).collect_all_at_exit })
+}
+
+/// # Safety
+///
+/// The heap stays live throughout the write.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_set_collect_all_at_exit(heap: *mut HeapStorage, collect: bool) {
+    unsafe { (*heap).collect_all_at_exit.swap(collect, Ordering::Relaxed) };
 }
 
 #[repr(u8)]
@@ -113,7 +162,6 @@ unsafe fn allocator_for(heap: *mut HeapStorage, size: usize) -> *mut Allocator {
 pub(crate) unsafe extern "C" fn nat_rust_prepare_heap_allocation(
     heap: *mut HeapStorage,
     size: usize,
-    enabled: bool,
     always_collect: bool,
 ) -> AllocationAction {
     const CHECK_INTERVAL: usize = 1_000;
@@ -133,24 +181,23 @@ pub(crate) unsafe extern "C" fn nat_rust_prepare_heap_allocation(
             remaining = remaining.wrapping_sub(1);
         }
     }
-    if !enabled {
+    if !unsafe { nat_rust_gc_enabled(heap) } {
         return AllocationAction::None;
     }
     if always_collect {
         return AllocationAction::Collect;
     }
-    let state = unsafe { &mut *heap };
-    let previous_count = state.allocations_since_check;
-    state.allocations_since_check = previous_count.wrapping_add(1);
+    let previous_count = unsafe { (*heap).allocations_since_check };
+    unsafe { (*heap).allocations_since_check = previous_count.wrapping_add(1) };
     if previous_count < CHECK_INTERVAL {
         return AllocationAction::None;
     }
-    let free_percent = state.free_cells.wrapping_mul(100).checked_div(state.total_cells);
+    let free_percent = unsafe { (*heap).free_cells.wrapping_mul(100).checked_div((*heap).total_cells) };
     if free_percent.is_some_and(|percent| percent < MIN_FREE_PERCENT) {
         // The caller resets the counter after collection completes.
         return AllocationAction::CollectAndReset;
     }
-    state.allocations_since_check = 0;
+    unsafe { (*heap).allocations_since_check = 0 };
     AllocationAction::None
 }
 

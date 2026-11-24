@@ -7,6 +7,7 @@ require_relative '../support/gc_helpers.cpp'
 __function__ 'GC_create_probe', [], 'void'
 __function__ 'GC_create_constant_probe', [], 'void'
 __function__ 'GC_remove_constant_probe', [], 'void'
+__function__ 'GC_check_disabled_scope', [], 'void'
 __function__ 'GC_check_failed_mark', [], 'void'
 
 describe 'GC' do
@@ -26,6 +27,10 @@ describe 'GC' do
   end
 
   describe '.enable and .disable' do
+    it 'restores the previous state after a native disable scope exits' do
+      __call__('GC_check_disabled_scope')
+    end
+
     it 'control automatic garbage collection' do
       create_object
       $gc_ran.should == false

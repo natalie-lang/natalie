@@ -27,6 +27,35 @@ Heap::~Heap() {
     nat_rust_drop_heap_storage(m_storage);
 }
 
+extern "C" bool nat_rust_gc_enabled(const HeapStorage *) noexcept;
+extern "C" bool nat_rust_set_gc_enabled(HeapStorage *, bool) noexcept;
+extern "C" bool nat_rust_collect_all_at_exit(const HeapStorage *) noexcept;
+extern "C" void nat_rust_set_collect_all_at_exit(HeapStorage *, bool) noexcept;
+
+bool Heap::gc_enabled() const {
+    return nat_rust_gc_enabled(m_storage);
+}
+
+bool Heap::gc_enable() {
+#ifdef NAT_GC_DISABLE
+    return false;
+#else
+    return nat_rust_set_gc_enabled(m_storage, true);
+#endif
+}
+
+bool Heap::gc_disable() {
+    return nat_rust_set_gc_enabled(m_storage, false);
+}
+
+bool Heap::collect_all_at_exit() const {
+    return nat_rust_collect_all_at_exit(m_storage);
+}
+
+void Heap::set_collect_all_at_exit(bool collect) {
+    nat_rust_set_collect_all_at_exit(m_storage, collect);
+}
+
 void *Cell::operator new(size_t size) {
     return Heap::the().allocate(size);
 }
@@ -267,7 +296,7 @@ enum class AllocationAction : uint8_t {
     UnsupportedSize,
     OutOfMemory,
 };
-extern "C" AllocationAction nat_rust_prepare_heap_allocation(HeapStorage *, size_t, bool, bool) noexcept;
+extern "C" AllocationAction nat_rust_prepare_heap_allocation(HeapStorage *, size_t, bool) noexcept;
 extern "C" void nat_rust_finish_heap_allocation_check(HeapStorage *) noexcept;
 extern "C" Cell *nat_rust_take_heap_slot(HeapStorage *, size_t) noexcept;
 
@@ -288,7 +317,7 @@ void *Heap::allocate(size_t size) {
 #else
     constexpr bool always_collect = false;
 #endif
-    auto action = nat_rust_prepare_heap_allocation(m_storage, size, m_gc_enabled, always_collect);
+    auto action = nat_rust_prepare_heap_allocation(m_storage, size, always_collect);
     if (action == AllocationAction::UnsupportedSize) {
         fprintf(stderr, "No allocator found for size %zu\n", size);
         NAT_UNREACHABLE();

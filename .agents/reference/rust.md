@@ -187,6 +187,8 @@ boundary.
   and schedules automatic collection. The C++ heap holds an opaque handle
   to Rust's allocator state, address bounds, and registries. The bridge
   keeps the heap lock and the native allocation profiler.
+- Rust owns the GC enable and exit-collection flags. Ruby's enable and
+  disable methods use a single exchange to report the previous state.
 - C++ reads raw stack and register words and passes batches to Rust for
   validation against the block registries and occupancy maps. The ASan
   path still examines each word for a fake-stack pointer before filtering.

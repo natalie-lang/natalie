@@ -9,6 +9,7 @@
 
 #include "natalie/gc/marking_visitor.hpp"
 #include "natalie/macros.hpp"
+#include "tm/defer.hpp"
 #include "tm/hashmap.hpp"
 #include "tm/vector.hpp"
 
@@ -37,33 +38,28 @@ public:
 
     void collect();
 
-    bool gc_enabled() const { return m_gc_enabled; }
-
-    void gc_enable() {
-#ifndef NAT_GC_DISABLE
-        m_gc_enabled = true;
-#endif
-    }
-
-    void gc_disable() {
-        m_gc_enabled = false;
-    }
+    bool gc_enabled() const;
+    // Return the previous enabled state.
+    bool gc_enable();
+    bool gc_disable();
 
     size_t total_allocations() const;
     void dump(bool only_large = false) const;
 
     template <typename F>
     auto with_gc_disabled(F func) {
-        bool was_enabled = m_gc_enabled;
-        m_gc_enabled = false;
-        auto result = func();
-        if (was_enabled)
-            m_gc_enabled = true;
-        return result;
+        bool was_enabled = gc_disable();
+        Defer restore([&] {
+            if (was_enabled)
+                gc_enable();
+            else
+                gc_disable();
+        });
+        return func();
     }
 
-    bool collect_all_at_exit() const { return m_collect_all_at_exit; }
-    void set_collect_all_at_exit(bool collect) { m_collect_all_at_exit = collect; }
+    bool collect_all_at_exit() const;
+    void set_collect_all_at_exit(bool collect);
 
     void scan_memory(Cell::Visitor &visitor, void *start, void *end);
     void scan_memory(Cell::Visitor &visitor, void *start, void *end, std::function<void(Cell *)> fn);
@@ -81,8 +77,6 @@ private:
     void sweep();
 
     HeapStorage *m_storage;
-    bool m_gc_enabled { false };
-    bool m_collect_all_at_exit { false };
 };
 
 }
