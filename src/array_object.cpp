@@ -1,5 +1,4 @@
 #include "natalie.hpp"
-#include "natalie/bsearch.hpp"
 #include "natalie/integer_methods.hpp"
 #include <algorithm>
 #include <math.h>
@@ -664,34 +663,6 @@ Value ArrayObject::clear(Env *env) {
     this->assert_not_frozen(env);
     m_vector.clear();
     return this;
-}
-
-Value ArrayObject::bsearch(Env *env, Block *block) {
-    if (!block) {
-        return send(env, "enum_for"_s, { "bsearch"_s });
-    }
-    auto index = bsearch_index(env, block);
-    if (index.is_nil())
-        return index;
-
-    return (*this)[index.integer().to_nat_int_t()];
-}
-
-Value ArrayObject::bsearch_index(Env *env, Block *block) {
-    if (!block)
-        return send(env, "enum_for"_s, { "bsearch_index"_s });
-
-    nat_int_t left = 0;
-    nat_int_t right = m_vector.size() - 1;
-
-    auto result = binary_search(env, left, right, [this, env, block](nat_int_t middle) -> Value {
-        return block->run(env, { (*this)[middle] }, nullptr);
-    });
-
-    if (!result.has_value())
-        return Value::nil();
-
-    return Value::integer(result.value());
 }
 
 Value ArrayObject::hash(Env *env) {

@@ -2830,6 +2830,29 @@ describe 'array' do
     it 'does not fail on empty array' do
       [].bsearch { true }.should == nil
     end
+
+    it 'yields nil for indices removed while its block is running' do
+      %i[bsearch bsearch_index].each do |method|
+        array = [0, 1, 2, 3]
+        probes = []
+        result =
+          array.public_send(method) do |value|
+            probes << value
+            array.clear
+            !value.nil?
+          end
+
+        probes.should == [2, nil]
+        result.should == (method == :bsearch ? nil : 2)
+      end
+    end
+
+    it 'uses the sign of a Numeric result compared with zero' do
+      match = Rational(0, 1)
+      [1].bsearch { match }.should == 1
+      -> { [1].bsearch { Float::NAN } }.should raise_error(ArgumentError, 'comparison of Float with 0 failed')
+      -> { [1].bsearch { Complex(1, 2) } }.should raise_error(ArgumentError, 'comparison of Complex with 0 failed')
+    end
   end
 
   describe '#*' do

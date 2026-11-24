@@ -65,6 +65,26 @@ describe 'range' do
     end
   end
 
+  describe '#bsearch' do
+    it 'searches both ends of the full signed native integer domain' do
+      lower = -(2**63)
+      upper = 2**63 - 1
+      range = lower..upper
+
+      range.bsearch { |value| value >= lower }.should == lower
+      range.bsearch { |value| value >= upper }.should == upper
+      (upper..upper).bsearch { 1 }.should be_nil
+    end
+
+    it 'never yields the upper endpoint of an exclusive range' do
+      (1...1).bsearch { raise 'unexpected probe' }.should be_nil
+      (0.0...1.0).bsearch { |value|
+        raise 'unexpected probe' if value == 1.0
+        false
+      }.should be_nil
+    end
+  end
+
   describe '#last' do
     it 'returns the ending' do
       r = 1..10

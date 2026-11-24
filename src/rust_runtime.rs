@@ -4,6 +4,7 @@ mod args;
 mod array_object;
 mod array_storage;
 mod block;
+mod bsearch;
 mod constant;
 mod gc;
 mod kernel_module;

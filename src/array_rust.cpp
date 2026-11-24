@@ -556,6 +556,7 @@ extern "C" Rust::Status nat_rust_array_compare_order(Env *, std::exception_ptr *
 extern "C" Rust::Status nat_rust_array_find_association(Env *, std::exception_ptr *, const ArrayHandle *, uint64_t needle, size_t column, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_array_find_index(Env *, Block *, std::exception_ptr *, const ArrayHandle *, const uint64_t *needle, bool reverse, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_delete(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t target, uint64_t *payload) noexcept;
+extern "C" Rust::Status nat_rust_array_bsearch(Env *, Block *, std::exception_ptr *, const ArrayHandle *, bool return_index, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_fetch(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t index, const uint64_t *default_value, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_each(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_each_index(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
@@ -696,6 +697,24 @@ Value ArrayObject::delete_item(Env *env, Value target, Block *block) {
     uint64_t payload;
     auto status = nat_rust_array_delete(env, block, &native_exception, &handle, nat_llvm_pack(target), &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
+static Value bsearch_array(Env *env, Block *block, const ArrayHandle &array, bool return_index) {
+    if (!block)
+        return array.owner->send(env, "enum_for"_s, { return_index ? "bsearch_index"_s : "bsearch"_s });
+
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_array_bsearch(env, block, &native_exception, &array, return_index, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
+Value ArrayObject::bsearch(Env *env, Block *block) {
+    return bsearch_array(env, block, { this, &m_vector }, false);
+}
+
+Value ArrayObject::bsearch_index(Env *env, Block *block) {
+    return bsearch_array(env, block, { this, &m_vector }, true);
 }
 
 extern "C" Rust::Status nat_rust_array_index_to_i64(Env *env, uint64_t index, std::exception_ptr *native_exception, uint64_t *payload) noexcept {

@@ -1,104 +1,65 @@
 #include "natalie/bsearch.hpp"
-#include "natalie/integer_methods.hpp"
+#include "natalie/llvm_runtime.hpp"
+#include "natalie/rust_runtime.hpp"
 
 namespace Natalie {
-BSearchCheckResult binary_search_check(Env *env, Value block_result) {
-    if (block_result.is_numeric()) {
-        if (block_result.is_integer()) {
-            auto i = block_result.integer();
-            if (i.is_zero())
-                return BSearchCheckResult::EQUAL;
-            else if (i.is_negative())
-                return BSearchCheckResult::SMALLER;
-        } else {
-            auto f = block_result.as_float();
-            if (f->is_zero())
-                return BSearchCheckResult::EQUAL;
-            else if (f->is_negative())
-                return BSearchCheckResult::SMALLER;
+
+extern "C" Rust::Status nat_rust_bsearch_check(Env *, std::exception_ptr *, uint64_t, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_bsearch_integer(Env *, Block *, std::exception_ptr *, int64_t, int64_t, bool, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_bsearch_float(Env *, Block *, std::exception_ptr *, double, double, bool, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_bsearch_numeric_sign(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&]() -> int64_t {
+        auto result = nat_llvm_unpack(value);
+        if (!result.is_a(env, GlobalEnv::the()->Object()->const_fetch("Numeric"_s)))
+            env->raise("TypeError", "wrong argument type {} (must be numeric, true, false or nil)", result.klass()->inspect_module());
+
+        auto zero = Value::integer(0);
+        auto comparison = result.send(env, "<=>"_s, { zero });
+        if (comparison.is_nil())
+            env->raise("ArgumentError", "comparison of {} with 0 failed", result.klass()->inspect_module());
+        if (comparison.is_integer()) {
+            auto integer = comparison.integer();
+            if (integer.is_zero())
+                return 0;
+            return integer.is_negative() ? -1 : 1;
         }
-
-        return BSearchCheckResult::BIGGER;
-    } else if (block_result.is_boolean() || block_result.is_nil()) {
-        if (block_result.is_true())
-            return BSearchCheckResult::SMALLER;
-
-        return BSearchCheckResult::BIGGER;
-    } else {
-        env->raise("TypeError", "wrong argument type {} (must be numeric, true, false or nil)", block_result.klass()->inspect_module());
-    }
+        if (comparison.send(env, ">"_s, { zero }).is_truthy())
+            return 1;
+        if (comparison.send(env, "<"_s, { zero }).is_truthy())
+            return -1;
+        return 0;
+    },
+        native_exception, payload);
 }
 
-Optional<nat_int_t> binary_search(Env *env, nat_int_t left, nat_int_t right, std::function<Value(nat_int_t)> yielder) {
-    Optional<nat_int_t> result;
+extern "C" Rust::Status nat_rust_bsearch_box_integer(int64_t integer, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(Value::integer(integer)); }, native_exception, payload);
+}
 
-    while (left <= right) {
-        nat_int_t middle = (left < 0) == (right < 0) ? (left + (right - left) / 2) : ((right + left) / 2);
-        auto block_result = yielder(middle);
+extern "C" Rust::Status nat_rust_bsearch_box_float(double number, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(FloatObject::create(number)); }, native_exception, payload);
+}
 
-        switch (binary_search_check(env, block_result)) {
-        case BSearchCheckResult::EQUAL:
-            return middle;
-        case BSearchCheckResult::SMALLER: {
-            if (!block_result.is_numeric())
-                result = middle;
-            right = middle - 1;
-            break;
-        }
-        case BSearchCheckResult::BIGGER:
-            left = middle + 1;
-            break;
-        }
-    }
-    return result;
+BSearchCheckResult binary_search_check(Env *env, Value result) {
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_bsearch_check(env, &native_exception, nat_llvm_pack(result), &payload);
+    return static_cast<BSearchCheckResult>(Rust::unwrap(status, payload, native_exception));
 }
 
 Value binary_search_integer(Env *env, nat_int_t left, nat_int_t right, Block *block, bool exclude_end) {
-    auto result = binary_search(env, left, right, [env, block](nat_int_t middle) -> Value {
-        return block->run(env, { Value::integer(middle) }, nullptr);
-    });
-
-    if (!result.has_value())
-        return Value::nil();
-
-    if (exclude_end && result.value() == right)
-        return Value::nil();
-
-    return Value::integer(result.value());
-}
-
-union double_as_integer {
-    double d;
-    nat_int_t i;
-};
-
-nat_int_t double_to_integer(double d) {
-    union double_as_integer u;
-    u.d = fabs(d);
-    return d > 0 ? u.i : -u.i;
-}
-
-double integer_to_double(nat_int_t i) {
-    union double_as_integer u;
-    u.i = ::abs(i);
-    return i > 0 ? u.d : -u.d;
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_bsearch_integer(env, block, &native_exception, left, right, exclude_end, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value binary_search_float(Env *env, double left, double right, Block *block, bool exclude_end) {
-    nat_int_t left_int = double_to_integer(left);
-    nat_int_t right_int = double_to_integer(right);
-
-    auto result = binary_search(env, left_int, right_int, [env, block](nat_int_t middle) -> Value {
-        return block->run(env, { FloatObject::create(integer_to_double(middle)) }, nullptr);
-    });
-
-    if (!result.has_value())
-        return Value::nil();
-
-    if (exclude_end && result.value() == right_int)
-        return Value::nil();
-
-    return FloatObject::create(integer_to_double(result.value()));
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_bsearch_float(env, block, &native_exception, left, right, exclude_end, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 }

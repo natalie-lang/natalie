@@ -6,6 +6,7 @@ pub(crate) struct Value(u64);
 
 impl Value {
     const FALSE: Self = Self(0);
+    const TRUE: Self = Self(20);
     pub(crate) const NIL: Self = Self(4);
     pub(crate) const NEGATIVE_ONE: Self = Self(u64::MAX);
 
@@ -28,5 +29,13 @@ impl Value {
 
     pub(crate) fn is_nil(self) -> bool {
         self.0 == Self::NIL.0
+    }
+
+    pub(crate) fn is_true(self) -> bool {
+        self.0 == Self::TRUE.0
+    }
+
+    pub(crate) fn as_fixnum(self) -> Option<i64> {
+        (self.0 & 1 != 0).then_some((self.0 as i64) >> 1)
     }
 }

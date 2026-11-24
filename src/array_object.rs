@@ -1,4 +1,5 @@
 use crate::array_storage::{resolve_index, ArrayStorage};
+use crate::bsearch;
 use crate::{
     read_outcome, read_value_outcome, write_outcome, write_value_outcome, Block, ExceptionScope,
     RubyExit, RubyResult, Status, Value,
@@ -584,6 +585,31 @@ pub(crate) unsafe extern "C" fn nat_rust_array_delete(
 ) -> Status {
     let mut block = unsafe { Block::new(env, block, native_exception) };
     let result = delete(unsafe { &*array }, &mut block, target);
+    unsafe { write_value_outcome(result, payload) }
+}
+
+/// # Safety
+/// The environment, block, and array handle must stay live. Both outcome slots
+/// must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_bsearch(
+    env: *mut c_void,
+    block: *mut c_void,
+    native_exception: *mut c_void,
+    array: *const ArrayHandle,
+    return_index: bool,
+    payload: *mut u64,
+) -> Status {
+    let mut block = unsafe { Block::new(env, block, native_exception) };
+    let array = unsafe { &*array };
+    let result = bsearch::array_index(array.len(), &mut block, |index| {
+        array.get(index).unwrap_or(Value::NIL)
+    })
+    .map(|index| match index {
+        Some(index) if return_index => Value::from_nonnegative_fixnum(index),
+        Some(index) => array.get(index).unwrap_or(Value::NIL),
+        None => Value::NIL,
+    });
     unsafe { write_value_outcome(result, payload) }
 }
 
