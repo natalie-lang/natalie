@@ -553,6 +553,25 @@ describe 'hash' do
     end
   end
 
+  it 'omits the separator for entries removed during inspection' do
+    hash = {}
+    object = Object.new
+    object.define_singleton_method(:inspect) do
+      hash.delete(:last)
+      Fiber.yield(:paused)
+      'rendered'
+    end
+    hash[:first] = object
+    hash[:last] = 2
+    fiber = Fiber.new { hash.inspect }
+
+    fiber.resume.should == :paused
+    GC.start
+    fiber.resume.should == '{first: rendered}'
+    hash[:new] = 3
+    hash.keys.should == %i[first new]
+  end
+
   it 'keeps entry keys and replacement values alive through collection' do
     hash =
       Fiber

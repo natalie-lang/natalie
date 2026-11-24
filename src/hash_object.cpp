@@ -2,7 +2,6 @@
 #include "natalie/integer_methods.hpp"
 #include "natalie/llvm_runtime.hpp"
 #include "natalie/rust_runtime.hpp"
-#include "tm/recursion_guard.hpp"
 
 namespace Natalie {
 
@@ -412,55 +411,58 @@ Value HashObject::square_new(Env *env, ClassObject *klass, Args &&args) {
     return hash;
 }
 
-Value HashObject::inspect(Env *env) {
-    TM::RecursionGuard guard { this };
+extern "C" Rust::Status nat_rust_hash_inspect(Env *, const HashIterationHandle *, const RecursionFrame **, std::exception_ptr *, uint64_t *) noexcept;
 
-    return guard.run([&](bool is_recursive) {
-        if (is_recursive)
-            return StringObject::create("{...}");
-        StringObject *out = StringObject::create("{");
-        size_t last_index = size() - 1;
-        size_t index = 0;
+extern "C" Rust::Status nat_rust_hash_inspection_string(const char *text, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(StringObject::create(text)); }, native_exception, payload);
+}
 
-        auto to_s = [env](Value obj) {
-            if (obj.is_string())
-                return obj.as_string();
-            if (obj.respond_to(env, "to_s"_s))
-                obj = obj.send(env, "to_s"_s);
-            else
-                obj = StringObject::create("?");
-            if (!obj.is_string())
-                obj = StringObject::format("#<{}:{}>", obj.klass()->inspect_module(), String::hex(object_id(obj), String::HexFormat::LowercaseAndPrefixed));
-            return obj.as_string();
-        };
-
-        for (HashKey &node : *this) {
-            if (node.key().is_symbol()) {
-                SymbolObject *key = node.key().as_symbol();
-                StringObject *key_repr = nullptr;
-                if (key->is_invalid_name()) {
-                    key_repr = key->inspect(env)->delete_prefix(env, StringObject::create(":")).as_string();
-                } else {
-                    key_repr = key->to_s(env);
-                }
-                out->append(key_repr);
-                out->append(": ");
-            } else {
-                StringObject *key_repr = to_s(node.key().send(env, "inspect"_s));
-                out->append(key_repr);
-                out->append(" => ");
-            }
-            StringObject *val_repr = to_s(node.val().send(env, "inspect"_s));
-            out->append(val_repr);
-            if (index < last_index) {
-                out->append(", ");
-            }
-            index++;
+extern "C" Rust::Status nat_rust_hash_render_inspection(Env *env, uint64_t bits, bool key, bool *label, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto item = nat_llvm_unpack(bits);
+        *label = key && item.is_symbol();
+        if (*label) {
+            auto symbol = item.as_symbol();
+            if (symbol->is_invalid_name())
+                return nat_llvm_pack(symbol->inspect(env)->delete_prefix(env, StringObject::create(":")));
+            return nat_llvm_pack(symbol->to_s(env));
         }
 
-        out->append_char('}');
-        return out;
-    });
+        auto rendered = item.send(env, "inspect"_s);
+        if (rendered.is_string())
+            return nat_llvm_pack(rendered);
+        if (rendered.respond_to(env, "to_s"_s))
+            rendered = rendered.send(env, "to_s"_s);
+        else
+            rendered = StringObject::create("?");
+        if (!rendered.is_string())
+            rendered = StringObject::format("#<{}:{}>", rendered.klass()->inspect_module(), String::hex(Object::object_id(rendered), String::HexFormat::LowercaseAndPrefixed));
+        return nat_llvm_pack(rendered);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_hash_append_inspection(uint64_t output, const char *prefix, uint64_t fragment, const char *suffix, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto *string = nat_llvm_unpack(output).as_string();
+        if (prefix)
+            string->append(prefix);
+        auto value = nat_llvm_unpack(fragment);
+        if (!value.is_nil())
+            string->append(value.as_string());
+        if (suffix)
+            string->append(suffix);
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+Value HashObject::inspect(Env *env) {
+    auto handle = HashIterationHandle::from(this);
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_hash_inspect(env, &handle, FiberObject::current()->recursion_slot(), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 String HashObject::dbg_inspect(int indent) const {

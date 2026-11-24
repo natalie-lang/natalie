@@ -189,16 +189,23 @@ enum Comparison {
 pub(crate) struct RecursionFrame {
     left: *mut c_void,
     right: *mut c_void,
-    comparison: Option<Comparison>,
+    operation: RecursionOperation,
     previous: *const RecursionFrame,
 }
 
-struct ComparisonScope {
+#[derive(Clone, Copy, PartialEq)]
+enum RecursionOperation {
+    Compare(Comparison),
+    Hash,
+    Inspect,
+}
+
+struct RecursionScope {
     slot: *mut *const RecursionFrame,
     previous: *const RecursionFrame,
 }
 
-impl Drop for ComparisonScope {
+impl Drop for RecursionScope {
     fn drop(&mut self) {
         unsafe { self.slot.write(self.previous) };
     }
@@ -214,7 +221,7 @@ unsafe fn with_comparison<T>(
     comparison: Comparison,
     compare: impl FnOnce(bool) -> T,
 ) -> T {
-    unsafe { with_recursion(slot, left, right, Some(comparison), compare) }
+    unsafe { with_recursion(slot, left, right, RecursionOperation::Compare(comparison), compare) }
 }
 
 unsafe fn with_hashing<T>(
@@ -222,20 +229,28 @@ unsafe fn with_hashing<T>(
     owner: *mut c_void,
     hash: impl FnOnce(bool) -> T,
 ) -> T {
-    unsafe { with_recursion(slot, owner, core::ptr::null_mut(), None, hash) }
+    unsafe { with_recursion(slot, owner, core::ptr::null_mut(), RecursionOperation::Hash, hash) }
+}
+
+unsafe fn with_inspection<T>(
+    slot: *mut *const RecursionFrame,
+    owner: *mut c_void,
+    inspect: impl FnOnce(bool) -> T,
+) -> T {
+    unsafe { with_recursion(slot, owner, core::ptr::null_mut(), RecursionOperation::Inspect, inspect) }
 }
 
 unsafe fn with_recursion<T>(
     slot: *mut *const RecursionFrame,
     left: *mut c_void,
     right: *mut c_void,
-    comparison: Option<Comparison>,
+    operation: RecursionOperation,
     run: impl FnOnce(bool) -> T,
 ) -> T {
     let previous = unsafe { slot.read() };
     let mut current = previous;
     while let Some(frame) = unsafe { current.as_ref() } {
-        if frame.left == left && frame.right == right && frame.comparison == comparison {
+        if frame.left == left && frame.right == right && frame.operation == operation {
             return run(true);
         }
         current = frame.previous;
@@ -244,11 +259,11 @@ unsafe fn with_recursion<T>(
     let frame = RecursionFrame {
         left,
         right,
-        comparison,
+        operation,
         previous,
     };
     unsafe { slot.write(&frame) };
-    let _scope = ComparisonScope { slot, previous };
+    let _scope = RecursionScope { slot, previous };
     run(false)
 }
 

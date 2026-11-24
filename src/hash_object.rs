@@ -2,11 +2,11 @@ use crate::args::nat_rust_argument_value;
 use crate::array_object::{fetch_into_array, nat_rust_array_pair, store_value, ArrayHandle};
 use crate::{
     append_hash, box_hash, elements_equal, hash_as_i64, nat_rust_visit_cell, nat_rust_visit_value,
-    read_outcome, read_value_outcome, value_hash, with_comparison, with_hashing, write_outcome,
+    read_outcome, read_value_outcome, value_hash, with_comparison, with_hashing, with_inspection, write_outcome,
     write_value_outcome, Block, Comparison, RecursionFrame, RubyResult, Status, Value,
     ORDERED_HASH_SEED,
 };
-use core::ffi::c_void;
+use core::ffi::{c_char, c_void};
 
 // The C++ Hash cell provides aligned inline storage. Both values are traced,
 // including the static value hidden while a default proc is installed.
@@ -490,6 +490,27 @@ impl Drop for HashIteration {
 
 extern "C" {
     fn nat_rust_hash_live_entry(cursor: *const *mut c_void) -> *mut c_void;
+    fn nat_rust_hash_inspection_string(
+        text: *const c_char,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_hash_render_inspection(
+        env: *mut c_void,
+        item: Value,
+        key: bool,
+        label: *mut bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_hash_append_inspection(
+        output: Value,
+        prefix: *const c_char,
+        fragment: Value,
+        suffix: *const c_char,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_hash_delete_key(
         env: *mut c_void,
         hash: *mut c_void,
@@ -706,6 +727,65 @@ unsafe fn any_entry(
 ) -> RubyResult<bool> {
     let _iteration = unsafe { HashIteration::enter(handle.depth) };
     unsafe { walk_entries(handle, matches) }
+}
+
+/// # Safety
+///
+/// The Hash and environment must stay live across Ruby callbacks. The
+/// recursion slot belongs to the current fiber. Both outcome slots must
+/// be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_inspect(
+    env: *mut c_void,
+    handle: &HashIterationHandle,
+    slot: *mut *const RecursionFrame,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let result = unsafe {
+        with_inspection(slot, handle.owner, |recursive| {
+            let mut payload = 0;
+            let prefix = if recursive { c"{...}" } else { c"{" };
+            let status = nat_rust_hash_inspection_string(prefix.as_ptr(), native_exception, &mut payload);
+            let output = read_value_outcome(status, payload)?;
+            if recursive {
+                return Ok(output);
+            }
+
+            let mut first = true;
+            let _iteration = HashIteration::enter(handle.depth);
+            walk_entries(handle, |entry| {
+                let mut label = false;
+                let status = nat_rust_hash_render_inspection(
+                    env, (*entry).key, true, &mut label, native_exception, &mut payload,
+                );
+                let key = read_value_outcome(status, payload)?;
+                let prefix = if first { core::ptr::null() } else { c", ".as_ptr() };
+                let separator = if label { c": " } else { c" => " };
+                let status = nat_rust_hash_append_inspection(
+                    output, prefix, key, separator.as_ptr(), native_exception, &mut payload,
+                );
+                read_outcome(status, payload)?;
+                first = false;
+
+                let status = nat_rust_hash_render_inspection(
+                    env, (*entry).value, false, &mut label, native_exception, &mut payload,
+                );
+                let value = read_value_outcome(status, payload)?;
+                let status = nat_rust_hash_append_inspection(
+                    output, core::ptr::null(), value, core::ptr::null(), native_exception, &mut payload,
+                );
+                read_outcome(status, payload)?;
+                Ok(false)
+            })?;
+            let status = nat_rust_hash_append_inspection(
+                output, c"}".as_ptr(), Value::NIL, core::ptr::null(), native_exception, &mut payload,
+            );
+            read_outcome(status, payload)?;
+            Ok(output)
+        })
+    };
+    unsafe { write_value_outcome(result, payload) }
 }
 
 /// # Safety
