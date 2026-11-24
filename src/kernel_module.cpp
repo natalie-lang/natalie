@@ -125,6 +125,7 @@ Value KernelModule::catch_method(Env *env, Optional<Value> name_arg, Block *bloc
 
     try {
         Env block_env { env };
+        block_env.set_caller(env);
         block_env.set_catch(name);
         return block->run(&block_env, { name }, nullptr);
     } catch (ThrowCatchException *e) {

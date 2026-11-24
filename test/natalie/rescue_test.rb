@@ -24,6 +24,31 @@ describe 'begin/rescue/else' do
     reader.current_exception.should == nil
   end
 
+  it 'keeps the active exception visible inside a suspended catch block' do
+    reader = Object.new
+    def reader.current_exception = $!
+
+    fiber =
+      Fiber.new do
+        begin
+          raise 'from rescue'
+        rescue RuntimeError => rescued
+          tag = Object.new
+          observed =
+            catch(tag) do
+              Fiber.yield(:paused)
+              throw tag, reader.current_exception
+            end
+          observed.equal?(rescued)
+        end
+      end
+
+    fiber.resume.should == :paused
+    GC.start
+    fiber.resume.should == true
+    reader.current_exception.should == nil
+  end
+
   it 'runs the rescue block with the exception named' do
     r =
       begin
