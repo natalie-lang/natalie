@@ -165,7 +165,21 @@ pub(crate) enum ClassVariableOperation {
     Remove,
 }
 
+#[allow(dead_code)]
+#[repr(u32)]
+pub(crate) enum LexicalClassVariableOperation {
+    Read,
+    ReadOrNil,
+    Write,
+}
+
 extern "C" {
+    fn nat_rust_cvar_singleton_scope(module: *mut c_void) -> bool;
+    fn nat_rust_raise_top_level_cvar(
+        env: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_class_variable_name(
         env: *mut c_void,
         name: Value,
@@ -1341,6 +1355,76 @@ pub(crate) unsafe extern "C" fn nat_rust_set_class_variable(
     unsafe { class_variables::set(slot, name, value) };
 }
 
+unsafe fn write_class_variable(
+    env: *mut c_void,
+    target: *mut c_void,
+    name: *mut c_void,
+    value: Value,
+    native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let owner = unsafe { nat_rust_constant_owner(target) };
+    let mut result = 0;
+    let status = unsafe {
+        nat_rust_check_module_mutable(
+            env, Value::from_bits(owner as u64), native_exception, &mut result,
+        )
+    };
+    read_outcome(status, result)?;
+    let slot = unsafe { nat_rust_class_vars_slot(target) }.cast::<*mut ClassVariables>();
+    unsafe { class_variables::set(slot, name, value) };
+    Ok(value)
+}
+
+/// # Safety
+///
+/// The caller holds the GC lock and provides the live lexical chain, an
+/// interned name, a valid operation tag, and writable outcome slots.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_lexical_cvar(
+    env: *mut c_void,
+    mut scope: *mut c_void,
+    name: *mut c_void,
+    value: Value,
+    operation: LexicalClassVariableOperation,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let module = loop {
+            if scope.is_null() {
+                let mut result = 0;
+                let status = unsafe { nat_rust_raise_top_level_cvar(env, native_exception, &mut result) };
+                return read_value_outcome(status, result);
+            }
+            let (parent, module) = unsafe { lexical_scope::links(scope) };
+            if !module.is_null() && !unsafe { nat_rust_cvar_singleton_scope(module) } {
+                break module;
+            }
+            scope = parent;
+        };
+        let mut found = Value::NIL;
+        let owner = unsafe { nat_rust_find_class_variable(module, name, &mut found) };
+        match operation {
+            LexicalClassVariableOperation::Write => {
+                let target = if owner.is_null() { module } else { owner };
+                unsafe { write_class_variable(env, target, name, value, native_exception) }
+            }
+            LexicalClassVariableOperation::Read if owner.is_null() => {
+                let mut result = 0;
+                let status = unsafe {
+                    nat_rust_class_variable_error(
+                        env, Value::from_bits(module as u64), name, false, false,
+                        native_exception, &mut result,
+                    )
+                };
+                read_value_outcome(status, result)
+            }
+            _ => Ok(found),
+        }
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
 /// # Safety
 ///
 /// The environment and values must remain live across coercion. Both outcome
@@ -1415,16 +1499,7 @@ pub(crate) unsafe extern "C" fn nat_rust_apply_reflected_cvar(
             ClassVariableOperation::Get if !owner.is_null() => Ok(found),
             ClassVariableOperation::Set => {
                 let target = if owner.is_null() { module } else { owner };
-                let owner = unsafe { nat_rust_constant_owner(target) };
-                let status = unsafe {
-                    nat_rust_check_module_mutable(
-                        env, Value::from_bits(owner as u64), native_exception, &mut result,
-                    )
-                };
-                read_outcome(status, result)?;
-                let slot = unsafe { nat_rust_class_vars_slot(target) }.cast::<*mut ClassVariables>();
-                unsafe { class_variables::set(slot, name, value) };
-                Ok(value)
+                unsafe { write_class_variable(env, target, name, value, native_exception) }
             }
             _ => {
                 let status = unsafe {

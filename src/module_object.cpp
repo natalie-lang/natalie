@@ -560,6 +560,17 @@ extern "C" Rust::ClassVariables **nat_rust_class_vars_slot(ModuleObject *module)
     return &module->class_vars_table();
 }
 
+extern "C" bool nat_rust_cvar_singleton_scope(ModuleObject *module) noexcept {
+    return module->type() == Object::Type::Class && static_cast<ClassObject *>(module)->is_singleton();
+}
+
+extern "C" Rust::Status nat_rust_raise_top_level_cvar(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        env->raise("RuntimeError", "class variable access from toplevel");
+    },
+        native_exception, payload);
+}
+
 extern "C" ModuleObject *nat_rust_find_class_variable(ModuleObject *, SymbolObject *, uint64_t *) noexcept;
 extern "C" void nat_rust_set_class_variable(ModuleObject *, SymbolObject *, uint64_t) noexcept;
 extern "C" Rust::Status nat_rust_collect_class_variable_names(ModuleObject *, ModuleObject *scope, bool inherit, ArrayObject *, std::exception_ptr *, uint64_t *) noexcept;

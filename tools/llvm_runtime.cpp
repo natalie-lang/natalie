@@ -748,6 +748,32 @@ extern "C" void nat_llvm_cvar_set(Env *env, uint64_t self, const char *name, uin
     nat_llvm_unpack(self)->cvar_set(env, SymbolObject::intern(name), nat_llvm_unpack(value));
 }
 
+// Keep these tags in sync with LexicalClassVariableOperation in module_object.rs.
+enum class LexicalClassVariableOperation : uint32_t {
+    Read,
+    ReadOrNil,
+    Write,
+};
+
+extern "C" Rust::Status nat_rust_lexical_cvar(Env *, LexicalScope *, SymbolObject *, uint64_t, LexicalClassVariableOperation, std::exception_ptr *, uint64_t *) noexcept;
+
+static Rust::Status lexical_cvar(Env *env, const char *name, uint64_t value, LexicalClassVariableOperation operation, uint64_t *payload) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::exception_ptr native_exception;
+    auto status = nat_rust_lexical_cvar(env, env->lexical_scope(), SymbolObject::intern(name), value, operation, &native_exception, payload);
+    if (status == Rust::Status::NativeException)
+        std::rethrow_exception(native_exception);
+    return status;
+}
+
+extern "C" Rust::Status nat_llvm_cvar_get_checked(Env *env, const char *name, int nil_default, uint64_t *payload) {
+    return lexical_cvar(env, name, NIL_VALUE, nil_default ? LexicalClassVariableOperation::ReadOrNil : LexicalClassVariableOperation::Read, payload);
+}
+
+extern "C" Rust::Status nat_llvm_cvar_set_checked(Env *env, const char *name, uint64_t value, uint64_t *payload) {
+    return lexical_cvar(env, name, value, LexicalClassVariableOperation::Write, payload);
+}
+
 extern "C" uint64_t nat_llvm_alias_global(Env *env, uint64_t new_name, uint64_t old_name) {
     return nat_llvm_pack(env->global_alias(nat_llvm_unpack(new_name).to_symbol(env, Value::Conversion::Strict), nat_llvm_unpack(old_name).to_symbol(env, Value::Conversion::Strict)));
 }

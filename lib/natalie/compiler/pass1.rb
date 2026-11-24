@@ -903,7 +903,7 @@ module Natalie
 
       def transform_class_variable_and_write_node(node, used:)
         instructions = [
-          ClassVariableGetInstruction.new(node.name, default_to_nil: true),
+          ClassVariableGetInstruction.new(node.name),
           DupInstruction.new, # duplicate for falsey case
           IfInstruction.new,
           PopInstruction.new, # remove duplicated truthy value
@@ -919,7 +919,7 @@ module Natalie
 
       def transform_class_variable_operator_write_node(node, used:)
         instructions = [
-          ClassVariableGetInstruction.new(node.name, default_to_nil: true),
+          ClassVariableGetInstruction.new(node.name),
           transform_expression(node.value, used: true),
           PushArgcInstruction.new(1),
           SendInstruction.new(
@@ -952,8 +952,9 @@ module Natalie
       end
 
       def transform_class_variable_read_node(node, used:)
-        return [] unless used
-        ClassVariableGetInstruction.new(node.name)
+        instructions = [ClassVariableGetInstruction.new(node.name)]
+        instructions << PopInstruction.new unless used
+        instructions
       end
 
       def transform_class_variable_write_node(node, used:)

@@ -213,6 +213,9 @@ boundary.
 - Reflective class-variable operations use checked Rust outcomes. Rust
   distinguishes local removal from inherited lookup, updates the variable's
   owner, and includes attached-class variables in singleton reflection.
+- Compiled class-variable reads and writes use checked Rust outcomes and
+  select their owner from the captured lexical scope. Only `||=` treats an
+  undefined variable as nil before deciding whether to assign.
 - Method listings walk the same chain in Rust and select names by their
   effective visibility. Rust owns the symbol-keyed method tables, copies
   their entries, and traces their method cells. Included modules share the
