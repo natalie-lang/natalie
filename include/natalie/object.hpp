@@ -241,7 +241,6 @@ protected:
 private:
     static Optional<Value> create(Env *, ClassObject *);
 
-    static Constant *find_constant_in_lexical_scope(Env *, SymbolObject *, ModuleObject **);
     static ModuleObject *get_scope_module(Env *, Value, ConstLookupSearchMode);
     static ModuleObject *get_scope_module_else_object_class(Env *, Value, ConstLookupSearchMode);
     static void check_valid(Env *, Constant *, ModuleObject *, SymbolObject *, ConstLookupSearchMode);
