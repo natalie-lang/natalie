@@ -11,6 +11,27 @@ class ArrayLike
 end
 
 describe 'block' do
+  it 'traces the receiver and captured locals of a suspended proc' do
+    build_callback =
+      lambda do
+        receiver = Object.new
+        receiver.instance_variable_set(:@token, String.new('receiver'))
+        captured = String.new('local')
+        receiver.instance_eval do
+          proc do
+            Fiber.yield(:paused)
+            [@token, captured]
+          end
+        end
+      end
+    callback = build_callback.call
+    fiber = Fiber.new { callback.call }
+
+    fiber.resume.should == :paused
+    GC.start
+    fiber.resume.should == %w[receiver local]
+  end
+
   describe 'arguments' do
     it 'projects an array returned by to_ary without changing it' do
       source = [1, 2, 3]

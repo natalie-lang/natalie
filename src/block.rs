@@ -1,8 +1,102 @@
-use crate::{llvm_runtime::nat_rust_matches_jump, Status};
+use crate::{
+    llvm_runtime::nat_rust_matches_jump, nat_rust_visit_cell, nat_rust_visit_value, Status, Value,
+};
 use core::ffi::c_void;
 
+// Inline payload in the native Block cell.
+pub(crate) struct BlockReferences {
+    env: *mut c_void,
+    calling_env: *mut c_void,
+    receiver: Value,
+}
+
+const _: () = assert!(core::mem::size_of::<BlockReferences>() <= 24);
+const _: () = assert!(core::mem::align_of::<BlockReferences>() <= 8);
+
+// Construction receives uninitialized storage. The other entry points
+// receive live payloads and valid output slots where applicable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_init_block_references(
+    references: *mut BlockReferences,
+    receiver: Value,
+) {
+    unsafe {
+        references.write(BlockReferences {
+            env: core::ptr::null_mut(),
+            calling_env: core::ptr::null_mut(),
+            receiver,
+        })
+    };
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_drop_block_references(references: *mut BlockReferences) {
+    unsafe { references.drop_in_place() };
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_block_env(references: *const BlockReferences) -> *mut c_void {
+    unsafe { (*references).env }
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_set_block_env(
+    references: *mut BlockReferences,
+    env: *mut c_void,
+) {
+    unsafe { (*references).env = env };
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_block_calling_env(
+    references: *const BlockReferences,
+) -> *mut c_void {
+    unsafe { (*references).calling_env }
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_set_block_calling_env(
+    references: *mut BlockReferences,
+    env: *mut c_void,
+) {
+    unsafe { (*references).calling_env = env };
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_block_receiver(references: *const BlockReferences) -> Value {
+    unsafe { (*references).receiver }
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_set_block_receiver(
+    references: *mut BlockReferences,
+    receiver: Value,
+) {
+    unsafe { (*references).receiver = receiver };
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_trace_block_references(
+    references: *const BlockReferences,
+    visitor: *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let references = unsafe { &*references };
+    let status = unsafe { nat_rust_visit_cell(visitor, references.env, native_exception, payload) };
+    if !matches!(status, Status::Ok) {
+        return status;
+    }
+    let status =
+        unsafe { nat_rust_visit_cell(visitor, references.calling_env, native_exception, payload) };
+    if !matches!(status, Status::Ok) {
+        return status;
+    }
+    unsafe { nat_rust_visit_value(visitor, references.receiver, native_exception, payload) }
+}
+
 type BlockCallback =
-    unsafe extern "C" fn(*mut c_void, *mut c_void, *mut u64) -> Status;
+    unsafe extern "C" fn(*mut c_void, Value, *mut c_void, *mut u64) -> Status;
 
 extern "C" {
     fn nat_rust_take_block_redo(fiber: *mut c_void) -> bool;
@@ -36,10 +130,11 @@ pub(crate) unsafe extern "C" fn nat_rust_block_jump(
 
 /// # Safety
 ///
-/// The invocation, fiber, and output slots must remain live for the entire
-/// call. The callback captures all native exceptions before returning.
+/// The block payload, invocation, fiber, and output slots must remain live for
+/// the entire call. The callback captures native exceptions before returning.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_run_block(
+    references: *const BlockReferences,
     invocation: *mut c_void,
     fiber: *mut c_void,
     call: BlockCallback,
@@ -47,7 +142,8 @@ pub(crate) unsafe extern "C" fn nat_rust_run_block(
     payload: *mut u64,
 ) -> Status {
     loop {
-        let status = unsafe { call(invocation, native_exception, payload) };
+        let receiver = unsafe { (*references).receiver };
+        let status = unsafe { call(invocation, receiver, native_exception, payload) };
         if !matches!(status, Status::Ok) || !unsafe { nat_rust_take_block_redo(fiber) } {
             return status;
         }

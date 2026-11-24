@@ -134,6 +134,9 @@ boundary.
 - Block invocation runs its `redo` loop in Rust. Rust matches LLVM block jump
   targets for `next`, `redo`, and local returns. The bridge supplies the
   invocation environment and fiber, and calls the checked or native body.
+- Block cells hold their captured environment, calling environment, and
+  receiver in Rust. Rust traces the three references and reads the receiver
+  before each invocation attempt.
 - Method dispatch handles targeted returns and writes unhandled Ruby exits
   to the checked caller's exit slot in Rust. Native bindings, LLVM methods,
   and block-backed methods share the Rust positional range check. The bridge

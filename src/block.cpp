@@ -4,18 +4,76 @@
 
 namespace Natalie {
 
-using BlockCallback = Rust::Status (*)(void *, std::exception_ptr *, uint64_t *) noexcept;
-extern "C" Rust::Status nat_rust_run_block(void *, FiberObject *, BlockCallback, std::exception_ptr *, uint64_t *) noexcept;
+using BlockCallback = Rust::Status (*)(void *, uint64_t receiver, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_run_block(const void *, void *, FiberObject *, BlockCallback, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" void nat_rust_init_block_references(void *, uint64_t receiver) noexcept;
+extern "C" void nat_rust_drop_block_references(void *) noexcept;
+extern "C" Env *nat_rust_block_env(const void *) noexcept;
+extern "C" void nat_rust_set_block_env(void *, Env *) noexcept;
+extern "C" Env *nat_rust_block_calling_env(const void *) noexcept;
+extern "C" void nat_rust_set_block_calling_env(void *, Env *) noexcept;
+extern "C" uint64_t nat_rust_block_receiver(const void *) noexcept;
+extern "C" void nat_rust_set_block_receiver(void *, uint64_t) noexcept;
+extern "C" Rust::Status nat_rust_trace_block_references(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
+
+Block::Block(Value self, MethodFnPtr fn, int arity, bool has_return, BlockType type, const ParamDescriptor *parameters, CheckedFn checked_fn)
+    : m_fn { fn }
+    , m_checked_fn { checked_fn }
+    , m_arity { arity }
+    , m_has_return { has_return }
+    , m_type { type }
+    , m_parameters { parameters } {
+    nat_rust_init_block_references(m_references, nat_llvm_pack(self));
+}
+
+Block::Block(Env &env, Value self, MethodFnPtr fn, int arity, bool has_return, BlockType type, const ParamDescriptor *parameters, CheckedFn checked_fn)
+    : Block { self, fn, arity, has_return, type, parameters, checked_fn } {
+    nat_rust_set_block_env(m_references, Env::create(env));
+}
+
+Block::Block(Env &env, Value self, LexicalScope *lexical_scope, MethodFnPtr fn, int arity, bool has_return, BlockType type, const ParamDescriptor *parameters)
+    : Block { env, self, fn, arity, has_return, type, parameters, nullptr } {
+    this->env()->set_lexical_scope(lexical_scope);
+}
+
+Block::Block(OwnedPtr<Env> &&env, Value self, MethodFnPtr fn, int arity, bool has_return, BlockType type, const ParamDescriptor *parameters)
+    : Block { self, fn, arity, has_return, type, parameters, nullptr } {
+    nat_rust_set_block_env(m_references, env.release());
+}
+
+Block::~Block() {
+    nat_rust_drop_block_references(m_references);
+}
+
+Env *Block::env() const {
+    return nat_rust_block_env(m_references);
+}
+
+Env *Block::calling_env() const {
+    return nat_rust_block_calling_env(m_references);
+}
+
+void Block::set_calling_env(Env *env) {
+    nat_rust_set_block_calling_env(m_references, env);
+}
+
+Value Block::self() const {
+    return nat_llvm_unpack(nat_rust_block_receiver(m_references));
+}
+
+void Block::set_self(Value self) {
+    nat_rust_set_block_receiver(m_references, nat_llvm_pack(self));
+}
+
+void Block::visit_children(Visitor &visitor) const {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_trace_block_references(m_references, &visitor, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
+}
 
 extern "C" bool nat_rust_take_block_redo(FiberObject *fiber) noexcept {
     return fiber->check_redo_flag_and_clear();
-}
-
-void Block::prepare_run(Env &invocation, Env *caller, Args &args) {
-    invocation.set_caller(caller);
-    invocation.set_this_block(this);
-    invocation.set_lexical_scope(m_env->lexical_scope());
-    args.pop_empty_keyword_hash();
 }
 
 Value Block::run(Env *env, Args &&args, Block *block) {
@@ -32,20 +90,25 @@ Rust::Status Block::run_checked(Env *env, Args &&args, Block *block, std::except
         Args *args;
         Block *passed_block;
     };
-    auto call = [](void *context, std::exception_ptr *exception, uint64_t *result) noexcept {
+    auto call = [](void *context, uint64_t receiver, std::exception_ptr *exception, uint64_t *result) noexcept {
         auto &invocation = *static_cast<Invocation *>(context);
         auto callee = invocation.callee;
+        auto self = nat_llvm_unpack(receiver);
         if (callee->m_checked_fn)
-            return callee->m_checked_fn(invocation.env, callee->m_self, std::move(*invocation.args), invocation.passed_block, exception, result);
+            return callee->m_checked_fn(invocation.env, self, std::move(*invocation.args), invocation.passed_block, exception, result);
 
-        return Rust::capture([&] { return nat_llvm_pack(callee->m_fn(invocation.env, callee->m_self, std::move(*invocation.args), invocation.passed_block)); }, exception, result);
+        return Rust::capture([&] { return nat_llvm_pack(callee->m_fn(invocation.env, self, std::move(*invocation.args), invocation.passed_block)); }, exception, result);
     };
 
     return Rust::capture_status([&] {
-        Env invocation_env { m_env };
-        prepare_run(invocation_env, env, args);
+        auto *captured = this->env();
+        Env invocation_env { captured };
+        invocation_env.set_caller(env);
+        invocation_env.set_this_block(this);
+        invocation_env.set_lexical_scope(captured->lexical_scope());
+        args.pop_empty_keyword_hash();
         Invocation invocation { this, &invocation_env, &args, block };
-        return nat_rust_run_block(&invocation, FiberObject::current(), call, native_exception, payload);
+        return nat_rust_run_block(m_references, &invocation, FiberObject::current(), call, native_exception, payload);
     },
         native_exception, payload);
 }
