@@ -45,9 +45,9 @@ extern "C" {
         payload: *mut u64,
     ) -> Status;
     fn nat_rust_constant_cell_needs_load(constant: *const c_void) -> bool;
-    fn nat_rust_run_path_autoload(
+    fn nat_rust_run_constant_autoload(
         env: *mut c_void,
-        scope: *mut c_void,
+        receiver: Value,
         owner: *mut c_void,
         constant: *mut c_void,
         native_exception: *mut c_void,
@@ -61,6 +61,70 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+}
+
+enum Reprobe {
+    AfterLoad,
+    AnyHit,
+}
+
+unsafe fn resolve_autoload(
+    env: *mut c_void,
+    receiver: Value,
+    reprobe: Reprobe,
+    native_exception: *mut c_void,
+    mut probe: impl FnMut(*mut *mut c_void) -> RubyResult<*mut c_void>,
+) -> RubyResult<*mut c_void> {
+    let mut owner = null_mut();
+    let constant = probe(&mut owner)?;
+    if constant.is_null() {
+        return Ok(constant);
+    }
+    let needs_load = unsafe { nat_rust_constant_cell_needs_load(constant) };
+    if needs_load {
+        let mut result = 0;
+        let status = unsafe {
+            nat_rust_run_constant_autoload(
+                env, receiver, owner, constant, native_exception, &mut result,
+            )
+        };
+        read_outcome(status, result)?;
+    }
+    if needs_load || matches!(reprobe, Reprobe::AnyHit) {
+        return probe(null_mut());
+    }
+    Ok(constant)
+}
+
+type ProbeConstant = unsafe extern "C" fn(
+    *mut c_void,
+    *mut *mut c_void,
+    *mut c_void,
+    *mut u64,
+) -> Status;
+
+/// # Safety
+///
+/// The environment, receiver and lookup context must remain live across
+/// callbacks. The probe captures native exits and accepts a null owner slot.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_resolve_compiled_autoload(
+    env: *mut c_void,
+    receiver: Value,
+    context: *mut c_void,
+    probe: ProbeConstant,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    // Compiled reads recheck even ordinary hits, including their diagnostics.
+    let outcome = unsafe {
+        resolve_autoload(env, receiver, Reprobe::AnyHit, native_exception, |owner| {
+            let mut result = 0;
+            let status = probe(context, owner, native_exception, &mut result);
+            read_outcome(status, result).map(|constant| constant as *mut c_void)
+        })
+    };
+    unsafe { write_outcome(outcome.map(|constant| constant as u64), payload) }
 }
 
 /// # Safety
@@ -147,25 +211,16 @@ pub(crate) unsafe extern "C" fn nat_rust_const_get_path(
                 nat_rust_constant_path_scope(env, value, name, &mut is_module, native_exception, &mut result)
             };
             let scope = read_outcome(status, result)? as *mut c_void;
-            let mut owner = null_mut();
-            let lookup = |owner: &mut *mut c_void| {
-                let mut result = 0;
-                let status = unsafe {
-                    nat_rust_probe_constant_path(
+            let constant = unsafe {
+                resolve_autoload(env, value, Reprobe::AfterLoad, native_exception, |owner| {
+                    let mut result = 0;
+                    let status = nat_rust_probe_constant_path(
                         scope, symbol, object, basic_object, inherit, first, is_module, owner,
                         native_exception, &mut result,
-                    )
-                };
-                read_outcome(status, result).map(|constant| constant as *mut c_void)
-            };
-            let mut constant = lookup(&mut owner)?;
-            if !constant.is_null() && unsafe { nat_rust_constant_cell_needs_load(constant) } {
-                let status = unsafe {
-                    nat_rust_run_path_autoload(env, scope, owner, constant, native_exception, &mut result)
-                };
-                read_outcome(status, result)?;
-                constant = lookup(&mut owner)?;
-            }
+                    );
+                    read_outcome(status, result).map(|constant| constant as *mut c_void)
+                })
+            }?;
             let status = unsafe {
                 nat_rust_read_constant_path_value(env, scope, symbol, constant, native_exception, &mut result)
             };

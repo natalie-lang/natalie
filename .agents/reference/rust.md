@@ -234,7 +234,8 @@ boundary.
   supplies the constant-table lock and invokes the checked Ruby block or
   native function.
 - Compiled constant reads return checked autoload and `const_missing`
-  exits to LLVM so protected regions can run their handlers.
+  exits to LLVM so protected regions can run their handlers. Compiled
+  and reflected reads share Rust's autoload decision and subsequent probe.
 - Constant entries place their Rust payload inline in a C++ GC cell. Rust
   initializes and drops the payload and traces its name, value, or autoload
   references through the collector's visitor. The C++ cell still provides

@@ -429,19 +429,29 @@ Optional<Value> Object::const_find_with_autoload(Env *env, Value ns, Value self,
     return result;
 }
 
+using ProbeConstant = Rust::Status (*)(void *, ModuleObject **, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_resolve_compiled_autoload(Env *, uint64_t, void *, ProbeConstant, std::exception_ptr *, uint64_t *) noexcept;
+
 Rust::Status Object::const_find_with_autoload_checked(Env *env, Value ns, Value self, SymbolObject *name, ConstLookupSearchMode search_mode, ConstLookupFailureMode failure_mode, Optional<Value> *result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    struct Lookup {
+        Env *env;
+        Value ns;
+        SymbolObject *name;
+        ConstLookupSearchMode mode;
+    } lookup { env, ns, name, search_mode };
+    auto probe = [](void *context, ModuleObject **owner, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+        auto &lookup = *static_cast<Lookup *>(context);
+        return Rust::capture([&] {
+            return reinterpret_cast<uintptr_t>(find_constant(lookup.env, lookup.ns, lookup.name, lookup.mode, owner));
+        },
+            native_exception, payload);
+    };
+
     return Rust::capture_status([&] {
-        ModuleObject *found_in_module = nullptr;
-        auto constant = find_constant(env, ns, name, search_mode, &found_in_module);
-        if (constant) {
-            if (constant->needs_load()) {
-                assert(found_in_module);
-                auto status = constant->autoload_checked(env, self, found_in_module, native_exception, payload);
-                if (status != Rust::Status::Ok)
-                    return status;
-            }
-            constant = find_constant(env, ns, name, search_mode, nullptr);
-        }
+        auto status = nat_rust_resolve_compiled_autoload(env, nat_llvm_pack(self), &lookup, probe, native_exception, payload);
+        if (status != Rust::Status::Ok)
+            return status;
+        auto *constant = reinterpret_cast<Constant *>(*payload);
         if (!constant) {
             auto scope_module = get_scope_module_else_object_class(env, ns, search_mode);
             return scope_module->handle_missing_constant_checked(env, name, failure_mode, result, native_exception, payload);

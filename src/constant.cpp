@@ -115,6 +115,15 @@ Rust::Status Constant::autoload_checked(Env *env, Value self, ModuleObject *owne
     return nat_rust_autoload(&load, native_exception, payload);
 }
 
+extern "C" bool nat_rust_constant_cell_needs_load(const Constant *constant) noexcept {
+    return constant->needs_load();
+}
+
+extern "C" Rust::Status nat_rust_run_constant_autoload(Env *env, uint64_t self, ModuleObject *owner, Constant *constant, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    assert(owner);
+    return constant->autoload_checked(env, nat_llvm_unpack(self), owner, native_exception, payload);
+}
+
 void Constant::autoload(Env *env, Value self, ModuleObject *owner) {
     std::exception_ptr native_exception;
     uint64_t payload = NIL_VALUE;

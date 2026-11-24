@@ -237,14 +237,6 @@ extern "C" Rust::Status nat_rust_probe_constant_path(ModuleObject *scope, Symbol
         native_exception, payload);
 }
 
-extern "C" bool nat_rust_constant_cell_needs_load(const Constant *constant) noexcept {
-    return constant->needs_load();
-}
-
-extern "C" Rust::Status nat_rust_run_path_autoload(Env *env, ModuleObject *scope, ModuleObject *owner, Constant *constant, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return constant->autoload_checked(env, scope, owner, native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_read_constant_path_value(Env *env, ModuleObject *scope, SymbolObject *symbol, Constant *constant, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         if (auto value = constant ? constant->value() : Optional<Value> {}) {
