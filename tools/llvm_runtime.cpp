@@ -199,7 +199,7 @@ extern "C" void nat_llvm_build_vars(Env *env, uint64_t count) {
 }
 
 extern "C" void nat_llvm_grow_vars(Env *env, uint64_t count) {
-    // var_set grows the shared vector in place and preserves earlier slots.
+    // var_set grows the shared local storage in place and preserves earlier slots.
     // Allocate before closures capture the environment, even for unset locals.
     if (count)
         env->var_set("llvm_local", count - 1, true, env->var_get("llvm_local", count - 1));
@@ -212,7 +212,7 @@ extern "C" void nat_llvm_autoload(Env *env, uint64_t self, const char *name, con
 }
 
 // Each closure adds a callback environment between the invocation's locals
-// and the captured Ruby environment. Copies share the managed local vector.
+// and the captured Ruby environment. Copies share their local variable cell.
 static Env *llvm_outer(Env *env, uint64_t depth) {
     while (depth--)
         env = env->outer()->outer();

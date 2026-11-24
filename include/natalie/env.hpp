@@ -8,7 +8,6 @@
 #include "natalie/global_env.hpp"
 #include "natalie/lexical_scope.hpp"
 #include "natalie/local_jump_error_type.hpp"
-#include "natalie/managed_vector.hpp"
 #include "natalie/value.hpp"
 
 namespace Natalie {
@@ -17,11 +16,13 @@ using namespace TM;
 
 extern thread_local ExceptionObject *tl_current_exception;
 
+class LocalVariables;
+
 namespace Rust {
     // Shared with src/env.rs so native accessors can still read and write
     // these fields directly. Rust initializes, copies, and traces the links.
     struct EnvReferences {
-        ManagedVector<Value> *vars;
+        LocalVariables *vars;
         Env *outer;
         Block *block;
         Block *this_block;

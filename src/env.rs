@@ -1,7 +1,8 @@
 use crate::{
-    backtrace::BacktraceData, nat_rust_visit_cell, nat_rust_visit_value,
-    block::calling_environment,
-    throw_catch_exception::catch_tags_equal, RubyResult, Status, Value,
+    array_storage::{nat_rust_array_storage_resize, ArrayStorage},
+    backtrace::BacktraceData, block::calling_environment, nat_rust_visit_cell, nat_rust_visit_value,
+    read_outcome, throw_catch_exception::catch_tags_equal, write_outcome, RubyResult, Status,
+    Value,
 };
 use core::ffi::{c_char, c_void};
 use core::mem::MaybeUninit;
@@ -44,6 +45,12 @@ const _: () = assert!(core::mem::offset_of!(EnvLocation, transparent) == 16);
 
 extern "C" {
     fn nat_rust_env_references(env: *const c_void) -> *const EnvReferences;
+    fn nat_rust_local_variables_storage(variables: *mut c_void) -> *mut ArrayStorage;
+    fn nat_rust_new_local_variables(
+        size: usize,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_env_read_location(env: *mut c_void, location: *mut EnvLocation);
     fn nat_rust_capture_backtrace_frame(
         data: *mut c_void,
@@ -110,6 +117,72 @@ pub(crate) unsafe extern "C" fn nat_rust_capture_env_references(
             ..EnvReferences::new(source.outer)
         })
     };
+}
+
+/// # Safety
+///
+/// The environment and its shared locals must be live. The caller holds the
+/// native GC lock.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_env_var_get(
+    references: *const EnvReferences,
+    index: usize,
+) -> Value {
+    let variables = unsafe { (*references).vars };
+    if variables.is_null() {
+        return Value::NIL;
+    }
+    let storage = unsafe { &*nat_rust_local_variables_storage(variables) };
+    storage.get(index).unwrap_or(Value::NIL)
+}
+
+unsafe fn set_variable(
+    references: *mut EnvReferences,
+    index: usize,
+    allocate: bool,
+    value: Value,
+    native_exception: *mut c_void,
+) -> RubyResult<bool> {
+    let Some(size) = index.checked_add(1) else {
+        return Ok(false);
+    };
+    let mut variables = unsafe { (*references).vars };
+    if variables.is_null() {
+        if !allocate {
+            return Ok(false);
+        }
+        let mut payload = 0;
+        let status = unsafe { nat_rust_new_local_variables(size, native_exception, &mut payload) };
+        variables = read_outcome(status, payload)? as *mut c_void;
+        unsafe { (*references).vars = variables };
+    }
+
+    let storage = unsafe { nat_rust_local_variables_storage(variables) };
+    if unsafe { (*storage).len() } < size {
+        if !allocate {
+            return Ok(false);
+        }
+        unsafe { nat_rust_array_storage_resize(storage, size, Value::NIL) };
+    }
+    unsafe { (*storage).replace(index, value) };
+    Ok(true)
+}
+
+/// # Safety
+///
+/// The caller holds the native GC lock and keeps the environment and value
+/// live across allocation. The outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_env_var_set(
+    references: *mut EnvReferences,
+    index: usize,
+    allocate: bool,
+    value: Value,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let result = unsafe { set_variable(references, index, allocate, value, native_exception) };
+    unsafe { write_outcome(result.map(u64::from), payload) }
 }
 
 /// # Safety

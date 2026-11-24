@@ -1,6 +1,7 @@
 #include <stdarg.h>
 
 #include "natalie.hpp"
+#include "natalie/array_storage.hpp"
 #include "natalie/llvm_runtime.hpp"
 #include "natalie/rust_runtime.hpp"
 #include <cstddef>
@@ -25,6 +26,9 @@ extern "C" Env *nat_rust_env_non_block_frame(Env *) noexcept;
 extern "C" uint64_t nat_rust_env_last_match(Env *, bool *present) noexcept;
 extern "C" void nat_rust_env_set_last_match(Env *, uint64_t match) noexcept;
 extern "C" void nat_rust_env_propagate_last_match(Env *) noexcept;
+extern "C" uint64_t nat_rust_env_var_get(const Rust::EnvReferences *, size_t index) noexcept;
+extern "C" Rust::Status nat_rust_env_var_set(Rust::EnvReferences *, size_t index, bool allocate, uint64_t value, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_trace_array_storage(const ArrayStorage *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_trace_env_references(const Rust::EnvReferences *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
 Env::Env()
@@ -53,8 +57,40 @@ using namespace TM;
 
 thread_local ExceptionObject *tl_current_exception = nullptr;
 
+class LocalVariables : public Cell {
+public:
+    explicit LocalVariables(size_t size)
+        : m_values { size } {
+        m_values.set_size(size, Value::nil());
+    }
+
+    ArrayStorage *storage() { return &m_values; }
+
+    void visit_children(Visitor &visitor) const override {
+        std::exception_ptr native_exception;
+        uint64_t payload = 0;
+        auto status = nat_rust_trace_array_storage(&m_values, &visitor, &native_exception, &payload);
+        Rust::unwrap(status, payload, native_exception);
+    }
+
+    String dbg_inspect(int indent = 0) const override {
+        return String::format("<LocalVariables {h} size={}>", this, m_values.size());
+    }
+
+private:
+    ArrayStorage m_values;
+};
+
+extern "C" ArrayStorage *nat_rust_local_variables_storage(LocalVariables *variables) noexcept {
+    return variables->storage();
+}
+
+extern "C" Rust::Status nat_rust_new_local_variables(size_t size, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return reinterpret_cast<uintptr_t>(new LocalVariables { size }); }, native_exception, payload);
+}
+
 void Env::build_vars(size_t size) {
-    m_references.vars = new ManagedVector<Value>(size, Value::nil());
+    m_references.vars = new LocalVariables { size };
 }
 
 bool Env::global_defined(SymbolObject *name) {
@@ -373,32 +409,23 @@ Backtrace *Env::backtrace() {
 
 Value Env::var_get(const char *name, size_t index) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    if (!m_references.vars || index >= m_references.vars->size())
-        return Value::nil();
-    return m_references.vars->at(index);
+    return nat_llvm_unpack(nat_rust_env_var_get(&m_references, index));
 }
 
 Value Env::var_set(const char *name, size_t index, bool allocate, Value val) {
     NAT_GC_GUARD_VALUE(val);
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
-    size_t needed = index + 1;
-    size_t current_size = m_references.vars ? m_references.vars->size() : 0;
-    if (needed > current_size) {
-        if (allocate) {
-            if (!m_references.vars) {
-                build_vars(needed);
-            } else {
-                m_references.vars->set_size(needed, Value::nil());
-            }
-        } else {
-            printf("Tried to set a variable without first allocating space for it.\n");
-            abort();
-        }
+    // The Rust call can allocate a local cell while borrowing our payload.
+    Env *volatile owner = this;
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_env_var_set(&m_references, index, allocate, nat_llvm_pack(val), &native_exception, &payload);
+    static_cast<void>(owner);
+    if (!Rust::unwrap(status, payload, native_exception)) {
+        printf("Tried to set a variable without first allocating space for it.\n");
+        abort();
     }
-    assert(m_references.vars);
-    m_references.vars->at(index) = val;
     return val;
 }
 

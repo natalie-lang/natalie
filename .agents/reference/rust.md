@@ -175,6 +175,9 @@ boundary.
 - Rust follows lexical environments to resolve the current method and yield
   target. It follows block callers to find the frame that owns regexp match
   state and propagates that state to the appropriate caller.
+- Captured locals share a GC cell backed by Rust value storage. Rust reads,
+  grows, writes, and traces the buffer, and the bridge allocates the cell
+  under the existing GC lock.
 - Catch-tag lookup searches the caller and outer environments in Rust.
   The native catch frame links to its caller so the active exception is
   visible to Ruby code inside the catch block.

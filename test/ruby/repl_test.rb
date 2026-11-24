@@ -60,6 +60,7 @@ describe 'REPL' do
     expect('future = nil; capture = -> { future }; future = 7').must_output('7')
     expect('another = 9; future = 8').must_output('8')
     expect('capture.call').must_output('8')
+    expect('x = String.new("retained"); spare = nil; GC.start; reader.call').must_output('"retained"')
   end
 
   it 'accepts multiline definitions and recovers after runtime and syntax errors' do
