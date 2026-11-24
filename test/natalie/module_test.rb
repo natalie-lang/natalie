@@ -109,6 +109,21 @@ describe 'Module' do
     end
   end
 
+  describe '#class_variable_set' do
+    it 'updates an inherited class variable whose value is nil' do
+      parent = Class.new
+      parent.class_variable_set(:@@shared, nil)
+      parent.prepend(Module.new)
+      child = Class.new(parent)
+
+      child.class_variable_defined?(:@@shared).should be_true
+      child.class_variable_get(:@@shared).should be_nil
+      child.class_variable_set(:@@shared, false).should be_false
+      parent.class_variable_get(:@@shared).should be_false
+      child.class_variables(false).should == []
+    end
+  end
+
   describe '#const_get' do
     it 'returns a constant by name' do
       Object.const_get(:M3).should == M3

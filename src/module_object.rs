@@ -24,6 +24,13 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+    fn nat_rust_read_class_variable(
+        lookup: *mut c_void,
+        module: *mut c_void,
+        found: *mut bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_read_method_node(
         lookup: *mut c_void,
         module: *mut c_void,
@@ -102,6 +109,40 @@ pub(crate) unsafe extern "C" fn nat_rust_ancestors_include(
         }
     }
     false
+}
+
+/// # Safety
+///
+/// The caller holds the native lookup lock and supplies live lookup state,
+/// ancestor nodes, and writable output slots.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_find_class_variable(
+    lookup: *mut c_void,
+    mut module: *mut c_void,
+    matched: *mut *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    while !module.is_null() {
+        let mut owner = core::ptr::null_mut();
+        let next = unsafe { nat_rust_read_ancestor(module, &mut owner) };
+        if !owner.is_null() {
+            let mut found = false;
+            let status = unsafe {
+                nat_rust_read_class_variable(lookup, module, &mut found, native_exception, payload)
+            };
+            if !matches!(status, Status::Ok) {
+                return status;
+            }
+            if found {
+                unsafe { matched.write(module) };
+                return Status::Ok;
+            }
+        }
+        module = next;
+    }
+    unsafe { matched.write(core::ptr::null_mut()) };
+    Status::Ok
 }
 
 /// # Safety

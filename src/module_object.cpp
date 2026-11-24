@@ -419,19 +419,43 @@ ModuleObject *ModuleObject::cvar_scope_target() {
     return this;
 }
 
+struct ClassVariableLookup {
+    Env *env;
+    SymbolObject *name;
+    Optional<Value> value;
+
+    ModuleObject *find(ModuleObject *scope);
+};
+
+extern "C" Rust::Status nat_rust_find_class_variable(ClassVariableLookup *, ModuleObject *, ModuleObject **, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_read_class_variable(ClassVariableLookup *lookup, ModuleObject *module, bool *found, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        lookup->value = module->class_vars_table().get(lookup->name, lookup->env);
+        *found = lookup->value.has_value();
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+ModuleObject *ClassVariableLookup::find(ModuleObject *scope) {
+    ModuleObject *node = nullptr;
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = nat_rust_find_class_variable(this, scope, &node, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
+    return node;
+}
+
 Optional<Value> ModuleObject::cvar_get_maybe(Env *env, SymbolObject *name) {
     if (!name->is_cvar_name())
         env->raise_name_error(name, "`{}' is not allowed as a class variable name", name->string());
 
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
-    for (ModuleObject *p = cvar_scope_target(); p; p = p->m_superclass) {
-        if (p->is_origin_hollow()) continue;
-        auto val = p->class_vars_table().get(name, env);
-        if (val) return val;
-    }
-
-    return {};
+    ClassVariableLookup lookup { env, name, {} };
+    lookup.find(cvar_scope_target());
+    return lookup.value;
 }
 
 Value ModuleObject::cvar_set(Env *env, SymbolObject *name, Value val) {
@@ -441,15 +465,9 @@ Value ModuleObject::cvar_set(Env *env, SymbolObject *name, Value val) {
 
         std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
-        for (ModuleObject *current = module; current; current = current->m_superclass) {
-            if (current->is_origin_hollow()) continue;
-            auto exists = current->class_vars_table().get(name, env);
-            if (exists) {
-                current->class_vars_table().put(name, val, env);
-                return val;
-            }
-        }
-        module->class_vars_table().put(name, val, env);
+        ClassVariableLookup lookup { env, name, {} };
+        auto owner = lookup.find(module);
+        (owner ? owner : module)->class_vars_table().put(name, val, env);
         return val;
     };
 

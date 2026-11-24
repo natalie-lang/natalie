@@ -155,6 +155,8 @@ boundary.
 - Rust orders lexical, namespace, and top-level constant searches and walks
   ancestor chains for inherited constants. The bridge owns table access,
   constant diagnostics, and autoload.
+- The same Rust class-variable lookup serves reads and inherited writes.
+  The bridge resolves the lexical scope and accesses the existing tables.
 - Rust uses the same parameter table to reflect method and proc signatures.
   The bridge creates the Ruby arrays and interns parameter names.
 - Use `RubyResult` for Rust operations that can raise or exit non-locally. Use
