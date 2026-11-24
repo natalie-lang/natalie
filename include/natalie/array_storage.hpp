@@ -46,7 +46,6 @@ public:
     void erase_range(size_t start, size_t end);
     void concat(const ArrayStorage &other) { concat_slice(other, 0, other.size()); }
     void concat_slice(const ArrayStorage &, size_t start, size_t count);
-    ArrayStorage slice(size_t offset, size_t count = 0) const;
 
     class Iterator {
     public:

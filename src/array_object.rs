@@ -6,6 +6,21 @@ use crate::{
 use core::ffi::c_void;
 
 extern "C" {
+    fn nat_rust_array_concat_operand(
+        env: *mut c_void,
+        destination: *mut c_void,
+        args: *const c_void,
+        index: usize,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_array_concat_finish(
+        env: *mut c_void,
+        receiver: *mut c_void,
+        staged: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_array_index_to_i64(
         env: *mut c_void,
         index: Value,
@@ -62,6 +77,59 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+}
+
+fn concat(
+    env: *mut c_void,
+    receiver: *mut c_void,
+    destination: *mut c_void,
+    args: *const c_void,
+    count: usize,
+    native_exception: *mut c_void,
+) -> RubyResult<u64> {
+    let mut payload = 0;
+    let mut index = 0;
+    while index < count {
+        let status = unsafe {
+            nat_rust_array_concat_operand(
+                env,
+                destination,
+                args,
+                index,
+                native_exception,
+                &mut payload,
+            )
+        };
+        read_outcome(status, payload)?;
+        index = index.wrapping_add(1);
+    }
+
+    if !core::ptr::eq(receiver, destination) {
+        let status = unsafe {
+            nat_rust_array_concat_finish(env, receiver, destination, native_exception, &mut payload)
+        };
+        read_outcome(status, payload)?;
+    }
+    Ok(0)
+}
+
+/// # Safety
+///
+/// The environment, receiver, destination, and argument frame must be live.
+/// For multiple operands the destination must be a private empty Array. Both
+/// outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_concat(
+    env: *mut c_void,
+    receiver: *mut c_void,
+    destination: *mut c_void,
+    args: *const c_void,
+    count: usize,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let result = concat(env, receiver, destination, args, count, native_exception);
+    unsafe { write_outcome(result, payload) }
 }
 
 // The C++ caller keeps this descriptor on its stack, including the owning

@@ -1893,6 +1893,24 @@ describe 'array' do
   end
 
   describe '#concat' do
+    it 'leaves the receiver intact if a later operand cannot be converted' do
+      array = [1, 2]
+      -> { array.concat([3, 4], Object.new) }.should raise_error(TypeError)
+      array.should == [1, 2]
+    end
+
+    it 'copies the original receiver when a later operand converts to it' do
+      array = [1, 2]
+      operand = Object.new
+      operand.define_singleton_method(:to_ary) do
+        GC.start
+        array
+      end
+
+      array.concat([3, 4], operand).should equal(array)
+      array.should == [1, 2, 3, 4, 1, 2]
+    end
+
     it 'should give itself even with no arguments' do
       a = [1, 2, 3]
       b = a.concat
@@ -2577,6 +2595,19 @@ describe 'array' do
   end
 
   describe '#*' do
+    it 'tries the integer conversion if to_str returns nil' do
+      factor = Object.new
+      factor.define_singleton_method(:to_str) { nil }
+      factor.define_singleton_method(:to_int) { 2 }
+      ([1, 2] * factor).should == [1, 2, 1, 2]
+    end
+
+    it 'checks the result size before allocating' do
+      count = 9_223_372_036_854_775_807
+      ([] * count).should == []
+      -> { [1, 2, 3] * count }.should raise_error(ArgumentError, 'argument too big')
+    end
+
     it 'returns a new array with self repeated n times' do
       expected = []
       100.times { expected.push(1, 2, 3) }

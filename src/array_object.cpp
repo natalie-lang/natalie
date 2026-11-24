@@ -171,14 +171,6 @@ Value ArrayObject::ltlt(Env *env, Value arg) {
     return this;
 }
 
-Value ArrayObject::add(Env *env, Value other) {
-    ArrayObject *other_array = other.to_ary(env);
-
-    ArrayObject *new_array = ArrayObject::create(m_vector);
-    new_array->concat(*other_array);
-    return new_array;
-}
-
 Value ArrayObject::sub(Env *env, Value other) {
     ArrayObject *other_array = other.to_ary(env);
 
@@ -792,26 +784,6 @@ Value ArrayObject::min(Env *env, Optional<Value> count, Block *block) {
     return ArrayObject::create(mins.slice(0, c));
 }
 
-Value ArrayObject::multiply(Env *env, Value factor) {
-    if (!factor.is_string() && factor.respond_to(env, "to_str"_s))
-        factor = factor.to_str(env);
-
-    if (factor.is_string()) {
-        return join(env, factor);
-    }
-
-    auto times = IntegerMethods::convert_to_nat_int_t(env, factor);
-    if (times < 0)
-        env->raise("ArgumentError", "negative argument");
-
-    auto accumulator = ArrayObject::create(times * size());
-
-    for (nat_int_t i = 0; i < times; ++i)
-        accumulator->push_splat(env, this);
-
-    return accumulator;
-}
-
 Value ArrayObject::cycle(Env *env, Optional<Value> count, Block *block) {
     // FIXME: delegating to Enumerable#cycle like this does not have the same semantics as MRI,
     // i.e. one can override Enumerable#cycle in MRI and it won't affect Array#cycle.
@@ -1038,25 +1010,6 @@ Value ArrayObject::union_of(Env *env, Args &&args) {
     }
 
     return result;
-}
-
-Value ArrayObject::concat(Env *env, Args &&args) {
-    assert_not_frozen(env);
-
-    const auto original_size = size();
-
-    for (size_t i = 0; i < args.size(); i++) {
-        auto arg = args[i];
-
-        if (arg == this) {
-            auto original = m_vector.slice(0, original_size);
-            m_vector.concat(original);
-        } else {
-            concat(*arg.to_ary(env));
-        }
-    }
-
-    return this;
 }
 
 Value ArrayObject::rindex(Env *env, Optional<Value> object, Block *block) {

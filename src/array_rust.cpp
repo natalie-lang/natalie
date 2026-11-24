@@ -12,6 +12,8 @@ extern "C" void nat_rust_array_storage_resize(ArrayStorage *, size_t, uint64_t) 
 extern "C" void nat_rust_array_storage_insert(ArrayStorage *, size_t, uint64_t) noexcept;
 extern "C" void nat_rust_array_storage_erase(ArrayStorage *, size_t, size_t) noexcept;
 extern "C" void nat_rust_array_storage_append(ArrayStorage *, const ArrayStorage *, size_t, size_t) noexcept;
+extern "C" bool nat_rust_array_storage_concat_copy(ArrayStorage *, const ArrayStorage *, const ArrayStorage *) noexcept;
+extern "C" bool nat_rust_array_storage_repeat(ArrayStorage *, const ArrayStorage *, uint64_t times) noexcept;
 extern "C" void nat_rust_array_storage_copy_non_nil(const ArrayStorage *, ArrayStorage *) noexcept;
 extern "C" bool nat_rust_array_storage_compact(ArrayStorage *) noexcept;
 extern "C" void nat_rust_array_storage_reverse(ArrayStorage *) noexcept;
@@ -84,13 +86,6 @@ void ArrayStorage::concat_slice(const ArrayStorage &other, size_t start, size_t 
     nat_rust_array_storage_append(this, &other, start, count);
 }
 
-ArrayStorage ArrayStorage::slice(size_t offset, size_t count) const {
-    if (offset >= m_size)
-        return ArrayStorage {};
-    auto remaining = m_size - offset;
-    return ArrayStorage { m_data + offset, count == 0 ? remaining : std::min(count, remaining) };
-}
-
 void ArrayObject::visit_children(Visitor &visitor) const {
     Object::visit_children(visitor);
     std::exception_ptr native_exception;
@@ -147,6 +142,77 @@ static uint64_t array_count(Env *env, Value value, const char *negative_error) {
     if (count < 0)
         env->raise("ArgumentError", negative_error);
     return static_cast<uint64_t>(count);
+}
+
+Value ArrayObject::add(Env *env, Value other) {
+    auto *volatile right = other.to_ary(env);
+    std::unique_lock<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    auto *result = ArrayObject::create();
+    if (!nat_rust_array_storage_concat_copy(&result->m_vector, &m_vector, &right->m_vector)) {
+        lock.unlock();
+        env->raise("ArgumentError", "array size too big");
+    }
+    return result;
+}
+
+Value ArrayObject::multiply(Env *env, Value factor) {
+    auto separator = StringObject::try_convert(env, factor);
+    if (separator.is_string())
+        return join(env, separator);
+
+    auto times = array_count(env, factor, "negative argument");
+    std::unique_lock<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    auto *result = ArrayObject::create();
+    if (!nat_rust_array_storage_repeat(&result->m_vector, &m_vector, times)) {
+        lock.unlock();
+        env->raise("ArgumentError", "argument too big");
+    }
+    return result;
+}
+
+static void append_array(Env *env, ArrayObject *target, ArrayObject *source) {
+    auto *volatile source_owner = source;
+    std::unique_lock<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    auto *array = source_owner;
+    if (array->is_empty())
+        return;
+    if (target->is_frozen()) {
+        lock.unlock();
+        target->assert_not_frozen(env);
+    }
+    target->concat(*array);
+}
+
+extern "C" Rust::Status nat_rust_array_concat_operand(Env *env, ArrayObject *target, const Args *args, size_t index, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        append_array(env, target, (*args)[index].to_ary(env));
+        return 0;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_array_concat_finish(Env *env, ArrayObject *receiver, ArrayObject *staged, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        append_array(env, receiver, staged);
+        return 0;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_array_concat(Env *, ArrayObject *, ArrayObject *, const Args *, size_t, std::exception_ptr *, uint64_t *) noexcept;
+
+Value ArrayObject::concat(Env *env, Args &&args) {
+    assert_not_frozen(env);
+    auto count = args.size();
+    if (count == 0)
+        return this;
+
+    auto *destination = count == 1 ? this : ArrayObject::create();
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_array_concat(env, this, destination, &args, count, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
+    return this;
 }
 
 Value ArrayObject::copy_portion(uint64_t count, ArrayPortion portion) {

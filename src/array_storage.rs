@@ -709,6 +709,67 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_append(
 
 /// # Safety
 ///
+/// The destination must be live, empty, exclusively accessible, and distinct
+/// from both live sources. The two sources may be the same buffer.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_storage_concat_copy(
+    destination: *mut ArrayStorage,
+    left: *const ArrayStorage,
+    right: *const ArrayStorage,
+) -> bool {
+    let left_size = unsafe { (*left).len() };
+    let right_size = unsafe { (*right).len() };
+    let total = left_size.wrapping_add(right_size);
+    if total > MAX_CAPACITY {
+        return false;
+    }
+    unsafe {
+        (*destination).reserve(total);
+        nat_rust_array_storage_append(destination, left, 0, left_size);
+        nat_rust_array_storage_append(destination, right, 0, right_size);
+    }
+    true
+}
+
+/// # Safety
+///
+/// Both buffers must be live and distinct, and the destination must be empty
+/// and exclusively accessible.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_storage_repeat(
+    destination: *mut ArrayStorage,
+    source: *const ArrayStorage,
+    times: u64,
+) -> bool {
+    let size = unsafe { (*source).len() };
+    let Some(total) = (size as u64).checked_mul(times) else {
+        return false;
+    };
+    if total > MAX_CAPACITY as u64 {
+        return false;
+    }
+    if total == 0 {
+        return true;
+    }
+
+    let total = total as usize;
+    let destination = unsafe { &mut *destination };
+    destination.reserve(total);
+    let data = destination.data;
+    unsafe { memcpy(data.cast(), (*source).data.cast(), byte_len(size)) };
+    let mut filled = size;
+    // Each copy can reuse the whole initialized prefix up to the remaining size.
+    while filled < total {
+        let count = filled.min(total.wrapping_sub(filled));
+        unsafe { memcpy(data.add(filled).cast(), data.cast(), byte_len(count)) };
+        filled = filled.wrapping_add(count);
+    }
+    destination.size = total;
+    true
+}
+
+/// # Safety
+///
 /// The source and destination must be valid, distinct buffers. The destination
 /// must be exclusively accessible during the copy.
 #[no_mangle]
