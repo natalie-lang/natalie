@@ -18,6 +18,37 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+    fn nat_rust_hash_send_default(
+        env: *mut c_void,
+        hash: *mut c_void,
+        key: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_hash_call_default_proc(
+        env: *mut c_void,
+        hash: *mut c_void,
+        proc: *mut c_void,
+        key: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+}
+
+// The hash and environment must remain live throughout the lookup.
+unsafe fn lookup(
+    env: *mut c_void,
+    hash: *mut c_void,
+    key: Value,
+    native_exception: *mut c_void,
+) -> RubyResult<Option<Value>> {
+    let mut found = false;
+    let mut payload = 0;
+    let status = unsafe {
+        nat_rust_hash_lookup(env, hash, key, &mut found, native_exception, &mut payload)
+    };
+    let value = read_value_outcome(status, payload)?;
+    Ok(found.then_some(value))
 }
 
 // The hash must be a live HashObject across callbacks.
@@ -32,13 +63,7 @@ unsafe fn fetch(
         block.warn_overrides_default()?;
     }
 
-    let mut found = false;
-    let mut payload = 0;
-    let status = unsafe {
-        nat_rust_hash_lookup(block.env, hash, key, &mut found, block.native_exception, &mut payload)
-    };
-    let value = read_value_outcome(status, payload)?;
-    if found {
+    if let Some(value) = unsafe { lookup(block.env, hash, key, block.native_exception) }? {
         return Ok(value);
     }
     if has_block {
@@ -48,10 +73,66 @@ unsafe fn fetch(
         return Ok(value);
     }
 
+    let mut payload = 0;
     let status = unsafe {
         nat_rust_hash_fetch_error(block.env, hash, key, block.native_exception, &mut payload)
     };
     read_value_outcome(status, payload)
+}
+
+/// # Safety
+///
+/// The environment, hash, and key must stay live across Ruby calls. Both
+/// outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_ref(
+    env: *mut c_void,
+    hash: *mut c_void,
+    key: Value,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let result = (|| {
+        if let Some(value) = unsafe { lookup(env, hash, key, native_exception) }? {
+            return Ok(value);
+        }
+
+        let mut payload = 0;
+        let status = unsafe {
+            nat_rust_hash_send_default(env, hash, key, native_exception, &mut payload)
+        };
+        read_value_outcome(status, payload)
+    })();
+    unsafe { write_value_outcome(result, payload) }
+}
+
+/// # Safety
+///
+/// The environment, hash, and any non-null proc must stay live. The key
+/// pointer must be null or point to a live tagged value. Both outcome slots
+/// must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_get_default(
+    env: *mut c_void,
+    hash: *mut c_void,
+    default_value: Value,
+    proc: *mut c_void,
+    key: *const Value,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let result = if proc.is_null() {
+        Ok(default_value)
+    } else if let Some(&key) = unsafe { key.as_ref() } {
+        let mut payload = 0;
+        let status = unsafe {
+            nat_rust_hash_call_default_proc(env, hash, proc, key, native_exception, &mut payload)
+        };
+        read_value_outcome(status, payload)
+    } else {
+        Ok(Value::NIL)
+    };
+    unsafe { write_value_outcome(result, payload) }
 }
 
 /// # Safety

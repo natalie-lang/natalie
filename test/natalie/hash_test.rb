@@ -430,6 +430,22 @@ describe 'hash' do
     end
   end
 
+  describe '#[]' do
+    it 'propagates an exit from an overridden default after fiber suspension' do
+      hash = { present: false }
+      hash.define_singleton_method(:default) do |key|
+        Fiber.yield(:paused)
+        throw :from_default, key
+      end
+      fiber = Fiber.new { catch(:from_default) { hash[String.new('missing')] } }
+
+      hash[:present].should == false
+      fiber.resume.should == :paused
+      GC.start
+      fiber.resume.should == 'missing'
+    end
+  end
+
   describe '#dig' do
     it 'keeps a default result alive while checking for a dynamic dig method' do
       klass =

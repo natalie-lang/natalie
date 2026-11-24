@@ -71,14 +71,21 @@ nat_int_t HashObject::generate_key_hash(Env *env, Value key) const {
     }
 }
 
+extern "C" Rust::Status nat_rust_hash_get_default(Env *, HashObject *, uint64_t default_value, ProcObject *, const uint64_t *key, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_hash_call_default_proc(Env *env, HashObject *hash, ProcObject *proc, uint64_t key, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(proc->call(env, { hash, nat_llvm_unpack(key) }, nullptr));
+    },
+        native_exception, payload);
+}
+
 Value HashObject::get_default(Env *env, Optional<Value> key) {
-    if (m_default_proc) {
-        if (!key)
-            return Value::nil();
-        return m_default_proc->call(env, { this, key.value() }, nullptr);
-    } else {
-        return m_default_value;
-    }
+    uint64_t argument = key ? nat_llvm_pack(key.value()) : 0;
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_hash_get_default(env, this, nat_llvm_pack(m_default_value), m_default_proc, key ? &argument : nullptr, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value HashObject::set_default(Env *env, Value value) {
@@ -369,11 +376,23 @@ String HashObject::dbg_inspect(int indent) const {
     return str;
 }
 
+extern "C" Rust::Status nat_rust_hash_ref(Env *, HashObject *, uint64_t key, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_hash_send_default(Env *env, HashObject *hash, uint64_t key, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        Rust::CheckedExit exit;
+        auto value = hash->send(env, "default"_s, Args { nat_llvm_unpack(key) }, nullptr, MethodVisibility::Private, {}, &exit);
+        *payload = exit.status == Rust::Status::Ok ? nat_llvm_pack(value) : exit.payload;
+        return exit.status;
+    },
+        native_exception, payload);
+}
+
 Value HashObject::ref(Env *env, Value key) {
-    auto val = get(env, key);
-    if (!val)
-        return send(env, "default"_s, { key });
-    return val.value();
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_hash_ref(env, this, nat_llvm_pack(key), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value HashObject::refeq(Env *env, Value key, Value val) {
