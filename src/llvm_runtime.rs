@@ -27,7 +27,7 @@ extern "C" {
     ) -> Status;
     fn nat_rust_enter_exception(env: *mut c_void, exception: u64, in_ensure: bool) -> *mut c_void;
     fn nat_rust_restore_exception(env: *mut c_void, previous: *mut c_void);
-    fn nat_rust_matches_jump(exception: u64, point: i64) -> bool;
+    pub(crate) fn nat_rust_matches_jump(exception: u64, point: i64) -> bool;
     fn nat_rust_set_rescued(rescued: bool);
 }
 

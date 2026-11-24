@@ -139,29 +139,34 @@ extern "C" void nat_llvm_warn(Env *env, uint64_t self_bits, const char *message,
 // This keeps the C++ calling convention inside the precompiled bridge.
 using LlvmCheckedFn = Rust::Status (*)(Env *, uint64_t, Args *, Block *, uint64_t *);
 
-static Optional<Value> llvm_handle_callback_jump(Env *env, ExceptionObject *exception) {
-    auto redo_point = env->outer()->var_get("llvm_redo", 2).integer().to_nat_int_t();
-    if (redo_point && exception->is_local_jump_error_with_break_point(redo_point)) {
-        FiberObject::current()->set_redo_flag();
-        return Value::nil();
-    }
-    auto return_point = env->outer()->var_get("llvm_return", 1).integer().to_nat_int_t();
-    if (return_point && exception->is_local_jump_error_with_break_point(return_point))
-        return exception->ivar_get(env, "@exit_value"_s);
-    return {};
-}
+enum class BlockJump : uint32_t {
+    Propagate = 0,
+    Redo = 1,
+    Return = 2,
+};
+
+extern "C" BlockJump nat_rust_block_jump(uint64_t, int64_t, int64_t) noexcept;
 
 static Rust::Status llvm_checked_block_callback(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         auto address = env->outer()->var_get("llvm_callback", 0).integer().to_nat_int_t();
         auto fn = reinterpret_cast<LlvmCheckedFn>(address);
         auto status = Rust::capture_ruby_exit([&] { return fn(env, nat_llvm_pack(self), &args, block, payload); }, payload);
-        if (status == Rust::Status::RubyException) {
-            auto exception = reinterpret_cast<ExceptionObject *>(*payload);
-            if (auto result = llvm_handle_callback_jump(env, exception)) {
-                *payload = nat_llvm_pack(result.value());
-                return Rust::Status::Ok;
-            }
+        if (status != Rust::Status::RubyException)
+            return status;
+
+        auto redo_point = env->outer()->var_get("llvm_redo", 2).integer().to_nat_int_t();
+        auto return_point = env->outer()->var_get("llvm_return", 1).integer().to_nat_int_t();
+        switch (nat_rust_block_jump(*payload, redo_point, return_point)) {
+        case BlockJump::Redo:
+            FiberObject::current()->set_redo_flag();
+            *payload = NIL_VALUE;
+            return Rust::Status::Ok;
+        case BlockJump::Return:
+            *payload = nat_llvm_pack(reinterpret_cast<ExceptionObject *>(*payload)->ivar_get(env, "@exit_value"_s));
+            return Rust::Status::Ok;
+        case BlockJump::Propagate:
+            break;
         }
         return status;
     },

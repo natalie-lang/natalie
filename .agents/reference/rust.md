@@ -126,7 +126,8 @@ boundary.
   C++ invocation a borrowed view. LLVM sends, yields, and `super` use the same
   frame for fixed, splatted, and forwarded arguments. Forwarding reads from
   stack offsets so copying stays valid when appending grows the buffer.
-- Block invocation runs its `redo` loop in Rust. The bridge supplies the
+- Block invocation runs its `redo` loop in Rust. Rust matches LLVM block jump
+  targets for `next`, `redo`, and local returns. The bridge supplies the
   invocation environment and fiber, and calls the checked or native body.
 - Use `RubyResult` for Rust operations that can raise or exit non-locally. Use
   `?` to propagate an exit and match it when the Ruby operation should handle

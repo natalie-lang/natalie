@@ -805,15 +805,15 @@ class CompilerTest < Minitest::Test
   end
 
   def test_checked_blocks_consume_redo_and_next_when_called_from_rust
-    assert_program(<<~RUBY, "[:receiver, 2]\n:returned\n")
-      visits = 0
-      result = :receiver.tap do
+    assert_program(<<~RUBY, "[[:next_value, 2], [1, 1, 2]]\n:returned\n")
+      visits = []
+      result = [1, 2].map do |value|
         begin
-          visits += 1
-          redo if visits == 1
-          next :ignored
+          redo if visits.empty?
+          next :next_value if value == 1
+          value
         ensure
-          nil
+          visits << value
         end
       end
       p [result, visits]
