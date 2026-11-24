@@ -841,6 +841,43 @@ describe 'string' do
     end
   end
 
+  describe 'string character search' do
+    it 'converts large offsets and exposes zero-width regexp matches' do
+      string = 'éa'
+      string.index(//, 2).should == 2
+      $~.begin(0).should == 2
+      string.index(//, 1 << 40).should be_nil
+      $~.should be_nil
+      string.rindex(//, 1 << 40).should == 2
+      $~.begin(0).should == 2
+    end
+
+    it 'uses live character boundaries after needle coercion' do
+      %i[index rindex].each do |method|
+        string = +'éa'
+        needle = Object.new
+        needle.define_singleton_method(:to_str) do
+          GC.start
+          string.replace('aé')
+          'é'
+        end
+        string.public_send(method, needle, 1).should == 1
+      end
+    end
+
+    it 'normalizes negative offsets against the length before coercion' do
+      string = +'a'
+      offset = Object.new
+      offset.define_singleton_method(:to_int) do
+        string.replace('aaaa')
+        -2
+      end
+      string.index('a', offset).should be_nil
+      string.replace('a')
+      string.rindex('a', offset).should be_nil
+    end
+  end
+
   describe 'string byte search' do
     it 'checks character boundaries before looking at the pattern' do
       string = 'éa'

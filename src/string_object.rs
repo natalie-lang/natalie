@@ -295,12 +295,17 @@ extern "C" {
     fn nat_rust_value_is_regexp(value: Value) -> bool;
     fn nat_rust_match_byte_span(value: Value, end: *mut usize) -> usize;
     fn memmem(haystack: *const c_void, haystack_len: usize, needle: *const c_void, needle_len: usize) -> *const u8;
-    fn nat_rust_coerce_byteindex_needle(
+    fn nat_rust_coerce_search_needle(
         env: *mut c_void, needle: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_check_byteindex_regexp(
+    fn nat_rust_check_search_regexp(
         env: *mut c_void, string: *mut c_void, pattern: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
+}
+
+fn find_bytes(bytes: *const u8, length: usize, needle: *const u8, width: usize, start: usize) -> Option<usize> {
+    let found = unsafe { memmem(bytes.add(start).cast(), length.wrapping_sub(start), needle.cast(), width) };
+    (!found.is_null()).then(|| (found as usize).wrapping_sub(bytes as usize))
 }
 
 fn literal_search_offset(
@@ -330,11 +335,7 @@ fn literal_search_offset(
     }
 
     while offset <= limit {
-        let found = unsafe { memmem(bytes.add(offset).cast(), length.wrapping_sub(offset), needle.cast(), width) };
-        if found.is_null() {
-            return None;
-        }
-        let start = (found as usize).wrapping_sub(bytes as usize);
+        let start = find_bytes(bytes, length, needle, width, offset)?;
         if unsafe { nat_rust_string_char_boundary(string, start) && nat_rust_string_char_boundary(string, start.wrapping_add(width)) } {
             return Some(start);
         }
@@ -343,17 +344,85 @@ fn literal_search_offset(
     None
 }
 
+fn find_literal(
+    env: *mut c_void, string: *mut c_void, separator: *mut c_void, start: usize, reverse: bool,
+    native_exception: *mut c_void,
+) -> RubyResult<Option<usize>> {
+    let length = unsafe { nat_rust_string_length(string) };
+    if !reverse && start > length {
+        return Ok(None);
+    }
+    compatible_string_encoding(env, string, separator, native_exception)?;
+    let width = unsafe { nat_rust_string_length(separator) };
+    Ok(literal_search_offset(string, length, separator, width, start.min(length), reverse))
+}
+
+/// # Safety
+///
+/// Both operands must be live strings and the caller supplies writable outcomes.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_find_string_literal(
+    env: *mut c_void, string: *mut c_void, separator: *mut c_void, start: usize,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let result = (|| {
+        compatible_string_encoding(env, string, separator, native_exception)?;
+        let length = unsafe { nat_rust_string_length(string) };
+        let width = unsafe { nat_rust_string_length(separator) };
+        if width == 0 {
+            return Ok(start as u64);
+        }
+        if start >= length || width > length.wrapping_sub(start) {
+            return Ok(u64::MAX);
+        }
+        // Internal callers apply their own rules for malformed byte sequences.
+        let bytes = unsafe { nat_rust_string_bytes(string) };
+        let needle = unsafe { nat_rust_string_bytes(separator) };
+        Ok(find_bytes(bytes, length, needle, width, start).map_or(u64::MAX, |offset| offset as u64))
+    })();
+    unsafe { write_outcome(result, payload) }
+}
+
+fn search_character_offset(string: *mut c_void, index: usize, reverse: bool) -> Option<usize> {
+    let length = unsafe { nat_rust_string_length(string) };
+    if unsafe { nat_rust_string_single_byte_encoding(string) } {
+        return if reverse { Some(index.min(length)) } else { (index <= length).then_some(index) };
+    }
+    let mut offset = 0;
+    let mut remaining = index;
+    while remaining > 0 {
+        if !unsafe { nat_rust_string_next_character(string, &mut offset) } {
+            return reverse.then_some(length);
+        }
+        remaining = remaining.wrapping_sub(1);
+    }
+    Some(offset)
+}
+
+fn search_character_index(string: *mut c_void, byte_index: usize) -> usize {
+    if unsafe { nat_rust_string_single_byte_encoding(string) } {
+        return byte_index;
+    }
+    let mut offset = 0;
+    let mut index = 0usize;
+    while offset < byte_index && unsafe { nat_rust_string_next_character(string, &mut offset) } {
+        index = index.wrapping_add(1);
+    }
+    index
+}
+
 /// # Safety
 ///
 /// The caller keeps the environments, receiver and arguments live across coercion and search.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_byteindex_string(
+unsafe extern "C" fn nat_rust_index_string(
     env: *mut c_void, caller: *mut c_void, string: *mut c_void, needle: Value, offset: Value,
-    supplied: bool, reverse: bool, native_exception: *mut c_void, payload: *mut u64,
+    supplied: bool, reverse: bool, characters: bool, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
+        let character_count = characters.then(|| unsafe { nat_rust_string_character_count(env, string) });
         let requested = if supplied { Some(coerce_string_index(env, offset, native_exception)?) } else { None };
-        let length = unsafe { nat_rust_string_length(string) };
+        let length = character_count.unwrap_or_else(|| unsafe { nat_rust_string_length(string) });
         let start = match requested {
             Some(index) if index < 0 => resolve_index(length, index),
             Some(index) if reverse => Some((index as usize).min(length)),
@@ -367,35 +436,36 @@ unsafe extern "C" fn nat_rust_byteindex_string(
             }
             return Ok(Value::NIL);
         };
-        if !unsafe { nat_rust_string_char_boundary(string, start) } {
+        if !characters && !unsafe { nat_rust_string_char_boundary(string, start) } {
             return byte_edit_error(env, ByteEditError::Boundary, start as u64, native_exception);
         }
 
         let mut detail = 0;
-        if regexp {
-            let status = unsafe { nat_rust_check_byteindex_regexp(env, string, needle, native_exception, &mut detail) };
+        let byte_index = if regexp {
+            let Some(start) = (if characters { search_character_offset(string, start, reverse) } else { Some(start) }) else {
+                unsafe { nat_rust_env_set_last_match(caller, Value::NIL) };
+                return Ok(Value::NIL);
+            };
+            let status = unsafe { nat_rust_check_search_regexp(env, string, needle, native_exception, &mut detail) };
             read_outcome(status, detail)?;
             let status = unsafe {
                 nat_rust_search_string_regexp(env, string, needle, start, reverse, native_exception, &mut detail)
             };
             let matched = read_value_outcome(status, detail)?;
-            if matched.is_nil() {
+            (!matched.is_nil()).then(|| {
+                let mut end = 0;
+                unsafe { nat_rust_match_byte_span(matched, &mut end) }
+            })
+        } else {
+            let status = unsafe { nat_rust_coerce_search_needle(env, needle, native_exception, &mut detail) };
+            let separator = read_value_outcome(status, detail)?.to_bits() as *mut c_void;
+            let Some(start) = (if characters { search_character_offset(string, start, reverse) } else { Some(start) }) else {
                 return Ok(Value::NIL);
-            }
-            let mut end = 0;
-            let begin = unsafe { nat_rust_match_byte_span(matched, &mut end) };
-            return Ok(Value::from_nonnegative_fixnum(begin));
-        }
+            };
+            find_literal(env, string, separator, start, reverse, native_exception)?
+        };
 
-        let status = unsafe { nat_rust_coerce_byteindex_needle(env, needle, native_exception, &mut detail) };
-        let separator = read_value_outcome(status, detail)?.to_bits() as *mut c_void;
-        let length = unsafe { nat_rust_string_length(string) };
-        if !reverse && start > length {
-            return Ok(Value::NIL);
-        }
-        compatible_string_encoding(env, string, separator, native_exception)?;
-        let width = unsafe { nat_rust_string_length(separator) };
-        let index = literal_search_offset(string, length, separator, width, start.min(length), reverse);
+        let index = byte_index.map(|index| if characters { search_character_index(string, index) } else { index });
         Ok(index.map_or(Value::NIL, Value::from_nonnegative_fixnum))
     })();
     unsafe { write_value_outcome(outcome, payload) }

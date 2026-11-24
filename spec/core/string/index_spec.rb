@@ -235,11 +235,9 @@ describe "String#index with Regexp" do
     "a".index(/a/)
     $~.should_not == nil
 
-    NATFIXME 'it always clears $~', exception: SpecFailedException do
-      string = "blablabla"
-      string.index(/bla/, string.length + 1)
-      $~.should == nil
-    end
+    string = "blablabla"
+    string.index(/bla/, string.length + 1)
+    $~.should == nil
   end
 
   it "starts the search at the given offset" do

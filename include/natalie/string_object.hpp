@@ -299,12 +299,8 @@ public:
     Value byterindex(Env *, Value, Optional<Value> = {}) const;
 
     Value index(Env *, Value, Optional<Value>) const;
-    Value index(Env *, Value, size_t start) const;
-    nat_int_t index_int(Env *, Value, size_t byte_start) const;
 
     Value rindex(Env *, Value, Optional<Value> = {}) const;
-    Value rindex(Env *, Value, size_t) const;
-    nat_int_t rindex_int(Env *, Value, size_t) const;
 
     void truncate(size_t length) {
         m_string.truncate(length);
@@ -547,6 +543,7 @@ public:
 private:
     friend Rust::Status nat_rust_next_string_element(Env *, StringObject *, Rust::StringIteration, size_t *, std::exception_ptr *, uint64_t *) noexcept;
 
+    ssize_t find_literal(Env *, const StringObject *, size_t start) const;
     Value convert_integer(int base, int default_base) const;
 
     StringObject(ClassObject *klass)

@@ -619,7 +619,7 @@ bool StringObject::internal_start_with(Env *env, Value needle) {
     }
 
     auto needle_str = needle.to_str(env);
-    nat_int_t i = index_int(env, needle_str, 0);
+    nat_int_t i = find_literal(env, needle_str, 0);
     if (i != 0) return false;
     return is_char_boundary(needle_str->bytesize());
 }
@@ -657,16 +657,16 @@ bool StringObject::end_with(Env *env, Args &&args) const {
     return false;
 }
 
-extern "C" Rust::Status nat_rust_byteindex_string(Env *, Env *, const StringObject *, uint64_t, uint64_t, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_index_string(Env *, Env *, const StringObject *, uint64_t, uint64_t, bool, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_coerce_byteindex_needle(Env *env, uint64_t needle, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_coerce_search_needle(Env *env, uint64_t needle, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         return nat_llvm_pack(nat_llvm_unpack(needle).to_str2(env));
     },
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_check_byteindex_regexp(Env *env, const StringObject *haystack, uint64_t pattern, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_check_search_regexp(Env *env, const StringObject *haystack, uint64_t pattern, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         auto regexp = nat_llvm_unpack(pattern).as_regexp();
         regexp->assert_initialized(env);
@@ -680,184 +680,36 @@ extern "C" Rust::Status nat_rust_check_byteindex_regexp(Env *env, const StringOb
         native_exception, payload);
 }
 
-static Value byteindex_string(Env *env, const StringObject *string, Value needle, Optional<Value> offset, bool reverse) {
+static Value index_string(Env *env, const StringObject *string, Value needle, Optional<Value> offset, bool reverse, bool characters) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
-    auto status = nat_rust_byteindex_string(env, env->caller(), string, nat_llvm_pack(needle), nat_llvm_pack(offset.value_or(Value::nil())), offset.has_value(), reverse, &native_exception, &payload);
+    auto status = nat_rust_index_string(env, env->caller(), string, nat_llvm_pack(needle), nat_llvm_pack(offset.value_or(Value::nil())), offset.has_value(), reverse, characters, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value StringObject::byteindex(Env *env, Value needle, Optional<Value> offset) const {
-    return byteindex_string(env, this, needle, offset, false);
+    return index_string(env, this, needle, offset, false, false);
 }
 
 Value StringObject::byterindex(Env *env, Value needle, Optional<Value> offset) const {
-    return byteindex_string(env, this, needle, offset, true);
+    return index_string(env, this, needle, offset, true, false);
 }
 
 Value StringObject::index(Env *env, Value needle, Optional<Value> offset) const {
-    int offset_i = offset ? IntegerMethods::convert_to_int(env, offset.value()) : 0;
-    int len = char_count(env);
-    if (offset_i < -1 * len) {
-        // extremely negative offset larger than string length returns nil
-        return Value::nil();
-    } else if (offset_i < 0) {
-        // negative offset adds to string length
-        offset_i += len;
-    }
-    return index(env, needle, ::abs(offset_i));
-}
-
-Value StringObject::index(Env *env, Value needle, size_t start) const {
-    auto byte_start = char_index_to_byte_index(start);
-    if (byte_start == -1)
-        return Value::nil();
-    auto byte_index = index_int(env, needle, byte_start);
-    if (byte_index == -1)
-        return Value::nil();
-    auto char_index = byte_index_to_char_index(byte_index);
-    return IntegerMethods::from_size_t(env, char_index);
-}
-
-nat_int_t StringObject::index_int(Env *env, Value needle, size_t byte_start) const {
-    if (needle.is_regexp()) {
-        // FIXME: share regexp search and match-state handling with byteindex
-        auto regexp = needle.as_regexp();
-        if (!EncodingObject::compatible(this, regexp->pattern())) {
-            auto exception_class = fetch_nested_const({ "Encoding"_s, "CompatibilityError"_s }).as_class();
-            env->raise(exception_class, "incompatible encoding regexp match ({} regexp with {} string)",
-                regexp->pattern()->encoding()->name()->string(),
-                encoding()->name()->string());
-        }
-
-        if (regexp->pattern()->is_empty())
-            return byte_start;
-
-        if (bytesize() == 0)
-            return -1;
-
-        if (byte_start >= bytesize())
-            return -1;
-
-        OnigRegion *region = onig_region_new();
-        int result = needle.as_regexp()->search(env, this, byte_start, region, ONIG_OPTION_NONE);
-        if (result == ONIG_MISMATCH) {
-            onig_region_free(region, true);
-            env->caller()->set_last_match(nullptr);
-            return -1;
-        }
-
-        auto match = MatchDataObject::create(region, this, needle.as_regexp());
-        env->caller()->set_last_match(match);
-        return region->beg[0];
-    }
-
-    auto needle_str = needle.to_str(env);
-    assert_compatible_string(env, needle_str);
-
-    if (needle_str->bytesize() == 0)
-        return byte_start;
-
-    if (bytesize() == 0)
-        return -1;
-
-    if (byte_start >= bytesize())
-        return -1;
-
-    if (needle_str->bytesize() > bytesize() - byte_start)
-        return -1;
-
-    auto ptr = memmem(c_str() + byte_start, bytesize() - byte_start, needle_str->c_str(), needle_str->bytesize());
-    if (ptr == nullptr)
-        return -1;
-
-    return (char *)ptr - c_str();
+    return index_string(env, this, needle, offset, false, true);
 }
 
 Value StringObject::rindex(Env *env, Value needle, Optional<Value> offset) const {
-    int len = char_count(env);
-    int offset_i = offset ? IntegerMethods::convert_to_int(env, offset.value()) : len;
-    if (offset_i < -1 * len) {
-        // extremely negative offset larger than string length returns nil
-        return Value::nil();
-    } else if (offset_i < 0) {
-        // negative offset adds to string length
-        offset_i += len;
-    } else if (offset_i > len) {
-        offset_i = len;
-    }
-    return rindex(env, needle, ::abs(offset_i));
+    return index_string(env, this, needle, offset, true, true);
 }
 
-Value StringObject::rindex(Env *env, Value needle, size_t start) const {
-    auto byte_start = char_index_to_byte_index(start);
-    if (byte_start == -1)
-        return Value::nil();
-    auto byte_index = rindex_int(env, needle, byte_start);
-    if (byte_index == -1)
-        return Value::nil();
-    auto char_index = byte_index_to_char_index(byte_index);
-    return IntegerMethods::from_size_t(env, char_index);
-}
+extern "C" Rust::Status nat_rust_find_string_literal(Env *, const StringObject *, const StringObject *, size_t, std::exception_ptr *, uint64_t *) noexcept;
 
-nat_int_t StringObject::rindex_int(Env *env, Value needle, size_t byte_start) const {
-    if (needle.is_regexp()) {
-        // FIXME: share regexp search and match-state handling with byteindex
-
-        auto needle_regexp = needle.as_regexp();
-        if (!EncodingObject::compatible(this, needle_regexp->pattern())) {
-            auto exception_class = fetch_nested_const({ "Encoding"_s, "CompatibilityError"_s }).as_class();
-            auto enc1 = needle_regexp->encoding()->name()->string();
-            auto enc2 = encoding()->name()->string();
-            env->raise(exception_class, "incompatible encoding regexp match ({} regexp with {} string)", enc1, enc2);
-        }
-
-        if (needle.as_regexp()->pattern()->is_empty())
-            return byte_start;
-
-        if (bytesize() == 0)
-            return -1;
-
-        if (byte_start > bytesize())
-            return -1;
-
-        OnigRegion *region = onig_region_new();
-        int result = needle_regexp->search(env, this, byte_start, region, ONIG_OPTION_NONE, true);
-        if (result == ONIG_MISMATCH) {
-            onig_region_free(region, true);
-            env->caller()->set_last_match(nullptr);
-            return -1;
-        }
-
-        auto match = MatchDataObject::create(region, this, needle_regexp);
-        env->caller()->set_last_match(match);
-        return region->beg[0];
-    }
-
-    auto needle_str = needle.to_str(env);
-    assert_compatible_string(env, needle_str);
-
-    if (needle_str->bytesize() == 0)
-        return byte_start;
-
-    if (bytesize() == 0)
-        return -1;
-
-    if (byte_start > bytesize())
-        return -1;
-
-    auto byte_index = bytesize();
-    auto c = prev_char(&byte_index);
-    auto needle_len = needle_str->length();
-    while (!c.is_empty()) {
-        if (byte_index <= byte_start && needle_len <= bytesize() - byte_index && memcmp(needle_str->c_str(), c_str() + byte_index, needle_len) == 0) {
-            return byte_index;
-        }
-
-        c = prev_char(&byte_index);
-    }
-
-    return -1;
+ssize_t StringObject::find_literal(Env *env, const StringObject *needle, size_t start) const {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_find_string_literal(env, this, needle, start, &native_exception, &payload);
+    return static_cast<ssize_t>(Rust::unwrap(status, payload, native_exception));
 }
 
 Value StringObject::initialize(Env *env, Optional<Value> arg, Optional<Value> encoding, Optional<Value> capacity) {
@@ -3268,7 +3120,7 @@ void StringObject::each_line(Env *env, Optional<Value> separator_arg, Optional<V
 
     size_t last_index = 0;
     for (;;) {
-        auto index = self_dup->index_int(env, separator, last_index);
+        auto index = self_dup->find_literal(env, separator.as_string(), last_index);
         auto ptr = &self_dup->c_str()[last_index];
 
         if (index == -1) {

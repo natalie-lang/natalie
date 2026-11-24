@@ -385,6 +385,9 @@ boundary.
 - `String#byteindex` and `String#byterindex` share the literal search and the
   checked regexp search. Rust resolves offsets, checks their character
   boundaries, and reads the current bytes after needle coercion.
+- `String#index` and `String#rindex` use the same search, converting between
+  character positions and byte offsets in Rust. The literal path also
+  supplies byte offsets to the native line splitter and prefix predicate.
 - Rust computes the retained byte range for both sides of string trimming
   from decoded codepoints and copies or compacts the retained bytes. The
   native bridge validates the encoding, allocates the output for copies, or
