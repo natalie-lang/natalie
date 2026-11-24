@@ -3,7 +3,6 @@
 #include "natalie/llvm_runtime.hpp"
 #include "natalie/rust_runtime.hpp"
 #include "tm/recursion_guard.hpp"
-#include "tm/vector.hpp"
 
 namespace Natalie {
 
@@ -806,28 +805,29 @@ void HashObject::visit_children(Visitor &visitor) const {
     Rust::unwrap(status, payload, native_exception);
 }
 
+extern "C" Rust::Status nat_rust_hash_compact(Env *, const HashIterationHandle *, const HashTableHandle *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" bool nat_rust_hash_compact_in_place(const HashTableHandle *) noexcept;
+
 Value HashObject::compact(Env *env) {
-    auto new_hash = HashObject::create();
-    nat_rust_hash_copy_default(new_hash->m_default, m_default);
-    new_hash->set_comparing_by_identity(is_comparing_by_identity());
-    for (auto &entry : *this) {
-        if (!entry.val().is_nil())
-            new_hash->put(env, entry.key(), entry.val());
-    }
-    return new_hash;
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    auto *result = HashObject::create();
+    nat_rust_hash_copy_default(result->m_default, m_default);
+    result->set_comparing_by_identity(is_comparing_by_identity());
+    auto source = HashIterationHandle::from(this);
+    auto destination = HashTableHandle::from(result);
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_hash_compact(env, &source, &destination, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
+    return result;
 }
 
 Value HashObject::compact_in_place(Env *env) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     assert_not_frozen(env);
-    auto to_remove = TM::Vector<Value> {};
-    for (auto &entry : *this) {
-        if (entry.val().is_nil())
-            to_remove.push(entry.key());
-    }
-    for (auto key : to_remove)
-        remove(env, key);
-    if (to_remove.is_empty())
-        return Value::nil();
-    return this;
+    auto handle = HashTableHandle::from(this);
+    if (nat_rust_hash_compact_in_place(&handle))
+        return this;
+    return Value::nil();
 }
 }

@@ -477,6 +477,29 @@ describe 'hash' do
     hash.compact.keys.should == [19, 7]
   end
 
+  it 'compacts entries without hashing keys again, even when their hashes changed' do
+    calls = 0
+    code = 42
+    drop = Object.new
+    keep = Object.new
+    [drop, keep].each do |key|
+      key.define_singleton_method(:hash) do
+        calls += 1
+        code
+      end
+    end
+    hash = { drop => nil, keep => false }
+    code = 43
+    calls = 0
+
+    hash.compact.keys.should == [keep]
+    hash.compact!.should equal(hash)
+    hash.keys.should == [keep]
+    hash.values.should == [false]
+    hash.compact!.should == nil
+    calls.should == 0
+  end
+
   it 'keeps suspended equality comparisons separate across fibers' do
     value = Object.new
     value.define_singleton_method(:==) do |_other|

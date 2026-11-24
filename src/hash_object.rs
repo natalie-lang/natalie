@@ -1140,6 +1140,43 @@ impl HashTableHandle {
         }
         unsafe { nat_rust_hash_key_data_offset(head) }
     }
+
+    // The caller holds the collector lock and has ruled out an existing key.
+    unsafe fn insert_new(
+        &self,
+        env: *mut c_void,
+        key: Value,
+        value: Value,
+        hash: usize,
+        native_exception: *mut c_void,
+    ) -> RubyResult<()> {
+        let mut entry = core::ptr::null_mut();
+        let mut offset = 0;
+        let mut payload = 0;
+        let status = unsafe {
+            nat_rust_hash_allocate_entry(
+                key, value, hash, &mut entry, &mut offset, native_exception, &mut payload,
+            )
+        };
+        read_outcome(status, payload)?;
+        // Publish the bucket and insertion order together, without callbacks.
+        if !unsafe { table_insert(self.table, entry, offset) } {
+            let status = unsafe {
+                nat_rust_hash_insert_error(env, true, native_exception, &mut payload)
+            };
+            return read_outcome(status, payload).map(|_| ());
+        }
+        unsafe { link_key(self.head, entry, offset) };
+        Ok(())
+    }
+
+    // The entry must still belong to this table under the collector lock.
+    unsafe fn remove_entry(&self, entry: *mut c_void, offset: usize) {
+        unsafe {
+            table_remove(self.table, entry, offset);
+            unlink_key(self.head, entry, offset);
+        }
+    }
 }
 
 /// # Safety
@@ -1166,10 +1203,7 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_table_lookup(
         }
         let value = unsafe { (*key_data(entry, offset)).value };
         if remove {
-            unsafe {
-                table_remove(handle.table, entry, offset);
-                unlink_key(handle.head, entry, offset);
-            }
+            unsafe { handle.remove_entry(entry, offset) };
         }
         Ok(value)
     })();
@@ -1208,25 +1242,56 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_table_put(
             return read_outcome(status, payload);
         }
 
-        let mut entry = core::ptr::null_mut();
-        let mut offset = 0;
-        let status = unsafe {
-            nat_rust_hash_allocate_entry(
-                key, value, hash, &mut entry, &mut offset, native_exception, &mut payload,
-            )
-        };
-        read_outcome(status, payload)?;
-        // Publish the bucket and insertion order together, without callbacks.
-        if !unsafe { table_insert(handle.table, entry, offset) } {
-            let status = unsafe {
-                nat_rust_hash_insert_error(env, true, native_exception, &mut payload)
-            };
-            return read_outcome(status, payload);
-        }
-        unsafe { link_key(handle.head, entry, offset) };
+        unsafe { handle.insert_new(env, key, value, hash, native_exception) }?;
         Ok(1)
     })();
     unsafe { write_outcome(result, payload) }
+}
+
+/// # Safety
+///
+/// The caller holds the collector lock. Both handles and both outcome
+/// slots must be valid. The destination is a separate, empty Hash.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_compact(
+    env: *mut c_void,
+    source: &HashIterationHandle,
+    destination: &HashTableHandle,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let result = unsafe {
+        walk_entries(source, |entry| {
+            let value = (*entry).value;
+            if !value.is_nil() {
+                destination.insert_new(
+                    env, (*entry).key, value, (*entry).hash, native_exception,
+                )?;
+            }
+            Ok(false)
+        })
+    };
+    unsafe { write_outcome(result.map(u64::from), payload) }
+}
+
+/// # Safety
+///
+/// The caller holds the collector lock and the handle must remain live.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_compact_in_place(handle: &HashTableHandle) -> bool {
+    let offset = unsafe { handle.data_offset() };
+    let mut node = unsafe { handle.head.read() };
+    let mut changed = false;
+    while !node.is_null() {
+        // Resolve the successor while this entry still belongs to the list.
+        let next = unsafe { nat_rust_hash_next_key(handle.head.read(), node, offset) };
+        if unsafe { (*key_data(node, offset)).value }.is_nil() {
+            unsafe { handle.remove_entry(node, offset) };
+            changed = true;
+        }
+        node = next;
+    }
+    changed
 }
 
 // The hash and environment must remain live throughout the lookup.
