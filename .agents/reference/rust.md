@@ -7,11 +7,12 @@ adapt calls into services still implemented in C++ at the boundary.
 
 ## Migration roadmap
 
-Every implementation choice in Natalie is open to revision. Keep a design
-while it serves the runtime well, and change it when a concrete benefit
-justifies the cost. Fixing a correctness issue, simplifying ownership or
-maintenance, and improving measured performance are all good reasons.
-Preserve observable Ruby behavior unless the change deliberately corrects it.
+Every implementation choice in Natalie is open to revision, including the
+ones in this roadmap. Start with the existing design when it serves the
+port, and change it when a concrete benefit justifies the cost. A correctness
+fix, simpler ownership or maintenance, and a measured performance improvement
+are all good reasons. Preserve observable Ruby behavior unless the change
+deliberately corrects it.
 
 The first three ports exercise success, propagation, and handling of Ruby
 control flow. `Kernel#tap` calls a Ruby block and returns its receiver.
@@ -59,7 +60,9 @@ subsystems move.
    length with `Drop` so cleanup also runs when a Ruby exit propagates. Keep
    offsets across Ruby callbacks, since nested calls can grow the backing
    buffer. Preserve tracing of arguments on suspended fibers. Revisit the
-   backing representation if profiling points to a reason to change it.
+   backing representation if profiling points to a reason to change it, or if
+   the port exposes a correctness or ownership problem a different layout
+   would solve.
 
 4. **Move heap ownership and tracing together.** Keep the existing collector
    during the mixed-runtime phase. Move allocation, object layout, child
