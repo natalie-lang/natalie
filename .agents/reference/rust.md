@@ -134,6 +134,8 @@ boundary.
   and block-backed methods share the Rust positional range check. The bridge
   collects required keyword names for LLVM and block-backed methods when
   preparing an arity error.
+- Rust validates required and unknown keywords and enforces `**nil`. The
+  bridge reads the existing Ruby hash and formats the ordered diagnostics.
 - Rust uses the same parameter table to reflect method and proc signatures.
   The bridge creates the Ruby arrays and interns parameter names.
 - Use `RubyResult` for Rust operations that can raise or exit non-locally. Use

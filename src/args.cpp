@@ -1,6 +1,8 @@
 #include "natalie.hpp"
+#include "natalie/llvm_runtime.hpp"
 #include "natalie/rust_runtime.hpp"
 #include <initializer_list>
+#include <vector>
 
 namespace Natalie {
 
@@ -180,62 +182,88 @@ void Args::check_keyword_args(Env *env, std::initializer_list<SymbolObject *> re
     check_keyword_args(env, Vector<SymbolObject *>(required_keywords), Vector<SymbolObject *>(optional_keywords), keyword_rest_type);
 }
 
+// Keep these layouts in sync with src/args.rs.
+struct KeywordNames {
+    SymbolObject *const *required;
+    size_t required_len;
+    SymbolObject *const *optional;
+    size_t optional_len;
+};
+
+enum class KeywordError : uint32_t {
+    None = 0,
+    Missing,
+    Forbidden,
+    Unknown,
+};
+
+static_assert(static_cast<int>(Args::KeywordRestType::None) == 0
+    && static_cast<int>(Args::KeywordRestType::Present) == 1
+    && static_cast<int>(Args::KeywordRestType::Forbidden) == 2);
+
+struct KeywordCheck {
+    Env *env;
+    HashObject *kwargs;
+    std::vector<Value> invalid;
+};
+
+extern "C" bool nat_rust_keyword_declared(uint64_t, const KeywordNames *) noexcept;
+extern "C" Rust::Status nat_rust_validate_keywords(KeywordCheck *, const KeywordNames *, Args::KeywordRestType, KeywordError *, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_collect_missing_keyword(KeywordCheck *check, SymbolObject *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        if (!check->kwargs || !check->kwargs->has_key(check->env, name))
+            check->invalid.push_back(name);
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_collect_unknown_keywords(KeywordCheck *check, const KeywordNames *names, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        for (auto pair : *check->kwargs) {
+            if (!nat_rust_keyword_declared(nat_llvm_pack(pair.key), names))
+                check->invalid.push_back(pair.key);
+        }
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+extern "C" bool nat_rust_has_invalid_keywords(const KeywordCheck *check) noexcept {
+    return !check->invalid.empty();
+}
+
+extern "C" bool nat_rust_has_keyword_entries(const KeywordCheck *check) noexcept {
+    return check->kwargs && !check->kwargs->is_empty();
+}
+
 void Args::check_keyword_args(Env *env, const Vector<SymbolObject *> &required_keywords, const Vector<SymbolObject *> &optional_keywords, KeywordRestType keyword_rest_type) const {
-    auto kwargs = keyword_hash();
+    KeywordNames names { required_keywords.data(), required_keywords.size(), optional_keywords.data(), optional_keywords.size() };
+    KeywordCheck check { env, keyword_hash(), {} };
+    KeywordError diagnostic;
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_validate_keywords(&check, &names, keyword_rest_type, &diagnostic, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
 
-    if (required_keywords.size() != 0) {
-        Vector<SymbolObject *> missing;
-        for (auto name : required_keywords) {
-            if (!kwargs || !kwargs->has_key(env, name))
-                missing.push(name);
-        }
-        if (missing.size() == 1)
-            env->raise("ArgumentError", "missing keyword: {}", missing[0]->inspected(env));
-        if (missing.size() > 1) {
-            String message { "missing keywords: " };
-            message.append(missing[0]->inspected(env));
-            for (size_t i = 1; i < missing.size(); i++) {
-                message.append(", ");
-                message.append(missing[i]->inspected(env));
-            }
-            env->raise("ArgumentError", std::move(message));
-        }
+    if (diagnostic == KeywordError::None)
+        return;
+    if (diagnostic == KeywordError::Forbidden)
+        env->raise("ArgumentError", "no keywords accepted");
+
+    auto &invalid = check.invalid;
+    const char *kind = diagnostic == KeywordError::Missing ? "missing" : "unknown";
+    if (invalid.size() == 1)
+        env->raise("ArgumentError", "{} keyword: {}", kind, invalid.front().inspected(env));
+
+    auto message = String::format("{} keywords: ", kind);
+    message.append(invalid.front().inspected(env));
+    for (size_t i = 1; i < invalid.size(); ++i) {
+        message.append(", ");
+        message.append(invalid[i].inspected(env));
     }
-
-    if (kwargs && !kwargs->is_empty()) {
-        if (keyword_rest_type == KeywordRestType::Present)
-            return;
-        if (keyword_rest_type == KeywordRestType::Forbidden)
-            env->raise("ArgumentError", "no keywords accepted");
-
-        auto find_in_list = [&](const Vector<SymbolObject *> &list, Value key) {
-            for (auto name : list) {
-                if (key == Value(name))
-                    return true;
-            }
-            return false;
-        };
-
-        Vector<Value> extra;
-        for (auto pair : *kwargs) {
-            if (find_in_list(required_keywords, pair.key))
-                continue;
-            if (find_in_list(optional_keywords, pair.key))
-                continue;
-            extra.push(pair.key);
-        }
-        if (extra.size() == 1)
-            env->raise("ArgumentError", "unknown keyword: {}", extra.first().inspected(env));
-        if (extra.size() > 1) {
-            String message { "unknown keywords: " };
-            message.append(extra.first().inspected(env));
-            for (size_t i = 1; i < extra.size(); i++) {
-                message.append(", ");
-                message.append(extra[i].inspected(env));
-            }
-            env->raise("ArgumentError", std::move(message));
-        }
-    }
+    env->raise("ArgumentError", std::move(message));
 }
 
 String Args::argc_error_suffix(const Vector<String> &keywords) const {

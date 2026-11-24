@@ -6,6 +6,106 @@ pub(crate) extern "C" fn nat_rust_argc_matches(count: usize, min: usize, max: us
     count >= min && count <= max
 }
 
+// Keep these layouts in sync with the keyword bridge in args.cpp.
+#[repr(C)]
+pub(crate) struct KeywordNames {
+    required: *const *mut c_void,
+    required_len: usize,
+    optional: *const *mut c_void,
+    optional_len: usize,
+}
+
+#[repr(u32)]
+pub(crate) enum KeywordError {
+    None = 0,
+    Missing,
+    Forbidden,
+    Unknown,
+}
+
+extern "C" {
+    fn nat_rust_collect_missing_keyword(
+        check: *mut c_void,
+        name: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_collect_unknown_keywords(
+        check: *mut c_void,
+        names: &KeywordNames,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_has_invalid_keywords(check: *const c_void) -> bool;
+    fn nat_rust_has_keyword_entries(check: *const c_void) -> bool;
+}
+
+/// # Safety
+///
+/// Both name lists contain live symbol pointers for their stated lengths.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_keyword_declared(key: Value, names: &KeywordNames) -> bool {
+    let contains = |list: *const *mut c_void, len| {
+        let mut index = 0usize;
+        while index < len {
+            let name = unsafe { list.wrapping_add(index).read() };
+            if key.to_bits() == name as usize as u64 {
+                return true;
+            }
+            index = index.wrapping_add(1);
+        }
+        false
+    };
+    contains(names.required, names.required_len) || contains(names.optional, names.optional_len)
+}
+
+/// # Safety
+///
+/// The check context, name lists, and output slots must remain live during
+/// native hash access. The rest tag is an Args::KeywordRestType.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_validate_keywords(
+    check: *mut c_void,
+    names: &KeywordNames,
+    rest: core::ffi::c_int,
+    diagnostic: *mut KeywordError,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    const REST_PRESENT: core::ffi::c_int = 1;
+    const REST_FORBIDDEN: core::ffi::c_int = 2;
+
+    let mut index = 0usize;
+    while index < names.required_len {
+        let name = unsafe { names.required.wrapping_add(index).read() };
+        let status = unsafe { nat_rust_collect_missing_keyword(check, name, native_exception, payload) };
+        if !matches!(status, Status::Ok) {
+            return status;
+        }
+        index = index.wrapping_add(1);
+    }
+
+    let error = if names.required_len != 0 && unsafe { nat_rust_has_invalid_keywords(check) } {
+        KeywordError::Missing
+    } else if rest == REST_PRESENT || !unsafe { nat_rust_has_keyword_entries(check) } {
+        KeywordError::None
+    } else if rest == REST_FORBIDDEN {
+        KeywordError::Forbidden
+    } else {
+        let status = unsafe { nat_rust_collect_unknown_keywords(check, names, native_exception, payload) };
+        if !matches!(status, Status::Ok) {
+            return status;
+        }
+        if unsafe { nat_rust_has_invalid_keywords(check) } {
+            KeywordError::Unknown
+        } else {
+            KeywordError::None
+        }
+    };
+    unsafe { diagnostic.write(error) };
+    Status::Ok
+}
+
 type FrameCallback = unsafe extern "C" fn(
     *mut c_void,
     usize,
