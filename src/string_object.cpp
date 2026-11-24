@@ -1197,63 +1197,41 @@ size_t StringObject::char_count(Env *env) const {
     return char_count;
 }
 
+extern "C" Rust::Status nat_rust_scan_string(Env *, Env *, StringObject *, uint64_t, Block *, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_scan_pattern(Env *env, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto pattern = nat_llvm_unpack(argument);
+        if (!pattern.is_regexp())
+            pattern = RegexpObject::compile(env, GlobalEnv::the()->Regexp(), RegexpObject::quote(env, pattern.to_str(env)));
+        return nat_llvm_pack(pattern);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_scan_match(Env *env, StringObject *string, uint64_t pattern, size_t offset, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(nat_llvm_unpack(pattern).as_regexp()->match_at_byte_offset(env, string, offset));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_scan_element(Env *env, uint64_t value, size_t *end, bool *empty, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto match = nat_llvm_unpack(value).as_match_data();
+        env->set_match(Value(match));
+        *end = match->end_byte_index(0);
+        *empty = match->is_empty();
+        return nat_llvm_pack(match->has_captures() ? match->captures(env) : match->to_s(env));
+    },
+        native_exception, payload);
+}
+
 Value StringObject::scan(Env *env, Value pattern, Block *block) {
-    if (!pattern.is_regexp())
-        pattern = RegexpObject::compile(env, GlobalEnv::the()->Regexp(), RegexpObject::quote(env, pattern.to_str(env)));
-    pattern.assert_type(env, Type::Regexp, "Regexp");
-
-    auto regexp = pattern.as_regexp();
-    auto ary = ArrayObject::create();
-    size_t byte_index = 0;
-    size_t new_byte_index = 0;
-    size_t total_size = m_string.size();
-    Value match_value;
-    MatchDataObject *match_obj = nullptr;
-
-    auto caller_env = env->caller();
-
-    while (!(match_value = regexp->match_at_byte_offset(env, this, byte_index)).is_nil()) {
-        match_obj = match_value.as_match_data();
-        env->set_match(Value(match_obj));
-
-        if (match_obj->has_captures()) {
-            auto captures = match_obj->captures(env).as_array_or_raise(env);
-            if (block) {
-                Value args[] = { captures };
-                block->run(env, Args(1, args), nullptr);
-            } else {
-                ary->push(captures);
-            }
-        } else {
-            auto str = match_obj->to_s(env);
-            if (block) {
-                Value args[] = { str };
-                block->run(env, Args(1, args), nullptr);
-            } else {
-                ary->push(str);
-            }
-        }
-
-        if (match_obj->is_empty()) {
-            // To match MRI String#scan semantics, we need to increment
-            // by a character every time there is an empty match...
-            auto result = next_char(&byte_index);
-            // ...and one extra when we reach the end of the string.
-            if (result.is_empty()) byte_index++;
-        } else {
-            byte_index = match_obj->end_byte_index(0);
-        }
-
-        if (byte_index > total_size)
-            break;
-    }
-
-    caller_env->set_last_match(match_obj);
-
-    if (block)
-        return this;
-
-    return ary;
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_scan_string(env, env->caller(), this, nat_llvm_pack(pattern), block, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 extern "C" Rust::Status nat_rust_scrub_string(Env *, StringObject *, uint64_t, Block *, bool, std::exception_ptr *, uint64_t *) noexcept;
@@ -1288,10 +1266,15 @@ extern "C" bool nat_rust_next_scrub_chunk(StringObject *string, EncodingObject *
     return valid;
 }
 
-extern "C" Rust::Status nat_rust_scrub_error(Env *env, bool string_modified, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_string_modified_error(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status {
-        if (string_modified)
-            env->raise("RuntimeError", "string modified");
+        env->raise("RuntimeError", "string modified");
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_scrub_conflicting_replacement(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
         env->raise("ArgumentError", "both of block and replacement given");
     },
         native_exception, payload);

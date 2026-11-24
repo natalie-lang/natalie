@@ -1,5 +1,6 @@
 use crate::{
     args::nat_rust_argument_value, array_object::ArrayHandle, array_storage::{range_width, resolve_index},
+    env::nat_rust_env_set_last_match,
     instance_variables::allocate, nat_rust_visit_cell, object::nat_rust_value_is_frozen, read_outcome,
     read_value_outcome, write_outcome, write_value_outcome, Block, RubyResult, Status, Value,
 };
@@ -194,6 +195,91 @@ unsafe extern "C" fn nat_rust_iterate_string(
             }
         }
 
+        Ok(match destination {
+            IterationDestination::Block(_) => Value::from_bits(string as u64),
+            IterationDestination::Array(array) => array,
+        })
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+extern "C" {
+    fn nat_rust_scan_pattern(env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_scan_match(
+        env: *mut c_void, string: *mut c_void, pattern: Value, offset: usize, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_scan_element(
+        env: *mut c_void, value: Value, end: *mut usize, empty: *mut bool, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_string_modified_error(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
+}
+
+#[derive(PartialEq, Eq)]
+struct StringShape {
+    address: usize,
+    length: usize,
+}
+
+fn string_shape(string: *mut c_void) -> StringShape {
+    unsafe { StringShape { address: nat_rust_string_bytes(string) as usize, length: nat_rust_string_length(string) } }
+}
+
+fn string_modified(env: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_string_modified_error(env, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+/// # Safety
+///
+/// The native caller supplies live frames, a string, an optional block, and writable outcomes.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_scan_string(
+    env: *mut c_void, caller: *mut c_void, string: *mut c_void, argument: Value, block: *mut c_void,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut detail = 0;
+        let status = unsafe { nat_rust_scan_pattern(env, argument, native_exception, &mut detail) };
+        let pattern = read_value_outcome(status, detail)?;
+        let mut destination = if block.is_null() {
+            let (_, array) = ArrayHandle::create(0, native_exception)?;
+            IterationDestination::Array(array)
+        } else {
+            IterationDestination::Block(unsafe { Block::new(env, block, native_exception) })
+        };
+        let shape = string_shape(string);
+        let mut last = Value::NIL;
+        let mut offset = 0;
+        loop {
+            let status = unsafe { nat_rust_scan_match(env, string, pattern, offset, native_exception, &mut detail) };
+            let matched = read_value_outcome(status, detail)?;
+            if matched.is_nil() {
+                break;
+            }
+            last = matched;
+            let mut empty = false;
+            let status = unsafe { nat_rust_scan_element(env, matched, &mut offset, &mut empty, native_exception, &mut detail) };
+            let element = read_value_outcome(status, detail)?;
+            match &mut destination {
+                IterationDestination::Block(block) => {
+                    block.run(&[element])?;
+                    if shape != string_shape(string) {
+                        return string_modified(env, native_exception);
+                    }
+                }
+                IterationDestination::Array(array) => {
+                    let status = unsafe { nat_rust_collect_string_element(*array, element, native_exception, &mut detail) };
+                    read_outcome(status, detail)?;
+                }
+            }
+            // Search can find an empty match after the previous cursor.
+            // Advance from the actual match end by an encoded character.
+            if empty && !unsafe { nat_rust_string_next_character(string, &mut offset) } {
+                break;
+            }
+        }
+        unsafe { nat_rust_env_set_last_match(caller, last) };
         Ok(match destination {
             IterationDestination::Block(_) => Value::from_bits(string as u64),
             IterationDestination::Array(array) => array,
@@ -1135,19 +1221,13 @@ extern "C" {
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_next_scrub_chunk(string: *mut c_void, encoding: *mut c_void, offset: *mut usize) -> bool;
-    fn nat_rust_scrub_error(
-        env: *mut c_void, string_modified: bool, native_exception: *mut c_void, payload: *mut u64,
+    fn nat_rust_scrub_conflicting_replacement(
+        env: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_append_string_span(
         output: *mut c_void, input: *mut c_void, start: usize, length: usize,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-}
-
-fn scrub_error(env: *mut c_void, modified: bool, native_exception: *mut c_void) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_scrub_error(env, modified, native_exception, &mut detail) };
-    read_value_outcome(status, detail)
 }
 
 fn check_scrub_replacement(
@@ -1182,7 +1262,9 @@ unsafe extern "C" fn nat_rust_scrub_string(
     let outcome = (|| {
         let mut block = if block.is_null() { None } else { Some(unsafe { Block::new(env, block, native_exception) }) };
         if block.is_some() && !argument.is_nil() {
-            return scrub_error(env, false, native_exception);
+            let mut detail = 0;
+            let status = unsafe { nat_rust_scrub_conflicting_replacement(env, native_exception, &mut detail) };
+            return read_value_outcome(status, detail);
         }
         if unsafe { nat_rust_string_valid_encoding(string) } {
             let length = unsafe { nat_rust_string_length(string) };
@@ -1220,13 +1302,11 @@ unsafe extern "C" fn nat_rust_scrub_string(
                 let invalid = copy_string_span(string, start, offset.wrapping_sub(start), native_exception)?;
                 // Keep only the address for comparison, and reload bytes for
                 // the next run after the block and replacement conversion.
-                let address = unsafe { nat_rust_string_bytes(string) } as usize;
+                let shape = string_shape(string);
                 let value = block.run(&[invalid])?;
                 let part = coerce_string(env, value, native_exception)?;
-                if length != unsafe { nat_rust_string_length(string) }
-                    || address != unsafe { nat_rust_string_bytes(string) } as usize
-                {
-                    return scrub_error(env, true, native_exception);
+                if shape != string_shape(string) {
+                    return string_modified(env, native_exception);
                 }
                 check_scrub_replacement(env, encoding, part, native_exception)?;
                 part

@@ -841,6 +841,43 @@ describe 'string' do
     end
   end
 
+  describe '#scan' do
+    it 'advances from the actual byte position of an empty match' do
+      string = 'aéé'
+      string.scan(/(?=é)/).should == ['', '']
+      positions = []
+      string.scan(/(?=é)/) do
+        GC.start
+        positions << $~.begin(0)
+      end
+      positions.should == [1, 2]
+      $~.begin(0).should == 2
+    end
+
+    it 'preserves the current match when a block exits early' do
+      ensured = false
+      result =
+        'abc'.scan(/./) do |letter|
+          next unless letter == 'b'
+          begin
+            break :finished
+          ensure
+            GC.start
+            ensured = true
+          end
+        end
+      result.should == :finished
+      ensured.should == true
+      $~[0].should == 'b'
+    end
+
+    it 'rejects a resized receiver after yielding' do
+      string = +'abc'
+      -> { string.scan(/./) { string.replace('abcdef') } }.should raise_error(RuntimeError, 'string modified')
+      string.should == 'abcdef'
+    end
+  end
+
   describe '#scrub' do
     it 'yields separate malformed chunks across collections' do
       string = +"a\xE2\x82b\xFFc"

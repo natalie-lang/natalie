@@ -376,6 +376,9 @@ boundary.
   checked outcomes. It validates replacement strings and detects a resized
   or reallocated receiver after a callback. The native bang method installs
   the finished buffer after checking frozen state.
+- Rust drives the match loop for `String#scan`, advances empty matches from
+  their actual byte offset, and publishes the last match on normal completion.
+  The native bridge supplies regexp search and capture values.
 - Rust computes the retained byte range for both sides of string trimming
   from decoded codepoints and copies or compacts the retained bytes. The
   native bridge validates the encoding, allocates the output for copies, or
