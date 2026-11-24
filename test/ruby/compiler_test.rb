@@ -1002,6 +1002,42 @@ class CompilerTest < Minitest::Test
     RUBY
   end
 
+  def test_native_dig_propagates_checked_lookup_and_nested_exits
+    code = <<~RUBY
+      require 'natalie/inline'
+      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
+      class DispatchProbe
+        __bind_static_method__ :checked_throw, :LlvmFixture_checked_throw
+      end
+
+      leaf = Object.new
+      def leaf.dig(key)
+        GC.start
+        throw :target, key
+      end
+      defaulted = Hash.new { |_, key| throw :target, key }
+      index = Object.new
+      def index.to_int
+        throw :target, :coercion
+      end
+      cases = [
+        [[leaf], 0, :array_leaf],
+        [{ leaf: leaf }, :leaf, :hash_leaf],
+        [defaulted, :default],
+        [[1], index],
+      ]
+      cases.each do |arguments|
+        p catch(:target) { [:checked, DispatchProbe.checked_throw(arguments.shift, :dig, *arguments)] }
+      end
+    RUBY
+    assert_program(code, <<~OUTPUT)
+      [:checked, :array_leaf]
+      [:checked, :hash_leaf]
+      [:checked, :default]
+      [:checked, :coercion]
+    OUTPUT
+  end
+
   def test_native_fetch_bindings_return_checked_exits
     code = <<~RUBY
       require 'natalie/inline'

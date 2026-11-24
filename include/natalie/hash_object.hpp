@@ -148,7 +148,6 @@ public:
     Value delete_if(Env *, Block *);
     static Rust::Status delete_if_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value delete_key(Env *, Value, Block *);
-    Value dig(Env *, Args &&);
     static Rust::Status each_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     bool eq(Env *, Value);
     bool eql(Env *, Value);

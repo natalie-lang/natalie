@@ -546,10 +546,6 @@ Value HashObject::delete_key(Env *env, Value key, Block *block) {
         return Value::nil();
 }
 
-Value HashObject::dig(Env *env, Args &&args) {
-    return Rust::dig(env, this, args);
-}
-
 Value HashObject::size(Env *env) const {
     return IntegerMethods::from_size_t(env, size());
 }

@@ -269,24 +269,24 @@ bool Value::respond_to(Env *env, SymbolObject *name_val, bool include_all) {
     return KernelModule::respond_to_method(env, *this, name_val, include_all);
 }
 
-extern "C" Rust::Status nat_rust_dig(Env *, uint64_t, SymbolObject *, Args *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_dig(Env *, uint64_t, bool is_array, SymbolObject *, Args *, std::exception_ptr *, uint64_t *) noexcept;
 
-Value Rust::dig(Env *env, Value receiver, Args &args) {
-    args.ensure_argc_at_least(env, 1);
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_dig(env, nat_llvm_pack(receiver), "dig"_s, &args, &native_exception, &payload);
-    return nat_llvm_unpack(unwrap(status, payload, native_exception));
-}
-
-extern "C" Rust::Status nat_rust_dig_lookup(Env *env, uint64_t receiver, Args *args, bool *has_more, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto key = args->shift(env, true);
-        *has_more = args->size() != 0;
-        auto value = nat_llvm_unpack(receiver);
-        return nat_llvm_pack(value.is_array() ? value.as_array()->ref(env, key) : value.as_hash()->ref(env, key));
+Rust::Status Rust::dig_checked(Env *env, Value receiver, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return capture_status([&] {
+        args.ensure_argc_at_least(env, 1);
+        return nat_rust_dig(env, nat_llvm_pack(receiver), receiver.is_array(), "dig"_s, &args, native_exception, payload);
     },
         native_exception, payload);
+}
+
+extern "C" uint64_t nat_rust_dig_take_key(Env *env, Args *args, bool *has_more) noexcept {
+    auto key = args->shift(env, true);
+    *has_more = args->size() != 0;
+    return nat_llvm_pack(key);
+}
+
+extern "C" Rust::Status nat_rust_dig_array_lookup(Env *env, uint64_t receiver, uint64_t key, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(nat_llvm_unpack(receiver).as_array()->ref(env, nat_llvm_unpack(key))); }, native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_value_responds_to(Env *env, uint64_t receiver, SymbolObject *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {

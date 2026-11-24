@@ -1,4 +1,6 @@
-use crate::{read_outcome, read_value_outcome, write_value_outcome, Status};
+use crate::{
+    hash_object::nat_rust_hash_ref, read_outcome, read_value_outcome, write_value_outcome, Status,
+};
 use core::ffi::c_void;
 
 // The word layout matches nat_llvm_pack and nat_llvm_unpack. Heap values
@@ -53,11 +55,11 @@ impl Value {
 }
 
 extern "C" {
-    fn nat_rust_dig_lookup(
+    fn nat_rust_dig_take_key(env: *mut c_void, args: *mut c_void, has_more: *mut bool) -> Value;
+    fn nat_rust_dig_array_lookup(
         env: *mut c_void,
         receiver: Value,
-        args: *mut c_void,
-        has_more: *mut bool,
+        key: Value,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -86,13 +88,14 @@ extern "C" {
 
 /// # Safety
 ///
-/// The receiver must be an Array or Hash. The environment, method symbol,
-/// and argument frame must stay live. The frame starts with at least one
-/// argument and may be consumed. Both outcome slots must be valid.
+/// The receiver must be an Array or Hash matching `is_array`. The environment,
+/// method symbol, and argument frame must stay live. The frame starts with
+/// at least one argument and may be consumed. Both outcome slots must be valid.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_dig(
     env: *mut c_void,
     receiver: Value,
+    is_array: bool,
     name: *mut c_void,
     args: *mut c_void,
     native_exception: *mut c_void,
@@ -101,8 +104,15 @@ pub(crate) unsafe extern "C" fn nat_rust_dig(
     let result = (|| {
         let mut payload = 0;
         let mut has_more = false;
-        let status = unsafe {
-            nat_rust_dig_lookup(env, receiver, args, &mut has_more, native_exception, &mut payload)
+        let key = unsafe { nat_rust_dig_take_key(env, args, &mut has_more) };
+        let status = if is_array {
+            unsafe { nat_rust_dig_array_lookup(env, receiver, key, native_exception, &mut payload) }
+        } else {
+            unsafe {
+                nat_rust_hash_ref(
+                    env, receiver.to_bits() as *mut c_void, key, native_exception, &mut payload,
+                )
+            }
         };
         let value = read_value_outcome(status, payload)?;
         if !has_more || value.is_nil() {

@@ -1,6 +1,5 @@
 #include "natalie.hpp"
 #include "natalie/integer_methods.hpp"
-#include "natalie/rust_runtime.hpp"
 #include <algorithm>
 #include <math.h>
 #include <natalie/array_object.hpp>
@@ -89,10 +88,6 @@ Value ArrayObject::any(Env *env, Args &&args, Block *block) {
     if (regexp_pattern)
         env->propagate_last_match_to_caller();
     return result;
-}
-
-Value ArrayObject::dig(Env *env, Args &&args) {
-    return Rust::dig(env, this, args);
 }
 
 Value ArrayObject::pack(Env *env, Value directives, Optional<Value> buffer_arg) {

@@ -140,7 +140,6 @@ public:
     static Rust::Status delete_if_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value delete_item(Env *, Value, Block *);
     Value difference(Env *, Args &&);
-    Value dig(Env *, Args &&);
     Value drop(Env *, Value);
     static Rust::Status drop_while_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status each_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;

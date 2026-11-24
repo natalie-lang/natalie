@@ -276,6 +276,9 @@ boundary.
 - Array and Hash `fetch` and `fetch_values` return checked fallback exits.
   Rust allocates and fills the result array for `fetch_values` and returns
   it only after all lookups succeed.
+- Array and Hash `dig` use one checked binding. Rust calls the checked Hash
+  lookup directly and dispatches nested `dig` methods with the remaining
+  argument frame.
 - Array and Hash comparisons track the ordered pair and comparison method
   in a Rust stack frame. The current fiber holds the head pointer. Rust
   restores it when the comparison returns or propagates a Ruby exit.
