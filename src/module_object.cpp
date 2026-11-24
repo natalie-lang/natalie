@@ -629,7 +629,6 @@ extern "C" Rust::Status nat_rust_copy_method_for_owner(uint64_t owner, SymbolObj
 }
 
 extern "C" Rust::Status nat_rust_install_method_body(Env *, uint64_t owner, SymbolObject *, Method *, uint32_t visibility, bool initializer, bool module_function, std::exception_ptr *, uint64_t *) noexcept;
-extern "C" Rust::Status nat_rust_export_module_function(Env *, uint64_t owner, SymbolObject *, Method *, std::exception_ptr *, uint64_t *) noexcept;
 
 void ModuleObject::install_method_body(Env *env, SymbolObject *name, Method *method, MethodVisibility visibility) {
     std::exception_ptr native_exception;
@@ -1261,7 +1260,7 @@ extern "C" Rust::ModuleEvalDefaults *nat_rust_method_definition_defaults(uint64_
     return &nat_llvm_unpack(receiver).as_module()->definition_defaults();
 }
 
-extern "C" Rust::Status nat_rust_method_visibility_args_array(const Args *args, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_method_args_array(const Args *args, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] { return nat_llvm_pack(args->to_array()); }, native_exception, payload);
 }
 
@@ -1333,30 +1332,54 @@ void ModuleObject::set_method_visibility(Env *env, SymbolObject *name, MethodVis
     nat_rust_method_table_set(&m_methods, name, method_info.method(), static_cast<uint32_t>(visibility));
 }
 
-Value ModuleObject::module_function(Env *env, Args &&args) {
-    if (type() == Type::Class)
-        env->raise("TypeError", "module_function must be called for modules");
+extern "C" Rust::Status nat_rust_check_module_function_receiver(Env *env, uint64_t owner, bool named, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto *module = nat_llvm_unpack(owner).as_module();
+        if (module->type() == Object::Type::Class)
+            env->raise("TypeError", "module_function must be called for modules");
+        if (named)
+            module->assert_not_frozen(env, module);
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
 
-    Vector<Value> result;
-    if (args.size() > 0) {
-        for (size_t i = 0; i < args.size(); ++i) {
-            std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-            auto name = args[i].to_symbol(env, Value::Conversion::Strict);
-            auto method_info = find_method(env, name);
-            assert_method_defined(env, name, method_info);
-            std::exception_ptr native_exception;
-            uint64_t payload = NIL_VALUE;
-            auto status = nat_rust_export_module_function(env, nat_llvm_pack(this), name, method_info.method(), &native_exception, &payload);
-            Rust::unwrap(status, payload, native_exception);
-            result.push(name);
-        }
-    } else {
-        definition_defaults() = { MethodVisibility::Private, true };
-        return Value::nil();
-    }
-    if (result.size() == 1)
-        return result.first();
-    return ArrayObject::create(std::move(result));
+extern "C" Rust::Status nat_rust_check_module_function_singleton(Env *env, uint64_t owner, uint64_t singleton, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        nat_llvm_unpack(singleton).as_class()->assert_not_frozen(env, nat_llvm_unpack(owner));
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_apply_resolved_module_function(Env *, uint64_t, SymbolObject *, Method *, bool copy, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_apply_module_function_under_lock(Env *env, uint64_t owner, SymbolObject *name, bool copy, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+        auto *module = nat_llvm_unpack(owner).as_module();
+        auto method = module->find_method(env, name);
+        if (!method)
+            method = GlobalEnv::the()->Object()->find_method(env, name);
+        module->assert_method_defined(env, name, method);
+        if (!copy && method.visibility() == MethodVisibility::Private)
+            return Rust::Status::Ok;
+        return nat_rust_apply_resolved_module_function(env, owner, name, method.method(), copy, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_module_function(Env *, uint64_t, const Args *, size_t, std::exception_ptr *, uint64_t *) noexcept;
+
+Rust::Status ModuleObject::module_function_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return nat_rust_module_function(env, nat_llvm_pack(self), &args, args.size(), native_exception, payload);
+}
+
+Value ModuleObject::module_function(Env *env, Args &&args) {
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = module_function_checked(env, this, std::move(args), nullptr, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value ModuleObject::deprecate_constant(Env *env, Args &&args) {

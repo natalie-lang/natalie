@@ -213,6 +213,69 @@ describe 'Module' do
     klass.new.original.should == :retained
   end
 
+  describe '#module_function' do
+    it 'changes instance visibility before installing singleton copies' do
+      mod =
+        Module.new do
+          def first = :first
+          def last = :last
+        end
+
+      -> { mod.send(:module_function, :first, :missing, :last) }.should raise_error(NameError)
+      mod.private_instance_methods(false).should == [:first]
+      mod.respond_to?(:first).should be_false
+      mod.respond_to?(:last).should be_false
+    end
+
+    it 'coerces names again when copying and returns the original arguments' do
+      mod =
+        Module.new do
+          def first = :first
+          def last = :last
+        end
+      name = Object.new
+      name.define_singleton_method(:to_str) do
+        GC.start
+        mod.private_instance_methods(false).include?(:first) ? 'last' : 'first'
+      end
+
+      mod.send(:module_function, name).should equal(name)
+      mod.private_instance_methods(false).should == [:first]
+      mod.respond_to?(:first).should be_false
+      mod.last.should == :last
+    end
+
+    it 'raises FrozenError for frozen modules and singleton classes' do
+      mod = Module.new { def first = :first }
+      mod.singleton_class.freeze
+
+      -> { mod.send(:module_function, :first) }.should raise_error(FrozenError)
+      mod.private_instance_methods(false).should == [:first]
+      mod.respond_to?(:first).should be_false
+
+      frozen_mod = Module.new { def first = :first }.freeze
+      -> { frozen_mod.send(:module_function, :first) }.should raise_error(FrozenError)
+      frozen_mod.public_instance_methods(false).should == [:first]
+    end
+
+    it 'can copy a private Object method onto the singleton class' do
+      mod = Module.new
+      mod.send(:module_function, :puts).should == :puts
+      mod.singleton_methods(false).should include(:puts)
+      mod.private_instance_methods(false).should_not include(:puts)
+      mod.respond_to?(:puts).should be_true
+    end
+
+    it 'makes a public Object method private when the module is included' do
+      mod = Module.new
+      mod.send(:module_function, :to_s).should == :to_s
+      mod.singleton_methods(false).should include(:to_s)
+      instance = Class.new { include mod }.new
+      instance.respond_to?(:to_s).should be_false
+      instance.send(:to_s).should be_kind_of(String)
+    end
+  end
+
   describe '#class_variables' do
     it 'lists the receiver first and preserves prepend chain order when requested' do
       parent = Class.new

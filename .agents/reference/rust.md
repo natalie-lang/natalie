@@ -200,6 +200,8 @@ boundary.
 - Rust applies instance and class method visibility changes, including
   argument coercion and defaults for later definitions. The bridge locks
   named updates and invalidates cached lookups.
+- Rust runs both passes of named `module_function` through checked outcomes.
+  Instance visibility changes happen before singleton copies are installed.
 - Method listings walk the same chain in Rust and select names by their
   effective visibility. Rust owns the symbol-keyed method tables, copies
   their entries, and traces their method cells. Included modules share the

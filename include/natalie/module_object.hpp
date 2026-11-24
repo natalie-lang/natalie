@@ -231,6 +231,7 @@ public:
     static Rust::Status public_class_method_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     void set_method_visibility(Env *, SymbolObject *, MethodVisibility);
     Value module_function(Env *, Args &&) override;
+    static Rust::Status module_function_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     Value deprecate_constant(Env *, Args &&);
     Value private_constant(Env *, Args &&);

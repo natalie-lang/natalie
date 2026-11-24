@@ -59,8 +59,30 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_method_visibility_args_array(
+    fn nat_rust_method_args_array(
         args: *const c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_check_module_function_receiver(
+        env: *mut c_void,
+        receiver: Value,
+        named: bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_apply_module_function_under_lock(
+        env: *mut c_void,
+        owner: Value,
+        name: *mut c_void,
+        copy: bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_check_module_function_singleton(
+        env: *mut c_void,
+        owner: Value,
+        singleton: Value,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -255,7 +277,7 @@ pub(crate) unsafe extern "C" fn nat_rust_module_set_method_visibility(
         if class_method {
             Ok(receiver)
         } else {
-            let status = unsafe { nat_rust_method_visibility_args_array(args, native_exception, &mut result) };
+            let status = unsafe { nat_rust_method_args_array(args, native_exception, &mut result) };
             read_value_outcome(status, result)
         }
     })();
@@ -451,9 +473,17 @@ unsafe fn export_method_body(
     owner: Value,
     name: *mut c_void,
     method: *mut c_void,
+    check_frozen: bool,
     native_exception: *mut c_void,
 ) -> RubyResult<()> {
     let singleton = unsafe { singleton_class(env, owner, native_exception) }?;
+    if check_frozen {
+        let mut result = 0;
+        let status = unsafe {
+            nat_rust_check_module_function_singleton(env, owner, singleton, native_exception, &mut result)
+        };
+        read_outcome(status, result)?;
+    }
     let copy = unsafe { copy_method_body(singleton, name, method, native_exception) }?;
     unsafe { insert_method_body(env, singleton, name, copy, PUBLIC_VISIBILITY, native_exception) }
 }
@@ -515,7 +545,7 @@ pub(crate) unsafe extern "C" fn nat_rust_install_method_body(
     let outcome = (|| {
         unsafe { insert_method_body(env, owner, name, method, visibility, native_exception) }?;
         if module_function {
-            unsafe { export_method_body(env, owner, name, method, native_exception) }?;
+            unsafe { export_method_body(env, owner, name, method, false, native_exception) }?;
         }
         Ok(Value::NIL)
     })();
@@ -525,20 +555,88 @@ pub(crate) unsafe extern "C" fn nat_rust_install_method_body(
 /// # Safety
 ///
 /// The environment, owner, symbol, and method cell must remain live across
-/// allocation. Both outcome slots must be writable.
+/// allocation. The caller holds the method-table lock and supplies writable
+/// outcome slots.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_export_module_function(
+pub(crate) unsafe extern "C" fn nat_rust_apply_resolved_module_function(
     env: *mut c_void,
     owner: Value,
     name: *mut c_void,
     method: *mut c_void,
+    copy: bool,
     native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
-        unsafe { export_method_body(env, owner, name, method, native_exception) }?;
-        unsafe { insert_method_body(env, owner, name, method, PRIVATE_VISIBILITY, native_exception) }?;
+        if copy {
+            unsafe { export_method_body(env, owner, name, method, true, native_exception) }?;
+        } else {
+            unsafe { insert_method_body(env, owner, name, method, PRIVATE_VISIBILITY, native_exception) }?;
+        }
         Ok(Value::NIL)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+unsafe fn apply_module_function_names(
+    env: *mut c_void,
+    owner: Value,
+    args: *const c_void,
+    count: usize,
+    copy: bool,
+    native_exception: *mut c_void,
+) -> RubyResult<()> {
+    let mut index = 0usize;
+    while index < count {
+        let argument = unsafe { nat_rust_argument_value(args, index) };
+        let name = unsafe { define_method_name(env, argument, native_exception) }?;
+        let mut result = 0;
+        let status = unsafe {
+            nat_rust_apply_module_function_under_lock(
+                env, owner, name.to_bits() as *mut c_void, copy, native_exception, &mut result,
+            )
+        };
+        read_outcome(status, result)?;
+        index = index.wrapping_add(1);
+    }
+    Ok(())
+}
+
+/// # Safety
+///
+/// The environment, module, and argument frame must remain live across
+/// coercion and allocation. Both outcome slots must be writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_module_function(
+    env: *mut c_void,
+    owner: Value,
+    args: *const c_void,
+    count: usize,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut result = 0;
+        let status = unsafe {
+            nat_rust_check_module_function_receiver(env, owner, count != 0, native_exception, &mut result)
+        };
+        read_outcome(status, result)?;
+        if count == 0 {
+            let defaults = unsafe { nat_rust_method_definition_defaults(owner) };
+            unsafe { defaults.write(ModuleEvalDefaults { visibility: PRIVATE_VISIBILITY as c_int, module_function: true }) };
+            return Ok(Value::NIL);
+        }
+
+        // Ruby changes all instance visibilities before copying any method.
+        // Each pass coerces names independently because conversion can run Ruby code.
+        unsafe { apply_module_function_names(env, owner, args, count, false, native_exception) }?;
+        unsafe { apply_module_function_names(env, owner, args, count, true, native_exception) }?;
+        if count == 1 {
+            Ok(unsafe { nat_rust_argument_value(args, 0) })
+        } else {
+            let status = unsafe { nat_rust_method_args_array(args, native_exception, &mut result) };
+            read_value_outcome(status, result)
+        }
     })();
     unsafe { write_value_outcome(outcome, payload) }
 }

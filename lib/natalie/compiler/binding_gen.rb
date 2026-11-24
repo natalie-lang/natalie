@@ -1194,7 +1194,7 @@ gen.binding('Module', 'instance_methods', 'ModuleObject', 'instance_methods', ar
 gen.binding('Module', 'method_defined?', 'ModuleObject', 'is_method_defined', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
 gen.static_binding_as_instance_method('Module', 'module_eval', 'ModuleObject', 'module_eval_checked', argc: 0, pass_env: true, pass_block: true, aliases: ['class_eval'], return_type: :checked)
 gen.static_binding_as_instance_method('Module', 'module_exec', 'ModuleObject', 'module_exec_checked', argc: :any, pass_env: true, pass_block: true, aliases: ['class_exec'], return_type: :checked)
-gen.binding('Module', 'module_function', 'ModuleObject', 'module_function', argc: :any, pass_env: true, pass_block: false, return_type: :Value, visibility: :private)
+gen.static_binding_as_instance_method('Module', 'module_function', 'ModuleObject', 'module_function_checked', argc: :any, pass_env: true, pass_block: false, return_type: :checked, visibility: :private)
 gen.binding('Module', 'name', 'ModuleObject', 'name', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
 gen.binding('Module', 'prepend', 'ModuleObject', 'prepend', argc: 1.., pass_env: true, pass_block: false, return_type: :Value)
 gen.static_binding_as_instance_method('Module', 'private', 'ModuleObject', 'private_method_checked', argc: :any, pass_env: true, pass_block: false, return_type: :checked)
