@@ -6,7 +6,7 @@ use crate::{
     write_value_outcome, Block, Comparison, RecursionFrame, RubyResult, Status, Value,
     ORDERED_HASH_SEED,
 };
-use core::ffi::c_void;
+use core::ffi::{c_char, c_void};
 
 // The C++ Hash cell provides aligned inline storage. Both values are traced,
 // including the static value hidden while a default proc is installed.
@@ -498,6 +498,19 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+    fn nat_rust_hash_enumerator(
+        env: *mut c_void,
+        hash: *mut c_void,
+        name: *const c_char,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_hash_assert_mutable(
+        env: *mut c_void,
+        hash: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_hash_delete_key(
         env: *mut c_void,
         hash: *mut c_void,
@@ -986,38 +999,68 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_digest(
     unsafe { write_value_outcome(result, payload) }
 }
 
+// Keep the discriminants in sync with HashTraversal in the C++ bridge.
+#[repr(u8)]
+#[allow(dead_code)] // The native bindings supply the variants.
+pub(crate) enum HashTraversal {
+    Each,
+    DeleteIf,
+    KeepIf,
+}
+
 /// # Safety
 ///
-/// The handle, its owning Hash, the environment, and the non-null block
+/// The handle, its owning Hash, the environment, and the block when present
 /// must stay live across callbacks. Both outcome slots must be valid.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_hash_iterate(
     env: *mut c_void,
     block: *mut c_void,
     handle: &HashIterationHandle,
-    pair_as_array: bool,
-    delete_truthy: bool,
+    traversal: HashTraversal,
     native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
-    let mut block = unsafe { Block::new(env, block, native_exception) };
-    let result = unsafe {
-        iterate(handle, |key, value| {
-            let mut payload = 0;
-            if pair_as_array {
-                let status = nat_rust_array_pair(key, value, native_exception, &mut payload);
-                let pair = read_value_outcome(status, payload)?;
-                block.run(&[pair])?;
-            } else if block.run(&[key, value])?.is_truthy() == delete_truthy {
-                let status = nat_rust_hash_delete_key(
-                    env, handle.owner, key, native_exception, &mut payload,
-                );
-                read_outcome(status, payload)?;
-            }
-            Ok(())
-        })
+    let (name, pair_as_array, delete_truthy) = match traversal {
+        HashTraversal::Each => (c"each", true, false),
+        HashTraversal::DeleteIf => (c"delete_if", false, true),
+        HashTraversal::KeepIf => (c"keep_if", false, false),
     };
-    unsafe { write_outcome(result, payload) }
+    if block.is_null() {
+        return unsafe {
+            nat_rust_hash_enumerator(env, handle.owner, name.as_ptr(), native_exception, payload)
+        };
+    }
+
+    let mut block = unsafe { Block::new(env, block, native_exception) };
+    let result = (|| {
+        let mut scratch = 0;
+        if !pair_as_array {
+            let status = unsafe {
+                nat_rust_hash_assert_mutable(env, handle.owner, native_exception, &mut scratch)
+            };
+            read_outcome(status, scratch)?;
+        }
+        if !unsafe { handle.head.read() }.is_null() {
+            unsafe {
+                iterate(handle, |key, value| {
+                    if pair_as_array {
+                        let status = nat_rust_array_pair(key, value, native_exception, &mut scratch);
+                        let pair = read_value_outcome(status, scratch)?;
+                        block.run(&[pair])?;
+                    } else if block.run(&[key, value])?.is_truthy() == delete_truthy {
+                        let status = nat_rust_hash_delete_key(
+                            env, handle.owner, key, native_exception, &mut scratch,
+                        );
+                        read_outcome(status, scratch)?;
+                    }
+                    Ok(())
+                })?;
+            }
+        }
+        Ok(Value::from_bits(handle.owner as u64))
+    })();
+    unsafe { write_value_outcome(result, payload) }
 }
 
 /// # Safety

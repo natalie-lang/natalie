@@ -1002,6 +1002,45 @@ class CompilerTest < Minitest::Test
     RUBY
   end
 
+  def test_native_hash_traversal_releases_its_cursor_before_returning_a_checked_throw
+    code = <<~RUBY
+      require 'natalie/inline'
+      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
+      class DispatchProbe
+        __bind_static_method__ :checked_throw, :LlvmFixture_checked_throw
+      end
+
+      [:each, :each_pair, :delete_if, :keep_if].each do |method|
+        hash = { dropped: 1, stop: 2, unread: 3 }
+        visited = []
+        result = catch(:target) do
+          value = DispatchProbe.checked_throw(hash, method) do |key, value|
+            visited << [key, value]
+            GC.start
+            throw :target, :stopped if key == :stop
+            method == :delete_if
+          end
+          [:checked, value]
+        end
+        hash[:inserted] = 4
+        p [result, visited, hash.keys]
+      end
+
+      hash = {}
+      def hash.enum_for(name)
+        throw :target, [name, block_given?]
+      end
+      p catch(:target) { [:checked, DispatchProbe.checked_throw(hash, :each_pair)] }
+    RUBY
+    assert_program(code, <<~OUTPUT)
+      [[:checked, :stopped], [[:dropped, 1], [:stop, 2]], [:dropped, :stop, :unread, :inserted]]
+      [[:checked, :stopped], [[:dropped, 1], [:stop, 2]], [:dropped, :stop, :unread, :inserted]]
+      [[:checked, :stopped], [[:dropped, 1], [:stop, 2]], [:stop, :unread, :inserted]]
+      [[:checked, :stopped], [[:dropped, 1], [:stop, 2]], [:stop, :unread, :inserted]]
+      [:checked, [:each, true]]
+    OUTPUT
+  end
+
   def test_native_array_filters_compact_before_returning_a_checked_throw
     code = <<~RUBY
       require 'natalie/inline'

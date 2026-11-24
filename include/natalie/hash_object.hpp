@@ -146,9 +146,10 @@ public:
     Value compare_by_identity(Env *);
     bool is_comparing_by_identity() const;
     Value delete_if(Env *, Block *);
+    static Rust::Status delete_if_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value delete_key(Env *, Value, Block *);
     Value dig(Env *, Args &&);
-    Value each(Env *, Block *);
+    static Rust::Status each_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     bool eq(Env *, Value);
     bool eql(Env *, Value);
     bool gte(Env *, Value);
@@ -164,6 +165,7 @@ public:
     Value initialize(Env *, Optional<Value>, Optional<Value> = {}, Block * = nullptr);
     Value inspect(Env *);
     Value keep_if(Env *, Block *);
+    static Rust::Status keep_if_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value keys(Env *);
     Value merge(Env *, Args &&, Block *);
     Value merge_in_place(Env *, Args &&, Block *);
@@ -200,10 +202,6 @@ private:
     Optional<Value> key_lookup(Env *, Value, bool remove);
     bool store_entry(Env *, Value, Value, bool only_if_absent);
     friend struct HashTableHandle;
-    enum class Iteration { Each,
-        DeleteIf,
-        KeepIf };
-    Value iterate(Env *, Block *, Iteration);
     Value collect_entries(Env *, bool keys);
     Value select_keys(Env *, const Args &, bool except);
     bool compare_equal(Env *, Value, bool strict);

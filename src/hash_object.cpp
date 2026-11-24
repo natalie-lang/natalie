@@ -2,6 +2,7 @@
 #include "natalie/integer_methods.hpp"
 #include "natalie/llvm_runtime.hpp"
 #include "natalie/rust_runtime.hpp"
+#include <cstring>
 
 namespace Natalie {
 
@@ -525,15 +526,6 @@ Value HashObject::replace(Env *env, Value other) {
     return this;
 }
 
-Value HashObject::delete_if(Env *env, Block *block) {
-    if (!block) {
-        Block *size_block = Block::create(*env, this, HashObject::size_fn, 0);
-        return send(env, "enum_for"_s, { "delete_if"_s }, size_block);
-    }
-
-    return iterate(env, block, Iteration::DeleteIf);
-}
-
 Value HashObject::delete_key(Env *env, Value key, Block *block) {
     assert_not_frozen(env);
     auto val = remove(env, key);
@@ -603,16 +595,32 @@ bool HashObject::lt(Env *env, Value other) {
     return compare_subset(env, other, false, true);
 }
 
-Value HashObject::each(Env *env, Block *block) {
-    if (!block) {
-        Block *size_block = Block::create(*env, this, HashObject::size_fn, 0);
-        return send(env, "enum_for"_s, { "each"_s }, size_block);
-    }
+enum class HashTraversal : uint8_t {
+    Each,
+    DeleteIf,
+    KeepIf,
+};
 
-    return iterate(env, block, Iteration::Each);
+extern "C" Rust::Status nat_rust_hash_iterate(Env *, Block *, const HashIterationHandle *, HashTraversal, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_hash_enumerator(Env *env, HashObject *hash, const char *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto *size_block = Block::create(*env, hash, HashObject::size_fn, 0);
+        Rust::CheckedExit exit;
+        auto result = Value { hash }.send(env, "enum_for"_s, Args { SymbolObject::intern({ name, std::strlen(name) }) }, size_block, &exit);
+        *payload = exit.status == Rust::Status::Ok ? nat_llvm_pack(result) : exit.payload;
+        return exit.status;
+    },
+        native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_hash_iterate(Env *, Block *, const HashIterationHandle *, bool pair_as_array, bool delete_truthy, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_hash_assert_mutable(Env *env, HashObject *hash, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        hash->assert_not_frozen(env);
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
 
 extern "C" Rust::Status nat_rust_hash_delete_key(Env *env, HashObject *hash, uint64_t key, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
@@ -622,17 +630,39 @@ extern "C" Rust::Status nat_rust_hash_delete_key(Env *env, HashObject *hash, uin
         native_exception, payload);
 }
 
-Value HashObject::iterate(Env *env, Block *block, Iteration iteration) {
-    if (iteration != Iteration::Each)
-        assert_not_frozen(env);
-    if (!m_key_list)
-        return this;
-    auto handle = HashIterationHandle::from(this);
+static Rust::Status traverse_hash(Env *env, Value self, const Args &args, Block *block, HashTraversal traversal, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 0);
+        auto handle = HashIterationHandle::from(self.as_hash());
+        return nat_rust_hash_iterate(env, block, &handle, traversal, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+Rust::Status HashObject::each_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return traverse_hash(env, self, args, block, HashTraversal::Each, native_exception, payload);
+}
+
+Rust::Status HashObject::delete_if_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return traverse_hash(env, self, args, block, HashTraversal::DeleteIf, native_exception, payload);
+}
+
+Rust::Status HashObject::keep_if_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return traverse_hash(env, self, args, block, HashTraversal::KeepIf, native_exception, payload);
+}
+
+Value HashObject::delete_if(Env *env, Block *block) {
     std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_hash_iterate(env, block, &handle, iteration == Iteration::Each, iteration == Iteration::DeleteIf, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    return this;
+    uint64_t payload = 0;
+    auto status = delete_if_checked(env, this, {}, block, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
+Value HashObject::keep_if(Env *env, Block *block) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = keep_if_checked(env, this, {}, block, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value HashObject::except(Env *env, Args &&args) {
@@ -690,15 +720,6 @@ Value HashObject::collect_entries(Env *env, bool keys) {
 
 Value HashObject::keys(Env *env) {
     return collect_entries(env, true);
-}
-
-Value HashObject::keep_if(Env *env, Block *block) {
-    if (!block) {
-        Block *size_block = Block::create(*env, this, HashObject::size_fn, 0);
-        return send(env, "enum_for"_s, { "keep_if"_s }, size_block);
-    }
-
-    return iterate(env, block, Iteration::KeepIf);
 }
 
 extern "C" Rust::Status nat_rust_hash_to_h(Env *, Block *, const HashIterationHandle *, HashObject *, std::exception_ptr *, uint64_t *) noexcept;
