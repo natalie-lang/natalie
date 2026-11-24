@@ -163,8 +163,24 @@ describe 'Module' do
       receiver.class_variables.should == [:@@own]
       receiver.class_variables(false).should == [:@@own]
       receiver.class_variables(nil).should == [:@@own]
-      receiver.class_variables(true).should == %i[@@own @@mixin @@own @@parent]
+      receiver.class_variables(true).should == %i[@@own @@mixin @@parent]
       receiver.class_variables(:truthy).should == receiver.class_variables(true)
+    end
+
+    it 'lists a shared name at its first occurrence across distinct modules' do
+      first = Module.new
+      first.class_variable_set(:@@shared, 1)
+      first.class_variable_set(:@@first, 1)
+      second = Module.new
+      second.class_variable_set(:@@shared, 2)
+      second.class_variable_set(:@@second, 2)
+      receiver =
+        Class.new do
+          include first
+          include second
+        end
+
+      receiver.class_variables(true).should == %i[@@shared @@second @@first]
     end
   end
 

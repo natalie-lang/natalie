@@ -77,7 +77,7 @@ impl ClassVariables {
 pub(crate) unsafe extern "C" fn nat_rust_cvar_table_drop(table: *mut ClassVariables) {
     if !table.is_null() {
         unsafe {
-            table.read().table.free_entries();
+            table.drop_in_place();
             free(table.cast());
         }
     }
@@ -131,6 +131,7 @@ pub(crate) unsafe extern "C" fn nat_rust_cvar_table_remove(
 pub(crate) unsafe fn append_names(
     table: *const ClassVariables,
     array: *mut c_void,
+    mut seen: Option<&mut SymbolTable<()>>,
     native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
@@ -138,9 +139,11 @@ pub(crate) unsafe fn append_names(
     let mut entry = table.first;
     while !entry.is_null() {
         let (name, next) = unsafe { ((*entry).name, (*entry).value.next) };
-        let status = unsafe { nat_rust_append_symbol(array, name, native_exception, payload) };
-        if !matches!(status, Status::Ok) {
-            return status;
+        if seen.as_mut().is_none_or(|seen| seen.insert(name, ()).1) {
+            let status = unsafe { nat_rust_append_symbol(array, name, native_exception, payload) };
+            if !matches!(status, Status::Ok) {
+                return status;
+            }
         }
         entry = next;
     }

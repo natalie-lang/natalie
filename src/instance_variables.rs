@@ -184,9 +184,12 @@ impl<T: Copy> SymbolTable<T> {
                 replacement.slot((*entry).name, (*entry).hash).write(entry);
             }
         }
-        replacement.len = self.len;
-        unsafe { free(self.buckets.cast()) };
-        *self = replacement;
+        let old_buckets = self.buckets;
+        self.buckets = replacement.buckets;
+        self.capacity = capacity;
+        // The old buckets still point at entries now owned by the new table.
+        replacement.buckets = old_buckets;
+        replacement.capacity = 0;
     }
 
     pub(crate) fn find(&self, name: *mut c_void) -> *mut Entry<T> {
@@ -223,8 +226,10 @@ impl<T: Copy> SymbolTable<T> {
         }
         entry
     }
+}
 
-    pub(crate) fn free_entries(self) {
+impl<T: Copy> Drop for SymbolTable<T> {
+    fn drop(&mut self) {
         for entry in self.entries() {
             unsafe { free(entry.cast()) };
         }
@@ -262,7 +267,7 @@ impl<T> Iterator for Entries<T> {
 pub(crate) unsafe extern "C" fn nat_rust_ivar_table_drop(table: *mut InstanceVariables) {
     if !table.is_null() {
         unsafe {
-            table.read().free_entries();
+            table.drop_in_place();
             free(table.cast());
         }
     }

@@ -1,5 +1,6 @@
 use crate::{
     class_variables::{self, ClassVariables},
+    instance_variables::SymbolTable,
     lexical_scope, Status, Value,
 };
 use core::ffi::c_void;
@@ -353,9 +354,11 @@ pub(crate) unsafe extern "C" fn nat_rust_collect_class_variable_names(
     native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
+    let mut seen = inherit.then(|| SymbolTable::new(16));
     let table = unsafe { nat_rust_class_vars_table(receiver) }.cast::<ClassVariables>();
-    let status =
-        unsafe { class_variables::append_names(table, result, native_exception, payload) };
+    let status = unsafe {
+        class_variables::append_names(table, result, seen.as_mut(), native_exception, payload)
+    };
     if !matches!(status, Status::Ok) || !inherit {
         return status;
     }
@@ -367,7 +370,9 @@ pub(crate) unsafe extern "C" fn nat_rust_collect_class_variable_names(
         if !owner.is_null() {
             let table = unsafe { nat_rust_class_vars_table(module) }.cast::<ClassVariables>();
             let status = unsafe {
-                class_variables::append_names(table, result, native_exception, payload)
+                class_variables::append_names(
+                    table, result, seen.as_mut(), native_exception, payload,
+                )
             };
             if !matches!(status, Status::Ok) {
                 return status;

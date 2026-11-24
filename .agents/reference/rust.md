@@ -374,7 +374,8 @@ boundary.
   marks and resumes workers before propagating the exit.
 - The same Rust class-variable lookup serves reads and inherited writes.
   Rust also walks the ancestor chain to list the symbol-keyed tables in
-  order. Included module nodes forward to the owning module's table.
+  order, keeping the first occurrence of each name. Included module nodes
+  forward to the owning module's table.
   Rust copies and traces the entries, and the bridge resolves the lexical
   scope and supplies ancestor links.
 - Rust uses the same parameter table to reflect method and proc signatures.
