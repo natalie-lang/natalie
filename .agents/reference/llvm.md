@@ -273,6 +273,9 @@ Literal caches live in the shared runtime, with GC roots and a recursive guard.
 initialization. An exit leaves the site available for another attempt. The
 guard serializes concurrent initialization.
 
+Ruby `defined?` probes return checked outcomes. Rust treats a Ruby exception
+as an undefined result and propagates other exits, including `throw`.
+
 Autoload uses compile-time restrictions: bare
 `autoload` calls with statically resolvable constant names and paths. The
 constant holds a GC-traced loader block until lookup triggers the compiled

@@ -504,7 +504,6 @@ extern "C" uint64_t nat_llvm_case_equal(Env *env, uint64_t value, uint64_t patte
 
 // Exception regions keep C++ exception handling in the bridge. LLVM callbacks
 // share their caller's Env, so locals and closures retain their Ruby scope.
-using LlvmRegionFn = uint64_t (*)(Env *, uint64_t, Args *, Block *, uint64_t *, ExceptionObject *);
 using LlvmCheckedRegionFn = Rust::Status (*)(Env *, uint64_t, Args *, Block *, uint64_t *, ExceptionObject *, uint64_t *);
 
 extern "C" Rust::Status nat_rust_call_region(Env *env, uint64_t self, Args *args, Block *block, LlvmCheckedRegionFn callback, uint64_t *frame, uint64_t exception, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -567,40 +566,6 @@ extern "C" Rust::Status nat_llvm_once_checked(Env *env, uint64_t self, Args *arg
     },
         payload);
 }
-extern "C" uint64_t nat_llvm_try(Env *env, uint64_t self, Args *args, Block *block, LlvmRegionFn body, LlvmRegionFn handler, uint64_t *frame, int has_ensure, int discard_catch_result, int64_t retry_point) {
-    for (;;) {
-        try {
-            auto result = body(env, self, args, block, frame, nullptr);
-            GlobalEnv::the()->set_rescued(false);
-            return result;
-        } catch (ExceptionObject *exception) {
-            auto previous = env->exception();
-            Defer restore([&] { env->set_exception(previous); });
-            if (!has_ensure || exception->local_jump_error_type() == LocalJumpErrorType::None)
-                env->set_exception(exception);
-            try {
-                auto result = handler(env, self, args, block, frame, exception);
-                GlobalEnv::the()->set_rescued(true);
-                if (has_ensure)
-                    throw exception;
-                return discard_catch_result ? nat_llvm_pack(Value::nil()) : result;
-            } catch (ExceptionObject *handler_exception) {
-                if (handler_exception->is_local_jump_error_with_break_point(retry_point))
-                    continue;
-                throw;
-            }
-        } catch (ThrowCatchException *jump) {
-            if (!has_ensure)
-                throw;
-
-            // Keep the pending jump visible if the ensure handler runs GC.
-            auto *volatile pending_jump = jump;
-            handler(env, self, args, block, frame, nullptr);
-            throw pending_jump;
-        }
-    }
-}
-
 extern "C" void nat_llvm_jump(Env *env, uint64_t value, int is_return, int64_t point) {
     env->raise_local_jump_error(nat_llvm_unpack(value), is_return ? LocalJumpErrorType::Return : LocalJumpErrorType::Break, point);
 }
@@ -753,15 +718,23 @@ extern "C" uint64_t nat_llvm_undef_method(Env *env, uint64_t self, uint64_t name
     return nat_llvm_pack(Object::undefine_method(env, nat_llvm_unpack(self), nat_llvm_unpack(name).to_symbol(env, Value::Conversion::Strict)));
 }
 
-extern "C" uint64_t nat_llvm_is_defined(Env *env, uint64_t self, Args *args, Block *block, LlvmRegionFn fn, uint64_t *frame, const char *type) {
-    try {
-        fn(env, self, args, block, frame, nullptr);
+extern "C" Rust::Status nat_rust_probe_defined(Env *, uint64_t, Args *, Block *, LlvmCheckedRegionFn, uint64_t *, std::exception_ptr *, uint64_t *, bool *) noexcept;
+
+extern "C" Rust::Status nat_llvm_is_defined_checked(Env *env, uint64_t self, Args *args, Block *block, LlvmCheckedRegionFn fn, uint64_t *frame, const char *type, uint64_t *payload) {
+    std::exception_ptr native_exception;
+    bool defined;
+    auto status = nat_rust_probe_defined(env, self, args, block, fn, frame, &native_exception, payload, &defined);
+    if (status == Rust::Status::NativeException)
+        std::rethrow_exception(native_exception);
+    if (status != Rust::Status::Ok)
+        return status;
+    *payload = NIL_VALUE;
+    if (defined) {
         auto result = StringObject::create(type);
         result->freeze();
-        return nat_llvm_pack(result);
-    } catch (ExceptionObject *) {
-        return nat_llvm_pack(Value::nil());
+        *payload = nat_llvm_pack(result);
     }
+    return Rust::Status::Ok;
 }
 
 extern "C" void nat_llvm_method_defined(Env *env, uint64_t receiver, const char *name, int include_all) {

@@ -179,6 +179,39 @@ impl Region {
 
 /// # Safety
 ///
+/// The bridge supplies live runtime handles, a checked LLVM callback, initialized
+/// native exception storage, and valid output slots.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_probe_defined(
+    env: *mut c_void,
+    receiver: u64,
+    args: *mut c_void,
+    block: *mut c_void,
+    probe: Callback,
+    frame: *mut u64,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+    defined: *mut bool,
+) -> Status {
+    let region = Region {
+        env,
+        receiver,
+        args,
+        block,
+        frame,
+        native_exception,
+    };
+    let present = match region.call(probe, 0, unsafe { &mut *payload }) {
+        Ok(_) => true,
+        Err(RubyExit::Exception(_)) => false,
+        Err(exit) => return unsafe { write_outcome(Err(exit), payload) },
+    };
+    unsafe { defined.write(present) };
+    Status::Ok
+}
+
+/// # Safety
+///
 /// The bridge supplies live runtime handles, callbacks matching the checked
 /// LLVM ABI, initialized native exception storage and an initialized payload
 /// slot owned by this call.

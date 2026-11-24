@@ -98,7 +98,7 @@ module Natalie
           declare void @nat_llvm_cvar_set(ptr, i64, ptr, i64)
           declare i64 @nat_llvm_alias_global(ptr, i64, i64)
           declare i64 @nat_llvm_undef_method(ptr, i64, i64)
-          declare i64 @nat_llvm_is_defined(ptr, i64, ptr, ptr, ptr, ptr, ptr)
+          declare i32 @nat_llvm_is_defined_checked(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr)
           declare void @nat_llvm_method_defined(ptr, i64, ptr, i32)
           declare void @nat_llvm_ivar_defined(ptr, i64, ptr)
           declare void @nat_llvm_global_defined(ptr, ptr)
