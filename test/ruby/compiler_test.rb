@@ -809,6 +809,36 @@ class CompilerTest < Minitest::Test
     )
   end
 
+  def test_checked_retry_crosses_ensure_and_restarts_only_its_rescue
+    code = <<~'RUBY'
+      events = []
+      attempts = 0
+      begin
+        attempts += 1
+        raise "attempt #{attempts}" if attempts < 3
+        events << [:body, $!]
+      rescue RuntimeError
+        begin
+          retry
+        ensure
+          events << [:retry_cleanup, $!.message]
+        end
+      ensure
+        events << [:final_cleanup, $!]
+      end
+      p events
+    RUBY
+    assert_program(
+      code,
+      "[[:retry_cleanup, \"attempt 1\"], [:retry_cleanup, \"attempt 2\"], [:body, nil], [:final_cleanup, nil]]\n",
+    )
+    ir, stderr, status = run_cli('--emit-llvm', '-e', code)
+    assert status.success?, stderr
+    assert_includes ir, 'call i32 @nat_llvm_rescue_checked'
+    assert_includes ir, 'call i32 @nat_llvm_retry_checked'
+    refute_includes ir, 'call i64 @nat_llvm_try'
+  end
+
   def test_top_level_return_crosses_loop_and_ensure_regions
     assert_program('i=0; begin; while true; i+=1; return if i==2; end; ensure; p i; end; puts :unreachable', "2\n")
     assert_program('begin; [1].each { return }; ensure; puts :done; end; puts :unreachable', "done\n")

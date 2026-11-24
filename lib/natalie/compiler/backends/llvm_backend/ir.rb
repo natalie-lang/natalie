@@ -68,9 +68,10 @@ module Natalie
           declare i64 @nat_llvm_string_regexp(ptr, i64, i32, i32)
           declare void @nat_llvm_string_append(ptr, i64, i64)
           declare i64 @nat_llvm_case_equal(ptr, i64, i64, i32)
-          declare i64 @nat_llvm_try(ptr, i64, ptr, ptr, ptr, ptr, ptr, i32, i32, i64)
+          declare i32 @nat_llvm_rescue_checked(ptr, i64, ptr, ptr, ptr, ptr, ptr, i64, ptr)
           declare i32 @nat_llvm_ensure_checked(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr)
           declare void @nat_llvm_jump(ptr, i64, i32, i64) noreturn
+          declare i32 @nat_llvm_retry_checked(ptr, i64, ptr)
           declare i64 @nat_llvm_match_break(ptr, ptr, i64)
           declare i64 @nat_llvm_match_exception(ptr, ptr, i64)
           declare i64 @nat_llvm_rescued()

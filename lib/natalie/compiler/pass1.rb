@@ -388,7 +388,7 @@ module Natalie
         if node.ensure_clause&.statements
           # The ensure region propagates the original exit after running the
           # handler. The copy after the region handles normal completion.
-          instructions.unshift(TryInstruction.new(discard_catch_result: true, has_ensure: true))
+          instructions.unshift(TryInstruction.new(has_ensure: true))
           instructions += [
             CatchInstruction.new,
             transform_expression(node.ensure_clause.statements, used: true),

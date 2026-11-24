@@ -395,11 +395,36 @@ extern "C" uint64_t nat_llvm_case_equal(Env *env, uint64_t value, uint64_t patte
 using LlvmRegionFn = uint64_t (*)(Env *, uint64_t, Args *, Block *, uint64_t *, ExceptionObject *);
 using LlvmCheckedRegionFn = Rust::Status (*)(Env *, uint64_t, Args *, Block *, uint64_t *, ExceptionObject *, uint64_t *);
 
-extern "C" Rust::Status nat_llvm_ensure_checked(Env *env, uint64_t self, Args *args, Block *block, LlvmCheckedRegionFn body, LlvmCheckedRegionFn handler, uint64_t *frame, uint64_t *payload) {
-    auto pending = Rust::capture_ruby_exit([&] {
-        return body(env, self, args, block, frame, nullptr, payload);
+static Rust::Status call_checked_region(Env *env, uint64_t self, Args *args, Block *block, LlvmCheckedRegionFn callback, uint64_t *frame, ExceptionObject *exception, uint64_t *payload) {
+    return Rust::capture_ruby_exit([&] {
+        return callback(env, self, args, block, frame, exception, payload);
     },
         payload);
+}
+
+extern "C" Rust::Status nat_llvm_rescue_checked(Env *env, uint64_t self, Args *args, Block *block, LlvmCheckedRegionFn body, LlvmCheckedRegionFn handler, uint64_t *frame, int64_t retry_point, uint64_t *payload) {
+    for (;;) {
+        auto status = call_checked_region(env, self, args, block, body, frame, nullptr, payload);
+        if (status == Rust::Status::Ok)
+            GlobalEnv::the()->set_rescued(false);
+        if (status != Rust::Status::RubyException)
+            return status;
+
+        auto exception = reinterpret_cast<ExceptionObject *>(*payload);
+        auto previous = env->exception();
+        Defer restore([&] { env->set_exception(previous); });
+        env->set_exception(exception);
+        status = call_checked_region(env, self, args, block, handler, frame, exception, payload);
+        if (status == Rust::Status::RubyException && reinterpret_cast<ExceptionObject *>(*payload)->is_local_jump_error_with_break_point(retry_point))
+            continue;
+        if (status == Rust::Status::Ok)
+            GlobalEnv::the()->set_rescued(true);
+        return status;
+    }
+}
+
+extern "C" Rust::Status nat_llvm_ensure_checked(Env *env, uint64_t self, Args *args, Block *block, LlvmCheckedRegionFn body, LlvmCheckedRegionFn handler, uint64_t *frame, uint64_t *payload) {
+    auto pending = call_checked_region(env, self, args, block, body, frame, nullptr, payload);
     if (pending == Rust::Status::Ok) {
         GlobalEnv::the()->set_rescued(false);
         return pending;
@@ -416,10 +441,7 @@ extern "C" Rust::Status nat_llvm_ensure_checked(Env *env, uint64_t self, Args *a
         env->set_exception(exception);
 
     uint64_t replacement;
-    auto cleanup = Rust::capture_ruby_exit([&] {
-        return handler(env, self, args, block, frame, exception, &replacement);
-    },
-        &replacement);
+    auto cleanup = call_checked_region(env, self, args, block, handler, frame, exception, &replacement);
     if (cleanup != Rust::Status::Ok) {
         *payload = replacement;
         return cleanup;
@@ -473,6 +495,13 @@ extern "C" uint64_t nat_llvm_try(Env *env, uint64_t self, Args *args, Block *blo
 
 extern "C" void nat_llvm_jump(Env *env, uint64_t value, int is_return, int64_t point) {
     env->raise_local_jump_error(nat_llvm_unpack(value), is_return ? LocalJumpErrorType::Return : LocalJumpErrorType::Break, point);
+}
+
+extern "C" Rust::Status nat_llvm_retry_checked(Env *env, int64_t point, uint64_t *payload) {
+    return Rust::capture_ruby_exit([&]() -> Rust::Status {
+        env->raise_local_jump_error(Value::nil(), LocalJumpErrorType::Return, point);
+    },
+        payload);
 }
 
 extern "C" uint64_t nat_llvm_match_break(Env *env, ExceptionObject *exception, int64_t point) {
