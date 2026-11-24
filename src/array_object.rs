@@ -36,6 +36,14 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+    fn nat_rust_array_sort_less(
+        env: *mut c_void,
+        left: Value,
+        right: Value,
+        block_result: *const Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
 }
 
 // The C++ caller keeps this descriptor on its stack, including the owning
@@ -393,4 +401,79 @@ pub(crate) unsafe extern "C" fn nat_rust_array_minmax(
 ) -> Status {
     let mut block = unsafe { Block::new(env, block, native_exception) };
     unsafe { write_value_outcome(minmax(&*array, &mut block), payload) }
+}
+
+fn sort_less(block: &mut Block, left: Value, right: Value) -> RubyResult<bool> {
+    let block_result = if block.block.is_null() {
+        None
+    } else {
+        Some(block.run(&[left, right])?)
+    };
+    let mut payload = 0;
+    let status = unsafe {
+        nat_rust_array_sort_less(
+            block.env,
+            left,
+            right,
+            block_result.as_ref().map_or(core::ptr::null(), |value| value),
+            block.native_exception,
+            &mut payload,
+        )
+    };
+    Ok(read_outcome(status, payload)? != 0)
+}
+
+// The range belongs to a private array copy that Ruby callbacks cannot mutate.
+unsafe fn sort_range(
+    copy: &ArrayHandle,
+    block: &mut Block,
+    start: usize,
+    end: usize,
+) -> RubyResult<()> {
+    if end.wrapping_sub(start) < 2 {
+        return Ok(());
+    }
+
+    let last = end.wrapping_sub(1);
+    let pivot = unsafe { (*copy.storage).get_unchecked(last) };
+    let mut partition = start;
+    let mut index = start;
+    while index < last {
+        let value = unsafe { (*copy.storage).get_unchecked(index) };
+        if sort_less(block, value, pivot)? {
+            let displaced = unsafe { (*copy.storage).get_unchecked(partition) };
+            unsafe {
+                copy.replace_in_copy(index, displaced);
+                copy.replace_in_copy(partition, value);
+            }
+            partition = partition.wrapping_add(1);
+        }
+        index = index.wrapping_add(1);
+    }
+    let displaced = unsafe { (*copy.storage).get_unchecked(partition) };
+    unsafe {
+        copy.replace_in_copy(last, displaced);
+        copy.replace_in_copy(partition, pivot);
+        sort_range(copy, block, start, partition)?;
+        sort_range(copy, block, partition.wrapping_add(1), end)
+    }
+}
+
+/// # Safety
+///
+/// The runtime must provide a live environment and private array copy, a live
+/// block if non-null, initialized native exception storage, and writable
+/// payload storage.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_sort(
+    env: *mut c_void,
+    block: *mut c_void,
+    native_exception: *mut c_void,
+    copy: *const ArrayHandle,
+    payload: *mut u64,
+) -> Status {
+    let copy = unsafe { &*copy };
+    let mut block = unsafe { Block::new(env, block, native_exception) };
+    let outcome = unsafe { sort_range(copy, &mut block, 0, copy.len()) };
+    unsafe { write_outcome(outcome.map(|()| 0), payload) }
 }

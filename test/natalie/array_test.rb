@@ -132,6 +132,53 @@ describe 'array' do
     end
   end
 
+  describe 'Array#sort!' do
+    it 'sorts the original elements even when the comparator clears the receiver' do
+      array = [4, 2, 3, 1]
+      result =
+        array.sort! do |left, right|
+          array.clear
+          left <=> right
+        end
+
+      result.should equal(array)
+      array.should == [1, 2, 3, 4]
+    end
+
+    it 'raises if the comparator freezes the receiver' do
+      array = [4, 2, 3, 1]
+      -> do
+        array.sort! do |left, right|
+          array.freeze
+          left <=> right
+        end
+      end.should raise_error(FrozenError)
+
+      array.should == [4, 2, 3, 1]
+    end
+
+    it 'preserves the receiver when the comparator exits through ensure' do
+      array = %w[delta beta alpha charlie]
+      calls = 0
+      ensured = 0
+      result =
+        array.sort! do |left, right|
+          begin
+            GC.start
+            calls += 1
+            break :stopped if calls == 3
+            left <=> right
+          ensure
+            ensured += 1
+          end
+        end
+
+      result.should == :stopped
+      array.should == %w[delta beta alpha charlie]
+      ensured.should == 3
+    end
+  end
+
   describe 'Array()' do
     it 'returns an empty array given nil' do
       Array(nil).should == []

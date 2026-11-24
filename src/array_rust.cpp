@@ -99,6 +99,7 @@ extern "C" Rust::Status nat_rust_array_map_in_place(Env *, Block *, std::excepti
 extern "C" Rust::Status nat_rust_array_filter(Env *, Block *, std::exception_ptr *, const ArrayHandle *, bool keep_truthy, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_filter_in_place(Env *, Block *, std::exception_ptr *, const ArrayHandle *, bool keep_truthy, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_minmax(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
+extern "C" Rust::Status nat_rust_array_sort(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
 
 extern "C" Rust::Status nat_rust_array_store(Env *env, ArrayObject *array, size_t index, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
@@ -127,6 +128,25 @@ extern "C" Rust::Status nat_rust_array_comparison(Env *env, uint64_t left, uint6
         if (result.is_nil())
             env->raise("ArgumentError", "comparison of {} with {} failed", lhs.klass()->inspect_module(), rhs.klass()->inspect_module());
         return static_cast<uint64_t>(IntegerMethods::convert_to_nat_int_t(env, result));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_array_sort_less(Env *env, uint64_t left, uint64_t right, const uint64_t *block_result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        if (block_result) {
+            auto result = nat_llvm_unpack(*block_result);
+            if (result.respond_to(env, "<"_s))
+                return result.send(env, "<"_s, { Value::integer(0) }).is_truthy();
+            env->raise("ArgumentError", "comparison of {} with 0 failed", result.klass()->inspect_module());
+        }
+
+        auto lhs = nat_llvm_unpack(left);
+        auto rhs = nat_llvm_unpack(right);
+        auto result = lhs.send(env, "<=>"_s, { rhs });
+        if (result.is_integer())
+            return result.integer() < 0;
+        env->raise("ArgumentError", "comparison of {} with {} failed", lhs.klass()->inspect_module(), rhs.klass()->inspect_module());
     },
         native_exception, payload);
 }
@@ -266,6 +286,35 @@ Value ArrayObject::minmax(Env *env, Block *block) {
     ArrayHandle handle { this, &m_vector };
     auto status = nat_rust_array_minmax(env, block, &native_exception, &handle, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
+static void sort_array(Env *env, Block *block, const ArrayHandle &copy) {
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_array_sort(env, block, &native_exception, &copy, &payload);
+    Rust::unwrap(status, payload, native_exception);
+}
+
+Value ArrayObject::sort(Env *env, Block *block) {
+    auto *copy = ArrayObject::create(m_vector);
+    sort_array(env, block, { copy, &copy->m_vector });
+    return copy;
+}
+
+Value ArrayObject::sort_in_place(Env *env, Block *block) {
+    assert_not_frozen(env);
+    if (size() < 2)
+        return this;
+
+    // Ruby comparison can mutate the receiver. Sort a private buffer, then
+    // install it only after all comparisons succeed.
+    auto *copy = ArrayObject::create(m_vector);
+    sort_array(env, block, { copy, &copy->m_vector });
+    assert_not_frozen(env);
+
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    m_vector = std::move(copy->m_vector);
+    return this;
 }
 
 }

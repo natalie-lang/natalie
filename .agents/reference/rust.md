@@ -169,6 +169,9 @@ boundary.
   Ported methods access the descriptor directly. The native entry point
   keeps the owning cell pointer on its stack for conservative GC. A callback
   can grow the buffer, so keep indices across Ruby calls.
+- Rust sorts a private Array copy so comparison cannot invalidate its
+  indices. The bridge installs the sorted buffer for `sort!` after success
+  and checks whether a comparator froze the receiver.
 - Each Rust collection owns and drains its mark worklist. The C++ visitor
   borrows an opaque handle while supplying roots and visiting cells through
   the virtual interface. The worklist grows outside the Ruby heap and can

@@ -766,12 +766,6 @@ Value ArrayObject::shift(Env *env, Optional<Value> count) {
     return result;
 }
 
-Value ArrayObject::sort(Env *env, Block *block) {
-    ArrayObject *copy = ArrayObject::create(m_vector);
-    copy->sort_in_place(env, block);
-    return copy;
-}
-
 Value ArrayObject::_subjoin(Env *env, Value item, Value joiner) {
     if (item.is_string()) {
         return item.as_string();
@@ -952,36 +946,6 @@ void ArrayObject::expand_with_nil(Env *env, size_t total) {
     for (size_t i = size(); i < total; i++) {
         push(Value::nil());
     }
-}
-
-bool array_sort_compare(Env *env, Value a, Value b, Block *block) {
-    if (block) {
-        Value compare = block->run(env, { a, b }, nullptr);
-
-        if (compare.respond_to(env, "<"_s)) {
-            Value zero = Value::integer(0);
-            return compare.send(env, "<"_s, { zero }).is_truthy();
-        } else {
-            env->raise("ArgumentError", "comparison of {} with 0 failed", compare.klass()->inspect_module());
-        }
-    } else {
-        Value compare = a.send(env, "<=>"_s, { b });
-        if (compare.is_integer()) {
-            return compare.integer() < 0;
-        }
-        // TODO: Ruby sometimes prints b as the value (for example for integers) and sometimes as class
-        env->raise("ArgumentError", "comparison of {} with {} failed", a.klass()->inspect_module(), b.klass()->inspect_module());
-    }
-}
-
-Value ArrayObject::sort_in_place(Env *env, Block *block) {
-    this->assert_not_frozen(env);
-
-    m_vector.sort([env, block](Value a, Value b) {
-        return array_sort_compare(env, a, b, block);
-    });
-
-    return this;
 }
 
 bool array_sort_by_compare(Env *env, Value a, Value b, Block *block) {

@@ -33,10 +33,15 @@ impl ArrayStorage {
 
     pub(crate) fn get(&self, index: usize) -> Option<Value> {
         if index < self.size {
-            Some(unsafe { self.data.add(index).read() })
+            Some(unsafe { self.get_unchecked(index) })
         } else {
             None
         }
+    }
+
+    // The caller must provide an index in the initialized prefix.
+    pub(crate) unsafe fn get_unchecked(&self, index: usize) -> Value {
+        unsafe { self.data.add(index).read() }
     }
 
     // The caller must provide an index in the initialized prefix.
