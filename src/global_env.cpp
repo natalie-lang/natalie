@@ -1,7 +1,56 @@
 #include "natalie.hpp"
 #include "natalie/fiber_object.hpp"
+#include "natalie/llvm_runtime.hpp"
+#include "natalie/rust_runtime.hpp"
 
 namespace Natalie {
+
+using Rust::GlobalVariables;
+using Rust::Status;
+
+extern "C" GlobalVariableInfo *nat_rust_global_info(const GlobalVariables *, SymbolObject *) noexcept;
+extern "C" Status nat_rust_read_global(const GlobalVariables *, Env *, SymbolObject *, bool, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Status nat_rust_write_global(GlobalVariables **, Env *, SymbolObject *, uint64_t, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Status nat_rust_alias_global(GlobalVariables **, Env *, SymbolObject *, SymbolObject *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Status nat_rust_list_globals(const GlobalVariables *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Status nat_rust_visit_globals(const GlobalVariables *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" void nat_rust_drop_globals(GlobalVariables *) noexcept;
+
+extern "C" Status nat_rust_create_global_info(SymbolObject *name, uint64_t value, bool present, bool readonly, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        Optional<Value> initial;
+        if (present)
+            initial = nat_llvm_unpack(value);
+        return reinterpret_cast<uint64_t>(new GlobalVariableInfo { name, initial, readonly });
+    },
+        native_exception, payload);
+}
+
+extern "C" Status nat_rust_read_global_info(Env *env, GlobalVariableInfo *info, bool *present, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto value = info->object(env);
+        *present = value.has_value();
+        return nat_llvm_pack(value.value_or(Value::nil()));
+    },
+        native_exception, payload);
+}
+
+extern "C" Status nat_rust_update_global_info(Env *env, SymbolObject *name, GlobalVariableInfo *info, uint64_t value, bool present, bool readonly, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        if (!readonly && info->is_readonly())
+            env->raise_name_error(name, "{} is a read-only variable", name->string());
+        if (readonly)
+            assert(info->is_readonly()); // Changing a global to read-only is not anticipated.
+        if (present)
+            info->set_object(env, nat_llvm_unpack(value));
+        return Status::Ok;
+    },
+        native_exception, payload);
+}
+
+GlobalEnv::~GlobalEnv() {
+    nat_rust_drop_globals(m_global_variables);
+}
 
 void GlobalEnv::add_file(Env *env, SymbolObject *name) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
@@ -27,93 +76,63 @@ void GlobalEnv::remove_file(Env *env, SymbolObject *name) {
         features->truncate(remaining);
 }
 
-bool GlobalEnv::global_defined(Env *env, SymbolObject *name) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
+static void validate_global_name(Env *env, SymbolObject *name) {
     if (!name->is_global_name())
         env->raise_name_error(name, "`{}' is not allowed as a global variable name", name->string());
+}
 
-    auto info = m_global_variables.get(name, env);
-    if (info) {
-        auto obj = info->object(env);
-        if (obj)
-            return true;
-    }
+static Value read_global(const GlobalVariables *table, Env *env, SymbolObject *name, bool defined) {
+    validate_global_name(env, name);
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_read_global(table, env, name, defined, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
 
-    return false;
+bool GlobalEnv::global_defined(Env *env, SymbolObject *name) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    return read_global(m_global_variables, env, name, true).is_truthy();
 }
 
 Value GlobalEnv::global_get(Env *env, SymbolObject *name) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    if (!name->is_global_name())
-        env->raise_name_error(name, "`{}' is not allowed as a global variable name", name->string());
-
-    auto info = m_global_variables.get(name, env);
-    if (info) {
-        auto obj = info->object(env);
-        if (obj)
-            return obj.value();
-    }
-
-    return Value::nil();
+    return read_global(m_global_variables, env, name, false);
 }
 
-Value GlobalEnv::global_set(Env *env, SymbolObject *name, Optional<Value> val, bool readonly) {
+Value GlobalEnv::global_set(Env *env, SymbolObject *name, Optional<Value> value, bool readonly) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    if (!name->is_global_name())
-        env->raise_name_error(name, "`{}' is not allowed as a global variable name", name->string());
-
-    auto info = m_global_variables.get(name, env);
-    if (info) {
-        if (!readonly && info->is_readonly())
-            env->raise_name_error(name, "{} is a read-only variable", name->string());
-        if (readonly)
-            assert(info->is_readonly()); // changing a global to read-only is not anticipated.
-        if (val)
-            info->set_object(env, val.value());
-    } else {
-        auto info = new GlobalVariableInfo { name, val, readonly };
-        m_global_variables.put(name, info, env);
-    }
-    return val.value_or(Value::nil());
+    validate_global_name(env, name);
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_write_global(&m_global_variables, env, name, nat_llvm_pack(value.value_or(Value::nil())), value.has_value(), readonly, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value GlobalEnv::global_alias(Env *env, SymbolObject *new_name, SymbolObject *old_name) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    if (!new_name->is_global_name())
-        env->raise_name_error(new_name, "`{}' is not allowed as a global variable name", new_name->string());
-    if (!old_name->is_global_name())
-        env->raise_name_error(old_name, "`{}' is not allowed as a global variable name", old_name->string());
-
-    auto info = m_global_variables.get(old_name, env);
-    if (!info) {
-        global_set(env, old_name, Value::nil());
-        info = m_global_variables.get(old_name, env);
-    }
-    m_global_variables.put(new_name, info, env);
-    return info->object(env).value_or(Value::nil());
+    validate_global_name(env, new_name);
+    validate_global_name(env, old_name);
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_alias_global(&m_global_variables, env, new_name, old_name, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-ArrayObject *GlobalEnv::global_list(Env *env) {
+ArrayObject *GlobalEnv::global_list(Env *) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    auto result = ArrayObject::create(m_global_variables.size());
-    for (const auto &[key, _] : m_global_variables) {
-        result->push(key);
-    }
-    return result;
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_list_globals(m_global_variables, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_array();
 }
 
 void GlobalEnv::global_set_read_hook(Env *env, SymbolObject *name, bool readonly, GlobalVariableInfo::read_hook_t read_hook) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
-    auto info = m_global_variables.get(name, env);
+    auto info = nat_rust_global_info(m_global_variables, name);
     if (!info) {
         global_set(env, name, {}, readonly);
-        info = m_global_variables.get(name, env);
+        info = nat_rust_global_info(m_global_variables, name);
     }
     assert(readonly == info->is_readonly());
     info->set_read_hook(read_hook);
@@ -122,7 +141,7 @@ void GlobalEnv::global_set_read_hook(Env *env, SymbolObject *name, bool readonly
 void GlobalEnv::global_set_write_hook(Env *env, SymbolObject *name, GlobalVariableInfo::write_hook_t write_hook) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
-    auto info = m_global_variables.get(name, env);
+    auto info = nat_rust_global_info(m_global_variables, name);
     if (!info)
         env->raise("ScriptError", "Trying to add a write hook to undefined global variable {}", name->inspected(env));
     if (info->is_readonly())
@@ -140,10 +159,10 @@ void GlobalEnv::set_interned_strings(StringObject **interned_strings, const size
 
 void GlobalEnv::visit_children(Visitor &visitor) const {
     OnceCache::visit_roots(visitor);
-    for (auto pair : m_global_variables) {
-        visitor.visit(pair.first);
-        visitor.visit(pair.second);
-    }
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_visit_globals(m_global_variables, &visitor, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
     for (size_t i = 0; i < EncodingCount; i++)
         visitor.visit(m_Encodings[i]);
     for (auto pair : m_files)

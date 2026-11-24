@@ -348,6 +348,9 @@ boundary.
   and enumerates symbols for Ruby and the collector. Rust classifies names
   when inserting a symbol. The native bridge allocates symbol cells and
   serializes interning with the GC lock.
+- Rust owns the symbol-keyed global variable table and handles lookup,
+  assignment, aliasing, listing, and tracing. Aliases share a native
+  global info cell, which still stores the value and invokes access hooks.
 - Modules own Rust constant tables keyed by interned symbol identity.
   Included modules share their owner's table. A module copy gets its own
   table, with the original constant cells traced from both tables.

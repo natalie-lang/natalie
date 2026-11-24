@@ -13,6 +13,10 @@
 
 namespace Natalie {
 
+namespace Rust {
+    struct GlobalVariables;
+}
+
 extern "C" {
 #include "onigmo.h"
 }
@@ -26,7 +30,7 @@ public:
         return s_instance;
     }
 
-    virtual ~GlobalEnv() override { }
+    virtual ~GlobalEnv() override;
 
     ClassObject *Array() { return m_Array; }
     void set_Array(ClassObject *Array) { m_Array = Array; }
@@ -122,7 +126,7 @@ private:
 
     inline static GlobalEnv *s_instance = nullptr;
 
-    TM::Hashmap<SymbolObject *, GlobalVariableInfo *> m_global_variables {};
+    Rust::GlobalVariables *m_global_variables { nullptr };
 
     ClassObject *m_Array { nullptr };
     ClassObject *m_BasicObject { nullptr };
