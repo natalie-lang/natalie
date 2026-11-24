@@ -1,11 +1,76 @@
 use crate::{llvm_runtime::nat_rust_matches_jump, Status, Value};
-use core::ffi::c_void;
+use core::ffi::{c_char, c_void};
 
 // Keep the layout in sync with Rust::CheckedExit in the native bridge.
 #[repr(C)]
 pub(crate) struct CheckedExit {
     status: Status,
     payload: u64,
+}
+
+// The compiler emits the ParamDescriptor layout and kind tags from method.hpp.
+#[repr(C)]
+pub(crate) struct ParamDescriptor {
+    kind: u8,
+    name: *const c_char,
+}
+
+const END: u8 = 0;
+const REQUIRED: u8 = 1;
+const OPTIONAL: u8 = 2;
+const REST: u8 = 3;
+const REQUIRED_KEYWORD: u8 = 4;
+const KEYWORD: u8 = 5;
+const KEYWORD_REST: u8 = 6;
+const NO_KEYWORDS: u8 = 7;
+
+#[repr(C)]
+pub(crate) struct MethodArity {
+    min: usize,
+    max: usize,
+    rest: bool,
+    keywords: bool,
+}
+
+/// # Safety
+///
+/// The table must be live and end with an END descriptor. The mismatch slot
+/// must be writable and is filled when this function returns false.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_method_arity_matches(
+    mut parameters: *const ParamDescriptor,
+    positional: usize,
+    total: usize,
+    mismatch: *mut MethodArity,
+) -> bool {
+    let mut arity = MethodArity {
+        min: 0,
+        max: 0,
+        rest: false,
+        keywords: false,
+    };
+    loop {
+        match unsafe { (*parameters).kind } {
+            END => break,
+            REQUIRED => {
+                // A valid table has fewer entries than usize::MAX.
+                arity.min = arity.min.wrapping_add(1);
+                arity.max = arity.max.wrapping_add(1);
+            }
+            OPTIONAL => arity.max = arity.max.wrapping_add(1),
+            REST => arity.rest = true,
+            REQUIRED_KEYWORD | KEYWORD | KEYWORD_REST | NO_KEYWORDS => arity.keywords = true,
+            _ => {}
+        }
+        parameters = parameters.wrapping_add(1);
+    }
+
+    let count = if arity.keywords { positional } else { total };
+    if count >= arity.min && (arity.rest || count <= arity.max) {
+        return true;
+    }
+    unsafe { mismatch.write(arity) };
+    false
 }
 
 extern "C" {

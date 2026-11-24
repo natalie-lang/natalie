@@ -4,6 +4,15 @@
 
 namespace Natalie {
 
+struct MethodArity {
+    size_t min;
+    size_t max;
+    bool rest;
+    bool keywords;
+};
+
+extern "C" bool nat_rust_method_arity_matches(const ParamDescriptor *, size_t positional, size_t total, MethodArity *mismatch) noexcept;
+
 extern "C" Rust::Status nat_rust_finish_method(Env *, int64_t, Rust::Status, uint64_t *, Rust::CheckedExit *, std::exception_ptr *) noexcept;
 
 extern "C" bool nat_rust_is_return_jump(uint64_t exception) noexcept {
@@ -19,42 +28,19 @@ Value Method::call(Env *env, Value self, Args &&args, Block *block, Rust::Checke
 
     // Bodies compiled as blocks do not enforce positional method arity.
     // Parameter descriptors retain the full bounds, including optional args.
-    if (has_env() && m_parameters) {
-        size_t min = 0;
-        size_t max = 0;
-        bool rest = false;
-        bool keywords = false;
+    MethodArity arity;
+    if (has_env() && m_parameters && !nat_rust_method_arity_matches(m_parameters, args.size(false), args.size(), &arity)) {
         Vector<String> required_keywords;
         for (auto param = m_parameters; param->kind != ParamKind::End; ++param) {
-            switch (param->kind) {
-            case ParamKind::Req:
-                ++min;
-                ++max;
-                break;
-            case ParamKind::Opt:
-                ++max;
-                break;
-            case ParamKind::Rest:
-                rest = true;
-                break;
-            case ParamKind::KeyReq:
+            if (param->kind == ParamKind::KeyReq)
                 required_keywords.push(String(param->name));
-                [[fallthrough]];
-            case ParamKind::Key:
-            case ParamKind::KeyRest:
-            case ParamKind::NoKey:
-                keywords = true;
-                break;
-            default:
-                break;
-            }
         }
-        if (rest)
-            args.ensure_argc_at_least(env, min, keywords, required_keywords);
-        else if (min == max)
-            args.ensure_argc_is(env, min, keywords, required_keywords);
+        if (arity.rest)
+            args.ensure_argc_at_least(env, arity.min, arity.keywords, required_keywords);
+        else if (arity.min == arity.max)
+            args.ensure_argc_is(env, arity.min, arity.keywords, required_keywords);
         else
-            args.ensure_argc_between(env, min, max, keywords, required_keywords);
+            args.ensure_argc_between(env, arity.min, arity.max, arity.keywords, required_keywords);
     }
 
     Env *closure_env = nullptr;
