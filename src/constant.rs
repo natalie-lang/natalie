@@ -115,15 +115,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_constant_cell_needs_load(constant: *const c_void) -> bool;
-    fn nat_rust_run_constant_autoload(
-        env: *mut c_void,
-        receiver: Value,
-        owner: *mut c_void,
-        constant: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_read_constant_path_value(
         env: *mut c_void,
         scope: *mut c_void,
@@ -146,25 +137,24 @@ unsafe fn resolve_autoload(
     native_exception: *mut c_void,
     mut probe: impl FnMut(*mut *mut c_void) -> RubyResult<*mut c_void>,
 ) -> RubyResult<*mut c_void> {
-    let mut owner = null_mut();
-    let constant = probe(&mut owner)?;
-    if constant.is_null() {
-        return Ok(constant);
+    loop {
+        let mut owner = null_mut();
+        let constant = probe(&mut owner)?;
+        if constant.is_null() {
+            return Ok(constant);
+        }
+        let data = unsafe { &*nat_rust_constant_data(constant).cast::<ConstantData>() };
+        if let Some((loader, _)) = data.pending_autoload() {
+            let ran = unsafe {
+                run_constant_autoload(env, receiver, owner, constant, data.name, loader, native_exception)
+            }?;
+            if ran {
+                return probe(null_mut());
+            }
+        } else {
+            return if matches!(reprobe, Reprobe::AnyHit) { probe(null_mut()) } else { Ok(constant) };
+        }
     }
-    let needs_load = unsafe { nat_rust_constant_cell_needs_load(constant) };
-    if needs_load {
-        let mut result = 0;
-        let status = unsafe {
-            nat_rust_run_constant_autoload(
-                env, receiver, owner, constant, native_exception, &mut result,
-            )
-        };
-        read_outcome(status, result)?;
-    }
-    if needs_load || matches!(reprobe, Reprobe::AnyHit) {
-        return probe(null_mut());
-    }
-    Ok(constant)
 }
 
 type ProbeConstant = unsafe extern "C" fn(
@@ -394,7 +384,7 @@ pub(crate) unsafe extern "C" fn nat_rust_register_autoload(
 ) -> Status {
     let outcome = (|| {
         let previous = unsafe { nat_rust_const_table_get(table.read(), name) };
-        if !previous.is_null() && unsafe { nat_rust_constant_cell_has_value(previous) } {
+        if !previous.is_null() && unsafe { constant_has_value(previous) } {
             return Ok(Value::NIL);
         }
         let mut result = 0;
@@ -422,9 +412,11 @@ pub(crate) unsafe extern "C" fn nat_rust_find_autoload(
 ) -> *mut c_void {
     while !owner.is_null() {
         let constant = unsafe { probe_constant(owner, name, null_mut()) };
-        if !constant.is_null() && unsafe { nat_rust_constant_cell_needs_load(constant) } {
-            let data = unsafe { nat_rust_constant_data(constant).cast::<ConstantData>() };
-            return unsafe { nat_rust_constant_path(data) };
+        if !constant.is_null() {
+            let data = unsafe { &*nat_rust_constant_data(constant).cast::<ConstantData>() };
+            if let Some((_, path)) = data.pending_autoload() {
+                return path;
+            }
         }
         if !inherit {
             break;
@@ -692,9 +684,15 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_constant_table(
     Status::Ok
 }
 
+#[derive(Clone, Copy)]
+enum AutoloadLoader {
+    Block(*mut c_void),
+    Native(usize),
+}
+
 enum ConstantEntry {
     Value(Value),
-    Autoload { block: *mut c_void, path: *mut c_void },
+    Autoload { loader: AutoloadLoader, path: *mut c_void },
 }
 
 // C++ provides inline storage and the collector's Cell header.
@@ -705,7 +703,7 @@ pub(crate) struct ConstantData {
     is_deprecated: bool,
 }
 
-const _: () = assert!(core::mem::size_of::<ConstantData>() <= 40);
+const _: () = assert!(core::mem::size_of::<ConstantData>() <= 48);
 const _: () = assert!(core::mem::align_of::<ConstantData>() <= 8);
 
 impl ConstantData {
@@ -717,6 +715,20 @@ impl ConstantData {
             is_deprecated: false,
         }
     }
+
+    fn pending_autoload(&self) -> Option<(AutoloadLoader, *mut c_void)> {
+        let ConstantEntry::Autoload { loader, path } = self.entry else { return None };
+        match loader {
+            AutoloadLoader::Block(block) if block.is_null() => None,
+            AutoloadLoader::Native(0) => None,
+            _ => Some((loader, path)),
+        }
+    }
+}
+
+unsafe fn constant_has_value(constant: *mut c_void) -> bool {
+    let data = unsafe { &*nat_rust_constant_data(constant).cast::<ConstantData>() };
+    matches!(data.entry, ConstantEntry::Value(_))
 }
 
 // These entry points borrow the initialized payload in the owning Cell. The
@@ -737,8 +749,10 @@ pub(crate) unsafe extern "C" fn nat_rust_init_autoload(
     name: *mut c_void,
     block: *mut c_void,
     path: *mut c_void,
+    native_fn: usize,
 ) {
-    unsafe { data.write(ConstantData::new(name, ConstantEntry::Autoload { block, path })) };
+    let loader = if block.is_null() { AutoloadLoader::Native(native_fn) } else { AutoloadLoader::Block(block) };
+    unsafe { data.write(ConstantData::new(name, ConstantEntry::Autoload { loader, path })) };
 }
 
 #[no_mangle]
@@ -773,43 +787,25 @@ pub(crate) unsafe extern "C" fn nat_rust_constant_is_deprecated(data: *const Con
     unsafe { (*data).is_deprecated }
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_constant_needs_load(
-    data: *const ConstantData,
-    has_native_fn: bool,
-) -> bool {
-    match unsafe { &(*data).entry } {
-        ConstantEntry::Value(_) => false,
-        ConstantEntry::Autoload { block, .. } => has_native_fn || !block.is_null(),
-    }
-}
-
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_constant_path(data: *const ConstantData) -> *mut c_void {
-    match unsafe { &(*data).entry } {
-        ConstantEntry::Value(_) => core::ptr::null_mut(),
-        ConstantEntry::Autoload { path, .. } => *path,
-    }
-}
-
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_constant_block(data: *const ConstantData) -> *mut c_void {
-    match unsafe { &(*data).entry } {
-        ConstantEntry::Value(_) => core::ptr::null_mut(),
-        ConstantEntry::Autoload { block, .. } => *block,
-    }
-}
-
 extern "C" {
-    fn nat_rust_constant_cell_has_value(constant: *const c_void) -> bool;
     fn nat_rust_update_autoload_table(
-        load: *mut c_void,
+        owner: *mut c_void,
+        name: *mut c_void,
+        constant: *mut c_void,
         restore: bool,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_run_autoload(
-        load: *mut c_void,
+    fn nat_rust_run_autoload_block(
+        env: *mut c_void,
+        block: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_call_native_autoload(
+        env: *mut c_void,
+        receiver: Value,
+        function: usize,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -825,17 +821,21 @@ pub(crate) unsafe extern "C" fn nat_rust_update_autoload_registration(
     name: *mut c_void,
     original: *mut c_void,
     restore: bool,
-) {
+) -> bool {
     let current_table = unsafe { table.read() };
-    if !restore {
-        unsafe { nat_rust_const_table_remove(current_table, name) };
-        return;
-    }
     let replacement = unsafe { nat_rust_const_table_get(current_table, name) };
+    if !restore {
+        if replacement != original {
+            return false;
+        }
+        unsafe { nat_rust_const_table_remove(current_table, name) };
+        return true;
+    }
     // Roll back a provisional value and preserve a new registration.
-    if replacement.is_null() || unsafe { nat_rust_constant_cell_has_value(replacement) } {
+    if replacement.is_null() || unsafe { constant_has_value(replacement) } {
         unsafe { nat_rust_const_table_set(table, name, original) };
     }
+    true
 }
 
 /// # Safety
@@ -859,40 +859,49 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_constant(
         ConstantEntry::Value(value) => unsafe {
             nat_rust_visit_value(visitor, value, native_exception, payload)
         },
-        ConstantEntry::Autoload { block, path } => {
+        ConstantEntry::Autoload { loader, path } => {
             let status =
                 unsafe { nat_rust_visit_cell(visitor, path, native_exception, payload) };
             if !matches!(status, Status::Ok) {
                 return status;
             }
-            unsafe { nat_rust_visit_cell(visitor, block, native_exception, payload) }
+            if let AutoloadLoader::Block(block) = loader {
+                return unsafe { nat_rust_visit_cell(visitor, block, native_exception, payload) };
+            }
+            Status::Ok
         }
     }
 }
 
-/// # Safety
-///
-/// The caller supplies a live autoload context, its initialized native exception
-/// slot, and writable outcome storage. The bridge captures exceptions.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_autoload(
-    load: *mut c_void,
+unsafe fn run_constant_autoload(
+    env: *mut c_void,
+    receiver: Value,
+    owner: *mut c_void,
+    constant: *mut c_void,
+    name: *mut c_void,
+    loader: AutoloadLoader,
     native_exception: *mut c_void,
-    payload: *mut u64,
-) -> Status {
-    let result = || -> RubyResult<u64> {
-        let mut detail = 0;
-        // Recursive lookup must no longer see this registration.
-        let status = unsafe { nat_rust_update_autoload_table(load, false, native_exception, &mut detail) };
-        read_outcome(status, detail)?;
+) -> RubyResult<bool> {
+    let mut detail = 0;
+    // Recursive lookup must no longer see this registration. If another
+    // operation already changed it, the caller re-probes the current table.
+    let status = unsafe { nat_rust_update_autoload_table(owner, name, constant, false, native_exception, &mut detail) };
+    if read_outcome(status, detail)? == 0 {
+        return Ok(false);
+    }
 
-        let status = unsafe { nat_rust_run_autoload(load, native_exception, &mut detail) };
-        let result = read_outcome(status, detail);
-        if result.is_err() {
-            let status = unsafe { nat_rust_update_autoload_table(load, true, native_exception, &mut detail) };
-            read_outcome(status, detail)?;
-        }
-        result
-    }();
-    unsafe { write_outcome(result, payload) }
+    let status = match loader {
+        AutoloadLoader::Block(block) => unsafe {
+            nat_rust_run_autoload_block(env, block, native_exception, &mut detail)
+        },
+        AutoloadLoader::Native(function) => unsafe {
+            nat_rust_call_native_autoload(env, receiver, function, native_exception, &mut detail)
+        },
+    };
+    let result = read_outcome(status, detail);
+    if result.is_err() {
+        let status = unsafe { nat_rust_update_autoload_table(owner, name, constant, true, native_exception, &mut detail) };
+        read_outcome(status, detail)?;
+    }
+    result.map(|_| true)
 }

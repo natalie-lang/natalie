@@ -296,11 +296,10 @@ boundary.
 - Rust probes constant tables directly for lexical, namespace, and top-level
   searches and walks ancestor chains for inherited constants. The bridge
   resolves the namespace and handles diagnostics and autoload callbacks.
-  Rust removes an autoload registration before running its callback. On a
-  checked exit it restores the original entry when the callback left a
-  provisional value, and preserves a replacement registration. The bridge
-  supplies the constant-table lock and invokes the checked Ruby block or
-  native function.
+  Rust unlinks the selected autoload registration under the constant-table
+  lock before running its callback. On a checked exit it restores the original
+  entry when the callback left a provisional value and preserves a replacement
+  registration.
 - Compiled constant reads return checked autoload and `const_missing`
   exits to LLVM so protected regions can run their handlers. Compiled
   and reflected reads share Rust's autoload decision and subsequent probe.
@@ -311,8 +310,9 @@ boundary.
   successful definition.
 - Constant entries place their Rust payload inline in a C++ GC cell. Rust
   initializes and drops the payload and traces its name, value, or autoload
-  references through the collector's visitor. The C++ cell still provides
-  allocation and the native autoload function pointer.
+  references through the collector's visitor. Rust stores and selects both
+  block and native autoload loaders. The bridge allocates cells and invokes
+  the selected loader through its native ABI.
 - Modules own Rust constant tables keyed by interned symbol identity.
   Included modules share their owner's table. A module copy gets its own
   table, with the original constant cells traced from both tables.

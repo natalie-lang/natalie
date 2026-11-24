@@ -42,6 +42,20 @@ Value LlvmFixture_allocate(Env *env, Value self) {
     return self;
 }
 
+static Value llvm_fixture_native_autoload(Env *env, Value self, Args &&, Block *) {
+    auto attempts = env->global_get("$native_autoload_attempts"_s).integer().to_nat_int_t();
+    env->global_set("$native_autoload_attempts"_s, Value::integer(attempts + 1));
+    self.as_module()->const_set("NativeAnswer"_s, Value::integer(42));
+    if (attempts == 0)
+        env->raise("RuntimeError", "native autoload retry");
+    return Value::nil();
+}
+
+Value LlvmFixture_register_native_autoload(Env *env, Value self, Args &&args, Block *) {
+    args.ensure_argc_is(env, 0);
+    return Object::const_set(env, self, "NativeAnswer"_s, llvm_fixture_native_autoload, StringObject::create("native-fixture"));
+}
+
 Value LlvmFixture_fail(Env *env, Value self, Args &&args, Block *block) {
     env->raise("RuntimeError", "native extension failure");
 }

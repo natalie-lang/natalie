@@ -5,28 +5,24 @@
 namespace Natalie {
 
 extern "C" void nat_rust_init_constant(void *, Cell *, uint64_t) noexcept;
-extern "C" void nat_rust_init_autoload(void *, Cell *, Cell *, Cell *) noexcept;
+extern "C" void nat_rust_init_autoload(void *, Cell *, Cell *, Cell *, uintptr_t) noexcept;
 extern "C" void nat_rust_drop_constant(void *) noexcept;
 extern "C" Cell *nat_rust_constant_name(const void *) noexcept;
 extern "C" bool nat_rust_constant_value(const void *, uint64_t *) noexcept;
 extern "C" bool nat_rust_constant_is_private(const void *) noexcept;
 extern "C" bool nat_rust_constant_is_deprecated(const void *) noexcept;
-extern "C" bool nat_rust_constant_needs_load(const void *, bool) noexcept;
-extern "C" Cell *nat_rust_constant_path(const void *) noexcept;
-extern "C" Cell *nat_rust_constant_block(const void *) noexcept;
 extern "C" Rust::Status nat_rust_trace_constant(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
 Constant::Constant(SymbolObject *name, Value value) {
     nat_rust_init_constant(m_data, name, nat_llvm_pack(value));
 }
 
-Constant::Constant(SymbolObject *name, MethodFnPtr fn, StringObject *path)
-    : m_autoload_fn { fn } {
-    nat_rust_init_autoload(m_data, name, nullptr, path);
+Constant::Constant(SymbolObject *name, MethodFnPtr fn, StringObject *path) {
+    nat_rust_init_autoload(m_data, name, nullptr, path, reinterpret_cast<uintptr_t>(fn));
 }
 
 Constant::Constant(SymbolObject *name, Block *block, StringObject *path) {
-    nat_rust_init_autoload(m_data, name, block, path);
+    nat_rust_init_autoload(m_data, name, block, path, 0);
 }
 
 Constant::~Constant() {
@@ -56,73 +52,30 @@ bool Constant::is_deprecated() const {
     return nat_rust_constant_is_deprecated(m_data);
 }
 
-bool Constant::needs_load() const {
-    return nat_rust_constant_needs_load(m_data, m_autoload_fn != nullptr);
-}
+extern "C" bool nat_rust_update_autoload_registration(Rust::Constants **, SymbolObject *, Constant *, bool restore) noexcept;
 
-StringObject *Constant::autoload_path() const {
-    return static_cast<StringObject *>(nat_rust_constant_path(m_data));
-}
-
-struct AutoloadContext {
-    Constant *constant;
-    ModuleObject *owner;
-    Env *env;
-    Value self;
-    Block *block;
-    MethodFnPtr fn;
-};
-
-extern "C" Rust::Status nat_rust_autoload(AutoloadContext *, std::exception_ptr *, uint64_t *) noexcept;
-extern "C" void nat_rust_update_autoload_registration(Rust::Constants **, SymbolObject *, Constant *, bool restore) noexcept;
-
-extern "C" bool nat_rust_constant_cell_has_value(const Constant *constant) noexcept {
-    return constant->value().has_value();
-}
-
-extern "C" Rust::Status nat_rust_update_autoload_table(AutoloadContext *load, bool restore, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
+extern "C" Rust::Status nat_rust_update_autoload_table(ModuleObject *owner, SymbolObject *name, Constant *constant, bool restore, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
         std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        auto &table = load->owner->constants_table();
-        nat_rust_update_autoload_registration(&table, load->constant->name(), load->constant, restore);
-        *payload = NIL_VALUE;
-        return Rust::Status::Ok;
+        return nat_rust_update_autoload_registration(&owner->constants_table(), name, constant, restore) ? 1 : 0;
     },
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_run_autoload(AutoloadContext *load, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_run_autoload_block(Env *env, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
-        if (load->block)
-            return load->block->run_checked(load->env, {}, nullptr, native_exception, payload);
-        assert(load->fn);
-        load->fn(load->env, load->self, {}, nullptr);
-        *payload = NIL_VALUE;
-        return Rust::Status::Ok;
+        return block->run_checked(env, {}, nullptr, native_exception, payload);
     },
         native_exception, payload);
 }
 
-Rust::Status Constant::autoload_checked(Env *env, Value self, ModuleObject *owner, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    auto block = static_cast<Block *>(nat_rust_constant_block(m_data));
-    AutoloadContext load { this, owner, env, self, block, m_autoload_fn };
-    return nat_rust_autoload(&load, native_exception, payload);
-}
-
-extern "C" bool nat_rust_constant_cell_needs_load(const Constant *constant) noexcept {
-    return constant->needs_load();
-}
-
-extern "C" Rust::Status nat_rust_run_constant_autoload(Env *env, uint64_t self, ModuleObject *owner, Constant *constant, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    assert(owner);
-    return constant->autoload_checked(env, nat_llvm_unpack(self), owner, native_exception, payload);
-}
-
-void Constant::autoload(Env *env, Value self, ModuleObject *owner) {
-    std::exception_ptr native_exception;
-    uint64_t payload = NIL_VALUE;
-    auto status = autoload_checked(env, self, owner, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
+extern "C" Rust::Status nat_rust_call_native_autoload(Env *env, uint64_t self, uintptr_t function, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto fn = reinterpret_cast<MethodFnPtr>(function);
+        fn(env, nat_llvm_unpack(self), {}, nullptr);
+        return NIL_VALUE;
+    },
+        native_exception, payload);
 }
 
 void Constant::visit_children(Visitor &visitor) const {
