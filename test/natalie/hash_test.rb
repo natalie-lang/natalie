@@ -668,6 +668,17 @@ describe 'hash' do
   end
 
   describe '#compare_by_identity' do
+    it 'rehashes and finds nil and boolean keys by their tagged identities' do
+      hash = { nil => :nil_key, true => :true_key, false => :false_key }
+      hash.compare_by_identity
+      hash[nil].should == :nil_key
+      hash[true].should == :true_key
+      hash[false].should == :false_key
+      hash[true] = :updated
+      hash.delete(false).should == :false_key
+      hash.values.should == %i[nil_key updated]
+    end
+
     it 'handles equal floats as if having the same identity' do
       h = {}
       h.compare_by_identity

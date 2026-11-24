@@ -13,6 +13,8 @@ extern "C" void nat_rust_hash_table_move(void *, void *) noexcept;
 extern "C" void nat_rust_hash_table_clear(void *) noexcept;
 extern "C" size_t nat_rust_hash_table_len(const void *) noexcept;
 extern "C" size_t nat_rust_hash_table_capacity(const void *) noexcept;
+extern "C" bool nat_rust_hash_table_compares_by_identity(const void *) noexcept;
+extern "C" void nat_rust_hash_table_set_identity(void *, bool) noexcept;
 extern "C" bool nat_rust_hash_table_reserve(void *, size_t, size_t) noexcept;
 struct HashTableHandle {
     HashObject *owner;
@@ -96,17 +98,17 @@ Value HashObject::ruby2_keywords_hash(Env *env, Value hash) {
 
 Value HashObject::compare_by_identity(Env *env) {
     assert_not_frozen(env);
-    this->m_is_comparing_by_identity = true;
+    set_comparing_by_identity(true);
     this->rehash(env);
     return this;
 }
 
 bool HashObject::is_comparing_by_identity() const {
-    if (m_is_comparing_by_identity) {
-        return true;
-    } else {
-        return false;
-    }
+    return nat_rust_hash_table_compares_by_identity(m_table.data);
+}
+
+void HashObject::set_comparing_by_identity(bool enabled) {
+    nat_rust_hash_table_set_identity(m_table.data, enabled);
 }
 
 Optional<Value> HashObject::key_lookup(Env *env, Value key, bool remove) {
@@ -130,11 +132,14 @@ extern "C" size_t nat_rust_hash_key_data_offset(const HashKey *entry) noexcept {
     return entry->data_offset();
 }
 
-extern "C" Rust::Status nat_rust_hash_key_hash(Env *env, HashObject *owner, uint64_t bits, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" bool nat_rust_hash_key_is_numeric(uint64_t bits) noexcept {
+    auto key = nat_llvm_unpack(bits);
+    return key.is_float() || key.is_integer();
+}
+
+extern "C" Rust::Status nat_rust_hash_call_key_hash(Env *env, uint64_t bits, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         auto key = nat_llvm_unpack(bits);
-        if (owner->is_comparing_by_identity() && !key.is_float() && !key.is_integer())
-            return static_cast<uint64_t>(TM::HashKeyHandler<void *>::hash(key.object()));
         return static_cast<uint64_t>(key.send(env, "hash"_s).integer().to_nat_int_t());
     },
         native_exception, payload);
@@ -172,8 +177,8 @@ HashObject::HashObject(ClassObject *klass)
 }
 
 HashObject::HashObject(Env *env, const HashObject &other)
-    : Object { other }
-    , m_is_comparing_by_identity { other.m_is_comparing_by_identity } {
+    : Object { other } {
+    set_comparing_by_identity(other.is_comparing_by_identity());
     nat_rust_hash_copy_default(m_default, other.m_default);
     for (auto node : other) {
         put(env, node.key(), node.val());
@@ -187,7 +192,6 @@ HashObject &HashObject::operator=(HashObject &&other) {
         nat_rust_hash_clear_links(m_key_list, m_key_list->data_offset());
     nat_rust_hash_table_move(m_table.data, other.m_table.data);
     m_key_list = other.m_key_list;
-    m_is_comparing_by_identity = other.m_is_comparing_by_identity;
     nat_rust_hash_copy_default(m_default, other.m_default);
     other.m_key_list = nullptr;
     return *this;
@@ -224,7 +228,7 @@ bool HashObject::store_entry(Env *env, Value key, Value value, bool only_if_abse
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
     assert_not_frozen(env);
-    if (!only_if_absent && !m_is_comparing_by_identity && key.is_string() && !key->is_frozen())
+    if (!only_if_absent && !is_comparing_by_identity() && key.is_string() && !key->is_frozen())
         key = key.as_string()->duplicate(env);
 
     auto handle = HashTableHandle::from(this);
@@ -326,7 +330,7 @@ Value HashObject::square_new(Env *env, ClassObject *klass, Args &&args) {
         if (value.is_hash()) {
             auto hash = HashObject::create(env, *value.as_hash());
             nat_rust_hash_set_default(hash->m_default, NIL_VALUE);
-            hash->m_is_comparing_by_identity = false;
+            hash->set_comparing_by_identity(false);
             hash->m_klass = klass;
             return hash;
         } else {
@@ -473,7 +477,7 @@ Value HashObject::replace(Env *env, Value other) {
     if (this == other_hash)
         return this;
 
-    m_is_comparing_by_identity = other_hash->m_is_comparing_by_identity;
+    set_comparing_by_identity(other_hash->is_comparing_by_identity());
 
     clear(env);
     for (auto node : *other_hash) {
@@ -614,7 +618,7 @@ Value HashObject::iterate(Env *env, Block *block, Iteration iteration) {
 Value HashObject::except(Env *env, Args &&args) {
     HashObject *new_hash = HashObject::create();
     if (is_comparing_by_identity())
-        new_hash->m_is_comparing_by_identity = true;
+        new_hash->set_comparing_by_identity(true);
     for (auto &node : *this) {
         new_hash->put(env, node.key(), node.val());
     }
@@ -787,7 +791,7 @@ Value HashObject::merge_in_place(Env *env, Args &&args, Block *block) {
 Value HashObject::slice(Env *env, Args &&args) {
     auto new_hash = HashObject::create();
     if (is_comparing_by_identity())
-        new_hash->m_is_comparing_by_identity = true;
+        new_hash->set_comparing_by_identity(true);
     for (size_t i = 0; i < args.size(); i++) {
         Value key = args[i];
         auto value = this->get(env, key);
@@ -809,7 +813,7 @@ void HashObject::visit_children(Visitor &visitor) const {
 Value HashObject::compact(Env *env) {
     auto new_hash = HashObject::create();
     nat_rust_hash_copy_default(new_hash->m_default, m_default);
-    new_hash->m_is_comparing_by_identity = m_is_comparing_by_identity;
+    new_hash->set_comparing_by_identity(is_comparing_by_identity());
     for (auto &entry : *this) {
         if (!entry.val().is_nil())
             new_hash->put(env, entry.key(), entry.val());

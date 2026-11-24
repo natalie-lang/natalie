@@ -221,6 +221,7 @@ private:
         KeepIf };
     Value iterate(Env *, Block *, Iteration);
     bool compare_equal(Env *, Value, bool strict);
+    void set_comparing_by_identity(bool);
     friend struct HashIterationHandle;
 
     struct Table {
@@ -230,13 +231,12 @@ private:
         Table &operator=(const Table &) = delete;
 
         // Inline storage for HashTable in src/hash_object.rs.
-        alignas(8) std::byte data[32];
+        alignas(8) std::byte data[40];
     };
 
     HashKey *m_key_list { nullptr };
     Table m_table;
     size_t m_iteration_depth { 0 };
-    bool m_is_comparing_by_identity { false };
     bool m_is_ruby2_keywords_hash { false };
     // Inline storage for HashDefault in src/hash_object.rs.
     alignas(8) std::byte m_default[16];

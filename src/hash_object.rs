@@ -169,9 +169,10 @@ pub(crate) struct HashTable {
     capacity: usize,
     len: usize,
     revision: usize,
+    compare_by_identity: bool,
 }
 
-const _: () = assert!(core::mem::size_of::<HashTable>() <= 32);
+const _: () = assert!(core::mem::size_of::<HashTable>() <= 40);
 const _: () = assert!(core::mem::align_of::<HashTable>() <= 8);
 const DEFAULT_BUCKETS: usize = 32;
 const MAX_BUCKETS: usize = (isize::MAX as usize) / core::mem::size_of::<*mut c_void>();
@@ -194,8 +195,8 @@ fn bucket_capacity(entries: usize) -> Option<usize> {
 }
 
 impl HashTable {
-    fn empty(capacity: usize, revision: usize) -> Self {
-        Self { buckets: core::ptr::null_mut(), capacity, len: 0, revision }
+    fn empty(capacity: usize, revision: usize, compare_by_identity: bool) -> Self {
+        Self { buckets: core::ptr::null_mut(), capacity, len: 0, revision, compare_by_identity }
     }
 
     fn modified(&mut self) {
@@ -265,7 +266,7 @@ impl Drop for HashTable {
 // These entry points use initialized inline storage except for init.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_hash_table_init(table: *mut HashTable) {
-    unsafe { table.write(HashTable::empty(DEFAULT_BUCKETS, 0)) };
+    unsafe { table.write(HashTable::empty(DEFAULT_BUCKETS, 0, false)) };
 }
 
 #[no_mangle]
@@ -279,7 +280,11 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_table_move(
     source: *mut HashTable,
 ) {
     let mut moved = unsafe { source.read() };
-    unsafe { source.write(HashTable::empty(DEFAULT_BUCKETS, moved.revision.wrapping_add(1))) };
+    unsafe {
+        source.write(HashTable::empty(
+            DEFAULT_BUCKETS, moved.revision.wrapping_add(1), moved.compare_by_identity,
+        ))
+    };
     moved.revision = unsafe { (*destination).revision }.wrapping_add(1);
     unsafe {
         destination.drop_in_place();
@@ -291,9 +296,10 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_table_move(
 pub(crate) unsafe extern "C" fn nat_rust_hash_table_clear(table: *mut HashTable) {
     let capacity = unsafe { (*table).capacity };
     let revision = unsafe { (*table).revision }.wrapping_add(1);
+    let compare_by_identity = unsafe { (*table).compare_by_identity };
     unsafe {
         table.drop_in_place();
-        table.write(HashTable::empty(capacity, revision));
+        table.write(HashTable::empty(capacity, revision, compare_by_identity));
     }
 }
 
@@ -305,6 +311,21 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_table_len(table: *const HashTable)
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_hash_table_capacity(table: *const HashTable) -> usize {
     unsafe { (*table).capacity }
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_table_compares_by_identity(
+    table: *const HashTable,
+) -> bool {
+    unsafe { (*table).compare_by_identity }
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_table_set_identity(
+    table: *mut HashTable,
+    enabled: bool,
+) {
+    unsafe { (*table).compare_by_identity = enabled };
 }
 
 #[no_mangle]
@@ -906,7 +927,7 @@ unsafe fn probe(
 
 #[repr(C)]
 pub(crate) struct HashTableHandle {
-    owner: *mut c_void,
+    _owner: *mut c_void,
     table: *mut HashTable,
     head: *mut *mut c_void,
     iteration_depth: *const usize,
@@ -914,9 +935,9 @@ pub(crate) struct HashTableHandle {
 
 extern "C" {
     fn nat_rust_hash_key_data_offset(entry: *const c_void) -> usize;
-    fn nat_rust_hash_key_hash(
+    fn nat_rust_hash_key_is_numeric(key: Value) -> bool;
+    fn nat_rust_hash_call_key_hash(
         env: *mut c_void,
-        owner: *mut c_void,
         key: Value,
         native_exception: *mut c_void,
         payload: *mut u64,
@@ -945,9 +966,17 @@ impl HashTableHandle {
         key: Value,
         native_exception: *mut c_void,
     ) -> RubyResult<usize> {
+        if unsafe { (*self.table).compare_by_identity } && !unsafe { nat_rust_hash_key_is_numeric(key) } {
+            // Mix the tagged identity word. It is the cell address for heap
+            // objects and the identity itself for nil, true, and false.
+            let bits = key.to_bits();
+            let mixed = (bits ^ (bits >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+            let mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d049bb133111eb);
+            return Ok((mixed ^ (mixed >> 31)) as usize);
+        }
         let mut payload = 0;
         let status = unsafe {
-            nat_rust_hash_key_hash(env, self.owner, key, native_exception, &mut payload)
+            nat_rust_hash_call_key_hash(env, key, native_exception, &mut payload)
         };
         read_outcome(status, payload).map(|hash| hash as usize)
     }
