@@ -147,6 +147,29 @@ describe 'Module' do
     end
   end
 
+  describe '#instance_methods' do
+    it 'lists repeated names once and uses the visibility of the effective method' do
+      parent =
+        Class.new do
+          def reflected_hidden = nil
+          def reflected_removed = nil
+          def reflected_shared = nil
+        end
+      mixin = Module.new { def reflected_shared = nil }
+      child =
+        Class.new(parent) do
+          include mixin
+          private :reflected_hidden
+          undef_method :reflected_removed
+        end
+
+      child.instance_methods.grep(/^reflected_/).should == [:reflected_shared]
+      child.private_instance_methods.grep(/^reflected_/).should == [:reflected_hidden]
+      child.instance_methods(false).grep(/^reflected_/).should == []
+      child.private_instance_methods(false).grep(/^reflected_/).should == [:reflected_hidden]
+    end
+  end
+
   describe '#private_methods' do
     mod =
       Module.new do

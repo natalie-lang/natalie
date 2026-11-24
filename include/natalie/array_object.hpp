@@ -191,7 +191,6 @@ public:
     Value rotate_in_place(Env *, Optional<Value>);
     Value select(Env *, Block *);
     Value select_in_place(Env *, Block *);
-    bool select_in_place(std::function<bool(Value &)>);
     Value shift(Env *, Optional<Value>);
     Value slice_in_place(Env *, Value, Optional<Value>);
     Value sort(Env *, Block *);

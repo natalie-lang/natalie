@@ -153,6 +153,9 @@ boundary.
   used by `method_missing`.
 - Module comparisons, `Module#include?`, and `Module#ancestors` use the Rust
   ancestor walk. The bridge reads chain nodes and fills Ruby arrays.
+- Method listings walk the same chain in Rust and select names by their
+  effective visibility. The bridge supplies table cursors, tracks visited
+  symbols by identity, and reuses the normal method lookup.
 - Rust orders lexical, namespace, and top-level constant searches and walks
   ancestor chains for inherited constants. The bridge owns table access,
   constant diagnostics, and autoload callback invocation. Rust removes an

@@ -1,7 +1,6 @@
 #pragma once
 
 #include <assert.h>
-#include <functional>
 #include <string.h>
 
 #include "natalie/constant.hpp"
@@ -164,7 +163,6 @@ public:
     SymbolObject *define_method(Env *, SymbolObject *, Block *);
     SymbolObject *undefine_method(Env *, SymbolObject *);
 
-    void methods(Env *, ArrayObject *, bool = true);
     void define_method(Env *, SymbolObject *, Method *, MethodVisibility);
     MethodInfo find_method(Env *, SymbolObject *, ModuleObject ** = nullptr, const Method * = nullptr, bool * = nullptr);
     MethodInfo find_method(Env *, SymbolObject *, const Method *);
@@ -173,7 +171,6 @@ public:
     Value instance_method(Env *, Value);
     Value public_instance_method(Env *, Value);
 
-    Value instance_methods(Env *, Optional<Value>, std::function<bool(MethodVisibility)>);
     Value instance_methods(Env *, Optional<Value>);
     Value private_instance_methods(Env *, Optional<Value>);
     Value protected_instance_methods(Env *, Optional<Value>);

@@ -133,23 +133,6 @@ void ArrayObject::push_splat(Env *env, Value val) {
     }
 }
 
-bool ArrayObject::select_in_place(std::function<bool(Value &)> predicate) {
-    bool changed { false };
-
-    ArrayObject new_array;
-
-    for (auto &item : *this) {
-        if (predicate(item))
-            new_array.push(item);
-        else
-            changed = true;
-    }
-
-    *this = std::move(new_array);
-
-    return changed;
-}
-
 Value ArrayObject::cycle(Env *env, Optional<Value> count, Block *block) {
     // FIXME: delegating to Enumerable#cycle like this does not have the same semantics as MRI,
     // i.e. one can override Enumerable#cycle in MRI and it won't affect Array#cycle.

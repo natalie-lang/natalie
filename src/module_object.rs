@@ -10,6 +10,21 @@ pub(crate) struct MethodNode {
 }
 
 extern "C" {
+    fn nat_rust_start_method_names(list: *mut c_void, module: *mut c_void);
+    fn nat_rust_next_method_name(list: *mut c_void) -> *mut c_void;
+    fn nat_rust_reflected_method_visibility(
+        list: *mut c_void,
+        name: *mut c_void,
+        visibility: *mut u8,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_append_method_name(
+        result: *mut c_void,
+        name: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_read_ancestor(module: *mut c_void, owner: *mut *mut c_void) -> *mut c_void;
     fn nat_rust_append_ancestor(
         ancestors: *mut c_void,
@@ -45,6 +60,57 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+}
+
+/// # Safety
+///
+/// The caller holds the method-table lock and supplies live list state,
+/// ancestor nodes, a result Array, and writable outcome slots.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_collect_method_names(
+    list: *mut c_void,
+    receiver: *mut c_void,
+    include_super: bool,
+    visibility_mask: u8,
+    result: *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let mut module = receiver;
+    while !module.is_null() {
+        let mut owner = core::ptr::null_mut();
+        let next = unsafe { nat_rust_read_ancestor(module, &mut owner) };
+        // A prepended receiver still owns the table of locally listed names.
+        if module == receiver || !owner.is_null() {
+            unsafe { nat_rust_start_method_names(list, module) };
+            let mut name = unsafe { nat_rust_next_method_name(list) };
+            while !name.is_null() {
+                let mut visibility = 0;
+                let status = unsafe {
+                    nat_rust_reflected_method_visibility(
+                        list, name, &mut visibility, native_exception, payload,
+                    )
+                };
+                if !matches!(status, Status::Ok) {
+                    return status;
+                }
+                if visibility_mask & visibility != 0 {
+                    let status = unsafe {
+                        nat_rust_append_method_name(result, name, native_exception, payload)
+                    };
+                    if !matches!(status, Status::Ok) {
+                        return status;
+                    }
+                }
+                name = unsafe { nat_rust_next_method_name(list) };
+            }
+        }
+        if !include_super {
+            break;
+        }
+        module = next;
+    }
+    Status::Ok
 }
 
 /// # Safety

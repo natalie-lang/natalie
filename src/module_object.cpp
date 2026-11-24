@@ -2,6 +2,7 @@
 #include "natalie/global_env.hpp"
 #include "natalie/rust_runtime.hpp"
 #include "tm/owned_ptr.hpp"
+#include <optional>
 
 namespace Natalie {
 
@@ -584,24 +585,6 @@ SymbolObject *ModuleObject::undefine_method(Env *env, SymbolObject *name) {
     return name;
 }
 
-// supply an empty array and it will be populated with the method names as symbols
-void ModuleObject::methods(Env *env, ArrayObject *array, bool include_super) {
-    for (auto pair : methods_table()) {
-        if (array->include(env, pair.first))
-            continue;
-        array->push(pair.first);
-    }
-    if (!include_super) return;
-    for (ClassObject *p = m_superclass; p; p = p->chain_super()) {
-        if (p->is_origin_hollow()) continue;
-        for (auto pair : p->methods_table()) {
-            if (array->include(env, pair.first))
-                continue;
-            array->push(pair.first);
-        }
-    }
-}
-
 void ModuleObject::define_method(Env *env, SymbolObject *name, Method *method, MethodVisibility visibility) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
@@ -708,40 +691,81 @@ Value ModuleObject::public_instance_method(Env *env, Value name_value) {
     }
 }
 
-Value ModuleObject::instance_methods(Env *env, Optional<Value> include_super_value, std::function<bool(MethodVisibility)> predicate) {
-    bool include_super = !include_super_value || include_super_value->is_truthy();
-    ArrayObject *array = ArrayObject::create();
-    methods(env, array, include_super);
-    array->select_in_place([this, env, predicate](Value &name_value) -> bool {
-        auto name = name_value.as_symbol();
-        auto method_info = find_method(env, name);
-        return method_info.is_defined() && predicate(method_info.visibility());
-    });
-    return array;
+enum ReflectedMethodVisibility : uint8_t {
+    ReflectedPrivate = 1 << static_cast<unsigned>(MethodVisibility::Private),
+    ReflectedProtected = 1 << static_cast<unsigned>(MethodVisibility::Protected),
+    ReflectedPublic = 1 << static_cast<unsigned>(MethodVisibility::Public),
+};
+
+using MethodTable = TM::Hashmap<SymbolObject *, MethodInfo>;
+
+struct MethodList {
+    Env *env;
+    ModuleObject *receiver;
+    TM::Hashmap<SymbolObject *, bool> seen;
+    std::optional<MethodTable::iterator<MethodTable>> cursor;
+};
+
+extern "C" void nat_rust_start_method_names(MethodList *list, ModuleObject *module) noexcept {
+    list->cursor.emplace(module->methods_table().begin());
 }
 
-Value ModuleObject::instance_methods(Env *env, Optional<Value> include_super_value) {
-    return instance_methods(env, include_super_value, [](MethodVisibility visibility) {
-        return visibility == MethodVisibility::Public || visibility == MethodVisibility::Protected;
-    });
+extern "C" SymbolObject *nat_rust_next_method_name(MethodList *list) noexcept {
+    auto *name = list->cursor->key();
+    if (name)
+        ++*list->cursor;
+    return name;
 }
 
-Value ModuleObject::private_instance_methods(Env *env, Optional<Value> include_super_value) {
-    return instance_methods(env, include_super_value, [](MethodVisibility visibility) {
-        return visibility == MethodVisibility::Private;
-    });
+extern "C" Rust::Status nat_rust_reflected_method_visibility(MethodList *list, SymbolObject *name, uint8_t *visibility, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        *visibility = 0;
+        if (!list->seen.get(name)) {
+            list->seen.put(name, true);
+            auto info = list->receiver->find_method(list->env, name);
+            if (info.is_defined())
+                *visibility = 1 << static_cast<unsigned>(info.visibility());
+        }
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
 }
 
-Value ModuleObject::protected_instance_methods(Env *env, Optional<Value> include_super_value) {
-    return instance_methods(env, include_super_value, [](MethodVisibility visibility) {
-        return visibility == MethodVisibility::Protected;
-    });
+extern "C" Rust::Status nat_rust_append_method_name(ArrayObject *result, SymbolObject *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        result->push(name);
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
 }
 
-Value ModuleObject::public_instance_methods(Env *env, Optional<Value> include_super_value) {
-    return instance_methods(env, include_super_value, [](MethodVisibility visibility) {
-        return visibility == MethodVisibility::Public;
-    });
+extern "C" Rust::Status nat_rust_collect_method_names(MethodList *, ModuleObject *, bool include_super, uint8_t visibility, ArrayObject *, std::exception_ptr *, uint64_t *) noexcept;
+
+static Value collect_method_names(Env *env, ModuleObject *module, Optional<Value> inherit, uint8_t visibility) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    auto *result = ArrayObject::create();
+    MethodList list { env, module, {}, {} };
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_collect_method_names(&list, module, !inherit || inherit->is_truthy(), visibility, result, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
+    return result;
+}
+
+Value ModuleObject::instance_methods(Env *env, Optional<Value> inherit) {
+    return collect_method_names(env, this, inherit, ReflectedPublic | ReflectedProtected);
+}
+
+Value ModuleObject::private_instance_methods(Env *env, Optional<Value> inherit) {
+    return collect_method_names(env, this, inherit, ReflectedPrivate);
+}
+
+Value ModuleObject::protected_instance_methods(Env *env, Optional<Value> inherit) {
+    return collect_method_names(env, this, inherit, ReflectedProtected);
+}
+
+Value ModuleObject::public_instance_methods(Env *env, Optional<Value> inherit) {
+    return collect_method_names(env, this, inherit, ReflectedPublic);
 }
 
 extern "C" bool nat_rust_ancestors_include(ModuleObject *, ModuleObject *) noexcept;
