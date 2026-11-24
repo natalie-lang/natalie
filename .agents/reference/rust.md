@@ -178,6 +178,9 @@ boundary.
   definition defaults on the current fiber for the duration of the call.
   The compiler adds the receiver's lexical scope to the invocation when it
   lowers a literal string for `module_eval` or `class_eval`.
+- `instance_eval` and `instance_exec` use the Rust invocation receiver.
+  Rust keeps the captured receiver on the active fiber for the existing
+  method definition and class-variable lookup rules.
 - Method listings walk the same chain in Rust and select names by their
   effective visibility. Rust owns the symbol-keyed method tables, copies
   their entries, and traces their method cells. Included modules share the

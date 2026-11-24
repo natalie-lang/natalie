@@ -4,7 +4,8 @@ use crate::{
     instance_variables::SymbolTable,
     lexical_scope,
     method::{cache_method, cached_method, table_method, MethodCache, MethodTable, TableMethod},
-    read_value_outcome, write_value_outcome, Block, RubyResult, Status, Value,
+    nat_rust_run_block_with_args, read_value_outcome, write_value_outcome, Block, EvalScopeGuard,
+    RubyResult, Status, Value,
 };
 use core::{
     ffi::{c_int, c_void},
@@ -25,30 +26,11 @@ pub(crate) struct ModuleEvalScope {
     defaults: ModuleEvalDefaults,
 }
 
-struct ModuleEvalGuard {
-    slot: *mut *mut ModuleEvalScope,
-    previous: *mut ModuleEvalScope,
-}
-
-impl Drop for ModuleEvalGuard {
-    fn drop(&mut self) {
-        unsafe { self.slot.write(self.previous) };
-    }
-}
-
 extern "C" {
     fn nat_rust_module_eval_slot() -> *mut *mut ModuleEvalScope;
     fn nat_rust_module_eval_no_block(
         env: *mut c_void,
         eval: bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_module_exec_block(
-        env: *mut c_void,
-        receiver: Value,
-        args: *mut c_void,
-        block: *mut c_void,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -130,7 +112,7 @@ pub(crate) unsafe extern "C" fn nat_rust_module_evaluate(
             module_function: false,
         },
     };
-    let _guard = ModuleEvalGuard { slot, previous };
+    let _guard = EvalScopeGuard { slot, previous };
     // The frame stays at this address until the guard unlinks it, including
     // while a Ruby call suspends the current fiber.
     unsafe { slot.write(&raw mut scope) };
@@ -140,7 +122,7 @@ pub(crate) unsafe extern "C" fn nat_rust_module_evaluate(
     } else {
         let mut result = 0;
         let status = unsafe {
-            nat_rust_module_exec_block(env, receiver, args, block, native_exception, &mut result)
+            nat_rust_run_block_with_args(env, receiver, args, block, native_exception, &mut result)
         };
         read_value_outcome(status, result)
     };

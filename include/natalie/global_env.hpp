@@ -18,11 +18,6 @@ extern "C" {
 #include "onigmo.h"
 }
 
-struct InstanceEvalContext {
-    Env *caller_env;
-    Value block_original_self;
-};
-
 class GlobalEnv : public Cell {
 public:
     static GlobalEnv *the() {
@@ -103,11 +98,6 @@ public:
     MethodMissingReason method_missing_reason() const { return m_method_missing_reason; }
     void set_method_missing_reason(MethodMissingReason reason) { m_method_missing_reason = reason; }
 
-    bool instance_evaling() const { return !m_instance_eval_contexts.is_empty(); }
-    void push_instance_eval_context(Env *caller_env, Value block_original_self) { m_instance_eval_contexts.push(InstanceEvalContext { caller_env, block_original_self }); }
-    const InstanceEvalContext &current_instance_eval_context() { return m_instance_eval_contexts.last(); }
-    InstanceEvalContext pop_instance_eval_context() { return m_instance_eval_contexts.pop(); }
-
     bool rescued() const { return m_rescued; }
     void set_rescued(bool rescued) { m_rescued = rescued; }
 
@@ -162,8 +152,6 @@ private:
 
     Env *m_main_env { nullptr };
     MethodMissingReason m_method_missing_reason { MethodMissingReason::Undefined };
-
-    Vector<InstanceEvalContext> m_instance_eval_contexts {};
 
     int m_method_cache_version { 0 };
 

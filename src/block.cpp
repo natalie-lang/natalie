@@ -125,4 +125,8 @@ void Block::copy_fn_pointer_to_method(Method *method) {
     method->set_fn(m_fn, m_checked_fn);
 }
 
+extern "C" Rust::Status nat_rust_run_block_with_args(Env *env, uint64_t receiver, Args *args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return block->run_checked(env, std::move(*args), nullptr, native_exception, payload, nat_llvm_unpack(receiver));
+}
+
 }

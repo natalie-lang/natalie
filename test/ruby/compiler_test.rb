@@ -247,6 +247,55 @@ class CompilerTest < Minitest::Test
     RUBY
   end
 
+  def test_instance_evaluation_rebinds_only_the_invoked_block_and_forwards_keywords
+    assert_program(<<~RUBY, "[true, true]\n[:positional, :keyword, true]\n[:ensured, :exited]\ntrue\n")
+      captured = self
+      receiver = Object.new
+      block = proc do |argument, key: nil|
+        if equal?(receiver)
+          GC.start
+          key ? [argument, key, block.call] : [argument.equal?(receiver), block.call]
+        else
+          equal?(captured)
+        end
+      end
+      p receiver.instance_eval(&block)
+      p receiver.instance_exec(:positional, key: :keyword, &block)
+      events = []
+      result = catch(:finished) do
+        receiver.instance_eval do
+          begin
+            throw :finished, :exited
+          ensure
+            events << :ensured
+          end
+        end
+      end
+      p events << result
+      p block.call
+    RUBY
+  end
+
+  def test_instance_evaluation_scope_does_not_leak_from_a_suspended_fiber
+    assert_program(<<~RUBY, "[true, :inside]\n")
+      receiver = Object.new
+      paused = Fiber.new do
+        receiver.instance_eval do
+          Fiber.yield
+          def inside
+            :inside
+          end
+        end
+      end
+      paused.resume
+      GC.start
+      def outside_instance_evaluation
+      end
+      paused.resume
+      p [Object.private_instance_methods(false).include?(:outside_instance_evaluation), receiver.inside]
+    RUBY
+  end
+
   def test_module_evaluation_preserves_the_reused_block_and_forwards_arguments
     assert_program(<<~RUBY, "[true, true, true, true]\n[true, :positional, :keyword]\n:target\n")
       module EvaluationSource

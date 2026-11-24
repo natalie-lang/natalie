@@ -715,10 +715,9 @@ Value Object::instance_variables(Env *env) {
 }
 
 Value Object::cvar_get(Env *env, SymbolObject *name) {
-    if (GlobalEnv::the()->instance_evaling()) {
+    if (auto original_self = instance_eval_original_self()) {
         // Get class variable in block definition scope
-        auto context = GlobalEnv::the()->current_instance_eval_context();
-        return context.block_original_self->cvar_get_or_raise(env, name);
+        return (*original_self)->cvar_get_or_raise(env, name);
     }
     return cvar_get_or_raise(env, name);
 }
@@ -803,7 +802,7 @@ SymbolObject *Object::define_method(Env *env, Value self, SymbolObject *name, Me
     if (self.is_module())
         return self.as_module()->define_method(env, name, fn, arity, break_point, parameters);
 
-    if (GlobalEnv::the()->instance_evaling())
+    if (instance_eval_original_self())
         return define_singleton_method(env, self, name, fn, arity, break_point);
 
     if (self == GlobalEnv::the()->main_obj())
@@ -817,7 +816,7 @@ SymbolObject *Object::define_method(Env *env, Value self, SymbolObject *name, Bl
     if (self.is_module())
         return self.as_module()->define_method(env, name, block);
 
-    if (GlobalEnv::the()->instance_evaling())
+    if (instance_eval_original_self())
         return define_singleton_method(env, self, name, block);
 
     self.klass()->define_method(env, name, block);
@@ -1152,38 +1151,54 @@ void Object::freeze() {
     if (m_singleton_class) m_singleton_class->freeze();
 }
 
-Value Object::instance_eval(Env *env, Value self, Args &&args, Block *block) {
-    if (block) {
+extern "C" Rust::InstanceEvalScope **nat_rust_instance_eval_slot() noexcept {
+    return FiberObject::current()->instance_eval_slot();
+}
+
+extern "C" uint64_t nat_rust_instance_eval_original_self(const Rust::InstanceEvalScope *) noexcept;
+extern "C" Rust::Status nat_rust_instance_evaluate(Env *, uint64_t receiver, uint64_t original_self, Args *, Block *, std::exception_ptr *, uint64_t *) noexcept;
+
+Optional<Value> Object::instance_eval_original_self() {
+    if (auto *fiber = tl_current_thread ? FiberObject::current() : nullptr) {
+        if (auto *scope = *fiber->instance_eval_slot())
+            return nat_llvm_unpack(nat_rust_instance_eval_original_self(scope));
+    }
+    return {};
+}
+
+Rust::Status Object::instance_eval_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        if (!block) {
+            args.ensure_argc_between(env, 1, 3);
+            env->raise("ArgumentError", "Natalie only supports instance_eval with a block");
+        }
         args.ensure_argc_is(env, 0);
-    }
+        return nat_rust_instance_evaluate(env, nat_llvm_pack(self), nat_llvm_pack(block->self()), nullptr, block, native_exception, payload);
+    },
+        native_exception, payload);
+}
 
-    if (args.size() > 0 || !block) {
-        args.ensure_argc_between(env, 1, 3);
-        env->raise("ArgumentError", "Natalie only supports instance_eval with a block");
-    }
+Rust::Status Object::instance_exec_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        if (!block)
+            env->raise("LocalJumpError", "no block given");
+        return nat_rust_instance_evaluate(env, nat_llvm_pack(self), nat_llvm_pack(block->self()), &args, block, native_exception, payload);
+    },
+        native_exception, payload);
+}
 
-    GlobalEnv::the()->push_instance_eval_context(env->caller(), block->self());
-    block->set_self(self);
-    Defer done_instance_evaling([block]() {
-        auto context = GlobalEnv::the()->pop_instance_eval_context();
-        block->set_self(context.block_original_self);
-    });
-    Value block_args[] = { self };
-    return block->run(env, Args(1, block_args), nullptr);
+Value Object::instance_eval(Env *env, Value self, Args &&args, Block *block) {
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = instance_eval_checked(env, self, std::move(args), block, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value Object::instance_exec(Env *env, Value self, Args &&args, Block *block) {
-    if (!block)
-        env->raise("LocalJumpError", "no block given");
-
-    GlobalEnv::the()->push_instance_eval_context(env->caller(), block->self());
-    block->set_self(self);
-    Defer done_instance_evaling([block]() {
-        auto context = GlobalEnv::the()->pop_instance_eval_context();
-        block->set_self(context.block_original_self);
-    });
-
-    return block->run(env, std::move(args), nullptr);
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = instance_exec_checked(env, self, std::move(args), block, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 void Object::assert_not_frozen(Env *env) {

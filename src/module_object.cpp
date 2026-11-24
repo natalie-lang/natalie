@@ -460,7 +460,7 @@ void ModuleObject::make_method_alias(Env *env, SymbolObject *new_name, SymbolObj
 };
 
 void ModuleObject::method_alias(Env *env, SymbolObject *new_name, SymbolObject *old_name) {
-    if (GlobalEnv::the()->instance_evaling()) {
+    if (Object::instance_eval_original_self()) {
         singleton_class(env, this)->make_method_alias(env, new_name, old_name);
         return;
     }
@@ -539,12 +539,11 @@ Value ModuleObject::cvar_set(Env *env, SymbolObject *name, Value val) {
         return val;
     };
 
-    if (GlobalEnv::the()->instance_evaling()) {
-        auto context = GlobalEnv::the()->current_instance_eval_context();
-        if (context.block_original_self.is_module()) {
-            return set_cvar_in(context.block_original_self.as_module());
+    if (auto original_self = Object::instance_eval_original_self()) {
+        if (original_self->is_module()) {
+            return set_cvar_in(original_self->as_module());
         } else {
-            return set_cvar_in(context.block_original_self.klass());
+            return set_cvar_in(original_self->klass());
         }
     }
 
@@ -1114,13 +1113,6 @@ extern "C" Rust::Status nat_rust_module_eval_no_block(Env *env, bool eval, std::
         if (eval)
             env->raise("ArgumentError", "Natalie only supports module_eval with a block");
         env->raise_local_jump_error(Value::nil(), LocalJumpErrorType::None);
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_module_exec_block(Env *env, uint64_t receiver, Args *args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        return block->run_checked(env, std::move(*args), nullptr, native_exception, payload, nat_llvm_unpack(receiver));
     },
         native_exception, payload);
 }

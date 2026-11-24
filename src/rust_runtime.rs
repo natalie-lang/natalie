@@ -112,6 +112,14 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+    fn nat_rust_run_block_with_args(
+        env: *mut c_void,
+        receiver: Value,
+        args: *mut c_void,
+        block: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_warn_block_overrides_default(
         env: *mut c_void,
         native_exception: *mut c_void,
@@ -123,6 +131,17 @@ struct Block {
     env: *mut c_void,
     block: *mut c_void,
     native_exception: *mut c_void,
+}
+
+struct EvalScopeGuard<T> {
+    slot: *mut *mut T,
+    previous: *mut T,
+}
+
+impl<T> Drop for EvalScopeGuard<T> {
+    fn drop(&mut self) {
+        unsafe { self.slot.write(self.previous) };
+    }
 }
 
 impl Block {

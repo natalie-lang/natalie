@@ -2,7 +2,8 @@ use crate::{
     class_object::{create_singleton_cell, initialize_subclass},
     lexical_scope,
     module_object::{nat_rust_find_in_constant_hierarchy, probe_constant},
-    read_outcome, read_value_outcome, write_value_outcome, RubyResult, Status, Value,
+    nat_rust_run_block_with_args, read_outcome, read_value_outcome, write_value_outcome,
+    Block, EvalScopeGuard, RubyResult, Status, Value,
 };
 use core::ffi::{c_int, c_void};
 use core::mem::MaybeUninit;
@@ -12,6 +13,54 @@ use core::ptr::null_mut;
 struct AllocationTraits {
     singleton: bool,
     requires_initialize: bool,
+}
+
+#[repr(C)]
+pub(crate) struct InstanceEvalScope {
+    original_self: Value,
+}
+
+/// # Safety
+///
+/// The scope must be live on the current fiber.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_instance_eval_original_self(
+    scope: *const InstanceEvalScope,
+) -> Value {
+    unsafe { (*scope).original_self }
+}
+
+/// # Safety
+///
+/// The environment, Ruby values, block, and optional argument frame must stay
+/// live during evaluation. Both outcome slots must be writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_instance_evaluate(
+    env: *mut c_void,
+    receiver: Value,
+    original_self: Value,
+    args: *mut c_void,
+    block: *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let slot = unsafe { nat_rust_instance_eval_slot() };
+    let previous = unsafe { slot.read() };
+    let mut scope = InstanceEvalScope { original_self };
+    let _guard = EvalScopeGuard { slot, previous };
+    unsafe { slot.write(&raw mut scope) };
+
+    let outcome = if args.is_null() {
+        let mut block = unsafe { Block::new(env, block, native_exception) };
+        block.run_with_receiver(&[receiver], Some(receiver))
+    } else {
+        let mut result = 0;
+        let status = unsafe {
+            nat_rust_run_block_with_args(env, receiver, args, block, native_exception, &mut result)
+        };
+        read_value_outcome(status, result)
+    };
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 enum AllocationMode {
@@ -36,6 +85,7 @@ type ResolveScope = unsafe extern "C" fn(
 
 extern "C" {
     fn abort() -> !;
+    fn nat_rust_instance_eval_slot() -> *mut *mut InstanceEvalScope;
     fn nat_rust_read_allocation_traits(klass: Value, traits: *mut AllocationTraits);
     fn nat_rust_allocate_object_cell(
         env: *mut c_void,

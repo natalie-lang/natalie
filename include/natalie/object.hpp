@@ -199,6 +199,9 @@ public:
 
     static Value instance_eval(Env *, Value, Args &&, Block *);
     static Value instance_exec(Env *, Value, Args &&, Block *);
+    static Rust::Status instance_eval_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status instance_exec_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Optional<Value> instance_eval_original_self();
 
     void assert_not_frozen(Env *);
     void assert_not_frozen(Env *, Value);
