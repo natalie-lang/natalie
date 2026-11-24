@@ -37,6 +37,14 @@ enum RubyExit {
 type RubyResult<T> = Result<T, RubyExit>;
 
 extern "C" {
+    fn nat_rust_compare_values(
+        env: *mut c_void,
+        left: Value,
+        right: Value,
+        comparison: Comparison,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_visit_cell(
         visitor: *mut c_void,
         child: *const c_void,
@@ -154,4 +162,88 @@ unsafe fn write_outcome(outcome: RubyResult<u64>, payload: *mut u64) -> Status {
 
 unsafe fn write_value_outcome(outcome: RubyResult<Value>, payload: *mut u64) -> Status {
     unsafe { write_outcome(outcome.map(Value::to_bits), payload) }
+}
+
+#[repr(u8)]
+#[derive(Clone, Copy, PartialEq)]
+enum Comparison {
+    Equal,
+    Eql,
+    Order,
+}
+
+#[repr(C)]
+pub(crate) struct ComparisonFrame {
+    left: *mut c_void,
+    right: *mut c_void,
+    comparison: Comparison,
+    previous: *const ComparisonFrame,
+}
+
+struct ComparisonScope {
+    slot: *mut *const ComparisonFrame,
+    previous: *const ComparisonFrame,
+}
+
+impl Drop for ComparisonScope {
+    fn drop(&mut self) {
+        unsafe { self.slot.write(self.previous) };
+    }
+}
+
+// The slot belongs to the current fiber and contains only frames still on
+// its stack. Nested comparisons can read these immutable frames while the
+// outer comparison calls back into Ruby.
+unsafe fn with_comparison<T>(
+    slot: *mut *const ComparisonFrame,
+    left: *mut c_void,
+    right: *mut c_void,
+    comparison: Comparison,
+    compare: impl FnOnce(bool) -> T,
+) -> T {
+    let previous = unsafe { slot.read() };
+    let mut current = previous;
+    while let Some(frame) = unsafe { current.as_ref() } {
+        if frame.left == left && frame.right == right && frame.comparison == comparison {
+            return compare(true);
+        }
+        current = frame.previous;
+    }
+
+    let frame = ComparisonFrame {
+        left: left,
+        right: right,
+        comparison,
+        previous,
+    };
+    unsafe { slot.write(&frame) };
+    let _scope = ComparisonScope { slot, previous };
+    compare(false)
+}
+
+fn compare_elements(
+    env: *mut c_void,
+    native_exception: *mut c_void,
+    left: Value,
+    right: Value,
+    comparison: Comparison,
+) -> RubyResult<Value> {
+    let mut payload = 0;
+    let status = unsafe {
+        nat_rust_compare_values(env, left, right, comparison, native_exception, &mut payload)
+    };
+    read_value_outcome(status, payload)
+}
+
+fn elements_equal(
+    env: *mut c_void,
+    native_exception: *mut c_void,
+    left: Value,
+    right: Value,
+    comparison: Comparison,
+) -> RubyResult<bool> {
+    if left.to_bits() == right.to_bits() {
+        return Ok(true);
+    }
+    Ok(compare_elements(env, native_exception, left, right, comparison)?.is_truthy())
 }

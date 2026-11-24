@@ -454,6 +454,26 @@ describe 'hash' do
     hash.compact.keys.should == [19, 7]
   end
 
+  it 'keeps suspended equality comparisons separate across fibers' do
+    value = Object.new
+    value.define_singleton_method(:==) do |_other|
+      Fiber.yield(:paused)
+      false
+    end
+    left = { key: value }
+    right = { key: Object.new }
+    first = Fiber.new { left == right }
+    second = Fiber.new { left == right }
+
+    first.resume.should == :paused
+    second.resume.should == :paused
+    GC.start
+    first.resume.should == false
+    second.resume.should == false
+    left[:new] = 2
+    left.keys.should == %i[key new]
+  end
+
   it 'keeps entry keys and replacement values alive through collection' do
     hash =
       Fiber

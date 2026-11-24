@@ -3,6 +3,29 @@
 
 namespace Natalie::Rust {
 
+enum class Comparison : uint8_t { Equal,
+    Eql,
+    Order };
+
+extern "C" Status nat_rust_compare_values(Env *env, uint64_t left, uint64_t right, Comparison comparison, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return capture([&] {
+        SymbolObject *method;
+        switch (comparison) {
+        case Comparison::Equal:
+            method = "=="_s;
+            break;
+        case Comparison::Eql:
+            method = "eql?"_s;
+            break;
+        case Comparison::Order:
+            method = "<=>"_s;
+            break;
+        }
+        return nat_llvm_pack(nat_llvm_unpack(left).send(env, method, { nat_llvm_unpack(right) }));
+    },
+        native_exception, payload);
+}
+
 extern "C" Status nat_rust_visit_cell(Cell::Visitor *visitor, const Cell *child, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return capture_status([&] {
         visitor->visit(child);

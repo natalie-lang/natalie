@@ -529,48 +529,36 @@ Value HashObject::size(Env *env) const {
     return IntegerMethods::from_size_t(env, size());
 }
 
-bool HashObject::eq(Env *env, Value other_value, SymbolObject *method_name) {
-    auto lambda = [&](bool is_recursive) -> bool {
-        if (!other_value.is_hash())
-            return false;
+struct HashIterationHandle {
+    HashObject *owner;
+    HashKey *const *head;
+    size_t *depth;
+    size_t data_offset;
 
-        HashObject *other = other_value.as_hash();
-        if (size() != other->size())
-            return false;
+    static HashIterationHandle from(HashObject *hash) {
+        auto *head = hash->m_key_list;
+        return { hash, &hash->m_key_list, &hash->m_iteration_depth, head ? head->data_offset() : 0 };
+    }
+};
+extern "C" Rust::Status nat_rust_hash_compare_equal(Env *, const HashIterationHandle *, HashObject *, const ComparisonFrame **, bool strict, std::exception_ptr *, uint64_t *) noexcept;
 
-        if (is_recursive)
-            return true;
+bool HashObject::compare_equal(Env *env, Value other, bool strict) {
+    if (!other.is_hash() || size() != other.as_hash()->size())
+        return false;
 
-        for (HashKey &node : *this) {
-            auto other_optional_val = other->get(env, node.key());
-            if (!other_optional_val)
-                return false;
-
-            auto other_val = other_optional_val.value();
-
-            if (node.val() == other_val)
-                continue;
-
-            if (node.val().send(env, method_name, { other_val }).is_falsey())
-                return false;
-        }
-
-        return true;
-    };
-
-    if (!other_value.has_heap_object())
-        return lambda(false);
-
-    TM::PairedRecursionGuard guard { this, other_value.object() };
-    return guard.run(lambda);
+    auto handle = HashIterationHandle::from(this);
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_hash_compare_equal(env, &handle, other.as_hash(), FiberObject::current()->comparison_slot(), strict, &native_exception, &payload);
+    return Rust::unwrap(status, payload, native_exception) != 0;
 }
 
-bool HashObject::eq(Env *env, Value other_value) {
-    return eq(env, other_value, "=="_s);
+bool HashObject::eq(Env *env, Value other) {
+    return compare_equal(env, other, false);
 }
 
-bool HashObject::eql(Env *env, Value other_value) {
-    return eq(env, other_value, "eql?"_s);
+bool HashObject::eql(Env *env, Value other) {
+    return compare_equal(env, other, true);
 }
 
 bool HashObject::gte(Env *env, Value other) {
@@ -618,17 +606,6 @@ Value HashObject::each(Env *env, Block *block) {
     return iterate(env, block, Iteration::Each);
 }
 
-struct HashIterationHandle {
-    HashObject *owner;
-    HashKey *const *head;
-    size_t *depth;
-    size_t data_offset;
-
-    static HashIterationHandle from(HashObject *hash) {
-        auto *head = hash->m_key_list;
-        return { hash, &hash->m_key_list, &hash->m_iteration_depth, head ? head->data_offset() : 0 };
-    }
-};
 extern "C" Rust::Status nat_rust_hash_iterate(Env *, Block *, const HashIterationHandle *, bool pair_as_array, bool delete_truthy, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_hash_delete_iteration_key(Env *env, HashObject *hash, uint64_t key, std::exception_ptr *native_exception, uint64_t *payload) noexcept {

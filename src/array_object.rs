@@ -2,20 +2,13 @@ use crate::args::nat_rust_argument_value;
 use crate::array_storage::{range_width, resolve_index, ArrayStorage, MAX_CAPACITY};
 use crate::bsearch;
 use crate::{
-    read_outcome, read_value_outcome, write_outcome, write_value_outcome, Block, ExceptionScope,
-    RubyExit, RubyResult, Status, Value,
+    compare_elements, elements_equal, read_outcome, read_value_outcome, with_comparison, write_outcome,
+    write_value_outcome, Block, Comparison, ComparisonFrame, ExceptionScope, RubyExit, RubyResult,
+    Status, Value,
 };
 use core::ffi::c_void;
 
 const SMALL_ARRAY_LEN: usize = 16;
-
-#[repr(u8)]
-#[derive(Clone, Copy, PartialEq)]
-enum Comparison {
-    Equal,
-    Eql,
-    Order,
-}
 
 extern "C" {
     fn nat_rust_array_flatten_convert(
@@ -169,14 +162,6 @@ extern "C" {
         array: *const ArrayHandle,
         index: usize,
         value: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_array_compare_elements(
-        env: *mut c_void,
-        left: Value,
-        right: Value,
-        comparison: Comparison,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -1137,55 +1122,6 @@ impl ArrayHandle {
     }
 }
 
-#[repr(C)]
-pub(crate) struct ArrayComparisonFrame {
-    left: *mut c_void,
-    right: *mut c_void,
-    comparison: Comparison,
-    previous: *const ArrayComparisonFrame,
-}
-
-struct ComparisonScope {
-    slot: *mut *const ArrayComparisonFrame,
-    previous: *const ArrayComparisonFrame,
-}
-
-impl Drop for ComparisonScope {
-    fn drop(&mut self) {
-        unsafe { self.slot.write(self.previous) };
-    }
-}
-
-// The slot belongs to the current fiber and contains only frames still on
-// its stack. Nested comparisons can read these immutable frames while the
-// outer comparison calls back into Ruby.
-unsafe fn with_comparison<T>(
-    slot: *mut *const ArrayComparisonFrame,
-    left: &ArrayHandle,
-    right: &ArrayHandle,
-    comparison: Comparison,
-    compare: impl FnOnce(bool) -> T,
-) -> T {
-    let previous = unsafe { slot.read() };
-    let mut current = previous;
-    while let Some(frame) = unsafe { current.as_ref() } {
-        if frame.left == left.owner && frame.right == right.owner && frame.comparison == comparison {
-            return compare(true);
-        }
-        current = frame.previous;
-    }
-
-    let frame = ArrayComparisonFrame {
-        left: left.owner,
-        right: right.owner,
-        comparison,
-        previous,
-    };
-    unsafe { slot.write(&frame) };
-    let _scope = ComparisonScope { slot, previous };
-    compare(false)
-}
-
 fn fetch(
     array: &ArrayHandle,
     block: &mut Block,
@@ -1216,33 +1152,6 @@ fn fetch(
         nat_rust_array_fetch_error(block.env, index, size, block.native_exception, &mut payload)
     };
     read_value_outcome(status, payload)
-}
-
-fn compare_elements(
-    env: *mut c_void,
-    native_exception: *mut c_void,
-    left: Value,
-    right: Value,
-    comparison: Comparison,
-) -> RubyResult<Value> {
-    let mut payload = 0;
-    let status = unsafe {
-        nat_rust_array_compare_elements(env, left, right, comparison, native_exception, &mut payload)
-    };
-    read_value_outcome(status, payload)
-}
-
-fn elements_equal(
-    env: *mut c_void,
-    native_exception: *mut c_void,
-    left: Value,
-    right: Value,
-    comparison: Comparison,
-) -> RubyResult<bool> {
-    if left.to_bits() == right.to_bits() {
-        return Ok(true);
-    }
-    Ok(compare_elements(env, native_exception, left, right, comparison)?.is_truthy())
 }
 
 fn find_association(
@@ -1320,7 +1229,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_compare_equal(
     native_exception: *mut c_void,
     left: *const ArrayHandle,
     right: *const ArrayHandle,
-    slot: *mut *const ArrayComparisonFrame,
+    slot: *mut *const ComparisonFrame,
     strict: bool,
     payload: *mut u64,
 ) -> Status {
@@ -1330,7 +1239,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_compare_equal(
         Ok(false)
     } else {
         unsafe {
-            with_comparison(slot, left, right, comparison, |recursive| {
+            with_comparison(slot, left.owner, right.owner, comparison, |recursive| {
                 if recursive {
                     return Ok(true);
                 }
@@ -1381,12 +1290,12 @@ pub(crate) unsafe extern "C" fn nat_rust_array_compare_order(
     native_exception: *mut c_void,
     left: *const ArrayHandle,
     right: *const ArrayHandle,
-    slot: *mut *const ArrayComparisonFrame,
+    slot: *mut *const ComparisonFrame,
     payload: *mut u64,
 ) -> Status {
     let (left, right) = unsafe { (&*left, &*right) };
     let result = unsafe {
-        with_comparison(slot, left, right, Comparison::Order, |recursive| {
+        with_comparison(slot, left.owner, right.owner, Comparison::Order, |recursive| {
             order(env, native_exception, left, right, recursive)
         })
     };

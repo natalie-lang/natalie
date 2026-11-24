@@ -149,7 +149,6 @@ public:
     Value delete_key(Env *, Value, Block *);
     Value dig(Env *, Args &&);
     Value each(Env *, Block *);
-    bool eq(Env *, Value, SymbolObject *);
     bool eq(Env *, Value);
     bool eql(Env *, Value);
     bool gte(Env *, Value);
@@ -223,6 +222,7 @@ private:
         DeleteIf,
         KeepIf };
     Value iterate(Env *, Block *, Iteration);
+    bool compare_equal(Env *, Value, bool strict);
     friend struct HashIterationHandle;
 
     struct Table {

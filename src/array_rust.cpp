@@ -767,12 +767,8 @@ extern "C" Rust::Status nat_rust_array_fill_store(const ArrayHandle *array, size
         native_exception, payload);
 }
 
-enum class ArrayComparison : uint8_t { Equal,
-    Eql,
-    Order };
-
-extern "C" Rust::Status nat_rust_array_compare_equal(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const ArrayComparisonFrame **, bool strict, uint64_t *) noexcept;
-extern "C" Rust::Status nat_rust_array_compare_order(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const ArrayComparisonFrame **, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_array_compare_equal(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const ComparisonFrame **, bool strict, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_array_compare_order(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const ComparisonFrame **, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_array_find_association(Env *, std::exception_ptr *, const ArrayHandle *, uint64_t needle, size_t column, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_array_find_index(Env *, Block *, std::exception_ptr *, const ArrayHandle *, const uint64_t *needle, bool reverse, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_delete(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t target, uint64_t *payload) noexcept;
@@ -792,29 +788,10 @@ extern "C" Rust::Status nat_rust_array_uniq(Env *, Block *, std::exception_ptr *
 extern "C" Rust::Status nat_rust_array_sort(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_sort_by(Env *, Block *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const ArrayHandle *, uint64_t *payload) noexcept;
 
-extern "C" Rust::Status nat_rust_array_compare_elements(Env *env, uint64_t left, uint64_t right, ArrayComparison comparison, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        SymbolObject *method;
-        switch (comparison) {
-        case ArrayComparison::Equal:
-            method = "=="_s;
-            break;
-        case ArrayComparison::Eql:
-            method = "eql?"_s;
-            break;
-        case ArrayComparison::Order:
-            method = "<=>"_s;
-            break;
-        }
-        return nat_llvm_pack(nat_llvm_unpack(left).send(env, method, { nat_llvm_unpack(right) }));
-    },
-        native_exception, payload);
-}
-
 static bool compare_equal(Env *env, const ArrayHandle &left, const ArrayHandle &right, bool strict) {
     std::exception_ptr native_exception;
     uint64_t payload;
-    auto status = nat_rust_array_compare_equal(env, &native_exception, &left, &right, FiberObject::current()->array_comparison_slot(), strict, &payload);
+    auto status = nat_rust_array_compare_equal(env, &native_exception, &left, &right, FiberObject::current()->comparison_slot(), strict, &payload);
     return Rust::unwrap(status, payload, native_exception) != 0;
 }
 
@@ -852,7 +829,7 @@ Value ArrayObject::cmp(Env *env, Value other) {
     ArrayHandle right_handle { right, &right->m_vector };
     std::exception_ptr native_exception;
     uint64_t payload;
-    auto status = nat_rust_array_compare_order(env, &native_exception, &left_handle, &right_handle, FiberObject::current()->array_comparison_slot(), &payload);
+    auto status = nat_rust_array_compare_order(env, &native_exception, &left_handle, &right_handle, FiberObject::current()->comparison_slot(), &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 

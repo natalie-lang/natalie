@@ -1,8 +1,9 @@
 use crate::args::nat_rust_argument_value;
 use crate::array_object::{fetch_into_array, nat_rust_array_pair};
 use crate::{
-    nat_rust_visit_cell, nat_rust_visit_value, read_outcome, read_value_outcome, write_outcome, write_value_outcome,
-    Block, RubyResult, Status, Value,
+    elements_equal, nat_rust_visit_cell, nat_rust_visit_value, read_outcome, read_value_outcome,
+    with_comparison, write_outcome, write_value_outcome, Block, Comparison, ComparisonFrame,
+    RubyResult, Status, Value,
 };
 use core::ffi::c_void;
 
@@ -462,6 +463,13 @@ pub(crate) struct HashIterationHandle {
 
 struct HashIteration(*mut usize);
 
+impl HashIteration {
+    unsafe fn enter(depth: *mut usize) -> Self {
+        unsafe { depth.write(depth.read().wrapping_add(1)) };
+        Self(depth)
+    }
+}
+
 impl Drop for HashIteration {
     fn drop(&mut self) {
         unsafe { self.0.write(self.0.read().wrapping_sub(1)) };
@@ -506,9 +514,7 @@ unsafe fn iterate(
     handle: &HashIterationHandle,
     mut visit: impl FnMut(Value, Value) -> RubyResult<()>,
 ) -> RubyResult<u64> {
-    let depth = handle.depth;
-    unsafe { depth.write(depth.read().wrapping_add(1)) };
-    let _iteration = HashIteration(depth);
+    let _iteration = unsafe { HashIteration::enter(handle.depth) };
     let mut node = unsafe { handle.head.read() };
     while !node.is_null() {
         let data = unsafe { key_data(node, handle.data_offset) };
@@ -517,6 +523,46 @@ unsafe fn iterate(
         node = unsafe { nat_rust_hash_next_key(head, node, handle.data_offset) };
     }
     Ok(0)
+}
+
+/// # Safety
+///
+/// Both hashes and the environment must stay live. The recursion slot must
+/// belong to the current fiber. Both outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_compare_equal(
+    env: *mut c_void,
+    left: &HashIterationHandle,
+    right: *mut c_void,
+    slot: *mut *const ComparisonFrame,
+    strict: bool,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let comparison = if strict { Comparison::Eql } else { Comparison::Equal };
+    let result = unsafe {
+        with_comparison(slot, left.owner, right, comparison, |recursive| {
+            if recursive {
+                return Ok(true);
+            }
+            let _iteration = HashIteration::enter(left.depth);
+            let mut node = left.head.read();
+            while !node.is_null() {
+                let data = key_data(node, left.data_offset);
+                let key = (*data).key;
+                let Some(peer) = lookup(env, right, key, native_exception)? else {
+                    return Ok(false);
+                };
+                let value = (*data).value;
+                if !elements_equal(env, native_exception, value, peer, comparison)? {
+                    return Ok(false);
+                }
+                node = nat_rust_hash_next_key(left.head.read(), node, left.data_offset);
+            }
+            Ok(true)
+        })
+    };
+    unsafe { write_outcome(result.map(u64::from), payload) }
 }
 
 /// # Safety
