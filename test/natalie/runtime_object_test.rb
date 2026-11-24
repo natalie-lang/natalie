@@ -1,0 +1,316 @@
+require_relative '../spec_helper'
+
+describe 'Object and module runtime behavior' do
+  it 'module function preserves closures and parameter metadata' do
+    -> do
+      module Example
+        offset = 40
+        define_method(:calculate) { |value, increment: 1| offset + value + increment }
+        module_function :calculate
+        class << self
+          alias result calculate
+        end
+      end
+      GC.start
+      p [Example.calculate(1), Example.result(1, increment: 2)]
+      p Example.method(:calculate).parameters
+    end.should output("[42, 43]\n[[:req, :value], [:key, :increment]]\n", '')
+  end
+
+  it 'class and module initializers run blocks and propagate exits' do
+    -> do
+      parent = Class.new
+      klass =
+        Class.new(parent) do |receiver|
+          GC.start
+          p [equal?(receiver), superclass.equal?(parent)]
+          :ignored
+        end
+      mod =
+        Module.new do |receiver|
+          GC.start
+          @initialized = equal?(receiver)
+          :ignored
+        end
+      p [klass.superclass.equal?(parent), mod.instance_variable_get(:@initialized)]
+
+      [Class, Module].each do |type|
+        events = []
+        result =
+          catch(:initializer_exit) do
+            type.new do
+              begin
+                throw :initializer_exit, :exited
+              ensure
+                events << :ensured
+              end
+            end
+          end
+        p events << result
+      end
+    end.should output("[true, true]\n[true, true]\n[:ensured, :exited]\n[:ensured, :exited]\n", '')
+  end
+
+  it 'instance evaluation rebinds only the invoked block and forwards keywords' do
+    -> do
+      captured = self
+      receiver = Object.new
+      block =
+        proc do |argument, key: nil|
+          if equal?(receiver)
+            GC.start
+            key ? [argument, key, block.call] : [argument.equal?(receiver), block.call]
+          else
+            equal?(captured)
+          end
+        end
+      p receiver.instance_eval(&block)
+      p receiver.instance_exec(:positional, key: :keyword, &block)
+      events = []
+      result =
+        catch(:finished) do
+          receiver.instance_eval do
+            begin
+              throw :finished, :exited
+            ensure
+              events << :ensured
+            end
+          end
+        end
+      p events << result
+      p block.call
+    end.should output("[true, true]\n[:positional, :keyword, true]\n[:ensured, :exited]\ntrue\n", '')
+  end
+
+  it 'instance evaluation scope does not leak from a suspended fiber' do
+    -> do
+      receiver = Object.new
+      paused =
+        Fiber.new do
+          receiver.instance_eval do
+            Fiber.yield
+            def inside
+              :inside
+            end
+          end
+        end
+      paused.resume
+      GC.start
+      def outside_instance_evaluation
+      end
+      paused.resume
+      p [Object.private_instance_methods(false).include?(:outside_instance_evaluation), receiver.inside]
+    end.should output("[true, :inside]\n", '')
+  end
+
+  it 'module evaluation preserves the reused block and forwards arguments' do
+    -> do
+      module EvaluationSource
+        VALUE = :lexical
+        BLOCK = proc { [self, VALUE, Module.nesting] }
+      end
+      class EvaluationTarget
+        VALUE = :target
+      end
+
+      block = EvaluationSource::BLOCK
+      within_target = [EvaluationTarget, :lexical, [EvaluationSource]]
+      captured = [EvaluationSource, :lexical, [EvaluationSource]]
+      p [
+          EvaluationTarget.class_eval(&block) == within_target,
+          block.call == captured,
+          EvaluationTarget.module_exec(&block) == within_target,
+          block.call == captured,
+        ]
+      p EvaluationTarget.class_exec(:positional, key: :keyword) { |arg, key:| [equal?(EvaluationTarget), arg, key] }
+      p EvaluationTarget.module_eval('VALUE')
+    end.should output("[true, true, true, true]\n[true, :positional, :keyword]\n:target\n", '')
+  end
+
+  it 'module evaluation restores method defaults after checked exits' do
+    -> do
+      class EvaluationVisibility
+        private
+
+        module_eval do
+          def eval_public
+          end
+        end
+        module_exec do
+          def exec_public
+          end
+        end
+        def outer_private
+        end
+      end
+      p EvaluationVisibility.public_instance_methods(false).sort
+      p EvaluationVisibility.private_instance_methods(false).sort
+
+      %i[module_eval module_exec].each do |operation|
+        target = Class.new
+        catch(:finished) do
+          target.send(operation) do
+            private
+
+            def hidden
+            end
+            throw :finished
+          end
+        end
+        target.send(:define_method, :visible) {}
+        p [target.private_instance_methods(false).sort, target.public_instance_methods(false).sort]
+      end
+    end.should output(
+                 "[:eval_public, :exec_public]\n[:outer_private]\n[[:hidden], [:visible]]\n[[:hidden], [:visible]]\n",
+                 '',
+               )
+  end
+
+  it 'module evaluation keeps method defaults on the current fiber' do
+    -> do
+      %i[module_eval module_exec].each do |operation|
+        target = Class.new
+        paused =
+          Fiber.new do
+            target.send(operation) do
+              private
+
+              Fiber.yield
+              target.module_eval do
+                def nested
+                end
+              end
+              def inside
+              end
+            end
+          end
+        paused.resume
+        GC.start
+        target.send(:define_method, :outside) {}
+        paused.resume
+        p [target.private_instance_methods(false).sort, target.public_instance_methods(false).sort]
+      end
+    end.should output("[[:inside], [:nested, :outside]]\n[[:inside], [:nested, :outside]]\n", '')
+  end
+
+  it 'singleton class operations preserve frozen state and checked exits' do
+    -> do
+      type =
+        Class.new do
+          def inspect
+            GC.start
+            'receiver'
+          end
+        end
+      receiver = type.new.freeze
+      singleton = receiver.singleton_class
+      p [singleton.frozen?, singleton.superclass.equal?(type), singleton.equal?(receiver.singleton_class)]
+
+      operations = [
+        -> { :immediate.singleton_class },
+        -> do
+          class << :immediate
+            raise 'unexpected class body'
+          end
+        end,
+        -> do
+          number = 7
+          def number.marker
+          end
+        end,
+      ]
+      p operations.map { |operation|
+          events = []
+          begin
+            begin
+              operation.call
+            ensure
+              events << :ensured
+            end
+          rescue TypeError
+            events << :type_error
+          end
+          events
+        }
+    end.should output(
+                 "[true, true, true]\n[[:ensured, :type_error], [:ensured, :type_error], [:ensured, :type_error]]\n",
+                 '',
+               )
+  end
+
+  it 'subclasses preserve deep singleton chains and instance types' do
+    -> do
+      class SubclassChainParent < String
+        def self.inherited_method = :class_method
+      end
+      parent_singleton = SubclassChainParent.singleton_class
+      parent_metaclass = parent_singleton.singleton_class
+
+      class SubclassChainChild < SubclassChainParent
+      end
+      anonymous = Class.new(SubclassChainParent)
+      child_singleton = SubclassChainChild.singleton_class
+      child_metaclass = child_singleton.singleton_class
+      GC.start
+
+      p [
+          child_singleton.superclass.equal?(parent_singleton),
+          child_metaclass.superclass.equal?(parent_metaclass),
+          SubclassChainChild.inherited_method,
+          child_metaclass.inspect,
+          SubclassChainChild.new('contents').to_s,
+        ]
+      p [
+          anonymous.name.nil?,
+          anonymous.singleton_class.superclass.equal?(parent_singleton),
+          anonymous.singleton_class.singleton_class.superclass.equal?(parent_metaclass),
+        ]
+    end.should output(
+                 "[true, true, :class_method, \"#<Class:#<Class:SubclassChainChild>>\", \"contents\"]\n[true, true, true]\n",
+                 '',
+               )
+  end
+
+  it 'singleton class traces its attached class' do
+    -> do
+      def build_singleton
+        owner = Class.new(String)
+        owner.class_variable_set(:@@answer, 'retained')
+        singleton = owner.singleton_class
+        owner = nil
+        singleton
+      end
+
+      singleton = build_singleton
+      # Reuse stack frames before forcing a conservative collection.
+      40.times { Class.new(String) }
+      GC.start
+      p [singleton.singleton_class?, singleton.class_variable_get(:@@answer)]
+    end.should output("[true, \"retained\"]\n", '')
+  end
+
+  it 'class and module initializers keep a reused proc receiver' do
+    -> do
+      outer = self
+      checks = []
+      exit_early = false
+      initializer =
+        proc do |receiver|
+          if receiver
+            checks << equal?(receiver)
+            checks << initializer.call
+            throw :initializer_exit, :exited if exit_early
+          else
+            equal?(outer)
+          end
+        end
+
+      Class.new(&initializer)
+      checks << initializer.call
+      exit_early = true
+      checks << catch(:initializer_exit) { Module.new(&initializer) }
+      checks << initializer.call
+      p checks
+    end.should output("[true, true, true, true, true, :exited, true]\n", '')
+  end
+end
