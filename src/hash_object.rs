@@ -475,6 +475,40 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+    fn nat_rust_hash_coerce_pair(
+        env: *mut c_void,
+        value: Value,
+        key: *mut Value,
+        entry_value: *mut Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_hash_store_pair(
+        env: *mut c_void,
+        destination: *mut c_void,
+        key: Value,
+        value: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+}
+
+// The handle and its owning Hash must stay live throughout the callbacks.
+unsafe fn iterate(
+    handle: &HashIterationHandle,
+    mut visit: impl FnMut(Value, Value) -> RubyResult<()>,
+) -> RubyResult<u64> {
+    let depth = handle.depth;
+    unsafe { depth.write(depth.read().wrapping_add(1)) };
+    let _iteration = HashIteration(depth);
+    let mut node = unsafe { handle.head.read() };
+    while !node.is_null() {
+        let data = unsafe { key_data(node, handle.data_offset) };
+        visit(unsafe { (*data).key }, unsafe { (*data).value })?;
+        let head = unsafe { handle.head.read() };
+        node = unsafe { nat_rust_hash_next_key(head, node, handle.data_offset) };
+    }
+    Ok(0)
 }
 
 /// # Safety
@@ -492,33 +526,56 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_iterate(
     payload: *mut u64,
 ) -> Status {
     let mut block = unsafe { Block::new(env, block, native_exception) };
-    let result = (|| {
-        let depth = handle.depth;
-        unsafe { depth.write(depth.read().wrapping_add(1)) };
-        let _iteration = HashIteration(depth);
-        let mut node = unsafe { handle.head.read() };
-        let mut payload = 0;
-        while !node.is_null() {
-            let data = unsafe { key_data(node, handle.data_offset) };
-            let key = unsafe { (*data).key };
-            let value = unsafe { (*data).value };
+    let result = unsafe {
+        iterate(handle, |key, value| {
+            let mut payload = 0;
             if pair_as_array {
-                let status = unsafe { nat_rust_array_pair(key, value, native_exception, &mut payload) };
+                let status = nat_rust_array_pair(key, value, native_exception, &mut payload);
                 let pair = read_value_outcome(status, payload)?;
                 block.run(&[pair])?;
             } else if block.run(&[key, value])?.is_truthy() == delete_truthy {
-                let status = unsafe {
-                    nat_rust_hash_delete_iteration_key(
-                        env, handle.owner, key, native_exception, &mut payload,
-                    )
-                };
+                let status = nat_rust_hash_delete_iteration_key(
+                    env, handle.owner, key, native_exception, &mut payload,
+                );
                 read_outcome(status, payload)?;
             }
-            let head = unsafe { handle.head.read() };
-            node = unsafe { nat_rust_hash_next_key(head, node, handle.data_offset) };
-        }
-        Ok(0)
-    })();
+            Ok(())
+        })
+    };
+    unsafe { write_outcome(result, payload) }
+}
+
+/// # Safety
+///
+/// The handle, both Hash objects, the environment, and the non-null block
+/// must stay live. The destination belongs to this call. Both outcome slots
+/// must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_to_h(
+    env: *mut c_void,
+    block: *mut c_void,
+    handle: &HashIterationHandle,
+    destination: *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let mut block = unsafe { Block::new(env, block, native_exception) };
+    let result = unsafe {
+        iterate(handle, |key, value| {
+            let pair = block.run(&[key, value])?;
+            let mut key = Value::NIL;
+            let mut value = Value::NIL;
+            let mut payload = 0;
+            let status = nat_rust_hash_coerce_pair(
+                env, pair, &mut key, &mut value, native_exception, &mut payload,
+            );
+            read_outcome(status, payload)?;
+            let status = nat_rust_hash_store_pair(
+                env, destination, key, value, native_exception, &mut payload,
+            );
+            read_outcome(status, payload).map(|_| ())
+        })
+    };
     unsafe { write_outcome(result, payload) }
 }
 

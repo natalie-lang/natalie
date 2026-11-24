@@ -553,6 +553,26 @@ describe 'hash' do
     end
   end
 
+  describe '#to_h' do
+    it 'keeps the partial result when pair coercion suspends and changes the source' do
+      hash = { first: 1, second: 2, last: 3 }
+      pair = Object.new
+      pair.define_singleton_method(:to_ary) do
+        hash.delete(:second)
+        hash.delete(:last)
+        Fiber.yield(:paused)
+        [:converted, 2]
+      end
+      fiber = Fiber.new { hash.to_h { |key, _value| key == :first ? [:first, String.new('held')] : pair } }
+
+      fiber.resume.should == :paused
+      GC.start
+      fiber.resume.should == { first: 'held', converted: 2 }
+      hash[:new] = 4
+      hash.keys.should == %i[first new]
+    end
+  end
+
   describe '#replace' do
     it 'does nothing if called with self' do
       h = { foo: 'bar' }

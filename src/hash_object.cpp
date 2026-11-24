@@ -715,6 +715,33 @@ Value HashObject::keep_if(Env *env, Block *block) {
     return iterate(env, block, Iteration::KeepIf);
 }
 
+extern "C" Rust::Status nat_rust_hash_to_h(Env *, Block *, const HashIterationHandle *, HashObject *, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_hash_coerce_pair(Env *env, uint64_t pair, uint64_t *key, uint64_t *value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto result = nat_llvm_unpack(pair);
+        if (!result.is_array() && result.respond_to(env, "to_ary"_s))
+            result = result.to_ary(env);
+        if (!result.is_array())
+            env->raise("TypeError", "wrong element type {} (expected array)", result.klass()->inspect_module());
+        auto array = result.as_array();
+        if (array->size() != 2)
+            env->raise("ArgumentError", "element has wrong array length (expected 2, was {})", array->size());
+        *key = nat_llvm_pack((*array)[0]);
+        *value = nat_llvm_pack((*array)[1]);
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_hash_store_pair(Env *env, HashObject *destination, uint64_t key, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        destination->put(env, nat_llvm_unpack(key), nat_llvm_unpack(value));
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
 Value HashObject::to_h(Env *env, Block *block) {
     if (!block) {
         if (m_klass == GlobalEnv::the()->Hash()) {
@@ -727,23 +754,11 @@ Value HashObject::to_h(Env *env, Block *block) {
     }
 
     auto copy = HashObject::create();
-    Value block_args[2];
-    ++m_iteration_depth;
-    Defer no_longer_iterating([&]() { --m_iteration_depth; });
-    for (auto &node : *this) {
-        block_args[0] = node.key();
-        block_args[1] = node.val();
-        auto result = block->run(env, Args(2, block_args), nullptr);
-        if (!result.is_array() && result.respond_to(env, "to_ary"_s))
-            result = result.to_ary(env);
-        if (!result.is_array())
-            env->raise("TypeError", "wrong element type {} (expected array)", result.klass()->inspect_module());
-        auto result_array = result.as_array();
-        if (result_array->size() != 2)
-            env->raise("ArgumentError", "element has wrong array length (expected 2, was {})", result_array->size());
-        copy->put(env, (*result_array)[0], (*result_array)[1]);
-    }
-
+    HashIterationHandle handle { this, &m_key_list, &m_iteration_depth, m_key_list ? m_key_list->data_offset() : 0 };
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_hash_to_h(env, block, &handle, copy, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
     return copy;
 }
 
