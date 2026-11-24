@@ -754,21 +754,41 @@ Value Object::send(Env *env, SymbolObject *name, Args &&args, Block *block, Meth
     Method *method = find_method(env, name, visibility_at_least, sent_from);
     // TODO: make a copy if has empty keyword hash (unless that's not rare)
     args.pop_empty_keyword_hash();
-    if (method) {
+    if (method)
         return method->call(env, this, std::move(args), block, exit);
-    } else if (KernelModule::respond_to_method(env, this, "method_missing"_s, true)) {
-        return method_missing_send(env, name, std::move(args), block, exit);
-    } else {
-        env->raise_no_method_error(this, name, GlobalEnv::the()->method_missing_reason(), std::move(args));
-    }
+    return Rust::dispatch_missing(env, this, name, std::move(args), block, false, exit);
 }
 
-Value Object::method_missing_send(Env *env, SymbolObject *name, Args &&args, Block *block, Rust::CheckedExit *exit) {
+static Args prepend_missing_name(SymbolObject *name, const Args &args) {
     Vector<Value> new_args(args.size() + 1);
     new_args.push(name);
     for (size_t i = 0; i < args.size(); i++)
         new_args.push(args[i]);
-    return send(env, "method_missing"_s, Args(new_args, args.has_keyword_hash()), block, MethodVisibility::Private, {}, exit);
+    return Args(new_args, args.has_keyword_hash());
+}
+
+Value Object::method_missing_send(Env *env, SymbolObject *name, Args &&args, Block *block, Rust::CheckedExit *exit) {
+    return send(env, "method_missing"_s, prepend_missing_name(name, args), block, MethodVisibility::Private, {}, exit);
+}
+
+extern "C" Rust::Status nat_rust_invoke_method_missing(Env *env, uint64_t bits, SymbolObject *name, Args *args, Block *block, bool immediate, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto receiver = nat_llvm_unpack(bits);
+        Rust::CheckedExit exit;
+        auto result = immediate
+            ? receiver.send(env, "method_missing"_s, prepend_missing_name(name, *args), block, &exit)
+            : receiver->method_missing_send(env, name, std::move(*args), block, &exit);
+        *payload = exit.status == Rust::Status::Ok ? nat_llvm_pack(result) : exit.payload;
+        return exit.status;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_raise_missing_method(Env *env, uint64_t receiver, SymbolObject *name, Args *args, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        env->raise_no_method_error(nat_llvm_unpack(receiver), name, GlobalEnv::the()->method_missing_reason(), std::move(*args));
+    },
+        native_exception, payload);
 }
 
 Value Object::method_missing(Env *env, Value self, Args &&args, Block *block) {

@@ -49,19 +49,20 @@ Value Value::immediate_send(Env *env, SymbolObject *name, Args &&args, Block *bl
     if (!method_info.is_defined()) {
         // FIXME: store missing reason on current thread
         GlobalEnv::the()->set_method_missing_reason(MethodMissingReason::Undefined);
-        if (respond_to(env, "method_missing"_s)) {
-            Vector<Value> new_args(args.size() + 1);
-            new_args.push(name);
-            for (size_t i = 0; i < args.size(); i++)
-                new_args.push(args[i]);
-            return send(env, "method_missing"_s, Args(new_args, args.has_keyword_hash()), block, exit);
-        } else {
-            env->raise_no_method_error(*this, name, GlobalEnv::the()->method_missing_reason(), std::move(args));
-        }
+        return Rust::dispatch_missing(env, *this, name, std::move(args), block, true, exit);
     }
 
     args.pop_empty_keyword_hash();
     return method_info.method()->call(env, *this, std::move(args), block, exit);
+}
+
+extern "C" Rust::Status nat_rust_dispatch_missing(Env *, uint64_t receiver, SymbolObject *, uint64_t hook, Args *, Block *, bool immediate, Rust::CheckedExit *, std::exception_ptr *, uint64_t *) noexcept;
+
+Value Rust::dispatch_missing(Env *env, Value receiver, SymbolObject *name, Args &&args, Block *block, bool immediate, CheckedExit *exit) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_dispatch_missing(env, nat_llvm_pack(receiver), name, nat_llvm_pack("method_missing"_s), &args, block, immediate, exit, &native_exception, &payload);
+    return nat_llvm_unpack(unwrap(status, payload, native_exception));
 }
 
 ClassObject *Value::klass() const {

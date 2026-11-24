@@ -439,6 +439,18 @@ pub(crate) unsafe extern "C" fn nat_rust_finish_method(
         }
     }
 
+    unsafe { forward_checked_exit(status, payload, exit) }
+}
+
+/// # Safety
+///
+/// The payload must be initialized for Ruby exits. A non-null exit slot
+/// must be writable and distinct from the payload.
+pub(crate) unsafe fn forward_checked_exit(
+    status: Status,
+    payload: *mut u64,
+    exit: *mut CheckedExit,
+) -> Status {
     if !exit.is_null() && matches!(status, Status::RubyException | Status::RubyThrow) {
         unsafe {
             exit.write(CheckedExit {

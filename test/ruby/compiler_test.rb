@@ -1002,6 +1002,53 @@ class CompilerTest < Minitest::Test
     RUBY
   end
 
+  def test_missing_dispatch_returns_checked_exits_from_probes_and_handlers
+    code = <<~RUBY
+      require 'natalie/inline'
+      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
+      class DispatchProbe
+        __bind_static_method__ :checked_throw, :LlvmFixture_checked_throw
+        __bind_static_method__ :checked_exception, :LlvmFixture_checked_exception
+      end
+
+      receiver = Object.new
+      def receiver.method_missing(name, value:)
+        yield [name, value]
+      end
+      p catch(:target) {
+        value = DispatchProbe.checked_throw(receiver, :virtual, value: :keyword) do |pair|
+          GC.start
+          throw :target, pair
+        end
+        [:checked, value]
+      }
+      error = DispatchProbe.checked_exception(Object.new, :unavailable)
+      p [error.class, error.name, error.args]
+
+      class MissingReceiver < BasicObject
+        undef_method :method_missing
+        def respond_to_missing?(name, *)
+          ::Kernel.throw :target, [:heap_probe, name]
+        end
+      end
+      p catch(:target) { [:checked, DispatchProbe.checked_throw(MissingReceiver.new, :virtual)] }
+
+      class Integer
+        def respond_to?(name, include_all = false)
+          throw :target, [:immediate_probe, name, include_all] if name == :method_missing
+          super
+        end
+      end
+      p catch(:target) { [:checked, DispatchProbe.checked_throw(1, :virtual)] }
+    RUBY
+    assert_program(code, <<~OUTPUT)
+      [:checked, [:virtual, :keyword]]
+      [NoMethodError, :unavailable, []]
+      [:checked, [:heap_probe, :method_missing]]
+      [:checked, [:immediate_probe, :method_missing, true]]
+    OUTPUT
+  end
+
   def test_respond_to_hooks_return_checked_exits
     code = <<~RUBY
       require 'natalie/inline'

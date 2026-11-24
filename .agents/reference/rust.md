@@ -291,6 +291,10 @@ boundary.
 - Rust applies the visibility rules for `respond_to?` and invokes
   `respond_to_missing?` through checked dispatch. Runtime probes also
   preserve overridden `respond_to?` methods and the BasicObject fallback.
+- Missing-method dispatch uses a shared Rust path for heap objects and
+  immediate values. It preserves their respective hook probes and forwards
+  exits from probes and handlers to checked callers. The native bridge
+  prepends the missing name while preserving keyword arguments and the block.
 - Array and Hash comparisons track the ordered pair and comparison method
   in a Rust stack frame. The current fiber holds the head pointer. Rust
   restores it when the comparison returns or propagates a Ruby exit.

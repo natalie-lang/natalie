@@ -1,6 +1,8 @@
 use crate::{
-    hash_object::nat_rust_hash_ref, kernel_module::respond_to_method, read_value_outcome,
-    write_value_outcome, Status,
+    hash_object::nat_rust_hash_ref,
+    kernel_module::respond_to_method,
+    method::{forward_checked_exit, CheckedExit},
+    read_value_outcome, write_value_outcome, Status,
 };
 use core::ffi::c_void;
 
@@ -56,6 +58,24 @@ impl Value {
 }
 
 extern "C" {
+    fn nat_rust_invoke_method_missing(
+        env: *mut c_void,
+        receiver: Value,
+        name: *mut c_void,
+        args: *mut c_void,
+        block: *mut c_void,
+        immediate: bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_raise_missing_method(
+        env: *mut c_void,
+        receiver: Value,
+        name: *mut c_void,
+        args: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_dig_take_key(env: *mut c_void, args: *mut c_void, has_more: *mut bool) -> Value;
     fn nat_rust_dig_array_lookup(
         env: *mut c_void,
@@ -95,6 +115,55 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+}
+
+/// # Safety
+///
+/// The environment, tagged receiver, symbols, arguments and optional block
+/// must stay live across callbacks. The outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_dispatch_missing(
+    env: *mut c_void,
+    receiver: Value,
+    name: *mut c_void,
+    hook: Value,
+    args: *mut c_void,
+    block: *mut c_void,
+    immediate: bool,
+    exit: *mut CheckedExit,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let result = (|| {
+        let mut result = 0;
+        let has_hook = if immediate {
+            let status = unsafe {
+                nat_rust_value_responds_to(
+                    env, receiver, hook.to_bits() as *mut c_void, true,
+                    native_exception, &mut result,
+                )
+            };
+            read_value_outcome(status, result)?.is_truthy()
+        } else {
+            unsafe { respond_to_method(env, receiver, hook, true, native_exception) }?
+        };
+        let status = if has_hook {
+            unsafe {
+                nat_rust_invoke_method_missing(
+                    env, receiver, name, args, block, immediate, native_exception, &mut result,
+                )
+            }
+        } else {
+            unsafe {
+                nat_rust_raise_missing_method(
+                    env, receiver, name, args, native_exception, &mut result,
+                )
+            }
+        };
+        read_value_outcome(status, result)
+    })();
+    let status = unsafe { write_value_outcome(result, payload) };
+    unsafe { forward_checked_exit(status, payload, exit) }
 }
 
 /// # Safety
