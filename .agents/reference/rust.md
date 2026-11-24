@@ -201,6 +201,9 @@ boundary.
 - `Array#product` stages converted operands in a traced Array. Rust checks
   the combination count, builds rows in order, and yields the completed
   rows for the block form.
+- Rust shares the comparison path for `Array#min`, `Array#max`, and
+  `Array#minmax`. The counted forms rank a private copy of the receiver
+  and keep up to the requested number of results.
 - Rust sorts a private Array copy so comparison cannot invalidate its
   indices. The bridge installs the sorted buffer for `sort!` after success
   and checks whether a comparator froze the receiver. For `sort_by!`, Rust

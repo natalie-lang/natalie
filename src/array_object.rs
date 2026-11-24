@@ -85,6 +85,12 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+    fn nat_rust_array_copy(
+        source: &ArrayHandle,
+        copy: *mut ArrayHandle,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_array_product_size_error(
         env: *mut c_void,
         native_exception: *mut c_void,
@@ -274,6 +280,12 @@ extern "C" {
         left: Value,
         right: Value,
         block_result: *const Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_array_extreme_count_error(
+        env: *mut c_void,
+        count: i64,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -2090,6 +2102,107 @@ fn compare(block: &mut Block, left: Value, right: Value) -> RubyResult<i64> {
         )
     };
     Ok(read_outcome(status, payload)? as i64)
+}
+
+fn extreme(
+    array: &ArrayHandle,
+    count: Value,
+    preferred: core::cmp::Ordering,
+    block: &mut Block,
+) -> RubyResult<Value> {
+    if !count.is_nil() {
+        return ranked_extremes(array, count, preferred, block);
+    }
+
+    let Some(mut best) = array.get(0) else {
+        return Ok(Value::NIL);
+    };
+    let mut index = 1;
+    while let Some(item) = array.get(index) {
+        if compare(block, item, best)?.cmp(&0) == preferred {
+            best = item;
+        }
+        index = index.wrapping_add(1);
+    }
+    Ok(best)
+}
+
+fn ranked_extremes(
+    array: &ArrayHandle,
+    count: Value,
+    preferred: core::cmp::Ordering,
+    block: &mut Block,
+) -> RubyResult<Value> {
+    let mut payload = 0;
+    let status = unsafe {
+        nat_rust_array_index_to_i64(block.env, count, block.native_exception, &mut payload)
+    };
+    let count = read_outcome(status, payload)? as i64;
+    if count < 0 {
+        let status = unsafe {
+            nat_rust_array_extreme_count_error(block.env, count, block.native_exception, &mut payload)
+        };
+        return read_value_outcome(status, payload);
+    }
+    let limit = count as usize;
+    let (ranked, result) = ArrayHandle::create(limit.min(array.len()), block)?;
+    if limit == 0 {
+        return Ok(result);
+    }
+
+    let mut source = ArrayHandle::null();
+    let status = unsafe {
+        nat_rust_array_copy(array, &mut source, block.native_exception, &mut payload)
+    };
+    read_outcome(status, payload)?;
+    let mut index = 0;
+    while let Some(item) = source.get(index) {
+        let mut position = 0;
+        while let Some(candidate) = ranked.get(position) {
+            if compare(block, item, candidate)?.cmp(&0) == preferred {
+                break;
+            }
+            position = position.wrapping_add(1);
+        }
+        if position < limit {
+            let size = ranked.len();
+            let mut slot = if size < limit {
+                ranked.store(block, size, item)?;
+                size
+            } else {
+                let last = size.wrapping_sub(1);
+                // The private Array is full. Discard its lowest-ranked item.
+                unsafe { ranked.replace_in_copy(last, item) };
+                last
+            };
+            while slot > position {
+                let previous = slot.wrapping_sub(1);
+                unsafe { ranked.swap_in_copy(previous, slot) };
+                slot = previous;
+            }
+        }
+        index = index.wrapping_add(1);
+    }
+    Ok(result)
+}
+
+/// # Safety
+///
+/// The environment, Array handle, count, and optional block must stay
+/// live across Ruby calls. Both outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_extreme(
+    env: *mut c_void,
+    block: *mut c_void,
+    native_exception: *mut c_void,
+    array: &ArrayHandle,
+    count: Value,
+    maximum: bool,
+    payload: *mut u64,
+) -> Status {
+    let mut block = unsafe { Block::new(env, block, native_exception) };
+    let preferred = if maximum { core::cmp::Ordering::Greater } else { core::cmp::Ordering::Less };
+    unsafe { write_value_outcome(extreme(array, count, preferred, &mut block), payload) }
 }
 
 fn minmax(array: &ArrayHandle, block: &mut Block) -> RubyResult<Value> {

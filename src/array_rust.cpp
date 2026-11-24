@@ -548,6 +548,8 @@ struct ArrayHandle {
     ArrayStorage *storage;
 
     static ArrayHandle from(ArrayObject *array) { return { array, &array->m_vector }; }
+
+    ArrayHandle copy() const { return from(ArrayObject::create(*storage)); }
 };
 
 Value ArrayObject::initialize_copy(Env *env, Value other) {
@@ -784,6 +786,7 @@ extern "C" Rust::Status nat_rust_array_map_in_place(Env *, Block *, std::excepti
 extern "C" Rust::Status nat_rust_array_filter(Env *, Block *, std::exception_ptr *, const ArrayHandle *, bool keep_truthy, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_filter_in_place(Env *, Block *, std::exception_ptr *, const ArrayHandle *, bool keep_truthy, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_minmax(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
+extern "C" Rust::Status nat_rust_array_extreme(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t count, bool maximum, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_array_uniq(Env *, Block *, std::exception_ptr *, const ArrayHandle *, HashObject *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_sort(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_sort_by(Env *, Block *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const ArrayHandle *, uint64_t *payload) noexcept;
@@ -1104,6 +1107,13 @@ extern "C" Rust::Status nat_rust_array_comparison(Env *env, uint64_t left, uint6
         native_exception, payload);
 }
 
+extern "C" Rust::Status nat_rust_array_extreme_count_error(Env *env, int64_t count, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        env->raise("ArgumentError", "negative size ({})", count);
+    },
+        native_exception, payload);
+}
+
 extern "C" Rust::Status nat_rust_array_sort_less(Env *env, uint64_t left, uint64_t right, const uint64_t *block_result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         if (block_result) {
@@ -1252,6 +1262,21 @@ Value ArrayObject::delete_if(Env *env, Block *block) {
     return filter_array_in_place(env, block, { this, &m_vector }, "delete_if"_s, false, true);
 }
 
+static Value array_extreme(Env *env, const ArrayHandle &array, Optional<Value> count, Block *block, bool maximum) {
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_array_extreme(env, block, &native_exception, &array, nat_llvm_pack(count.value_or(Value::nil())), maximum, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
+Value ArrayObject::min(Env *env, Optional<Value> count, Block *block) {
+    return array_extreme(env, ArrayHandle::from(this), count, block, false);
+}
+
+Value ArrayObject::max(Env *env, Optional<Value> count, Block *block) {
+    return array_extreme(env, ArrayHandle::from(this), count, block, true);
+}
+
 Value ArrayObject::minmax(Env *env, Block *block) {
     std::exception_ptr native_exception;
     uint64_t payload;
@@ -1323,6 +1348,14 @@ extern "C" Rust::Status nat_rust_array_create(size_t capacity, ArrayHandle *hand
         auto *array = ArrayObject::create(capacity);
         *handle = ArrayHandle::from(array);
         return nat_llvm_pack(array);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_array_copy(const ArrayHandle *source, ArrayHandle *copy, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        *copy = source->copy();
+        return Rust::Status::Ok;
     },
         native_exception, payload);
 }

@@ -1824,6 +1824,33 @@ describe 'array' do
     end
   end
 
+  describe 'counted Array extrema' do
+    it 'returns an Array and validates the count on an empty receiver' do
+      [].min(2).should == []
+      [].max(2).should == []
+      -> { [].min(-1) }.should raise_error(ArgumentError)
+      -> { [].max(-1) }.should raise_error(ArgumentError)
+    end
+
+    it 'keeps the original candidates across GC when a comparison clears the receiver' do
+      array = %w[held a later].map { |item| String.new(item) }
+      fiber =
+        Fiber.new do
+          array.max(2) do |left, right|
+            unless array.empty?
+              array.clear
+              Fiber.yield(:paused)
+            end
+            left <=> right
+          end
+        end
+
+      fiber.resume.should == :paused
+      GC.start
+      fiber.resume.should == %w[later held]
+    end
+  end
+
   describe '#clear' do
     it 'should leave an empty array empty' do
       a = []
