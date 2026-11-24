@@ -38,12 +38,16 @@ impl Array {
     }
 }
 
+fn is_truthy(value: u64) -> bool {
+    value != FALSE && value != NIL
+}
+
 fn drop_while(array: Array, block: &mut Block) -> RubyResult<u64> {
     let mut index = 0;
     // The block can mutate the array, so read its current contents each time.
     while let Some(element) = array.get(index) {
         let result = block.run(&[element])?;
-        if result == FALSE || result == NIL {
+        if !is_truthy(result) {
             break;
         }
         // A valid index into an array of machine words is below usize::MAX.
@@ -93,6 +97,39 @@ pub(crate) unsafe extern "C" fn nat_rust_array_map(
 ) -> Status {
     let mut block = unsafe { Block::new(env, block, native_exception) };
     unsafe { write_outcome(map(Array(copy), &mut block).map(|()| 0), payload) }
+}
+
+fn filter(copy: Array, block: &mut Block, keep_truthy: bool) -> RubyResult<u64> {
+    let mut read = 0;
+    let mut write = 0;
+    // Callbacks can mutate the receiver, but only this function sees the copy.
+    while let Some(element) = copy.get(read) {
+        if is_truthy(block.run(&[element])?) == keep_truthy {
+            if read != write {
+                unsafe { nat_rust_array_replace_element(copy.0, write, element) };
+            }
+            write = write.wrapping_add(1);
+        }
+        read = read.wrapping_add(1);
+    }
+    Ok(write as u64)
+}
+
+/// # Safety
+///
+/// The runtime must provide a live environment, block and private array copy,
+/// initialized native exception storage, and writable storage for the payload.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_filter(
+    env: *mut c_void,
+    block: *mut c_void,
+    native_exception: *mut c_void,
+    copy: *mut c_void,
+    keep_truthy: bool,
+    payload: *mut u64,
+) -> Status {
+    let mut block = unsafe { Block::new(env, block, native_exception) };
+    unsafe { write_outcome(filter(Array(copy), &mut block, keep_truthy), payload) }
 }
 
 fn compare(block: &mut Block, left: u64, right: u64) -> RubyResult<i64> {

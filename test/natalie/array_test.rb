@@ -1107,6 +1107,15 @@ describe 'array' do
   end
 
   describe '#select' do
+    it 'retains selected heap values while later callbacks run GC' do
+      result =
+        [nil, String.new('keep'), false, String.new('also keep')].select do |value|
+          GC.start
+          value
+        end
+      result.should == ['keep', 'also keep']
+    end
+
     it 'returns a new array containing items for which the block yielded true' do
       [1, 2, 3, 4].select { |i| i % 2 == 0 }.should == [2, 4]
     end
@@ -1119,6 +1128,20 @@ describe 'array' do
   end
 
   describe '#reject' do
+    it 'propagates a block break after filtering has started' do
+      visited = []
+      result =
+        [1, 2, 3].reject do |value|
+          break :finished if value == 2
+
+          false
+        ensure
+          visited << value
+        end
+      result.should == :finished
+      visited.should == [1, 2]
+    end
+
     it 'returns a new array containing items for which the block yielded false' do
       [1, 2, 3, 4].reject { |i| i % 2 == 0 }.should == [1, 3]
     end

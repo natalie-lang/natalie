@@ -7,6 +7,7 @@ namespace Natalie {
 
 extern "C" Rust::Status nat_rust_array_drop_while(Env *, Block *, std::exception_ptr *, ArrayObject *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_map(Env *, Block *, std::exception_ptr *, ArrayObject *, uint64_t *payload) noexcept;
+extern "C" Rust::Status nat_rust_array_filter(Env *, Block *, std::exception_ptr *, ArrayObject *, bool keep_truthy, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_minmax(Env *, Block *, std::exception_ptr *, ArrayObject *, uint64_t *payload) noexcept;
 
 extern "C" bool nat_rust_array_get(ArrayObject *array, size_t index, uint64_t *value) noexcept {
@@ -62,6 +63,34 @@ Value ArrayObject::map(Env *env, Block *block) {
     auto status = nat_rust_array_map(env, block, &native_exception, copy, &payload);
     Rust::unwrap(status, payload, native_exception);
     return copy;
+}
+
+static Value filter_array(Env *env, Block *block, ArrayObject *copy, bool keep_truthy) {
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_array_filter(env, block, &native_exception, copy, keep_truthy, &payload);
+    auto size = Rust::unwrap(status, payload, native_exception);
+    if (size < copy->size())
+        copy->truncate(size);
+    return copy;
+}
+
+Value ArrayObject::select(Env *env, Block *block) {
+    if (!block) {
+        Block *size_block = Block::create(*env, this, ArrayObject::size_fn, 0);
+        return send(env, "enum_for"_s, { "select"_s }, size_block);
+    }
+
+    return filter_array(env, block, ArrayObject::create(m_vector), true);
+}
+
+Value ArrayObject::reject(Env *env, Block *block) {
+    if (!block) {
+        Block *size_block = Block::create(*env, this, ArrayObject::size_fn, 0);
+        return send(env, "enum_for"_s, { "reject"_s }, size_block);
+    }
+
+    return filter_array(env, block, ArrayObject::create(m_vector), false);
 }
 
 Value ArrayObject::minmax(Env *env, Block *block) {
