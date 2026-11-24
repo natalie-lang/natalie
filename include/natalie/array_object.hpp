@@ -142,9 +142,9 @@ public:
     Value difference(Env *, Args &&);
     Value dig(Env *, Args &&);
     Value drop(Env *, Value);
-    Value drop_while(Env *, Block *);
-    Value each(Env *, Block *);
-    Value each_index(Env *, Block *);
+    static Rust::Status drop_while_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status each_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status each_index_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     bool eq(Env *, Value);
     bool eql(Env *, Value);
     Value fetch(Env *, Value, Optional<Value>, Block *);
@@ -184,7 +184,7 @@ public:
     Value reject(Env *, Block *);
     Value reject_in_place(Env *, Block *);
     Value reverse(Env *);
-    Value reverse_each(Env *, Block *);
+    static Rust::Status reverse_each_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value reverse_in_place(Env *);
     Value rindex(Env *, Optional<Value>, Block *);
     Value rotate(Env *, Optional<Value>);

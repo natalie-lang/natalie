@@ -1002,6 +1002,41 @@ class CompilerTest < Minitest::Test
     RUBY
   end
 
+  def test_native_array_traversal_returns_checked_block_exits
+    code = <<~RUBY
+      require 'natalie/inline'
+      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
+      class DispatchProbe
+        __bind_static_method__ :checked_throw, :LlvmFixture_checked_throw
+      end
+
+      array = [0, 1, 2]
+      def array.enum_for(name)
+        throw :target, [name, block_given?]
+      end
+
+      [:each, :each_index, :reverse_each, :drop_while].each do |method|
+        visited = []
+        result = catch(:target) do
+          value = DispatchProbe.checked_throw(array, method) do |item|
+            visited << item
+            throw :target, :stopped if item == 1
+            true
+          end
+          [:checked, value]
+        end
+        enum = catch(:target) { [:checked, DispatchProbe.checked_throw(array, method)] }
+        p [result, visited, enum]
+      end
+    RUBY
+    assert_program(code, <<~OUTPUT)
+      [[:checked, :stopped], [0, 1], [:checked, [:each, true]]]
+      [[:checked, :stopped], [0, 1], [:checked, [:each_index, true]]]
+      [[:checked, :stopped], [2, 1], [:checked, [:reverse_each, true]]]
+      [[:checked, :stopped], [0, 1], [:checked, [:drop_while, false]]]
+    OUTPUT
+  end
+
   def test_native_array_map_returns_checked_block_exits
     code = <<~RUBY
       require 'natalie/inline'

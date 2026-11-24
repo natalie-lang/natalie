@@ -9,15 +9,22 @@ use crate::{
     Block, Comparison, RecursionFrame, RubyExit, RubyResult, Status, Value,
     ORDERED_HASH_SEED,
 };
-use core::ffi::c_void;
+use core::ffi::{c_char, c_void};
 
 const SMALL_ARRAY_LEN: usize = 16;
 
 extern "C" {
-    fn nat_rust_array_map_enumerator(
+    fn nat_rust_array_enumerator(
         env: *mut c_void,
         array: *mut c_void,
-        in_place: bool,
+        name: *const c_char,
+        sized: bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_array_copy_tail(
+        array: &ArrayHandle,
+        offset: u64,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -1851,16 +1858,16 @@ pub(crate) unsafe extern "C" fn nat_rust_array_fetch_values(
     unsafe { write_outcome(result, payload) }
 }
 
-fn each(array: &ArrayHandle, block: &mut Block) -> RubyResult<u64> {
+fn each(array: &ArrayHandle, block: &mut Block) -> RubyResult<()> {
     let mut index = 0;
     while let Some(element) = array.get(index) {
         block.run(&[element])?;
         index = index.wrapping_add(1);
     }
-    Ok(0)
+    Ok(())
 }
 
-fn each_index(array: &ArrayHandle, block: &mut Block) -> RubyResult<u64> {
+fn each_index(array: &ArrayHandle, block: &mut Block) -> RubyResult<()> {
     let mut index = 0;
     while index < array.len() {
         // The backing buffer stores at least one machine word per index,
@@ -1868,10 +1875,10 @@ fn each_index(array: &ArrayHandle, block: &mut Block) -> RubyResult<u64> {
         block.run(&[Value::from_nonnegative_fixnum(index)])?;
         index = index.wrapping_add(1);
     }
-    Ok(0)
+    Ok(())
 }
 
-fn reverse_each(array: &ArrayHandle, block: &mut Block) -> RubyResult<u64> {
+fn reverse_each(array: &ArrayHandle, block: &mut Block) -> RubyResult<()> {
     let mut remaining = array.len();
     while remaining != 0 {
         remaining = remaining.wrapping_sub(1);
@@ -1882,55 +1889,7 @@ fn reverse_each(array: &ArrayHandle, block: &mut Block) -> RubyResult<u64> {
         // A block can delete unread elements. Growth leaves the cursor alone.
         remaining = remaining.min(array.len());
     }
-    Ok(0)
-}
-
-/// # Safety
-///
-/// The runtime must provide a live environment, block, and ArrayHandle, initialized
-/// native exception storage, and writable storage for the returned payload.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_each(
-    env: *mut c_void,
-    block: *mut c_void,
-    native_exception: *mut c_void,
-    array: *const ArrayHandle,
-    payload: *mut u64,
-) -> Status {
-    let mut block = unsafe { Block::new(env, block, native_exception) };
-    unsafe { write_outcome(each(&*array, &mut block), payload) }
-}
-
-/// # Safety
-///
-/// The runtime must provide a live environment, block, and ArrayHandle, initialized
-/// native exception storage, and writable storage for the returned payload.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_each_index(
-    env: *mut c_void,
-    block: *mut c_void,
-    native_exception: *mut c_void,
-    array: *const ArrayHandle,
-    payload: *mut u64,
-) -> Status {
-    let mut block = unsafe { Block::new(env, block, native_exception) };
-    unsafe { write_outcome(each_index(&*array, &mut block), payload) }
-}
-
-/// # Safety
-///
-/// The runtime must provide a live environment, block, and ArrayHandle, initialized
-/// native exception storage, and writable storage for the returned payload.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_reverse_each(
-    env: *mut c_void,
-    block: *mut c_void,
-    native_exception: *mut c_void,
-    array: *const ArrayHandle,
-    payload: *mut u64,
-) -> Status {
-    let mut block = unsafe { Block::new(env, block, native_exception) };
-    unsafe { write_outcome(reverse_each(&*array, &mut block), payload) }
+    Ok(())
 }
 
 fn drop_while(array: &ArrayHandle, block: &mut Block) -> RubyResult<u64> {
@@ -1947,20 +1906,62 @@ fn drop_while(array: &ArrayHandle, block: &mut Block) -> RubyResult<u64> {
     Ok(index as u64)
 }
 
+// Keep the discriminants in sync with ArrayTraversal in the C++ bridge.
+#[repr(u8)]
+#[allow(dead_code)] // The native bindings supply the variants.
+pub(crate) enum ArrayTraversal {
+    Each,
+    EachIndex,
+    ReverseEach,
+    DropWhile,
+}
+
 /// # Safety
 ///
-/// The runtime must provide a live environment, block, and ArrayHandle, initialized
-/// native exception storage, and writable storage for the returned payload.
+/// The environment and array handle must stay live across callbacks. A
+/// non-null block must be live and both outcome slots must be valid.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_drop_while(
+pub(crate) unsafe extern "C" fn nat_rust_array_traverse(
     env: *mut c_void,
     block: *mut c_void,
     native_exception: *mut c_void,
     array: *const ArrayHandle,
+    traversal: ArrayTraversal,
     payload: *mut u64,
 ) -> Status {
+    let array = unsafe { &*array };
+    if block.is_null() {
+        let (name, sized) = match traversal {
+            ArrayTraversal::Each => (c"each", true),
+            ArrayTraversal::EachIndex => (c"each_index", true),
+            ArrayTraversal::ReverseEach => (c"reverse_each", true),
+            ArrayTraversal::DropWhile => (c"drop_while", false),
+        };
+        return unsafe {
+            nat_rust_array_enumerator(
+                env, array.owner, name.as_ptr(), sized, native_exception, payload,
+            )
+        };
+    }
+
     let mut block = unsafe { Block::new(env, block, native_exception) };
-    unsafe { write_outcome(drop_while(&*array, &mut block), payload) }
+    let result = (|| {
+        match traversal {
+            ArrayTraversal::Each => each(array, &mut block)?,
+            ArrayTraversal::EachIndex => each_index(array, &mut block)?,
+            ArrayTraversal::ReverseEach => reverse_each(array, &mut block)?,
+            ArrayTraversal::DropWhile => {
+                let offset = drop_while(array, &mut block)?;
+                let mut tail = 0;
+                let status = unsafe {
+                    nat_rust_array_copy_tail(array, offset, native_exception, &mut tail)
+                };
+                return read_value_outcome(status, tail);
+            }
+        }
+        Ok(Value::from_bits(array.owner as u64))
+    })();
+    unsafe { write_value_outcome(result, payload) }
 }
 
 fn map(copy: &ArrayHandle, block: &mut Block) -> RubyResult<()> {
@@ -2000,8 +2001,11 @@ pub(crate) unsafe extern "C" fn nat_rust_array_map(
 ) -> Status {
     let array = unsafe { &*array };
     if block.is_null() {
+        let name = if in_place { c"map!" } else { c"map" };
         return unsafe {
-            nat_rust_array_map_enumerator(env, array.owner, in_place, native_exception, payload)
+            nat_rust_array_enumerator(
+                env, array.owner, name.as_ptr(), true, native_exception, payload,
+            )
         };
     }
 

@@ -258,6 +258,10 @@ boundary.
 - The checked `Array#map` and `Array#map!` bindings return block exits in
   Rust. Rust selects the sized enumerator, private copy, or in-place path
   and returns the resulting array through the same checked binding.
+- `Array#each`, `each_index`, `reverse_each`, and `drop_while` also return
+  checked block exits. The traversal and map bindings share checked
+  `enum_for` dispatch. Only the enumerators that report a size receive a
+  size block.
 - Array and Hash comparisons track the ordered pair and comparison method
   in a Rust stack frame. The current fiber holds the head pointer. Rust
   restores it when the comparison returns or propagates a Ruby exit.

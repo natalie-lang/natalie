@@ -2,6 +2,7 @@
 #include "natalie/integer_methods.hpp"
 #include "natalie/llvm_runtime.hpp"
 #include "natalie/rust_runtime.hpp"
+#include <cstring>
 #include <tm/hashmap.hpp>
 
 namespace Natalie {
@@ -550,6 +551,7 @@ struct ArrayHandle {
     static ArrayHandle from(ArrayObject *array) { return { array, &array->m_vector }; }
 
     ArrayHandle copy() const { return from(ArrayObject::create(*storage)); }
+    Value copy_tail(uint64_t offset) const { return owner->copy_portion(offset, ArrayPortion::Drop); }
 };
 
 Value ArrayObject::initialize_copy(Env *env, Value other) {
@@ -777,10 +779,14 @@ extern "C" Rust::Status nat_rust_array_delete(Env *, Block *, std::exception_ptr
 extern "C" Rust::Status nat_rust_array_bsearch(Env *, Block *, std::exception_ptr *, const ArrayHandle *, bool return_index, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_fetch(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t index, const uint64_t *default_value, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_fetch_values(Env *, Block *, std::exception_ptr *, const ArrayHandle *, ArrayObject *, const Args *, size_t count, uint64_t *payload) noexcept;
-extern "C" Rust::Status nat_rust_array_each(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
-extern "C" Rust::Status nat_rust_array_each_index(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
-extern "C" Rust::Status nat_rust_array_reverse_each(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
-extern "C" Rust::Status nat_rust_array_drop_while(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
+enum class ArrayTraversal : uint8_t {
+    Each,
+    EachIndex,
+    ReverseEach,
+    DropWhile,
+};
+
+extern "C" Rust::Status nat_rust_array_traverse(Env *, Block *, std::exception_ptr *, const ArrayHandle *, ArrayTraversal, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_map(Env *, Block *, std::exception_ptr *, const ArrayHandle *, bool in_place, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_filter(Env *, Block *, std::exception_ptr *, const ArrayHandle *, bool keep_truthy, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_filter_in_place(Env *, Block *, std::exception_ptr *, const ArrayHandle *, bool keep_truthy, uint64_t *payload) noexcept;
@@ -1139,50 +1145,41 @@ extern "C" Rust::Status nat_rust_array_pair(uint64_t first, uint64_t second, std
         native_exception, payload);
 }
 
-static Value iterate_array(Env *env, Block *block, const ArrayHandle &handle, SymbolObject *name, decltype(&nat_rust_array_each) iterate) {
-    auto *array = handle.owner;
-    if (!block) {
-        auto *size_block = Block::create(*env, array, ArrayObject::size_fn, 0);
-        return array->send(env, "enum_for"_s, { name }, size_block);
-    }
-
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = iterate(env, block, &native_exception, &handle, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    return array;
-}
-
-Value ArrayObject::each(Env *env, Block *block) {
-    return iterate_array(env, block, { this, &m_vector }, "each"_s, nat_rust_array_each);
-}
-
-Value ArrayObject::each_index(Env *env, Block *block) {
-    return iterate_array(env, block, { this, &m_vector }, "each_index"_s, nat_rust_array_each_index);
-}
-
-Value ArrayObject::reverse_each(Env *env, Block *block) {
-    return iterate_array(env, block, { this, &m_vector }, "reverse_each"_s, nat_rust_array_reverse_each);
-}
-
-Value ArrayObject::drop_while(Env *env, Block *block) {
-    if (!block)
-        return send(env, "enum_for"_s, { "drop_while"_s });
-
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    ArrayHandle handle { this, &m_vector };
-    auto status = nat_rust_array_drop_while(env, block, &native_exception, &handle, &payload);
-    auto offset = Rust::unwrap(status, payload, native_exception);
-    return copy_portion(offset, ArrayPortion::Drop);
-}
-
-extern "C" Rust::Status nat_rust_array_map_enumerator(Env *env, ArrayObject *array, bool in_place, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+static Rust::Status traverse_array(Env *env, Value self, const Args &args, Block *block, ArrayTraversal traversal, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
-        auto *size_block = Block::create(*env, array, ArrayObject::size_fn, 0);
+        args.ensure_argc_is(env, 0);
+        auto handle = ArrayHandle::from(self.as_array());
+        return nat_rust_array_traverse(env, block, native_exception, &handle, traversal, payload);
+    },
+        native_exception, payload);
+}
+
+Rust::Status ArrayObject::each_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return traverse_array(env, self, args, block, ArrayTraversal::Each, native_exception, payload);
+}
+
+Rust::Status ArrayObject::each_index_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return traverse_array(env, self, args, block, ArrayTraversal::EachIndex, native_exception, payload);
+}
+
+Rust::Status ArrayObject::reverse_each_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return traverse_array(env, self, args, block, ArrayTraversal::ReverseEach, native_exception, payload);
+}
+
+Rust::Status ArrayObject::drop_while_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return traverse_array(env, self, args, block, ArrayTraversal::DropWhile, native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_array_copy_tail(const ArrayHandle *array, uint64_t offset, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(array->copy_tail(offset)); }, native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_array_enumerator(Env *env, ArrayObject *array, const char *name, bool sized, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto *size_block = sized ? Block::create(*env, array, ArrayObject::size_fn, 0) : nullptr;
         Rust::CheckedExit exit;
         Value self { array };
-        auto result = self.send(env, "enum_for"_s, Args { in_place ? "map!"_s : "map"_s }, size_block, &exit);
+        auto result = self.send(env, "enum_for"_s, Args { SymbolObject::intern({ name, std::strlen(name) }) }, size_block, &exit);
         *payload = exit.status == Rust::Status::Ok ? nat_llvm_pack(result) : exit.payload;
         return exit.status;
     },
