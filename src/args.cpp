@@ -116,25 +116,37 @@ ArrayObject *Args::to_array(bool include_keyword_hash) const {
     return ArrayObject::create(size(include_keyword_hash), tl_current_arg_stack->data() + m_cursor.start);
 }
 
+extern "C" Rust::Status nat_rust_project_block_args(Env *, size_t start, size_t count, ssize_t min, ssize_t max, bool spread, bool as_method, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_materialize_block_args(Env *env, size_t start, size_t count, bool unpack, size_t *len, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto array = unpack
+            ? to_ary(env, tl_current_arg_stack->at(start), true)->duplicate(env).as_array()
+            : ArrayObject::create(count, tl_current_arg_stack->data() + start);
+        *len = array->size();
+        return nat_llvm_pack(array);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_resize_block_args(Env *env, uint64_t receiver, size_t target, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto array = nat_llvm_unpack(receiver).as_array();
+        auto size = array->size();
+        if (target < size)
+            array->truncate(target);
+        else
+            array->fill(env, Value::nil(), Value::integer(size), Value::integer(target - size), nullptr);
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
 ArrayObject *Args::to_array_for_block(Env *env, ssize_t min_count, ssize_t max_count, bool spread, bool include_keyword_hash) const {
-    if (env->method())
-        return to_array(include_keyword_hash);
-    auto count = size(include_keyword_hash);
-    if (count == 1 && spread) {
-        auto ary = to_ary(env, at(0), true)->duplicate(env).as_array();
-        ssize_t ary_count = ary->size();
-        if (max_count != -1 && ary_count > max_count)
-            ary->truncate(max_count);
-        else if (ary_count < min_count)
-            ary->fill(env, Value::nil(), Value::integer(ary->size()), Value::integer(min_count - ary->size()), nullptr);
-        return ary;
-    }
-    auto len = max_count >= 0 ? std::min(count, (size_t)max_count) : count;
-    auto ary = ArrayObject::create(len, tl_current_arg_stack->data() + m_cursor.start);
-    ssize_t ary_count = ary->size();
-    if (ary_count < min_count)
-        ary->fill(env, Value::nil(), Value::integer(ary->size()), Value::integer(min_count - ary->size()), nullptr);
-    return ary;
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = nat_rust_project_block_args(env, m_cursor.start, size(include_keyword_hash), min_count, max_count, spread, env->method() != nullptr, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_array();
 }
 
 static Vector<String> keyword_names(std::initializer_list<const String> keywords) {

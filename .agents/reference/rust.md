@@ -129,6 +129,8 @@ boundary.
   Rust advances the live argument cursor for positional and keyword removal.
   Rust also validates optional lookup against the live range and stack length.
   The original range remains available for implicit `super`.
+- Rust decides how block arguments are unpacked, truncated, and padded.
+  The bridge performs Ruby array conversion and storage operations.
 - Block invocation runs its `redo` loop in Rust. Rust matches LLVM block jump
   targets for `next`, `redo`, and local returns. The bridge supplies the
   invocation environment and fiber, and calls the checked or native body.

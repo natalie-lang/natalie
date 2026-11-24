@@ -12,6 +12,22 @@ end
 
 describe 'block' do
   describe 'arguments' do
+    it 'projects an array returned by to_ary without changing it' do
+      source = [1, 2, 3]
+      argument = Object.new
+      argument.define_singleton_method(:to_ary) do
+        GC.start
+        source
+      end
+      pair = proc { |first, second| [first, second] }
+
+      pair.call(argument).should == [1, 2]
+      source.should == [1, 2, 3]
+      source.replace([1])
+      pair.call(argument).should == [1, nil]
+      source.should == [1]
+    end
+
     it 'keeps keyword arguments separate across a fixed send and yield' do
       receiver =
         Class

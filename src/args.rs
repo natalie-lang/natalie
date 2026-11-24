@@ -77,6 +77,68 @@ pub(crate) unsafe extern "C" fn nat_rust_remove_keyword_arg(cursor: &mut ArgsCur
     cursor.keyword_index = -1;
 }
 
+extern "C" {
+    fn nat_rust_materialize_block_args(
+        env: *mut c_void,
+        start: usize,
+        count: usize,
+        unpack: bool,
+        len: *mut usize,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_resize_block_args(
+        env: *mut c_void,
+        array: Value,
+        target: usize,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+}
+
+/// # Safety
+///
+/// The range, environment, and output slots must remain live across conversion.
+/// The maximum is nonnegative or -1 for an unbounded range.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_project_block_args(
+    env: *mut c_void,
+    start: usize,
+    count: usize,
+    min: isize,
+    max: isize,
+    spread: bool,
+    as_method: bool,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let unpack = !as_method && spread && count == 1;
+    let direct_count = if !as_method && !unpack && max >= 0 {
+        count.min(max as usize)
+    } else {
+        count
+    };
+    let mut len = 0;
+    let status = unsafe {
+        nat_rust_materialize_block_args(
+            env, start, direct_count, unpack, &mut len, native_exception, payload,
+        )
+    };
+    if !matches!(status, Status::Ok) || as_method {
+        return status;
+    }
+
+    let target = if unpack && max >= 0 && len > max as usize {
+        max as usize
+    } else if min > 0 && len < min as usize {
+        min as usize
+    } else {
+        return status;
+    };
+    let array = Value::from_bits(unsafe { payload.read() });
+    unsafe { nat_rust_resize_block_args(env, array, target, native_exception, payload) }
+}
+
 // Keep these layouts in sync with the keyword bridge in args.cpp.
 #[repr(C)]
 pub(crate) struct KeywordNames {
