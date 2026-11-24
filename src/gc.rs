@@ -4,9 +4,8 @@ use core::{
     mem::size_of,
 };
 
-// C++ initializes the worklist to empty and owns it for one collection.
-#[repr(C)]
-pub(crate) struct MarkStack {
+// The C++ visitor borrows an opaque handle during collection.
+struct MarkStack {
     cells: *mut *const c_void,
     length: usize,
     capacity: usize,
@@ -474,7 +473,7 @@ extern "C" {
     fn nat_rust_gc_resume_threads(native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_gc_gather_roots(
         collection: *mut c_void,
-        visitor: *mut c_void,
+        worklist: *mut c_void,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -485,7 +484,7 @@ extern "C" {
         payload: *mut u64,
     ) -> Status;
     fn nat_rust_visit_marked_cell(
-        visitor: *mut c_void,
+        collection: *mut c_void,
         cell: *const c_void,
         native_exception: *mut c_void,
         payload: *mut u64,
@@ -562,6 +561,14 @@ pub(crate) unsafe extern "C" fn nat_rust_sweep_block(
 }
 
 impl MarkStack {
+    fn new() -> Self {
+        Self {
+            cells: core::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        }
+    }
+
     fn push(&mut self, cell: *const c_void) -> bool {
         if self.length == self.capacity && !self.grow() {
             return false;
@@ -606,31 +613,23 @@ impl Drop for MarkStack {
 
 /// # Safety
 ///
-/// The caller drops its live worklist exactly once, after all visitation ends.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_drop_mark_stack(stack: *mut MarkStack) {
-    unsafe { stack.drop_in_place() };
-}
-
-/// # Safety
-///
 /// The caller exclusively owns the worklist and the cell remains live until
 /// marking completes.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_push_mark_cell(
-    stack: *mut MarkStack,
+    stack: *mut c_void,
     cell: *const c_void,
 ) -> bool {
-    unsafe { (&mut *stack).push(cell) }
+    unsafe { (&mut *stack.cast::<MarkStack>()).push(cell) }
 }
 
 /// # Safety
 ///
-/// The caller keeps the worklist, visitor, and output slots live. The visitor
+/// The caller keeps the worklist, collection, and output slots live. The visitor
 /// may enqueue more cells in this same worklist.
 unsafe fn mark_cells(
     stack: *mut MarkStack,
-    visitor: *mut c_void,
+    collection: *mut c_void,
     native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
@@ -641,7 +640,7 @@ unsafe fn mark_cells(
             return Status::Ok;
         };
         let status =
-            unsafe { nat_rust_visit_marked_cell(visitor, cell, native_exception, payload) };
+            unsafe { nat_rust_visit_marked_cell(collection, cell, native_exception, payload) };
         if !matches!(status, Status::Ok) {
             return status;
         }
@@ -650,14 +649,12 @@ unsafe fn mark_cells(
 
 /// # Safety
 ///
-/// The main thread holds the heap lock. The collection context, worklist,
-/// visitor, and outcome slots stay live throughout the cycle. Successful
-/// bridge callbacks leave the exception and payload slots untouched.
+/// The main thread holds the heap lock. The collection context and outcome
+/// slots stay live throughout the cycle. Successful bridge callbacks leave
+/// the exception and payload slots untouched.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_run_gc_cycle(
     collection: *mut c_void,
-    stack: *mut MarkStack,
-    visitor: *mut c_void,
     native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
@@ -666,10 +663,12 @@ pub(crate) unsafe extern "C" fn nat_rust_run_gc_cycle(
         return pause;
     }
 
+    let mut worklist = MarkStack::new();
+    let stack = core::ptr::addr_of_mut!(worklist);
     let roots =
-        unsafe { nat_rust_gc_gather_roots(collection, visitor, native_exception, payload) };
+        unsafe { nat_rust_gc_gather_roots(collection, stack.cast(), native_exception, payload) };
     let mark = if matches!(roots, Status::Ok) {
-        unsafe { mark_cells(stack, visitor, native_exception, payload) }
+        unsafe { mark_cells(stack, collection, native_exception, payload) }
     } else {
         roots
     };

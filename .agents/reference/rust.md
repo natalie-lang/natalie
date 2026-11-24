@@ -164,9 +164,10 @@ boundary.
   initializes and drops the payload and traces its name, value, or autoload
   references through the collector's visitor. The C++ cell still provides
   allocation and the native autoload function pointer.
-- Rust owns the collector's mark worklist and drains it. C++ supplies roots
-  and visits cells through the current virtual interface. The worklist grows
-  outside the Ruby heap and can accept more cells while tracing children.
+- Each Rust collection owns and drains its mark worklist. The C++ visitor
+  borrows an opaque handle while supplying roots and visiting cells through
+  the virtual interface. The worklist grows outside the Ruby heap and can
+  accept more cells while tracing children.
 - Rust walks occupied slots during sweep and decides which cells to reclaim.
   C++ still owns cell destruction.
 - Rust initializes each heap block's slot metadata and owns its free list

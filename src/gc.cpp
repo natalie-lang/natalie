@@ -25,12 +25,7 @@ void Cell::operator delete(void *) {
     // object creation. We can just ignore that and let sweep() clean up the cell later.
 }
 
-extern "C" void nat_rust_drop_mark_stack(void *) noexcept;
 extern "C" bool nat_rust_push_mark_cell(void *, const Cell *) noexcept;
-
-MarkingVisitor::~MarkingVisitor() {
-    nat_rust_drop_mark_stack(&m_stack);
-}
 
 void MarkingVisitor::visit(const Value val) {
     if (val.is_pointer())
@@ -39,17 +34,8 @@ void MarkingVisitor::visit(const Value val) {
 
 void MarkingVisitor::visit(const Cell *cell) {
     if (!cell || cell->is_marked()) return;
-    if (!nat_rust_push_mark_cell(&m_stack, cell))
+    if (!nat_rust_push_mark_cell(m_worklist, cell))
         throw std::bad_alloc {};
-}
-
-extern "C" Rust::Status nat_rust_visit_marked_cell(MarkingVisitor *visitor, const Cell *cell, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        cell->mark();
-        cell->visit_children(*visitor);
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
 }
 
 #ifdef __SANITIZE_ADDRESS__
@@ -91,10 +77,11 @@ NO_SANITIZE_ADDRESS void Heap::visit_roots(Cell::Visitor &visitor) {
 
 struct Collection {
     Heap &heap;
+    MarkingVisitor visitor;
     NativeProfilerEvent *collect_profiler_event = nullptr;
     NativeProfilerEvent *mark_profiler_event = nullptr;
 
-    void gather_roots(MarkingVisitor &);
+    void gather_roots(void *worklist);
     void clear_marks() {
         for (auto allocator : heap.m_allocators)
             allocator->unmark_all_cells_in_all_blocks();
@@ -109,7 +96,8 @@ struct Collection {
     }
 };
 
-void Collection::gather_roots(MarkingVisitor &visitor) {
+void Collection::gather_roots(void *worklist) {
+    visitor.m_worklist = worklist;
     static auto is_profiled = NativeProfiler::the()->enabled();
     if (is_profiled) {
         collect_profiler_event = NativeProfilerEvent::named(NativeProfilerEvent::Type::GC, "GC_Collect")->start_now();
@@ -135,7 +123,7 @@ void Collection::gather_roots(MarkingVisitor &visitor) {
         mark_profiler_event->end_now();
 }
 
-extern "C" Rust::Status nat_rust_run_gc_cycle(Collection *, void *, MarkingVisitor *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_run_gc_cycle(Collection *, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_gc_pause_threads(std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
@@ -153,9 +141,18 @@ extern "C" Rust::Status nat_rust_gc_resume_threads(std::exception_ptr *native_ex
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_gc_gather_roots(Collection *collection, MarkingVisitor *visitor, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_gc_gather_roots(Collection *collection, void *worklist, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
-        collection->gather_roots(*visitor);
+        collection->gather_roots(worklist);
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_visit_marked_cell(Collection *collection, const Cell *cell, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        cell->mark();
+        cell->visit_children(collection->visitor);
         return Rust::Status::Ok;
     },
         native_exception, payload);
@@ -183,11 +180,10 @@ void Heap::collect() {
     }
 
     std::lock_guard<std::recursive_mutex> gc_lock(g_gc_recursive_mutex);
-    Collection collection { *this };
-    MarkingVisitor visitor;
+    Collection collection { *this, {} };
     std::exception_ptr native_exception;
     uint64_t payload = NIL_VALUE;
-    auto status = nat_rust_run_gc_cycle(&collection, &visitor.m_stack, &visitor, &native_exception, &payload);
+    auto status = nat_rust_run_gc_cycle(&collection, &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
 }
 
