@@ -194,7 +194,7 @@ class Complex
       end
     end
 
-    return self.real <=> other if other.is_a?(Numeric)
+    return self.real <=> other if other.is_a?(Numeric) && self.imaginary == 0
   end
 
   def eql?(other)
@@ -251,9 +251,7 @@ class Complex
   def self.polar(abs, arg = 0)
     raise TypeError, 'not a real' if abs.nil? || arg.nil?
 
-    if arg.is_a?(Complex) && arg.imaginary.is_a?(Numeric) && arg.imaginary.zero?
-      arg = arg.real
-    end
+    arg = arg.real if arg.is_a?(Complex) && arg.imaginary.is_a?(Numeric) && arg.imaginary.zero?
 
     # real = rcosθ
     real = abs * Math.cos(arg)

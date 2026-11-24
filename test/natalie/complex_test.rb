@@ -1,6 +1,10 @@
 require_relative '../spec_helper'
 
 describe 'complex' do
+  it 'does not order non-real complex values against real numbers' do
+    (Complex(1, 2) <=> 0).should be_nil
+  end
+
   it 'can be created with bi syntax' do
     r = 3i
     r.should be_kind_of(Complex)
