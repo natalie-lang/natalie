@@ -1043,13 +1043,17 @@ extern "C" Rust::Status nat_rust_append_compatible_string(StringObject *receiver
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_concat_strings(Env *, StringObject *, Args *, size_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_concat_strings(Env *, StringObject *, Args *, size_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-Value StringObject::concat(Env *env, Args &&args) {
+static Value concat_strings(Env *env, StringObject *receiver, Args &args, bool prepend) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
-    auto status = nat_rust_concat_strings(env, this, &args, args.size(), &native_exception, &payload);
+    auto status = nat_rust_concat_strings(env, receiver, &args, args.size(), prepend, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
+Value StringObject::concat(Env *env, Args &&args) {
+    return concat_strings(env, this, args, false);
 }
 
 Value StringObject::count(Env *env, Args &&args) {
@@ -1159,34 +1163,7 @@ Value StringObject::ord(Env *env) const {
 }
 
 Value StringObject::prepend(Env *env, Args &&args) {
-    assert_not_frozen(env);
-
-    StringObject *original = StringObject::create(*this);
-
-    String appendable;
-    for (size_t i = 0; i < args.size(); i++) {
-        auto arg = args[i];
-
-        if (arg == this)
-            arg = original;
-
-        StringObject *str_obj;
-        if (arg.is_string()) {
-            str_obj = arg.as_string();
-        } else if (arg.is_integer() && arg.integer() < 0) {
-            env->raise("RangeError", "{} out of char range", arg.integer().to_string());
-        } else if (arg.is_integer()) {
-            str_obj = arg.send(env, "chr"_s, { m_encoding.ptr() }).as_string();
-        } else {
-            str_obj = arg.to_str(env);
-        }
-
-        Value(str_obj).assert_type(env, Object::Type::String, "String");
-        appendable.append(&str_obj->m_string);
-    }
-    m_string.prepend(&appendable);
-
-    return this;
+    return concat_strings(env, this, args, true);
 }
 
 Value StringObject::b(Env *env) const {

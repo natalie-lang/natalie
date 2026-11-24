@@ -997,10 +997,11 @@ fn joined_string_size(
 }
 
 fn concat_operand(
-    env: *mut c_void, receiver: *mut c_void, argument: Value, native_exception: *mut c_void,
+    env: *mut c_void, receiver: *mut c_void, argument: Value, allow_codepoint: bool,
+    native_exception: *mut c_void,
 ) -> RubyResult<*mut c_void> {
     let mut detail = 0;
-    let status = if argument.as_fixnum().is_some() || unsafe { nat_rust_value_is_integer(argument) } {
+    let status = if allow_codepoint && (argument.as_fixnum().is_some() || unsafe { nat_rust_value_is_integer(argument) }) {
         let encoding = unsafe { nat_rust_string_encoding(receiver) };
         unsafe { nat_rust_concat_codepoint(env, argument, encoding, native_exception, &mut detail) }
     } else {
@@ -1060,7 +1061,7 @@ unsafe extern "C" fn nat_rust_add_strings(
 /// The caller keeps the receiver, argument frame, and environment live.
 #[no_mangle]
 unsafe extern "C" fn nat_rust_concat_strings(
-    env: *mut c_void, receiver: *mut c_void, args: *const c_void, count: usize,
+    env: *mut c_void, receiver: *mut c_void, args: *const c_void, count: usize, prepend: bool,
     native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
@@ -1076,7 +1077,7 @@ unsafe extern "C" fn nat_rust_concat_strings(
 
         let operand = if count == 1 {
             let argument = unsafe { nat_rust_argument_value(args, 0) };
-            concat_operand(env, receiver, argument, native_exception)?
+            concat_operand(env, receiver, argument, !prepend, native_exception)?
         } else {
             // Stage a variadic append so coercion observes only changes it
             // made itself and a later error cannot expose a partial append.
@@ -1086,7 +1087,7 @@ unsafe extern "C" fn nat_rust_concat_strings(
             let mut index = 0;
             while index < count {
                 let argument = unsafe { nat_rust_argument_value(args, index) };
-                let operand = concat_operand(env, buffer, argument, native_exception)?;
+                let operand = concat_operand(env, buffer, argument, !prepend, native_exception)?;
                 append_string(env, buffer, operand, native_exception)?;
                 index = index.wrapping_add(1);
             }
@@ -1096,7 +1097,18 @@ unsafe extern "C" fn nat_rust_concat_strings(
             nat_rust_prepare_string_trim(env, receiver, false, true, native_exception, &mut detail)
         };
         read_outcome(status, detail)?;
-        append_string(env, receiver, operand, native_exception)?;
+        if prepend {
+            let length = unsafe { nat_rust_string_length(operand) };
+            if length != 0 {
+                joined_string_size(env, unsafe { nat_rust_string_length(receiver) }, length, native_exception)?;
+                let status = unsafe {
+                    nat_rust_apply_bytesplice(env, receiver, 0, 0, operand, 0, length, native_exception, &mut detail)
+                };
+                read_outcome(status, detail)?;
+            }
+        } else {
+            append_string(env, receiver, operand, native_exception)?;
+        }
         Ok(result)
     })();
     unsafe { write_value_outcome(outcome, payload) }

@@ -396,6 +396,8 @@ boundary.
 - Rust builds the result for string addition and stages variadic appends
   before changing the receiver. The native bridge checks encoding
   compatibility, encodes integer operands, and appends bytes.
+  Prepend shares the staging logic and uses the byte-splice write path
+  to insert the prefix after coercion and validation.
 - Modules own Rust constant tables keyed by interned symbol identity.
   Included modules share their owner's table. A module copy gets its own
   table, with the original constant cells traced from both tables.

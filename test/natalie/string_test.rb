@@ -608,6 +608,43 @@ describe 'string' do
     end
   end
 
+  describe '#prepend' do
+    it 'coerces only strings and leaves the receiver unchanged after a failure' do
+      string = +'tail'
+      -> { string.prepend('head', 65) }.should raise_error(TypeError)
+      -> { string.prepend('head', 'é'.encode('UTF-16LE')) }.should raise_error(Encoding::CompatibilityError)
+      string.should == 'tail'
+      string.encoding.should == Encoding::UTF_8
+
+      string = 'x'.encode('US-ASCII')
+      string.prepend('é'.encode('ISO-8859-1')).encoding.should == Encoding::ISO_8859_1
+      string.bytes.should == [233, 120]
+    end
+
+    it 'uses live receiver bytes when coercion changes a later self operand' do
+      string = +'old'
+      prefix = Object.new
+      prefix.define_singleton_method(:to_str) do
+        GC.start
+        string.replace("x\x00")
+        'prefix'
+      end
+      string.prepend(prefix, string).should equal(string)
+      string.should == "prefixx\x00x\x00"
+    end
+
+    it 'raises when coercion freezes the receiver' do
+      string = +'tail'
+      prefix = Object.new
+      prefix.define_singleton_method(:to_str) do
+        string.freeze
+        ''
+      end
+      -> { string.prepend(prefix) }.should raise_error(FrozenError)
+      string.should == 'tail'
+    end
+  end
+
   describe 'string concatenation' do
     it 'stages variadic appends until all coercion succeeds' do
       string = +'a'
