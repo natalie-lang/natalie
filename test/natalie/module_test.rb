@@ -111,6 +111,29 @@ describe 'Module' do
     end
   end
 
+  it 'updates existing direct and indirect includers when a module gains mixins' do
+    parent = Class.new { def mixin_order = [:parent] }
+    middle = Module.new { def mixin_order = [:middle, *super] }
+    bridge = Module.new { include middle }
+    direct = Class.new(parent) { include middle }
+    indirect = Class.new(parent) { include bridge }
+    receivers = [direct.new, indirect.new]
+    receivers.map { |receiver| receiver.mixin_order }.should == [%i[middle parent], %i[middle parent]]
+
+    tail = Module.new { def mixin_order = [:tail, *super] }
+    middle.include(tail)
+    receivers.map { |receiver| receiver.mixin_order }.should == [%i[middle tail parent], %i[middle tail parent]]
+
+    head = Module.new { def mixin_order = [:head, *super] }
+    middle.prepend(head)
+    GC.start
+
+    direct.ancestors.take(5).should == [direct, head, middle, tail, parent]
+    indirect.ancestors.take(6).should == [indirect, bridge, head, middle, tail, parent]
+    receivers.map { |receiver| receiver.mixin_order }.should ==
+      [%i[head middle tail parent], %i[head middle tail parent]]
+  end
+
   describe '#class_variable_set' do
     it 'updates an inherited class variable whose value is nil' do
       parent = Class.new

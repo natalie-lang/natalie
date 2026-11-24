@@ -128,64 +128,59 @@ bool ModuleObject::is_origin_hollow() const {
     return m_origin && m_origin != this;
 }
 
-// Splice each module in `source`'s chain into self's super chain, advancing
-// `insertion` to maintain proper relative order when duplicates are encountered:
-// when an iclass for the same module already exists above any non-iclass boundary,
-// `insertion` moves there so later splices stay in source order.
-//
-// `search_super` walks the entire super chain (include) or stops at `m_origin`
-// (prepend, so dedup checks only the prepended region).
-void ModuleObject::splice_module_chain(ModuleObject *source, ModuleObject *insertion, bool search_super) {
-    for (ModuleObject *cur = source; cur; cur = cur->chain_super()) {
-        if (cur != source && !cur->is_iclass() && !cur->is_origin_hollow()) break;
-        if (cur->is_origin_hollow()) continue;
+// Keep this layout in sync with MixinNode in src/module_object.rs.
+struct MixinNode {
+    ModuleObject *next;
+    ModuleObject *owner;
+    bool is_iclass;
+};
 
-        ModuleObject *to_splice = cur->defined_class();
+extern "C" MixinNode nat_rust_read_mixin_node(ModuleObject *node) noexcept {
+    return { node->chain_super(), node->is_origin_hollow() ? nullptr : node->defined_class(), node->is_iclass() };
+}
 
-        bool insertion_seen = false;
-        bool real_class_seen = false;
-        ClassObject *existing = nullptr;
-        for (ClassObject *p = m_superclass; p; p = p->chain_super()) {
-            if (!search_super && m_origin == p) break;
-            if (p == insertion) insertion_seen = true;
-            if (p->is_iclass()) {
-                if (p->defined_class() == to_splice) {
-                    existing = p;
-                    break;
-                }
-            } else {
-                real_class_seen = true;
-            }
+extern "C" ClassObject *nat_rust_mixin_origin(ModuleObject *node) noexcept {
+    return node->origin();
+}
+
+extern "C" IClassObject *nat_rust_mixin_inclusion_at(ModuleObject *module, size_t index, ModuleObject **includer) noexcept {
+    if (index >= module->m_iclasses.size())
+        return nullptr;
+    auto *iclass = module->m_iclasses[index];
+    *includer = iclass->includer();
+    assert(*includer);
+    return iclass;
+}
+
+extern "C" Rust::Status nat_rust_insert_mixin_node(ModuleObject *receiver, ModuleObject *after, ModuleObject *wrapped, bool origin, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto *iclass = IClassObject::create(wrapped, after->chain_super());
+        if (origin) {
+            receiver->set_origin(iclass);
+        } else {
+            iclass->set_includer(receiver);
+            wrapped->m_iclasses.push(iclass);
         }
+        after->set_chain_super(iclass);
+        return reinterpret_cast<uintptr_t>(iclass);
+    },
+        native_exception, payload);
+}
 
-        if (existing && insertion_seen && !real_class_seen) {
-            insertion = existing;
-        } else if (!existing) {
-            IClassObject *iclass = IClassObject::create(to_splice, insertion->m_superclass);
-            iclass->set_includer(this);
-            to_splice->m_iclasses.push(iclass);
-            insertion->m_superclass = iclass;
-            insertion = iclass;
-        }
-    }
+extern "C" Rust::Status nat_rust_splice_mixin(ModuleObject *, ModuleObject *, bool prepend, std::exception_ptr *, uint64_t *) noexcept;
+
+static void splice_mixin(ModuleObject *receiver, ModuleObject *source, bool prepend) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_splice_mixin(receiver, source, prepend, &native_exception, &payload);
+    // A failed allocation can leave earlier nodes in the chain.
+    GlobalEnv::the()->increment_method_cache_version();
+    Rust::unwrap(status, payload, native_exception);
 }
 
 void ModuleObject::include_once(Env *, ModuleObject *module) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    ModuleObject *insertion = m_origin ? static_cast<ModuleObject *>(m_origin) : this;
-    splice_module_chain(module, insertion, /*search_super=*/true);
-
-    // Propagate to any class/module that already includes self: insert the new
-    // modules right after each iclass-wrapping-self, so they appear in those
-    // includers' ancestors too.
-    for (IClassObject *iclass_self : m_iclasses) {
-        ModuleObject *includer = iclass_self->includer();
-        assert(includer);
-        includer->splice_module_chain(module, iclass_self, /*search_super=*/true);
-    }
-
-    GlobalEnv::the()->increment_method_cache_version();
+    splice_mixin(this, module, false);
 }
 
 static Value apply_mixin_feature(Env *env, ModuleObject *source, Value target, bool prepend) {
@@ -217,32 +212,7 @@ Value ModuleObject::prepend_features(Env *env, Value target) {
 }
 
 void ModuleObject::prepend_once(Env *, ModuleObject *module) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    // Lazily create the origin iclass on first prepend. The origin wraps `this` so
-    // that prepended modules' `super` calls land back on the original method table.
-    if (!m_origin) {
-        IClassObject *origin = IClassObject::create(this, m_superclass);
-        m_superclass = origin;
-        m_origin = origin;
-    }
-
-    splice_module_chain(module, this, /*search_super=*/false);
-
-    // Propagate to any class/module that already includes self: prepended modules
-    // must appear *before* each iclass-wrapping-self, so we splice into the node
-    // that points at the iclass.
-    for (IClassObject *iclass_self : m_iclasses) {
-        ModuleObject *includer = iclass_self->includer();
-        assert(includer);
-        ModuleObject *prev = includer;
-        while (prev && prev->chain_super() != iclass_self)
-            prev = prev->chain_super();
-        assert(prev);
-        includer->splice_module_chain(module, prev, /*search_super=*/true);
-    }
-
-    GlobalEnv::the()->increment_method_cache_version();
+    splice_mixin(this, module, true);
 }
 
 Value ModuleObject::extend_object(Env *env, Value obj) {

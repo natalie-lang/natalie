@@ -32,6 +32,14 @@ pub(crate) struct ModuleEvalScope {
     defaults: ModuleEvalDefaults,
 }
 
+// Shared with module_object.cpp while native code owns the ancestor cells.
+#[repr(C)]
+struct MixinNode {
+    next: *mut c_void,
+    owner: *mut c_void,
+    is_iclass: bool,
+}
+
 // Keep these tags in sync with MethodBodyKind and MethodBodyError in module_object.cpp.
 #[allow(dead_code)] // The native bridge produces these tags.
 #[repr(u32)]
@@ -50,6 +58,22 @@ enum MethodBodyError {
 }
 
 extern "C" {
+    fn abort() -> !;
+    fn nat_rust_read_mixin_node(node: *mut c_void) -> MixinNode;
+    fn nat_rust_mixin_origin(node: *mut c_void) -> *mut c_void;
+    fn nat_rust_mixin_inclusion_at(
+        module: *mut c_void,
+        index: usize,
+        includer: *mut *mut c_void,
+    ) -> *mut c_void;
+    fn nat_rust_insert_mixin_node(
+        receiver: *mut c_void,
+        after: *mut c_void,
+        wrapped: *mut c_void,
+        origin: bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_validate_mixin_argument(
         env: *mut c_void,
         module: Value,
@@ -217,6 +241,109 @@ extern "C" {
         module: *mut c_void,
         table: *mut *const c_void,
     ) -> *mut c_void;
+}
+
+unsafe fn splice_module_chain(
+    receiver: *mut c_void,
+    source: *mut c_void,
+    mut insertion: *mut c_void,
+    stop_at: *mut c_void,
+    native_exception: *mut c_void,
+) -> RubyResult<()> {
+    let mut current = source;
+    while !current.is_null() {
+        let node = unsafe { nat_rust_read_mixin_node(current) };
+        if current != source && !node.is_iclass && !node.owner.is_null() {
+            break;
+        }
+        current = node.next;
+        if node.owner.is_null() {
+            continue;
+        }
+
+        let mut insertion_seen = false;
+        let mut real_class_seen = false;
+        let mut existing = unsafe { nat_rust_read_mixin_node(receiver) }.next;
+        while !existing.is_null() && existing != stop_at {
+            insertion_seen |= existing == insertion;
+            let candidate = unsafe { nat_rust_read_mixin_node(existing) };
+            if candidate.is_iclass && candidate.owner == node.owner {
+                break;
+            }
+            real_class_seen |= !candidate.is_iclass;
+            existing = candidate.next;
+        }
+
+        if existing.is_null() || existing == stop_at {
+            let mut result = 0;
+            let status = unsafe {
+                nat_rust_insert_mixin_node(receiver, insertion, node.owner, false, native_exception, &mut result)
+            };
+            insertion = read_outcome(status, result)? as *mut c_void;
+        } else if insertion_seen && !real_class_seen {
+            // Keep later insertions in source order after the existing proxy.
+            insertion = existing;
+        }
+    }
+    Ok(())
+}
+
+/// # Safety
+///
+/// The caller holds the GC lock, supplies live, acyclic ancestor chains, and
+/// invalidates the method cache before releasing the lock. The outcome slots
+/// must be writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_splice_mixin(
+    receiver: *mut c_void,
+    source: *mut c_void,
+    prepend: bool,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut origin = unsafe { nat_rust_mixin_origin(receiver) };
+        if prepend && origin.is_null() {
+            // The origin proxy keeps the receiver's own methods after prepends.
+            let mut result = 0;
+            let status = unsafe {
+                nat_rust_insert_mixin_node(receiver, receiver, receiver, true, native_exception, &mut result)
+            };
+            origin = read_outcome(status, result)? as *mut c_void;
+        }
+        let insertion = if prepend || origin.is_null() { receiver } else { origin };
+        let stop_at = if prepend { origin } else { ptr::null_mut() };
+        unsafe { splice_module_chain(receiver, source, insertion, stop_at, native_exception) }?;
+
+        let mut index = 0usize;
+        loop {
+            let mut includer = ptr::null_mut();
+            let proxy = unsafe { nat_rust_mixin_inclusion_at(receiver, index, &mut includer) };
+            if proxy.is_null() {
+                break;
+            }
+
+            // Late includes go after each proxy. Late prepends start at its predecessor.
+            let mut insertion = proxy;
+            if prepend {
+                insertion = includer;
+                loop {
+                    if insertion.is_null() {
+                        unsafe { abort() };
+                    }
+                    let next = unsafe { nat_rust_read_mixin_node(insertion) }.next;
+                    if next == proxy {
+                        break;
+                    }
+                    insertion = next;
+                }
+            }
+            unsafe { splice_module_chain(includer, source, insertion, ptr::null_mut(), native_exception) }?;
+            index = index.wrapping_add(1);
+        }
+        Ok(Value::NIL)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 /// # Safety
