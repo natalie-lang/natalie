@@ -183,6 +183,9 @@ boundary.
 - Exception cells use a shared payload initialized, copied, and traced in
   Rust. It holds the message, backtrace links, cause, and jump metadata.
   Rust reads it directly when checked exits match a jump target.
+- Backtrace cells hold a Rust frame buffer with owned file and label bytes.
+  Rust walks the frames for strings and locations, and the bridge creates
+  the Ruby objects for each frame.
 - Rust orders lexical, namespace, and top-level constant searches and walks
   ancestor chains for inherited constants. The bridge owns table access,
   constant diagnostics, and autoload callback invocation. Rust removes an

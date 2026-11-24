@@ -3,6 +3,7 @@
 mod args;
 mod array_object;
 mod array_storage;
+mod backtrace;
 mod block;
 mod bsearch;
 mod constant;

@@ -1,5 +1,31 @@
 require_relative '../spec_helper'
 
+describe 'Exception#backtrace' do
+  it 'keeps deep frame storage alive and in order until both views are materialized' do
+    descend =
+      lambda do |depth|
+        raise 'deep exception' if depth == 0
+        descend.call(depth - 1)
+      end
+    error =
+      begin
+        descend.call(20)
+      rescue RuntimeError => rescued
+        rescued
+      end
+
+    GC.start
+    strings = error.backtrace
+    GC.start
+    locations = error.backtrace_locations
+
+    strings.length.should > 20
+    strings.length.should == locations.length
+    strings.map { |frame| frame.split(':in ', 2).first }.should ==
+      locations.map { |frame| "#{frame.path}:#{frame.lineno}" }
+  end
+end
+
 describe 'Exception#dup' do
   it 'keeps the copied message, cause, and explicit backtrace across collection' do
     build_copy =
