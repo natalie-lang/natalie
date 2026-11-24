@@ -286,3 +286,144 @@ unsafe extern "C" fn nat_rust_trim_string(
     })();
     unsafe { write_value_outcome(outcome, payload) }
 }
+
+extern "C" {
+    fn nat_rust_chomp_separator(
+        env: *mut c_void, argument: Value, supplied: bool,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_previous_string_codepoint(
+        string: *mut c_void, offset: *mut usize, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_validate_chomp_suffix(
+        env: *mut c_void, string: *mut c_void, separator: *mut c_void,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
+    fn nat_rust_string_char_boundary(string: *mut c_void, offset: usize) -> bool;
+    fn memcmp(left: *const c_void, right: *const c_void, length: usize) -> c_int;
+}
+
+const LF: u64 = 10;
+const CR: u64 = 13;
+
+fn previous_codepoint(
+    string: *mut c_void, mut end: usize, native_exception: *mut c_void,
+) -> RubyResult<(u64, usize)> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_previous_string_codepoint(string, &mut end, native_exception, &mut detail) };
+    Ok((read_outcome(status, detail)?, end))
+}
+
+fn include_preceding_cr(
+    string: *mut c_void, start_of_lf: usize, native_exception: *mut c_void,
+) -> RubyResult<usize> {
+    if start_of_lf == 0 {
+        return Ok(0);
+    }
+    let (previous, start) = previous_codepoint(string, start_of_lf, native_exception)?;
+    Ok(if previous == CR { start } else { start_of_lf })
+}
+
+fn chomp_newline(
+    string: *mut c_void, mut end: usize, paragraph: bool, native_exception: *mut c_void,
+) -> RubyResult<usize> {
+    while end != 0 {
+        let (last, start) = previous_codepoint(string, end, native_exception)?;
+        match last {
+            CR if !paragraph => return Ok(start),
+            LF => end = include_preceding_cr(string, start, native_exception)?,
+            _ => break,
+        }
+        if !paragraph {
+            break;
+        }
+    }
+    Ok(end)
+}
+
+fn chomp_end(
+    env: *mut c_void, string: *mut c_void, length: usize, separator: Value,
+    native_exception: *mut c_void,
+) -> RubyResult<usize> {
+    if length == 0 || separator.is_nil() {
+        return Ok(length);
+    }
+    let separator = separator.to_bits() as *mut c_void;
+    let separator_length = unsafe { nat_rust_string_length(separator) };
+    if separator_length > length {
+        return Ok(length);
+    }
+    if separator_length == 0 {
+        return chomp_newline(string, length, true, native_exception);
+    }
+    if previous_codepoint(separator, separator_length, native_exception)? == (LF, 0) {
+        return chomp_newline(string, length, false, native_exception);
+    }
+
+    let mut detail = 0;
+    let status = unsafe {
+        nat_rust_validate_chomp_suffix(env, string, separator, native_exception, &mut detail)
+    };
+    if !read_value_outcome(status, detail)?.is_truthy() {
+        return Ok(length);
+    }
+    let suffix = length.wrapping_sub(separator_length);
+    let matches = unsafe {
+        memcmp(nat_rust_string_bytes(string).add(suffix).cast(), nat_rust_string_bytes(separator).cast(), separator_length) == 0
+            && nat_rust_string_char_boundary(string, suffix)
+    };
+    Ok(if matches { suffix } else { length })
+}
+
+/// # Safety
+///
+/// The native caller supplies a live environment, string, separator, and writable outcomes.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_remove_string_end(
+    env: *mut c_void, string: *mut c_void, argument: Value, supplied: bool, chop: bool, inplace: bool,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut detail = 0;
+        if inplace {
+            let status = unsafe {
+                nat_rust_prepare_string_trim(env, string, false, true, native_exception, &mut detail)
+            };
+            read_outcome(status, detail)?;
+        }
+        let separator = if chop {
+            Value::NIL
+        } else {
+            let status = unsafe {
+                nat_rust_chomp_separator(env, argument, supplied, native_exception, &mut detail)
+            };
+            read_value_outcome(status, detail)?
+        };
+        // Separator coercion can call Ruby and replace the receiver's bytes.
+        let length = unsafe { nat_rust_string_length(string) };
+        let end = if !chop {
+            chomp_end(env, string, length, separator, native_exception)?
+        } else if length == 0 {
+            0
+        } else {
+            let (last, start) = previous_codepoint(string, length, native_exception)?;
+            if last == LF { include_preceding_cr(string, start, native_exception)? } else { start }
+        };
+        if inplace && end == length {
+            return Ok(Value::NIL);
+        }
+        if inplace && !chop {
+            // Coercion can freeze the receiver before the suffix is removed.
+            let status = unsafe {
+                nat_rust_prepare_string_trim(env, string, false, true, native_exception, &mut detail)
+            };
+            read_outcome(status, detail)?;
+        }
+        let status = unsafe {
+            nat_rust_apply_string_trim(string, 0, end, inplace, native_exception, &mut detail)
+        };
+        read_value_outcome(status, detail)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}

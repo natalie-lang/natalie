@@ -320,139 +320,53 @@ Value StringObject::center(Env *env, Value length_obj, Optional<Value> pad_arg) 
     return StringObject::create(std::move(buffer), compatible_encoding);
 }
 
+extern "C" Rust::Status nat_rust_remove_string_end(Env *, StringObject *, uint64_t, bool, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_chomp_separator(Env *env, uint64_t argument, bool supplied, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto separator = supplied ? nat_llvm_unpack(argument) : env->global_get("$/"_s);
+        return nat_llvm_pack(separator.is_nil() ? Value::nil() : Value(separator.to_str(env)));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_previous_string_codepoint(StringObject *string, size_t *offset, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto character = string->prev_char(offset);
+        return static_cast<uint64_t>(character.is_empty() ? -1 : string->encoding()->decode_codepoint(character));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_validate_chomp_suffix(Env *env, StringObject *string, StringObject *separator, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        string->assert_compatible_string(env, separator);
+        return nat_llvm_pack(bool_object(separator->valid_encoding()));
+    },
+        native_exception, payload);
+}
+
+extern "C" const char *nat_rust_string_bytes(StringObject *string) noexcept {
+    return string->c_str();
+}
+
+extern "C" bool nat_rust_string_char_boundary(StringObject *string, size_t offset) noexcept {
+    return string->is_char_boundary(offset);
+}
+
+static Value remove_string_end(Env *env, const StringObject *string, Optional<Value> separator, bool chop, bool inplace) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_remove_string_end(env, const_cast<StringObject *>(string), nat_llvm_pack(separator.value_or(Value::nil())), separator.has_value(), chop, inplace, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
 Value StringObject::chomp(Env *env, Optional<Value> record_separator) const {
-    auto new_str = StringObject::create(m_string, m_encoding);
-    new_str->chomp_in_place(env, record_separator);
-    return new_str;
+    return remove_string_end(env, this, record_separator, false, false);
 }
 
 Value StringObject::chomp_in_place(Env *env, Optional<Value> record_separator) {
-    assert_not_frozen(env);
-
-    // When passed nil, return nil
-    if (record_separator && record_separator->is_nil())
-        return Value::nil();
-
-    // When passed a non nil object, call to_str();
-    if (record_separator && !record_separator->is_string())
-        record_separator = Value(record_separator->to_str(env));
-
-    if (is_empty()) { // if this is an empty string, return nil
-        return Value::nil();
-    }
-
-    size_t end_idx = m_string.length();
-    String global_record_separator = env->global_get("$/"_s).as_string()->string();
-    // When using default record separator, also remove trailing \r
-    if (!record_separator && global_record_separator == "\n") {
-        size_t char_pos = end_idx;
-        auto removed_char = prev_char(&char_pos);
-        auto last_codept = m_encoding->decode_codepoint(removed_char);
-        if (last_codept == 0x0D) { // CR
-            end_idx = char_pos;
-        } else if (last_codept == 0x0A) { // LF
-            end_idx = char_pos;
-            if (char_pos > 0) {
-                removed_char = prev_char(&char_pos);
-                last_codept = m_encoding->decode_codepoint(removed_char);
-                if (last_codept == 0x0D) // CR
-                    end_idx = char_pos;
-            }
-        }
-
-        if (end_idx == m_string.length()) {
-            return Value::nil();
-        } else {
-            m_string.truncate(end_idx);
-            return this;
-        }
-
-        // When called with custom global record separator and no args
-        // don't remove \r unless specified by record separator
-    } else if (!record_separator) { // FIXME: this seems unused?????????????????????????????????????????????????????????????????????
-        size_t end_idx = length();
-        size_t last_idx = end_idx - 1;
-        size_t sep_idx = global_record_separator.length() - 1;
-
-        while (m_string.at(last_idx) == global_record_separator.at(sep_idx)) {
-            if (sep_idx == 0) {
-                end_idx = last_idx;
-                break;
-            }
-
-            if (last_idx == 0) {
-                break;
-            }
-
-            --last_idx;
-            --sep_idx;
-        }
-
-        if (end_idx == m_string.length()) {
-            return Value::nil();
-        } else {
-            m_string.truncate(end_idx);
-            return this;
-        }
-    }
-
-    record_separator->assert_type(env, Object::Type::String, "String");
-
-    const String rs = record_separator->as_string()->m_string;
-    size_t rs_len = rs.length();
-
-    // when passed empty string remove trailing \n and \r\n but not \r
-    if (rs_len == 0) {
-        while (end_idx > 0 && m_string.at(end_idx - 1) == '\n') {
-            if (end_idx > 1 && m_string.at(end_idx - 2) == '\r') {
-                --end_idx;
-            }
-            --end_idx;
-        }
-
-        if (end_idx == m_string.length()) {
-            return Value::nil();
-        } else {
-            m_string.truncate(end_idx);
-            return this;
-        }
-    }
-
-    size_t last_idx = end_idx - 1;
-    size_t rs_idx = rs_len - 1;
-
-    // remove only final \r when called with (non empty) string on
-    // a string terminating in \r
-    if (m_string.at(last_idx) == '\r') {
-        m_string.truncate(end_idx - 1);
-        return this;
-    }
-
-    // called with (non empty) string
-    while (m_string.at(last_idx) == rs.at(rs_idx)) {
-        if (rs_idx == 0) {
-            if (last_idx != 0 && m_string.at(last_idx - 1) == '\r') {
-                --last_idx;
-            }
-
-            end_idx = last_idx;
-            break;
-        }
-
-        if (last_idx == 0) {
-            break;
-        }
-
-        --last_idx;
-        --rs_idx;
-    }
-
-    if (end_idx == m_string.length()) {
-        return Value::nil();
-    } else {
-        m_string.truncate(end_idx);
-        return this;
-    }
+    return remove_string_end(env, this, record_separator, false, true);
 }
 
 Value StringObject::chr(Env *env) {
@@ -4559,33 +4473,11 @@ Value StringObject::delete_suffix_in_place(Env *env, Value val) {
 }
 
 Value StringObject::chop(Env *env) const {
-    if (this->is_empty())
-        return StringObject::create("", m_encoding);
-
-    auto new_str = StringObject::create(m_string, m_encoding);
-    new_str->chop_in_place(env);
-    return new_str;
+    return remove_string_end(env, this, {}, true, false);
 }
 
 Value StringObject::chop_in_place(Env *env) {
-    assert_not_frozen(env);
-
-    if (this->is_empty()) {
-        return Value::nil();
-    }
-
-    size_t byte_index = length();
-    auto removed_char = prev_char(&byte_index);
-    auto last_codept = m_encoding->decode_codepoint(removed_char);
-    if (last_codept == 0x0A && byte_index > 0) { // LINE_FEED codepoint 0x0A - "\n"
-        auto slashr_byte_index = byte_index;
-        removed_char = prev_char(&slashr_byte_index);
-        last_codept = m_encoding->decode_codepoint(removed_char);
-        if (last_codept == 0x0D) // CARRIAGE_RETURN codepoint 0x0D - "\r"
-            byte_index = slashr_byte_index;
-    }
-    m_string.truncate(byte_index);
-    return this;
+    return remove_string_end(env, this, {}, true, true);
 }
 
 Value StringObject::partition(Env *env, Value val) {

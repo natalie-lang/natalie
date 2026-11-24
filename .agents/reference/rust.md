@@ -375,6 +375,9 @@ boundary.
 - Rust computes the retained byte range for both sides of string trimming
   from decoded codepoints. The native bridge validates the encoding and
   applies the selected range to a copy or the original string.
+- Rust computes the suffix removed by chomp and chop. It handles newline
+  pairs and paragraph mode at codepoint boundaries and reads the string
+  after separator coercion. Both operations reuse the trimming write path.
 - Modules own Rust constant tables keyed by interned symbol identity.
   Included modules share their owner's table. A module copy gets its own
   table, with the original constant cells traced from both tables.

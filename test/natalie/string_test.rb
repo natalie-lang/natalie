@@ -648,11 +648,52 @@ describe 'string' do
     it 'does not read out of bounds' do
       "\n".chomp.should == ''
     end
+
+    it 'honors nil and paragraph mode in the default record separator' do
+      verbose, $VERBOSE = $VERBOSE, nil
+      previous = $/
+      $/ = nil
+      "line\r\n".chomp.should == "line\r\n"
+      $/ = ''
+      "line\r\n\n".encode('UTF-16LE').chomp.should == 'line'.encode('UTF-16LE')
+      "line\r".chomp.should == "line\r"
+    ensure
+      $/ = previous
+      $VERBOSE = verbose
+    end
+
+    it 'removes only the supplied custom separator' do
+      "line\rEND".chomp('END').should == "line\r"
+      "line\r".chomp('END').should == "line\r"
+    end
+
+    it 'reads the string after coercing the separator' do
+      string = +'old!'
+      separator = Object.new
+      separator.define_singleton_method(:to_str) do
+        GC.start
+        string.replace('new!')
+        '!'
+      end
+      string.chomp(separator).should == 'new'
+      string.should == 'new!'
+    end
   end
 
   describe '#chomp!' do
     it 'does not read out of bounds' do
       "\n".dup.chomp!.should == ''
+    end
+
+    it 'raises if separator coercion freezes the string before an edit' do
+      string = +'line!'
+      separator = Object.new
+      separator.define_singleton_method(:to_str) do
+        string.freeze
+        '!'
+      end
+      -> { string.chomp!(separator) }.should raise_error(FrozenError)
+      string.should == 'line!'
     end
   end
 
