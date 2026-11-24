@@ -11,6 +11,23 @@ class ArrayLike
 end
 
 describe 'block' do
+  it 'finds its lexical method, yield target, and method match after suspension' do
+    receiver = Object.new
+    def receiver.probe_environment
+      [0].map do
+          /r(etain)/.match(String.new('retain'))
+          Fiber.yield(:paused)
+          [__method__, yield($1), $~.to_s]
+        end
+        .first
+    end
+
+    fiber = Fiber.new { receiver.probe_environment { |capture| capture.upcase } }
+    fiber.resume.should == :paused
+    GC.start
+    fiber.resume.should == [:probe_environment, 'ETAIN', 'retain']
+  end
+
   it 'restarts the body with its current keyword locals' do
     attempts = []
     callback =

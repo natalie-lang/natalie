@@ -172,6 +172,9 @@ boundary.
 - Rust initializes and traces the shared Env reference layout, copies the
   links used by closures, and follows callers to find the active exception.
   Native accessors read and write the shared fields directly.
+- Rust follows lexical environments to resolve the current method and yield
+  target. It follows block callers to find the frame that owns regexp match
+  state and propagates that state to the appropriate caller.
 - Catch-tag lookup searches the caller and outer environments in Rust.
   The native catch frame links to its caller so the active exception is
   visible to Ruby code inside the catch block.

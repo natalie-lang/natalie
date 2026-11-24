@@ -99,7 +99,16 @@ type BlockCallback =
     unsafe extern "C" fn(*mut c_void, Value, *mut c_void, *mut u64) -> Status;
 
 extern "C" {
+    fn nat_rust_block_references(block: *const c_void) -> *const c_void;
     fn nat_rust_take_block_redo(fiber: *mut c_void) -> bool;
+}
+
+/// # Safety
+///
+/// The address must identify a live native Block.
+pub(crate) unsafe fn calling_environment(block: *const c_void) -> *mut c_void {
+    let references = unsafe { nat_rust_block_references(block).cast::<BlockReferences>() };
+    unsafe { (*references).calling_env }
 }
 
 // Keep these tags in sync with the LLVM bridge.

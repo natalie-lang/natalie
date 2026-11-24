@@ -1,5 +1,6 @@
 use crate::{
     backtrace::BacktraceData, nat_rust_visit_cell, nat_rust_visit_value,
+    block::calling_environment,
     throw_catch_exception::catch_tags_equal, RubyResult, Status, Value,
 };
 use core::ffi::{c_char, c_void};
@@ -124,6 +125,107 @@ pub(crate) unsafe extern "C" fn nat_rust_find_env_exception(
             return env.exception;
         }
         references = unsafe { nat_rust_env_references(env.caller) };
+    }
+}
+
+// Yield and current-method lookup follow captured outer environments.
+unsafe fn lookup_outer(
+    mut current: *mut c_void,
+    field: impl Fn(&EnvReferences) -> *const c_void,
+) -> *const c_void {
+    while !current.is_null() {
+        let env = unsafe { &*nat_rust_env_references(current) };
+        let value = field(env);
+        if !value.is_null() {
+            return value;
+        }
+        current = env.outer;
+    }
+    core::ptr::null()
+}
+
+/// # Safety
+///
+/// The environment and its outer chain must be live.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_env_current_method(env: *mut c_void) -> *const c_void {
+    unsafe { lookup_outer(env, |references| references.method) }
+}
+
+/// # Safety
+///
+/// The environment and its outer chain must be live.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_env_nearest_block(env: *mut c_void) -> *mut c_void {
+    unsafe { lookup_outer(env, |references| references.block.cast_const()) }.cast_mut()
+}
+
+/// # Safety
+///
+/// The environment and each block's calling environment must be live.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_env_non_block_frame(mut current: *mut c_void) -> *mut c_void {
+    loop {
+        let env = unsafe { &*nat_rust_env_references(current) };
+        if env.this_block.is_null() {
+            return current;
+        }
+        let calling = unsafe { calling_environment(env.this_block) };
+        if calling.is_null() {
+            return current;
+        }
+        current = calling;
+    }
+}
+
+/// # Safety
+///
+/// The environment and its block callers must be live. A non-null presence
+/// slot must be writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_env_last_match(
+    current: *mut c_void,
+    present: *mut bool,
+) -> Value {
+    let frame = unsafe { nat_rust_env_non_block_frame(current) };
+    let data = unsafe { &*nat_rust_env_references(frame) };
+    if !present.is_null() {
+        unsafe { present.write(data.has_match) };
+    }
+    if data.has_match { data.last_match } else { Value::NIL }
+}
+
+// The caller must be able to update the live environment's match fields.
+unsafe fn write_match(current: *mut c_void, value: Value, present: bool) {
+    let frame = unsafe { nat_rust_env_non_block_frame(current) };
+    let data = unsafe { nat_rust_env_references(frame) }.cast_mut();
+    unsafe {
+        (*data).last_match = value;
+        (*data).has_match = present;
+    }
+}
+
+/// # Safety
+///
+/// The environment's non-block frame must be live and writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_env_set_last_match(current: *mut c_void, value: Value) {
+    unsafe { write_match(current, value, !value.is_nil()) };
+}
+
+/// # Safety
+///
+/// The source and caller frames must be live, and the destination's non-block
+/// match fields must be writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_env_propagate_last_match(current: *mut c_void) {
+    let source = unsafe { nat_rust_env_non_block_frame(current) };
+    let (caller, value, present) = {
+        let data = unsafe { &*nat_rust_env_references(source) };
+        (data.caller, data.last_match, data.has_match)
+    };
+    if !caller.is_null() {
+        unsafe { write_match(caller, value, present) };
     }
 }
 

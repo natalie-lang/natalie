@@ -180,18 +180,7 @@ public:
 
     Env *non_block_env();
 
-    Block *nearest_block(bool allow_null = false) {
-        Env *env_with_block = this;
-        while (!env_with_block->block() && env_with_block->outer())
-            env_with_block = env_with_block->outer();
-        if (!env_with_block->block()) {
-            if (allow_null)
-                return nullptr;
-            else
-                raise("LocalJumpError", "no block given");
-        }
-        return env_with_block->block();
-    }
+    Block *nearest_block(bool allow_null = false);
 
     Block *block() { return m_references.block; }
     void set_block(Block *block) { m_references.block = block; }
@@ -219,14 +208,10 @@ public:
         m_references.match = match.value_or(Value::nil());
         m_references.has_match = match.has_value();
     }
-    void clear_match() { non_block_env()->set_match({}); }
+    void clear_match() { set_last_match(nullptr); }
 
     // Make our enclosing method's $~ visible to whoever called that method.
-    void propagate_last_match_to_caller() {
-        auto src = non_block_env();
-        if (auto dst = src->caller())
-            dst->set_last_match(src->has_last_match() ? src->last_match().as_match_data() : nullptr);
-    }
+    void propagate_last_match_to_caller();
 
     static void propagate_last_match_to_caller(Env *env) { env->propagate_last_match_to_caller(); }
 

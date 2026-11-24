@@ -1,6 +1,7 @@
 #include <stdarg.h>
 
 #include "natalie.hpp"
+#include "natalie/llvm_runtime.hpp"
 #include "natalie/rust_runtime.hpp"
 #include <cstddef>
 #include <type_traits>
@@ -18,6 +19,12 @@ static_assert(offsetof(Rust::EnvLocation, transparent) == 16);
 extern "C" void nat_rust_init_env_references(Rust::EnvReferences *, Env *) noexcept;
 extern "C" void nat_rust_capture_env_references(Rust::EnvReferences *, const Rust::EnvReferences *) noexcept;
 extern "C" ExceptionObject *nat_rust_find_env_exception(const Rust::EnvReferences *) noexcept;
+extern "C" const Method *nat_rust_env_current_method(Env *) noexcept;
+extern "C" Block *nat_rust_env_nearest_block(Env *) noexcept;
+extern "C" Env *nat_rust_env_non_block_frame(Env *) noexcept;
+extern "C" uint64_t nat_rust_env_last_match(Env *, bool *present) noexcept;
+extern "C" void nat_rust_env_set_last_match(Env *, uint64_t match) noexcept;
+extern "C" void nat_rust_env_propagate_last_match(Env *) noexcept;
 extern "C" Rust::Status nat_rust_trace_env_references(const Rust::EnvReferences *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
 Env::Env()
@@ -98,11 +105,14 @@ Value Env::set_last_lineno(Value val) {
 }
 
 const Method *Env::current_method() {
-    Env *env = this;
-    while (!env->method() && env->outer()) {
-        env = env->outer();
-    }
-    return env->method();
+    return nat_rust_env_current_method(this);
+}
+
+Block *Env::nearest_block(bool allow_null) {
+    auto *block = nat_rust_env_nearest_block(this);
+    if (!block && !allow_null)
+        raise("LocalJumpError", "no block given");
+    return block;
 }
 
 void Env::raise(ClassObject *klass, StringObject *message) {
@@ -329,16 +339,21 @@ void Env::ensure_no_extra_keywords(HashObject *kwargs) {
 }
 
 Value Env::last_match() {
-    const auto &references = non_block_env()->m_references;
-    return references.has_match ? references.match : Value::nil();
+    return nat_llvm_unpack(nat_rust_env_last_match(this, nullptr));
 }
 
 bool Env::has_last_match() {
-    return non_block_env()->m_references.has_match;
+    bool present;
+    nat_rust_env_last_match(this, &present);
+    return present;
 }
 
 void Env::set_last_match(MatchDataObject *match) {
-    non_block_env()->set_match(match ? Value(match) : Optional<Value>());
+    nat_rust_env_set_last_match(this, nat_llvm_pack(match ? Value(match) : Value::nil()));
+}
+
+void Env::propagate_last_match_to_caller() {
+    nat_rust_env_propagate_last_match(this);
 }
 
 Value Env::exception_object() {
@@ -388,11 +403,7 @@ Value Env::var_set(const char *name, size_t index, bool allocate, Value val) {
 }
 
 Env *Env::non_block_env() {
-    Env *env = this;
-    while (env->this_block() && env->this_block()->calling_env())
-        env = env->this_block()->calling_env();
-    assert(env);
-    return env;
+    return nat_rust_env_non_block_frame(this);
 }
 
 void Env::visit_children(Visitor &visitor) const {
