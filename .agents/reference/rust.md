@@ -169,6 +169,9 @@ boundary.
   Ported methods access the descriptor directly. The native entry point
   keeps the owning cell pointer on its stack for conservative GC. A callback
   can grow the buffer, so keep indices across Ruby calls.
+- Array comparison tracks the ordered pair and comparison method in a Rust
+  stack frame. The current fiber holds the head pointer. Rust restores it
+  when the comparison returns or propagates a Ruby exit.
 - Rust sorts a private Array copy so comparison cannot invalidate its
   indices. The bridge installs the sorted buffer for `sort!` after success
   and checks whether a comparator froze the receiver. For `sort_by!`, Rust

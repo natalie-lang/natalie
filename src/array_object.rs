@@ -6,7 +6,7 @@ use crate::{
 use core::ffi::c_void;
 
 #[repr(u8)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Comparison {
     Equal,
     Eql,
@@ -193,6 +193,55 @@ impl ArrayHandle {
     }
 }
 
+#[repr(C)]
+pub(crate) struct ArrayComparisonFrame {
+    left: *mut c_void,
+    right: *mut c_void,
+    comparison: Comparison,
+    previous: *const ArrayComparisonFrame,
+}
+
+struct ComparisonScope {
+    slot: *mut *const ArrayComparisonFrame,
+    previous: *const ArrayComparisonFrame,
+}
+
+impl Drop for ComparisonScope {
+    fn drop(&mut self) {
+        unsafe { self.slot.write(self.previous) };
+    }
+}
+
+// The slot belongs to the current fiber and contains only frames still on
+// its stack. Nested comparisons can read these immutable frames while the
+// outer comparison calls back into Ruby.
+unsafe fn with_comparison<T>(
+    slot: *mut *const ArrayComparisonFrame,
+    left: &ArrayHandle,
+    right: &ArrayHandle,
+    comparison: Comparison,
+    compare: impl FnOnce(bool) -> T,
+) -> T {
+    let previous = unsafe { slot.read() };
+    let mut current = previous;
+    while let Some(frame) = unsafe { current.as_ref() } {
+        if frame.left == left.owner && frame.right == right.owner && frame.comparison == comparison {
+            return compare(true);
+        }
+        current = frame.previous;
+    }
+
+    let frame = ArrayComparisonFrame {
+        left: left.owner,
+        right: right.owner,
+        comparison,
+        previous,
+    };
+    unsafe { slot.write(&frame) };
+    let _scope = ComparisonScope { slot, previous };
+    compare(false)
+}
+
 fn fetch(
     array: &ArrayHandle,
     block: &mut Block,
@@ -247,12 +296,11 @@ fn elements_equal(
     native_exception: *mut c_void,
     left: Value,
     right: Value,
-    strict: bool,
+    comparison: Comparison,
 ) -> RubyResult<bool> {
     if left.to_bits() == right.to_bits() {
         return Ok(true);
     }
-    let comparison = if strict { Comparison::Eql } else { Comparison::Equal };
     Ok(compare_elements(env, native_exception, left, right, comparison)?.is_truthy())
 }
 
@@ -261,28 +309,20 @@ fn equal(
     native_exception: *mut c_void,
     left: &ArrayHandle,
     right: &ArrayHandle,
-    strict: bool,
-    recursive: bool,
+    comparison: Comparison,
 ) -> RubyResult<bool> {
-    if left.len() != right.len() {
-        return Ok(false);
-    }
-    if recursive {
-        return Ok(true);
-    }
-
     let mut index = 0;
     loop {
         let Some(element) = left.get(index) else {
             return Ok(true);
         };
         let peer = right.get(index).unwrap_or(Value::NIL);
-        if !elements_equal(env, native_exception, element, peer, strict)? {
+        if !elements_equal(env, native_exception, element, peer, comparison)? {
             return Ok(false);
         }
         // == checks lengths again after a callback. eql? follows the live
         // receiver and reads nil if the peer's slot has disappeared.
-        if !strict && left.len() != right.len() {
+        if comparison == Comparison::Equal && left.len() != right.len() {
             return Ok(false);
         }
         index = index.wrapping_add(1);
@@ -291,18 +331,31 @@ fn equal(
 
 /// # Safety
 /// The environment and both array handles must stay live, and both outcome
-/// slots must be valid.
+/// slots must be valid. The comparison slot must belong to the current fiber.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_array_compare_equal(
     env: *mut c_void,
     native_exception: *mut c_void,
     left: *const ArrayHandle,
     right: *const ArrayHandle,
+    slot: *mut *const ArrayComparisonFrame,
     strict: bool,
-    recursive: bool,
     payload: *mut u64,
 ) -> Status {
-    let result = equal(env, native_exception, unsafe { &*left }, unsafe { &*right }, strict, recursive);
+    let (left, right) = unsafe { (&*left, &*right) };
+    let comparison = if strict { Comparison::Eql } else { Comparison::Equal };
+    let result = if left.len() != right.len() {
+        Ok(false)
+    } else {
+        unsafe {
+            with_comparison(slot, left, right, comparison, |recursive| {
+                if recursive {
+                    return Ok(true);
+                }
+                equal(env, native_exception, left, right, comparison)
+            })
+        }
+    };
     unsafe { write_outcome(result.map(u64::from), payload) }
 }
 
@@ -311,9 +364,14 @@ fn order(
     native_exception: *mut c_void,
     left: &ArrayHandle,
     right: &ArrayHandle,
+    recursive: bool,
 ) -> RubyResult<Value> {
     let zero = Value::from_nonnegative_fixnum(0);
-    let count = left.len().min(right.len());
+    let count = if recursive {
+        0
+    } else {
+        left.len().min(right.len())
+    };
     let mut index = 0;
     while index < count {
         let left_element = left.get(index).unwrap_or(Value::NIL);
@@ -334,22 +392,28 @@ fn order(
 
 /// # Safety
 /// The environment and both array handles must stay live, and both outcome
-/// slots must be valid.
+/// slots must be valid. The comparison slot must belong to the current fiber.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_array_compare_order(
     env: *mut c_void,
     native_exception: *mut c_void,
     left: *const ArrayHandle,
     right: *const ArrayHandle,
+    slot: *mut *const ArrayComparisonFrame,
     payload: *mut u64,
 ) -> Status {
-    let result = order(env, native_exception, unsafe { &*left }, unsafe { &*right });
+    let (left, right) = unsafe { (&*left, &*right) };
+    let result = unsafe {
+        with_comparison(slot, left, right, Comparison::Order, |recursive| {
+            order(env, native_exception, left, right, recursive)
+        })
+    };
     unsafe { write_value_outcome(result, payload) }
 }
 
 fn search_matches(block: &mut Block, element: Value, needle: Option<Value>) -> RubyResult<bool> {
     match needle {
-        Some(needle) => elements_equal(block.env, block.native_exception, element, needle, false),
+        Some(needle) => elements_equal(block.env, block.native_exception, element, needle, Comparison::Equal),
         None => Ok(block.run(&[element])?.is_truthy()),
     }
 }

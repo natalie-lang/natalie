@@ -2,7 +2,6 @@
 #include "natalie/integer_methods.hpp"
 #include "natalie/llvm_runtime.hpp"
 #include "natalie/rust_runtime.hpp"
-#include <tm/recursion_guard.hpp>
 
 namespace Natalie {
 
@@ -552,8 +551,8 @@ enum class ArrayComparison : uint8_t { Equal,
     Eql,
     Order };
 
-extern "C" Rust::Status nat_rust_array_compare_equal(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, bool strict, bool recursive, uint64_t *) noexcept;
-extern "C" Rust::Status nat_rust_array_compare_order(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_array_compare_equal(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const ArrayComparisonFrame **, bool strict, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_array_compare_order(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const ArrayComparisonFrame **, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_array_find_index(Env *, Block *, std::exception_ptr *, const ArrayHandle *, const uint64_t *needle, bool reverse, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_fetch(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t index, const uint64_t *default_value, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_each(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
@@ -587,10 +586,10 @@ extern "C" Rust::Status nat_rust_array_compare_elements(Env *env, uint64_t left,
         native_exception, payload);
 }
 
-static bool compare_equal(Env *env, const ArrayHandle &left, const ArrayHandle &right, bool strict, bool recursive) {
+static bool compare_equal(Env *env, const ArrayHandle &left, const ArrayHandle &right, bool strict) {
     std::exception_ptr native_exception;
     uint64_t payload;
-    auto status = nat_rust_array_compare_equal(env, &native_exception, &left, &right, strict, recursive, &payload);
+    auto status = nat_rust_array_compare_equal(env, &native_exception, &left, &right, FiberObject::current()->array_comparison_slot(), strict, &payload);
     return Rust::unwrap(status, payload, native_exception) != 0;
 }
 
@@ -598,19 +597,12 @@ bool ArrayObject::eq(Env *env, Value other) {
     if (other == this)
         return true;
 
-    auto compare = [&](bool recursive) {
-        if (!other.is_array()) {
-            return other.send(env, "respond_to?"_s, { "to_ary"_s }).is_truthy()
-                && other.send(env, "=="_s, { this }).is_truthy();
-        }
-        auto right = other.as_array();
-        return compare_equal(env, { this, &m_vector }, { right, &right->m_vector }, false, recursive);
-    };
-
-    if (!other.has_heap_object())
-        return compare(false);
-    TM::PairedRecursionGuard guard { this, other.object() };
-    return guard.run(compare);
+    if (!other.is_array()) {
+        return other.send(env, "respond_to?"_s, { "to_ary"_s }).is_truthy()
+            && other.send(env, "=="_s, { this }).is_truthy();
+    }
+    auto right = other.as_array();
+    return compare_equal(env, { this, &m_vector }, { right, &right->m_vector }, false);
 }
 
 bool ArrayObject::eql(Env *env, Value other) {
@@ -620,10 +612,7 @@ bool ArrayObject::eql(Env *env, Value other) {
         return false;
 
     auto right = other.as_array();
-    TM::PairedRecursionGuard guard { this, right };
-    return guard.run([&](bool recursive) {
-        return compare_equal(env, { this, &m_vector }, { right, &right->m_vector }, true, recursive);
-    });
+    return compare_equal(env, { this, &m_vector }, { right, &right->m_vector }, true);
 }
 
 Value ArrayObject::cmp(Env *env, Value other) {
@@ -634,17 +623,12 @@ Value ArrayObject::cmp(Env *env, Value other) {
         return Value::integer(0);
 
     auto right = converted.as_array();
-    TM::RecursionGuard guard { this };
-    return guard.run([&](bool recursive) {
-        if (recursive)
-            return Value::integer(0);
-        ArrayHandle left_handle { this, &m_vector };
-        ArrayHandle right_handle { right, &right->m_vector };
-        std::exception_ptr native_exception;
-        uint64_t payload;
-        auto status = nat_rust_array_compare_order(env, &native_exception, &left_handle, &right_handle, &payload);
-        return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-    });
+    ArrayHandle left_handle { this, &m_vector };
+    ArrayHandle right_handle { right, &right->m_vector };
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_array_compare_order(env, &native_exception, &left_handle, &right_handle, FiberObject::current()->array_comparison_slot(), &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value ArrayObject::find_index(Env *env, Optional<Value> object, Block *block, bool search_reverse) {

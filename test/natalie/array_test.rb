@@ -275,6 +275,29 @@ describe 'array' do
       ([item, 1] <=> right).should be_nil
     end
 
+    it 'compares a recursive receiver against each distinct peer' do
+      left = []
+      left.push(left, 5)
+
+      (left <=> [[[], 3], 5]).should == 1
+    end
+
+    it 'uses the current lengths for a recursive comparison of the same pair' do
+      left = []
+      right = [0]
+      item = Object.new
+      inner = nil
+      item.define_singleton_method(:<=>) do |_|
+        right << 6
+        inner = left <=> right
+        0
+      end
+      left << item
+
+      (left <=> right).should == -1
+      inner.should == -1
+    end
+
     it 'raises TypeError if #to_ary returns a non-array' do
       x = Object.new
       def x.to_ary
@@ -1120,6 +1143,49 @@ describe 'array' do
       end
 
       ([item, 1] == right).should == false
+    end
+
+    it 'runs eql? on a pair already being compared by ==' do
+      right = [0]
+      item = Object.new
+      left = [item]
+      item.define_singleton_method(:==) { |_| left.eql?(right) }
+      item.define_singleton_method(:eql?) { |_| false }
+
+      (left == right).should == false
+    end
+
+    it 'compares the same pair independently while another fiber is suspended' do
+      item = Object.new
+      left = [item]
+      right = [0]
+      comparison_fiber = Fiber.new { left == right }
+      item.define_singleton_method(:==) do |_|
+        if Fiber.current == comparison_fiber
+          Fiber.yield(:paused)
+          true
+        else
+          false
+        end
+      end
+      comparison_fiber.resume.should == :paused
+      (left == right).should == false
+      comparison_fiber.resume.should == true
+    end
+
+    it 'clears the active pair when an element comparison exits with throw' do
+      item = Object.new
+      should_throw = true
+      item.define_singleton_method(:==) do |_|
+        throw :exit, :thrown if should_throw
+        false
+      end
+      left = [item]
+      right = [0]
+
+      catch(:exit) { left == right }.should == :thrown
+      should_throw = false
+      (left == right).should == false
     end
   end
 
