@@ -19,6 +19,7 @@ namespace Natalie {
 namespace Rust {
     struct ClassVariables;
     struct Constants;
+    struct MethodCache;
     struct MethodTable;
 }
 
@@ -243,8 +244,6 @@ private:
     Constant *get_own_constant(SymbolObject *) const;
     ClassObject *as_class();
 
-    void cache_method(SymbolObject *, MethodInfo, Env *);
-
     void splice_module_chain(ModuleObject *source, ModuleObject *insertion, bool search_super);
 
 protected:
@@ -262,8 +261,7 @@ protected:
     ClassObject *m_superclass { nullptr };
     ClassObject *m_origin { nullptr };
     ModuleObject *m_owner { nullptr };
-    TM::Hashmap<SymbolObject *, MethodInfo> m_method_cache {};
-    int m_method_cache_version { 0 };
+    Rust::MethodCache *m_method_cache { nullptr };
     Rust::MethodTable *m_methods { nullptr };
     Rust::ClassVariables *m_class_vars { nullptr };
     // Every iclass currently wrapping this module in some other class's super chain.

@@ -250,13 +250,27 @@ impl<T: Copy> SymbolTable<T> {
         }
         entry
     }
+
+    pub(crate) fn clear(&mut self) {
+        self.free_entries();
+        let mut index = 0;
+        while index < self.capacity {
+            unsafe { self.buckets.add(index).write(null_mut()) };
+            index = index.wrapping_add(1);
+        }
+        self.len = 0;
+    }
+
+    fn free_entries(&self) {
+        for entry in self.entries() {
+            unsafe { free(entry.cast()) };
+        }
+    }
 }
 
 impl<T: Copy> Drop for SymbolTable<T> {
     fn drop(&mut self) {
-        for entry in self.entries() {
-            unsafe { free(entry.cast()) };
-        }
+        self.free_entries();
         unsafe { free(self.buckets.cast()) };
     }
 }

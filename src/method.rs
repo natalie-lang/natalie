@@ -16,6 +16,11 @@ pub(crate) struct TableMethod {
 
 pub(crate) type MethodTable = SymbolTable<TableMethod>;
 
+pub(crate) struct MethodCache {
+    version: c_int,
+    table: MethodTable,
+}
+
 extern "C" {
     fn free(address: *mut c_void);
 }
@@ -65,11 +70,74 @@ pub(crate) unsafe extern "C" fn nat_rust_method_table_set(
     if unsafe { owner.read() }.is_null() {
         unsafe { owner.write(allocate(MethodTable::new(32))) };
     }
+    let table = unsafe { &mut *owner.read() };
+    store_method(table, name, method, visibility);
+}
+
+fn store_method(table: &mut MethodTable, name: *mut c_void, method: *mut c_void, visibility: u32) {
     let value = TableMethod { method, visibility };
-    let (entry, inserted) = unsafe { (*owner.read()).insert(name, value) };
+    let (entry, inserted) = table.insert(name, value);
     if !inserted {
         unsafe { (*entry).value = value };
     }
+}
+
+// Cache access happens under the native dispatch lock. A cache is allocated
+// on the first successful lookup, including lookup of an explicit undef.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_cached_method(
+    cache: *const MethodCache,
+    current_version: c_int,
+    name: *mut c_void,
+    method: *mut *mut c_void,
+    visibility: *mut u32,
+) -> bool {
+    let Some(cache) = (unsafe { cache.as_ref() }) else { return false };
+    if cache.version != current_version {
+        return false;
+    }
+    unsafe { nat_rust_method_table_get(&cache.table, name, method, visibility) }
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_cache_method(
+    owner: *mut *mut MethodCache,
+    current_version: c_int,
+    name: *mut c_void,
+    method: *mut c_void,
+    visibility: u32,
+) {
+    if unsafe { owner.read() }.is_null() {
+        let cache = allocate(MethodCache { version: current_version, table: MethodTable::new(32) });
+        unsafe { owner.write(cache) };
+    }
+    let cache = unsafe { &mut *owner.read() };
+    if cache.version != current_version {
+        cache.table.clear();
+        cache.version = current_version;
+    }
+    store_method(&mut cache.table, name, method, visibility);
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_method_cache_drop(cache: *mut MethodCache) {
+    if !cache.is_null() {
+        unsafe {
+            cache.drop_in_place();
+            free(cache.cast());
+        }
+    }
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_trace_method_cache(
+    cache: *const MethodCache,
+    visitor: *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let Some(cache) = (unsafe { cache.as_ref() }) else { return Status::Ok };
+    unsafe { nat_rust_trace_method_table(&cache.table, visitor, native_exception, payload) }
 }
 
 #[no_mangle]
