@@ -731,25 +731,25 @@ Value Object::module_function(Env *env, Args &&args) {
     abort();
 }
 
-Value Object::send(Env *env, SymbolObject *name, Args &&args, Block *block, MethodVisibility visibility_at_least, Optional<Value> sent_from) {
+Value Object::send(Env *env, SymbolObject *name, Args &&args, Block *block, MethodVisibility visibility_at_least, Optional<Value> sent_from, Rust::CheckedExit *exit) {
     Method *method = find_method(env, name, visibility_at_least, sent_from);
     // TODO: make a copy if has empty keyword hash (unless that's not rare)
     args.pop_empty_keyword_hash();
     if (method) {
-        return method->call(env, this, std::move(args), block);
+        return method->call(env, this, std::move(args), block, exit);
     } else if (KernelModule::respond_to_method(env, this, "method_missing"_s, true)) {
-        return method_missing_send(env, name, std::move(args), block);
+        return method_missing_send(env, name, std::move(args), block, exit);
     } else {
         env->raise_no_method_error(this, name, GlobalEnv::the()->method_missing_reason(), std::move(args));
     }
 }
 
-Value Object::method_missing_send(Env *env, SymbolObject *name, Args &&args, Block *block) {
+Value Object::method_missing_send(Env *env, SymbolObject *name, Args &&args, Block *block, Rust::CheckedExit *exit) {
     Vector<Value> new_args(args.size() + 1);
     new_args.push(name);
     for (size_t i = 0; i < args.size(); i++)
         new_args.push(args[i]);
-    return send(env, "method_missing"_s, Args(new_args, args.has_keyword_hash()), block);
+    return send(env, "method_missing"_s, Args(new_args, args.has_keyword_hash()), block, MethodVisibility::Private, {}, exit);
 }
 
 Value Object::method_missing(Env *env, Value self, Args &&args, Block *block) {

@@ -73,20 +73,20 @@ public:
     bool operator==(Value other) const { return m_value == other.m_value; }
     bool operator!=(Value other) const { return m_value != other.m_value; }
 
-    Value public_send(Env *, SymbolObject *, Args &&, Block *, Value sent_from);
+    Value public_send(Env *, SymbolObject *, Args &&, Block *, Value sent_from, Rust::CheckedExit * = nullptr);
     Value public_send(Env *, SymbolObject *, Args && = {}, Block * = nullptr);
 
     Value public_send(Env *env, SymbolObject *name, std::initializer_list<Value> args, Block *block = nullptr) {
         return public_send(env, name, Args(args), block);
     }
 
-    Value send(Env *, SymbolObject *, Args && = {}, Block * = nullptr);
+    Value send(Env *, SymbolObject *, Args && = {}, Block * = nullptr, Rust::CheckedExit * = nullptr);
 
     Value send(Env *env, SymbolObject *name, std::initializer_list<Value> args, Block *block = nullptr) {
         return send(env, name, Args(args), block);
     }
 
-    Value immediate_send(Env *env, SymbolObject *name, Args &&args, Block *block, MethodVisibility visibility);
+    Value immediate_send(Env *env, SymbolObject *name, Args &&args, Block *block, MethodVisibility visibility, Rust::CheckedExit * = nullptr);
 
     ClassObject *klass() const;
 

@@ -97,7 +97,7 @@ public:
     bool has_env() const { return !!m_env; }
     Env *env() const { return m_env; }
 
-    Value call(Env *env, Value self, Args &&args, Block *block) const;
+    Value call(Env *env, Value self, Args &&args, Block *block, Rust::CheckedExit *exit = nullptr) const;
 
     String name() const { return m_name; }
     ModuleObject *owner() const { return m_owner; }

@@ -4,6 +4,10 @@
 
 namespace Natalie {
 
+namespace Rust {
+    struct CheckedExit;
+}
+
 namespace Enumerator {
     class ArithmeticSequenceObject;
 };

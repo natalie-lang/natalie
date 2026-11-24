@@ -166,12 +166,12 @@ public:
         return buf;
     }
 
-    Value public_send(Env *env, SymbolObject *name, Args &&args = {}, Block *block = nullptr, Optional<Value> sent_from = {}) {
-        return send(env, name, std::move(args), block, MethodVisibility::Public, sent_from);
+    Value public_send(Env *env, SymbolObject *name, Args &&args = {}, Block *block = nullptr, Optional<Value> sent_from = {}, Rust::CheckedExit *exit = nullptr) {
+        return send(env, name, std::move(args), block, MethodVisibility::Public, sent_from, exit);
     }
 
-    Value send(Env *, SymbolObject *, Args && = {}, Block * = nullptr, MethodVisibility = MethodVisibility::Private, Optional<Value> = {});
-    Value method_missing_send(Env *, SymbolObject *, Args &&, Block *);
+    Value send(Env *, SymbolObject *, Args && = {}, Block * = nullptr, MethodVisibility = MethodVisibility::Private, Optional<Value> = {}, Rust::CheckedExit * = nullptr);
+    Value method_missing_send(Env *, SymbolObject *, Args &&, Block *, Rust::CheckedExit * = nullptr);
     static Value method_missing(Env *, Value, Args &&, Block *);
 
     Method *find_method(Env *, SymbolObject *, MethodVisibility, Optional<Value>) const;

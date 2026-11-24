@@ -42,7 +42,7 @@ Value Value::integer(TM::String &&str) {
     });
 
 // FIXME: this doesn't check method visibility, but no tests are failing yet :-)
-Value Value::immediate_send(Env *env, SymbolObject *name, Args &&args, Block *block, MethodVisibility visibility) {
+Value Value::immediate_send(Env *env, SymbolObject *name, Args &&args, Block *block, MethodVisibility visibility, Rust::CheckedExit *exit) {
     auto method_info = klass()->find_method(env, name);
     if (!method_info.is_defined()) {
         // FIXME: store missing reason on current thread
@@ -52,14 +52,14 @@ Value Value::immediate_send(Env *env, SymbolObject *name, Args &&args, Block *bl
             new_args.push(name);
             for (size_t i = 0; i < args.size(); i++)
                 new_args.push(args[i]);
-            return send(env, "method_missing"_s, Args(new_args, args.has_keyword_hash()), block);
+            return send(env, "method_missing"_s, Args(new_args, args.has_keyword_hash()), block, exit);
         } else {
             env->raise_no_method_error(*this, name, GlobalEnv::the()->method_missing_reason(), std::move(args));
         }
     }
 
     args.pop_empty_keyword_hash();
-    return method_info.method()->call(env, *this, std::move(args), block);
+    return method_info.method()->call(env, *this, std::move(args), block, exit);
 }
 
 ClassObject *Value::klass() const {
@@ -134,13 +134,13 @@ StringObject *Value::to_str2(Env *env) {
         result.klass()->inspect_module());
 }
 
-Value Value::public_send(Env *env, SymbolObject *name, Args &&args, Block *block, Value sent_from) {
+Value Value::public_send(Env *env, SymbolObject *name, Args &&args, Block *block, Value sent_from, Rust::CheckedExit *exit) {
     PROFILED_SEND(NativeProfilerEvent::Type::PUBLIC_SEND);
 
     if (is_integer() || is_nil() || is_true() || is_false())
-        return immediate_send(env, name, std::move(args), block, MethodVisibility::Public);
+        return immediate_send(env, name, std::move(args), block, MethodVisibility::Public, exit);
 
-    return object()->public_send(env, name, std::move(args), block, sent_from);
+    return object()->public_send(env, name, std::move(args), block, sent_from, exit);
 }
 
 Value Value::public_send(Env *env, SymbolObject *name, Args &&args, Block *block) {
@@ -152,13 +152,13 @@ Value Value::public_send(Env *env, SymbolObject *name, Args &&args, Block *block
     return object()->public_send(env, name, std::move(args), block);
 }
 
-Value Value::send(Env *env, SymbolObject *name, Args &&args, Block *block) {
+Value Value::send(Env *env, SymbolObject *name, Args &&args, Block *block, Rust::CheckedExit *exit) {
     PROFILED_SEND(NativeProfilerEvent::Type::SEND);
 
     if (is_integer() || is_nil() || is_true() || is_false())
-        return immediate_send(env, name, std::move(args), block, MethodVisibility::Private);
+        return immediate_send(env, name, std::move(args), block, MethodVisibility::Private, exit);
 
-    return object()->send(env, name, std::move(args), block);
+    return object()->send(env, name, std::move(args), block, MethodVisibility::Private, {}, exit);
 }
 
 Integer Value::integer() const {

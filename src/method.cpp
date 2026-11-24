@@ -4,7 +4,7 @@
 
 namespace Natalie {
 
-Value Method::call(Env *env, Value self, Args &&args, Block *block) const {
+Value Method::call(Env *env, Value self, Args &&args, Block *block, Rust::CheckedExit *exit) const {
     assert(m_fn);
 
     // Bodies compiled as blocks do not enforce positional method arity.
@@ -87,6 +87,10 @@ Value Method::call(Env *env, Value self, Args &&args, Block *block) const {
             auto exception = reinterpret_cast<ExceptionObject *>(payload);
             if (catches_return(exception))
                 return exception->send(env, "exit_value"_s);
+        }
+        if (exit && (status == Rust::Status::RubyException || status == Rust::Status::RubyThrow)) {
+            *exit = { status, payload };
+            return Value::nil();
         }
         return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
     }

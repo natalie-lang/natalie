@@ -65,7 +65,7 @@ extern "C" uint64_t nat_llvm_const(Env *env, uint64_t namespace_bits, uint64_t s
     return nat_llvm_pack(Object::const_find_with_autoload(env, nat_llvm_unpack(namespace_bits), nat_llvm_unpack(self_bits), SymbolObject::intern(name), search, failure).value());
 }
 
-extern "C" uint64_t nat_llvm_send(Env *env, uint64_t self_bits, uint64_t receiver_bits, const char *name, uint64_t argc, const uint64_t *argv, int public_only, int keywords, const char *file, uint64_t line, uint64_t block_bits) {
+static uint64_t llvm_send(Env *env, uint64_t self_bits, uint64_t receiver_bits, const char *name, uint64_t argc, const uint64_t *argv, int public_only, int keywords, const char *file, uint64_t line, uint64_t block_bits, Rust::CheckedExit *exit) {
     env->set_file(file);
     env->set_line(line);
     TM::Vector<Value> values;
@@ -75,8 +75,12 @@ extern "C" uint64_t nat_llvm_send(Env *env, uint64_t self_bits, uint64_t receive
     auto receiver = nat_llvm_unpack(receiver_bits);
     auto symbol = SymbolObject::intern(name);
     if (public_only)
-        return nat_llvm_pack(receiver.public_send(env, symbol, std::move(args), to_block(env, nat_llvm_unpack(block_bits)), nat_llvm_unpack(self_bits)));
-    return nat_llvm_pack(receiver.send(env, symbol, std::move(args), to_block(env, nat_llvm_unpack(block_bits))));
+        return nat_llvm_pack(receiver.public_send(env, symbol, std::move(args), to_block(env, nat_llvm_unpack(block_bits)), nat_llvm_unpack(self_bits), exit));
+    return nat_llvm_pack(receiver.send(env, symbol, std::move(args), to_block(env, nat_llvm_unpack(block_bits)), exit));
+}
+
+extern "C" uint64_t nat_llvm_send(Env *env, uint64_t self, uint64_t receiver, const char *name, uint64_t argc, const uint64_t *argv, int public_only, int keywords, const char *file, uint64_t line, uint64_t block) {
+    return llvm_send(env, self, receiver, name, argc, argv, public_only, keywords, file, line, block, nullptr);
 }
 
 template <typename Operation>
@@ -88,8 +92,19 @@ static Rust::Status checked_value(Operation operation, uint64_t *payload) {
         payload);
 }
 
+template <typename Operation>
+static Rust::Status checked_send(Operation operation, uint64_t *payload) {
+    return Rust::capture_ruby_exit([&] {
+        Rust::CheckedExit exit;
+        auto result = operation(&exit);
+        *payload = exit.status == Rust::Status::Ok ? result : exit.payload;
+        return exit.status;
+    },
+        payload);
+}
+
 extern "C" Rust::Status nat_llvm_send_checked(Env *env, uint64_t self, uint64_t receiver, const char *name, uint64_t argc, const uint64_t *argv, int public_only, int keywords, const char *file, uint64_t line, uint64_t block, uint64_t *payload) {
-    return checked_value([&] { return nat_llvm_send(env, self, receiver, name, argc, argv, public_only, keywords, file, line, block); }, payload);
+    return checked_send([&](auto *exit) { return llvm_send(env, self, receiver, name, argc, argv, public_only, keywords, file, line, block, exit); }, payload);
 }
 
 extern "C" [[noreturn]] void nat_llvm_resume_exit(Rust::Status status, uint64_t payload) {
@@ -382,7 +397,7 @@ extern "C" uint64_t nat_llvm_push_block(Env *env, Block *block, int nearest) {
     return nat_llvm_pack(ProcObject::from_block_maybe(nearest ? env->nearest_block(true) : block));
 }
 
-extern "C" uint64_t nat_llvm_send_dynamic(Env *env, uint64_t self_bits, uint64_t receiver_bits, const char *name, uint64_t array_bits, Args *forwarded, int public_only, int keywords, const char *file, uint64_t line, uint64_t block_bits, int setter) {
+static uint64_t llvm_send_dynamic(Env *env, uint64_t self_bits, uint64_t receiver_bits, const char *name, uint64_t array_bits, Args *forwarded, int public_only, int keywords, const char *file, uint64_t line, uint64_t block_bits, int setter, Rust::CheckedExit *exit) {
     env->set_file(file);
     env->set_line(line);
     Args args = forwarded ? forwarded->copy() : Args(nat_llvm_unpack(array_bits).as_array(), keywords);
@@ -391,13 +406,17 @@ extern "C" uint64_t nat_llvm_send_dynamic(Env *env, uint64_t self_bits, uint64_t
     auto block = to_block(env, nat_llvm_unpack(block_bits));
     auto symbol = SymbolObject::intern(name);
     auto result = public_only
-        ? receiver.public_send(env, symbol, std::move(args), block, nat_llvm_unpack(self_bits))
-        : receiver.send(env, symbol, std::move(args), block);
+        ? receiver.public_send(env, symbol, std::move(args), block, nat_llvm_unpack(self_bits), exit)
+        : receiver.send(env, symbol, std::move(args), block, exit);
     return nat_llvm_pack(setter ? assigned : result);
 }
 
+extern "C" uint64_t nat_llvm_send_dynamic(Env *env, uint64_t self, uint64_t receiver, const char *name, uint64_t array, Args *forwarded, int public_only, int keywords, const char *file, uint64_t line, uint64_t block, int setter) {
+    return llvm_send_dynamic(env, self, receiver, name, array, forwarded, public_only, keywords, file, line, block, setter, nullptr);
+}
+
 extern "C" Rust::Status nat_llvm_send_dynamic_checked(Env *env, uint64_t self, uint64_t receiver, const char *name, uint64_t array, Args *forwarded, int public_only, int keywords, const char *file, uint64_t line, uint64_t block, int setter, uint64_t *payload) {
-    return checked_value([&] { return nat_llvm_send_dynamic(env, self, receiver, name, array, forwarded, public_only, keywords, file, line, block, setter); }, payload);
+    return checked_send([&](auto *exit) { return llvm_send_dynamic(env, self, receiver, name, array, forwarded, public_only, keywords, file, line, block, setter, exit); }, payload);
 }
 
 extern "C" void nat_llvm_array_concat(Env *env, uint64_t array, uint64_t other) {

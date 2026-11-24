@@ -1,4 +1,5 @@
 #include "natalie.hpp"
+#include "natalie/rust_runtime.hpp"
 #include <stdexcept>
 
 using namespace Natalie;
@@ -43,4 +44,14 @@ Value LlvmFixture_catch_cpp(Env *env, Value, Args &&, Block *block) {
     } catch (const std::runtime_error &error) {
         return StringObject::create(error.what());
     }
+}
+
+Value LlvmFixture_checked_exception(Env *env, Value, Args &&args, Block *) {
+    args.ensure_argc_is(env, 2);
+    auto receiver = args[0];
+    Rust::CheckedExit exit;
+    receiver.public_send(env, args[1].as_symbol(), {}, nullptr, receiver, &exit);
+    if (exit.status != Rust::Status::RubyException)
+        env->raise("RuntimeError", "expected a checked exception");
+    return reinterpret_cast<ExceptionObject *>(exit.payload);
 }

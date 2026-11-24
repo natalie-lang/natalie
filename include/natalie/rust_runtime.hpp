@@ -14,6 +14,12 @@ enum class Status : uint32_t {
     NativeException = 3,
 };
 
+// A checked caller supplies a fresh slot for an unhandled Ruby exit.
+struct CheckedExit {
+    Status status { Status::Ok };
+    uint64_t payload { 0 };
+};
+
 template <typename Operation>
 Status capture_ruby_exit(Operation operation, uint64_t *payload) {
     try {

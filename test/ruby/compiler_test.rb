@@ -555,6 +555,37 @@ class CompilerTest < Minitest::Test
     assert_program(code, "\"native failure after cleanup\"\n")
   end
 
+  def test_checked_dispatch_returns_exceptions_from_methods_and_method_missing
+    code = <<~RUBY
+      require 'natalie/inline'
+      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
+      class DispatchProbe
+        __bind_static_method__ :checked_exception, :LlvmFixture_checked_exception
+        def fail_checked
+          raise $checked_error
+        end
+        def method_missing(name, *)
+          raise $checked_error if name == :unknown_checked
+          super
+        end
+      end
+      class Integer
+        def fail_checked
+          raise $checked_error
+        end
+      end
+
+      $checked_error = RuntimeError.new('checked method failure')
+      receiver = DispatchProbe.new
+      p [
+        DispatchProbe.checked_exception(receiver, :fail_checked).equal?($checked_error),
+        DispatchProbe.checked_exception(receiver, :unknown_checked).equal?($checked_error),
+        DispatchProbe.checked_exception(1, :fail_checked).equal?($checked_error),
+      ]
+    RUBY
+    assert_program(code, "[true, true, true]\n")
+  end
+
   def test_native_extension_in_required_ruby_file
     Dir.mktmpdir('natalie-llvm-test') do |dir|
       file = File.join(dir, 'library.rb')
