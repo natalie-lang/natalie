@@ -247,6 +247,42 @@ class CompilerTest < Minitest::Test
     RUBY
   end
 
+  def test_singleton_class_operations_preserve_frozen_state_and_checked_exits
+    assert_program(
+      <<~RUBY,
+      type = Class.new do
+        def inspect
+          GC.start
+          "receiver"
+        end
+      end
+      receiver = type.new.freeze
+      singleton = receiver.singleton_class
+      p [singleton.frozen?, singleton.superclass.equal?(type), singleton.equal?(receiver.singleton_class)]
+
+      operations = [
+        -> { :immediate.singleton_class },
+        -> { class << :immediate; raise "unexpected class body"; end },
+        -> { number = 7; def number.marker; end }
+      ]
+      p operations.map { |operation|
+        events = []
+        begin
+          begin
+            operation.call
+          ensure
+            events << :ensured
+          end
+        rescue TypeError
+          events << :type_error
+        end
+        events
+      }
+    RUBY
+      "[true, true, true]\n[[:ensured, :type_error], [:ensured, :type_error], [:ensured, :type_error]]\n",
+    )
+  end
+
   def test_subclasses_preserve_deep_singleton_chains_and_instance_types
     assert_program(
       <<~RUBY,

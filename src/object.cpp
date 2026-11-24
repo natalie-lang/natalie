@@ -290,41 +290,93 @@ void Object::set_singleton_class(ClassObject *klass) {
     m_singleton_class = klass;
 }
 
-ClassObject *Object::singleton_class(Env *env, Value self) {
-    if (self.is_integer() || self.is_float() || self.is_symbol())
+// Keep the tags in sync with SingletonLookup in src/object.rs.
+enum class SingletonLookup : uint32_t {
+    Unsupported,
+    Existing,
+    Class,
+    Object,
+};
+
+extern "C" SingletonLookup nat_rust_lookup_singleton(uint64_t receiver, uint64_t *result) noexcept {
+    auto self = nat_llvm_unpack(receiver);
+    if (!self.can_have_singleton_class())
+        return SingletonLookup::Unsupported;
+    if (auto *existing = self.singleton_class()) {
+        *result = nat_llvm_pack(existing);
+        return SingletonLookup::Existing;
+    }
+    if (self.is_class())
+        return SingletonLookup::Class;
+
+    *result = nat_llvm_pack(self.klass());
+    return SingletonLookup::Object;
+}
+
+extern "C" Rust::Status nat_rust_singleton_unsupported(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
         env->raise("TypeError", "can't define singleton");
-    if (self.is_nil() || self.is_true() || self.is_false())
-        return self.singleton_class();
+    },
+        native_exception, payload);
+}
 
-    if (self->m_singleton_class)
-        return self->m_singleton_class;
+extern "C" Rust::Status nat_rust_prepare_singleton_name(Env *env, uint64_t receiver, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&]() -> uint64_t {
+        auto self = nat_llvm_unpack(receiver);
+        if (self.is_module())
+            return reinterpret_cast<uintptr_t>(new String { String::format("#<Class:{}>", self.as_module()->inspect_module()) });
+        if (self.respond_to(env, "inspect"_s))
+            return reinterpret_cast<uintptr_t>(new String { String::format("#<Class:{}>", self.inspected(env)) });
+        return 0;
+    },
+        native_exception, payload);
+}
 
-    String name;
-    if (self.is_module()) {
-        name = String::format("#<Class:{}>", self.as_module()->inspect_module());
-    } else if (self.respond_to(env, "inspect"_s)) {
-        name = String::format("#<Class:{}>", self.inspected(env));
-    }
+extern "C" void nat_rust_drop_singleton_name(String *name) noexcept {
+    delete name;
+}
 
-    ClassObject *singleton_superclass;
-    if (self.is_class()) {
-        singleton_superclass = singleton_class(env, self.as_class()->superclass(env));
-    } else {
-        singleton_superclass = self->m_klass;
-    }
-    auto new_singleton_class = ClassObject::create(singleton_superclass);
-    if (self->is_frozen()) new_singleton_class->freeze();
-    singleton_superclass->initialize_subclass_without_checks(new_singleton_class, env, name);
-    self->set_singleton_class(new_singleton_class);
-    if (self->is_frozen()) self->m_singleton_class->freeze();
-    if (self.is_string() && self.as_string()->is_chilled()) {
-        if (self.as_string()->chilled() == StringObject::Chilled::String) {
-            env->deprecation_warn("literal string will be frozen in the future");
-        } else {
-            env->deprecation_warn("string returned by :{}.to_s will be frozen in the future", self.as_string()->string());
+extern "C" void nat_rust_freeze_singleton_if_needed(uint64_t receiver, uint64_t singleton) noexcept {
+    if (nat_llvm_unpack(receiver)->is_frozen())
+        nat_llvm_unpack(singleton)->freeze();
+}
+
+extern "C" Rust::Status nat_rust_install_singleton(Env *env, uint64_t receiver, uint64_t singleton, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto self = nat_llvm_unpack(receiver);
+        self->set_singleton_class(nat_llvm_unpack(singleton).as_class());
+        nat_rust_freeze_singleton_if_needed(receiver, singleton);
+        if (self.is_string() && self.as_string()->is_chilled()) {
+            if (self.as_string()->chilled() == StringObject::Chilled::String) {
+                env->deprecation_warn("literal string will be frozen in the future");
+            } else {
+                env->deprecation_warn("string returned by :{}.to_s will be frozen in the future", self.as_string()->string());
+            }
         }
-    }
-    return self->m_singleton_class;
+        return singleton;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_singleton_class(Env *, uint64_t receiver, std::exception_ptr *, uint64_t *) noexcept;
+
+Rust::Status Object::singleton_class_checked(Env *env, Value self, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return nat_rust_singleton_class(env, nat_llvm_pack(self), native_exception, payload);
+}
+
+Rust::Status Object::singleton_class_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 0);
+        return singleton_class_checked(env, self, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+ClassObject *Object::singleton_class(Env *env, Value self) {
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = singleton_class_checked(env, self, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_class();
 }
 
 ClassObject *Object::subclass(Env *env, Value superclass, const char *name) {

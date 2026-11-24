@@ -169,6 +169,10 @@ boundary.
   invocation. Rust builds the subclass's singleton-class chain and selects
   the inherited instance type. The bridge allocates cells, formats names
   and diagnostics, and stores the resulting links in the native layout.
+- Rust resolves singleton classes for the Ruby method and compiled
+  singleton-class operations. It reuses an existing class or builds a new
+  one from the appropriate superclass. The native bridge prepares the name,
+  attaches the class, and preserves freezing and chilled-string warnings.
 - Method listings walk the same chain in Rust and select names by their
   effective visibility. Rust owns the symbol-keyed method tables, copies
   their entries, and traces their method cells. Included modules share the

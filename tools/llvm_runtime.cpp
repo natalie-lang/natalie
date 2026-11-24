@@ -592,8 +592,20 @@ extern "C" uint64_t nat_llvm_singleton_class(Env *env, uint64_t object) {
     return nat_llvm_pack(Object::singleton_class(env, nat_llvm_unpack(object)));
 }
 
+extern "C" Rust::Status nat_llvm_singleton_class_checked(Env *env, uint64_t object, uint64_t *payload) {
+    std::exception_ptr native_exception;
+    auto status = Object::singleton_class_checked(env, nat_llvm_unpack(object), &native_exception, payload);
+    if (status == Rust::Status::NativeException)
+        std::rethrow_exception(native_exception);
+    return status;
+}
+
 extern "C" Rust::Status nat_llvm_with_singleton_checked(Env *env, uint64_t object, LlvmCheckedFn fn, uint64_t *payload) {
-    return Rust::capture_ruby_exit([&] { return llvm_eval_type(env, Object::singleton_class(env, nat_llvm_unpack(object)), fn, payload); }, payload);
+    auto status = nat_llvm_singleton_class_checked(env, object, payload);
+    if (status != Rust::Status::Ok)
+        return status;
+    auto *singleton = nat_llvm_unpack(*payload).as_class();
+    return Rust::capture_ruby_exit([&] { return llvm_eval_type(env, singleton, fn, payload); }, payload);
 }
 
 extern "C" void nat_llvm_alias(Env *env, uint64_t self, uint64_t new_name, uint64_t old_name) {

@@ -127,7 +127,22 @@ extern "C" {
     ) -> Status;
 }
 
-unsafe fn initialize_subclass(
+pub(crate) unsafe fn create_singleton_cell(
+    parent: Value,
+    native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let mut payload = 0;
+    let status = unsafe {
+        nat_rust_create_singleton_subclass(
+            parent.to_bits() as *mut c_void,
+            native_exception,
+            &mut payload,
+        )
+    };
+    read_value_outcome(status, payload)
+}
+
+pub(crate) unsafe fn initialize_subclass(
     subclass: *mut c_void,
     parent: *mut c_void,
     name: *const c_void,
@@ -142,10 +157,9 @@ unsafe fn initialize_subclass(
     let singleton = if parent_singleton.is_null() {
         ptr::null_mut()
     } else {
-        let status = unsafe {
-            nat_rust_create_singleton_subclass(parent_singleton, native_exception, &mut payload)
-        };
-        let singleton = read_value_outcome(status, payload)?.to_bits() as *mut c_void;
+        let parent_value = Value::from_bits(parent_singleton as u64);
+        let singleton = unsafe { create_singleton_cell(parent_value, native_exception) }?
+            .to_bits() as *mut c_void;
         unsafe {
             initialize_subclass(
                 singleton,

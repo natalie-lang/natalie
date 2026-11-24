@@ -85,6 +85,8 @@ public:
 
     ClassObject *singleton_class() const { return m_singleton_class; }
     static ClassObject *singleton_class(Env *, Value);
+    static Rust::Status singleton_class_checked(Env *, Value, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status singleton_class_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     static ClassObject *subclass(Env *env, Value superklass, const char *name);
 

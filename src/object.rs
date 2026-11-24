@@ -1,4 +1,5 @@
 use crate::{
+    class_object::{create_singleton_cell, initialize_subclass},
     lexical_scope,
     module_object::{nat_rust_find_in_constant_hierarchy, probe_constant},
     read_outcome, read_value_outcome, write_value_outcome, RubyResult, Status, Value,
@@ -91,6 +92,109 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+    fn nat_rust_lookup_singleton(receiver: Value, result: *mut Value) -> SingletonLookup;
+    fn nat_rust_singleton_unsupported(
+        env: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_prepare_singleton_name(
+        env: *mut c_void,
+        receiver: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_drop_singleton_name(name: *mut c_void);
+    fn nat_rust_freeze_singleton_if_needed(receiver: Value, singleton: Value);
+    fn nat_rust_install_singleton(
+        env: *mut c_void,
+        receiver: Value,
+        singleton: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+}
+
+// Keep these tags in sync with src/object.cpp.
+#[allow(dead_code)] // The native bridge produces these tags.
+#[repr(u32)]
+enum SingletonLookup {
+    Unsupported,
+    Existing,
+    Class,
+    Object,
+}
+
+struct SingletonName(*mut c_void);
+
+impl Drop for SingletonName {
+    fn drop(&mut self) {
+        unsafe { nat_rust_drop_singleton_name(self.0) };
+    }
+}
+
+unsafe fn singleton_class(
+    env: *mut c_void,
+    receiver: Value,
+    native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let mut candidate = Value::NIL;
+    let lookup = unsafe { nat_rust_lookup_singleton(receiver, &mut candidate) };
+    let mut result = 0;
+    match lookup {
+        SingletonLookup::Unsupported => {
+            let status = unsafe { nat_rust_singleton_unsupported(env, native_exception, &mut result) };
+            return read_value_outcome(status, result);
+        }
+        SingletonLookup::Existing => return Ok(candidate),
+        SingletonLookup::Class | SingletonLookup::Object => {}
+    }
+
+    let status = unsafe {
+        nat_rust_prepare_singleton_name(env, receiver, native_exception, &mut result)
+    };
+    let name = SingletonName(read_outcome(status, result)? as *mut c_void);
+    let parent = match lookup {
+        SingletonLookup::Class => {
+            let status = unsafe {
+                nat_rust_type_definition_superclass(env, receiver, native_exception, &mut result)
+            };
+            let superclass = read_value_outcome(status, result)?;
+            unsafe { singleton_class(env, superclass, native_exception) }?
+        }
+        _ => candidate,
+    };
+    let singleton = unsafe { create_singleton_cell(parent, native_exception) }?;
+    unsafe {
+        nat_rust_freeze_singleton_if_needed(receiver, singleton);
+        initialize_subclass(
+            singleton.to_bits() as *mut c_void,
+            parent.to_bits() as *mut c_void,
+            name.0,
+            0,
+            None,
+            native_exception,
+        )?;
+    }
+    let status = unsafe {
+        nat_rust_install_singleton(env, receiver, singleton, native_exception, &mut result)
+    };
+    read_value_outcome(status, result)
+}
+
+/// # Safety
+///
+/// The environment and receiver must remain live across callbacks. Both
+/// outcome slots must be writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_singleton_class(
+    env: *mut c_void,
+    receiver: Value,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let outcome = unsafe { singleton_class(env, receiver, native_exception) };
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 // Keep the discriminants in sync with the native type-definition bridge.
