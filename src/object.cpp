@@ -907,6 +907,37 @@ Method *Object::find_method(Env *env, SymbolObject *method_name, MethodVisibilit
     return nullptr;
 }
 
+static_assert(static_cast<int>(ObjectType::Array) == 1 && static_cast<int>(ObjectType::Hash) == 18 && static_cast<int>(ObjectType::String) == 32);
+
+extern "C" const void *nat_rust_copy_source_data(uint64_t bits) noexcept {
+    auto source = nat_llvm_unpack(bits);
+    if (source.is_integer() || source.is_nil() || source.is_boolean())
+        return nullptr;
+    return &source->m_data;
+}
+
+extern "C" Rust::Status nat_rust_copy_object_cell(Env *env, uint64_t bits, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(nat_llvm_unpack(bits)->duplicate(env)); }, native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_copy_instance_variables(uint64_t source, uint64_t copy, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        nat_llvm_unpack(copy)->copy_instance_variables(nat_llvm_unpack(source));
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_invoke_initialize_dup(Env *env, uint64_t source, uint64_t copy, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        Rust::CheckedExit exit;
+        nat_llvm_unpack(copy).send(env, "initialize_dup"_s, { nat_llvm_unpack(source) }, nullptr, &exit);
+        *payload = exit.payload;
+        return exit.status;
+    },
+        native_exception, payload);
+}
+
 Value Object::duplicate(Env *env) const {
     switch (type()) {
     case Object::Type::Array:

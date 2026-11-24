@@ -75,7 +75,7 @@ public:
     static Value define_singleton_method(Env *env, Value self, Value name, Optional<Value> arg_block, Block *block);
     static Rust::Status define_singleton_method_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value dup(Env *env, Value self);
-    static Value dup_better(Env *env, Value self); // This will eventually replace `dup`.
+    static Rust::Status dup_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value extend(Env *, Value, Args &&);
     static Value hash(Env *env, Value self);
     static Value initialize_copy(Env *env, Value self, Value object);

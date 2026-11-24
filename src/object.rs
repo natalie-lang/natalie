@@ -27,6 +27,10 @@ const _: () = assert!(core::mem::offset_of!(ObjectData, frozen) == 24);
 const _: () = assert!(core::mem::offset_of!(ObjectData, ivars) == 32);
 
 const COLLECTED: c_int = 0;
+// Types with native initialize_dup implementations. Checked in object.cpp.
+const ARRAY: c_int = 1;
+const HASH: c_int = 18;
+const STRING: c_int = 32;
 
 impl ObjectData {
     fn new(klass: *mut c_void, object_type: c_int) -> Self {
@@ -255,6 +259,16 @@ extern "C" {
         block: *mut c_void,
         native_exception: *mut c_void,
         payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_copy_source_data(source: Value) -> *const c_void;
+    fn nat_rust_copy_object_cell(
+        env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_copy_instance_variables(
+        source: Value, copy: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_invoke_initialize_dup(
+        env: *mut c_void, source: Value, copy: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_lookup_type_definition(
         env: *mut c_void,
@@ -536,6 +550,34 @@ unsafe fn allocate_instance(
     };
     let status = unsafe { nat_rust_allocation_error(env, klass, error, native_exception, &mut result) };
     read_value_outcome(status, result)
+}
+
+/// # Safety
+///
+/// The environment and source must remain live through the private copy
+/// hook. The caller supplies writable outcome slots.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_object_dup(
+    env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let data = unsafe { nat_rust_copy_source_data(source) }.cast::<ObjectData>();
+        let Some(data) = (unsafe { data.as_ref() }) else { return Ok(source) };
+        let mut detail = 0;
+        let copy = if matches!(data.object_type, ARRAY | HASH | STRING) {
+            let klass = Value::from_bits(data.klass as u64);
+            unsafe { allocate_instance(env, klass, AllocationMode::Allocate, native_exception) }?
+        } else {
+            let status = unsafe { nat_rust_copy_object_cell(env, source, native_exception, &mut detail) };
+            read_value_outcome(status, detail)?
+        };
+        let status = unsafe { nat_rust_copy_instance_variables(source, copy, native_exception, &mut detail) };
+        read_outcome(status, detail)?;
+        let status = unsafe { nat_rust_invoke_initialize_dup(env, source, copy, native_exception, &mut detail) };
+        read_outcome(status, detail)?;
+        Ok(copy)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 /// # Safety

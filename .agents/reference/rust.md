@@ -412,6 +412,10 @@ boundary.
   belongs to the class that registered it. Rust runs the hook after
   construction and before private `initialize` for `Class#new`. The bridge
   calls native hooks that use the C++ Value ABI and returns checked outcomes.
+- Rust drives `Kernel#dup`. It selects internal allocation for types with
+  native `initialize_dup` methods and requests a native cell copy for other
+  heap objects. It copies ivars before invoking the private hook through
+  checked dispatch.
 - Objects hold a lazily allocated Rust instance-variable table keyed by
   interned symbol identity. Rust preserves bucket order, copies and drops
   the entries, and traces their names and values. The native object keeps the

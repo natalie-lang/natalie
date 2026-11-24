@@ -969,35 +969,21 @@ Value KernelModule::define_singleton_method(Env *env, Value self, Value name, Op
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Value KernelModule::dup(Env *env, Value self) {
-    // The semantics here are wrong. For each class, we need to define `initialize_dup`.
-    // Doing that all at once is a pain, so we'll split off classes here:
-    // classes that have their own `initialize_dup` method get the `dup_better` code path,
-    // while the rest get the old, wrong code path.
-    switch (self.type()) {
-    case Object::Type::Nil:
-    case Object::Type::Integer:
-    case Object::Type::True:
-    case Object::Type::False:
-        return self;
-    case Object::Type::Array:
-    case Object::Type::Hash:
-    case Object::Type::String:
-        return dup_better(env, self);
-    default: {
-        auto result = self->duplicate(env);
-        result->copy_instance_variables(self);
-        result.send(env, "initialize_dup"_s, { self });
-        return result;
-    }
-    }
+extern "C" Rust::Status nat_rust_object_dup(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
+Rust::Status KernelModule::dup_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 0);
+        return nat_rust_object_dup(env, nat_llvm_pack(self), native_exception, payload);
+    },
+        native_exception, payload);
 }
 
-Value KernelModule::dup_better(Env *env, Value self) {
-    auto dup = self->allocate(env, self.klass(), {}, nullptr);
-    dup->copy_instance_variables(self);
-    dup.send(env, "initialize_dup"_s, { self });
-    return dup;
+Value KernelModule::dup(Env *env, Value self) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_object_dup(env, nat_llvm_pack(self), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value KernelModule::extend(Env *env, Value self, Args &&args) {

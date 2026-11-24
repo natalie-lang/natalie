@@ -1,6 +1,35 @@
 require_relative '../spec_helper'
 
 describe 'Object and module runtime behavior' do
+  it 'preserves a non-local exit from a private duplication hook' do
+    events = []
+    klass =
+      Class.new(String) do
+        define_method(:initialize_dup) do |original|
+          super(original)
+          GC.start
+          events << [original.equal?(self), self == original, @payload]
+          throw :dup_exit, :stopped
+        ensure
+          events << :hook_ensure
+        end
+        private :initialize_dup
+      end
+    original = klass.new('content')
+    original.instance_variable_set(:@payload, :copied)
+
+    result =
+      catch(:dup_exit) do
+        begin
+          original.dup
+        ensure
+          events << :caller_ensure
+        end
+      end
+    result.should == :stopped
+    events.should == [[false, true, :copied], :hook_ensure, :caller_ensure]
+  end
+
   it 'retains class, singleton, and ivar state through collection and copying' do
     object =
       Class
