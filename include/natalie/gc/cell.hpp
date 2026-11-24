@@ -46,10 +46,9 @@ public:
         return m_marked;
     }
 
-    void unmark() const;
-
 private:
     friend class Heap;
+    friend struct Collection;
 
     static size_t mark_offset();
     mutable bool m_marked { false };

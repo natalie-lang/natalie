@@ -5,12 +5,13 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "natalie/gc/heap_block.hpp"
+#include "natalie/gc/cell.hpp"
 #include "natalie/macros.hpp"
 
 namespace Natalie {
 
 using namespace TM;
+struct HeapBlock;
 
 class Allocator {
 public:
@@ -25,9 +26,7 @@ public:
         return m_cell_size;
     }
 
-    size_t cell_count_per_block() const {
-        return (HEAP_BLOCK_SIZE - sizeof(HeapBlock)) / m_cell_size;
-    }
+    size_t cell_count_per_block() const;
 
     size_t total_cells() {
         return m_blocks.count * cell_count_per_block();
@@ -45,16 +44,6 @@ public:
 
     void *allocate();
 
-    void add_free_block(HeapBlock *);
-
-    HeapBlock *first_block() const { return m_blocks.first; }
-
-    void unmark_all_cells_in_all_blocks() {
-        for (auto block = first_block(); block; block = block->next_registered_block()) {
-            block->unmark_all_cells();
-        }
-    }
-
     void add_multiple_blocks(int count) {
         for (int i = 0; i < count; ++i)
             add_heap_block();
@@ -67,6 +56,7 @@ public:
 
 private:
     friend class Heap;
+    friend struct Collection;
     void add_heap_block();
 
     size_t m_cell_size;

@@ -21,16 +21,8 @@ pub(crate) struct SweepStats {
 #[repr(C)]
 pub(crate) struct SweepAllocator {
     registry: *const BlockRegistry,
-    free_blocks: *mut *mut BlockSlots,
+    free_blocks: *mut *mut c_void,
     free_cells: *mut usize,
-}
-
-#[repr(C)]
-pub(crate) struct SweepLayout {
-    slots_offset: usize,
-    memory_offset: usize,
-    next_block_offset: usize,
-    mark_offset: usize,
 }
 
 #[repr(C)]
@@ -117,8 +109,8 @@ pub(crate) unsafe extern "C" fn nat_rust_heap_block_added(
     state.total_cells = state.total_cells.wrapping_add(added_cells);
 }
 
-// Keep the occupancy capacity in sync with HEAP_CELL_COUNT_MAX.
-const MAX_BLOCK_SLOTS: usize = 32 * 1024 / 64;
+const HEAP_BLOCK_SIZE: usize = 32 * 1024;
+const MAX_BLOCK_SLOTS: usize = HEAP_BLOCK_SIZE / 64;
 
 #[repr(C)]
 struct FreeSlot {
@@ -126,8 +118,31 @@ struct FreeSlot {
     index: usize,
 }
 
+struct OccupiedCells {
+    block: *mut HeapBlock,
+    next: usize,
+}
+
+impl OccupiedCells {
+    // The block stays allocated while this cursor is in use.
+    unsafe fn next(&mut self) -> Option<(usize, *mut c_void)> {
+        let slots = unsafe { core::ptr::addr_of!((*self.block).slots) };
+        let occupied = unsafe { core::ptr::addr_of!((*slots).occupied).cast::<bool>() };
+        while self.next < unsafe { (*slots).total_count } {
+            let slot = self.next;
+            self.next = slot.wrapping_add(1);
+            if unsafe { occupied.add(slot).read() } {
+                let stride = unsafe { (*slots).cell_size };
+                let cell = unsafe { HeapBlock::memory(self.block).add(slot.wrapping_mul(stride)) };
+                return Some((slot, cell.cast()));
+            }
+        }
+        None
+    }
+}
+
 #[repr(C)]
-pub(crate) struct BlockSlots {
+struct BlockSlots {
     next_free_block: *mut BlockSlots,
     free_list: *mut FreeSlot,
     cell_size: usize,
@@ -138,20 +153,33 @@ pub(crate) struct BlockSlots {
 }
 
 #[repr(C)]
+pub(crate) struct HeapBlock {
+    slots: BlockSlots,
+    next_registered: *mut HeapBlock,
+    memory_offset: usize,
+}
+
+impl HeapBlock {
+    unsafe fn memory(block: *const Self) -> *mut u8 {
+        unsafe { block.cast::<u8>().add((*block).memory_offset).cast_mut() }
+    }
+}
+
+#[repr(C)]
 pub(crate) struct BlockRegistry {
-    by_address: *mut *mut c_void,
-    first: *mut c_void,
+    by_address: *mut *mut HeapBlock,
+    first: *mut HeapBlock,
     count: usize,
     capacity: usize,
 }
 
 impl BlockRegistry {
-    fn find(&self, address: usize) -> *mut u8 {
+    fn find(&self, address: usize) -> *mut HeapBlock {
         let index = self.lower_bound(address);
         if index < self.count {
             let block = unsafe { self.by_address.add(index).read() };
             if block as usize == address {
-                return block.cast();
+                return block;
             }
         }
         core::ptr::null_mut()
@@ -179,7 +207,7 @@ impl BlockRegistry {
         }
         let capacity = self.capacity.saturating_mul(2).max(16).min(MAX_BLOCKS);
         let bytes = capacity.wrapping_mul(size_of::<*mut c_void>());
-        let blocks = unsafe { realloc(self.by_address.cast(), bytes) }.cast::<*mut c_void>();
+        let blocks = unsafe { realloc(self.by_address.cast(), bytes) }.cast::<*mut HeapBlock>();
         if blocks.is_null() {
             return false;
         }
@@ -189,29 +217,57 @@ impl BlockRegistry {
     }
 }
 
-/// # Safety
-///
-/// The size is the nonzero power-of-two block alignment and allocation size.
-/// The caller constructs the block in the returned storage and frees it
-/// with the C allocator after destruction.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_allocate_block_memory(size: usize) -> *mut c_void {
-    unsafe { aligned_alloc(size, size) }
+fn memory_offset(cell_alignment: usize) -> usize {
+    let alignment = cell_alignment.max(core::mem::align_of::<FreeSlot>());
+    let mask = alignment.wrapping_sub(1);
+    size_of::<HeapBlock>().wrapping_add(mask) & !mask
 }
 
 /// # Safety
 ///
-/// The caller holds the heap lock and passes a live, unregistered heap block
-/// and its writable link slot. Blocks stay live while in the registry.
+/// The caller holds the heap lock. The registry and free list belong to
+/// the same allocator. Cell size and alignment describe a native cell slot.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_register_heap_block(
+pub(crate) unsafe extern "C" fn nat_rust_add_heap_block(
     registry: *mut BlockRegistry,
-    block: *mut c_void,
-    next: *mut *mut c_void,
-) -> bool {
+    free_blocks: *mut *mut c_void,
+    cell_size: usize,
+    cell_alignment: usize,
+) -> *mut HeapBlock {
     let registry = unsafe { &mut *registry };
+    let offset = memory_offset(cell_alignment);
+    let Some(memory_size) = HEAP_BLOCK_SIZE.checked_sub(offset) else {
+        return core::ptr::null_mut();
+    };
+    let alignment = cell_alignment.max(core::mem::align_of::<FreeSlot>());
+    if cell_size < size_of::<FreeSlot>() || cell_size & alignment.wrapping_sub(1) != 0 {
+        return core::ptr::null_mut();
+    }
+    let Some(total_count) = memory_size.checked_div(cell_size) else {
+        return core::ptr::null_mut();
+    };
+    if total_count == 0 || total_count > MAX_BLOCK_SLOTS {
+        return core::ptr::null_mut();
+    }
     if registry.count == registry.capacity && !registry.grow() {
-        return false;
+        return core::ptr::null_mut();
+    }
+    let block = unsafe { aligned_alloc(HEAP_BLOCK_SIZE, HEAP_BLOCK_SIZE) }.cast::<HeapBlock>();
+    if block.is_null() {
+        return block;
+    }
+    unsafe {
+        core::ptr::addr_of_mut!((*block).memory_offset).write(offset);
+        core::ptr::addr_of_mut!((*block).next_registered).write(registry.first);
+        let slots = core::ptr::addr_of_mut!((*block).slots);
+        init_block_slots(
+            slots,
+            block.cast::<u8>().add(offset),
+            memory_size,
+            cell_size,
+            total_count,
+        );
+        link_free_block(free_blocks.cast(), slots);
     }
     let index = registry.lower_bound(block as usize);
     let following = registry.count.wrapping_sub(index);
@@ -223,20 +279,32 @@ pub(crate) unsafe extern "C" fn nat_rust_register_heap_block(
             following.wrapping_mul(size_of::<*mut c_void>()),
         );
         insertion.write(block);
-        next.write(registry.first);
     }
     // Prepending leaves a sweep already walking the chain undisturbed.
     registry.first = block;
     registry.count = registry.count.wrapping_add(1);
-    true
+    block
 }
 
 /// # Safety
 ///
-/// The caller destroys the registry exactly once after its blocks are gone.
+/// The caller owns this live block under the heap lock.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_drop_block_registry(registry: *mut BlockRegistry) {
-    unsafe { free((*registry).by_address.cast()) };
+pub(crate) unsafe extern "C" fn nat_rust_heap_block_capacity(block: *const HeapBlock) -> usize {
+    unsafe { (*block).slots.total_count }
+}
+
+#[no_mangle]
+pub(crate) extern "C" fn nat_rust_heap_block_end(block: *const HeapBlock) -> usize {
+    (block as usize).wrapping_add(HEAP_BLOCK_SIZE)
+}
+
+#[no_mangle]
+pub(crate) extern "C" fn nat_rust_cells_per_block(cell_size: usize, cell_alignment: usize) -> usize {
+    HEAP_BLOCK_SIZE
+        .wrapping_sub(memory_offset(cell_alignment))
+        .checked_div(cell_size)
+        .unwrap_or(0)
 }
 
 impl BlockSlots {
@@ -281,8 +349,7 @@ impl BlockSlots {
 /// The caller provides unused storage for the block header and its cell area.
 /// The cell count fits the occupancy map and the stride fits and aligns a
 /// FreeSlot. The initialized block stays at a fixed address.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_init_block_slots(
+unsafe fn init_block_slots(
     slots: *mut BlockSlots,
     memory: *mut u8,
     memory_size: usize,
@@ -314,19 +381,14 @@ pub(crate) unsafe extern "C" fn nat_rust_init_block_slots(
 ///
 /// The heap lock protects the allocator's list. The block has a free slot,
 /// belongs to this allocator, and stays live while linked.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_link_free_block(
-    head: *mut *mut BlockSlots,
-    slots: *mut BlockSlots,
-) -> bool {
+unsafe fn link_free_block(head: *mut *mut BlockSlots, slots: *mut BlockSlots) {
     let block = unsafe { &mut *slots };
     if block.on_free_list {
-        return false;
+        return;
     }
     block.next_free_block = unsafe { head.read() };
     block.on_free_list = true;
     unsafe { head.write(slots) };
-    true
 }
 
 /// # Safety
@@ -335,9 +397,10 @@ pub(crate) unsafe extern "C" fn nat_rust_link_free_block(
 /// slots. The caller constructs its cell in place before releasing the lock.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_allocate_from_free_block(
-    head: *mut *mut BlockSlots,
+    head: *mut *mut c_void,
     allocation: *mut HeapAllocationState,
 ) -> *mut c_void {
+    let head = head.cast::<*mut BlockSlots>();
     let Some(slots) = (unsafe { head.read().as_mut() }) else {
         return core::ptr::null_mut();
     };
@@ -354,30 +417,8 @@ pub(crate) unsafe extern "C" fn nat_rust_allocate_from_free_block(
     cell
 }
 
-/// # Safety
-///
-/// The caller exclusively owns the initialized block. The live cell is in
-/// that block and the caller destroys it before publishing the free slot.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_begin_release_slot(
-    slots: *mut BlockSlots,
-    memory: *const u8,
-    cell: *const c_void,
-) -> usize {
-    let slots = unsafe { &mut *slots };
-    let Some(index) = slots.index_of(memory, cell as usize) else {
-        return usize::MAX;
-    };
-    unsafe { slots.occupied.as_mut_ptr().add(index).write(false) };
-    index
-}
-
-/// # Safety
-///
-/// The caller exclusively owns the block and has destroyed the cell at index.
-/// The slot was made unoccupied by nat_rust_begin_release_slot.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_finish_release_slot(
+// The caller hid the slot from scans and destroyed its native cell.
+unsafe fn finish_release_slot(
     slots: *mut BlockSlots,
     cell: *mut u8,
     index: usize,
@@ -395,9 +436,6 @@ pub(crate) struct RootScan {
     registries: [*const BlockRegistry; 5],
     lowest_address: usize,
     highest_address: usize,
-    block_mask: usize,
-    slots_offset: usize,
-    memory_offset: usize,
 }
 
 impl RootScan {
@@ -406,15 +444,14 @@ impl RootScan {
         if word == 0 || word & 0b111 != 0 || word < self.lowest_address || word > self.highest_address {
             return None;
         }
-        let address = word & self.block_mask;
+        let address = word & !HEAP_BLOCK_SIZE.wrapping_sub(1);
         let mut index = 0;
         while index < self.registries.len() {
             let registry = unsafe { &*self.registries.as_ptr().add(index).read() };
             let block = registry.find(address);
             if !block.is_null() {
-                // Use the registered block's pointer to access its storage.
-                let slots = unsafe { &*block.add(self.slots_offset).cast::<BlockSlots>() };
-                let memory = unsafe { block.add(self.memory_offset) };
+                let slots = unsafe { &(*block).slots };
+                let memory = unsafe { HeapBlock::memory(block) };
                 let slot = slots.index_of(memory, word)?;
                 if unsafe { slots.occupied.as_ptr().add(slot).read() } {
                     return Some(unsafe { memory.add(word.wrapping_sub(memory as usize)).cast() });
@@ -453,25 +490,6 @@ pub(crate) unsafe extern "C" fn nat_rust_find_roots(
     found
 }
 
-/// # Safety
-///
-/// The block and its occupancy map must be live under the heap lock.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_next_occupied_slot(
-    slots: *const BlockSlots,
-    mut index: usize,
-) -> usize {
-    let slots = unsafe { &*slots };
-    let occupied = slots.occupied.as_ptr();
-    while index < slots.total_count {
-        if unsafe { occupied.add(index).read() } {
-            return index;
-        }
-        index = index.wrapping_add(1);
-    }
-    slots.total_count
-}
-
 extern "C" {
     fn aligned_alloc(alignment: usize, size: usize) -> *mut c_void;
     fn memmove(destination: *mut c_void, source: *const c_void, size: usize) -> *mut c_void;
@@ -505,6 +523,13 @@ extern "C" {
         payload: *mut u64,
     ) -> Status;
     fn nat_rust_destroy_sweep_cell(cell: *mut c_void);
+    fn nat_rust_dump_cell(
+        cell: *mut c_void,
+        only_large: bool,
+        printed: *mut bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
 }
 
 // The offset is supplied by C++ for its mutable mark bit in a live Cell.
@@ -514,39 +539,119 @@ unsafe fn mark_bit(cell: *const c_void, mark_offset: usize) -> *mut bool {
 
 /// # Safety
 ///
-/// The caller supplies a live cell's writable mark bit under the heap lock.
+/// The caller holds the heap lock and the registry and its cells stay live.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_clear_cell_mark(mark: *mut bool) {
-    unsafe { mark.write(false) };
+pub(crate) unsafe extern "C" fn nat_rust_clear_registry_marks(
+    registry: *const BlockRegistry,
+    mark_offset: usize,
+) {
+    let mut block = unsafe { (*registry).first };
+    while !block.is_null() {
+        let mut cells = OccupiedCells { block, next: 0 };
+        while let Some((_, cell)) = unsafe { cells.next() } {
+            unsafe { mark_bit(cell, mark_offset).write(false) };
+        }
+        block = unsafe { (*block).next_registered };
+    }
+}
+
+/// # Safety
+///
+/// The caller holds the heap lock and destroys this registry exactly once.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_drop_block_registry(registry: *mut BlockRegistry) {
+    let mut block = unsafe { (*registry).first };
+    while !block.is_null() {
+        let next = unsafe { (*block).next_registered };
+        let mut cells = OccupiedCells { block, next: 0 };
+        let occupied = unsafe { core::ptr::addr_of_mut!((*block).slots.occupied).cast::<bool>() };
+        while let Some((slot, cell)) = unsafe { cells.next() } {
+            unsafe {
+                occupied.add(slot).write(false);
+                nat_rust_destroy_sweep_cell(cell);
+            }
+        }
+        unsafe { free(block.cast()) };
+        block = next;
+    }
+    unsafe { free((*registry).by_address.cast()) };
+}
+
+/// # Safety
+///
+/// The registry and all registered blocks stay live during the count.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_registry_used_cells(
+    registry: *const BlockRegistry,
+) -> usize {
+    let mut block = unsafe { (*registry).first };
+    let mut total = 0usize;
+    while !block.is_null() {
+        let slots = unsafe { &(*block).slots };
+        total = total.wrapping_add(slots.total_count.wrapping_sub(slots.free_count));
+        block = unsafe { (*block).next_registered };
+    }
+    total
+}
+
+/// # Safety
+///
+/// The registry and its cells stay live during inspection. The output
+/// slots stay writable for the duration of the native callbacks.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_dump_registry(
+    registry: *const BlockRegistry,
+    only_large: bool,
+    total: *mut i64,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let mut block = unsafe { (*registry).first };
+    while !block.is_null() {
+        let mut cells = OccupiedCells { block, next: 0 };
+        while let Some((_, cell)) = unsafe { cells.next() } {
+            let mut printed = false;
+            let status = unsafe {
+                nat_rust_dump_cell(cell, only_large, &mut printed, native_exception, payload)
+            };
+            if !matches!(status, Status::Ok) {
+                return status;
+            }
+            if printed {
+                unsafe { total.write(total.read().wrapping_add(1)) };
+            }
+        }
+        block = unsafe { (*block).next_registered };
+    }
+    Status::Ok
 }
 
 /// # Safety
 ///
 /// The caller holds the heap lock and supplies live registries, allocators,
-/// allocation state, and exception outputs. The layout describes their live
-/// blocks and C++ cells. When non-null, stats points to initialized totals.
+/// allocation state, and exception outputs. The mark offset describes the
+/// native cell header. When non-null, stats points to initialized totals.
 /// A reclaim callback can add blocks, but must preserve existing block links.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_sweep_heap(
     allocators: *const SweepAllocator,
     count: usize,
-    layout: *const SweepLayout,
+    mark_offset: usize,
     allocation: *mut HeapAllocationState,
     stats: *mut SweepStats,
     native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
-    let layout = unsafe { &*layout };
     let mut index = 0;
     while index < count {
         let allocator = unsafe { &*allocators.add(index) };
-        let mut block = unsafe { (*allocator.registry).first.cast::<u8>() };
+        let mut block = unsafe { (*allocator.registry).first };
         while !block.is_null() {
             let status = unsafe {
                 sweep_block(
                     block,
                     allocator,
-                    layout,
+                    mark_offset,
                     allocation,
                     stats,
                     native_exception,
@@ -556,7 +661,7 @@ pub(crate) unsafe extern "C" fn nat_rust_sweep_heap(
             if !matches!(status, Status::Ok) {
                 return status;
             }
-            block = unsafe { block.add(layout.next_block_offset).cast::<*mut u8>().read() };
+            block = unsafe { (*block).next_registered };
         }
         index = index.wrapping_add(1);
     }
@@ -564,28 +669,19 @@ pub(crate) unsafe extern "C" fn nat_rust_sweep_heap(
 }
 
 unsafe fn sweep_block(
-    block: *mut u8,
+    block: *mut HeapBlock,
     allocator: &SweepAllocator,
-    layout: &SweepLayout,
+    mark_offset: usize,
     allocation: *mut HeapAllocationState,
     stats: *mut SweepStats,
     native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
-    let slots = unsafe { block.add(layout.slots_offset).cast::<BlockSlots>() };
+    let slots = unsafe { core::ptr::addr_of_mut!((*block).slots) };
     let occupied = unsafe { core::ptr::addr_of_mut!((*slots).occupied).cast::<bool>() };
-    let length = unsafe { (*slots).total_count };
-    let stride = unsafe { (*slots).cell_size };
-    let memory = unsafe { block.add(layout.memory_offset) };
-    let mut index = 0;
-    while index < length {
-        let slot = index;
-        index = index.wrapping_add(1);
-        if !unsafe { occupied.add(slot).read() } {
-            continue;
-        }
-        let cell = unsafe { memory.add(slot.wrapping_mul(stride)).cast() };
-        let mark = unsafe { mark_bit(cell, layout.mark_offset) };
+    let mut cells = OccupiedCells { block, next: 0 };
+    while let Some((slot, cell)) = unsafe { cells.next() } {
+        let mark = unsafe { mark_bit(cell, mark_offset) };
         let mut collectible = false;
         if !unsafe { mark.read() } {
             let status = unsafe {
@@ -601,11 +697,10 @@ unsafe fn sweep_block(
             unsafe {
                 occupied.add(slot).write(false);
                 nat_rust_destroy_sweep_cell(cell);
-                nat_rust_finish_release_slot(slots, cell.cast(), slot);
-                if nat_rust_link_free_block(allocator.free_blocks, slots) {
-                    let free = allocator.free_cells;
-                    free.write(free.read().wrapping_add((*slots).free_count));
-                }
+                finish_release_slot(slots, cell.cast(), slot);
+                link_free_block(allocator.free_blocks.cast(), slots);
+                let free = allocator.free_cells;
+                free.write(free.read().wrapping_add(1));
             }
             let state = unsafe { &mut *allocation };
             state.free_cells = state.free_cells.wrapping_add(1);

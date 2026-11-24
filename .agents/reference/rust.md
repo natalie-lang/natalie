@@ -170,10 +170,10 @@ boundary.
   accept more cells while tracing children.
 - Rust reads and writes mark bits using the offset supplied by the C++
   cell header. This also covers cells embedded in other objects.
-- Rust walks allocator block chains and occupied slots during sweep. C++
-  supplies the native block layout, checks virtual collectibility, and
-  destroys reclaimed cells. Rust updates occupancy and the free lists around
-  destruction, checking the block's current list membership afterward.
+- Rust owns the heap block layout and walks allocator block chains and
+  occupied slots. C++ checks virtual collectibility and destroys reclaimed
+  cells. Rust updates occupancy and free lists around destruction, checking
+  the block's current list membership afterward.
 - Rust initializes each heap block's slot metadata and owns its free list
   and occupancy map. C++ constructs and destroys cells in place. Rust hides
   a slot from root scans before destruction and publishes it for reuse after

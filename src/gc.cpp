@@ -26,16 +26,11 @@ void Cell::operator delete(void *) {
 }
 
 extern "C" bool nat_rust_push_mark_cell(void *, const Cell *) noexcept;
-extern "C" void nat_rust_clear_cell_mark(bool *) noexcept;
 
 size_t Cell::mark_offset() {
     // Cell is polymorphic. Measure its member offset on a live base object.
     Cell cell;
     return reinterpret_cast<uintptr_t>(&cell.m_marked) - reinterpret_cast<uintptr_t>(&cell);
-}
-
-void Cell::unmark() const {
-    nat_rust_clear_cell_mark(&m_marked);
 }
 
 void MarkingVisitor::visit(const Value val) {
@@ -86,6 +81,8 @@ NO_SANITIZE_ADDRESS void Heap::visit_roots(Cell::Visitor &visitor) {
     scan_memory(visitor, start, start + sizeof(jump_buf));
 }
 
+extern "C" void nat_rust_clear_registry_marks(const void *, size_t) noexcept;
+
 struct Collection {
     Heap &heap;
     MarkingVisitor visitor;
@@ -94,8 +91,9 @@ struct Collection {
 
     void gather_roots(void *worklist);
     void clear_marks() {
+        auto mark_offset = Cell::mark_offset();
         for (auto allocator : heap.m_allocators)
-            allocator->unmark_all_cells_in_all_blocks();
+            nat_rust_clear_registry_marks(&allocator->m_blocks, mark_offset);
     }
     void sweep() { heap.sweep(); }
 
@@ -204,19 +202,12 @@ struct SweepAllocator {
     size_t *free_cells;
 };
 
-struct SweepLayout {
-    size_t slots_offset;
-    size_t memory_offset;
-    size_t next_block_offset;
-    size_t mark_offset;
-};
-
 struct SweepStats {
     size_t live;
     size_t dead;
 };
 
-extern "C" Rust::Status nat_rust_sweep_heap(const SweepAllocator *, size_t, const SweepLayout *, void *, SweepStats *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_sweep_heap(const SweepAllocator *, size_t, size_t, void *, SweepStats *, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_sweep_cell_collectible(Cell *cell, bool *collectible, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
@@ -252,15 +243,9 @@ void Heap::sweep() {
         auto allocator = m_allocators[i];
         allocators[i] = { &allocator->m_blocks, &allocator->m_first_free_block, &allocator->m_free_cells };
     }
-    SweepLayout layout {
-        offsetof(HeapBlock, m_slots),
-        offsetof(HeapBlock, m_memory),
-        offsetof(HeapBlock, m_next_registered_block),
-        Cell::mark_offset(),
-    };
     std::exception_ptr native_exception;
     uint64_t payload = NIL_VALUE;
-    auto status = nat_rust_sweep_heap(allocators.data(), allocators.size(), &layout, &m_allocation, stats, &native_exception, &payload);
+    auto status = nat_rust_sweep_heap(allocators.data(), allocators.size(), Cell::mark_offset(), &m_allocation, stats, &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
 
 #ifdef NAT_GC_PRINT_STATS
@@ -317,13 +302,7 @@ void *Heap::allocate(size_t size) {
     return allocator.allocate();
 }
 
-extern "C" bool nat_rust_link_free_block(void **, void *) noexcept;
 extern "C" Cell *nat_rust_allocate_from_free_block(void **, void *) noexcept;
-
-void Allocator::add_free_block(HeapBlock *block) {
-    if (nat_rust_link_free_block(&m_first_free_block, &block->m_slots))
-        m_free_cells += block->free_count();
-}
 
 void *Allocator::allocate() {
     if (!m_first_free_block)
@@ -335,67 +314,61 @@ void *Allocator::allocate() {
     return cell;
 }
 
-extern "C" void *nat_rust_allocate_block_memory(size_t) noexcept;
-extern "C" bool nat_rust_register_heap_block(void *, HeapBlock *, HeapBlock **) noexcept;
+extern "C" HeapBlock *nat_rust_add_heap_block(void *, void **, size_t, size_t) noexcept;
+extern "C" size_t nat_rust_heap_block_capacity(const HeapBlock *) noexcept;
+extern "C" size_t nat_rust_cells_per_block(size_t, size_t) noexcept;
+extern "C" uintptr_t nat_rust_heap_block_end(const HeapBlock *) noexcept;
 extern "C" void nat_rust_drop_block_registry(void *) noexcept;
+extern "C" size_t nat_rust_registry_used_cells(const void *) noexcept;
+extern "C" Rust::Status nat_rust_dump_registry(const void *, bool, int64_t *, std::exception_ptr *, uint64_t *) noexcept;
 
 Allocator::~Allocator() {
-    auto block = first_block();
-    while (block) {
-        auto next = block->next_registered_block();
-        block->~HeapBlock();
-        free(block);
-        block = next;
-    }
     nat_rust_drop_block_registry(&m_blocks);
 }
 
-void Allocator::add_heap_block() {
-    auto memory = nat_rust_allocate_block_memory(HEAP_BLOCK_SIZE);
-    if (!memory)
-        throw std::bad_alloc {};
-    auto block = new (memory) HeapBlock(m_cell_size);
-    if (!nat_rust_register_heap_block(&m_blocks, block, &block->m_next_registered_block)) {
-        block->~HeapBlock();
-        free(block);
-        throw std::bad_alloc {};
-    }
-    add_free_block(block);
-    m_free_cells += cell_count_per_block();
-    auto &heap = Heap::the();
-    nat_rust_heap_block_added(&heap.m_allocation, cell_count_per_block());
-    heap.m_lowest_pointer_address = std::min(heap.m_lowest_pointer_address, reinterpret_cast<uintptr_t>(block));
-    heap.m_highest_pointer_address = std::max(heap.m_highest_pointer_address, reinterpret_cast<uintptr_t>(block) + HEAP_BLOCK_SIZE);
+size_t Allocator::cell_count_per_block() const {
+    return nat_rust_cells_per_block(m_cell_size, alignof(Cell));
 }
 
-void Heap::return_cell_to_free_list(Cell *cell) {
-    auto *block = HeapBlock::from_cell(cell);
-    block->return_cell_to_free_list(cell);
+void Allocator::add_heap_block() {
+    auto block = nat_rust_add_heap_block(&m_blocks, &m_first_free_block, m_cell_size, alignof(Cell));
+    if (!block)
+        throw std::bad_alloc {};
+    auto capacity = nat_rust_heap_block_capacity(block);
+    m_free_cells += capacity;
+    auto &heap = Heap::the();
+    nat_rust_heap_block_added(&heap.m_allocation, capacity);
+    heap.m_lowest_pointer_address = std::min(heap.m_lowest_pointer_address, reinterpret_cast<uintptr_t>(block));
+    heap.m_highest_pointer_address = std::max(heap.m_highest_pointer_address, nat_rust_heap_block_end(block));
 }
 
 size_t Heap::total_allocations() const {
     size_t count = 0;
-    for (auto allocator : m_allocators) {
-        for (auto block = allocator->first_block(); block; block = block->next_registered_block()) {
-            count += block->used_count();
-        }
-    }
+    for (auto allocator : m_allocators)
+        count += nat_rust_registry_used_cells(&allocator->m_blocks);
     return count;
 }
 
-void Heap::dump(bool only_large) const {
-    nat_int_t allocation_count = 0;
-    for (auto allocator : m_allocators) {
-        for (auto block = allocator->first_block(); block; block = block->next_registered_block()) {
-            for (auto cell : *block) {
-                if (only_large && !cell->is_large())
-                    continue;
-                fprintf(stderr, "%s\n", cell->dbg_inspect().c_str());
-                allocation_count++;
-            }
+extern "C" Rust::Status nat_rust_dump_cell(Cell *cell, bool only_large, bool *printed, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        if (!only_large || cell->is_large()) {
+            fprintf(stderr, "%s\n", cell->dbg_inspect().c_str());
+            *printed = true;
         }
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+void Heap::dump(bool only_large) const {
+    int64_t allocation_count = 0;
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    for (auto allocator : m_allocators) {
+        auto status = nat_rust_dump_registry(&allocator->m_blocks, only_large, &allocation_count, &native_exception, &payload);
+        Rust::unwrap(status, payload, native_exception);
     }
-    fprintf(stderr, "Total allocations: %lld\n", allocation_count);
+    fprintf(stderr, "Total allocations: %lld\n", static_cast<long long>(allocation_count));
 }
 
 // Keep this layout in sync with RootScan in src/gc.rs.
@@ -403,9 +376,6 @@ struct RootScan {
     const void *registries[5];
     uintptr_t lowest_address;
     uintptr_t highest_address;
-    uintptr_t block_mask;
-    size_t slots_offset;
-    size_t memory_offset;
 };
 
 extern "C" size_t nat_rust_find_roots(const RootScan *, const uintptr_t *, size_t, Cell **) noexcept;
@@ -415,9 +385,6 @@ RootScan Heap::root_scan() const {
         {},
         m_lowest_pointer_address,
         m_highest_pointer_address,
-        HEAP_BLOCK_MASK,
-        offsetof(HeapBlock, m_slots),
-        offsetof(HeapBlock, m_memory),
     };
     for (size_t i = 0; i < m_allocators.size(); ++i)
         scan.registries[i] = &m_allocators[i]->m_blocks;
@@ -457,24 +424,4 @@ NO_SANITIZE_ADDRESS void Heap::scan_memory(Cell::Visitor &visitor, void *start, 
     }
 }
 
-extern "C" void nat_rust_init_block_slots(void *, char *, size_t, size_t, size_t) noexcept;
-extern "C" size_t nat_rust_begin_release_slot(void *, const char *, const Cell *) noexcept;
-extern "C" void nat_rust_finish_release_slot(void *, Cell *, size_t) noexcept;
-extern "C" size_t nat_rust_next_occupied_slot(const void *, size_t) noexcept;
-
-HeapBlock::HeapBlock(size_t size) {
-    auto memory_size = HEAP_BLOCK_SIZE - sizeof(HeapBlock);
-    nat_rust_init_block_slots(&m_slots, m_memory, memory_size, size, memory_size / size);
-}
-
-size_t HeapBlock::next_used_index_from(size_t index) const {
-    return nat_rust_next_occupied_slot(&m_slots, index);
-}
-
-void HeapBlock::return_cell_to_free_list(const Cell *cell) {
-    auto index = nat_rust_begin_release_slot(&m_slots, m_memory, cell);
-    assert(index < total_count());
-    cell->~Cell();
-    nat_rust_finish_release_slot(&m_slots, cell_from_index(index), index);
-}
 }

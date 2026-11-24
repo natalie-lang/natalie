@@ -43,8 +43,6 @@ public:
 
     void collect();
 
-    void return_cell_to_free_list(Cell *cell);
-
     bool gc_enabled() const { return m_gc_enabled; }
 
     void gc_enable() {
