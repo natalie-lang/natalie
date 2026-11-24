@@ -1963,6 +1963,36 @@ class CompilerTest < Minitest::Test
     end
   end
 
+  def test_autoload_restores_a_registration_after_a_failed_provisional_value
+    Dir.mktmpdir('natalie-llvm-autoload') do |dir|
+      file = File.join(dir, 'retry.rb')
+      File.write(file, <<~RUBY)
+        $autoload_runs += 1
+        module LazyRetry
+          Answer = 42
+        end
+        raise $autoload_error if $autoload_runs == 1
+      RUBY
+      assert_program(<<~RUBY, "true\ntrue\n42\n2\nnil\n")
+        $autoload_runs = 0
+        $autoload_error = RuntimeError.new('retry this autoload')
+        module LazyRetry
+          autoload :Answer, #{file.inspect}
+        end
+        begin
+          LazyRetry::Answer
+        rescue RuntimeError => error
+          p error.equal?($autoload_error)
+        end
+        GC.start
+        p LazyRetry.autoload?(:Answer) == #{file.inspect}
+        p LazyRetry::Answer
+        p $autoload_runs
+        p LazyRetry.autoload?(:Answer)
+      RUBY
+    end
+  end
+
   def test_autoload_shares_require_state_and_preserves_caller_locals
     Dir.mktmpdir('natalie-llvm-autoload') do |dir|
       file = File.join(dir, 'shared.rb')

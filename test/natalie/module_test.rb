@@ -202,6 +202,25 @@ describe 'Module' do
   end
 
   describe '#constants' do
+    it 'keeps copied entries alive and forwards changes through included modules' do
+      mod = Module.new
+      including_class = Class.new { include mod }
+      names = 80.times.map { |index| :"Value#{index}" }
+      names.each_with_index { |name, index| mod.const_set(name, String.new("value-#{index}")) }
+
+      copy = mod.dup
+      copy.constants(false).should == mod.constants(false)
+      names.drop(8).each { |name| mod.send(:remove_const, name) }
+      mod.send(:remove_const, names.first)
+      mod.const_set(names.first, nil)
+
+      GC.start
+      including_class.constants.sort.should == names.take(8).sort
+      including_class.const_defined?(names.first).should be_true
+      including_class.const_get(names.first).should be_nil
+      names.each_with_index { |name, index| copy.const_get(name, false).should == "value-#{index}" }
+    end
+
     it 'returns an array of constant names' do
       M3.constants.sort.should == %i[A M3A]
     end

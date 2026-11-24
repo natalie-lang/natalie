@@ -25,12 +25,12 @@ const TM::Hashmap<SymbolObject *, MethodInfo> &IClassObject::methods_table() con
     return m_wrapped_module->methods_table();
 }
 
-TM::Hashmap<SymbolObject *, Constant *> &IClassObject::constants_table() {
+Rust::Constants *&IClassObject::constants_table() {
     return m_wrapped_module->constants_table();
 }
 
-const TM::Hashmap<SymbolObject *, Constant *> &IClassObject::constants_table() const {
-    return m_wrapped_module->constants_table();
+const Rust::Constants *IClassObject::constants_table() const {
+    return static_cast<const ModuleObject *>(m_wrapped_module)->constants_table();
 }
 
 Rust::ClassVariables *&IClassObject::class_vars_table() {

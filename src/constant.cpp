@@ -104,12 +104,7 @@ extern "C" Rust::Status nat_rust_run_autoload(AutoloadContext *load, std::except
 
 extern "C" Rust::Status nat_rust_restore_autoload(AutoloadContext *load, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        auto name = load->constant->name();
-        // Roll back a provisional value and preserve any new registration.
-        auto replacement = load->owner->get_constant(name, nullptr);
-        if (!replacement || replacement->value())
-            load->owner->constants_table().put(name, load->constant);
+        load->owner->restore_autoload_constant(load->constant);
         return Rust::Status::Ok;
     },
         native_exception, payload);

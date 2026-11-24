@@ -33,8 +33,8 @@ public:
 
     TM::Hashmap<SymbolObject *, MethodInfo> &methods_table() override;
     const TM::Hashmap<SymbolObject *, MethodInfo> &methods_table() const override;
-    TM::Hashmap<SymbolObject *, Constant *> &constants_table() override;
-    const TM::Hashmap<SymbolObject *, Constant *> &constants_table() const override;
+    Rust::Constants *&constants_table() override;
+    const Rust::Constants *constants_table() const override;
     Rust::ClassVariables *&class_vars_table() override;
     const Rust::ClassVariables *class_vars_table() const override;
 

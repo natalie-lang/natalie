@@ -18,6 +18,7 @@ namespace Natalie {
 
 namespace Rust {
     struct ClassVariables;
+    struct Constants;
 }
 
 using namespace TM;
@@ -68,19 +69,14 @@ public:
 
     Optional<Value> handle_missing_constant(Env *, Value, ConstLookupFailureMode);
 
-    Constant *get_constant(SymbolObject *name, ModuleObject **found_in_module) {
-        auto constant = constants_table().get(name);
-        if (found_in_module && constant)
-            *found_in_module = defined_class();
-        return constant;
-    }
+    Constant *get_constant(SymbolObject *, ModuleObject **found_in_module);
 
     // Virtual accessors that an IClassObject overrides to forward to its wrapped module.
     // For all non-iclass modules these return the module's own storage.
     virtual TM::Hashmap<SymbolObject *, MethodInfo> &methods_table() { return m_methods; }
     virtual const TM::Hashmap<SymbolObject *, MethodInfo> &methods_table() const { return m_methods; }
-    virtual TM::Hashmap<SymbolObject *, Constant *> &constants_table() { return m_constants; }
-    virtual const TM::Hashmap<SymbolObject *, Constant *> &constants_table() const { return m_constants; }
+    virtual Rust::Constants *&constants_table() { return m_constants; }
+    virtual const Rust::Constants *constants_table() const { return m_constants; }
     virtual Rust::ClassVariables *&class_vars_table() { return m_class_vars; }
     virtual const Rust::ClassVariables *class_vars_table() const { return m_class_vars; }
 
@@ -102,6 +98,7 @@ public:
 
     void remove_const(SymbolObject *);
     Value remove_const(Env *, Value);
+    void restore_autoload_constant(Constant *);
     Value constants(Env *, Optional<Value>) const;
     Value const_missing(Env *, Value);
 
@@ -242,6 +239,7 @@ public:
     }
 
 private:
+    Constant *get_own_constant(SymbolObject *) const;
     ClassObject *as_class();
 
     void cache_method(SymbolObject *, MethodInfo, Env *);
@@ -258,7 +256,7 @@ protected:
 
     ModuleObject(const ModuleObject &);
 
-    TM::Hashmap<SymbolObject *, Constant *> m_constants {};
+    Rust::Constants *m_constants { nullptr };
     Optional<String> m_name {};
     ClassObject *m_superclass { nullptr };
     ClassObject *m_origin { nullptr };

@@ -155,7 +155,7 @@ impl<T: Copy> SymbolTable<T> {
             >= (self.capacity as u128).wrapping_mul(percent as u128)
     }
 
-    fn entries(&self) -> Entries<T> {
+    pub(crate) fn entries(&self) -> Entries<T> {
         Entries {
             buckets: self.buckets,
             capacity: self.capacity,
@@ -194,6 +194,30 @@ impl<T: Copy> SymbolTable<T> {
 
     pub(crate) fn find(&self, name: *mut c_void) -> *mut Entry<T> {
         unsafe { self.slot(name, identity_hash(name as u64)).read() }
+    }
+
+    pub(crate) fn copy(&self) -> Self {
+        let mut copy = Self::new(self.capacity);
+        let mut index = 0;
+        while index < self.capacity {
+            let mut entry = unsafe { self.buckets.add(index).read() };
+            let mut destination = unsafe { copy.buckets.add(index) };
+            while !entry.is_null() {
+                let original = unsafe { &*entry };
+                let node = allocate(Entry {
+                    name: original.name,
+                    value: original.value,
+                    hash: original.hash,
+                    next: null_mut(),
+                });
+                unsafe { destination.write(node) };
+                destination = unsafe { &raw mut (*node).next };
+                entry = original.next;
+            }
+            index = index.wrapping_add(1);
+        }
+        copy.len = self.len;
+        copy
     }
 
     // Rehashing moves bucket links and preserves entry addresses.
@@ -237,7 +261,7 @@ impl<T: Copy> Drop for SymbolTable<T> {
     }
 }
 
-struct Entries<T> {
+pub(crate) struct Entries<T> {
     buckets: *const *mut Entry<T>,
     capacity: usize,
     index: usize,
@@ -278,27 +302,7 @@ pub(crate) unsafe extern "C" fn nat_rust_ivar_table_copy(
     source: *const InstanceVariables,
 ) -> *mut InstanceVariables {
     let Some(source) = (unsafe { source.as_ref() }) else { return null_mut() };
-    let mut copy = InstanceVariables::new(source.capacity);
-    let mut index = 0;
-    while index < source.capacity {
-        let mut entry = unsafe { source.buckets.add(index).read() };
-        let mut destination = unsafe { copy.buckets.add(index) };
-        while !entry.is_null() {
-            let original = unsafe { &*entry };
-            let node = allocate(Entry {
-                name: original.name,
-                value: original.value,
-                hash: original.hash,
-                next: null_mut(),
-            });
-            unsafe { destination.write(node) };
-            destination = unsafe { &raw mut (*node).next };
-            entry = original.next;
-        }
-        index = index.wrapping_add(1);
-    }
-    copy.len = source.len;
-    allocate(copy)
+    allocate(source.copy())
 }
 
 #[no_mangle]

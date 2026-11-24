@@ -231,6 +231,9 @@ boundary.
   initializes and drops the payload and traces its name, value, or autoload
   references through the collector's visitor. The C++ cell still provides
   allocation and the native autoload function pointer.
+- Modules own Rust constant tables keyed by interned symbol identity.
+  Included modules share their owner's table. A module copy gets its own
+  table, with the original constant cells traced from both tables.
 - Hash defaults use an inline Rust payload in the C++ Hash cell. Rust copies
   the static value and proc together and traces both through the collector's
   visitor.

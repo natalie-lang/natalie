@@ -7,6 +7,13 @@
 
 namespace Natalie {
 
+extern "C" void nat_rust_const_table_drop(Rust::Constants *) noexcept;
+extern "C" Rust::Constants *nat_rust_const_table_copy(const Rust::Constants *) noexcept;
+extern "C" Constant *nat_rust_const_table_get(const Rust::Constants *, SymbolObject *) noexcept;
+extern "C" void nat_rust_const_table_set(Rust::Constants **, SymbolObject *, Constant *) noexcept;
+extern "C" void nat_rust_const_table_remove(Rust::Constants *, SymbolObject *) noexcept;
+extern "C" Rust::Status nat_rust_append_constant_table_names(const Rust::Constants *, ArrayObject *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_trace_constant_table(const Rust::Constants *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" void nat_rust_cvar_table_drop(Rust::ClassVariables *) noexcept;
 extern "C" Rust::ClassVariables *nat_rust_cvar_table_copy(const Rust::ClassVariables *) noexcept;
 extern "C" void nat_rust_cvar_table_remove(Rust::ClassVariables *, SymbolObject *) noexcept;
@@ -25,15 +32,16 @@ ModuleObject::ModuleObject(Type type, ClassObject *klass)
 
 ModuleObject::ModuleObject(const ModuleObject &other)
     : Object { other.type(), other.klass() }
-    , m_constants { other.m_constants }
     , m_superclass { other.m_superclass }
     , m_owner { other.m_owner }
     , m_methods { other.m_methods } {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    m_constants = nat_rust_const_table_copy(other.m_constants);
     m_class_vars = nat_rust_cvar_table_copy(other.m_class_vars);
 }
 
 ModuleObject::~ModuleObject() {
+    nat_rust_const_table_drop(m_constants);
     nat_rust_cvar_table_drop(m_class_vars);
 }
 
@@ -166,10 +174,23 @@ Value ModuleObject::extend_object(Env *env, Value obj) {
 }
 
 Optional<Value> ModuleObject::const_get(SymbolObject *name) const {
-    auto constant = m_constants.get(name);
+    auto constant = get_own_constant(name);
     if (!constant)
         return {};
     return constant->value();
+}
+
+Constant *ModuleObject::get_own_constant(SymbolObject *name) const {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    return nat_rust_const_table_get(m_constants, name);
+}
+
+Constant *ModuleObject::get_constant(SymbolObject *name, ModuleObject **found_in_module) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    auto constant = nat_rust_const_table_get(constants_table(), name);
+    if (found_in_module && constant)
+        *found_in_module = defined_class();
+    return constant;
 }
 
 Value ModuleObject::const_get(Env *env, Value name, Optional<Value> inherited) {
@@ -271,7 +292,7 @@ Constant *ModuleObject::find_constant_in_class_hierarchy(SymbolObject *name, boo
 
 Value ModuleObject::is_autoload(Env *env, Value name) const {
     auto name_sym = name.to_symbol(env, Value::Conversion::Strict);
-    auto constant = m_constants.get(name_sym);
+    auto constant = get_own_constant(name_sym);
     if (constant && constant->needs_load()) {
         auto path = constant->autoload_path();
         assert(path);
@@ -302,7 +323,7 @@ ClassObject *ModuleObject::as_class() { return static_cast<ClassObject *>(this);
 Value ModuleObject::const_set(SymbolObject *name, Value val) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
-    m_constants.put(name, new Constant { name, val });
+    nat_rust_const_table_set(&m_constants, name, new Constant { name, val });
     if (val.is_module()) {
         auto module = val.as_module();
         if (!module->owner()) {
@@ -329,9 +350,9 @@ Value ModuleObject::const_set(SymbolObject *name, Value val) {
 Value ModuleObject::const_set(SymbolObject *name, MethodFnPtr autoload_fn, StringObject *autoload_path) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
-    if (auto constant = m_constants.get(name); constant && constant->value())
+    if (auto constant = nat_rust_const_table_get(m_constants, name); constant && constant->value())
         return Value::nil();
-    m_constants.put(name, new Constant { name, autoload_fn, autoload_path });
+    nat_rust_const_table_set(&m_constants, name, new Constant { name, autoload_fn, autoload_path });
     return Value::nil();
 }
 
@@ -345,26 +366,37 @@ Value ModuleObject::const_set(Env *env, Value name, Value val) {
 Value ModuleObject::const_set(SymbolObject *name, Block *autoload_block, StringObject *autoload_path) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
-    if (auto constant = m_constants.get(name); constant && constant->value())
+    if (auto constant = nat_rust_const_table_get(m_constants, name); constant && constant->value())
         return Value::nil();
-    m_constants.put(name, new Constant { name, autoload_block, autoload_path });
+    nat_rust_const_table_set(&m_constants, name, new Constant { name, autoload_block, autoload_path });
     return Value::nil();
 }
 
 void ModuleObject::remove_const(SymbolObject *name) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
-    m_constants.remove(name);
+    nat_rust_const_table_remove(m_constants, name);
+}
+
+void ModuleObject::restore_autoload_constant(Constant *constant) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    auto name = constant->name();
+    auto &table = constants_table();
+    // Roll back a provisional value and preserve any new registration.
+    auto replacement = nat_rust_const_table_get(table, name);
+    if (!replacement || replacement->value())
+        nat_rust_const_table_set(&table, name, constant);
 }
 
 Value ModuleObject::remove_const(Env *env, Value name) {
     auto name_as_sym = name.to_symbol(env, Value::Conversion::Strict);
     if (!name_as_sym->is_constant_name())
         env->raise_name_error(name_as_sym, "wrong constant name {}", name_as_sym->string());
-    auto constant = m_constants.get(name_as_sym);
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    auto constant = nat_rust_const_table_get(m_constants, name_as_sym);
     if (!constant)
         env->raise("NameError", "constant {} not defined", name_as_sym->string());
-    remove_const(name_as_sym);
+    nat_rust_const_table_remove(m_constants, name_as_sym);
     return constant->value().value_or(Value::nil());
 }
 
@@ -778,22 +810,18 @@ Value ModuleObject::nesting(Env *env) {
 }
 
 extern "C" Rust::Status nat_rust_append_constant_names(const ModuleObject *module, ArrayObject *result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        for (auto entry : module->constants_table())
-            result->push(entry.first);
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
+    return nat_rust_append_constant_table_names(module->constants_table(), result, native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_collect_constant_names(const ModuleObject *, const ModuleObject *object_boundary, bool inherit, ArrayObject *, std::exception_ptr *, uint64_t *) noexcept;
 
 Value ModuleObject::constants(Env *, Optional<Value> inherit) const {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    const ModuleObject *volatile owner = this;
     auto *result = ArrayObject::create();
     std::exception_ptr native_exception;
     uint64_t payload = 0;
-    auto status = nat_rust_collect_constant_names(this, GlobalEnv::the()->Object(), !inherit || inherit->is_truthy(), result, &native_exception, &payload);
+    auto status = nat_rust_collect_constant_names(owner, GlobalEnv::the()->Object(), !inherit || inherit->is_truthy(), result, &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
     return result;
 }
@@ -1166,7 +1194,7 @@ Value ModuleObject::module_function(Env *env, Args &&args) {
 Value ModuleObject::deprecate_constant(Env *env, Args &&args) {
     for (size_t i = 0; i < args.size(); ++i) {
         auto name = args[i].to_symbol(env, Value::Conversion::Strict);
-        auto constant = m_constants.get(name);
+        auto constant = get_own_constant(name);
         if (!constant)
             env->raise_name_error(name, "constant {}::{} not defined", inspect_module(), name->string());
         constant->set_deprecated(true);
@@ -1177,7 +1205,7 @@ Value ModuleObject::deprecate_constant(Env *env, Args &&args) {
 Value ModuleObject::private_constant(Env *env, Args &&args) {
     for (size_t i = 0; i < args.size(); ++i) {
         auto name = args[i].to_symbol(env, Value::Conversion::Strict);
-        auto constant = m_constants.get(name);
+        auto constant = get_own_constant(name);
         if (!constant)
             env->raise_name_error(name, "constant {}::{} not defined", inspect_module(), name->string());
         constant->set_private(true);
@@ -1188,7 +1216,7 @@ Value ModuleObject::private_constant(Env *env, Args &&args) {
 Value ModuleObject::public_constant(Env *env, Args &&args) {
     for (size_t i = 0; i < args.size(); ++i) {
         auto name = args[i].to_symbol(env, Value::Conversion::Strict);
-        auto constant = m_constants.get(name);
+        auto constant = get_own_constant(name);
         if (!constant)
             env->raise_name_error(name, "constant {}::{} not defined", inspect_module(), name->string());
         constant->set_private(false);
@@ -1202,7 +1230,7 @@ bool ModuleObject::const_defined(Env *env, Value name_value, Optional<Value> inh
         env->raise("TypeError", "no implicit conversion of {} to String", name_value.inspected(env));
     }
     if (inherited && inherited->is_falsey()) {
-        return !!m_constants.get(name);
+        return !!get_own_constant(name);
     }
     return !!find_constant_in_class_hierarchy(name, /*include_object*/ true, /*found_in_module*/ nullptr) || (type() == Type::Module && !!GlobalEnv::the()->Object()->find_constant_in_class_hierarchy(name, /*include_object*/ true, /*found_in_module*/ nullptr));
 }
@@ -1271,9 +1299,11 @@ void ModuleObject::visit_children(Visitor &visitor) const {
     visitor.visit(m_superclass);
     visitor.visit(m_origin);
     visitor.visit(m_owner);
-    for (auto pair : m_constants) {
-        visitor.visit(pair.first);
-        visitor.visit(pair.second);
+    if (m_constants) {
+        std::exception_ptr native_exception;
+        uint64_t payload = 0;
+        auto status = nat_rust_trace_constant_table(m_constants, &visitor, &native_exception, &payload);
+        Rust::unwrap(status, payload, native_exception);
     }
     for (auto pair : m_methods) {
         visitor.visit(pair.first);
