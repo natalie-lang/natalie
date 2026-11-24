@@ -1,5 +1,25 @@
-use crate::{lexical_scope, read_outcome, read_value_outcome, write_value_outcome, Status, Value};
+use crate::{
+    lexical_scope, read_outcome, read_value_outcome, write_value_outcome, RubyResult, Status, Value,
+};
 use core::ffi::{c_int, c_void};
+use core::mem::MaybeUninit;
+
+#[repr(C)]
+struct AllocationTraits {
+    singleton: bool,
+    requires_initialize: bool,
+}
+
+enum AllocationMode {
+    New,
+    Allocate,
+}
+
+#[repr(u32)]
+enum AllocationError {
+    Undefined,
+    Singleton,
+}
 
 // The native bridge performs each table search without deciding its order.
 #[repr(u32)]
@@ -18,9 +38,18 @@ type ScopeSearch = unsafe extern "C" fn(
 ) -> Status;
 
 extern "C" {
-    fn nat_rust_allocate_object_for_new(
+    fn abort() -> !;
+    fn nat_rust_read_allocation_traits(klass: Value, traits: *mut AllocationTraits);
+    fn nat_rust_allocate_object_cell(
         env: *mut c_void,
         klass: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_allocation_error(
+        env: *mut c_void,
+        klass: Value,
+        error: AllocationError,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -41,6 +70,52 @@ extern "C" {
     ) -> Status;
 }
 
+unsafe fn allocate_instance(
+    env: *mut c_void,
+    klass: Value,
+    mode: AllocationMode,
+    native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let mut traits = MaybeUninit::uninit();
+    unsafe { nat_rust_read_allocation_traits(klass, traits.as_mut_ptr()) };
+    let traits = unsafe { traits.assume_init() };
+
+    let mut result = 0;
+    let error = if matches!(mode, AllocationMode::Allocate) && traits.requires_initialize {
+        AllocationError::Undefined
+    } else if traits.singleton {
+        AllocationError::Singleton
+    } else {
+        let status = unsafe { nat_rust_allocate_object_cell(env, klass, native_exception, &mut result) };
+        let object = read_value_outcome(status, result)?;
+        if !object.is_nil() {
+            return Ok(object);
+        }
+        // The default `new` requires a native constructor.
+        if matches!(mode, AllocationMode::New) {
+            unsafe { abort() };
+        }
+        AllocationError::Undefined
+    };
+    let status = unsafe { nat_rust_allocation_error(env, klass, error, native_exception, &mut result) };
+    read_value_outcome(status, result)
+}
+
+/// # Safety
+///
+/// The environment and class must be live across callbacks, and both
+/// outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_object_allocate(
+    env: *mut c_void,
+    klass: Value,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let outcome = unsafe { allocate_instance(env, klass, AllocationMode::Allocate, native_exception) };
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
 /// # Safety
 ///
 /// The environment, class, argument frame, and optional block must be
@@ -55,10 +130,8 @@ pub(crate) unsafe extern "C" fn nat_rust_object_new(
     payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
+        let object = unsafe { allocate_instance(env, klass, AllocationMode::New, native_exception) }?;
         let mut result = 0;
-        let status =
-            unsafe { nat_rust_allocate_object_for_new(env, klass, native_exception, &mut result) };
-        let object = read_value_outcome(status, result)?;
         let status = unsafe {
             nat_rust_invoke_initialize(env, object, args, block, native_exception, &mut result)
         };

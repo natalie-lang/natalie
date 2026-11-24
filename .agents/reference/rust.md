@@ -302,8 +302,10 @@ boundary.
 - Object construction requests native allocation and invokes private
   `initialize` through checked dispatch. Rust returns the allocation after
   successful initialization and propagates initializer exits to `Class#new`
-  and the runtime's exception constructors. The allocation bridge still
-  selects the C++ cell type and runs native allocator hooks.
+  and the runtime's exception constructors. `Class#new` and `Class#allocate`
+  share Rust's allocation checks for singleton classes and classes that
+  require initialization. The bridge constructs the C++ cell and runs the
+  native allocator hook.
 - Array and Hash comparisons track the ordered pair and comparison method
   in a Rust stack frame. The current fiber holds the head pointer. Rust
   restores it when the comparison returns or propagates a Ruby exit.

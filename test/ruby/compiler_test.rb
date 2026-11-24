@@ -546,12 +546,36 @@ class CompilerTest < Minitest::Test
       class NativeAllocation
         __alloc_func__ :LlvmFixture_allocate
         __constant__ 'ANSWER', 'int', 'LLVM_NATIVE_TEST_CONSTANT'
+
+        def initialize
+          @initialized = $llvm_allocated
+        end
+
+        attr_reader :initialized
       end
-      NativeAllocation.new
-      p $llvm_allocated
+      p NativeAllocation.new.initialized
+      $llvm_allocated = false
+      allocated = NativeAllocation.allocate
+      p [allocated.class, allocated.initialized, $llvm_allocated]
       p NativeAllocation::ANSWER
+
+      class DispatchProbe
+        __bind_static_method__ :checked_exception, :LlvmFixture_checked_exception
+      end
+      [Proc, Enumerator::ArithmeticSequence, Symbol, Class.new.singleton_class].each do |klass|
+        error = DispatchProbe.checked_exception(klass, :allocate)
+        p [error.class, error.message]
+      end
     RUBY
-    assert_program(code, "true\n23\n")
+    assert_program(code, <<~OUTPUT)
+      true
+      [NativeAllocation, nil, true]
+      23
+      [TypeError, "allocator undefined for Proc"]
+      [TypeError, "allocator undefined for Enumerator::ArithmeticSequence"]
+      [TypeError, "allocator undefined for Symbol"]
+      [TypeError, "can't create instance of singleton class"]
+    OUTPUT
   end
 
   def test_native_exception_unwinds_through_llvm

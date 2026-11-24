@@ -15,10 +15,7 @@ Object::Object(const Object &other)
         m_ivars = new TM::Hashmap<SymbolObject *, Optional<Value>> { *other.m_ivars };
 }
 
-Optional<Value> Object::create(Env *env, ClassObject *klass) {
-    if (klass->is_singleton())
-        env->raise("TypeError", "can't create instance of singleton class");
-
+Optional<Value> Object::create_instance(ClassObject *klass) {
     Value obj;
 
     switch (klass->object_type()) {
@@ -157,17 +154,44 @@ Optional<Value> Object::create(Env *env, ClassObject *klass) {
     return obj;
 }
 
-extern "C" Rust::Status nat_rust_allocate_object_for_new(Env *env, uint64_t klass_bits, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+struct AllocationTraits {
+    bool singleton;
+    bool requires_initialize;
+};
+
+extern "C" void nat_rust_read_allocation_traits(uint64_t klass_bits, AllocationTraits *traits) noexcept {
+    auto *klass = nat_llvm_unpack(klass_bits).as_class();
+    auto type = klass->object_type();
+    *traits = { klass->is_singleton(), type == Object::Type::Proc || type == Object::Type::EnumeratorArithmeticSequence };
+}
+
+extern "C" Rust::Status nat_rust_allocate_object_cell(Env *env, uint64_t klass_bits, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         auto *klass = nat_llvm_unpack(klass_bits).as_class();
-        auto obj = Object::create(env, klass);
+        auto obj = Object::create_instance(klass);
         if (!obj)
-            NAT_UNREACHABLE();
+            return nat_llvm_pack(Value::nil());
 
         if (auto func = klass->alloc_func())
             func(env, obj.value());
 
         return nat_llvm_pack(obj.value());
+    },
+        native_exception, payload);
+}
+
+enum class AllocationError : uint32_t {
+    Undefined,
+    Singleton,
+};
+
+extern "C" Rust::Status nat_rust_allocation_error(Env *env, uint64_t klass_bits, AllocationError error, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        if (error == AllocationError::Singleton)
+            env->raise("TypeError", "can't create instance of singleton class");
+
+        auto *klass = nat_llvm_unpack(klass_bits).as_class();
+        env->raise("TypeError", "allocator undefined for {}", klass->inspect_module());
     },
         native_exception, payload);
 }
@@ -183,6 +207,7 @@ extern "C" Rust::Status nat_rust_invoke_initialize(Env *env, uint64_t object, Ar
 }
 
 extern "C" Rust::Status nat_rust_object_new(Env *, uint64_t klass, Args *, Block *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_object_allocate(Env *, uint64_t klass, std::exception_ptr *, uint64_t *) noexcept;
 
 Rust::Status Object::new_checked(Env *env, Value klass, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return nat_rust_object_new(env, nat_llvm_pack(klass), &args, block, native_exception, payload);
@@ -195,28 +220,19 @@ Value Object::_new(Env *env, Value klass, Args &&args, Block *block) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Value Object::allocate(Env *env, Value klass_value, Args &&args, Block *block) {
-    args.ensure_argc_is(env, 0);
+Rust::Status Object::allocate_checked(Env *env, Value klass, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 0);
+        return nat_rust_object_allocate(env, nat_llvm_pack(klass), native_exception, payload);
+    },
+        native_exception, payload);
+}
 
-    ClassObject *klass = klass_value.as_class();
-    Optional<Value> obj;
-    switch (klass->object_type()) {
-    case Object::Type::Proc:
-    case Object::Type::EnumeratorArithmeticSequence:
-        break;
-
-    default:
-        obj = create(env, klass);
-        break;
-    }
-
-    if (!obj)
-        env->raise("TypeError", "allocator undefined for {}", klass->inspect_module());
-
-    if (auto func = klass->alloc_func())
-        func(env, obj.value());
-
-    return obj.value();
+Value Object::allocate(Env *env, Value klass, Args &&args, Block *block) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = allocate_checked(env, klass, std::move(args), block, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value Object::initialize(Env *env, Value self) {
