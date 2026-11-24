@@ -936,23 +936,37 @@ Value KernelModule::klass_obj(Env *env, Value self) {
         return Value::nil();
 }
 
+extern "C" Rust::Status nat_rust_singleton_method_body_error(Env *env, uint64_t source, bool supplied, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        if (supplied)
+            env->raise("TypeError", "wrong argument type {} (expected Proc/Method/UnboundMethod)", nat_llvm_unpack(source).klass()->inspected(env));
+        env->raise("ArgumentError", "called without a block");
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_install_singleton_method(Env *env, uint64_t receiver, uint64_t name, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(Object::define_singleton_method(env, nat_llvm_unpack(receiver), nat_llvm_unpack(name).as_symbol(), block));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_define_singleton_method(Env *, uint64_t receiver, uint64_t name, uint64_t source, bool has_source, Block *, std::exception_ptr *, uint64_t *) noexcept;
+
+Rust::Status KernelModule::define_singleton_method_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_between(env, 1, 2);
+        return nat_rust_define_singleton_method(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), nat_llvm_pack(args.at(1, Value::nil())), args.size() == 2, block, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
 Value KernelModule::define_singleton_method(Env *env, Value self, Value name, Optional<Value> arg_block, Block *block) {
-    if (arg_block) {
-        if (arg_block->is_proc()) {
-            block = arg_block->as_proc()->block();
-        } else if (arg_block->is_method()) {
-            block = arg_block->as_method()->to_proc(env)->block();
-        } else if (arg_block->is_unbound_method()) {
-            block = arg_block->as_unbound_method()->bind(env, self)->to_proc(env)->block();
-        } else {
-            env->raise("TypeError", "wrong argument type {} (expected Proc/Method/UnboundMethod", arg_block->klass()->inspected(env));
-        }
-    } else {
-        env->ensure_block_given(block);
-    }
-    SymbolObject *name_obj = name.to_symbol(env, Value::Conversion::Strict);
-    Object::define_singleton_method(env, self, name_obj, block);
-    return name_obj;
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = nat_rust_define_singleton_method(env, nat_llvm_pack(self), nat_llvm_pack(name), nat_llvm_pack(arg_block.value_or(Value::nil())), arg_block.has_value(), block, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value KernelModule::dup(Env *env, Value self) {

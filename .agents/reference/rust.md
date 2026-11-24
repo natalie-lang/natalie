@@ -189,6 +189,8 @@ boundary.
 - Rust selects the body for `Module#define_method` and checks the owner of a
   copied method against the receiving class. The bridge coerces names and
   allocates the chosen method cell.
+- `Kernel#define_singleton_method` shares Rust's body classification and
+  owner validation. A copied method runs with the new singleton receiver.
 - Method listings walk the same chain in Rust and select names by their
   effective visibility. Rust owns the symbol-keyed method tables, copies
   their entries, and traces their method cells. Included modules share the

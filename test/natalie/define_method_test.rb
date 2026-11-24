@@ -1,6 +1,43 @@
 require_relative '../spec_helper'
 
 describe 'define_singleton_method' do
+  it 'uses an explicit Proc body in preference to the attached block' do
+    receiver = Object.new
+    captured = String.new('captured')
+    body = proc { |label:| [self, captured, label] }
+    name = receiver.define_singleton_method('chosen', body) { raise 'unexpected body' }
+
+    name.should == :chosen
+    GC.start
+    receiver.chosen(label: :keyword).should == [receiver, 'captured', :keyword]
+  end
+
+  it 'rebinds a copied method to a compatible singleton receiver' do
+    klass =
+      Class.new do
+        def value
+          @value
+        end
+      end
+    source = klass.new
+    source.instance_variable_set(:@value, :original)
+    receiver = klass.new
+    receiver.instance_variable_set(:@value, :receiver)
+    bound = source.method(:value)
+    unbound = klass.instance_method(:value)
+
+    receiver.define_singleton_method(:from_method, bound)
+    receiver.define_singleton_method(:from_unbound, unbound)
+    GC.start
+    receiver.from_method.should == :receiver
+    receiver.from_unbound.should == :receiver
+    source.value.should == :original
+
+    unrelated = Object.new
+    -> { unrelated.define_singleton_method(:foreign, bound) }.should raise_error(TypeError, /must be a subclass/)
+    unrelated.should_not respond_to(:foreign)
+  end
+
   it 'defines a new method on the object given a name and block' do
     obj = Object.new
     obj.define_singleton_method(:foo) { 'foo method' }

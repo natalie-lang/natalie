@@ -1,11 +1,28 @@
 use crate::{
     env::{current_exception, has_catch, raise_prepared},
+    module_object::{define_copied_method, define_method_name, nat_rust_read_method_body, MethodBodyKind},
+    object::singleton_class,
     read_outcome, read_value_outcome, throw_catch_exception, write_value_outcome, Block, RubyExit,
     RubyResult, Status, Value,
 };
-use core::ffi::c_void;
+use core::{ffi::c_void, ptr};
 
 extern "C" {
+    fn nat_rust_singleton_method_body_error(
+        env: *mut c_void,
+        source: Value,
+        supplied: bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_install_singleton_method(
+        env: *mut c_void,
+        receiver: Value,
+        name: Value,
+        block: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_probe_respond_to(
         env: *mut c_void,
         receiver: Value,
@@ -76,6 +93,67 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+}
+
+/// # Safety
+///
+/// The environment, receiver, name, and any supplied source or block must
+/// remain live across callbacks. Both outcome slots must be writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_define_singleton_method(
+    env: *mut c_void,
+    receiver: Value,
+    name: Value,
+    source: Value,
+    has_source: bool,
+    block: *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut result = 0;
+        let (body, copied) = if has_source {
+            let mut body = ptr::null_mut();
+            match unsafe { nat_rust_read_method_body(source, &mut body) } {
+                MethodBodyKind::Proc => (body, false),
+                MethodBodyKind::Method => (body, true),
+                MethodBodyKind::Invalid => {
+                    let status = unsafe {
+                        nat_rust_singleton_method_body_error(
+                            env, source, true, native_exception, &mut result,
+                        )
+                    };
+                    return read_value_outcome(status, result);
+                }
+            }
+        } else if block.is_null() {
+            let status = unsafe {
+                nat_rust_singleton_method_body_error(
+                    env, source, false, native_exception, &mut result,
+                )
+            };
+            return read_value_outcome(status, result);
+        } else {
+            (block, false)
+        };
+
+        let name = unsafe { define_method_name(env, name, native_exception) }?;
+        if copied {
+            let singleton = unsafe { singleton_class(env, receiver, native_exception) }?;
+            return unsafe {
+                define_copied_method(
+                    env, singleton, name.to_bits() as *mut c_void, body, native_exception,
+                )
+            };
+        }
+        let status = unsafe {
+            nat_rust_install_singleton_method(
+                env, receiver, name, body, native_exception, &mut result,
+            )
+        };
+        read_value_outcome(status, result)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 /// # Safety

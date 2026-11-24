@@ -33,7 +33,7 @@ pub(crate) struct ModuleEvalScope {
 // Keep these tags in sync with MethodBodyKind and MethodBodyError in module_object.cpp.
 #[allow(dead_code)] // The native bridge produces these tags.
 #[repr(u32)]
-enum MethodBodyKind {
+pub(crate) enum MethodBodyKind {
     Proc,
     Method,
     Invalid,
@@ -54,7 +54,7 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_read_method_body(source: Value, body: *mut *mut c_void) -> MethodBodyKind;
+    pub(crate) fn nat_rust_read_method_body(source: Value, body: *mut *mut c_void) -> MethodBodyKind;
     fn nat_rust_method_body_owner(
         method: *mut c_void,
         is_class: *mut bool,
@@ -143,7 +143,17 @@ extern "C" {
     ) -> *mut c_void;
 }
 
-unsafe fn define_copied_method(
+pub(crate) unsafe fn define_method_name(
+    env: *mut c_void,
+    name: Value,
+    native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let mut result = 0;
+    let status = unsafe { nat_rust_define_method_name(env, name, native_exception, &mut result) };
+    read_value_outcome(status, result)
+}
+
+pub(crate) unsafe fn define_copied_method(
     env: *mut c_void,
     receiver: Value,
     name: *mut c_void,
@@ -194,8 +204,7 @@ pub(crate) unsafe extern "C" fn nat_rust_module_define_method(
 ) -> Status {
     let outcome = (|| {
         let mut result = 0;
-        let status = unsafe { nat_rust_define_method_name(env, name, native_exception, &mut result) };
-        let name = read_outcome(status, result)? as *mut c_void;
+        let name = unsafe { define_method_name(env, name, native_exception) }?.to_bits() as *mut c_void;
         let mut body = block;
         let error = if has_source {
             match unsafe { nat_rust_read_method_body(source, &mut body) } {
