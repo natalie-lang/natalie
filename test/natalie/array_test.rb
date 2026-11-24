@@ -85,6 +85,37 @@ describe 'array' do
     end
   end
 
+  describe '#drop_while' do
+    it 'propagates an exception from a later block call through ensure' do
+      exception = RuntimeError.new('from drop_while')
+      caught = nil
+      visited = []
+      begin
+        [1, 2, 3].drop_while do |value|
+          begin
+            raise exception if value == 2
+            true
+          ensure
+            visited << value
+          end
+        end
+      rescue RuntimeError => error
+        caught = error
+      end
+      caught.should equal(exception)
+      visited.should == [1, 2]
+    end
+
+    it 'returns the break value from a later block call' do
+      result =
+        [1, 2, 3].drop_while do |value|
+          break :stopped if value == 2
+          true
+        end
+      result.should == :stopped
+    end
+  end
+
   describe '#flatten' do
     it 'raises TypeError if #to_ary of an element returns a non-array' do
       x = Object.new

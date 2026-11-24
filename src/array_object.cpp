@@ -771,24 +771,6 @@ Value ArrayObject::drop(Env *env, Value n) {
     return ArrayObject::create(std::move(array));
 }
 
-Value ArrayObject::drop_while(Env *env, Block *block) {
-    if (!block)
-        return send(env, "enum_for"_s, { "drop_while"_s });
-
-    size_t i = 0;
-    while (i < m_vector.size()) {
-        Value result = block->run(env, { m_vector.at(i) }, nullptr);
-        if (result.is_nil() || result.is_false()) {
-            break;
-        }
-
-        ++i;
-    }
-
-    auto array = m_vector.slice(i, 0);
-    return ArrayObject::create(std::move(array));
-}
-
 Value ArrayObject::last(Env *env, Optional<Value> n) {
     if (!n) {
         if (is_empty())
