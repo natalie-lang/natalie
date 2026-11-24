@@ -41,76 +41,98 @@ extern "C" const Rust::ExceptionData *nat_rust_exception_data(const ExceptionObj
     return &exception->m_data;
 }
 
+enum class RaiseInput : uint8_t {
+    Other,
+    Class,
+    Exception,
+    String,
+};
+
+enum class RaiseError : uint8_t {
+    OnlyCause,
+    ExpectedClassOrObject,
+    ExpectedException,
+};
+
+extern "C" RaiseInput nat_rust_raise_input(uint64_t bits) noexcept {
+    auto value = nat_llvm_unpack(bits);
+    if (value.is_class())
+        return RaiseInput::Class;
+    if (value.is_exception())
+        return RaiseInput::Exception;
+    if (value.is_string())
+        return RaiseInput::String;
+    return RaiseInput::Other;
+}
+
+extern "C" Rust::Status nat_rust_raise_default_class(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(find_top_level_const(env, "RuntimeError"_s)); }, native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_raise_check_keywords(Env *env, HashObject *kwargs, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        env->ensure_no_extra_keywords(kwargs);
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_raise_convert(Env *env, uint64_t receiver, uint64_t message, bool has_message, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto value = nat_llvm_unpack(receiver);
+        auto argument = nat_llvm_unpack(message);
+        Rust::CheckedExit exit;
+        if (value.respond_to(env, "exception"_s))
+            value = value.send(env, "exception"_s, Args { static_cast<size_t>(has_message), &argument }, nullptr, &exit);
+        *payload = exit.status == Rust::Status::Ok ? nat_llvm_pack(value) : exit.payload;
+        return exit.status;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_raise_new(Env *env, uint64_t klass, uint64_t message, bool has_message, bool coerce_exception, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto argument = nat_llvm_unpack(message);
+        auto result = Object::_new(env, nat_llvm_unpack(klass), Args { static_cast<size_t>(has_message), &argument }, nullptr);
+        if (coerce_exception)
+            return nat_llvm_pack(result.as_exception_or_raise(env));
+        return nat_llvm_pack(result);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_raise_argument_error(Env *env, RaiseError error, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        switch (error) {
+        case RaiseError::OnlyCause:
+            env->raise("ArgumentError", "only cause is given with no arguments");
+        case RaiseError::ExpectedClassOrObject:
+            env->raise("TypeError", "exception class/object expected");
+        case RaiseError::ExpectedException:
+            env->raise("TypeError", "exception object expected");
+        }
+        NAT_UNREACHABLE();
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_exception_for_raise(Env *, const Args *, size_t, HashObject *, uint64_t cause, bool has_cause, ExceptionObject *, std::exception_ptr *, uint64_t *) noexcept;
+
 ExceptionObject *ExceptionObject::create_for_raise(Env *env, Args &&args, ExceptionObject *current_exception) {
-    auto kwargs = args.pop_keyword_hash();
+    auto *kwargs = args.pop_keyword_hash();
     auto cause = kwargs ? kwargs->remove(env, "cause"_s) : Optional<Value>();
     args.ensure_argc_between(env, 0, 3);
-    auto klass = args.maybe_at(0);
-    auto message = args.maybe_at(1);
-    auto backtrace = args.maybe_at(2);
+    if (kwargs && kwargs->is_empty())
+        kwargs = nullptr;
 
-    if (!message && kwargs && !kwargs->is_empty())
-        message = kwargs;
-    else
-        env->ensure_no_extra_keywords(kwargs);
-
-    if (!klass && !message && cause)
-        env->raise("ArgumentError", "only cause is given with no arguments");
-
-    if (klass && klass->is_class() && !message)
-        return _new(env, klass->as_class(), {}, nullptr).as_exception_or_raise(env);
-
-    if (klass && !klass->is_class() && klass->respond_to(env, "exception"_s)) {
-        Vector<Value> args;
-        if (message) args.push(message.value());
-        klass = klass->send(env, "exception"_s, std::move(args));
-    }
-
-    if (!klass && current_exception)
-        klass = current_exception;
-
-    if (!klass) {
-        klass = find_top_level_const(env, "RuntimeError"_s);
-        message = StringObject::create("");
-    }
-
-    if (!message) {
-        Value arg = klass.value();
-        if (arg.is_string()) {
-            klass = find_top_level_const(env, "RuntimeError"_s).as_class();
-            message = arg;
-        } else if (arg.is_exception()) {
-            return arg.as_exception();
-        } else if (!arg.is_class()) {
-            env->raise("TypeError", "exception class/object expected");
-        }
-    }
-
-    Vector<Value> exception_args;
-    if (message)
-        exception_args.push(message.value());
-
-    ExceptionObject *exception;
-    if (klass->is_class()) {
-        auto possible_exception = _new(env, klass->as_class(), { std::move(exception_args), false }, nullptr);
-        if (!possible_exception.is_exception())
-            env->raise("TypeError", "exception object expected");
-        exception = possible_exception.as_exception();
-    } else if (klass->is_exception())
-        exception = klass->as_exception();
-    else
-        env->raise("TypeError", "exception class/object expected");
-
-    if (cause && !cause->is_nil()) {
-        if (!cause->is_exception())
-            env->raise("TypeError", "exception object expected");
-        exception->set_cause(cause->as_exception());
-    }
-
-    if (backtrace)
-        exception->set_backtrace(env, backtrace.value());
-
-    return exception;
+    // The cause has been removed from the argument hash. Keep it visible
+    // while exception conversion or initialization calls back into Ruby.
+    uint64_t volatile cause_owner = nat_llvm_pack(cause.value_or(Value::nil()));
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_exception_for_raise(env, &args, args.size(), kwargs, cause_owner, cause.has_value(), current_exception, &native_exception, &payload);
+    static_cast<void>(cause_owner);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_exception();
 }
 
 Value ExceptionObject::initialize(Env *env, Optional<Value> message) {

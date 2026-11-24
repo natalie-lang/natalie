@@ -199,6 +199,10 @@ boundary.
 - Rust caches exception backtrace strings and locations separately and
   validates overrides from `Exception#set_backtrace`. The bridge constructs
   the Ruby arrays and raises the existing type error for invalid overrides.
+- Rust selects the exception for `Kernel#raise` and `Thread#raise`, including
+  re-raising the active exception and applying cause and backtrace arguments.
+  The bridge reads the native argument frame, calls Ruby conversion and
+  initialization, and delivers the resulting exception.
 - Backtrace cells hold a Rust frame buffer with owned file and label bytes.
   Rust walks the frames for strings and locations, and the bridge creates
   the Ruby objects for each frame.

@@ -1,12 +1,29 @@
 use crate::{
-    array_object::ArrayHandle, env::current_exception, nat_rust_visit_cell, nat_rust_visit_value,
-    read_outcome, read_value_outcome, write_value_outcome, RubyResult, Status, Value,
+    args::nat_rust_argument_value, array_object::ArrayHandle, env::current_exception,
+    nat_rust_string_create, nat_rust_visit_cell, nat_rust_visit_value, read_outcome,
+    read_value_outcome, write_value_outcome, RubyResult, Status, Value,
 };
 use core::ffi::{c_int, c_void};
 use core::ptr::null_mut;
 
 const RETURN_JUMP: c_int = 1;
 const NO_JUMP: c_int = 2;
+
+#[repr(u8)]
+#[allow(dead_code)] // Variants are returned by the native type query.
+enum RaiseInput {
+    Other,
+    Class,
+    Exception,
+    String,
+}
+
+#[repr(u8)]
+enum RaiseError {
+    OnlyCause,
+    ExpectedClassOrObject,
+    ExpectedException,
+}
 
 // Native methods access these fields until exception methods move to Rust.
 #[repr(C)]
@@ -27,6 +44,41 @@ const _: () = assert!(core::mem::offset_of!(ExceptionData, jump_type) == 48);
 
 extern "C" {
     fn nat_rust_exception_data(exception: *const c_void) -> *const ExceptionData;
+    fn nat_rust_raise_input(value: Value) -> RaiseInput;
+    fn nat_rust_raise_default_class(
+        env: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_raise_check_keywords(
+        env: *mut c_void,
+        keywords: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_raise_convert(
+        env: *mut c_void,
+        receiver: Value,
+        message: Value,
+        has_message: bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_raise_new(
+        env: *mut c_void,
+        class: Value,
+        message: Value,
+        has_message: bool,
+        coerce_exception: bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_raise_argument_error(
+        env: *mut c_void,
+        error: RaiseError,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_env_capture_backtrace(
         env: *mut c_void,
         native_exception: *mut c_void,
@@ -79,6 +131,150 @@ impl ExceptionData {
     fn matches_jump(&self, target: i64) -> bool {
         self.jump_type != NO_JUMP && self.break_point != 0 && self.break_point == target
     }
+}
+
+/// # Safety
+///
+/// The environment, arguments, and supplied Ruby objects must stay live
+/// across callbacks. The positional count must match the native Args.
+/// The keyword hash is null when no keywords remain after removing cause.
+/// Both outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_exception_for_raise(
+    env: *mut c_void,
+    args: *const c_void,
+    count: usize,
+    keywords: *mut c_void,
+    cause: Value,
+    has_cause: bool,
+    current: *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut result = 0;
+        let argument = |index| {
+            (index < count).then(|| unsafe { nat_rust_argument_value(args, index) })
+        };
+        let error = |error| {
+            let mut result = 0;
+            let status = unsafe {
+                nat_rust_raise_argument_error(env, error, native_exception, &mut result)
+            };
+            read_value_outcome(status, result)
+        };
+        let default_class = || {
+            let mut result = 0;
+            let status = unsafe { nat_rust_raise_default_class(env, native_exception, &mut result) };
+            read_value_outcome(status, result)
+        };
+
+        let given = argument(0);
+        let mut message = argument(1);
+        let backtrace = argument(2);
+        if !keywords.is_null() {
+            if message.is_none() {
+                message = Some(Value::from_bits(keywords as u64));
+            } else {
+                let status = unsafe {
+                    nat_rust_raise_check_keywords(env, keywords, native_exception, &mut result)
+                };
+                read_outcome(status, result)?;
+            }
+        }
+        if given.is_none() && message.is_none() && has_cause {
+            return error(RaiseError::OnlyCause);
+        }
+
+        let mut receiver = if let Some(value) = given {
+            if matches!(unsafe { nat_rust_raise_input(value) }, RaiseInput::Class) {
+                if message.is_none() {
+                    let status = unsafe {
+                        nat_rust_raise_new(
+                            env, value, Value::NIL, false, true, native_exception, &mut result,
+                        )
+                    };
+                    return read_value_outcome(status, result);
+                }
+                value
+            } else {
+                let status = unsafe {
+                    nat_rust_raise_convert(
+                        env,
+                        value,
+                        message.unwrap_or(Value::NIL),
+                        message.is_some(),
+                        native_exception,
+                        &mut result,
+                    )
+                };
+                read_value_outcome(status, result)?
+            }
+        } else if !current.is_null() {
+            Value::from_bits(current as u64)
+        } else {
+            let class = default_class()?;
+            let status = unsafe {
+                nat_rust_string_create(c"".as_ptr(), false, native_exception, &mut result)
+            };
+            message = Some(read_value_outcome(status, result)?);
+            class
+        };
+
+        let mut kind = unsafe { nat_rust_raise_input(receiver) };
+        if message.is_none() {
+            match kind {
+                RaiseInput::String => {
+                    message = Some(receiver);
+                    receiver = default_class()?;
+                    kind = unsafe { nat_rust_raise_input(receiver) };
+                }
+                RaiseInput::Exception => return Ok(receiver),
+                RaiseInput::Class => {}
+                RaiseInput::Other => return error(RaiseError::ExpectedClassOrObject),
+            }
+        }
+
+        let exception = match kind {
+            RaiseInput::Class => {
+                let status = unsafe {
+                    nat_rust_raise_new(
+                        env,
+                        receiver,
+                        message.unwrap_or(Value::NIL),
+                        message.is_some(),
+                        false,
+                        native_exception,
+                        &mut result,
+                    )
+                };
+                let created = read_value_outcome(status, result)?;
+                if !matches!(unsafe { nat_rust_raise_input(created) }, RaiseInput::Exception) {
+                    return error(RaiseError::ExpectedException);
+                }
+                created
+            }
+            RaiseInput::Exception => receiver,
+            _ => return error(RaiseError::ExpectedClassOrObject),
+        };
+
+        let object = exception.to_bits() as *mut c_void;
+        if has_cause && !cause.is_nil() {
+            if !matches!(unsafe { nat_rust_raise_input(cause) }, RaiseInput::Exception) {
+                return error(RaiseError::ExpectedException);
+            }
+            let data = unsafe { nat_rust_exception_data(object) }.cast_mut();
+            unsafe { (*data).cause = cause.to_bits() as *mut c_void };
+        }
+        if let Some(backtrace) = backtrace {
+            let status = unsafe {
+                nat_rust_exception_set_backtrace(env, object, backtrace, native_exception, &mut result)
+            };
+            read_outcome(status, result)?;
+        }
+        Ok(exception)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 /// # Safety

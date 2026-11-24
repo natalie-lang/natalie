@@ -126,6 +126,29 @@ describe 'Exception#dup' do
   end
 end
 
+describe 'Kernel#raise' do
+  it 'retains the explicit cause across a suspended exception conversion' do
+    converter = Object.new
+    def converter.exception(message)
+      Fiber.yield(message)
+      RuntimeError.new('converted')
+    end
+
+    fiber =
+      Fiber.new do
+        begin
+          raise converter, nil, ['override.rb:1'], cause: ArgumentError.new('explicit cause')
+        rescue RuntimeError => error
+          [error.message, error.cause.message, error.backtrace]
+        end
+      end
+    fiber.resume.should be_nil
+    fiber.alive?.should == true
+    GC.start
+    fiber.resume.should == ['converted', 'explicit cause', ['override.rb:1']]
+  end
+end
+
 describe '$@' do
   it 'returns nil if no exception has been thrown' do
     $@.should be_nil
