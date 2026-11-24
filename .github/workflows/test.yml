@@ -62,7 +62,7 @@ jobs:
           submodules: true
       - uses: ruby/setup-ruby@v1
       - name: install build tools
-        run: brew install --force --overwrite autoconf automake libtool pkg-config llvm
+        run: brew install --force --overwrite autoconf automake libtool pkg-config llvm rust
       - name: install openssl
         run: brew install openssl
       - name: install libffi

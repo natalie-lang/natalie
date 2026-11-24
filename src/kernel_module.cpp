@@ -1230,12 +1230,4 @@ Value KernelModule::singleton_methods(Env *env, Value self, Optional<Value> recu
     return result;
 }
 
-Value KernelModule::tap(Env *env, Value self, Block *block) {
-    Value args[] = { self };
-    if (!block)
-        env->raise("LocalJumpError", "no block given (yield)");
-    block->run(env, Args(1, args), nullptr);
-    return self;
-}
-
 }

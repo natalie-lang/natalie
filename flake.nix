@@ -33,6 +33,7 @@
             openssl
             pkg-config
             ruby_4_0
+            rustc
             stdenv.cc
             zlib
           ];

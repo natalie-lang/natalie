@@ -40,6 +40,7 @@ Use `nix` or install dependencies manually:
 - libtool
 - GNU make
 - gcc or clang
+- rustc
 - LLVM 16 or newer, including its shared library (`llvm-dev` on Ubuntu or
   `brew install llvm` on macOS)
 - Ruby 3.2 or higher with dev headers

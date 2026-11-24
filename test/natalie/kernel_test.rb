@@ -1,6 +1,66 @@
 require_relative '../spec_helper'
 
 describe 'Kernel' do
+  describe '#tap' do
+    it 'keeps the receiver alive across a collection in the block' do
+      yielded_id = nil
+      result =
+        String
+          .new('receiver')
+          .tap do |receiver|
+            yielded_id = receiver.object_id
+            GC.start
+            :ignored_block_result
+          end
+      result.should == 'receiver'
+      result.object_id.should == yielded_id
+    end
+
+    it 'propagates the original exception through ensure on both sides of the block call' do
+      exception = RuntimeError.new('from tap')
+      events = []
+      begin
+        begin
+          :receiver.tap do
+            begin
+              raise exception
+            ensure
+              events << :block_ensure
+            end
+          end
+        ensure
+          events << :caller_ensure
+        end
+      rescue RuntimeError => caught
+        caught.should equal(exception)
+        $!.should equal(exception)
+        events << :rescue
+      end
+      events.should == %i[block_ensure caller_ensure rescue]
+    end
+
+    it 'preserves a non-local return through ensure' do
+      events = []
+      return_from_tap =
+        lambda do
+          begin
+            :receiver.tap { |value| return value }
+          ensure
+            events << :ensure
+          end
+          :unreachable
+        end
+
+      return_from_tap.call.should == :receiver
+      events.should == [:ensure]
+    end
+
+    it 'preserves break and throw across the block call' do
+      :receiver.tap { break :break_value }.should == :break_value
+      catch(:tag) { :receiver.tap { throw :tag, :throw_value } }.should == :throw_value
+    end
+  end
+
   describe '#enum_for' do
     it 'returns a new Enumerator created by calling the given method' do
       a = [1, 2, 3]

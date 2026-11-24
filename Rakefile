@@ -451,7 +451,27 @@ SOURCES = PRIMARY_SOURCES + RUBY_SOURCES + LIBNAT_SOURCES + SPECIAL_SOURCES
 PRIMARY_OBJECT_FILES = PRIMARY_SOURCES.sub('src/', 'build/').pathmap('%p.o')
 RUBY_OBJECT_FILES = RUBY_SOURCES.pathmap('build/generated/%{^src/,}p.o')
 SPECIAL_OBJECT_FILES = SPECIAL_SOURCES.pathmap('%p.o')
-OBJECT_FILES = PRIMARY_OBJECT_FILES + RUBY_OBJECT_FILES + SPECIAL_OBJECT_FILES + ['build/llvm_runtime.o']
+OBJECT_FILES =
+  PRIMARY_OBJECT_FILES + RUBY_OBJECT_FILES + SPECIAL_OBJECT_FILES + %w[build/llvm_runtime.o build/kernel_tap.rs.o]
+
+file 'build/kernel_tap.rs.o' => %w[src/kernel_tap.rs .build Rakefile] do |t|
+  mkdir_p File.dirname(t.name)
+  flags = current_build_mode == 'release' ? %w[-C opt-level=3] : %w[-C debuginfo=2]
+  sh(
+    ENV.fetch('RUSTC', 'rustc'),
+    '--edition=2021',
+    '--crate-type=lib',
+    '--emit=obj',
+    '-C',
+    'panic=abort',
+    '-C',
+    'relocation-model=pic',
+    *flags,
+    t.source,
+    '-o',
+    t.name,
+  )
+end
 
 # Find duplicate object files (even if in different directories), because a static library
 # with duplicate names causes the following runtime warning on macOS:
