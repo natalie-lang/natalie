@@ -6,6 +6,23 @@ use crate::{
 use core::ffi::c_void;
 
 extern "C" {
+    fn nat_rust_probe_respond_to(
+        env: *mut c_void,
+        receiver: Value,
+        name: Value,
+        lookup_class: *mut *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_respond_to_missing(
+        env: *mut c_void,
+        receiver: Value,
+        lookup_class: *mut c_void,
+        name: Value,
+        include_all: bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_take_send_name(
         env: *mut c_void,
         args: *mut c_void,
@@ -65,6 +82,54 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+}
+
+/// # Safety
+///
+/// The environment, receiver and name must stay live across callbacks.
+/// The native exception slot must be valid.
+pub(crate) unsafe fn respond_to_method(
+    env: *mut c_void,
+    receiver: Value,
+    name: Value,
+    include_all: bool,
+    native_exception: *mut c_void,
+) -> RubyResult<bool> {
+    const NON_PUBLIC: u64 = 1;
+    const PUBLIC: u64 = 2;
+
+    let mut klass = core::ptr::null_mut();
+    let mut payload = 0;
+    let status = unsafe {
+        nat_rust_probe_respond_to(env, receiver, name, &mut klass, native_exception, &mut payload)
+    };
+    let presence = read_outcome(status, payload)?;
+    if presence == PUBLIC || (include_all && presence == NON_PUBLIC) {
+        return Ok(true);
+    }
+    let status = unsafe {
+        nat_rust_respond_to_missing(
+            env, receiver, klass, name, include_all, native_exception, &mut payload,
+        )
+    };
+    Ok(read_value_outcome(status, payload)?.is_truthy())
+}
+
+/// # Safety
+///
+/// The environment, receiver and name must stay live across callbacks.
+/// Both outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_respond_to(
+    env: *mut c_void,
+    receiver: Value,
+    name: Value,
+    include_all: bool,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let result = unsafe { respond_to_method(env, receiver, name, include_all, native_exception) };
+    unsafe { write_value_outcome(result.map(Value::from_bool), payload) }
 }
 
 /// # Safety

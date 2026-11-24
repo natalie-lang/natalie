@@ -1,5 +1,6 @@
 use crate::{
-    hash_object::nat_rust_hash_ref, read_outcome, read_value_outcome, write_value_outcome, Status,
+    hash_object::nat_rust_hash_ref, kernel_module::respond_to_method, read_value_outcome,
+    write_value_outcome, Status,
 };
 use core::ffi::c_void;
 
@@ -67,6 +68,16 @@ extern "C" {
         env: *mut c_void,
         receiver: Value,
         name: *mut c_void,
+        include_all: bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_send_respond_to_hook(
+        env: *mut c_void,
+        receiver: Value,
+        hook: *mut c_void,
+        name: Value,
+        include_all: bool,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -84,6 +95,37 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+}
+
+/// # Safety
+///
+/// The environment and receiver must stay live across callbacks. The hook
+/// and name must be live symbols, and both outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_value_respond_to(
+    env: *mut c_void,
+    receiver: Value,
+    name: Value,
+    hook: Value,
+    include_all: bool,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let result = (|| {
+        if !unsafe { respond_to_method(env, receiver, hook, true, native_exception) }? {
+            // BasicObject can lack the Ruby-level respond_to? method.
+            return unsafe { respond_to_method(env, receiver, name, include_all, native_exception) };
+        }
+        let mut value = 0;
+        let status = unsafe {
+            nat_rust_send_respond_to_hook(
+                env, receiver, hook.to_bits() as *mut c_void, name, include_all,
+                native_exception, &mut value,
+            )
+        };
+        Ok(read_value_outcome(status, value)?.is_truthy())
+    })();
+    unsafe { write_value_outcome(result.map(Value::from_bool), payload) }
 }
 
 /// # Safety
@@ -120,9 +162,9 @@ pub(crate) unsafe extern "C" fn nat_rust_dig(
         }
 
         let status = unsafe {
-            nat_rust_value_responds_to(env, value, name, native_exception, &mut payload)
+            nat_rust_value_responds_to(env, value, name, true, native_exception, &mut payload)
         };
-        let responds = read_outcome(status, payload)? != 0;
+        let responds = read_value_outcome(status, payload)?.is_truthy();
         let status = if responds {
             unsafe { nat_rust_value_send(env, value, name, args, native_exception, &mut payload) }
         } else {

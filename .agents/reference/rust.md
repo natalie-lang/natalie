@@ -288,6 +288,9 @@ boundary.
   bound `Method` calls, including methods supplied by `method_missing`.
   Method-backed procs and `UnboundMethod#bind_call` use the same checked
   invocation.
+- Rust applies the visibility rules for `respond_to?` and invokes
+  `respond_to_missing?` through checked dispatch. Runtime probes also
+  preserve overridden `respond_to?` methods and the BasicObject fallback.
 - Array and Hash comparisons track the ordered pair and comparison method
   in a Rust stack frame. The current fiber holds the head pointer. Rust
   restores it when the comparison returns or propagates a Ruby exit.

@@ -1002,6 +1002,42 @@ class CompilerTest < Minitest::Test
     RUBY
   end
 
+  def test_respond_to_hooks_return_checked_exits
+    code = <<~RUBY
+      require 'natalie/inline'
+      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
+      class DispatchProbe
+        __bind_static_method__ :checked_throw, :LlvmFixture_checked_throw
+      end
+
+      receiver = Object.new
+      def receiver.respond_to_missing?(name, include_all)
+        GC.start
+        throw :target, [name, include_all]
+      end
+      class << receiver
+        private
+        def hidden
+        end
+      end
+      p catch(:target) { [:checked, DispatchProbe.checked_throw(receiver, :respond_to?, :hidden, false)] }
+      p catch(:target) { [:checked, DispatchProbe.checked_throw(receiver, :respond_to?, :missing, true)] }
+      p receiver.respond_to?(:hidden, true)
+
+      leaf = Object.new
+      def leaf.respond_to?(name, include_all)
+        throw :target, [name, include_all]
+      end
+      p catch(:target) { [:checked, DispatchProbe.checked_throw([leaf], :dig, 0, :nested)] }
+    RUBY
+    assert_program(code, <<~OUTPUT)
+      [:checked, [:hidden, false]]
+      [:checked, [:missing, true]]
+      true
+      [:checked, [:dig, true]]
+    OUTPUT
+  end
+
   def test_dynamic_invocation_returns_checked_exits_with_keywords_and_blocks
     code = <<~RUBY
       require 'natalie/inline'

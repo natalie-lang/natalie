@@ -1219,37 +1219,67 @@ Value KernelModule::remove_instance_variable(Env *env, Value self, Value name_va
     return self->ivar_remove(env, name);
 }
 
-bool KernelModule::respond_to_method(Env *env, Value self, Value name_val, Optional<Value> include_all_val) {
-    bool include_all = include_all_val ? include_all_val->is_truthy() : false;
-    return respond_to_method(env, self, name_val, include_all);
+// Keep these tags in sync with respond_to_method in Rust.
+enum class RespondToMethod : uint64_t {
+    Missing,
+    NonPublic,
+    Public,
+};
+
+extern "C" Rust::Status nat_rust_probe_respond_to(Env *env, uint64_t receiver, uint64_t name, ClassObject **lookup_class, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto self = nat_llvm_unpack(receiver);
+        auto *symbol = nat_llvm_unpack(name).to_symbol(env, Value::Conversion::Strict);
+        auto *klass = self.singleton_class();
+        if (!klass)
+            klass = self.klass();
+        *lookup_class = klass;
+        auto info = klass->find_method(env, symbol);
+        auto presence = !info.is_defined()                  ? RespondToMethod::Missing
+            : info.visibility() == MethodVisibility::Public ? RespondToMethod::Public
+                                                            : RespondToMethod::NonPublic;
+        return static_cast<uint64_t>(presence);
+    },
+        native_exception, payload);
 }
 
-bool KernelModule::respond_to_method(Env *env, Value self, Value name_val, bool include_all) {
-    auto name_symbol = name_val.to_symbol(env, Value::Conversion::Strict);
+extern "C" Rust::Status nat_rust_send_respond_to_hook(Env *env, uint64_t receiver, SymbolObject *hook, uint64_t name, bool include_all, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        Rust::CheckedExit exit;
+        auto result = nat_llvm_unpack(receiver).send(env, hook, Args { nat_llvm_unpack(name), bool_object(include_all) }, nullptr, &exit);
+        *payload = exit.status == Rust::Status::Ok ? nat_llvm_pack(result) : exit.payload;
+        return exit.status;
+    },
+        native_exception, payload);
+}
 
-    ClassObject *klass = self.singleton_class();
-    if (!klass)
-        klass = self.klass();
+extern "C" Rust::Status nat_rust_respond_to_missing(Env *env, uint64_t receiver, ClassObject *klass, uint64_t name, bool include_all, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto *hook = "respond_to_missing?"_s;
+        if (klass->find_method(env, hook).is_defined())
+            return nat_rust_send_respond_to_hook(env, receiver, hook, name, include_all, native_exception, payload);
+        *payload = FALSE_VALUE;
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
 
-    auto method_info = klass->find_method(env, name_symbol);
-    if (!method_info.is_defined()) {
-        if (klass->find_method(env, "respond_to_missing?"_s).is_defined()) {
-            return self.send(env, "respond_to_missing?"_s, { name_val, bool_object(include_all) }).is_truthy();
-        }
-        return false;
-    }
+extern "C" Rust::Status nat_rust_respond_to(Env *, uint64_t receiver, uint64_t name, bool include_all, std::exception_ptr *, uint64_t *) noexcept;
 
-    if (include_all)
-        return true;
+bool KernelModule::respond_to_method(Env *env, Value self, Value name, bool include_all) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_respond_to(env, nat_llvm_pack(self), nat_llvm_pack(name), include_all, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).is_truthy();
+}
 
-    MethodVisibility visibility = method_info.visibility();
-    if (visibility == MethodVisibility::Public) {
-        return true;
-    } else if (klass->find_method(env, "respond_to_missing?"_s).is_defined()) {
-        return self.send(env, "respond_to_missing?"_s, { name_val, bool_object(include_all) }).is_truthy();
-    } else {
-        return false;
-    }
+Rust::Status KernelModule::respond_to_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_between(env, 1, 2);
+        auto include_all = args.at(1, Value::False()).is_truthy();
+        return nat_rust_respond_to(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), include_all, native_exception, payload);
+    },
+        native_exception, payload);
 }
 
 Rust::Status KernelModule::send_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {

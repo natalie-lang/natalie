@@ -95,8 +95,8 @@ public:
     static Rust::Status public_send_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value remove_instance_variable(Env *env, Value self, Value name_val);
     static bool respond_to_missing(Env *, Value, Value, Value) { return false; }
-    static bool respond_to_method(Env *, Value, Value, Optional<Value>);
     static bool respond_to_method(Env *, Value, Value, bool);
+    static Rust::Status respond_to_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status send_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value singleton_methods(Env *env, Value self, Optional<Value> recur);
     static Rust::Status tap_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;

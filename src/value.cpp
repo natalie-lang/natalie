@@ -261,12 +261,20 @@ bool Value::is_a(Env *env, Value val) const {
     }
 }
 
-bool Value::respond_to(Env *env, SymbolObject *name_val, bool include_all) {
-    if (KernelModule::respond_to_method(env, *this, "respond_to?"_s, true))
-        return send(env, "respond_to?"_s, { name_val, bool_object(include_all) }).is_truthy();
+extern "C" Rust::Status nat_rust_value_respond_to(Env *, uint64_t receiver, uint64_t name, uint64_t hook, bool include_all, std::exception_ptr *, uint64_t *) noexcept;
 
-    // Needed for BasicObject as it does not have an actual respond_to? method
-    return KernelModule::respond_to_method(env, *this, name_val, include_all);
+extern "C" Rust::Status nat_rust_value_responds_to(Env *env, uint64_t receiver, SymbolObject *name, bool include_all, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        return nat_rust_value_respond_to(env, receiver, nat_llvm_pack(name), nat_llvm_pack("respond_to?"_s), include_all, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+bool Value::respond_to(Env *env, SymbolObject *name, bool include_all) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_value_responds_to(env, nat_llvm_pack(*this), name, include_all, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).is_truthy();
 }
 
 extern "C" Rust::Status nat_rust_dig(Env *, uint64_t, bool is_array, SymbolObject *, Args *, std::exception_ptr *, uint64_t *) noexcept;
@@ -287,13 +295,6 @@ extern "C" uint64_t nat_rust_dig_take_key(Env *env, Args *args, bool *has_more) 
 
 extern "C" Rust::Status nat_rust_dig_array_lookup(Env *env, uint64_t receiver, uint64_t key, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] { return nat_llvm_pack(nat_llvm_unpack(receiver).as_array()->ref(env, nat_llvm_unpack(key))); }, native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_value_responds_to(Env *env, uint64_t receiver, SymbolObject *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return static_cast<uint64_t>(nat_llvm_unpack(receiver).respond_to(env, name));
-    },
-        native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_value_send(Env *env, uint64_t receiver, SymbolObject *name, Args *args, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
