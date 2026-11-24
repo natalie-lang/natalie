@@ -841,6 +841,74 @@ describe 'string' do
     end
   end
 
+  describe '#scrub' do
+    it 'yields separate malformed chunks across collections' do
+      string = +"a\xE2\x82b\xFFc"
+      fragments = []
+      result =
+        string.scrub(nil) do |invalid|
+          GC.start
+          fragments << invalid.bytes
+          '<>'
+        end
+      fragments.should == [[0xE2, 0x82], [0xFF]]
+      result.should == 'a<>b<>c'
+      string.valid_encoding?.should == false
+    end
+
+    it 'checks block replacements for validity and encoding compatibility' do
+      string = +"x\xFF"
+      -> { string.scrub { "\xFF" } }.should raise_error(ArgumentError)
+      -> { string.scrub { 'é'.encode(Encoding::UTF_16LE) } }.should raise_error(Encoding::CompatibilityError)
+    end
+
+    it 'detects a resized receiver after yielding a malformed chunk' do
+      string = +"x\xFFa"
+      -> do
+        string.scrub do
+          string.replace('longer')
+          '?'
+        end
+      end.should raise_error(RuntimeError, 'string modified')
+      string.should == 'longer'
+    end
+  end
+
+  describe '#scrub!' do
+    it 'returns a valid frozen receiver and propagates checked block exits' do
+      valid = 'text'.freeze
+      valid.scrub!.should equal(valid)
+
+      string = +"a\xFFb"
+      ensured = false
+      result =
+        catch(:done) do
+          string.scrub! do
+            begin
+              GC.start
+              throw :done, :scrub_exit
+            ensure
+              ensured = true
+            end
+          end
+        end
+      result.should == :scrub_exit
+      ensured.should == true
+      string.bytes.should == [97, 255, 98]
+    end
+
+    it 'checks for a frozen receiver before installing the repaired bytes' do
+      string = +"a\xFFb"
+      -> do
+        string.scrub! do
+          string.freeze
+          '?'
+        end
+      end.should raise_error(FrozenError)
+      string.bytes.should == [97, 255, 98]
+    end
+  end
+
   describe '#append_as_bytes' do
     it 'stages repeated receiver arguments with embedded null bytes' do
       string = "a\0b".b

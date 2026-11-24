@@ -1256,55 +1256,75 @@ Value StringObject::scan(Env *env, Value pattern, Block *block) {
     return ary;
 }
 
+extern "C" Rust::Status nat_rust_scrub_string(Env *, StringObject *, uint64_t, Block *, bool, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" bool nat_rust_string_valid_encoding(StringObject *string) noexcept {
+    return string->valid_encoding();
+}
+
+extern "C" Rust::Status nat_rust_default_scrub_replacement(EncodingObject *encoding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        constexpr nat_int_t replacement = 0xFFFD;
+        if (encoding->in_encoding_codepoint_range(replacement))
+            return nat_llvm_pack(StringObject::create(encoding->encode_codepoint(replacement), encoding));
+        return nat_llvm_pack(StringObject::create("?", encoding));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_check_scrub_replacement(Env *env, EncodingObject *encoding, StringObject *replacement, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        if (!replacement->valid_encoding())
+            env->raise("ArgumentError", "replacement must be valid byte sequence '{}'", replacement->inspect(env)->string());
+        if (replacement->encoding() != encoding && !(encoding->is_ascii_compatible() && replacement->is_ascii_only()))
+            encoding->raise_compatibility_error(env, replacement->encoding());
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+extern "C" bool nat_rust_next_scrub_chunk(StringObject *string, EncodingObject *encoding, size_t *offset) noexcept {
+    auto [valid, length, codepoint] = encoding->next_codepoint(string->string(), offset);
+    return valid;
+}
+
+extern "C" Rust::Status nat_rust_scrub_error(Env *env, bool string_modified, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        if (string_modified)
+            env->raise("RuntimeError", "string modified");
+        env->raise("ArgumentError", "both of block and replacement given");
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_append_string_span(StringObject *output, StringObject *input, size_t start, size_t length, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        output->append(input->c_str() + start, length);
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+static Value scrub_string(Env *env, StringObject *string, Optional<Value> replacement, Block *block, bool inplace) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_scrub_string(env, string, nat_llvm_pack(replacement.value_or(Value::nil())), block, inplace, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
 Value StringObject::scrub(Env *env, Optional<Value> replacement_arg, Block *block) {
-    if (valid_encoding())
-        return StringObject::create(m_string, m_encoding);
-
-    StringObject *replacement_str = nullptr;
-    if (!block) {
-        if (replacement_arg) {
-            replacement_str = replacement_arg.value().to_str(env);
-            if (!replacement_str->valid_encoding())
-                env->raise("ArgumentError", "replacement must be valid byte sequence '{}'", replacement_str->string());
-        } else if (m_encoding->in_encoding_codepoint_range(0xFFFD)) {
-            replacement_str = StringObject::create(m_encoding->encode_codepoint(0xFFFD), m_encoding);
-        } else {
-            replacement_str = StringObject::create("?", m_encoding);
-        }
-    }
-
-    auto result = StringObject::create("", m_encoding);
-    size_t index = 0;
-    while (index < m_string.size()) {
-        size_t char_start = index;
-        auto [valid, length, _codepoint] = m_encoding->next_codepoint(m_string, &index);
-        if (length == 0)
-            break;
-
-        if (valid) {
-            result->append(StringView(&m_string, char_start, length));
-        } else if (block) {
-            auto bad = StringObject::create(StringView(&m_string, char_start, length), m_encoding);
-            auto block_result = block->run(env, Args({ bad }), nullptr);
-            result->append(block_result.to_str(env));
-        } else {
-            result->append(replacement_str);
-        }
-    }
-
-    result->force_validity(Validity::Valid);
-    return result;
+    return scrub_string(env, this, replacement_arg, block, false);
 }
 
 Value StringObject::scrub_in_place(Env *env, Optional<Value> replacement_arg, Block *block) {
-    if (valid_encoding())
-        return Value::nil();
-
-    assert_not_frozen(env);
-    auto scrubbed = scrub(env, replacement_arg, block);
-
-    m_string = std::move(scrubbed.as_string()->m_string);
-    m_validity = Validity::Valid;
+    auto result = scrub_string(env, this, replacement_arg, block, true);
+    if (!result.is_nil()) {
+        assert_not_frozen(env);
+        auto *scrubbed = result.as_string();
+        m_string = std::move(scrubbed->m_string);
+        m_encoding = scrubbed->m_encoding;
+        m_validity = Validity::Unknown;
+    }
     return this;
 }
 

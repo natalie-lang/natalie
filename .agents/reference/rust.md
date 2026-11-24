@@ -372,6 +372,10 @@ boundary.
   a byte offset across block calls and reads each element from the current
   string. The native bridge supplies encoding-specific decoding, sizes
   enumerators, and allocates character and grapheme strings.
+- Rust drives scrub's encoded chunk traversal and replacement blocks with
+  checked outcomes. It validates replacement strings and detects a resized
+  or reallocated receiver after a callback. The native bang method installs
+  the finished buffer after checking frozen state.
 - Rust computes the retained byte range for both sides of string trimming
   from decoded codepoints and copies or compacts the retained bytes. The
   native bridge validates the encoding, allocates the output for copies, or

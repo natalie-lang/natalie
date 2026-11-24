@@ -1125,6 +1125,124 @@ fn append_string_with_encoding(
     read_outcome(status, detail).map(|_| ())
 }
 
+extern "C" {
+    fn nat_rust_string_valid_encoding(string: *mut c_void) -> bool;
+    fn nat_rust_default_scrub_replacement(
+        encoding: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_check_scrub_replacement(
+        env: *mut c_void, encoding: *mut c_void, replacement: *mut c_void,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_next_scrub_chunk(string: *mut c_void, encoding: *mut c_void, offset: *mut usize) -> bool;
+    fn nat_rust_scrub_error(
+        env: *mut c_void, string_modified: bool, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_append_string_span(
+        output: *mut c_void, input: *mut c_void, start: usize, length: usize,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+fn scrub_error(env: *mut c_void, modified: bool, native_exception: *mut c_void) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_scrub_error(env, modified, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+fn check_scrub_replacement(
+    env: *mut c_void, encoding: *mut c_void, replacement: *mut c_void, native_exception: *mut c_void,
+) -> RubyResult<()> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_check_scrub_replacement(env, encoding, replacement, native_exception, &mut detail) };
+    read_outcome(status, detail).map(|_| ())
+}
+
+fn append_scrub_span(
+    env: *mut c_void, output: *mut c_void, input: *mut c_void, start: usize, length: usize,
+    native_exception: *mut c_void,
+) -> RubyResult<()> {
+    if length == 0 {
+        return Ok(());
+    }
+    joined_string_size(env, unsafe { nat_rust_string_length(output) }, length, native_exception)?;
+    let mut detail = 0;
+    let status = unsafe { nat_rust_append_string_span(output, input, start, length, native_exception, &mut detail) };
+    read_outcome(status, detail).map(|_| ())
+}
+
+/// # Safety
+///
+/// The caller keeps the receiver, block and argument alive across allocations and callbacks.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_scrub_string(
+    env: *mut c_void, string: *mut c_void, argument: Value, block: *mut c_void, inplace: bool,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut block = if block.is_null() { None } else { Some(unsafe { Block::new(env, block, native_exception) }) };
+        if block.is_some() && !argument.is_nil() {
+            return scrub_error(env, false, native_exception);
+        }
+        if unsafe { nat_rust_string_valid_encoding(string) } {
+            let length = unsafe { nat_rust_string_length(string) };
+            return if inplace { Ok(Value::NIL) } else { copy_string_span(string, 0, length, native_exception) };
+        }
+
+        let mut replacement = null_mut();
+        if !argument.is_nil() {
+            replacement = coerce_string(env, argument, native_exception)?;
+        }
+        let encoding = unsafe { nat_rust_string_encoding(string) };
+        if !replacement.is_null() {
+            check_scrub_replacement(env, encoding, replacement, native_exception)?;
+        } else if block.is_none() {
+            let mut detail = 0;
+            let status = unsafe { nat_rust_default_scrub_replacement(encoding, native_exception, &mut detail) };
+            replacement = read_value_outcome(status, detail)?.to_bits() as *mut c_void;
+        }
+
+        let length = unsafe { nat_rust_string_length(string) };
+        let (result, _) = allocate_sized_string(0, encoding, native_exception)?;
+        let output = result.to_bits() as *mut c_void;
+        let mut offset = 0;
+        let mut run_start = 0;
+        while offset < length {
+            let start = offset;
+            let valid = unsafe { nat_rust_next_scrub_chunk(string, encoding, &mut offset) };
+            if offset <= start || offset > length {
+                offset = length;
+            } else if valid {
+                continue;
+            }
+            append_scrub_span(env, output, string, run_start, start.wrapping_sub(run_start), native_exception)?;
+            let part = if let Some(block) = &mut block {
+                let invalid = copy_string_span(string, start, offset.wrapping_sub(start), native_exception)?;
+                // Keep only the address for comparison, and reload bytes for
+                // the next run after the block and replacement conversion.
+                let address = unsafe { nat_rust_string_bytes(string) } as usize;
+                let value = block.run(&[invalid])?;
+                let part = coerce_string(env, value, native_exception)?;
+                if length != unsafe { nat_rust_string_length(string) }
+                    || address != unsafe { nat_rust_string_bytes(string) } as usize
+                {
+                    return scrub_error(env, true, native_exception);
+                }
+                check_scrub_replacement(env, encoding, part, native_exception)?;
+                part
+            } else {
+                replacement
+            };
+            let size = unsafe { nat_rust_string_length(part) };
+            append_scrub_span(env, output, part, 0, size, native_exception)?;
+            run_start = offset;
+        }
+        append_scrub_span(env, output, string, run_start, length.wrapping_sub(run_start), native_exception)?;
+        Ok(result)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
 /// # Safety
 ///
 /// The caller keeps the receiver and argument frame live across allocation.
