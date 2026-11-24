@@ -160,6 +160,10 @@ boundary.
   autoload registration before running its callback and requests rollback on
   an exit. The bridge checks for a replacement registration and restores the
   original entry under the same lock.
+- Constant entries place their Rust payload inline in a C++ GC cell. Rust
+  initializes and drops the payload and traces its name, value, or autoload
+  references through the collector's visitor. The C++ cell still provides
+  allocation and the native autoload function pointer.
 - The same Rust class-variable lookup serves reads and inherited writes.
   The bridge resolves the lexical scope and accesses the existing tables.
 - Rust uses the same parameter table to reflect method and proc signatures.

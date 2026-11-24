@@ -4,9 +4,17 @@ using namespace Natalie;
 
 Value init_gc_helpers(Env *env, Value self) { return Value::nil(); }
 
-void GC_create_probe() {
-    VoidPObject::create(nullptr, [](auto p) {
+static VoidPObject *create_probe() {
+    return VoidPObject::create(nullptr, [](auto p) {
         Env env {};
         GlobalEnv::the()->global_set(&env, "$gc_ran"_s, Value::True());
     });
+}
+
+void GC_create_probe() {
+    create_probe();
+}
+
+void GC_create_constant_probe() {
+    GlobalEnv::the()->Object()->const_set("GCConstantProbe"_s, create_probe());
 }
