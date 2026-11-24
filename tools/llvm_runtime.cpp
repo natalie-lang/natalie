@@ -553,13 +553,19 @@ extern "C" Rust::Status nat_llvm_ensure_checked(Env *env, uint64_t self, Args *a
     return status;
 }
 
-extern "C" uint64_t nat_llvm_once(Env *env, uint64_t self, Args *args, Block *block, OnceCache **cache, LlvmRegionFn body, uint64_t *frame) {
-    OnceCache::Guard guard(env, cache);
-    if (auto cached = guard.value())
-        return nat_llvm_pack(cached.value());
-    auto value = body(env, self, args, block, frame, nullptr);
-    guard.set(nat_llvm_unpack(value));
-    return value;
+extern "C" Rust::Status nat_llvm_once_checked(Env *env, uint64_t self, Args *args, Block *block, OnceCache **cache, LlvmCheckedRegionFn body, uint64_t *frame, uint64_t *payload) {
+    return Rust::capture_ruby_exit([&] {
+        OnceCache::Guard guard(env, cache);
+        if (auto cached = guard.value()) {
+            *payload = nat_llvm_pack(cached.value());
+            return Rust::Status::Ok;
+        }
+        auto status = body(env, self, args, block, frame, nullptr, payload);
+        if (status == Rust::Status::Ok)
+            guard.set(nat_llvm_unpack(*payload));
+        return status;
+    },
+        payload);
 }
 extern "C" uint64_t nat_llvm_try(Env *env, uint64_t self, Args *args, Block *block, LlvmRegionFn body, LlvmRegionFn handler, uint64_t *frame, int has_ensure, int discard_catch_result, int64_t retry_point) {
     for (;;) {

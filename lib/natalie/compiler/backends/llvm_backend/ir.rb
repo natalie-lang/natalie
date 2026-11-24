@@ -69,7 +69,7 @@ module Natalie
           declare i64 @nat_llvm_yield_array(ptr, i64, i32)
           declare i32 @nat_llvm_yield_array_checked(ptr, i64, i32, ptr)
           declare i64 @nat_llvm_regexp(ptr, ptr, i64, i32, i32, ptr)
-          declare i64 @nat_llvm_once(ptr, i64, ptr, ptr, ptr, ptr, ptr)
+          declare i32 @nat_llvm_once_checked(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr)
           declare i64 @nat_llvm_string_regexp(ptr, i64, i32, i32)
           declare void @nat_llvm_string_append(ptr, i64, i64)
           declare i64 @nat_llvm_case_equal(ptr, i64, i64, i32)

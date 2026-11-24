@@ -269,8 +269,9 @@ lexical environments. Nested definitions carry their callbacks directly and
 propagate exits to the surrounding frame.
 
 Literal caches live in the shared runtime, with GC roots and a recursive guard.
-Both backends skip `/o` interpolation after successful initialization, retry it
-after an exception or local jump, and serialize concurrent initialization.
+`/o` interpolation returns a checked outcome and caches only successful
+initialization. An exit leaves the site available for another attempt. The
+guard serializes concurrent initialization.
 
 Autoload uses compile-time restrictions: bare
 `autoload` calls with statically resolvable constant names and paths. The
