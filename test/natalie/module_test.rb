@@ -213,6 +213,67 @@ describe 'Module' do
     klass.new.original.should == :retained
   end
 
+  %i[include prepend].each do |operation|
+    feature = operation == :include ? :append_features : :prepend_features
+    notification = operation == :include ? :included : :prepended
+
+    describe "##{operation} hooks" do
+      it 'runs private hooks for each module from right to left' do
+        events = []
+        modules =
+          %i[first last].map do |name|
+            mod = Module.new
+            mod.define_singleton_method(feature) do |target|
+              events << [name, :before, target.ancestors.include?(self)]
+              super(target)
+            end
+            mod.define_singleton_method(notification) do |target|
+              GC.start
+              events << [name, :after, target.ancestors.include?(self)]
+            end
+            mod.singleton_class.send(:private, feature, notification)
+            mod
+          end
+        target = Class.new
+
+        target.send(operation, *modules).should equal(target)
+        events.should ==
+          [[:last, :before, false], [:last, :after, true], [:first, :before, false], [:first, :after, true]]
+        target.ancestors.select { |ancestor| modules.include?(ancestor) }.should == modules
+      end
+
+      it 'validates every argument before calling any hooks' do
+        mod = Module.new
+        mod.define_singleton_method(feature) { |_| raise 'unexpected hook' }
+
+        -> { Class.new.send(operation, 1, mod) }.should raise_error(
+                     TypeError,
+                     'wrong argument type Integer (expected Module)',
+                   )
+        -> { Class.new.send(operation, Class.new) }.should raise_error(TypeError)
+        -> { Class.new.send(operation) }.should raise_error(ArgumentError)
+      end
+
+      it 'propagates throws from a feature hook and stops processing modules' do
+        earlier = Module.new
+        stopping = Module.new
+        stopping.define_singleton_method(feature) { |_| throw :mixin_hook_exit, :stopped }
+        stopping.define_singleton_method(notification) { |_| raise 'unexpected notification' }
+        target = Class.new
+
+        catch(:mixin_hook_exit) { target.send(operation, earlier, stopping) }.should == :stopped
+        target.ancestors.should_not include(earlier)
+        target.ancestors.should_not include(stopping)
+      end
+
+      it 'rejects cycles and frozen targets in the default feature hook' do
+        mod = Module.new
+        -> { mod.send(operation, mod) }.should raise_error(ArgumentError)
+        -> { Class.new.freeze.send(operation, mod) }.should raise_error(FrozenError)
+      end
+    end
+  end
+
   describe '#module_function' do
     it 'changes instance visibility before installing singleton copies' do
       mod =

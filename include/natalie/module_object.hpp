@@ -69,11 +69,16 @@ public:
     static Rust::Status initialize_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     Value include(Env *, Args &&args);
+    static Rust::Status include_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     void include_once(Env *, ModuleObject *);
 
     Value prepend(Env *, Args &&args);
+    static Rust::Status prepend_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     void prepend_once(Env *, ModuleObject *);
 
+    Value append_features(Env *, Value);
+    Value prepend_features(Env *, Value);
+    Value mixin_notification(Value) { return Value::nil(); }
     Value extend_object(Env *, Value);
 
     Value is_autoload(Env *, Value) const;

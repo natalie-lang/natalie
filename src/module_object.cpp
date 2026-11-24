@@ -24,6 +24,7 @@ extern "C" Rust::Status nat_rust_snapshot_method_names(const Rust::MethodTable *
 extern "C" Rust::Status nat_rust_trace_method_table(const Rust::MethodTable *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" void nat_rust_method_cache_drop(Rust::MethodCache *) noexcept;
 extern "C" Rust::Status nat_rust_trace_method_cache(const Rust::MethodCache *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" bool nat_rust_ancestors_include(ModuleObject *, ModuleObject *) noexcept;
 
 ModuleObject::ModuleObject()
     : ModuleObject { Object::Type::Module, GlobalEnv::the()->Module() } { }
@@ -70,14 +71,57 @@ Value ModuleObject::initialize(Env *env, Block *block) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
+extern "C" Rust::Status nat_rust_apply_mixins(Env *, uint64_t target, const Args *, size_t, bool prepend, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_validate_mixin_argument(Env *env, uint64_t bits, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto value = nat_llvm_unpack(bits);
+        if (value.type() != Object::Type::Module)
+            env->raise("TypeError", "wrong argument type {} (expected Module)", value.klass()->inspect_module());
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_call_mixin_hook(Env *env, uint64_t module, uint64_t target, bool prepend, bool after, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto *hook = prepend ? (after ? "prepended"_s : "prepend_features"_s) : (after ? "included"_s : "append_features"_s);
+        Rust::CheckedExit exit;
+        nat_llvm_unpack(module).send(env, hook, { nat_llvm_unpack(target) }, nullptr, &exit);
+        *payload = exit.payload;
+        return exit.status;
+    },
+        native_exception, payload);
+}
+
+static Rust::Status apply_mixins_checked(Env *env, Value target, Args &args, bool prepend, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_at_least(env, 1);
+        return nat_rust_apply_mixins(env, nat_llvm_pack(target), &args, args.size(), prepend, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+Rust::Status ModuleObject::include_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return apply_mixins_checked(env, self, args, false, native_exception, payload);
+}
+
+Rust::Status ModuleObject::prepend_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return apply_mixins_checked(env, self, args, true, native_exception, payload);
+}
+
 Value ModuleObject::include(Env *env, Args &&args) {
-    for (int i = args.size() - 1; i >= 0; i--) {
-        if (args[i].is_module())
-            include_once(env, args[i].as_module());
-        else
-            env->raise("TypeError", "wrong argument type {} (expected Module)", args[i].klass()->inspect_module());
-    }
-    return this;
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = include_checked(env, this, std::move(args), nullptr, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
+Value ModuleObject::prepend(Env *env, Args &&args) {
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = prepend_checked(env, this, std::move(args), nullptr, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 bool ModuleObject::is_origin_hollow() const {
@@ -126,7 +170,7 @@ void ModuleObject::splice_module_chain(ModuleObject *source, ModuleObject *inser
     }
 }
 
-void ModuleObject::include_once(Env *env, ModuleObject *module) {
+void ModuleObject::include_once(Env *, ModuleObject *module) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
     ModuleObject *insertion = m_origin ? static_cast<ModuleObject *>(m_origin) : this;
@@ -142,18 +186,37 @@ void ModuleObject::include_once(Env *env, ModuleObject *module) {
     }
 
     GlobalEnv::the()->increment_method_cache_version();
-    if (module->respond_to(env, "included"_s))
-        module->send(env, "included"_s, { this });
 }
 
-Value ModuleObject::prepend(Env *env, Args &&args) {
-    for (int i = args.size() - 1; i >= 0; i--) {
-        prepend_once(env, args[i].as_module());
+static Value apply_mixin_feature(Env *env, ModuleObject *source, Value target, bool prepend) {
+    Value(source).assert_type(env, Object::Type::Module, "Module");
+    if (!target.is_module())
+        env->raise("TypeError", "wrong argument type {} (expected Class)", target.klass()->inspect_module());
+
+    auto *module = target.as_module();
+    module->assert_not_frozen(env, target);
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    if (nat_rust_ancestors_include(source, module)) {
+        if (prepend)
+            env->raise("ArgumentError", "cyclic prepend detected");
+        env->raise("ArgumentError", "cyclic include detected");
     }
-    return this;
+    if (prepend)
+        module->prepend_once(env, source);
+    else
+        module->include_once(env, source);
+    return source;
 }
 
-void ModuleObject::prepend_once(Env *env, ModuleObject *module) {
+Value ModuleObject::append_features(Env *env, Value target) {
+    return apply_mixin_feature(env, this, target, false);
+}
+
+Value ModuleObject::prepend_features(Env *env, Value target) {
+    return apply_mixin_feature(env, this, target, true);
+}
+
+void ModuleObject::prepend_once(Env *, ModuleObject *module) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
     // Lazily create the origin iclass on first prepend. The origin wraps `this` so
@@ -845,7 +908,6 @@ Value ModuleObject::public_instance_methods(Env *env, Optional<Value> inherit) {
     return collect_method_names(env, this, inherit, ReflectedPublic);
 }
 
-extern "C" bool nat_rust_ancestors_include(ModuleObject *, ModuleObject *) noexcept;
 extern "C" Rust::Status nat_rust_collect_ancestors(ModuleObject *, ArrayObject *, std::exception_ptr *, uint64_t *) noexcept;
 
 // Keep these tags in sync with AncestorRelation in src/module_object.rs.

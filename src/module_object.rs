@@ -50,6 +50,21 @@ enum MethodBodyError {
 }
 
 extern "C" {
+    fn nat_rust_validate_mixin_argument(
+        env: *mut c_void,
+        module: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_call_mixin_hook(
+        env: *mut c_void,
+        module: Value,
+        target: Value,
+        prepend: bool,
+        after: bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_method_definition_defaults(receiver: Value) -> *mut ModuleEvalDefaults;
     fn nat_rust_update_named_method_visibility(
         env: *mut c_void,
@@ -202,6 +217,42 @@ extern "C" {
         module: *mut c_void,
         table: *mut *const c_void,
     ) -> *mut c_void;
+}
+
+/// # Safety
+///
+/// The environment, target and argument frame must remain live across hooks.
+/// The caller has checked the arity and both outcome slots are writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_apply_mixins(
+    env: *mut c_void,
+    target: Value,
+    args: *const c_void,
+    count: usize,
+    prepend: bool,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut result = 0;
+        let mut index = 0usize;
+        while index < count {
+            let module = unsafe { nat_rust_argument_value(args, index) };
+            let status = unsafe { nat_rust_validate_mixin_argument(env, module, native_exception, &mut result) };
+            read_outcome(status, result)?;
+            index = index.wrapping_add(1);
+        }
+        while index != 0 {
+            index = index.wrapping_sub(1);
+            let module = unsafe { nat_rust_argument_value(args, index) };
+            let status = unsafe { nat_rust_call_mixin_hook(env, module, target, prepend, false, native_exception, &mut result) };
+            read_outcome(status, result)?;
+            let status = unsafe { nat_rust_call_mixin_hook(env, module, target, prepend, true, native_exception, &mut result) };
+            read_outcome(status, result)?;
+        }
+        Ok(target)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 unsafe fn update_named_method_visibility(

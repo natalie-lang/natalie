@@ -202,6 +202,9 @@ boundary.
   named updates and invalidates cached lookups.
 - Rust runs both passes of named `module_function` through checked outcomes.
   Instance visibility changes happen before singleton copies are installed.
+- Rust validates the full argument list for `include` and `prepend` before
+  dispatching feature and notification hooks through checked Ruby calls. The
+  native default feature hooks update the ancestor chain under the GC lock.
 - Method listings walk the same chain in Rust and select names by their
   effective visibility. Rust owns the symbol-keyed method tables, copies
   their entries, and traces their method cells. Included modules share the
