@@ -16,25 +16,9 @@ constexpr const size_t HEAP_CELL_COUNT_MAX = HEAP_BLOCK_SIZE / 64; // 64 bytes i
 
 class HeapBlock {
 public:
-    struct FreeCellNode {
-        FreeCellNode *next;
-        size_t index;
-    };
-
     NAT_MAKE_NONCOPYABLE(HeapBlock);
 
-    HeapBlock(size_t size)
-        : m_cell_size { size }
-        , m_total_count { (HEAP_BLOCK_SIZE - sizeof(HeapBlock)) / m_cell_size }
-        , m_free_count { m_total_count } {
-        memset(m_memory, 0, HEAP_BLOCK_SIZE - sizeof(HeapBlock));
-        for (int i = m_total_count - 1; i >= 0; --i) {
-            auto node = reinterpret_cast<FreeCellNode *>(cell_from_index(i));
-            node->next = m_free_list;
-            node->index = i;
-            m_free_list = node;
-        }
-    }
+    HeapBlock(size_t size);
 
     ~HeapBlock() {
         for (auto cell : *this) {
@@ -48,29 +32,24 @@ public:
     }
 
     Cell *cell_from_index(size_t index) {
-        void *cell = &m_memory[index * m_cell_size];
+        void *cell = &m_memory[index * m_slots.cell_size];
         return static_cast<Cell *>(cell);
     }
 
     // returns true if the supposed Cell* belongs to this block and it's in use
-    bool is_my_cell_and_in_use(const Cell *cell) const {
-        auto index = index_from_cell(cell);
-        if (index == -1)
-            return false;
-        return m_used_map[index];
-    }
+    bool is_my_cell_and_in_use(const Cell *cell) const;
 
     bool has_free() const {
-        return m_free_count > 0;
+        return free_count() > 0;
     }
 
     Cell *find_next_free_cell();
 
     void return_cell_to_free_list(const Cell *cell);
 
-    size_t free_count() const { return m_free_count; }
-    size_t total_count() const { return m_total_count; }
-    size_t used_count() const { return m_total_count - m_free_count; }
+    size_t free_count() const { return m_slots.free_count; }
+    size_t total_count() const { return m_slots.total_count; }
+    size_t used_count() const { return total_count() - free_count(); }
 
     class iterator {
     public:
@@ -120,7 +99,7 @@ public:
     }
 
     iterator end() {
-        return iterator { this, m_total_count };
+        return iterator { this, total_count() };
     }
 
     void unmark_all_cells() {
@@ -132,32 +111,16 @@ public:
 private:
     friend class Heap;
 
-    // returns -1 if it's a bad pointer or doesn't belong to this block
-    ssize_t index_from_cell(const Cell *cell) const {
-        auto diff = reinterpret_cast<const char *>(cell) - m_memory;
-        if (diff < 0 || diff % m_cell_size != 0)
-            return -1;
-        auto index = diff / m_cell_size;
-        if (index >= m_total_count)
-            return -1;
-        return index;
-    }
+    size_t next_used_index_from(size_t index) const;
 
-    // returns m_total_count if no more cells remain
-    size_t next_used_index_from(size_t index) {
-        while (index < m_total_count) {
-            if (m_used_map[index])
-                break;
-            ++index;
-        }
-        return index;
-    }
-
-    FreeCellNode *m_free_list { nullptr };
-    size_t m_cell_size;
-    size_t m_total_count { 0 };
-    size_t m_free_count { 0 };
-    bool m_used_map[HEAP_CELL_COUNT_MAX] {};
+    // Keep this C ABI layout in sync with BlockSlots in src/gc.rs.
+    struct {
+        void *free_list;
+        size_t cell_size;
+        size_t total_count;
+        size_t free_count;
+        bool occupied[HEAP_CELL_COUNT_MAX];
+    } m_slots;
     alignas(Cell) char m_memory[];
 };
 

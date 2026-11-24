@@ -41,11 +41,13 @@ describe 'GC' do
 
   it 'retains a constant value and reclaims it once the constant is removed' do
     $gc_ran = false
-    __call__('GC_create_constant_probe')
+    # Keep native references from registration and removal off the stack
+    # that will run the collector.
+    Fiber.new { __call__('GC_create_constant_probe') }.resume
     3.times { GC.start }
     $gc_ran.should == false
 
-    __call__('GC_remove_constant_probe')
+    Fiber.new { __call__('GC_remove_constant_probe') }.resume
     3.times { GC.start }
     $gc_ran.should == true
   ensure

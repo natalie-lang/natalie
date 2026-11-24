@@ -229,7 +229,7 @@ void Heap::sweep() {
             SweepBlock sweep { block, allocator, &m_free_cells };
             std::exception_ptr native_exception;
             uint64_t payload = NIL_VALUE;
-            auto status = nat_rust_sweep_block(&sweep, block->m_used_map, block->total_count(), stats, &native_exception, &payload);
+            auto status = nat_rust_sweep_block(&sweep, block->m_slots.occupied, block->total_count(), stats, &native_exception, &payload);
             Rust::unwrap(status, payload, native_exception);
         }
     }
@@ -362,28 +362,37 @@ NO_SANITIZE_ADDRESS void Heap::scan_memory(Cell::Visitor &visitor, void *start, 
     }
 }
 
+extern "C" void nat_rust_init_block_slots(void *, char *, size_t, size_t, size_t) noexcept;
+extern "C" Cell *nat_rust_take_free_slot(void *) noexcept;
+extern "C" size_t nat_rust_begin_release_slot(void *, const char *, const Cell *) noexcept;
+extern "C" void nat_rust_finish_release_slot(void *, Cell *, size_t) noexcept;
+extern "C" bool nat_rust_block_contains_live_slot(const void *, const char *, const Cell *) noexcept;
+extern "C" size_t nat_rust_next_occupied_slot(const void *, size_t) noexcept;
+
+HeapBlock::HeapBlock(size_t size) {
+    auto memory_size = HEAP_BLOCK_SIZE - sizeof(HeapBlock);
+    nat_rust_init_block_slots(&m_slots, m_memory, memory_size, size, memory_size / size);
+}
+
+bool HeapBlock::is_my_cell_and_in_use(const Cell *cell) const {
+    return nat_rust_block_contains_live_slot(&m_slots, m_memory, cell);
+}
+
+size_t HeapBlock::next_used_index_from(size_t index) const {
+    return nat_rust_next_occupied_slot(&m_slots, index);
+}
+
 Cell *HeapBlock::find_next_free_cell() {
-    assert(has_free());
-    --m_free_count;
-    auto node = m_free_list;
-    m_free_list = node->next;
-    auto cell = reinterpret_cast<Cell *>(node);
-    m_used_map[node->index] = true;
-    // printf("Cell %p allocated from block %p (size %zu) at index %zu\n", cell, this, m_cell_size, node->index);
+    auto cell = nat_rust_take_free_slot(&m_slots);
+    assert(cell);
     new (cell) Cell();
     return cell;
 }
 
 void HeapBlock::return_cell_to_free_list(const Cell *cell) {
-    // printf("returning %p to free list\n", cell);
-    auto index = index_from_cell(cell);
-    m_used_map[index] = false;
+    auto index = nat_rust_begin_release_slot(&m_slots, m_memory, cell);
+    assert(index < total_count());
     cell->~Cell();
-    memset(&m_memory[index * m_cell_size], 0, m_cell_size);
-    auto node = reinterpret_cast<FreeCellNode *>(cell_from_index(index));
-    node->next = m_free_list;
-    node->index = index;
-    m_free_list = node;
-    ++m_free_count;
+    nat_rust_finish_release_slot(&m_slots, cell_from_index(index), index);
 }
 }

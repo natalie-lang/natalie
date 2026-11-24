@@ -169,6 +169,10 @@ boundary.
   outside the Ruby heap and can accept more cells while tracing children.
 - Rust walks occupied slots during sweep and decides which cells to reclaim.
   C++ still owns cell destruction and the allocator's free-block bookkeeping.
+- Rust initializes each heap block's slot metadata and owns its free list
+  and occupancy map. C++ constructs and destroys cells in place. Rust hides
+  a slot from root scans before destruction and publishes it for reuse after
+  destruction returns.
 - The same Rust class-variable lookup serves reads and inherited writes.
   The bridge resolves the lexical scope and accesses the existing tables.
 - Rust uses the same parameter table to reflect method and proc signatures.

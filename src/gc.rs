@@ -1,5 +1,8 @@
 use crate::Status;
-use core::{ffi::c_void, mem::size_of};
+use core::{
+    ffi::{c_int, c_void},
+    mem::size_of,
+};
 
 // C++ initializes the worklist to empty and owns it for one collection.
 #[repr(C)]
@@ -22,7 +25,172 @@ pub(crate) struct SweepStats {
     dead: usize,
 }
 
+// Keep the occupancy capacity in sync with HEAP_CELL_COUNT_MAX.
+const MAX_BLOCK_SLOTS: usize = 32 * 1024 / 64;
+
+#[repr(C)]
+struct FreeSlot {
+    next: *mut FreeSlot,
+    index: usize,
+}
+
+#[repr(C)]
+pub(crate) struct BlockSlots {
+    free_list: *mut FreeSlot,
+    cell_size: usize,
+    total_count: usize,
+    free_count: usize,
+    occupied: [bool; MAX_BLOCK_SLOTS],
+}
+
+impl BlockSlots {
+    fn index_of(&self, memory: *const u8, cell: *const c_void) -> Option<usize> {
+        // A conservative candidate may be an arbitrary machine word.
+        let offset = (cell as usize).checked_sub(memory as usize)?;
+        let index = offset.checked_div(self.cell_size)?;
+        if index < self.total_count && index.wrapping_mul(self.cell_size) == offset {
+            Some(index)
+        } else {
+            None
+        }
+    }
+
+    // The address must be an empty slot able to hold a FreeSlot.
+    unsafe fn link_free_slot(&mut self, cell: *mut u8, index: usize) {
+        let node = cell.cast::<FreeSlot>();
+        unsafe {
+            node.write(FreeSlot {
+                next: self.free_list,
+                index,
+            })
+        };
+        self.free_list = node;
+    }
+}
+
+/// # Safety
+///
+/// The caller provides unused storage for the block header and its cell area.
+/// The cell count fits the occupancy map and the stride fits and aligns a
+/// FreeSlot. The initialized block stays at a fixed address.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_init_block_slots(
+    slots: *mut BlockSlots,
+    memory: *mut u8,
+    memory_size: usize,
+    cell_size: usize,
+    total_count: usize,
+) {
+    unsafe {
+        memset(memory.cast(), 0, memory_size);
+        slots.write(BlockSlots {
+            free_list: core::ptr::null_mut(),
+            cell_size,
+            total_count,
+            free_count: total_count,
+            occupied: [false; MAX_BLOCK_SLOTS],
+        });
+    }
+    let slots = unsafe { &mut *slots };
+    let mut index = total_count;
+    while index != 0 {
+        index = index.wrapping_sub(1);
+        let cell = unsafe { memory.add(index.wrapping_mul(cell_size)) };
+        unsafe { slots.link_free_slot(cell, index) };
+    }
+}
+
+/// # Safety
+///
+/// The caller exclusively owns the initialized block under the heap lock.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_take_free_slot(slots: *mut BlockSlots) -> *mut c_void {
+    let slots = unsafe { &mut *slots };
+    let node = slots.free_list;
+    if node.is_null() {
+        return core::ptr::null_mut();
+    }
+    let free = unsafe { node.read() };
+    slots.free_list = free.next;
+    slots.free_count = slots.free_count.wrapping_sub(1);
+    unsafe { slots.occupied.as_mut_ptr().add(free.index).write(true) };
+    node.cast()
+}
+
+/// # Safety
+///
+/// The caller exclusively owns the initialized block. The live cell is in
+/// that block and the caller destroys it before publishing the free slot.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_begin_release_slot(
+    slots: *mut BlockSlots,
+    memory: *const u8,
+    cell: *const c_void,
+) -> usize {
+    let slots = unsafe { &mut *slots };
+    let Some(index) = slots.index_of(memory, cell) else {
+        return usize::MAX;
+    };
+    unsafe { slots.occupied.as_mut_ptr().add(index).write(false) };
+    index
+}
+
+/// # Safety
+///
+/// The caller exclusively owns the block and has destroyed the cell at index.
+/// The slot was made unoccupied by nat_rust_begin_release_slot.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_finish_release_slot(
+    slots: *mut BlockSlots,
+    cell: *mut u8,
+    index: usize,
+) {
+    let slots = unsafe { &mut *slots };
+    unsafe {
+        memset(cell.cast(), 0, slots.cell_size);
+        slots.link_free_slot(cell, index);
+    }
+    slots.free_count = slots.free_count.wrapping_add(1);
+}
+
+/// # Safety
+///
+/// The native caller supplies an initialized block and its cell area. The
+/// candidate is compared by address and is never dereferenced.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_block_contains_live_slot(
+    slots: *const BlockSlots,
+    memory: *const u8,
+    cell: *const c_void,
+) -> bool {
+    let slots = unsafe { &*slots };
+    match slots.index_of(memory, cell) {
+        Some(index) => unsafe { slots.occupied.as_ptr().add(index).read() },
+        None => false,
+    }
+}
+
+/// # Safety
+///
+/// The block and its occupancy map must be live under the heap lock.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_next_occupied_slot(
+    slots: *const BlockSlots,
+    mut index: usize,
+) -> usize {
+    let slots = unsafe { &*slots };
+    let occupied = slots.occupied.as_ptr();
+    while index < slots.total_count {
+        if unsafe { occupied.add(index).read() } {
+            return index;
+        }
+        index = index.wrapping_add(1);
+    }
+    slots.total_count
+}
+
 extern "C" {
+    fn memset(address: *mut c_void, value: c_int, size: usize) -> *mut c_void;
     fn realloc(address: *mut c_void, size: usize) -> *mut c_void;
     fn free(address: *mut c_void);
     fn nat_rust_visit_marked_cell(
