@@ -1,4 +1,5 @@
 use crate::{
+    array_object::ArrayHandle,
     args::nat_rust_argument_value,
     class_variables::{self, ClassVariables},
     constant::{append_table_names, nat_rust_const_table_get, Constants},
@@ -49,6 +50,20 @@ enum MethodBodyError {
 }
 
 extern "C" {
+    fn nat_rust_method_definition_defaults(receiver: Value) -> *mut ModuleEvalDefaults;
+    fn nat_rust_update_named_method_visibility(
+        env: *mut c_void,
+        receiver: Value,
+        name: *mut c_void,
+        visibility: u32,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_method_visibility_args_array(
+        args: *const c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_check_method_mutation_allowed(
         env: *mut c_void,
         receiver: Value,
@@ -165,6 +180,86 @@ extern "C" {
         module: *mut c_void,
         table: *mut *const c_void,
     ) -> *mut c_void;
+}
+
+unsafe fn update_named_method_visibility(
+    env: *mut c_void,
+    owner: Value,
+    name: Value,
+    visibility: u32,
+    native_exception: *mut c_void,
+) -> RubyResult<()> {
+    let name = unsafe { define_method_name(env, name, native_exception) }?;
+    let mut result = 0;
+    let status = unsafe {
+        nat_rust_update_named_method_visibility(
+            env, owner, name.to_bits() as *mut c_void, visibility, native_exception, &mut result,
+        )
+    };
+    read_outcome(status, result).map(|_| ())
+}
+
+/// # Safety
+///
+/// The environment, module, and argument frame must be live across callbacks.
+/// Both outcome slots must be writable. Visibility must be a valid native tag.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_module_set_method_visibility(
+    env: *mut c_void,
+    receiver: Value,
+    args: *const c_void,
+    count: usize,
+    visibility: u32,
+    class_method: bool,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        if !class_method && count == 0 {
+            let defaults = unsafe { nat_rust_method_definition_defaults(receiver) };
+            unsafe { defaults.write(ModuleEvalDefaults { visibility: visibility as c_int, module_function: false }) };
+            return Ok(Value::NIL);
+        }
+
+        let owner = if class_method {
+            unsafe { singleton_class(env, receiver, native_exception) }?
+        } else {
+            receiver
+        };
+        let mut result = 0;
+        let status = unsafe {
+            nat_rust_check_method_mutation_allowed(env, owner, native_exception, &mut result)
+        };
+        read_outcome(status, result)?;
+
+        if count == 1 {
+            let argument = unsafe { nat_rust_argument_value(args, 0) };
+            if let Some(names) = ArrayHandle::from_value(argument) {
+                let mut index = 0usize;
+                while let Some(name) = names.get(index) {
+                    unsafe { update_named_method_visibility(env, owner, name, visibility, native_exception) }?;
+                    index = index.wrapping_add(1);
+                }
+            } else {
+                unsafe { update_named_method_visibility(env, owner, argument, visibility, native_exception) }?;
+            }
+            return Ok(if class_method { receiver } else { argument });
+        }
+
+        let mut index = 0usize;
+        while index < count {
+            let name = unsafe { nat_rust_argument_value(args, index) };
+            unsafe { update_named_method_visibility(env, owner, name, visibility, native_exception) }?;
+            index = index.wrapping_add(1);
+        }
+        if class_method {
+            Ok(receiver)
+        } else {
+            let status = unsafe { nat_rust_method_visibility_args_array(args, native_exception, &mut result) };
+            read_value_outcome(status, result)
+        }
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 unsafe fn mutate_method(

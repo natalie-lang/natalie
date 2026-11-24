@@ -197,6 +197,9 @@ boundary.
 - Rust handles the method-table updates for `remove_method` and
   `undef_method`. The bridge locks lookup and mutation and invalidates cached
   results. Compiled `undef` uses the same checked validation as `undef_method`.
+- Rust applies instance and class method visibility changes, including
+  argument coercion and defaults for later definitions. The bridge locks
+  named updates and invalidates cached lookups.
 - Method listings walk the same chain in Rust and select names by their
   effective visibility. Rust owns the symbol-keyed method tables, copies
   their entries, and traces their method cells. Included modules share the

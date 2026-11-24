@@ -1255,59 +1255,79 @@ Value ModuleObject::module_exec(Env *env, Args &&args, Block *block) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
+extern "C" Rust::Status nat_rust_module_set_method_visibility(Env *, uint64_t, const Args *, size_t, uint32_t, bool class_method, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::ModuleEvalDefaults *nat_rust_method_definition_defaults(uint64_t receiver) noexcept {
+    return &nat_llvm_unpack(receiver).as_module()->definition_defaults();
+}
+
+extern "C" Rust::Status nat_rust_method_visibility_args_array(const Args *args, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(args->to_array()); }, native_exception, payload);
+}
+
+static Rust::Status change_method_visibility_checked(Env *env, Value receiver, const Args &args, MethodVisibility visibility, bool class_method, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return nat_rust_module_set_method_visibility(env, nat_llvm_pack(receiver), &args, args.size(), static_cast<uint32_t>(visibility), class_method, native_exception, payload);
+}
+
+Rust::Status ModuleObject::private_method_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return change_method_visibility_checked(env, self, args, MethodVisibility::Private, false, native_exception, payload);
+}
+
+Rust::Status ModuleObject::protected_method_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return change_method_visibility_checked(env, self, args, MethodVisibility::Protected, false, native_exception, payload);
+}
+
+Rust::Status ModuleObject::public_method_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return change_method_visibility_checked(env, self, args, MethodVisibility::Public, false, native_exception, payload);
+}
+
+Rust::Status ModuleObject::private_class_method_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return change_method_visibility_checked(env, self, args, MethodVisibility::Private, true, native_exception, payload);
+}
+
+Rust::Status ModuleObject::public_class_method_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return change_method_visibility_checked(env, self, args, MethodVisibility::Public, true, native_exception, payload);
+}
+
+Value ModuleObject::change_method_visibility(Env *env, Args &args, MethodVisibility visibility, bool class_method) {
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = change_method_visibility_checked(env, this, args, visibility, class_method, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
 Value ModuleObject::private_method(Env *env, Args &&args) {
-    set_method_visibility(env, std::move(args), MethodVisibility::Private);
-    return this;
+    return change_method_visibility(env, args, MethodVisibility::Private, false);
 }
 
 Value ModuleObject::protected_method(Env *env, Args &&args) {
-    set_method_visibility(env, std::move(args), MethodVisibility::Protected);
-    return this;
+    return change_method_visibility(env, args, MethodVisibility::Protected, false);
 }
 
 Value ModuleObject::public_method(Env *env, Args &&args) {
-    set_method_visibility(env, std::move(args), MethodVisibility::Public);
-    return this;
+    return change_method_visibility(env, args, MethodVisibility::Public, false);
 }
 
 Value ModuleObject::private_class_method(Env *env, Args &&args) {
-    singleton_class(env, this)->set_method_visibility(env, std::move(args), MethodVisibility::Private);
-    return this;
+    return change_method_visibility(env, args, MethodVisibility::Private, true);
 }
 
 Value ModuleObject::public_class_method(Env *env, Args &&args) {
-    singleton_class(env, this)->set_method_visibility(env, std::move(args), MethodVisibility::Public);
-    return this;
+    return change_method_visibility(env, args, MethodVisibility::Public, true);
 }
 
-void ModuleObject::set_method_visibility(Env *env, Args &&args, MethodVisibility visibility) {
-    // private (no args)
-    if (args.size() == 0) {
-        definition_defaults() = { visibility, false };
-    }
-
-    // private [:foo, :bar]
-    if (args.size() == 1 && args[0].is_array()) {
-        auto array = args[0].as_array();
-        for (auto &value : *array) {
-            auto name = value.to_symbol(env, Value::Conversion::Strict);
-            set_method_visibility(env, name, visibility);
-        }
-        return;
-    }
-
-    // private :foo, :bar
-    for (size_t i = 0; i < args.size(); ++i) {
-        auto name = args[i].to_symbol(env, Value::Conversion::Strict);
-        set_method_visibility(env, name, visibility);
-    }
+extern "C" Rust::Status nat_rust_update_named_method_visibility(Env *env, uint64_t receiver, SymbolObject *name, uint32_t visibility, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        nat_llvm_unpack(receiver).as_module()->set_method_visibility(env, name, static_cast<MethodVisibility>(visibility));
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
 }
 
 void ModuleObject::set_method_visibility(Env *env, SymbolObject *name, MethodVisibility visibility) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
-    ModuleObject *matching_class_or_module = nullptr;
-    auto method_info = find_method(env, name, &matching_class_or_module);
+    auto method_info = find_method(env, name);
     assert_method_defined(env, name, method_info);
     GlobalEnv::the()->increment_method_cache_version();
     nat_rust_method_table_set(&m_methods, name, method_info.method(), static_cast<uint32_t>(visibility));

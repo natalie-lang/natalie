@@ -31,6 +31,7 @@ using namespace TM;
 
 extern "C" Rust::Status nat_rust_define_copied_method(Env *, uint64_t, SymbolObject *, Method *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_mutate_method_under_lock(Env *, uint64_t, SymbolObject *, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::ModuleEvalDefaults *nat_rust_method_definition_defaults(uint64_t) noexcept;
 
 class ModuleObject : public Object {
 public:
@@ -223,7 +224,11 @@ public:
     Value public_method(Env *, Args &&);
     Value private_class_method(Env *, Args &&);
     Value public_class_method(Env *, Args &&);
-    void set_method_visibility(Env *, Args &&, MethodVisibility);
+    static Rust::Status private_method_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status protected_method_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status public_method_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status private_class_method_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status public_class_method_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     void set_method_visibility(Env *, SymbolObject *, MethodVisibility);
     Value module_function(Env *, Args &&) override;
 
@@ -287,9 +292,11 @@ protected:
     // that includes a module is kept alive as long as the module is.
     Vector<IClassObject *> m_iclasses {};
     Rust::ModuleEvalDefaults &definition_defaults();
+    Value change_method_visibility(Env *, Args &, MethodVisibility, bool class_method);
     void install_method_body(Env *, SymbolObject *, Method *, MethodVisibility);
     friend Rust::Status nat_rust_define_copied_method(Env *, uint64_t, SymbolObject *, Method *, std::exception_ptr *, uint64_t *) noexcept;
     friend Rust::Status nat_rust_mutate_method_under_lock(Env *, uint64_t, SymbolObject *, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
+    friend Rust::ModuleEvalDefaults *nat_rust_method_definition_defaults(uint64_t) noexcept;
     Rust::ModuleEvalDefaults m_definition_defaults { MethodVisibility::Public, false };
 };
 
