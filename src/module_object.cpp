@@ -24,6 +24,12 @@ extern "C" Rust::Status nat_rust_trace_method_table(const Rust::MethodTable *, C
 extern "C" void nat_rust_method_cache_drop(Rust::MethodCache *) noexcept;
 extern "C" Rust::Status nat_rust_trace_method_cache(const Rust::MethodCache *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" bool nat_rust_ancestors_include(ModuleObject *, ModuleObject *) noexcept;
+extern "C" void nat_rust_init_module_identity(void *, ModuleObject *) noexcept;
+extern "C" void nat_rust_drop_module_identity(void *) noexcept;
+extern "C" const char *nat_rust_local_module_name(const void *, size_t *) noexcept;
+extern "C" void nat_rust_set_local_module_name(void *, const char *, size_t) noexcept;
+extern "C" ModuleObject *nat_rust_module_owner(const void *) noexcept;
+extern "C" Rust::Status nat_rust_trace_module_owner(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" void nat_rust_init_module_ancestry(void *, ClassObject *) noexcept;
 extern "C" void nat_rust_drop_module_ancestry(void *) noexcept;
 extern "C" ClassObject *nat_rust_module_chain_next(const void *) noexcept;
@@ -42,13 +48,14 @@ ModuleObject::ModuleObject(const char *name)
 
 ModuleObject::ModuleObject(Type type, ClassObject *klass)
     : Object { type, klass } {
+    nat_rust_init_module_identity(m_identity, nullptr);
     nat_rust_init_module_ancestry(m_ancestry, nullptr);
 }
 
 ModuleObject::ModuleObject(const ModuleObject &other)
-    : Object { other.type(), other.klass() }
-    , m_owner { other.m_owner } {
+    : Object { other.type(), other.klass() } {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    nat_rust_init_module_identity(m_identity, other.owner());
     nat_rust_init_module_ancestry(m_ancestry, other.chain_super());
     m_constants = nat_rust_const_table_copy(other.m_constants);
     m_methods = nat_rust_method_table_copy(other.m_methods);
@@ -56,6 +63,7 @@ ModuleObject::ModuleObject(const ModuleObject &other)
 }
 
 ModuleObject::~ModuleObject() {
+    nat_rust_drop_module_identity(m_identity);
     nat_rust_drop_module_ancestry(m_ancestry);
     nat_rust_const_table_drop(m_constants);
     nat_rust_method_table_drop(m_methods);
@@ -460,21 +468,14 @@ extern "C" ClassObject *nat_rust_constant_module_singleton(ModuleObject *module)
     return module->singleton_class();
 }
 
-extern "C" bool nat_rust_constant_module_needs_name(ModuleObject *module) noexcept {
-    return !module->has_name();
-}
-
-extern "C" ModuleObject *nat_rust_constant_module_owner(ModuleObject *module) noexcept {
-    return module->owner();
-}
-
-extern "C" void nat_rust_attach_constant_owner(ModuleObject *module, ModuleObject *owner) noexcept {
-    module->m_owner = owner;
-}
-
-extern "C" Rust::Status nat_rust_assign_constant_name(ModuleObject *module, SymbolObject *name, ModuleObject *attached, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_assign_constant_name(ModuleObject *module, SymbolObject *name, ModuleObject *attached, ModuleObject *cyclic_owner, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
-        module->set_name(attached ? String::format("#<Class:{}>", attached->inspect_module()) : name->string());
+        if (attached)
+            module->set_name(String::format("#<Class:{}>", attached->inspect_module()));
+        else if (cyclic_owner)
+            module->set_name(String::format("{}::{}", cyclic_owner->inspect_module(), name->string()));
+        else
+            module->set_name(name->string());
         return Rust::Status::Ok;
     },
         native_exception, payload);
@@ -487,7 +488,7 @@ extern "C" Rust::Status nat_rust_create_constant_cell(SymbolObject *name, uint64
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_install_constant(ModuleObject *, Rust::Constants **, SymbolObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_install_constant(ModuleObject *, ModuleObject *, Rust::Constants **, SymbolObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_assign_constant_locked(Env *env, uint64_t owner, SymbolObject *name, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
@@ -495,7 +496,7 @@ extern "C" Rust::Status nat_rust_assign_constant_locked(Env *env, uint64_t owner
         auto *module = nat_llvm_unpack(owner).as_module();
         if (env)
             module->assert_not_frozen(env, module);
-        return nat_rust_install_constant(module, &module->constants_table(), name, value, native_exception, payload);
+        return nat_rust_install_constant(module, GlobalEnv::the()->Object(), &module->constants_table(), name, value, native_exception, payload);
     },
         native_exception, payload);
 }
@@ -1123,20 +1124,57 @@ bool ModuleObject::is_method_defined(Env *env, Value name_value) {
     return !!find_method(env, name);
 }
 
+extern "C" const void *nat_rust_module_identity(const ModuleObject *module) noexcept {
+    return module->m_identity;
+}
+
+Optional<String> ModuleObject::name() const {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    size_t length;
+    auto *bytes = nat_rust_local_module_name(m_identity, &length);
+    return bytes ? Optional<String>(String(bytes, length)) : Optional<String>();
+}
+
+void ModuleObject::set_name(String name) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    nat_rust_set_local_module_name(m_identity, name.c_str(), name.size());
+}
+
+ModuleObject *ModuleObject::owner() const {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    return nat_rust_module_owner(m_identity);
+}
+
+extern "C" Rust::Status nat_rust_prepend_module_name(String *result, const ModuleObject *module, const char *name, size_t length, bool separator, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        if (separator)
+            result->prepend("::");
+        if (name)
+            result->prepend(String(name, length));
+        else if (module->type() == Object::Type::Class)
+            result->prepend(String::format("#<Class:{}>", module->pointer_id()));
+        else
+            result->prepend(String::format("#<{}:{}>", module->klass()->inspect_module(), module->pointer_id()));
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_format_module_name(const ModuleObject *, ModuleObject *, bool inspect, String *, std::exception_ptr *, uint64_t *) noexcept;
+
+static Optional<String> format_module_name(const ModuleObject *module, bool inspect) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    String result;
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_format_module_name(module, GlobalEnv::the()->Object(), inspect, &result, &native_exception, &payload);
+    if (Rust::unwrap(status, payload, native_exception) == 0)
+        return {};
+    return result;
+}
+
 String ModuleObject::inspect_module() const {
-    if (m_name) {
-        if (owner() && owner() != GlobalEnv::the()->Object()) {
-            return String::format("{}::{}", owner()->inspect_module(), m_name.value());
-        } else {
-            return String(m_name.value());
-        }
-    } else if (type() == Type::Class) {
-        return String::format("#<Class:{}>", pointer_id());
-    } else if (type() == Type::Module && m_name) {
-        return String(m_name.value());
-    } else {
-        return String::format("#<{}:{}>", klass()->inspect_module(), pointer_id());
-    }
+    return format_module_name(this, true).value();
 }
 
 Value ModuleObject::inspect(Env *env) const {
@@ -1144,26 +1182,15 @@ Value ModuleObject::inspect(Env *env) const {
 }
 
 Value ModuleObject::name(Env *env) const {
-    if (m_name) {
-        String name = m_name.value();
-        auto the_owner = owner();
-        if (the_owner && the_owner != GlobalEnv::the()->Object()) {
-            auto owner_name = the_owner->name();
-            if (owner_name) {
-                name.prepend("::");
-                name.prepend(owner_name.value());
-            }
-        }
-        return StringObject::create(name);
-    } else {
-        return Value::nil();
-    }
+    auto result = format_module_name(this, false);
+    return result ? Value(StringObject::create(std::move(result.value()))) : Value::nil();
 }
 
 String ModuleObject::backtrace_name() const {
-    if (!m_name)
+    auto local_name = name();
+    if (!local_name)
         return inspect_module();
-    return String::format("<module:{}>", m_name.value());
+    return String::format("<module:{}>", local_name.value());
 }
 
 ArrayObject *ModuleObject::attr(Env *env, Args &&args) {
@@ -1678,7 +1705,12 @@ Value ModuleObject::ruby2_keywords(Env *env, Value name) {
 
 void ModuleObject::visit_children(Visitor &visitor) const {
     Object::visit_children(visitor);
-    visitor.visit(m_owner);
+    {
+        std::exception_ptr native_exception;
+        uint64_t payload = 0;
+        auto status = nat_rust_trace_module_owner(m_identity, &visitor, &native_exception, &payload);
+        Rust::unwrap(status, payload, native_exception);
+    }
     {
         std::exception_ptr native_exception;
         uint64_t payload = 0;

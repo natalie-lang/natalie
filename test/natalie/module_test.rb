@@ -506,6 +506,49 @@ describe 'Module' do
                )
   end
 
+  describe 'qualified module names' do
+    it 'updates nested names when their outer namespace acquires a name' do
+      outer = Module.new
+      middle = Module.new
+      child = Class.new
+      outer.const_set(:Middle, middle)
+      middle.const_set(:Child, child)
+      child.name.should == "#{outer.inspect}::Middle::Child"
+
+      Object.const_set(:QualifiedNameRoot, outer)
+      child.name.should == 'QualifiedNameRoot::Middle::Child'
+      child.inspect.should == child.name
+    ensure
+      Object.send(:remove_const, :QualifiedNameRoot) if Object.const_defined?(:QualifiedNameRoot, false)
+    end
+
+    it 'keeps the namespace chain alive through its leaf' do
+      outer = Module.new
+      child = Class.new
+      outer.const_set(:Child, child)
+      expected = "#{outer.inspect}::Child"
+      outer = nil
+      GC.start
+
+      child.name.should == expected
+    end
+
+    it 'names a self-referential constant without creating a circular namespace chain' do
+      mod = Module.new
+      expected = "#{mod.inspect}::Self"
+      mod.const_set(:Self, mod)
+      mod.name.should == expected
+      mod.inspect.should == expected
+
+      ConstantAssignmentScope.const_set(:QualifiedAlias, mod)
+      mod.name.should == 'ConstantAssignmentScope::QualifiedAlias'
+    ensure
+      if ConstantAssignmentScope.const_defined?(:QualifiedAlias, false)
+        ConstantAssignmentScope.send(:remove_const, :QualifiedAlias)
+      end
+    end
+  end
+
   describe 'constant assignment' do
     it 'names anonymous classes on their first assignment' do
       klass = Class.new
@@ -516,6 +559,7 @@ describe 'Module' do
 
       klass.name.should == 'ConstantAssignmentScope::Original'
       singleton.inspect.should == '#<Class:ConstantAssignmentScope::Original>'
+      singleton.name.should be_nil
       nested_singleton.inspect.should == '#<Class:#<Class:ConstantAssignmentScope::Original>>'
       ConstantAssignmentScope::Alias.should equal(klass)
     end

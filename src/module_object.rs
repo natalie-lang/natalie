@@ -42,6 +42,137 @@ struct MixinNode {
     is_iclass: bool,
 }
 
+pub(crate) struct ModuleIdentity {
+    owner: *mut c_void,
+    name: *mut u8,
+    length: usize,
+    cyclic_name: bool,
+}
+
+const _: () = assert!(core::mem::size_of::<ModuleIdentity>() <= 4 * core::mem::size_of::<*mut c_void>());
+const _: () = assert!(core::mem::align_of::<ModuleIdentity>() <= core::mem::align_of::<*mut c_void>());
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_init_module_identity(identity: *mut ModuleIdentity, owner: *mut c_void) {
+    unsafe { identity.write(ModuleIdentity { owner, name: ptr::null_mut(), length: 0, cyclic_name: false }) };
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_drop_module_identity(identity: *mut ModuleIdentity) {
+    unsafe { free((*identity).name.cast()) };
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_set_local_module_name(
+    identity: *mut ModuleIdentity, name: *const u8, length: usize,
+) {
+    let bytes = unsafe { malloc(length.max(1)) }.cast::<u8>();
+    if bytes.is_null() {
+        unsafe { abort() };
+    }
+    if length != 0 {
+        unsafe { memcpy(bytes.cast(), name.cast(), length) };
+    }
+    unsafe {
+        free((*identity).name.cast());
+        (*identity).name = bytes;
+        (*identity).length = length;
+    }
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_local_module_name(
+    identity: *const ModuleIdentity, length: *mut usize,
+) -> *const u8 {
+    if !length.is_null() {
+        unsafe { length.write((*identity).length) };
+    }
+    unsafe { (*identity).name }
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_module_owner(identity: *const ModuleIdentity) -> *mut c_void {
+    unsafe { (*identity).owner }
+}
+
+// Some requests a local name update and carries the namespace to use for a
+// cyclic name, if any. Existing names normally survive later assignments.
+pub(crate) unsafe fn assign_module_owner(
+    module: *mut c_void, owner: *mut c_void, root: *mut c_void,
+) -> Option<*mut c_void> {
+    let identity = unsafe { nat_rust_module_identity(module) }.cast_mut().cast::<ModuleIdentity>();
+    if !unsafe { (*identity).owner }.is_null() {
+        return unsafe { (*identity).name.is_null() }.then_some(ptr::null_mut());
+    }
+    let mut permanent = true;
+    let mut current = owner;
+    while !current.is_null() {
+        if current == module {
+            if unsafe { !(*identity).name.is_null() } {
+                return None;
+            }
+            unsafe { (*identity).cyclic_name = true };
+            return Some(owner);
+        }
+        if current == root {
+            break;
+        }
+        let ancestor = unsafe { nat_rust_module_identity(current) }.cast::<ModuleIdentity>();
+        permanent &= unsafe { !(*ancestor).name.is_null() && !(*ancestor).cyclic_name };
+        current = unsafe { (*ancestor).owner };
+    }
+    if unsafe { (*identity).cyclic_name } && !permanent {
+        return None;
+    }
+    let needs_name = unsafe { (*identity).name.is_null() || (*identity).cyclic_name };
+    unsafe { (*identity).owner = owner };
+    unsafe { (*identity).cyclic_name = false };
+    needs_name.then_some(ptr::null_mut())
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_trace_module_owner(
+    identity: *const ModuleIdentity, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { nat_rust_visit_cell(visitor, (*identity).owner, native_exception, payload) }
+}
+
+/// # Safety
+///
+/// The caller holds the GC lock and supplies live modules, a native string
+/// builder and writable outcome slots.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_format_module_name(
+    mut module: *mut c_void, object: *mut c_void, inspect: bool, result: *mut c_void,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let first = unsafe { nat_rust_module_identity(module) }.cast::<ModuleIdentity>();
+        if !inspect && (unsafe { (*first).name.is_null() } || unsafe { nat_rust_cvar_singleton_scope(module) }) {
+            return Ok(0);
+        }
+        let mut separator = false;
+        while !module.is_null() {
+            let identity = unsafe { nat_rust_module_identity(module) }.cast::<ModuleIdentity>();
+            let (name, length, owner) = unsafe { ((*identity).name, (*identity).length, (*identity).owner) };
+            let mut detail = 0;
+            let status = unsafe {
+                nat_rust_prepend_module_name(
+                    result, module, name, length, separator, native_exception, &mut detail,
+                )
+            };
+            read_outcome(status, detail)?;
+            if name.is_null() || owner == object {
+                break;
+            }
+            separator = true;
+            module = owner;
+        }
+        Ok(1)
+    })();
+    unsafe { crate::write_outcome(outcome, payload) }
+}
+
 pub(crate) struct ModuleAncestry {
     next: *mut c_void,
     origin: *mut c_void,
@@ -205,6 +336,14 @@ extern "C" {
         payload: *mut u64,
     ) -> Status;
     fn abort() -> !;
+    fn malloc(size: usize) -> *mut c_void;
+    fn free(address: *mut c_void);
+    fn memcpy(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
+    fn nat_rust_module_identity(module: *const c_void) -> *const c_void;
+    fn nat_rust_prepend_module_name(
+        result: *mut c_void, module: *mut c_void, name: *const u8, length: usize,
+        separator: bool, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
     fn nat_rust_read_mixin_node(node: *mut c_void) -> MixinNode;
     fn nat_rust_module_ancestry(node: *const c_void) -> *const c_void;
     fn nat_rust_insert_mixin_node(

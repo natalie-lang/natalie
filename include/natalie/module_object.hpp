@@ -35,7 +35,7 @@ extern "C" Rust::Status nat_rust_mutate_method_under_lock(Env *, uint64_t, Symbo
 extern "C" Rust::ModuleEvalDefaults *nat_rust_method_definition_defaults(uint64_t) noexcept;
 extern "C" Rust::Status nat_rust_insert_mixin_node(ModuleObject *, ModuleObject *, ModuleObject *, bool, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" const void *nat_rust_module_ancestry(const ModuleObject *) noexcept;
-extern "C" void nat_rust_attach_constant_owner(ModuleObject *, ModuleObject *) noexcept;
+extern "C" const void *nat_rust_module_identity(const ModuleObject *) noexcept;
 
 class ModuleObject : public Object {
 public:
@@ -130,20 +130,8 @@ public:
     void prepare_body_env(Env *caller, Env &body_env);
     void reset_body_defaults();
 
-    Optional<String> name() const {
-        return m_name;
-    }
-
-    bool has_name() const { return m_name.has_value(); }
-
-    void set_name(String name) {
-        m_name = std::move(name);
-    }
-
-    void set_name(const char *name) {
-        assert(name);
-        m_name = String(name);
-    }
+    Optional<String> name() const;
+    void set_name(String name);
 
     virtual ClassObject *superclass(Env *) { return chain_super(); }
     void set_superclass_DANGEROUSLY(ClassObject *superclass) { set_chain_super(superclass); }
@@ -161,7 +149,7 @@ public:
     // — chain walks should skip it and read from the origin iclass instead.
     bool is_origin_hollow() const;
 
-    ModuleObject *owner() const { return m_owner; }
+    ModuleObject *owner() const;
 
     Value included_modules(Env *);
     bool does_include_module(Env *, Value);
@@ -211,7 +199,6 @@ public:
     String inspect_module() const;
     Value inspect(Env *) const;
     Value name(Env *) const;
-    Optional<String> name() { return m_name; }
     virtual String backtrace_name() const;
 
     ArrayObject *attr(Env *, Args &&);
@@ -269,7 +256,7 @@ public:
     virtual void visit_children(Visitor &) const override;
 
     virtual TM::String dbg_inspect(int indent = 0) const override {
-        return TM::String::format("<ModuleObject {h} name=\"{}\">", this, m_name.value_or("none"));
+        return TM::String::format("<ModuleObject {h} name=\"{}\">", this, name().value_or("none"));
     }
 
 private:
@@ -288,10 +275,10 @@ protected:
     ModuleObject(const ModuleObject &);
 
     Rust::Constants *m_constants { nullptr };
-    Optional<String> m_name {};
+    // Capacity and alignment are checked by ModuleIdentity in Rust.
+    alignas(void *) std::byte m_identity[4 * sizeof(void *)];
     // Capacity and alignment are checked by ModuleAncestry in Rust.
     alignas(void *) std::byte m_ancestry[5 * sizeof(void *)];
-    ModuleObject *m_owner { nullptr };
     Rust::MethodCache *m_method_cache { nullptr };
     Rust::MethodTable *m_methods { nullptr };
     Rust::ClassVariables *m_class_vars { nullptr };
@@ -303,7 +290,7 @@ protected:
     friend Rust::ModuleEvalDefaults *nat_rust_method_definition_defaults(uint64_t) noexcept;
     friend Rust::Status nat_rust_insert_mixin_node(ModuleObject *, ModuleObject *, ModuleObject *, bool, std::exception_ptr *, uint64_t *) noexcept;
     friend const void *nat_rust_module_ancestry(const ModuleObject *) noexcept;
-    friend void nat_rust_attach_constant_owner(ModuleObject *, ModuleObject *) noexcept;
+    friend const void *nat_rust_module_identity(const ModuleObject *) noexcept;
     Rust::ModuleEvalDefaults m_definition_defaults { MethodVisibility::Public, false };
 };
 

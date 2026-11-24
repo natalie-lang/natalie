@@ -198,9 +198,10 @@ ClassObject *ClassObject::bootstrap_basic_object(Env *env, ClassObject *Class) {
 }
 
 String ClassObject::backtrace_name() const {
-    if (!m_name)
+    auto local_name = name();
+    if (!local_name)
         return inspect_module();
-    return String::format("<class:{}>", m_name.value());
+    return String::format("<class:{}>", local_name.value());
 }
 
 void ClassObject::visit_children(Visitor &visitor) const {

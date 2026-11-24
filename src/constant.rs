@@ -2,7 +2,7 @@ use crate::{
     args::nat_rust_argument_value,
     instance_variables::{allocate, SymbolTable},
     lexical_scope,
-    module_object::{define_method_name, nat_rust_check_module_mutable, nat_rust_find_in_constant_hierarchy, nat_rust_read_ancestor_links, probe_constant},
+    module_object::{assign_module_owner, define_method_name, nat_rust_check_module_mutable, nat_rust_find_in_constant_hierarchy, nat_rust_read_ancestor_links, probe_constant},
     nat_rust_append_symbol, nat_rust_visit_cell, nat_rust_visit_value, read_outcome,
     read_value_outcome, write_value_outcome, RubyResult, Status,
 };
@@ -89,11 +89,8 @@ extern "C" {
         name: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_constant_module_singleton(module: *mut c_void) -> *mut c_void;
-    fn nat_rust_constant_module_needs_name(module: *mut c_void) -> bool;
-    fn nat_rust_constant_module_owner(module: *mut c_void) -> *mut c_void;
-    fn nat_rust_attach_constant_owner(module: *mut c_void, owner: *mut c_void);
     fn nat_rust_assign_constant_name(
-        module: *mut c_void, name: *mut c_void, attached: *mut c_void,
+        module: *mut c_void, name: *mut c_void, attached: *mut c_void, cyclic_owner: *mut c_void,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_constant_data(constant: *mut c_void) -> *mut c_void;
@@ -594,7 +591,7 @@ pub(crate) unsafe extern "C" fn nat_rust_query_autoload(
 /// the owner's table slot, and writable outcome slots.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_install_constant(
-    owner: *mut c_void, table: *mut *mut Constants, name: *mut c_void, value: Value,
+    owner: *mut c_void, root: *mut c_void, table: *mut *mut Constants, name: *mut c_void, value: Value,
     native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
@@ -614,16 +611,13 @@ pub(crate) unsafe extern "C" fn nat_rust_install_constant(
         if module.is_null() {
             return Ok(value);
         }
-        let mut singleton = unsafe { nat_rust_constant_module_singleton(module) };
-        if unsafe { nat_rust_constant_module_owner(module) }.is_null() {
-            unsafe { nat_rust_attach_constant_owner(module, owner) };
-        }
-        if unsafe { nat_rust_constant_module_needs_name(module) } {
-            let status = unsafe { nat_rust_assign_constant_name(module, name, null_mut(), native_exception, &mut result) };
+        if let Some(cyclic_owner) = unsafe { assign_module_owner(module, owner, root) } {
+            let status = unsafe { nat_rust_assign_constant_name(module, name, null_mut(), cyclic_owner, native_exception, &mut result) };
             read_outcome(status, result)?;
             let mut attached = module;
+            let mut singleton = unsafe { nat_rust_constant_module_singleton(module) };
             while !singleton.is_null() {
-                let status = unsafe { nat_rust_assign_constant_name(singleton, name, attached, native_exception, &mut result) };
+                let status = unsafe { nat_rust_assign_constant_name(singleton, name, attached, null_mut(), native_exception, &mut result) };
                 read_outcome(status, result)?;
                 attached = singleton;
                 singleton = unsafe { nat_rust_constant_module_singleton(singleton) };
