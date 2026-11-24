@@ -2822,6 +2822,37 @@ describe 'array' do
     end
   end
 
+  describe '#values_at' do
+    it 'includes in-range negative starts and continues after empty ranges' do
+      [1, 2, 3].values_at(-2..-1, 2..1, 0).should == [2, 3, 1]
+    end
+
+    it 'appends before later conversions and normalizes ranges against the original length' do
+      array = %i[first second third]
+      index = Object.new
+      index.define_singleton_method(:to_int) do
+        array[0] = :changed
+        array.pop
+        -1
+      end
+
+      array.values_at(0, index, -2..-1, 1).should == [:first, :second, :second, nil, :second]
+    end
+
+    it 'accepts range-like operands' do
+      operand = Object.new
+      operand.define_singleton_method(:begin) { 1 }
+      operand.define_singleton_method(:end) { 3 }
+      operand.define_singleton_method(:exclude_end?) { true }
+
+      [1, 2, 3, 4].values_at(operand).should == [2, 3]
+    end
+
+    it 'raises for a padded result beyond the maximum array size' do
+      -> { [0].values_at(0...(2**63 - 1)) }.should raise_error(IndexError)
+    end
+  end
+
   describe '#bsearch' do
     it 'should match last element' do
       [0, 1, 2, 3, 4].bsearch { |x| x == 4 }.should == 4

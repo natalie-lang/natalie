@@ -1,4 +1,4 @@
-use crate::array_storage::{resolve_index, ArrayStorage};
+use crate::array_storage::{range_width, resolve_index, ArrayStorage};
 use crate::bsearch;
 use crate::{
     read_outcome, read_value_outcome, write_outcome, write_value_outcome, Block, ExceptionScope,
@@ -15,6 +15,30 @@ enum Comparison {
 }
 
 extern "C" {
+    fn nat_rust_array_values_operand(
+        env: *mut c_void,
+        args: *const c_void,
+        index: usize,
+        operand: *mut ValuesOperand,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_array_values_range_error(
+        env: *mut c_void,
+        args: *const c_void,
+        index: usize,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_array_values_append(
+        env: *mut c_void,
+        source: *const ArrayHandle,
+        destination: *const ArrayHandle,
+        start: usize,
+        count: usize,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_array_compare_elements(
         env: *mut c_void,
         left: Value,
@@ -102,6 +126,69 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+}
+
+#[repr(C)]
+pub(crate) struct ValuesOperand {
+    start: i64,
+    end: i64,
+    is_range: bool,
+    exclude_end: bool,
+}
+
+/// # Safety
+/// The environment, argument frame, and distinct array handles must stay
+/// live. Only this call may mutate the destination. Both outcome slots must
+/// be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_values_at(
+    env: *mut c_void,
+    native_exception: *mut c_void,
+    source: *const ArrayHandle,
+    destination: *const ArrayHandle,
+    args: *const c_void,
+    count: usize,
+    payload: *mut u64,
+) -> Status {
+    let source = unsafe { &*source };
+    let original_len = source.len();
+    let result = (|| {
+        let mut index = 0;
+        let mut payload = 0;
+        while index < count {
+            let mut operand = ValuesOperand { start: 0, end: 0, is_range: false, exclude_end: false };
+            let status = unsafe {
+                nat_rust_array_values_operand(env, args, index, &mut operand, native_exception, &mut payload)
+            };
+            read_outcome(status, payload)?;
+            let (start, width) = if operand.is_range {
+                let mut start = operand.start;
+                if start < 0 {
+                    start = start.wrapping_add(original_len as i64);
+                }
+                if start < 0 {
+                    let status = unsafe {
+                        nat_rust_array_values_range_error(env, args, index, native_exception, &mut payload)
+                    };
+                    return read_outcome(status, payload);
+                }
+                let width = range_width(original_len, start, operand.end, !operand.exclude_end);
+                (start as usize, width as usize)
+            } else {
+                let len = source.len();
+                (resolve_index(len, operand.start).unwrap_or(len), 1)
+            };
+            if width != 0 {
+                let status = unsafe {
+                    nat_rust_array_values_append(env, source, destination, start, width, native_exception, &mut payload)
+                };
+                read_outcome(status, payload)?;
+            }
+            index = index.wrapping_add(1);
+        }
+        Ok(0)
+    })();
+    unsafe { write_outcome(result, payload) }
 }
 
 fn concat(

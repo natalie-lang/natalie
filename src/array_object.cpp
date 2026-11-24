@@ -902,59 +902,6 @@ Value ArrayObject::try_convert(Env *env, Value val) {
         new_item_class_name);
 }
 
-Value ArrayObject::values_at(Env *env, Args &&args) {
-    TM::Vector<nat_int_t> indices;
-
-    for (size_t i = 0; i < args.size(); ++i) {
-        auto arg = args[i];
-        if (arg.is_range()) {
-            auto begin_value = arg.as_range()->begin();
-            auto end_value = arg.as_range()->end();
-            nat_int_t begin, end;
-
-            if (begin_value.is_nil()) {
-                begin = 0;
-            } else {
-                begin = IntegerMethods::convert_to_nat_int_t(env, begin_value);
-                if (begin < -1 * (nat_int_t)(this->size())) {
-                    env->raise("RangeError", "{} out of range", arg.as_range()->inspected(env));
-                }
-                if (begin < 0)
-                    break;
-            }
-
-            if (end_value.is_nil()) {
-                end = size();
-            } else {
-                end = IntegerMethods::convert_to_nat_int_t(env, end_value);
-                if (!arg.as_range()->exclude_end())
-                    end += 1;
-                if (end < 0)
-                    end += size();
-                if (end < begin)
-                    break;
-            }
-
-            for (nat_int_t j = begin; j < end; ++j)
-                indices.push(j);
-        } else {
-            indices.push(IntegerMethods::convert_to_nat_int_t(env, arg));
-        }
-    }
-
-    auto accumulator = ArrayObject::create(indices.size());
-    for (auto index : indices) {
-        auto resolved_index = _resolve_index(index);
-        if (resolved_index < 0 || static_cast<size_t>(resolved_index) >= m_vector.size()) {
-            accumulator->push(Value::nil());
-            continue;
-        }
-        accumulator->push((*this)[resolved_index]);
-    }
-
-    return accumulator;
-}
-
 Value ArrayObject::zip(Env *env, Args &&args, Block *block) {
     // FIXME: this is not exactly the way ruby does it
     auto Enumerable = GlobalEnv::the()->Object()->const_fetch("Enumerable"_s).as_module();

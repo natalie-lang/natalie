@@ -12,6 +12,7 @@ extern "C" void nat_rust_array_storage_resize(ArrayStorage *, size_t, uint64_t) 
 extern "C" void nat_rust_array_storage_insert(ArrayStorage *, size_t, uint64_t) noexcept;
 extern "C" void nat_rust_array_storage_erase(ArrayStorage *, size_t, size_t) noexcept;
 extern "C" void nat_rust_array_storage_append(ArrayStorage *, const ArrayStorage *, size_t, size_t) noexcept;
+extern "C" bool nat_rust_array_storage_append_padded(ArrayStorage *, const ArrayStorage *, size_t, size_t) noexcept;
 extern "C" bool nat_rust_array_storage_concat_copy(ArrayStorage *, const ArrayStorage *, const ArrayStorage *) noexcept;
 extern "C" bool nat_rust_array_storage_repeat(ArrayStorage *, const ArrayStorage *, uint64_t times) noexcept;
 extern "C" void nat_rust_array_storage_copy_non_nil(const ArrayStorage *, ArrayStorage *) noexcept;
@@ -546,6 +547,83 @@ struct ArrayHandle {
     ArrayObject *owner;
     ArrayStorage *storage;
 };
+
+struct ValuesOperand {
+    int64_t start;
+    int64_t end;
+    bool is_range;
+    bool exclude_end;
+};
+
+extern "C" Rust::Status nat_rust_array_values_at(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const Args *, size_t, uint64_t *) noexcept;
+
+static bool values_range(Env *env, Value operand, Value &begin, Value &end, bool &exclude_end) {
+    if (operand.is_range()) {
+        auto range = operand.as_range();
+        begin = range->begin();
+        end = range->end();
+        exclude_end = range->exclude_end();
+        return true;
+    }
+    if (operand.is_fixnum() || operand.is_enumerator_arithmetic_sequence() || !operand.respond_to(env, "begin"_s))
+        return false;
+    begin = operand.send(env, "begin"_s);
+    if (!operand.respond_to(env, "end"_s))
+        return false;
+    end = operand.send(env, "end"_s);
+    if (!operand.respond_to(env, "exclude_end?"_s))
+        return false;
+    exclude_end = operand.send(env, "exclude_end?"_s).is_truthy();
+    return true;
+}
+
+extern "C" Rust::Status nat_rust_array_values_operand(Env *env, const Args *args, size_t index, ValuesOperand *output, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto operand = (*args)[index];
+        Value begin, end;
+        bool exclude_end = false;
+        if (values_range(env, operand, begin, end, exclude_end)) {
+            auto start = begin.is_nil() ? 0 : IntegerMethods::convert_to_nat_int_t(env, begin);
+            auto stop = end.is_nil() ? -1 : IntegerMethods::convert_to_nat_int_t(env, end);
+            *output = { start, stop, true, !end.is_nil() && exclude_end };
+        } else {
+            *output = { IntegerMethods::convert_to_nat_int_t(env, operand), 0, false, false };
+        }
+        return 0;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_array_values_range_error(Env *env, const Args *args, size_t index, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        env->raise("RangeError", "{} out of range", (*args)[index].inspected(env));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_array_values_append(Env *env, const ArrayHandle *source, const ArrayHandle *destination, size_t start, size_t count, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        std::unique_lock<std::recursive_mutex> lock(g_gc_recursive_mutex);
+        if (!nat_rust_array_storage_append_padded(destination->storage, source->storage, start, count)) {
+            auto index = destination->storage->size() + count - 1;
+            lock.unlock();
+            env->raise("IndexError", "index {} too big", index);
+        }
+        return 0;
+    },
+        native_exception, payload);
+}
+
+Value ArrayObject::values_at(Env *env, Args &&args) {
+    auto *result = ArrayObject::create(args.size());
+    ArrayHandle source { this, &m_vector };
+    ArrayHandle destination { result, &result->m_vector };
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_array_values_at(env, &native_exception, &source, &destination, &args, args.size(), &payload);
+    Rust::unwrap(status, payload, native_exception);
+    return result;
+}
 
 enum class ArrayComparison : uint8_t { Equal,
     Eql,

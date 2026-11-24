@@ -195,7 +195,7 @@ fn slice_bounds(
     Ok(SliceBounds { start, count })
 }
 
-fn range_width(size: usize, start: i64, end: i64, inclusive: bool) -> i64 {
+pub(crate) fn range_width(size: usize, start: i64, end: i64, inclusive: bool) -> i64 {
     let end = if end < 0 { end.wrapping_add(size as i64) } else { end };
     // MRI forms the signed exclusive endpoint before clamping length.
     end.wrapping_add(i64::from(inclusive)).wrapping_sub(start).max(0)
@@ -705,6 +705,30 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_append(
         memcpy(storage.data.add(size).cast(), source_data.add(start).cast(), byte_len(count))
     };
     storage.size = new_size;
+}
+
+/// # Safety
+/// The buffers must be live and distinct. The destination must be exclusively
+/// accessible, and the source must not change during the copy.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_storage_append_padded(
+    destination: *mut ArrayStorage,
+    source: *const ArrayStorage,
+    start: usize,
+    count: usize,
+) -> bool {
+    let Some(size) = (unsafe { (*destination).len() }).checked_add(count) else {
+        return false;
+    };
+    if size > MAX_CAPACITY {
+        return false;
+    }
+    unsafe {
+        (*destination).grow(size);
+        nat_rust_array_storage_append(destination, source, start, count);
+        nat_rust_array_storage_resize(destination, size, Value::NIL);
+    }
+    true
 }
 
 /// # Safety
