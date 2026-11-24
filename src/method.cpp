@@ -1,4 +1,6 @@
 #include "natalie.hpp"
+#include "natalie/llvm_runtime.hpp"
+#include "natalie/rust_runtime.hpp"
 
 namespace Natalie {
 
@@ -59,41 +61,48 @@ Value Method::call(Env *env, Value self, Args &&args, Block *block) const {
     if (m_self)
         self = m_self.value();
 
-    auto call_fn = [&](Args &&args) {
+    auto with_calling_env = [&](auto invoke) {
         if (block && !block->calling_env()) {
             Defer clear_calling_env([&]() {
                 block->clear_calling_env();
             });
             block->set_calling_env(env);
-            return m_fn(&e, self, std::move(args), block);
-        } else {
-            return m_fn(&e, self, std::move(args), block);
+            return invoke();
         }
+        return invoke();
+    };
+    auto catches_return = [&](ExceptionObject *exception) {
+        if (m_break_point == -1)
+            return exception->local_jump_error_type() == LocalJumpErrorType::Return;
+        return m_break_point > 0 && exception->is_local_jump_error_with_break_point(m_break_point);
     };
 
-    // For a block converted to a method, catch any LocalJumpErrorType::Return
-    if (m_break_point == -1) {
-        try {
-            return call_fn(std::move(args));
-        } catch (ExceptionObject *exception) {
-            if (exception->local_jump_error_type() == LocalJumpErrorType::Return)
+    if (m_checked_fn) {
+        std::exception_ptr native_exception;
+        uint64_t payload;
+        auto status = with_calling_env([&] {
+            return m_checked_fn(&e, self, std::move(args), block, &native_exception, &payload);
+        });
+        if (status == Rust::Status::RubyException) {
+            auto exception = reinterpret_cast<ExceptionObject *>(payload);
+            if (catches_return(exception))
                 return exception->send(env, "exit_value"_s);
-            throw exception;
+        }
+        return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+    }
+
+    auto call_fn = [&] { return with_calling_env([&] { return m_fn(&e, self, std::move(args), block); }); };
+    if (m_break_point == -1 || m_break_point > 0) {
+        try {
+            return call_fn();
+        } catch (ExceptionObject *exception) {
+            if (catches_return(exception))
+                return exception->send(env, "exit_value"_s);
+            throw;
         }
     }
 
-    // For a regular method with a non-local jump, catch a LocalJumpError with matching breakpoint
-    if (m_break_point > 0) {
-        try {
-            return call_fn(std::move(args));
-        } catch (ExceptionObject *exception) {
-            if (exception->is_local_jump_error_with_break_point(m_break_point))
-                return exception->send(env, "exit_value"_s);
-            throw exception;
-        }
-    }
-
-    return call_fn(std::move(args));
+    return call_fn();
 }
 
 ArrayObject *Method::parameters_array(Env *env) const {

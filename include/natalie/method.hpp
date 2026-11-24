@@ -83,12 +83,16 @@ public:
         method->m_line = other->m_line;
         method->m_break_point = other->m_break_point;
         method->m_parameters = other->m_parameters;
+        method->m_checked_fn = other->m_checked_fn;
         method->set_original_method(other);
         return method;
     }
 
     MethodFnPtr fn() { return m_fn; }
-    void set_fn(MethodFnPtr fn) { m_fn = fn; }
+    void set_fn(MethodFnPtr fn, Block::CheckedFn checked_fn = nullptr) {
+        m_fn = fn;
+        m_checked_fn = checked_fn;
+    }
 
     bool has_env() const { return !!m_env; }
     Env *env() const { return m_env; }
@@ -135,6 +139,7 @@ private:
     ModuleObject *m_owner;
     LexicalScope *m_lexical_scope;
     MethodFnPtr m_fn;
+    Block::CheckedFn m_checked_fn { nullptr };
     Optional<Value> m_self {};
     int m_arity { 0 };
     int m_break_point { 0 };

@@ -227,14 +227,22 @@ extern "C" uint64_t nat_llvm_block_checked(Env *env, uint64_t self, LlvmCheckedF
     return llvm_proc(env, self, reinterpret_cast<intptr_t>(fn), arity, return_point, has_return, redo_point, parameters, file, line, true);
 }
 
-extern "C" void nat_llvm_define_method(Env *env, uint64_t target, const char *name, LlvmFn fn, int arity, const char *file, uint64_t line, int64_t return_point, const ParamDescriptor *parameters) {
+static void llvm_define_method(Env *env, uint64_t target, const char *name, intptr_t address, int arity, const char *file, uint64_t line, int64_t return_point, const ParamDescriptor *parameters, bool checked) {
     env->set_file(file);
     env->set_line(line);
     auto self = nat_llvm_unpack(target);
-    auto block = llvm_block(env, self, reinterpret_cast<intptr_t>(fn), arity, false, return_point, false, 0, parameters);
+    auto block = llvm_block(env, self, address, arity, false, return_point, false, 0, parameters, checked);
     Object::define_method(env, self, SymbolObject::intern(name), block);
     if (self == GlobalEnv::the()->main_obj())
         self.klass()->set_method_visibility(env, SymbolObject::intern(name), GlobalEnv::the()->top_level_method_visibility());
+}
+
+extern "C" void nat_llvm_define_method(Env *env, uint64_t target, const char *name, LlvmFn fn, int arity, const char *file, uint64_t line, int64_t return_point, const ParamDescriptor *parameters) {
+    llvm_define_method(env, target, name, reinterpret_cast<intptr_t>(fn), arity, file, line, return_point, parameters, false);
+}
+
+extern "C" void nat_llvm_define_method_checked(Env *env, uint64_t target, const char *name, LlvmCheckedFn fn, int arity, const char *file, uint64_t line, int64_t return_point, const ParamDescriptor *parameters) {
+    llvm_define_method(env, target, name, reinterpret_cast<intptr_t>(fn), arity, file, line, return_point, parameters, true);
 }
 
 extern "C" uint64_t nat_llvm_arg(Args *args, uint64_t index) {

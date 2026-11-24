@@ -754,6 +754,28 @@ class CompilerTest < Minitest::Test
     RUBY
   end
 
+  def test_checked_methods_preserve_returns_from_aliased_block_methods
+    code = <<~RUBY
+      def install(klass)
+        klass.define_method(:converted) do |value|
+          return value if value == :early
+          :normal
+        end
+        klass.alias_method(:renamed, :converted)
+      end
+
+      klass = Class.new
+      install(klass)
+      receiver = klass.new
+      p [receiver.converted(:early), receiver.renamed(:early), receiver.renamed(:other)]
+    RUBY
+    assert_program(code, "[:early, :early, :normal]\n")
+    ir, stderr, status = run_cli('--emit-llvm', '-e', code)
+    assert status.success?, stderr
+    assert_includes ir, 'call void @nat_llvm_define_method_checked'
+    assert_match(/define internal i32 @fn\w*\(ptr %env, i64 %self, ptr %args, ptr %block, ptr %outcome\)/, ir)
+  end
+
   def test_checked_calls_preserve_exits_through_forwarding_super_and_splatted_yield
     code = <<~RUBY
       class CheckedParent

@@ -39,7 +39,7 @@ Rust::Status Block::run_checked(Env *env, Args &&args, Block *block, std::except
 }
 
 void Block::copy_fn_pointer_to_method(Method *method) {
-    method->set_fn(m_fn);
+    method->set_fn(m_fn, m_checked_fn);
 }
 
 }
