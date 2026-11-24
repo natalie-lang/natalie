@@ -1246,49 +1246,8 @@ Rust::Status KernelModule::public_send_checked(Env *env, Value self, Args &&args
     return nat_rust_dynamic_send(env, nat_llvm_pack(self), &args, block, true, native_exception, payload);
 }
 
-// Keep these tags in sync with respond_to_method in Rust.
-enum class RespondToMethod : uint64_t {
-    Missing,
-    NonPublic,
-    Public,
-};
-
-extern "C" Rust::Status nat_rust_probe_respond_to(Env *env, uint64_t receiver, uint64_t name, ClassObject **lookup_class, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto self = nat_llvm_unpack(receiver);
-        auto *symbol = nat_llvm_unpack(name).to_symbol(env, Value::Conversion::Strict);
-        auto *klass = self.singleton_class();
-        if (!klass)
-            klass = self.klass();
-        *lookup_class = klass;
-        auto info = klass->find_method(env, symbol);
-        auto presence = !info.is_defined()                  ? RespondToMethod::Missing
-            : info.visibility() == MethodVisibility::Public ? RespondToMethod::Public
-                                                            : RespondToMethod::NonPublic;
-        return static_cast<uint64_t>(presence);
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_send_respond_to_hook(Env *env, uint64_t receiver, SymbolObject *hook, uint64_t name, bool include_all, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        Rust::CheckedExit exit;
-        auto result = nat_llvm_unpack(receiver).send(env, hook, Args { nat_llvm_unpack(name), bool_object(include_all) }, nullptr, &exit);
-        *payload = exit.status == Rust::Status::Ok ? nat_llvm_pack(result) : exit.payload;
-        return exit.status;
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_respond_to_missing(Env *env, uint64_t receiver, ClassObject *klass, uint64_t name, bool include_all, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        auto *hook = "respond_to_missing?"_s;
-        if (klass->find_method(env, hook).is_defined())
-            return nat_rust_send_respond_to_hook(env, receiver, hook, name, include_all, native_exception, payload);
-        *payload = FALSE_VALUE;
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
+extern "C" Rust::Status nat_rust_respond_to_missing_symbol(std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([] { return nat_llvm_pack("respond_to_missing?"_s); }, native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_respond_to(Env *, uint64_t receiver, uint64_t name, bool include_all, std::exception_ptr *, uint64_t *) noexcept;

@@ -1,6 +1,29 @@
 require_relative '../spec_helper'
 
 describe 'Object and module runtime behavior' do
+  it 'passes the coerced name and visibility flag to respond_to_missing?' do
+    probes = []
+    receiver = Object.new
+    receiver.define_singleton_method(:respond_to_missing?) do |name, include_all|
+      probes << [name, include_all]
+      true
+    end
+    receiver.singleton_class.class_eval { private def hidden = :hidden }
+    name = Object.new
+    conversions = []
+    name.define_singleton_method(:to_str) do
+      conversions << :called
+      'virtual'
+    end
+
+    receiver.respond_to?(name).should == true
+    receiver.respond_to?('virtual', :all).should == true
+    receiver.respond_to?('hidden').should == true
+    receiver.respond_to?(:hidden, true).should == true
+    conversions.should == [:called]
+    probes.should == [[:virtual, false], [:virtual, true], [:hidden, false]]
+  end
+
   it 'keeps the missing-method reason with the fiber that dispatched it' do
     receiver =
       Class

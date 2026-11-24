@@ -407,13 +407,14 @@ boundary.
   bound `Method` calls, including methods supplied by `method_missing`.
   Method-backed procs and `UnboundMethod#bind_call` use the same checked
   invocation.
-- Rust applies the visibility rules for `respond_to?` and invokes
-  `respond_to_missing?` through checked dispatch. Runtime probes also
-  preserve overridden `respond_to?` methods and the BasicObject fallback.
+- Rust shares its method probe between sends and `respond_to?`. It checks
+  visibility and passes the interned name and visibility flag to
+  `respond_to_missing?` on a traced argument frame. Runtime probes preserve
+  overridden `respond_to?` methods and the BasicObject fallback.
 - Missing-method dispatch uses a shared Rust path for heap objects and
   immediate values. It preserves their respective hook probes and forwards
-  exits from probes and handlers to checked callers. The native bridge
-  prepends the missing name while preserving keyword arguments and the block.
+  exits from probes and handlers to checked callers. Rust prepends the
+  missing name while preserving keyword arguments and the block.
   Rust selects the diagnostic wording and returns the prepared
   `NoMethodError` as a checked outcome. The default handler and the
   fallback without a handler share this path and propagate exits from

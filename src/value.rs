@@ -1,5 +1,5 @@
 use crate::{
-    args::Args,
+    args::{Args, ArgsSource},
     env::raise_prepared,
     hash_object::nat_rust_hash_ref,
     kernel_module::respond_to_method,
@@ -112,15 +112,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_send_respond_to_hook(
-        env: *mut c_void,
-        receiver: Value,
-        hook: *mut c_void,
-        name: Value,
-        include_all: bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_value_send(
         env: *mut c_void,
         receiver: Value,
@@ -200,17 +191,52 @@ enum SendResolution {
     Missing(MethodAccess),
 }
 
-unsafe fn resolve_send_method(
-    env: *mut c_void, receiver: Value, name: *mut c_void, minimum: c_int, caller: *const Value,
-    native_exception: *mut c_void,
-) -> RubyResult<SendResolution> {
-    let scope = unsafe { dispatch_class(receiver) };
+pub(crate) struct MethodProbe {
+    pub(crate) method: *mut c_void,
+    pub(crate) visibility: c_int,
+}
+
+/// # Safety
+///
+/// The environment, class, and interned method name must be live.
+pub(crate) unsafe fn probe_method(
+    env: *mut c_void, scope: *mut c_void, name: *mut c_void, native_exception: *mut c_void,
+) -> RubyResult<MethodProbe> {
     let mut detail = 0;
     let mut visibility = 0;
     let status = unsafe {
         nat_rust_lookup_send_method(env, scope, name, &mut visibility, native_exception, &mut detail)
     };
     let method = read_outcome(status, detail)? as *mut c_void;
+    Ok(MethodProbe { method, visibility })
+}
+
+/// # Safety
+///
+/// The environment, receiver, symbols and flag must remain live across the hook.
+pub(crate) unsafe fn call_respond_hook(
+    env: *mut c_void, receiver: Value, hook: Value, name: Value, include_all: bool,
+    native_exception: *mut c_void,
+) -> RubyResult<bool> {
+    let values = [name, Value::from_bool(include_all)];
+    let frame = unsafe { Args::push(&ArgsSource::tagged(&values), values.len(), false, native_exception) }?;
+    let mut result = 0;
+    let status = unsafe {
+        nat_rust_send_from_frame(
+            env, receiver, hook.to_bits() as *mut c_void, frame.start(), frame.len(), false,
+            core::ptr::null_mut(), native_exception, &mut result,
+        )
+    };
+    Ok(read_value_outcome(status, result)?.is_truthy())
+}
+
+unsafe fn resolve_send_method(
+    env: *mut c_void, receiver: Value, name: *mut c_void, minimum: c_int, caller: *const Value,
+    native_exception: *mut c_void,
+) -> RubyResult<SendResolution> {
+    let scope = unsafe { dispatch_class(receiver) };
+    let MethodProbe { method, visibility } = unsafe { probe_method(env, scope, name, native_exception) }?;
+    let mut detail = 0;
     let mut access = MethodAccess::Undefined;
     let status = unsafe {
         nat_rust_method_access(
@@ -364,14 +390,7 @@ pub(crate) unsafe extern "C" fn nat_rust_value_respond_to(
             // BasicObject can lack the Ruby-level respond_to? method.
             return unsafe { respond_to_method(env, receiver, name, include_all, native_exception) };
         }
-        let mut value = 0;
-        let status = unsafe {
-            nat_rust_send_respond_to_hook(
-                env, receiver, hook.to_bits() as *mut c_void, name, include_all,
-                native_exception, &mut value,
-            )
-        };
-        Ok(read_value_outcome(status, value)?.is_truthy())
+        unsafe { call_respond_hook(env, receiver, hook, name, include_all, native_exception) }
     })();
     unsafe { write_value_outcome(result.map(Value::from_bool), payload) }
 }

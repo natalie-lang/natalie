@@ -2,7 +2,8 @@ use crate::{
     args::Args,
     env::{current_exception, has_catch, raise_prepared},
     module_object::{define_copied_method, define_method_name, nat_rust_read_method_body, MethodBodyKind},
-    object::singleton_class,
+    object::{dispatch_class, singleton_class},
+    value::{call_respond_hook, probe_method},
     read_outcome, read_value_outcome, throw_catch_exception, write_value_outcome, Block, RubyExit,
     RubyResult, Status, Value,
 };
@@ -24,23 +25,7 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_probe_respond_to(
-        env: *mut c_void,
-        receiver: Value,
-        name: Value,
-        lookup_class: *mut *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_respond_to_missing(
-        env: *mut c_void,
-        receiver: Value,
-        lookup_class: *mut c_void,
-        name: Value,
-        include_all: bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
+    fn nat_rust_respond_to_missing_symbol(native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_take_send_name(
         env: *mut c_void,
         args: *mut c_void,
@@ -170,24 +155,21 @@ pub(crate) unsafe fn respond_to_method(
     include_all: bool,
     native_exception: *mut c_void,
 ) -> RubyResult<bool> {
-    const NON_PUBLIC: u64 = 1;
-    const PUBLIC: u64 = 2;
-
-    let mut klass = core::ptr::null_mut();
-    let mut payload = 0;
-    let status = unsafe {
-        nat_rust_probe_respond_to(env, receiver, name, &mut klass, native_exception, &mut payload)
-    };
-    let presence = read_outcome(status, payload)?;
-    if presence == PUBLIC || (include_all && presence == NON_PUBLIC) {
+    const PUBLIC: core::ffi::c_int = 2;
+    let symbol = unsafe { define_method_name(env, name, native_exception) }?;
+    let klass = unsafe { dispatch_class(receiver) };
+    let found = unsafe { probe_method(env, klass, symbol.to_bits() as *mut c_void, native_exception) }?;
+    if !found.method.is_null() && (found.visibility == PUBLIC || include_all) {
         return Ok(true);
     }
-    let status = unsafe {
-        nat_rust_respond_to_missing(
-            env, receiver, klass, name, include_all, native_exception, &mut payload,
-        )
-    };
-    Ok(read_value_outcome(status, payload)?.is_truthy())
+    let mut payload = 0;
+    let status = unsafe { nat_rust_respond_to_missing_symbol(native_exception, &mut payload) };
+    let hook = read_value_outcome(status, payload)?;
+    let handler = unsafe { probe_method(env, klass, hook.to_bits() as *mut c_void, native_exception) }?;
+    if handler.method.is_null() {
+        return Ok(false);
+    }
+    unsafe { call_respond_hook(env, receiver, hook, symbol, include_all, native_exception) }
 }
 
 /// # Safety
