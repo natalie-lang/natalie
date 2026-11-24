@@ -92,6 +92,7 @@ public:
 
     Optional<Value> const_get(SymbolObject *) const;
     Value const_get(Env *, Value, Optional<Value> = {});
+    static Rust::Status const_get_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value const_fetch(SymbolObject *) const;
     Value const_set(SymbolObject *, Value);
     Value const_set(SymbolObject *, MethodFnPtr, StringObject *);
@@ -241,6 +242,7 @@ public:
     }
 
 private:
+    Rust::Status const_get_path(Env *, Value, Optional<Value>, std::exception_ptr *, uint64_t *) noexcept;
     Constant *get_own_constant(SymbolObject *) const;
     ClassObject *as_class();
 

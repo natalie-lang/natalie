@@ -238,6 +238,9 @@ boundary.
 - Modules own Rust constant tables keyed by interned symbol identity.
   Included modules share their owner's table. A module copy gets its own
   table, with the original constant cells traced from both tables.
+- Rust walks the qualified path for `Module#const_get` and returns checked
+  exits from autoload and `const_missing`. The native bridge snapshots the
+  path bytes and handles coercion, diagnostics, and callbacks.
 - Hash defaults use an inline Rust payload in the C++ Hash cell. Rust copies
   the static value and proc together and traces both through the collector's
   visitor.

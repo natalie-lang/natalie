@@ -201,65 +201,103 @@ Constant *ModuleObject::get_constant(SymbolObject *name, ModuleObject **found_in
     return constant;
 }
 
-Value ModuleObject::const_get(Env *env, Value name, Optional<Value> inherited) {
-    bool is_symbol = name.is_symbol();
-    auto path = is_symbol ? name.as_symbol()->string() : name.to_str(env)->string();
-    bool inherit = !inherited || inherited->is_truthy();
-    Value value = this;
-    if (!is_symbol && path.size() >= 2 && path[0] == ':' && path[1] == ':') {
-        value = GlobalEnv::the()->Object();
-        path = path.size() == 2 ? String() : path.substring(2);
-    }
-
-    bool first = true;
-    for (;;) {
-        auto separator = is_symbol ? -1 : path.find("::");
-        auto part = separator == -1 ? path : (separator == 0 ? String() : path.substring(0, separator));
-        auto symbol = SymbolObject::intern(part);
+extern "C" Rust::Status nat_rust_intern_constant_component(Env *env, uint64_t name, const char *path, size_t remaining, size_t length, bool is_symbol, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto *symbol = SymbolObject::intern(path, length);
         if (!symbol->is_constant_name()) {
+            String part { path, length };
             if (is_symbol)
-                env->raise_name_error(name.as_symbol(), "wrong constant name {}", part);
-            env->raise_name_error(StringObject::create(path), "wrong constant name {}", part);
+                env->raise_name_error(nat_llvm_unpack(name).as_symbol(), "wrong constant name {}", part);
+            env->raise_name_error(StringObject::create(path, remaining), "wrong constant name {}", part);
         }
+        return reinterpret_cast<uintptr_t>(symbol);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_constant_path_scope(Env *env, uint64_t bits, uint64_t name, bool *is_module, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto value = nat_llvm_unpack(bits);
         if (!value.is_module())
-            env->raise("TypeError", "{} does not refer to class/module", name.inspected(env));
+            env->raise("TypeError", "{} does not refer to class/module", nat_llvm_unpack(name).inspected(env));
         auto scope = value.as_module();
-        ModuleObject *owner = nullptr;
-        auto lookup = [&]() -> Constant * {
-            std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-            if (!inherit)
-                return scope->get_constant(symbol, &owner);
-            bool include_object = first || scope == GlobalEnv::the()->Object() || scope == GlobalEnv::the()->BasicObject();
-            auto constant = scope->find_constant_in_class_hierarchy(symbol, include_object, &owner);
-            // A first-component lookup on a Module may fall back to Object;
-            // nested modules do not implicitly acquire top-level constants.
-            if (!constant && first && scope->type() == Type::Module)
-                constant = GlobalEnv::the()->Object()->find_constant_in_class_hierarchy(symbol, true, &owner);
-            return constant;
-        };
-        auto constant = lookup();
-        if (constant && constant->needs_load()) {
-            constant->autoload(env, scope, owner);
-            constant = lookup();
-        }
-        if (constant && constant->value()) {
-            // const_get permits private constants, while retaining warnings.
+        *is_module = scope->type() == Object::Type::Module;
+        return reinterpret_cast<uintptr_t>(scope);
+    },
+        native_exception, payload);
+}
+
+extern "C" Constant *nat_rust_find_constant_path_member(ModuleObject *, SymbolObject *, ModuleObject *, ModuleObject *, bool, bool, bool, ModuleObject **) noexcept;
+
+extern "C" Rust::Status nat_rust_probe_constant_path(ModuleObject *scope, SymbolObject *name, ModuleObject *object, ModuleObject *basic_object, bool inherit, bool first, bool is_module, ModuleObject **owner, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+        return reinterpret_cast<uintptr_t>(nat_rust_find_constant_path_member(scope, name, object, basic_object, inherit, first, is_module, owner));
+    },
+        native_exception, payload);
+}
+
+extern "C" bool nat_rust_constant_cell_needs_load(const Constant *constant) noexcept {
+    return constant->needs_load();
+}
+
+extern "C" Rust::Status nat_rust_run_path_autoload(Env *env, ModuleObject *scope, ModuleObject *owner, Constant *constant, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        constant->autoload(env, scope, owner);
+        *payload = NIL_VALUE;
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_read_constant_path_value(Env *env, ModuleObject *scope, SymbolObject *symbol, Constant *constant, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        if (auto value = constant ? constant->value() : Optional<Value> {}) {
             if (constant->is_deprecated()) {
                 if (scope == GlobalEnv::the()->Object())
-                    env->deprecation_warn("constant ::{} is deprecated", part);
+                    env->deprecation_warn("constant ::{} is deprecated", symbol->string());
                 else
-                    env->deprecation_warn("constant {}::{} is deprecated", scope->inspect_module(), part);
+                    env->deprecation_warn("constant {}::{} is deprecated", scope->inspect_module(), symbol->string());
             }
-            value = constant->value().value();
-        } else {
-            value = scope->send(env, "const_missing"_s, { symbol });
+            *payload = nat_llvm_pack(value.value());
+            return Rust::Status::Ok;
         }
-        if (separator == -1)
-            return value;
-        auto next = static_cast<size_t>(separator + 2);
-        path = next == path.size() ? String() : path.substring(next);
-        first = false;
-    }
+        Rust::CheckedExit exit;
+        auto value = scope->send(env, "const_missing"_s, { symbol }, nullptr, MethodVisibility::Private, {}, &exit);
+        *payload = exit.status == Rust::Status::Ok ? nat_llvm_pack(value) : exit.payload;
+        return exit.status;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_const_get_path(Env *, uint64_t, uint64_t, const char *, size_t, bool, bool, ModuleObject *, ModuleObject *, std::exception_ptr *, uint64_t *) noexcept;
+
+Rust::Status ModuleObject::const_get_path(Env *env, Value name, Optional<Value> inherited, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto is_symbol = name.is_symbol();
+        const auto path = is_symbol ? name.as_symbol()->string() : name.to_str(env)->string();
+        auto *global = GlobalEnv::the();
+        return nat_rust_const_get_path(env, nat_llvm_pack(this), nat_llvm_pack(name), path.c_str(), path.size(), is_symbol, !inherited || inherited->is_truthy(), global->Object(), global->BasicObject(), native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+Rust::Status ModuleObject::const_get_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_between(env, 1, 2);
+        Optional<Value> inherited;
+        if (args.size() == 2)
+            inherited = args[1];
+        return self.as_module()->const_get_path(env, args[0], inherited, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+Value ModuleObject::const_get(Env *env, Value name, Optional<Value> inherited) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = const_get_path(env, name, inherited, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value ModuleObject::const_fetch(SymbolObject *name) const {

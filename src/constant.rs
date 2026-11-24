@@ -1,7 +1,8 @@
 use crate::{
     instance_variables::{allocate, SymbolTable},
-    nat_rust_append_symbol, nat_rust_visit_cell, nat_rust_visit_value, read_outcome, write_outcome,
-    RubyResult, Status,
+    module_object::{nat_rust_find_in_constant_hierarchy, probe_constant},
+    nat_rust_append_symbol, nat_rust_visit_cell, nat_rust_visit_value, read_outcome,
+    read_value_outcome, write_outcome, write_value_outcome, RubyResult, Status,
 };
 use crate::value::Value;
 use core::ffi::c_void;
@@ -13,6 +14,170 @@ pub(crate) type Constants = SymbolTable<*mut c_void>;
 
 extern "C" {
     fn free(address: *mut c_void);
+    fn nat_rust_intern_constant_component(
+        env: *mut c_void,
+        name: Value,
+        path: *const u8,
+        remaining: usize,
+        length: usize,
+        is_symbol: bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_constant_path_scope(
+        env: *mut c_void,
+        value: Value,
+        name: Value,
+        is_module: *mut bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_probe_constant_path(
+        scope: *mut c_void,
+        name: *mut c_void,
+        object: *mut c_void,
+        basic_object: *mut c_void,
+        inherit: bool,
+        first: bool,
+        is_module: bool,
+        owner: *mut *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_constant_cell_needs_load(constant: *const c_void) -> bool;
+    fn nat_rust_run_path_autoload(
+        env: *mut c_void,
+        scope: *mut c_void,
+        owner: *mut c_void,
+        constant: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_read_constant_path_value(
+        env: *mut c_void,
+        scope: *mut c_void,
+        symbol: *mut c_void,
+        constant: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+}
+
+/// # Safety
+///
+/// The caller holds the native lookup lock and supplies live scopes and
+/// an interned name. The owner slot is writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_find_constant_path_member(
+    scope: *mut c_void,
+    name: *mut c_void,
+    object: *mut c_void,
+    basic_object: *mut c_void,
+    inherit: bool,
+    first: bool,
+    is_module: bool,
+    owner: *mut *mut c_void,
+) -> *mut c_void {
+    if !inherit {
+        return unsafe { probe_constant(scope, name, owner) };
+    }
+    let include_object = first || scope == object || scope == basic_object;
+    let (object_boundary, basic_boundary) =
+        if include_object { (null_mut(), null_mut()) } else { (object, basic_object) };
+    let constant = unsafe {
+        nat_rust_find_in_constant_hierarchy(scope, name, object_boundary, basic_boundary, owner)
+    };
+    if constant.is_null() && first && is_module {
+        return unsafe {
+            nat_rust_find_in_constant_hierarchy(object, name, null_mut(), null_mut(), owner)
+        };
+    }
+    constant
+}
+
+unsafe fn path_separator(path: *const u8, len: usize) -> Option<usize> {
+    let mut index = 0usize;
+    while index.wrapping_add(1) < len {
+        if unsafe { path.add(index).read() == b':' && path.add(index.wrapping_add(1)).read() == b':' } {
+            return Some(index);
+        }
+        index = index.wrapping_add(1);
+    }
+    None
+}
+
+/// # Safety
+///
+/// The path bytes come from a stable native snapshot that outlives callbacks.
+/// The environment, Ruby values, module handles and outcome slots are live.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_const_get_path(
+    env: *mut c_void,
+    receiver: Value,
+    name: Value,
+    mut path: *const u8,
+    mut remaining: usize,
+    is_symbol: bool,
+    inherit: bool,
+    object: *mut c_void,
+    basic_object: *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut value = receiver;
+        let mut first = true;
+        if !is_symbol && remaining >= 2 && unsafe { path.read() == b':' && path.add(1).read() == b':' } {
+            value = Value::from_bits(object as u64);
+            path = unsafe { path.add(2) };
+            remaining = remaining.wrapping_sub(2);
+        }
+        loop {
+            let separator = if is_symbol { None } else { unsafe { path_separator(path, remaining) } };
+            let length = separator.unwrap_or(remaining);
+            let mut result = 0;
+            let status = unsafe {
+                nat_rust_intern_constant_component(
+                    env, name, path, remaining, length, is_symbol, native_exception, &mut result,
+                )
+            };
+            let symbol = read_outcome(status, result)? as *mut c_void;
+            let mut is_module = false;
+            let status = unsafe {
+                nat_rust_constant_path_scope(env, value, name, &mut is_module, native_exception, &mut result)
+            };
+            let scope = read_outcome(status, result)? as *mut c_void;
+            let mut owner = null_mut();
+            let lookup = |owner: &mut *mut c_void| {
+                let mut result = 0;
+                let status = unsafe {
+                    nat_rust_probe_constant_path(
+                        scope, symbol, object, basic_object, inherit, first, is_module, owner,
+                        native_exception, &mut result,
+                    )
+                };
+                read_outcome(status, result).map(|constant| constant as *mut c_void)
+            };
+            let mut constant = lookup(&mut owner)?;
+            if !constant.is_null() && unsafe { nat_rust_constant_cell_needs_load(constant) } {
+                let status = unsafe {
+                    nat_rust_run_path_autoload(env, scope, owner, constant, native_exception, &mut result)
+                };
+                read_outcome(status, result)?;
+                constant = lookup(&mut owner)?;
+            }
+            let status = unsafe {
+                nat_rust_read_constant_path_value(env, scope, symbol, constant, native_exception, &mut result)
+            };
+            value = read_value_outcome(status, result)?;
+            let Some(separator) = separator else { return Ok(value) };
+            let consumed = separator.wrapping_add(2);
+            path = unsafe { path.add(consumed) };
+            remaining = remaining.wrapping_sub(consumed);
+            first = false;
+        }
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 #[no_mangle]

@@ -1965,6 +1965,46 @@ class CompilerTest < Minitest::Test
     end
   end
 
+  def test_const_get_keeps_its_path_and_returns_checked_callback_exits
+    code = <<~RUBY
+      require 'natalie/inline'
+      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
+      class DispatchProbe
+        __bind_static_method__ :checked_throw, :LlvmFixture_checked_throw
+      end
+
+      root = Module.new
+      nested = Module.new
+      nested.const_set(:Answer, :found)
+      path = String.new('Unknown::Answer')
+      root.define_singleton_method(:const_missing) do |name|
+        path.replace('Replaced')
+        GC.start
+        nested
+      end
+      p [root.const_get(path), path]
+
+      root.const_set(:Nested, nested)
+      def nested.const_missing(name)
+        throw :lookup, name
+      end
+      p catch(:lookup) {
+        [:checked, DispatchProbe.checked_throw(root, :const_get, 'Nested::Missing')]
+      }
+
+      name = Object.new
+      def name.to_str
+        throw :lookup, :coercion
+      end
+      p catch(:lookup) { [:checked, DispatchProbe.checked_throw(root, :const_get, name)] }
+    RUBY
+    assert_program(code, <<~OUTPUT)
+      [:found, "Replaced"]
+      [:checked, :Missing]
+      [:checked, :coercion]
+    OUTPUT
+  end
+
   def test_autoload_registration_survives_gc_and_is_deferred
     Dir.mktmpdir('natalie-llvm-autoload') do |dir|
       file = File.join(dir, 'lazy.rb')
