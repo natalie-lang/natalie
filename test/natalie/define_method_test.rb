@@ -9,6 +9,32 @@ describe 'define_singleton_method' do
 end
 
 describe 'define_method' do
+  it 'copies method bodies only to a compatible, mutable class' do
+    captured = :captured
+    parent = Class.new { define_method(:original) { |label:| [captured, label] } }
+    child = Class.new(parent)
+    bound = parent.new.method(:original)
+    unbound = parent.instance_method(:original)
+
+    child.define_method('from_method', bound).should == :from_method
+    child.define_method(:from_unbound, unbound).should == :from_unbound
+    GC.start
+    child.new.from_method(label: :bound).should == %i[captured bound]
+    child.new.from_unbound(label: :unbound).should == %i[captured unbound]
+
+    unrelated = Class.new
+    -> { unrelated.define_method(:foreign, unbound) }.should raise_error(TypeError, /must be a subclass/)
+    singleton = Object.new
+    def singleton.original
+      :singleton
+    end
+    -> { child.define_method(:foreign, singleton.method(:original)) }.should raise_error(TypeError, /singleton method/)
+
+    child.freeze
+    [bound, unbound].each { |body| -> { child.define_method(:rejected, body) }.should raise_error(FrozenError) }
+    child.instance_methods(false).should_not include(:rejected)
+  end
+
   it 'keeps the closure and original method alive through an alias' do
     build_receiver =
       lambda do

@@ -186,6 +186,9 @@ boundary.
 - Rust applies initializer visibility and installs `module_function` copies
   for native, block-backed, and copied method bodies. The bridge allocates
   and copies method cells and serializes method table updates.
+- Rust selects the body for `Module#define_method` and checks the owner of a
+  copied method against the receiving class. The bridge coerces names and
+  allocates the chosen method cell.
 - Method listings walk the same chain in Rust and select names by their
   effective visibility. Rust owns the symbol-keyed method tables, copies
   their entries, and traces their method cells. Included modules share the

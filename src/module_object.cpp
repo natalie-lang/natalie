@@ -1079,39 +1079,108 @@ bool ModuleObject::does_include_module(Env *env, Value module) {
     return nat_rust_ancestors_include(chain_super(), module.as_module());
 }
 
-Value ModuleObject::define_method(Env *env, Value name_value, Optional<Value> method_arg, Block *block) {
-    auto name = name_value.to_symbol(env, Value::Conversion::Strict);
-    if (method_arg) {
-        auto method_value = method_arg.value();
-        if (method_value.is_proc()) {
-            define_method(env, name, method_value.as_proc()->block());
-        } else {
-            Method *method;
-            if (method_value.is_method()) {
-                method = method_value.as_method()->method();
-            } else if (method_value.is_unbound_method()) {
-                method = method_value.as_unbound_method()->method();
-            } else {
-                env->raise("TypeError", "wrong argument type {} (expected Proc/Method/UnboundMethod)", method_value.klass()->inspect_module());
-            }
-            ModuleObject *owner = method->owner();
-            if (owner != this && owner->type() == Type::Class && !is_subclass_of(owner)) {
-                if (owner->as_class()->is_singleton())
-                    env->raise("TypeError", "can't bind singleton method to a different class");
-                else
-                    env->raise("TypeError", "bind argument must be a subclass of {}", owner->inspect_module());
-            }
-            // A Method body can carry a closure environment, source location,
-            // parameters, and alias origin. Copy all of it, not only its fn.
-            auto copy = Method::from_other(name->string(), this, method);
-            install_method_body(env, name, copy, definition_defaults().visibility);
-        }
-    } else if (block) {
-        define_method(env, name, block);
-    } else {
-        env->raise("ArgumentError", "tried to create Proc object without a block");
+extern "C" Rust::Status nat_rust_define_method_name(Env *env, uint64_t name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(nat_llvm_unpack(name).to_symbol(env, Value::Conversion::Strict));
+    },
+        native_exception, payload);
+}
+
+// Keep these tags in sync with src/module_object.rs.
+enum class MethodBodyKind : uint32_t {
+    Proc,
+    Method,
+    Invalid,
+};
+
+extern "C" MethodBodyKind nat_rust_read_method_body(uint64_t bits, void **body) noexcept {
+    auto source = nat_llvm_unpack(bits);
+    if (source.is_proc()) {
+        *body = source.as_proc()->block();
+        return MethodBodyKind::Proc;
     }
-    return name;
+    if (source.is_method()) {
+        *body = source.as_method()->method();
+        return MethodBodyKind::Method;
+    }
+    if (source.is_unbound_method()) {
+        *body = source.as_unbound_method()->method();
+        return MethodBodyKind::Method;
+    }
+    return MethodBodyKind::Invalid;
+}
+
+extern "C" ModuleObject *nat_rust_method_body_owner(Method *method, bool *is_class, bool *is_singleton) noexcept {
+    auto *owner = method->owner();
+    *is_class = owner->type() == Object::Type::Class;
+    *is_singleton = *is_class && static_cast<ClassObject *>(owner)->is_singleton();
+    return owner;
+}
+
+extern "C" Rust::Status nat_rust_method_body_inherits(ModuleObject *receiver, ModuleObject *owner, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return receiver->is_subclass_of(owner);
+    },
+        native_exception, payload);
+}
+
+enum class MethodBodyError : uint32_t {
+    Missing,
+    Invalid,
+    SingletonOwner,
+    ClassOwner,
+};
+
+extern "C" Rust::Status nat_rust_method_body_error(Env *env, uint64_t source, ModuleObject *owner, MethodBodyError error, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        switch (error) {
+        case MethodBodyError::Missing:
+            env->raise("ArgumentError", "tried to create Proc object without a block");
+        case MethodBodyError::Invalid:
+            env->raise("TypeError", "wrong argument type {} (expected Proc/Method/UnboundMethod)", nat_llvm_unpack(source).klass()->inspect_module());
+        case MethodBodyError::SingletonOwner:
+            env->raise("TypeError", "can't bind singleton method to a different class");
+        case MethodBodyError::ClassOwner:
+            env->raise("TypeError", "bind argument must be a subclass of {}", owner->inspect_module());
+        }
+        NAT_UNREACHABLE();
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_define_block_body(Env *env, uint64_t receiver, SymbolObject *name, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(nat_llvm_unpack(receiver).as_module()->define_method(env, name, block));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_define_copied_method(Env *env, uint64_t receiver, SymbolObject *name, Method *method, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto *module = nat_llvm_unpack(receiver).as_module();
+        module->assert_not_frozen(env, module);
+        auto *copy = Method::from_other(name->string(), module, method);
+        module->install_method_body(env, name, copy, module->definition_defaults().visibility);
+        return nat_llvm_pack(name);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_module_define_method(Env *, uint64_t receiver, uint64_t name, uint64_t source, bool has_source, Block *, std::exception_ptr *, uint64_t *) noexcept;
+
+Rust::Status ModuleObject::define_method_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_between(env, 1, 2);
+        return nat_rust_module_define_method(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), nat_llvm_pack(args.at(1, Value::nil())), args.size() == 2, block, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+Value ModuleObject::define_method(Env *env, Value name, Optional<Value> method_arg, Block *block) {
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = nat_rust_module_define_method(env, nat_llvm_pack(this), nat_llvm_pack(name), nat_llvm_pack(method_arg.value_or(Value::nil())), method_arg.has_value(), block, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 extern "C" Rust::ModuleEvalScope **nat_rust_module_eval_slot() noexcept {

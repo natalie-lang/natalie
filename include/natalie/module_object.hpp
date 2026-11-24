@@ -29,6 +29,8 @@ namespace Rust {
 
 using namespace TM;
 
+extern "C" Rust::Status nat_rust_define_copied_method(Env *, uint64_t, SymbolObject *, Method *, std::exception_ptr *, uint64_t *) noexcept;
+
 class ModuleObject : public Object {
 public:
     static ModuleObject *create() {
@@ -165,6 +167,7 @@ public:
     Value remove_class_variable(Env *, Value);
 
     Value define_method(Env *, Value, Optional<Value>, Block *);
+    static Rust::Status define_method_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     SymbolObject *define_method(Env *, SymbolObject *, LexicalScope *, MethodFnPtr, int, int, MethodVisibility, const ParamDescriptor * = nullptr, CheckedMethodFnPtr = nullptr);
     SymbolObject *define_method(Env *, SymbolObject *, LexicalScope *, MethodFnPtr, int, int = 0, const ParamDescriptor * = nullptr);
     SymbolObject *define_method(Env *, SymbolObject *, MethodFnPtr, int, int, MethodVisibility, const ParamDescriptor * = nullptr);
@@ -280,6 +283,7 @@ protected:
     Vector<IClassObject *> m_iclasses {};
     Rust::ModuleEvalDefaults &definition_defaults();
     void install_method_body(Env *, SymbolObject *, Method *, MethodVisibility);
+    friend Rust::Status nat_rust_define_copied_method(Env *, uint64_t, SymbolObject *, Method *, std::exception_ptr *, uint64_t *) noexcept;
     Rust::ModuleEvalDefaults m_definition_defaults { MethodVisibility::Public, false };
 };
 

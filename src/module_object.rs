@@ -30,7 +30,66 @@ pub(crate) struct ModuleEvalScope {
     defaults: ModuleEvalDefaults,
 }
 
+// Keep these tags in sync with MethodBodyKind and MethodBodyError in module_object.cpp.
+#[allow(dead_code)] // The native bridge produces these tags.
+#[repr(u32)]
+enum MethodBodyKind {
+    Proc,
+    Method,
+    Invalid,
+}
+
+#[repr(u32)]
+enum MethodBodyError {
+    Missing,
+    Invalid,
+    SingletonOwner,
+    ClassOwner,
+}
+
 extern "C" {
+    fn nat_rust_define_method_name(
+        env: *mut c_void,
+        name: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_read_method_body(source: Value, body: *mut *mut c_void) -> MethodBodyKind;
+    fn nat_rust_method_body_owner(
+        method: *mut c_void,
+        is_class: *mut bool,
+        is_singleton: *mut bool,
+    ) -> *mut c_void;
+    fn nat_rust_method_body_inherits(
+        receiver: *mut c_void,
+        owner: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_method_body_error(
+        env: *mut c_void,
+        source: Value,
+        owner: *mut c_void,
+        error: MethodBodyError,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_define_block_body(
+        env: *mut c_void,
+        receiver: Value,
+        name: *mut c_void,
+        block: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_define_copied_method(
+        env: *mut c_void,
+        receiver: Value,
+        name: *mut c_void,
+        method: *mut c_void,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_insert_method_body(
         env: *mut c_void,
         owner: Value,
@@ -82,6 +141,88 @@ extern "C" {
         module: *mut c_void,
         table: *mut *const c_void,
     ) -> *mut c_void;
+}
+
+unsafe fn define_copied_method(
+    env: *mut c_void,
+    receiver: Value,
+    name: *mut c_void,
+    method: *mut c_void,
+    native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let mut is_class = false;
+    let mut is_singleton = false;
+    let owner = unsafe { nat_rust_method_body_owner(method, &mut is_class, &mut is_singleton) };
+    let module = receiver.to_bits() as *mut c_void;
+    let mut result = 0;
+    if is_class && owner != module {
+        let status = unsafe {
+            nat_rust_method_body_inherits(module, owner, native_exception, &mut result)
+        };
+        if read_outcome(status, result)? == 0 {
+            let error = if is_singleton {
+                MethodBodyError::SingletonOwner
+            } else {
+                MethodBodyError::ClassOwner
+            };
+            let status = unsafe {
+                nat_rust_method_body_error(env, Value::NIL, owner, error, native_exception, &mut result)
+            };
+            return read_value_outcome(status, result);
+        }
+    }
+    let status = unsafe {
+        nat_rust_define_copied_method(env, receiver, name, method, native_exception, &mut result)
+    };
+    read_value_outcome(status, result)
+}
+
+/// # Safety
+///
+/// The environment, module, name, and any supplied method source or block
+/// must remain live across callbacks. Both outcome slots must be writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_module_define_method(
+    env: *mut c_void,
+    receiver: Value,
+    name: Value,
+    source: Value,
+    has_source: bool,
+    block: *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut result = 0;
+        let status = unsafe { nat_rust_define_method_name(env, name, native_exception, &mut result) };
+        let name = read_outcome(status, result)? as *mut c_void;
+        let mut body = block;
+        let error = if has_source {
+            match unsafe { nat_rust_read_method_body(source, &mut body) } {
+                MethodBodyKind::Proc => None,
+                MethodBodyKind::Method => {
+                    return unsafe { define_copied_method(env, receiver, name, body, native_exception) };
+                }
+                MethodBodyKind::Invalid => Some(MethodBodyError::Invalid),
+            }
+        } else if block.is_null() {
+            Some(MethodBodyError::Missing)
+        } else {
+            None
+        };
+
+        let status = if let Some(error) = error {
+            unsafe {
+                nat_rust_method_body_error(
+                    env, source, ptr::null_mut(), error, native_exception, &mut result,
+                )
+            }
+        } else {
+            unsafe { nat_rust_define_block_body(env, receiver, name, body, native_exception, &mut result) }
+        };
+        read_value_outcome(status, result)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 unsafe fn insert_method_body(
