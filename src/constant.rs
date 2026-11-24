@@ -1,4 +1,4 @@
-use crate::{read_outcome, write_outcome, RubyResult, Status};
+use crate::{nat_rust_visit_value, read_outcome, write_outcome, RubyResult, Status};
 use crate::value::Value;
 use core::ffi::c_void;
 
@@ -130,12 +130,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_visit_constant_value(
-        visitor: *mut c_void,
-        value: u64,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_remove_autoload(
         load: *mut c_void,
         native_exception: *mut c_void,
@@ -172,7 +166,7 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_constant(
     }
     match data.entry {
         ConstantEntry::Value(value) => unsafe {
-            nat_rust_visit_constant_value(visitor, value.to_bits(), native_exception, payload)
+            nat_rust_visit_value(visitor, value, native_exception, payload)
         },
         ConstantEntry::Autoload { block, path } => {
             let status =

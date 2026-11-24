@@ -1,4 +1,4 @@
-use crate::Value;
+use crate::{nat_rust_visit_value, Status, Value};
 use core::ffi::c_void;
 use core::mem::size_of;
 use core::ptr;
@@ -49,6 +49,30 @@ impl ArrayStorage {
             self.reserve(required.max(doubled));
         }
     }
+}
+
+/// # Safety
+///
+/// The descriptor and its initialized elements must stay live and unchanged
+/// during visitation. The visitor and outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_trace_array_storage(
+    storage: *const ArrayStorage,
+    visitor: *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let storage = unsafe { &*storage };
+    let mut index = 0;
+    while index < storage.size {
+        let value = unsafe { storage.data.add(index).read() };
+        let status = unsafe { nat_rust_visit_value(visitor, value, native_exception, payload) };
+        if !matches!(status, Status::Ok) {
+            return status;
+        }
+        index = index.wrapping_add(1);
+    }
+    Status::Ok
 }
 
 // Each mutable descriptor must be live and exclusively accessible during

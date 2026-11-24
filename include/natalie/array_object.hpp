@@ -208,12 +208,7 @@ public:
     Value values_at(Env *, Args &&);
     Value zip(Env *, Args &&, Block *);
 
-    virtual void visit_children(Visitor &visitor) const override final {
-        Object::visit_children(visitor);
-        for (auto val : m_vector) {
-            visitor.visit(val);
-        }
-    }
+    virtual void visit_children(Visitor &) const override final;
 
     virtual String dbg_inspect(int indent = 0) const override;
 

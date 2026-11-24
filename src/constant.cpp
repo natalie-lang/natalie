@@ -132,14 +132,6 @@ extern "C" Rust::Status nat_rust_visit_constant_cell(Cell::Visitor *visitor, con
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_visit_constant_value(Cell::Visitor *visitor, uint64_t bits, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        visitor->visit(nat_llvm_unpack(bits));
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
 void Constant::visit_children(Visitor &visitor) const {
     std::exception_ptr native_exception;
     uint64_t payload = NIL_VALUE;

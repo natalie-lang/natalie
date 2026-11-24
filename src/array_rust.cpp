@@ -12,6 +12,7 @@ extern "C" void nat_rust_array_storage_resize(ArrayStorage *, size_t, uint64_t) 
 extern "C" void nat_rust_array_storage_insert(ArrayStorage *, size_t, uint64_t) noexcept;
 extern "C" void nat_rust_array_storage_erase(ArrayStorage *, size_t, size_t) noexcept;
 extern "C" void nat_rust_array_storage_append(ArrayStorage *, const ArrayStorage *, size_t, size_t) noexcept;
+extern "C" Rust::Status nat_rust_trace_array_storage(const ArrayStorage *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
 static_assert(std::is_standard_layout_v<ArrayStorage>);
 static_assert(sizeof(ArrayStorage) == 2 * sizeof(size_t) + sizeof(Value *));
@@ -72,6 +73,14 @@ ArrayStorage ArrayStorage::slice(size_t offset, size_t count) const {
         return ArrayStorage {};
     auto remaining = m_size - offset;
     return ArrayStorage { m_data + offset, count == 0 ? remaining : std::min(count, remaining) };
+}
+
+void ArrayObject::visit_children(Visitor &visitor) const {
+    Object::visit_children(visitor);
+    std::exception_ptr native_exception;
+    uint64_t payload { 0 };
+    auto status = nat_rust_trace_array_storage(&m_vector, &visitor, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
 }
 
 extern "C" Rust::Status nat_rust_array_each(Env *, Block *, std::exception_ptr *, ArrayObject *, uint64_t *payload) noexcept;
