@@ -1,5 +1,5 @@
 use crate::args::nat_rust_argument_value;
-use crate::array_storage::{range_width, resolve_index, ArrayStorage, MAX_CAPACITY};
+use crate::array_storage::{nat_rust_array_storage_resize, range_width, resolve_index, ArrayStorage, MAX_CAPACITY};
 use crate::bsearch;
 use crate::env::ExceptionScope;
 use crate::{
@@ -1262,6 +1262,22 @@ impl ArrayHandle {
         Ok((handle, read_value_outcome(status, payload)?))
     }
 
+    fn copy(&self, native_exception: *mut c_void) -> RubyResult<Self> {
+        let mut copy = Self::null();
+        let mut payload = 0;
+        let status = unsafe { nat_rust_array_copy(self, &mut copy, native_exception, &mut payload) };
+        read_outcome(status, payload)?;
+        Ok(copy)
+    }
+
+    fn assert_mutable(&self, env: *mut c_void, native_exception: *mut c_void) -> RubyResult<()> {
+        let mut payload = 0;
+        let status = unsafe {
+            nat_rust_array_assert_mutable(env, self.owner, native_exception, &mut payload)
+        };
+        read_outcome(status, payload).map(|_| ())
+    }
+
     pub(crate) fn from_value(value: Value) -> Option<Self> {
         let mut handle = Self::null();
         unsafe { nat_rust_array_handle_from_value(value, &mut handle) }.then_some(handle)
@@ -2011,20 +2027,12 @@ pub(crate) unsafe extern "C" fn nat_rust_array_map(
 
     let mut block = unsafe { Block::new(env, block, native_exception) };
     let result = (|| {
-        let mut scratch = 0;
         if in_place {
-            let status = unsafe {
-                nat_rust_array_assert_mutable(env, array.owner, native_exception, &mut scratch)
-            };
-            read_outcome(status, scratch)?;
+            array.assert_mutable(env, native_exception)?;
             map_in_place(array, &mut block)?;
             Ok(Value::from_bits(array.owner as u64))
         } else {
-            let mut copy = ArrayHandle::null();
-            let status = unsafe {
-                nat_rust_array_copy(array, &mut copy, native_exception, &mut scratch)
-            };
-            read_outcome(status, scratch)?;
+            let copy = array.copy(native_exception)?;
             map(&copy, &mut block)?;
             Ok(Value::from_bits(copy.owner as u64))
         }
@@ -2032,7 +2040,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_map(
     unsafe { write_value_outcome(result, payload) }
 }
 
-fn filter(copy: &ArrayHandle, block: &mut Block, keep_truthy: bool) -> RubyResult<u64> {
+fn filter(copy: &ArrayHandle, block: &mut Block, keep_truthy: bool) -> RubyResult<usize> {
     let mut read = 0;
     let mut write = 0;
     // Callbacks can mutate the receiver, but only this function sees the copy.
@@ -2045,27 +2053,10 @@ fn filter(copy: &ArrayHandle, block: &mut Block, keep_truthy: bool) -> RubyResul
         }
         read = read.wrapping_add(1);
     }
-    Ok(write as u64)
+    Ok(write)
 }
 
-/// # Safety
-///
-/// The runtime must provide a live environment, block, and ArrayHandle for a private copy,
-/// initialized native exception storage, and writable storage for the payload.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_filter(
-    env: *mut c_void,
-    block: *mut c_void,
-    native_exception: *mut c_void,
-    copy: *const ArrayHandle,
-    keep_truthy: bool,
-    payload: *mut u64,
-) -> Status {
-    let mut block = unsafe { Block::new(env, block, native_exception) };
-    unsafe { write_outcome(filter(&*copy, &mut block, keep_truthy), payload) }
-}
-
-fn filter_in_place(array: &ArrayHandle, block: &mut Block, keep_truthy: bool) -> RubyResult<u64> {
+fn filter_in_place(array: &ArrayHandle, block: &mut Block, keep_truthy: bool) -> RubyResult<bool> {
     let mut read = 0;
     let mut write = 0;
     let outcome: RubyResult<()> = (|| {
@@ -2093,24 +2084,77 @@ fn filter_in_place(array: &ArrayHandle, block: &mut Block, keep_truthy: bool) ->
         };
         array.erase_range(block, write, read)?;
     }
-    outcome.map(|()| u64::from(changed))
+    outcome.map(|()| changed)
+}
+
+// Keep the discriminants in sync with ArrayFilter in the C++ bridge.
+#[repr(u8)]
+#[allow(dead_code)] // The native bindings supply the variants.
+pub(crate) enum ArrayFilter {
+    Select,
+    Reject,
+    SelectInPlace,
+    RejectInPlace,
+    KeepIf,
+    DeleteIf,
+}
+
+enum FilterReturn {
+    Copy,
+    SelfIfChanged,
+    AlwaysSelf,
 }
 
 /// # Safety
 ///
-/// The runtime must provide a live environment, block, and ArrayHandle, initialized
-/// native exception storage, and writable storage for the returned payload.
+/// The environment and array handle must stay live across callbacks. A
+/// non-null block must be live and both outcome slots must be valid.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_filter_in_place(
+pub(crate) unsafe extern "C" fn nat_rust_array_filter(
     env: *mut c_void,
     block: *mut c_void,
     native_exception: *mut c_void,
     array: *const ArrayHandle,
-    keep_truthy: bool,
+    operation: ArrayFilter,
     payload: *mut u64,
 ) -> Status {
+    let array = unsafe { &*array };
+    let (name, keep_truthy, result) = match operation {
+        ArrayFilter::Select => (c"select", true, FilterReturn::Copy),
+        ArrayFilter::Reject => (c"reject", false, FilterReturn::Copy),
+        ArrayFilter::SelectInPlace => (c"select!", true, FilterReturn::SelfIfChanged),
+        ArrayFilter::RejectInPlace => (c"reject!", false, FilterReturn::SelfIfChanged),
+        ArrayFilter::KeepIf => (c"keep_if", true, FilterReturn::AlwaysSelf),
+        ArrayFilter::DeleteIf => (c"delete_if", false, FilterReturn::AlwaysSelf),
+    };
+    if block.is_null() {
+        return unsafe {
+            nat_rust_array_enumerator(
+                env, array.owner, name.as_ptr(), true, native_exception, payload,
+            )
+        };
+    }
+
     let mut block = unsafe { Block::new(env, block, native_exception) };
-    unsafe { write_outcome(filter_in_place(&*array, &mut block, keep_truthy), payload) }
+    let outcome = (|| {
+        if matches!(result, FilterReturn::Copy) {
+            let copy = array.copy(native_exception)?;
+            let size = filter(&copy, &mut block, keep_truthy)?;
+            if size < copy.len() {
+                unsafe { nat_rust_array_storage_resize(copy.storage, size, Value::NIL) };
+            }
+            return Ok(Value::from_bits(copy.owner as u64));
+        }
+
+        array.assert_mutable(env, native_exception)?;
+        let changed = filter_in_place(array, &mut block, keep_truthy)?;
+        if changed || matches!(result, FilterReturn::AlwaysSelf) {
+            Ok(Value::from_bits(array.owner as u64))
+        } else {
+            Ok(Value::NIL)
+        }
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 fn compare(block: &mut Block, left: Value, right: Value) -> RubyResult<i64> {

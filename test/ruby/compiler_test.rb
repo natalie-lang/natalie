@@ -1002,6 +1002,40 @@ class CompilerTest < Minitest::Test
     RUBY
   end
 
+  def test_native_array_filters_compact_before_returning_a_checked_throw
+    code = <<~RUBY
+      require 'natalie/inline'
+      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
+      class DispatchProbe
+        __bind_static_method__ :checked_throw, :LlvmFixture_checked_throw
+      end
+
+      [:select, :filter, :reject, :select!, :filter!, :reject!, :keep_if, :delete_if].each do |method|
+        array = [0, 1, 2, 3]
+        keep_truthy = ![:reject, :reject!, :delete_if].include?(method)
+        result = catch(:target) do
+          value = DispatchProbe.checked_throw(array, method) do |item|
+            GC.start
+            throw :target, :stopped if item == 2
+            item == 0 ? !keep_truthy : keep_truthy
+          end
+          [:checked, value]
+        end
+        p [method, result, array]
+      end
+    RUBY
+    assert_program(code, <<~OUTPUT)
+      [:select, [:checked, :stopped], [0, 1, 2, 3]]
+      [:filter, [:checked, :stopped], [0, 1, 2, 3]]
+      [:reject, [:checked, :stopped], [0, 1, 2, 3]]
+      [:select!, [:checked, :stopped], [1, 2, 3]]
+      [:filter!, [:checked, :stopped], [1, 2, 3]]
+      [:reject!, [:checked, :stopped], [1, 2, 3]]
+      [:keep_if, [:checked, :stopped], [1, 2, 3]]
+      [:delete_if, [:checked, :stopped], [1, 2, 3]]
+    OUTPUT
+  end
+
   def test_native_array_traversal_returns_checked_block_exits
     code = <<~RUBY
       require 'natalie/inline'

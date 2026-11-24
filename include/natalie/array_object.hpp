@@ -137,7 +137,7 @@ public:
     Value concat(Env *, Args &&);
     Value cycle(Env *, Optional<Value>, Block *);
     Value delete_at(Env *, Value);
-    Value delete_if(Env *, Block *);
+    static Rust::Status delete_if_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value delete_item(Env *, Value, Block *);
     Value difference(Env *, Args &&);
     Value dig(Env *, Args &&);
@@ -163,7 +163,7 @@ public:
     Value intersection(Env *, Args &&);
     bool intersects(Env *, Value);
     Value join(Env *, Optional<Value>);
-    Value keep_if(Env *, Block *);
+    static Rust::Status keep_if_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value last(Env *, Optional<Value>);
     Value ltlt(Env *, Value);
     static Rust::Status map_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
@@ -181,16 +181,16 @@ public:
     Value rassoc(Env *, Value);
     Value ref(Env *, Value, Optional<Value> = {});
     Value refeq(Env *, Value, Value, Optional<Value> = {});
-    Value reject(Env *, Block *);
-    Value reject_in_place(Env *, Block *);
+    static Rust::Status reject_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status reject_in_place_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value reverse(Env *);
     static Rust::Status reverse_each_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value reverse_in_place(Env *);
     Value rindex(Env *, Optional<Value>, Block *);
     Value rotate(Env *, Optional<Value>);
     Value rotate_in_place(Env *, Optional<Value>);
-    Value select(Env *, Block *);
-    Value select_in_place(Env *, Block *);
+    static Rust::Status select_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status select_in_place_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value shift(Env *, Optional<Value>);
     Value slice_in_place(Env *, Value, Optional<Value>);
     Value sort(Env *, Block *);
