@@ -1340,6 +1340,16 @@ describe 'array' do
   end
 
   describe '#include?' do
+    it 'matches an identical object before dispatching equality' do
+      object = Object.new
+      object.define_singleton_method(:==) { |_| raise 'dispatched equality for an identical object' }
+      array = [object]
+
+      array.include?(object).should == true
+      array.index(object).should == 0
+      array.rindex(object).should == 0
+    end
+
     it 'returns true if the given item is present in the array' do
       [1, 2, 3].include?(3).should == true
       [1, 2, 3].include?(4).should == false
@@ -1794,6 +1804,19 @@ describe 'array' do
   end
 
   describe '#index' do
+    it 'checks elements appended by an equality callback' do
+      first = Object.new
+      array = [first]
+      first.define_singleton_method(:==) do |_|
+        array << :target
+        false
+      end
+
+      array.index(:target).should == 1
+      array.size.should == 2
+      array.first.should equal(first)
+    end
+
     specify do
       a = [1, 2, 3]
       a.index(2).should == 1
@@ -1943,6 +1966,32 @@ describe 'array' do
   end
 
   describe '#rindex' do
+    it 'stops if an equality callback removes the next index' do
+      last = Object.new
+      array = [0, 1, 2, 3, last]
+      last.define_singleton_method(:==) do |_|
+        array.pop(3)
+        false
+      end
+
+      array.rindex(1).should == nil
+      array.should == [0, 1]
+    end
+
+    it 'checks the new last unvisited index when the block shrinks the receiver' do
+      array = [0, 1, 2, 3, 4, 5]
+      seen = []
+      result =
+        array.rindex do |value|
+          seen << value
+          array.pop(4) if value == 5
+          value == 1
+        end
+
+      result.should == 1
+      seen.should == [5, 1]
+    end
+
     specify do
       a = [1, 2, 3]
       a.rindex(2).should == 1

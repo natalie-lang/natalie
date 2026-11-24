@@ -6,6 +6,13 @@ use crate::{
 use core::ffi::c_void;
 
 extern "C" {
+    fn nat_rust_array_equal(
+        env: *mut c_void,
+        element: Value,
+        needle: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_array_concat_operand(
         env: *mut c_void,
         destination: *mut c_void,
@@ -210,6 +217,77 @@ fn fetch(
         nat_rust_array_fetch_error(block.env, index, size, block.native_exception, &mut payload)
     };
     read_value_outcome(status, payload)
+}
+
+fn search_matches(block: &mut Block, element: Value, needle: Option<Value>) -> RubyResult<bool> {
+    let Some(needle) = needle else {
+        return Ok(block.run(&[element])?.is_truthy());
+    };
+    if element.to_bits() == needle.to_bits() {
+        return Ok(true);
+    }
+    let mut payload = 0;
+    let status = unsafe {
+        nat_rust_array_equal(block.env, element, needle, block.native_exception, &mut payload)
+    };
+    Ok(read_outcome(status, payload)? != 0)
+}
+
+fn find_index(
+    array: &ArrayHandle,
+    block: &mut Block,
+    needle: Option<Value>,
+    reverse: bool,
+) -> RubyResult<Value> {
+    let mut cursor = if reverse { array.len() } else { 0 };
+    loop {
+        let index = if reverse {
+            let Some(index) = cursor.checked_sub(1) else {
+                return Ok(Value::NIL);
+            };
+            index
+        } else {
+            cursor
+        };
+        let Some(element) = array.get(index) else {
+            return Ok(Value::NIL);
+        };
+        if search_matches(block, element, needle)? {
+            return Ok(Value::from_nonnegative_fixnum(index));
+        }
+        // Reverse block searches clamp the cursor after a resize. Equality
+        // searches stop if their next index has disappeared.
+        cursor = if reverse {
+            if needle.is_none() {
+                index.min(array.len())
+            } else {
+                index
+            }
+        } else {
+            index.wrapping_add(1)
+        };
+    }
+}
+
+/// # Safety
+///
+/// The environment and array must stay live. If the needle is null, the
+/// caller must supply a live block. Otherwise the needle points to a live
+/// tagged value. Both outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_find_index(
+    env: *mut c_void,
+    block: *mut c_void,
+    native_exception: *mut c_void,
+    array: *const ArrayHandle,
+    needle: *const Value,
+    reverse: bool,
+    payload: *mut u64,
+) -> Status {
+    let mut block = unsafe { Block::new(env, block, native_exception) };
+    let needle = unsafe { needle.as_ref() }.copied();
+    let outcome = find_index(unsafe { &*array }, &mut block, needle, reverse);
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 /// # Safety

@@ -547,6 +547,7 @@ struct ArrayHandle {
     ArrayStorage *storage;
 };
 
+extern "C" Rust::Status nat_rust_array_find_index(Env *, Block *, std::exception_ptr *, const ArrayHandle *, const uint64_t *needle, bool reverse, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_fetch(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t index, const uint64_t *default_value, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_each(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_each_index(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
@@ -559,6 +560,41 @@ extern "C" Rust::Status nat_rust_array_filter_in_place(Env *, Block *, std::exce
 extern "C" Rust::Status nat_rust_array_minmax(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_sort(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_sort_by(Env *, Block *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const ArrayHandle *, uint64_t *payload) noexcept;
+
+extern "C" Rust::Status nat_rust_array_equal(Env *env, uint64_t element, uint64_t needle, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_unpack(element).send(env, "=="_s, { nat_llvm_unpack(needle) }).is_truthy();
+    },
+        native_exception, payload);
+}
+
+Value ArrayObject::find_index(Env *env, Optional<Value> object, Block *block, bool search_reverse) {
+    if (object && block)
+        env->warn("given block not used");
+
+    ArrayHandle handle { this, &m_vector };
+    uint64_t needle = object ? nat_llvm_pack(object.value()) : 0;
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_array_find_index(env, block, &native_exception, &handle, object ? &needle : nullptr, search_reverse, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
+bool ArrayObject::include(Env *env, Value item) {
+    return !find_index(env, item, nullptr).is_nil();
+}
+
+Value ArrayObject::index(Env *env, Optional<Value> object, Block *block) {
+    if (!block && !object)
+        return send(env, "enum_for"_s, { "index"_s });
+    return find_index(env, object, block);
+}
+
+Value ArrayObject::rindex(Env *env, Optional<Value> object, Block *block) {
+    if (!block && !object)
+        return send(env, "enum_for"_s, { "rindex"_s });
+    return find_index(env, object, block, true);
+}
 
 extern "C" Rust::Status nat_rust_array_index_to_i64(Env *env, uint64_t index, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {

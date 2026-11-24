@@ -500,24 +500,6 @@ Value ArrayObject::dig(Env *env, Args &&args) {
     return val.send(env, dig, std::move(args));
 }
 
-bool ArrayObject::include(Env *env, Value item) {
-    if (size() == 0) {
-        return false;
-    } else {
-        for (auto &compare_item : *this) {
-            if (compare_item.send(env, "=="_s, { item }).is_truthy()) {
-                return true;
-            }
-        }
-        return false;
-    }
-}
-
-Value ArrayObject::index(Env *env, Optional<Value> object, Block *block) {
-    if (!block && !object) return send(env, "enum_for"_s, { "index"_s });
-    return find_index(env, object, block);
-}
-
 Value ArrayObject::_subjoin(Env *env, Value item, Value joiner) {
     if (item.is_string()) {
         return item.as_string();
@@ -1012,11 +994,6 @@ Value ArrayObject::union_of(Env *env, Args &&args) {
     return result;
 }
 
-Value ArrayObject::rindex(Env *env, Optional<Value> object, Block *block) {
-    if (!block && !object) return send(env, "enum_for"_s, { "rindex"_s });
-    return find_index(env, object, block, true);
-}
-
 Value ArrayObject::fetch_values(Env *env, Args &&args, Block *block) {
     const auto size = args.size();
     auto result = new ArrayObject { size };
@@ -1024,27 +1001,6 @@ Value ArrayObject::fetch_values(Env *env, Args &&args, Block *block) {
         result->push(fetch(env, args[i], {}, block));
     }
     return result;
-}
-
-Value ArrayObject::find_index(Env *env, Optional<Value> object, Block *block, bool search_reverse) {
-    if (object && block) env->warn("given block not used");
-    assert(size() <= NAT_INT_MAX);
-
-    auto length = static_cast<nat_int_t>(size());
-    for (nat_int_t i = 0; i < length; i++) {
-        nat_int_t index = search_reverse ? length - i - 1 : i;
-        auto item = m_vector[index];
-        if (object) {
-            if (item.send(env, "=="_s, { object.value() }).is_truthy())
-                return Value::integer(index);
-        } else {
-            auto result = block->run(env, { item }, nullptr);
-            length = static_cast<nat_int_t>(size());
-            if (result.is_truthy())
-                return Value::integer(index);
-        }
-    }
-    return Value::nil();
 }
 
 Value ArrayObject::none(Env *env, Args &&args, Block *block) {
