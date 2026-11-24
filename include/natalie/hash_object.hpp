@@ -223,6 +223,7 @@ private:
         DeleteIf,
         KeepIf };
     Value iterate(Env *, Block *, Iteration);
+    friend struct HashIterationHandle;
 
     struct Table {
         Table();

@@ -623,6 +623,11 @@ struct HashIterationHandle {
     HashKey *const *head;
     size_t *depth;
     size_t data_offset;
+
+    static HashIterationHandle from(HashObject *hash) {
+        auto *head = hash->m_key_list;
+        return { hash, &hash->m_key_list, &hash->m_iteration_depth, head ? head->data_offset() : 0 };
+    }
 };
 extern "C" Rust::Status nat_rust_hash_iterate(Env *, Block *, const HashIterationHandle *, bool pair_as_array, bool delete_truthy, std::exception_ptr *, uint64_t *) noexcept;
 
@@ -639,7 +644,7 @@ Value HashObject::iterate(Env *env, Block *block, Iteration iteration) {
         assert_not_frozen(env);
     if (!m_key_list)
         return this;
-    HashIterationHandle handle { this, &m_key_list, &m_iteration_depth, m_key_list->data_offset() };
+    auto handle = HashIterationHandle::from(this);
     std::exception_ptr native_exception;
     uint64_t payload;
     auto status = nat_rust_hash_iterate(env, block, &handle, iteration == Iteration::Each, iteration == Iteration::DeleteIf, &native_exception, &payload);
@@ -754,7 +759,7 @@ Value HashObject::to_h(Env *env, Block *block) {
     }
 
     auto copy = HashObject::create();
-    HashIterationHandle handle { this, &m_key_list, &m_iteration_depth, m_key_list ? m_key_list->data_offset() : 0 };
+    auto handle = HashIterationHandle::from(this);
     std::exception_ptr native_exception;
     uint64_t payload;
     auto status = nat_rust_hash_to_h(env, block, &handle, copy, &native_exception, &payload);
@@ -828,22 +833,22 @@ Value HashObject::merge(Env *env, Args &&args, Block *block) {
     return duplicate(env).as_hash()->merge_in_place(env, std::move(args), block);
 }
 
-Value HashObject::merge_in_place(Env *env, Args &&args, Block *block) {
-    this->assert_not_frozen(env);
+extern "C" Rust::Status nat_rust_hash_merge(Env *, Block *, HashObject *, const Args *, size_t, std::exception_ptr *, uint64_t *) noexcept;
 
-    for (size_t i = 0; i < args.size(); i++) {
-        for (auto node : *args[i].to_hash(env)) {
-            auto new_value = node.val();
-            if (block) {
-                auto old_value = get(env, node.key());
-                if (old_value) {
-                    Value args[3] = { node.key(), old_value.value(), new_value };
-                    new_value = block->run(env, Args(3, args), nullptr);
-                }
-            }
-            put(env, node.key(), new_value);
-        }
-    }
+extern "C" Rust::Status nat_rust_hash_merge_source(Env *env, uint64_t argument, HashIterationHandle *source, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        *source = HashIterationHandle::from(nat_llvm_unpack(argument).to_hash(env));
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+Value HashObject::merge_in_place(Env *env, Args &&args, Block *block) {
+    assert_not_frozen(env);
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_hash_merge(env, block, this, &args, args.size(), &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
     return this;
 }
 

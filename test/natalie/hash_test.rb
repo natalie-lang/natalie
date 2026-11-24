@@ -476,6 +476,29 @@ describe 'hash' do
       h.merge({ 2 => 2 }, { 3 => 3, 1 => 10 }).should == { 0 => 0, 1 => 10, 2 => 2, 3 => 3 }
       h.update({ 2 => 2 }, { 3 => 3, 1 => 10 }).should == { 0 => 0, 1 => 10, 2 => 2, 3 => 3 }
     end
+
+    it 'continues with surviving entries and later operands after a conflict suspends' do
+      source = { first: 2, removed: 3, last: String.new('held') }
+      later = { later: 4 }
+      original = { first: nil }
+      fiber =
+        Fiber.new do
+          original.merge(source, later) do |key, old, incoming|
+            [key, old].should == [:first, nil]
+            source.delete(:removed)
+            Fiber.yield(:paused)
+            incoming
+          end
+        end
+
+      fiber.resume.should == :paused
+      -> { source[:new] = 5 }.should raise_error(RuntimeError, "can't add a new key into hash during iteration")
+      GC.start
+      fiber.resume.should == { first: 2, last: 'held', later: 4 }
+      original.should == { first: nil }
+      source[:new] = 5
+      source.keys.should == %i[first last new]
+    end
   end
 
   describe 'merge!' do

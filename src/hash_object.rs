@@ -1,3 +1,4 @@
+use crate::args::nat_rust_argument_value;
 use crate::array_object::{fetch_into_array, nat_rust_array_pair};
 use crate::{
     nat_rust_visit_cell, nat_rust_visit_value, read_outcome, read_value_outcome, write_outcome, write_value_outcome,
@@ -491,6 +492,13 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+    fn nat_rust_hash_merge_source(
+        env: *mut c_void,
+        argument: Value,
+        source: *mut HashIterationHandle,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
 }
 
 // The handle and its owning Hash must stay live throughout the callbacks.
@@ -576,6 +584,58 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_to_h(
             read_outcome(status, payload).map(|_| ())
         })
     };
+    unsafe { write_outcome(result, payload) }
+}
+
+/// # Safety
+///
+/// The destination, environment, any non-null block, and the argument
+/// frame must stay live across Ruby calls. The frame has count elements.
+/// Both outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_merge(
+    env: *mut c_void,
+    block: *mut c_void,
+    destination: *mut c_void,
+    args: *const c_void,
+    count: usize,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let mut block = unsafe { Block::new(env, block, native_exception) };
+    let result = (|| {
+        let mut index = 0;
+        let mut payload = 0;
+        while index < count {
+            let argument = unsafe { nat_rust_argument_value(args, index) };
+            let mut source = core::mem::MaybeUninit::<HashIterationHandle>::uninit();
+            let status = unsafe {
+                nat_rust_hash_merge_source(
+                    env, argument, source.as_mut_ptr(), native_exception, &mut payload,
+                )
+            };
+            read_outcome(status, payload)?;
+            // Keep the bridge-written owner pointer alongside the cursor.
+            let source = unsafe { source.assume_init_ref() };
+            unsafe {
+                iterate(source, |key, incoming| {
+                    let value = if block.block.is_null() {
+                        incoming
+                    } else if let Some(previous) = lookup(env, destination, key, native_exception)? {
+                        block.run(&[key, previous, incoming])?
+                    } else {
+                        incoming
+                    };
+                    let status = nat_rust_hash_store_pair(
+                        env, destination, key, value, native_exception, &mut payload,
+                    );
+                    read_outcome(status, payload).map(|_| ())
+                })
+            }?;
+            index = index.wrapping_add(1);
+        }
+        Ok(0)
+    })();
     unsafe { write_outcome(result, payload) }
 }
 
