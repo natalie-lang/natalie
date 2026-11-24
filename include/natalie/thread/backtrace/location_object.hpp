@@ -3,35 +3,28 @@
 #include "natalie/forward.hpp"
 #include "natalie/object.hpp"
 #include "natalie/symbol_object.hpp"
+#include <cstddef>
 
 namespace Natalie {
 
 class Thread::Backtrace::LocationObject : public Object {
 public:
-    LocationObject()
-        : Object { Object::Type::ThreadBacktraceLocation, GlobalEnv::the()->Object()->const_fetch("Thread"_s).as_class()->const_fetch("Backtrace"_s).as_module()->const_fetch("Location"_s).as_class() } { }
-
-    LocationObject(ClassObject *klass)
-        : Object { Object::Type::ThreadBacktraceLocation, klass } { }
-
-    LocationObject(const String &source_location, const String &file, const size_t line)
-        : Object { Object::Type::ThreadBacktraceLocation, GlobalEnv::the()->Object()->const_fetch("Thread"_s).as_class()->const_fetch("Backtrace"_s).as_module()->const_fetch("Location"_s).as_class() }
-        , m_source_location { StringObject::create(source_location) }
-        , m_file { StringObject::create(file) }
-        , m_line { Value::integer(line) } { }
+    LocationObject();
+    LocationObject(ClassObject *klass);
+    LocationObject(const String &source_location, const String &file, size_t line);
+    LocationObject(const char *file, size_t file_len, const char *label, size_t label_len, size_t line);
 
     Value absolute_path(Env *) const;
     StringObject *inspect(Env *) const;
-    Value lineno() const { return m_line; }
-    Value path() const { return m_file; }
+    Value lineno() const;
+    Value path() const;
     StringObject *to_s() const;
 
     virtual void visit_children(Visitor &) const override;
 
 private:
-    StringObject *m_source_location { nullptr };
-    StringObject *m_file { nullptr };
-    Value m_line {};
+    // Capacity and alignment are checked by LocationData in Rust.
+    alignas(8) std::byte m_data[24];
 };
 
 }

@@ -192,6 +192,8 @@ boundary.
 - `caller` and `caller_locations` select a frame window in Rust before
   creating Ruby strings or locations. The bridge performs Ruby argument
   coercion.
+- Backtrace location cells store and trace their path, label, and line in
+  Rust. The bridge creates the Ruby strings directly from the frame bytes.
 - Rust orders lexical, namespace, and top-level constant searches and walks
   ancestor chains for inherited constants. The bridge owns table access,
   constant diagnostics, and autoload callback invocation. Rust removes an

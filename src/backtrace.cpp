@@ -91,12 +91,11 @@ extern "C" Rust::Status nat_rust_capture_backtrace_frame(void *data, const char 
 
 extern "C" Rust::Status nat_rust_append_backtrace_item(ArrayObject *array, const char *file, size_t file_len, const char *label, size_t label_len, size_t line, bool locations, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
-        String path { file, file_len };
-        String name { label, label_len };
-        if (locations)
-            array->push(new Thread::Backtrace::LocationObject { name, path, line });
-        else
-            array->push(StringObject::format("{}:{}:in '{}'", path, line, name));
+        if (locations) {
+            array->push(new Thread::Backtrace::LocationObject { file, file_len, label, label_len, line });
+        } else {
+            array->push(StringObject::format("{}:{}:in '{}'", String { file, file_len }, line, String { label, label_len }));
+        }
         return Rust::Status::Ok;
     },
         native_exception, payload);

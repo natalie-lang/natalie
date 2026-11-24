@@ -4,6 +4,8 @@ mod args;
 mod array_object;
 mod array_storage;
 mod backtrace;
+#[path = "thread/backtrace/location_object.rs"]
+mod backtrace_location;
 mod block;
 mod bsearch;
 mod constant;

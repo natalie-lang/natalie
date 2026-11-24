@@ -1,5 +1,21 @@
 require_relative '../spec_helper'
 
+describe 'Thread::Backtrace::Location' do
+  it 'retains its path, line, and label after collection' do
+    fiber =
+      Fiber.new do
+        line = __LINE__ + 1
+        location = caller_locations(0, 1).first
+        Fiber.yield(:paused)
+        [location.path, location.lineno == line, location.to_s.start_with?("#{__FILE__}:#{line}:in ")]
+      end
+
+    fiber.resume.should == :paused
+    GC.start
+    fiber.resume.should == [__FILE__, true, true]
+  end
+end
+
 describe 'caller frame selection' do
   it 'handles zero and nil lengths and checks numeric arguments before selecting frames' do
     %i[caller caller_locations].each do |name|
