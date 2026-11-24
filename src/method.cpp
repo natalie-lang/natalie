@@ -12,6 +12,19 @@ struct MethodArity {
 };
 
 extern "C" bool nat_rust_method_arity_matches(const ParamDescriptor *, size_t positional, size_t total, MethodArity *mismatch) noexcept;
+extern "C" Rust::Status nat_rust_method_parameters(const ParamDescriptor *, int arity, bool as_proc, ArrayObject *, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_push_parameter(ArrayObject *array, const char *kind, const char *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto pair = ArrayObject::create();
+        pair->push(SymbolObject::intern(kind));
+        if (name)
+            pair->push(SymbolObject::intern(name));
+        array->push(pair);
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
 
 extern "C" Rust::Status nat_rust_finish_method(Env *, int64_t, Rust::Status, uint64_t *, Rust::CheckedExit *, std::exception_ptr *) noexcept;
 
@@ -85,60 +98,12 @@ ArrayObject *Method::parameters_array(Env *env) const {
     return parameters_to_array(env, m_parameters, m_arity);
 }
 
-// When params is nullptr, synthesize from arity the way MRI does for
-// attr_reader/attr_writer/fixed-arity C methods.
 ArrayObject *parameters_to_array(Env *env, const ParamDescriptor *params, int arity, bool as_proc) {
     auto array = ArrayObject::create();
-    if (!params) {
-        if (arity < 0) {
-            auto rest = ArrayObject::create();
-            rest->push("rest"_s);
-            array->push(rest);
-        } else {
-            for (int i = 0; i < arity; ++i) {
-                auto pair = ArrayObject::create();
-                pair->push(as_proc ? "opt"_s : "req"_s);
-                array->push(pair);
-            }
-        }
-        return array;
-    }
-    for (auto *p = params; p->kind != ParamKind::End; ++p) {
-        auto pair = ArrayObject::create();
-        SymbolObject *kind_sym = nullptr;
-        switch (p->kind) {
-        case ParamKind::Req:
-            kind_sym = as_proc ? "opt"_s : "req"_s;
-            break;
-        case ParamKind::Opt:
-            kind_sym = "opt"_s;
-            break;
-        case ParamKind::Rest:
-            kind_sym = "rest"_s;
-            break;
-        case ParamKind::KeyReq:
-            kind_sym = "keyreq"_s;
-            break;
-        case ParamKind::Key:
-            kind_sym = "key"_s;
-            break;
-        case ParamKind::KeyRest:
-            kind_sym = "keyrest"_s;
-            break;
-        case ParamKind::NoKey:
-            kind_sym = "nokey"_s;
-            break;
-        case ParamKind::Block:
-            kind_sym = "block"_s;
-            break;
-        case ParamKind::End:
-            continue;
-        }
-        pair->push(kind_sym);
-        if (p->name)
-            pair->push(SymbolObject::intern(p->name));
-        array->push(pair);
-    }
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_method_parameters(params, arity, as_proc, array, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
     return array;
 }
 }

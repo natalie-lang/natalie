@@ -133,6 +133,8 @@ boundary.
   to the checked caller's exit slot in Rust. Rust also checks positional arity
   from the compiler's parameter table. The bridge collects required keyword
   names for diagnostics when the positional count is out of range.
+- Rust uses the same parameter table to reflect method and proc signatures.
+  The bridge creates the Ruby arrays and interns parameter names.
 - Use `RubyResult` for Rust operations that can raise or exit non-locally. Use
   `?` to propagate an exit and match it when the Ruby operation should handle
   it. The shared C++ capture helper turns exceptions into a status and payload

@@ -1,5 +1,5 @@
 use crate::{llvm_runtime::nat_rust_matches_jump, Status, Value};
-use core::ffi::{c_char, c_void};
+use core::ffi::{c_char, c_int, c_void, CStr};
 
 // Keep the layout in sync with Rust::CheckedExit in the native bridge.
 #[repr(C)]
@@ -23,6 +23,7 @@ const REQUIRED_KEYWORD: u8 = 4;
 const KEYWORD: u8 = 5;
 const KEYWORD_REST: u8 = 6;
 const NO_KEYWORDS: u8 = 7;
+const BLOCK: u8 = 8;
 
 #[repr(C)]
 pub(crate) struct MethodArity {
@@ -74,6 +75,13 @@ pub(crate) unsafe extern "C" fn nat_rust_method_arity_matches(
 }
 
 extern "C" {
+    fn nat_rust_push_parameter(
+        array: *mut c_void,
+        kind: *const c_char,
+        name: *const c_char,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_is_return_jump(exception: u64) -> bool;
     fn nat_rust_method_exit_value(
         env: *mut c_void,
@@ -81,6 +89,66 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+}
+
+/// # Safety
+///
+/// A non-null table must contain valid descriptors ending in END. Non-null
+/// names are live C strings. The result array and output slots must be live.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_method_parameters(
+    mut parameters: *const ParamDescriptor,
+    arity: c_int,
+    as_proc: bool,
+    array: *mut c_void,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let required = if as_proc { c"opt" } else { c"req" };
+    let push = |kind: &CStr, name: *const c_char| unsafe {
+        nat_rust_push_parameter(array, kind.as_ptr(), name, native_exception, payload)
+    };
+
+    // Fixed-arity native methods have no names. Variadic native methods
+    // reflect as one anonymous rest parameter.
+    if parameters.is_null() {
+        if arity < 0 {
+            return push(c"rest", core::ptr::null());
+        }
+        let mut remaining = arity;
+        while remaining > 0 {
+            let status = push(required, core::ptr::null());
+            if !matches!(status, Status::Ok) {
+                return status;
+            }
+            remaining = remaining.wrapping_sub(1);
+        }
+        return Status::Ok;
+    }
+
+    loop {
+        let descriptor = unsafe { &*parameters };
+        let kind = match descriptor.kind {
+            END => return Status::Ok,
+            REQUIRED => required,
+            OPTIONAL => c"opt",
+            REST => c"rest",
+            REQUIRED_KEYWORD => c"keyreq",
+            KEYWORD => c"key",
+            KEYWORD_REST => c"keyrest",
+            NO_KEYWORDS => c"nokey",
+            BLOCK => c"block",
+            _ => {
+                parameters = parameters.wrapping_add(1);
+                continue;
+            }
+        };
+        let status = push(kind, descriptor.name);
+        if !matches!(status, Status::Ok) {
+            return status;
+        }
+        parameters = parameters.wrapping_add(1);
+    }
 }
 
 /// # Safety

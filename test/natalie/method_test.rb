@@ -750,6 +750,12 @@ describe 'Method' do
   end
 end
 
+describe 'UnboundMethod#parameters' do
+  it 'reflects positional and keyword parameters in declaration order' do
+    method(:method_with_kwargs3).unbind.parameters.should == [%i[req a], %i[keyreq b], %i[key c]]
+  end
+end
+
 describe 'method taking a block as a proc' do
   def method1
     yield
