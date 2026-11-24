@@ -382,6 +382,9 @@ boundary.
 - Rust resolves literal byte matches and builds the three result strings for
   `String#partition` and `String#rpartition`. Regexp separators use the same
   checked search as scan, which supplies match offsets and updates `$~`.
+- `String#byteindex` and `String#byterindex` share the literal search and the
+  checked regexp search. Rust resolves offsets, checks their character
+  boundaries, and reads the current bytes after needle coercion.
 - Rust computes the retained byte range for both sides of string trimming
   from decoded codepoints and copies or compacts the retained bytes. The
   native bridge validates the encoding, allocates the output for copies, or

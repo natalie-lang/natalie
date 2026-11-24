@@ -841,6 +841,43 @@ describe 'string' do
     end
   end
 
+  describe 'string byte search' do
+    it 'checks character boundaries before looking at the pattern' do
+      string = 'éa'
+      %i[byteindex byterindex].each do |method|
+        -> { string.public_send(method, //, 1) }.should raise_error(IndexError)
+        -> { string.public_send(method, Object.new, 1) }.should raise_error(IndexError)
+        -> { string.public_send(method, Regexp.allocate, 0) }.should raise_error(TypeError, 'uninitialized Regexp')
+      end
+    end
+
+    it 'publishes zero-width regexp matches and clears an out-of-range match' do
+      string = 'éa'
+      string.byteindex(//, 2).should == 2
+      $~[0].should == ''
+      $~.begin(0).should == 1
+      string.byteindex('a', 99).should be_nil
+      $~.begin(0).should == 1
+      string.byteindex(//, 99).should be_nil
+      $~.should be_nil
+      string.byterindex(//, 99).should == 3
+      $~.begin(0).should == 2
+    end
+
+    it 'reads the live receiver after needle coercion shrinks it' do
+      %i[byteindex byterindex].each do |method|
+        string = +'éa'
+        needle = Object.new
+        needle.define_singleton_method(:to_str) do
+          GC.start
+          string.replace('x')
+          'x'
+        end
+        string.public_send(method, needle, 2).should == (method == :byteindex ? nil : 0)
+      end
+    end
+  end
+
   describe 'string partitioning' do
     it 'keeps short suffixes after a multi-byte or zero-width match' do
       'a<>z'.partition('<>').should == %w[a <> z]

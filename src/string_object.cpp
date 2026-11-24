@@ -657,106 +657,42 @@ bool StringObject::end_with(Env *env, Args &&args) const {
     return false;
 }
 
-static Value byteindex_regexp_needle(Env *env, const StringObject *haystack, RegexpObject *needle, OnigPosition offset, bool reverse = false) {
-    if (!EncodingObject::compatible(haystack, needle->pattern())) {
-        auto exception_class = fetch_nested_const({ "Encoding"_s, "CompatibilityError"_s }).as_class();
-        auto enc1 = needle->pattern()->encoding()->name()->string();
-        auto enc2 = haystack->encoding()->name()->string();
-        env->raise(exception_class, "incompatible encoding regexp match ({} regexp with {} string)", enc1, enc2);
-    }
+extern "C" Rust::Status nat_rust_byteindex_string(Env *, Env *, const StringObject *, uint64_t, uint64_t, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-    if (needle->pattern()->is_empty())
-        return Value::integer(offset);
-
-    OnigRegion *region = onig_region_new();
-
-    int result = needle->search(env, haystack, offset, region, ONIG_OPTION_NONE, reverse);
-
-    if (result == ONIG_MISMATCH) {
-        onig_region_free(region, true);
-        env->caller()->set_last_match(nullptr);
-        return Value::nil();
-    }
-
-    auto match = MatchDataObject::create(region, haystack, needle);
-    env->caller()->set_last_match(match);
-    auto byte_index = region->beg[0];
-    return Value::integer(byte_index);
+extern "C" Rust::Status nat_rust_coerce_byteindex_needle(Env *env, uint64_t needle, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(nat_llvm_unpack(needle).to_str2(env));
+    },
+        native_exception, payload);
 }
 
-static Value byteindex_string_needle(Env *env, const StringObject *haystack, StringObject *needle_obj, size_t offset, bool reverse = false) {
-    haystack->assert_compatible_string(env, needle_obj);
-    String needle = needle_obj->string();
-
-    if (reverse) {
-        if ((size_t)offset > haystack->bytesize())
-            return Value::nil();
-    } else {
-        if ((size_t)offset + needle.size() > haystack->bytesize())
-            return Value::nil();
-    }
-
-    if ((size_t)offset < haystack->bytesize() && !haystack->encoding()->is_valid_codepoint_boundary(haystack->string(), offset))
-        env->raise("IndexError", "offset {} does not land on character boundary", offset);
-
-    if (needle.is_empty())
-        return Value::integer(offset);
-
-    if (!reverse && (size_t)offset >= haystack->bytesize())
-        return Value::nil();
-
-    void *pointer = nullptr;
-    if (reverse) {
-        if (offset + needle.size() >= haystack->bytesize())
-            offset = haystack->bytesize() - needle.size();
-        for (ssize_t i = offset; i >= 0; i--) {
-            if (memcmp(haystack->c_str() + i, needle.c_str(), needle.size()) == 0) {
-                pointer = (void *)(haystack->c_str() + i);
-                break;
-            }
-        }
-    } else {
-        pointer = memmem(haystack->c_str() + offset, haystack->bytesize() - offset, needle.c_str(), needle.size());
-    }
-
-    if (!pointer)
-        return Value::nil();
-
-    auto result = (const char *)pointer - haystack->c_str();
-    return Value::integer(result);
+extern "C" Rust::Status nat_rust_check_byteindex_regexp(Env *env, const StringObject *haystack, uint64_t pattern, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto regexp = nat_llvm_unpack(pattern).as_regexp();
+        regexp->assert_initialized(env);
+        haystack->assert_valid_encoding(env);
+        auto needle = regexp->pattern();
+        if (!EncodingObject::compatible(haystack, needle))
+            env->raise(fetch_nested_const({ "Encoding"_s, "CompatibilityError"_s }).as_class(), "incompatible encoding regexp match ({} regexp with {} string)",
+                needle->encoding()->name()->string(), haystack->encoding()->name()->string());
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
 }
 
-Value StringObject::byteindex(Env *env, Value needle_obj, Optional<Value> offset_arg) const {
-    ssize_t offset = 0;
-    if (offset_arg)
-        offset = IntegerMethods::convert_to_native_type<ssize_t>(env, offset_arg.value());
-    if (offset < 0)
-        offset += bytesize();
-    if (offset < 0 || (size_t)offset > bytesize())
-        return Value::nil();
-
-    if (needle_obj.is_regexp())
-        return byteindex_regexp_needle(env, this, needle_obj.as_regexp(), offset);
-
-    auto needle = needle_obj.to_str2(env);
-    return byteindex_string_needle(env, this, needle, offset);
+static Value byteindex_string(Env *env, const StringObject *string, Value needle, Optional<Value> offset, bool reverse) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_byteindex_string(env, env->caller(), string, nat_llvm_pack(needle), nat_llvm_pack(offset.value_or(Value::nil())), offset.has_value(), reverse, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Value StringObject::byterindex(Env *env, Value needle_obj, Optional<Value> offset_arg) const {
-    ssize_t offset = bytesize();
-    if (offset_arg)
-        offset = IntegerMethods::convert_to_native_type<ssize_t>(env, offset_arg.value());
-    if (offset < 0)
-        offset += bytesize();
-    if (offset < 0)
-        return Value::nil();
-    offset = std::min((size_t)offset, bytesize());
+Value StringObject::byteindex(Env *env, Value needle, Optional<Value> offset) const {
+    return byteindex_string(env, this, needle, offset, false);
+}
 
-    if (needle_obj.is_regexp())
-        return byteindex_regexp_needle(env, this, needle_obj.as_regexp(), offset, true);
-
-    auto needle = needle_obj.to_str2(env);
-    return byteindex_string_needle(env, this, needle, offset, true);
+Value StringObject::byterindex(Env *env, Value needle, Optional<Value> offset) const {
+    return byteindex_string(env, this, needle, offset, true);
 }
 
 Value StringObject::index(Env *env, Value needle, Optional<Value> offset) const {
@@ -785,7 +721,7 @@ Value StringObject::index(Env *env, Value needle, size_t start) const {
 
 nat_int_t StringObject::index_int(Env *env, Value needle, size_t byte_start) const {
     if (needle.is_regexp()) {
-        // FIXME: use byteindex_regexp_needle shared code
+        // FIXME: share regexp search and match-state handling with byteindex
         auto regexp = needle.as_regexp();
         if (!EncodingObject::compatible(this, regexp->pattern())) {
             auto exception_class = fetch_nested_const({ "Encoding"_s, "CompatibilityError"_s }).as_class();
@@ -866,7 +802,7 @@ Value StringObject::rindex(Env *env, Value needle, size_t start) const {
 
 nat_int_t StringObject::rindex_int(Env *env, Value needle, size_t byte_start) const {
     if (needle.is_regexp()) {
-        // FIXME: use byteindex_regexp_needle shared code
+        // FIXME: share regexp search and match-state handling with byteindex
 
         auto needle_regexp = needle.as_regexp();
         if (!EncodingObject::compatible(this, needle_regexp->pattern())) {
