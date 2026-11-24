@@ -29,6 +29,7 @@ public:
     bool needs_load() const;
     StringObject *autoload_path() const;
     void autoload(Env *, Value, ModuleObject *);
+    Rust::Status autoload_checked(Env *, Value, ModuleObject *, std::exception_ptr *, uint64_t *) noexcept;
 
     virtual void visit_children(Visitor &visitor) const override;
 

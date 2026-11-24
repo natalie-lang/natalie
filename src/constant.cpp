@@ -80,10 +80,18 @@ struct AutoloadContext {
 };
 
 extern "C" Rust::Status nat_rust_autoload(AutoloadContext *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" void nat_rust_update_autoload_registration(Rust::Constants **, SymbolObject *, Constant *, bool restore) noexcept;
 
-extern "C" Rust::Status nat_rust_remove_autoload(AutoloadContext *load, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" bool nat_rust_constant_cell_has_value(const Constant *constant) noexcept {
+    return constant->value().has_value();
+}
+
+extern "C" Rust::Status nat_rust_update_autoload_table(AutoloadContext *load, bool restore, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
-        load->owner->remove_const(load->constant->name());
+        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+        auto &table = load->owner->constants_table();
+        nat_rust_update_autoload_registration(&table, load->constant->name(), load->constant, restore);
+        *payload = NIL_VALUE;
         return Rust::Status::Ok;
     },
         native_exception, payload);
@@ -92,30 +100,25 @@ extern "C" Rust::Status nat_rust_remove_autoload(AutoloadContext *load, std::exc
 extern "C" Rust::Status nat_rust_run_autoload(AutoloadContext *load, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         if (load->block)
-            load->block->run(load->env);
-        else {
-            assert(load->fn);
-            load->fn(load->env, load->self, {}, nullptr);
-        }
+            return load->block->run_checked(load->env, {}, nullptr, native_exception, payload);
+        assert(load->fn);
+        load->fn(load->env, load->self, {}, nullptr);
+        *payload = NIL_VALUE;
         return Rust::Status::Ok;
     },
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_restore_autoload(AutoloadContext *load, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        load->owner->restore_autoload_constant(load->constant);
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
+Rust::Status Constant::autoload_checked(Env *env, Value self, ModuleObject *owner, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    auto block = static_cast<Block *>(nat_rust_constant_block(m_data));
+    AutoloadContext load { this, owner, env, self, block, m_autoload_fn };
+    return nat_rust_autoload(&load, native_exception, payload);
 }
 
 void Constant::autoload(Env *env, Value self, ModuleObject *owner) {
-    auto block = static_cast<Block *>(nat_rust_constant_block(m_data));
-    AutoloadContext load { this, owner, env, self, block, m_autoload_fn };
     std::exception_ptr native_exception;
     uint64_t payload = NIL_VALUE;
-    auto status = nat_rust_autoload(&load, &native_exception, &payload);
+    auto status = autoload_checked(env, self, owner, &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
 }
 

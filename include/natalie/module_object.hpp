@@ -101,7 +101,6 @@ public:
 
     void remove_const(SymbolObject *);
     Value remove_const(Env *, Value);
-    void restore_autoload_constant(Constant *);
     Value constants(Env *, Optional<Value>) const;
     Value const_missing(Env *, Value);
 

@@ -242,12 +242,7 @@ extern "C" bool nat_rust_constant_cell_needs_load(const Constant *constant) noex
 }
 
 extern "C" Rust::Status nat_rust_run_path_autoload(Env *env, ModuleObject *scope, ModuleObject *owner, Constant *constant, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        constant->autoload(env, scope, owner);
-        *payload = NIL_VALUE;
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
+    return constant->autoload_checked(env, scope, owner, native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_read_constant_path_value(Env *env, ModuleObject *scope, SymbolObject *symbol, Constant *constant, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -418,16 +413,6 @@ void ModuleObject::remove_const(SymbolObject *name) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
     nat_rust_const_table_remove(m_constants, name);
-}
-
-void ModuleObject::restore_autoload_constant(Constant *constant) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    auto name = constant->name();
-    auto &table = constants_table();
-    // Roll back a provisional value and preserve any new registration.
-    auto replacement = nat_rust_const_table_get(table, name);
-    if (!replacement || replacement->value())
-        nat_rust_const_table_set(&table, name, constant);
 }
 
 Value ModuleObject::remove_const(Env *env, Value name) {

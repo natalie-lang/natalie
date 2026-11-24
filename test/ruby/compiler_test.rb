@@ -2056,6 +2056,46 @@ class CompilerTest < Minitest::Test
     end
   end
 
+  def test_autoload_preserves_a_replacement_registration_after_a_checked_throw
+    Dir.mktmpdir('natalie-llvm-autoload') do |dir|
+      original = File.join(dir, 'original.rb')
+      replacement = File.join(dir, 'replacement.rb')
+      File.write(original, <<~RUBY)
+        $autoload_attempts << :original
+        module LazySwitch
+          autoload :Answer, #{replacement.inspect}
+        end
+        GC.start
+        throw :autoload_exit, :original_exit
+      RUBY
+      File.write(replacement, '$autoload_attempts << :replacement; module LazySwitch; Answer = 42; end')
+      code = <<~RUBY
+        require 'natalie/inline'
+        require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
+        class DispatchProbe
+          __bind_static_method__ :checked_throw, :LlvmFixture_checked_throw
+        end
+
+        $autoload_attempts = []
+        module LazySwitch
+          autoload :Answer, #{original.inspect}
+        end
+        p catch(:autoload_exit) {
+          [:checked, DispatchProbe.checked_throw(LazySwitch, :const_get, :Answer)]
+        }
+        p LazySwitch.autoload?(:Answer) == #{replacement.inspect}
+        p LazySwitch::Answer
+        p $autoload_attempts
+      RUBY
+      assert_program(code, <<~OUTPUT)
+        [:checked, :original_exit]
+        true
+        42
+        [:original, :replacement]
+      OUTPUT
+    end
+  end
+
   def test_autoload_shares_require_state_and_preserves_caller_locals
     Dir.mktmpdir('natalie-llvm-autoload') do |dir|
       file = File.join(dir, 'shared.rb')

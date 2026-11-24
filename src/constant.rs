@@ -388,8 +388,10 @@ pub(crate) unsafe extern "C" fn nat_rust_constant_block(data: *const ConstantDat
 }
 
 extern "C" {
-    fn nat_rust_remove_autoload(
+    fn nat_rust_constant_cell_has_value(constant: *const c_void) -> bool;
+    fn nat_rust_update_autoload_table(
         load: *mut c_void,
+        restore: bool,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -398,11 +400,29 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_restore_autoload(
-        load: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
+}
+
+/// # Safety
+///
+/// The caller holds the native constant-table lock and supplies a live table
+/// slot, interned name, and the original autoload cell.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_update_autoload_registration(
+    table: *mut *mut Constants,
+    name: *mut c_void,
+    original: *mut c_void,
+    restore: bool,
+) {
+    let current_table = unsafe { table.read() };
+    if !restore {
+        unsafe { nat_rust_const_table_remove(current_table, name) };
+        return;
+    }
+    let replacement = unsafe { nat_rust_const_table_get(current_table, name) };
+    // Roll back a provisional value and preserve a new registration.
+    if replacement.is_null() || unsafe { nat_rust_constant_cell_has_value(replacement) } {
+        unsafe { nat_rust_const_table_set(table, name, original) };
+    }
 }
 
 /// # Safety
@@ -450,13 +470,13 @@ pub(crate) unsafe extern "C" fn nat_rust_autoload(
     let result = || -> RubyResult<u64> {
         let mut detail = 0;
         // Recursive lookup must no longer see this registration.
-        let status = unsafe { nat_rust_remove_autoload(load, native_exception, &mut detail) };
+        let status = unsafe { nat_rust_update_autoload_table(load, false, native_exception, &mut detail) };
         read_outcome(status, detail)?;
 
         let status = unsafe { nat_rust_run_autoload(load, native_exception, &mut detail) };
         let result = read_outcome(status, detail);
         if result.is_err() {
-            let status = unsafe { nat_rust_restore_autoload(load, native_exception, &mut detail) };
+            let status = unsafe { nat_rust_update_autoload_table(load, true, native_exception, &mut detail) };
             read_outcome(status, detail)?;
         }
         result

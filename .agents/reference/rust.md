@@ -228,9 +228,11 @@ boundary.
 - Rust probes constant tables directly for lexical, namespace, and top-level
   searches and walks ancestor chains for inherited constants. The bridge
   resolves the namespace and handles diagnostics and autoload callbacks.
-  Rust removes an autoload registration before running its callback and
-  requests rollback on an exit. The bridge checks for a replacement
-  registration and restores the original entry under the same lock.
+  Rust removes an autoload registration before running its callback. On a
+  checked exit it restores the original entry when the callback left a
+  provisional value, and preserves a replacement registration. The bridge
+  supplies the constant-table lock and invokes the checked Ruby block or
+  native function.
 - Constant entries place their Rust payload inline in a C++ GC cell. Rust
   initializes and drops the payload and traces its name, value, or autoload
   references through the collector's visitor. The C++ cell still provides
