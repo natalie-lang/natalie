@@ -8,7 +8,6 @@ namespace Natalie {
 
 extern "C" void nat_rust_hash_table_init(void *) noexcept;
 extern "C" void nat_rust_hash_table_drop(void *) noexcept;
-extern "C" void nat_rust_hash_table_move(void *, void *) noexcept;
 extern "C" void nat_rust_hash_table_clear(void *) noexcept;
 extern "C" size_t nat_rust_hash_table_len(const void *) noexcept;
 extern "C" size_t nat_rust_hash_table_capacity(const void *) noexcept;
@@ -23,6 +22,17 @@ struct HashTableHandle {
 
     static HashTableHandle from(HashObject *hash) {
         return { hash, hash->m_table.data, &hash->m_key_list, &hash->m_iteration_depth };
+    }
+};
+struct HashIterationHandle {
+    HashObject *owner;
+    HashKey *const *head;
+    size_t *depth;
+    size_t data_offset;
+
+    static HashIterationHandle from(HashObject *hash) {
+        auto *head = hash->m_key_list;
+        return { hash, &hash->m_key_list, &hash->m_iteration_depth, head ? head->data_offset() : 0 };
     }
 };
 extern "C" Rust::Status nat_rust_hash_table_lookup(Env *, const HashTableHandle *, uint64_t, bool remove, bool *found, std::exception_ptr *, uint64_t *) noexcept;
@@ -97,9 +107,11 @@ Value HashObject::ruby2_keywords_hash(Env *env, Value hash) {
 
 Value HashObject::compare_by_identity(Env *env) {
     assert_not_frozen(env);
-    set_comparing_by_identity(true);
-    this->rehash(env);
-    return this;
+    if (is_comparing_by_identity())
+        return this;
+    if (m_iteration_depth)
+        env->raise("RuntimeError", "compare_by_identity during iteration");
+    return rebuild(env, true);
 }
 
 bool HashObject::is_comparing_by_identity() const {
@@ -175,25 +187,23 @@ HashObject::HashObject(ClassObject *klass)
     nat_rust_hash_set_default(m_default, NIL_VALUE);
 }
 
+extern "C" Rust::Status nat_rust_hash_copy_entries(Env *, const HashIterationHandle *, const HashTableHandle *, bool omit_nil, std::exception_ptr *, uint64_t *) noexcept;
+
+void HashObject::copy_entries(Env *env, const HashObject &other, bool omit_nil) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    auto source = HashIterationHandle::from(const_cast<HashObject *>(&other));
+    auto destination = HashTableHandle::from(this);
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_hash_copy_entries(env, &source, &destination, omit_nil, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
+}
+
 HashObject::HashObject(Env *env, const HashObject &other)
     : Object { other } {
     set_comparing_by_identity(other.is_comparing_by_identity());
     nat_rust_hash_copy_default(m_default, other.m_default);
-    for (auto node : other) {
-        put(env, node.key(), node.val());
-    }
-}
-
-HashObject &HashObject::operator=(HashObject &&other) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    Object::operator=(std::move(other));
-    if (m_key_list)
-        nat_rust_hash_clear_links(m_key_list, m_key_list->data_offset());
-    nat_rust_hash_table_move(m_table.data, other.m_table.data);
-    m_key_list = other.m_key_list;
-    nat_rust_hash_copy_default(m_default, other.m_default);
-    other.m_key_list = nullptr;
-    return *this;
+    copy_entries(env, other);
 }
 
 extern "C" Rust::Status nat_rust_hash_call_default_proc(Env *env, HashObject *hash, uint64_t proc, uint64_t key, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -333,7 +343,8 @@ Value HashObject::square_new(Env *env, ClassObject *klass, Args &&args) {
         if (value.is_hash()) {
             auto hash = HashObject::create(env, *value.as_hash());
             nat_rust_hash_set_default(hash->m_default, NIL_VALUE);
-            hash->set_comparing_by_identity(false);
+            if (hash->is_comparing_by_identity())
+                hash->rebuild(env, false);
             hash->m_klass = klass;
             return hash;
         } else {
@@ -464,13 +475,27 @@ Value HashObject::refeq(Env *env, Value key, Value val) {
     return val;
 }
 
+extern "C" Rust::Status nat_rust_hash_rebuild(Env *, const HashIterationHandle *, const HashTableHandle *, const HashTableHandle *, std::exception_ptr *, uint64_t *) noexcept;
+
+Value HashObject::rebuild(Env *env, bool compare_by_identity) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    auto *scratch = HashObject::create();
+    scratch->set_comparing_by_identity(compare_by_identity);
+    auto source = HashIterationHandle::from(this);
+    auto receiver = HashTableHandle::from(this);
+    auto staged = HashTableHandle::from(scratch);
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_hash_rebuild(env, &source, &receiver, &staged, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
+    return this;
+}
+
 Value HashObject::rehash(Env *env) {
     assert_not_frozen(env);
-
-    auto copy = HashObject::create(env, *this);
-    HashObject::operator=(std::move(*copy));
-
-    return this;
+    if (m_iteration_depth)
+        env->raise("RuntimeError", "rehash during iteration");
+    return rebuild(env, is_comparing_by_identity());
 }
 
 Value HashObject::replace(Env *env, Value other) {
@@ -480,12 +505,10 @@ Value HashObject::replace(Env *env, Value other) {
     if (this == other_hash)
         return this;
 
-    set_comparing_by_identity(other_hash->is_comparing_by_identity());
-
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     clear(env);
-    for (auto node : *other_hash) {
-        put(env, node.key(), node.val());
-    }
+    set_comparing_by_identity(other_hash->is_comparing_by_identity());
+    copy_entries(env, *other_hash);
     nat_rust_hash_copy_default(m_default, other_hash->m_default);
     return this;
 }
@@ -518,17 +541,6 @@ Value HashObject::size(Env *env) const {
     return IntegerMethods::from_size_t(env, size());
 }
 
-struct HashIterationHandle {
-    HashObject *owner;
-    HashKey *const *head;
-    size_t *depth;
-    size_t data_offset;
-
-    static HashIterationHandle from(HashObject *hash) {
-        auto *head = hash->m_key_list;
-        return { hash, &hash->m_key_list, &hash->m_iteration_depth, head ? head->data_offset() : 0 };
-    }
-};
 extern "C" Rust::Status nat_rust_hash_compare_equal(Env *, const HashIterationHandle *, HashObject *, const RecursionFrame **, bool strict, std::exception_ptr *, uint64_t *) noexcept;
 
 bool HashObject::compare_equal(Env *env, Value other, bool strict) {
@@ -805,7 +817,6 @@ void HashObject::visit_children(Visitor &visitor) const {
     Rust::unwrap(status, payload, native_exception);
 }
 
-extern "C" Rust::Status nat_rust_hash_compact(Env *, const HashIterationHandle *, const HashTableHandle *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" bool nat_rust_hash_compact_in_place(const HashTableHandle *) noexcept;
 
 Value HashObject::compact(Env *env) {
@@ -813,12 +824,7 @@ Value HashObject::compact(Env *env) {
     auto *result = HashObject::create();
     nat_rust_hash_copy_default(result->m_default, m_default);
     result->set_comparing_by_identity(is_comparing_by_identity());
-    auto source = HashIterationHandle::from(this);
-    auto destination = HashTableHandle::from(result);
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_hash_compact(env, &source, &destination, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
+    result->copy_entries(env, *this, true);
     return result;
 }
 

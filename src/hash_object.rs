@@ -274,8 +274,7 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_table_drop(table: *mut HashTable) 
     unsafe { table.drop_in_place() };
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_hash_table_move(
+unsafe fn move_table(
     destination: *mut HashTable,
     source: *mut HashTable,
 ) {
@@ -1079,7 +1078,7 @@ unsafe fn probe(
 
 #[repr(C)]
 pub(crate) struct HashTableHandle {
-    _owner: *mut c_void,
+    owner: *mut c_void,
     table: *mut HashTable,
     head: *mut *mut c_void,
     iteration_depth: *const usize,
@@ -1251,19 +1250,21 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_table_put(
 /// # Safety
 ///
 /// The caller holds the collector lock. Both handles and both outcome
-/// slots must be valid. The destination is a separate, empty Hash.
+/// slots must be valid. The destination is empty and has the source's
+/// comparison mode.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_hash_compact(
+pub(crate) unsafe extern "C" fn nat_rust_hash_copy_entries(
     env: *mut c_void,
     source: &HashIterationHandle,
     destination: &HashTableHandle,
+    omit_nil: bool,
     native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
     let result = unsafe {
         walk_entries(source, |entry| {
             let value = (*entry).value;
-            if !value.is_nil() {
+            if !omit_nil || !value.is_nil() {
                 destination.insert_new(
                     env, (*entry).key, value, (*entry).hash, native_exception,
                 )?;
@@ -1272,6 +1273,45 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_compact(
         })
     };
     unsafe { write_outcome(result.map(u64::from), payload) }
+}
+
+/// # Safety
+///
+/// The caller holds the recursive collector lock. All handles and output
+/// slots stay live. The scratch table belongs to this call and starts empty.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_rebuild(
+    env: *mut c_void,
+    source: &HashIterationHandle,
+    receiver: &HashTableHandle,
+    scratch: &HashTableHandle,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let result = (|| {
+        unsafe {
+            iterate(source, |key, value| {
+                let mut payload = 0;
+                let status = nat_rust_hash_store_pair(
+                    env, scratch.owner, key, value, native_exception, &mut payload,
+                );
+                read_outcome(status, payload).map(|_| ())
+            })
+        }?;
+
+        // Install the rebuilt table only after all Ruby calls succeed.
+        unsafe {
+            let old_head = receiver.head.read();
+            if !old_head.is_null() {
+                nat_rust_hash_clear_links(old_head, receiver.data_offset());
+            }
+            move_table(receiver.table, scratch.table);
+            receiver.head.write(scratch.head.read());
+            scratch.head.write(core::ptr::null_mut());
+        }
+        Ok(0)
+    })();
+    unsafe { write_outcome(result, payload) }
 }
 
 /// # Safety

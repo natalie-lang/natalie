@@ -211,7 +211,8 @@ private:
 
     HashObject(Env *, const HashObject &);
 
-    HashObject &operator=(HashObject &&);
+    void copy_entries(Env *, const HashObject &, bool omit_nil = false);
+    Value rebuild(Env *, bool compare_by_identity);
 
     Optional<Value> key_lookup(Env *, Value, bool remove);
     bool store_entry(Env *, Value, Value, bool only_if_absent);

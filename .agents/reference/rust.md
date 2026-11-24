@@ -179,6 +179,8 @@ boundary.
   removing a key. The table owns its identity mode and mixes tagged
   identities for nonnumeric keys in that mode. The C++ Hash cell traces
   the entry list.
+- Hash copies reuse cached key hashes. Rehash recomputes them in a new
+  table and installs that table after all Ruby callbacks succeed.
 - Rust owns Array element buffer allocation, growth, copying, and movement.
   The descriptor is inline in the C++ Array cell. Rust visits only the
   initialized elements through the same checked visitor adapter as constants.

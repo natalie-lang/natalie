@@ -736,6 +736,41 @@ describe 'hash' do
     end
   end
 
+  it 'copies cached entries during dup and replace without calling key hash methods' do
+    key = Object.new
+    calls = 0
+    key.define_singleton_method(:hash) do
+      calls += 1
+      42
+    end
+    source = { key => :held }
+    calls = 0
+
+    source.dup.keys.should == [key]
+    {}.replace(source).keys.should == [key]
+    calls.should == 0
+  end
+
+  it 'keeps the original buckets when rebuilding raises after an earlier key' do
+    first = Object.new
+    second = Object.new
+    rebuilding = false
+    first.define_singleton_method(:hash) { rebuilding ? 43 : 42 }
+    second.define_singleton_method(:hash) do
+      raise 'from hash' if rebuilding
+      0
+    end
+    hash = { first => :first, second => :second }
+
+    rebuilding = true
+    -> { hash.rehash }.should raise_error(RuntimeError, 'from hash')
+    rebuilding = false
+    hash[first].should == :first
+    hash[second].should == :second
+    hash[:new] = true
+    hash.keys.should == [first, second, :new]
+  end
+
   describe '#compare_by_identity' do
     it 'rehashes and finds nil and boolean keys by their tagged identities' do
       hash = { nil => :nil_key, true => :true_key, false => :false_key }
