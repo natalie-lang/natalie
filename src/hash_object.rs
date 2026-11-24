@@ -1,5 +1,5 @@
 use crate::args::nat_rust_argument_value;
-use crate::array_object::{fetch_into_array, nat_rust_array_pair, store_value, ArrayHandle};
+use crate::array_object::{fetch_values, nat_rust_array_pair, store_value, ArrayHandle};
 use crate::{
     append_hash, box_hash, elements_equal, hash_as_i64, nat_rust_string_append_parts, nat_rust_string_create, nat_rust_visit_cell, nat_rust_visit_value,
     read_outcome, read_value_outcome, value_hash, with_comparison, with_hashing, with_inspection, write_outcome,
@@ -1744,25 +1744,23 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_fetch(
 
 /// # Safety
 ///
-/// All handles must stay live. The destination must be an initially empty
-/// Array owned by this call. The argument frame must have at least count
-/// elements. The native exception and outcome slots must be valid.
+/// All handles must stay live, and the argument frame must have at least
+/// count elements. The native exception and outcome slots must be valid.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_hash_fetch_values(
     env: *mut c_void,
     block: *mut c_void,
     native_exception: *mut c_void,
     hash: *mut c_void,
-    destination: *mut c_void,
     args: *const c_void,
     count: usize,
     payload: *mut u64,
 ) -> Status {
     let mut block = unsafe { Block::new(env, block, native_exception) };
     let result = unsafe {
-        fetch_into_array(destination, args, count, &mut block, |block, key| {
+        fetch_values(args, count, &mut block, |block, key| {
             fetch(hash, block, key, None)
         })
     };
-    unsafe { write_outcome(result, payload) }
+    unsafe { write_value_outcome(result, payload) }
 }

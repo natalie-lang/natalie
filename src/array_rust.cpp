@@ -778,7 +778,7 @@ extern "C" Rust::Status nat_rust_array_find_index(Env *, Block *, std::exception
 extern "C" Rust::Status nat_rust_array_delete(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t target, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_bsearch(Env *, Block *, std::exception_ptr *, const ArrayHandle *, bool return_index, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_fetch(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t index, const uint64_t *default_value, uint64_t *payload) noexcept;
-extern "C" Rust::Status nat_rust_array_fetch_values(Env *, Block *, std::exception_ptr *, const ArrayHandle *, ArrayObject *, const Args *, size_t count, uint64_t *payload) noexcept;
+extern "C" Rust::Status nat_rust_array_fetch_values(Env *, Block *, std::exception_ptr *, const ArrayHandle *, const Args *, size_t count, uint64_t *payload) noexcept;
 enum class ArrayTraversal : uint8_t {
     Each,
     EachIndex,
@@ -1069,24 +1069,30 @@ extern "C" Rust::Status nat_rust_array_fetch_error(Env *env, int64_t index, size
         native_exception, payload);
 }
 
-Value ArrayObject::fetch(Env *env, Value index, Optional<Value> default_value, Block *block) {
-    ArrayHandle handle { this, &m_vector };
+static Rust::Status fetch_array(Env *env, ArrayObject *array, Value index, Optional<Value> default_value, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    auto handle = ArrayHandle::from(array);
     uint64_t fallback = default_value ? nat_llvm_pack(default_value.value()) : 0;
+    return nat_rust_array_fetch(env, block, native_exception, &handle, nat_llvm_pack(index), default_value ? &fallback : nullptr, payload);
+}
+
+Value ArrayObject::fetch(Env *env, Value index, Optional<Value> default_value, Block *block) {
     std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_array_fetch(env, block, &native_exception, &handle, nat_llvm_pack(index), default_value ? &fallback : nullptr, &payload);
+    uint64_t payload = 0;
+    auto status = fetch_array(env, this, index, default_value, block, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Value ArrayObject::fetch_values(Env *env, Args &&args, Block *block) {
-    auto count = args.size();
-    auto *result = ArrayObject::create(count);
-    auto source = ArrayHandle::from(this);
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_array_fetch_values(env, block, &native_exception, &source, result, &args, count, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    return result;
+Rust::Status ArrayObject::fetch_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_between(env, 1, 2);
+        return fetch_array(env, self.as_array(), args[0], args.maybe_at(1), block, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+Rust::Status ArrayObject::fetch_values_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    auto source = ArrayHandle::from(self.as_array());
+    return nat_rust_array_fetch_values(env, block, native_exception, &source, &args, args.size(), payload);
 }
 
 extern "C" Rust::Status nat_rust_array_store(Env *env, ArrayObject *array, size_t index, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {

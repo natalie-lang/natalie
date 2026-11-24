@@ -273,6 +273,9 @@ boundary.
 - Array filtering shares that enumerator bridge. Rust selects the private
   copy or in-place path and compacts in-place results before propagating
   an early block exit.
+- Array and Hash `fetch` and `fetch_values` return checked fallback exits.
+  Rust allocates and fills the result array for `fetch_values` and returns
+  it only after all lookups succeed.
 - Array and Hash comparisons track the ordered pair and comparison method
   in a Rust stack frame. The current fiber holds the head pointer. Rust
   restores it when the comparison returns or propagates a Ruby exit.

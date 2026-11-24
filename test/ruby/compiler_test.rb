@@ -1002,6 +1002,45 @@ class CompilerTest < Minitest::Test
     RUBY
   end
 
+  def test_native_fetch_bindings_return_checked_exits
+    code = <<~RUBY
+      require 'natalie/inline'
+      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
+      class DispatchProbe
+        __bind_static_method__ :checked_throw, :LlvmFixture_checked_throw
+      end
+
+      [[[:first], 0, 9], [{ found: :first }, :found, :missing]].each do |receiver, present, missing|
+        single = catch(:target) do
+          result = DispatchProbe.checked_throw(receiver, :fetch, missing) do |key|
+            GC.start
+            throw :target, key
+          end
+          [:checked, result]
+        end
+        multiple = catch(:target) do
+          result = DispatchProbe.checked_throw(receiver, :fetch_values, present, missing) do |key|
+            GC.start
+            throw :target, key
+          end
+          [:checked, result]
+        end
+        p [single, multiple]
+      end
+
+      index = Object.new
+      def index.to_int
+        throw :target, :conversion
+      end
+      p catch(:target) { [:checked, DispatchProbe.checked_throw([:first], :fetch, index)] }
+    RUBY
+    assert_program(code, <<~OUTPUT)
+      [[:checked, 9], [:checked, 9]]
+      [[:checked, :missing], [:checked, :missing]]
+      [:checked, :conversion]
+    OUTPUT
+  end
+
   def test_hash_splat_propagates_a_checked_conversion_exit
     code = <<~'RUBY'
       payload = Object.new

@@ -158,7 +158,8 @@ public:
     bool lt(Env *, Value);
     Value except(Env *, Args &&);
     Value fetch(Env *, Value, Optional<Value> = {}, Block * = nullptr);
-    Value fetch_values(Env *, Args &&, Block *);
+    static Rust::Status fetch_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status fetch_values_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value hash(Env *);
     bool has_key(Env *, Value);
     bool has_value(Env *, Value);

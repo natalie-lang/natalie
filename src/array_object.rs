@@ -1829,37 +1829,35 @@ pub(crate) unsafe fn store_value(
 
 /// # Safety
 ///
-/// The destination must be a live, initially empty Array owned by this call.
-/// The argument frame must remain live with at least count elements.
-pub(crate) unsafe fn fetch_into_array(
-    destination: *mut c_void,
+/// The argument frame and block context must stay live across calls.
+/// The frame must have at least count elements.
+pub(crate) unsafe fn fetch_values(
     args: *const c_void,
     count: usize,
     block: &mut Block,
     mut fetch: impl FnMut(&mut Block, Value) -> RubyResult<Value>,
-) -> RubyResult<u64> {
+) -> RubyResult<Value> {
+    let (destination, result) = ArrayHandle::create(count, block)?;
     let mut index = 0;
     while index < count {
         let key = unsafe { nat_rust_argument_value(args, index) };
         let value = fetch(block, key)?;
-        unsafe { store_value(destination, block, index, value) }?;
+        destination.store(block, index, value)?;
         index = index.wrapping_add(1);
     }
-    Ok(0)
+    Ok(result)
 }
 
 /// # Safety
 ///
-/// All handles must stay live. The destination must be a distinct, initially
-/// empty Array owned by this call. The argument frame must have at least count
-/// elements. The native exception and outcome slots must be valid.
+/// All handles must stay live, and the argument frame must have at least
+/// count elements. The native exception and outcome slots must be valid.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_array_fetch_values(
     env: *mut c_void,
     block: *mut c_void,
     native_exception: *mut c_void,
     source: *const ArrayHandle,
-    destination: *mut c_void,
     args: *const c_void,
     count: usize,
     payload: *mut u64,
@@ -1867,11 +1865,11 @@ pub(crate) unsafe extern "C" fn nat_rust_array_fetch_values(
     let mut block = unsafe { Block::new(env, block, native_exception) };
     let source = unsafe { &*source };
     let result = unsafe {
-        fetch_into_array(destination, args, count, &mut block, |block, index| {
+        fetch_values(args, count, &mut block, |block, index| {
             fetch(source, block, index, None)
         })
     };
-    unsafe { write_outcome(result, payload) }
+    unsafe { write_value_outcome(result, payload) }
 }
 
 fn each(array: &ArrayHandle, block: &mut Block) -> RubyResult<()> {

@@ -148,7 +148,8 @@ public:
     bool eq(Env *, Value);
     bool eql(Env *, Value);
     Value fetch(Env *, Value, Optional<Value>, Block *);
-    Value fetch_values(Env *, Args &&, Block *);
+    static Rust::Status fetch_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status fetch_values_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value fill(Env *, Optional<Value>, Optional<Value>, Optional<Value>, Block *);
     Value first(Env *, Optional<Value>);
     Value flatten(Env *, Optional<Value>);
