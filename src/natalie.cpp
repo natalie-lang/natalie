@@ -1,6 +1,5 @@
 #include "natalie.hpp"
 #include "natalie/forward.hpp"
-#include "natalie/global_variable_info/access_hooks.hpp"
 #include "natalie/rust_runtime.hpp"
 #include "natalie/value.hpp"
 #include <algorithm>
@@ -467,7 +466,7 @@ Env *build_top_env() {
 
     Value _stdout = IoObject::create(STDOUT_FILENO, IoObject::FMODE_WRITABLE);
     env->global_set("$stdout"_s, _stdout);
-    GlobalEnv::the()->global_set_write_hook(env, "$stdout"_s, GlobalVariableAccessHooks::WriteHooks::set_stdout);
+    GlobalEnv::the()->global_set_write_hook(env, "$stdout"_s, Rust::WriteGlobalHook::Stdout);
     env->global_alias("$>"_s, "$stdout"_s);
     Object->const_set("STDOUT"_s, _stdout);
 
@@ -477,24 +476,24 @@ Env *build_top_env() {
     Object->const_set("STDERR"_s, _stderr);
 
     env->global_set("$/"_s, StringObject::create("\n", 1));
-    GlobalEnv::the()->global_set_write_hook(env, "$/"_s, GlobalVariableAccessHooks::WriteHooks::as_string_or_raise);
+    GlobalEnv::the()->global_set_write_hook(env, "$/"_s, Rust::WriteGlobalHook::StringOrNil);
     env->global_alias("$-0"_s, "$/"_s);
 
     env->global_set("$\\"_s, Value::nil());
-    GlobalEnv::the()->global_set_write_hook(env, "$\\"_s, GlobalVariableAccessHooks::WriteHooks::as_string_or_raise);
+    GlobalEnv::the()->global_set_write_hook(env, "$\\"_s, Rust::WriteGlobalHook::StringOrNil);
 
     env->global_set("$;"_s, Value::nil());
     env->global_alias("$-F"_s, "$;"_s);
-    GlobalEnv::the()->global_set_write_hook(env, "$;"_s, GlobalVariableAccessHooks::WriteHooks::deprecated);
+    GlobalEnv::the()->global_set_write_hook(env, "$;"_s, Rust::WriteGlobalHook::Deprecated);
 
     env->global_set("$,"_s, Value::nil());
-    GlobalEnv::the()->global_set_write_hook(env, "$,"_s, GlobalVariableAccessHooks::WriteHooks::as_string_or_raise_and_deprecated);
+    GlobalEnv::the()->global_set_write_hook(env, "$,"_s, Rust::WriteGlobalHook::DeprecatedString);
 
     env->global_set("$DEBUG"_s, Value::False());
     env->global_alias("$-d"_s, "$DEBUG"_s);
 
     env->global_set("$VERBOSE"_s, Value::False());
-    GlobalEnv::the()->global_set_write_hook(env, "$VERBOSE"_s, GlobalVariableAccessHooks::WriteHooks::set_verbose);
+    GlobalEnv::the()->global_set_write_hook(env, "$VERBOSE"_s, Rust::WriteGlobalHook::Verbose);
     env->global_alias("$-v"_s, "$VERBOSE"_s);
     env->global_alias("$-w"_s, "$VERBOSE"_s);
 
@@ -511,16 +510,16 @@ Env *build_top_env() {
     env->global_set("$?"_s, Value::nil(), true);
 
     env->global_set("$."_s, Value::integer(0));
-    GlobalEnv::the()->global_set_write_hook(env, "$."_s, GlobalVariableAccessHooks::WriteHooks::to_int);
+    GlobalEnv::the()->global_set_write_hook(env, "$."_s, Rust::WriteGlobalHook::ToInteger);
 
     env->global_set("$!"_s, Value::nil(), true);
     env->global_set("$@"_s, Value::nil());
     GlobalEnv::the()->global_set_read_hook(env, "$!"_s, true, Rust::ReadGlobalHook::LastException);
     GlobalEnv::the()->global_set_read_hook(env, "$@"_s, false, Rust::ReadGlobalHook::ExceptionBacktrace);
-    GlobalEnv::the()->global_set_write_hook(env, "$@"_s, GlobalVariableAccessHooks::WriteHooks::last_exception_backtrace);
+    GlobalEnv::the()->global_set_write_hook(env, "$@"_s, Rust::WriteGlobalHook::ExceptionBacktrace);
 
     GlobalEnv::the()->global_set_read_hook(env, "$~"_s, false, Rust::ReadGlobalHook::LastMatch);
-    GlobalEnv::the()->global_set_write_hook(env, "$~"_s, GlobalVariableAccessHooks::WriteHooks::last_match);
+    GlobalEnv::the()->global_set_write_hook(env, "$~"_s, Rust::WriteGlobalHook::LastMatch);
     GlobalEnv::the()->global_set_read_hook(env, "$`"_s, true, Rust::ReadGlobalHook::PreMatch);
     GlobalEnv::the()->global_set_read_hook(env, "$'"_s, true, Rust::ReadGlobalHook::PostMatch);
     GlobalEnv::the()->global_set_read_hook(env, "$+"_s, true, Rust::ReadGlobalHook::LastCapture);

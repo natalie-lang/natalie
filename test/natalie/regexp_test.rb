@@ -225,6 +225,20 @@ describe 'regexp' do
   end
 
   describe 'magic global variables' do
+    it 'clears match data and captures when assigned nil' do
+      matched = /(A)(B)/.match('AB')
+      $~ = matched
+      -> { $~ = 42 }.should raise_error(TypeError)
+      $~.should equal(matched)
+      $+.should == 'B'
+
+      $~ = nil
+      $~.should be_nil
+      $&.should be_nil
+      $+.should be_nil
+      $1.should be_nil
+    end
+
     it 'returns the last participating capture and the surrounding text' do
       'before AB after' =~ /(A)(B)(C)?/
       $+.should == 'B'

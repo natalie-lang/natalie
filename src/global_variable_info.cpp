@@ -6,13 +6,13 @@ namespace Natalie {
 
 using Rust::ReadGlobalHook;
 using Rust::Status;
+using Rust::WriteGlobalHook;
 
 extern "C" void nat_rust_init_global_data(void *, SymbolObject *, uint64_t, bool, bool) noexcept;
-extern "C" SymbolObject *nat_rust_global_name(const void *) noexcept;
 extern "C" bool nat_rust_global_is_readonly(const void *) noexcept;
 extern "C" bool nat_rust_global_stored_value(const void *, uint64_t *) noexcept;
 extern "C" void nat_rust_install_global_read_hook(void *, ReadGlobalHook) noexcept;
-extern "C" void nat_rust_install_global_write_hook(void *, uintptr_t) noexcept;
+extern "C" void nat_rust_install_global_write_hook(void *, WriteGlobalHook) noexcept;
 extern "C" Status nat_rust_visit_global_data(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" void *nat_rust_global_data(GlobalVariableInfo *info) noexcept {
@@ -47,10 +47,51 @@ extern "C" Status nat_rust_global_match_group(uint64_t matched, int group, std::
         native_exception, payload);
 }
 
-extern "C" Status nat_rust_call_global_write_hook(Env *env, GlobalVariableInfo *info, uintptr_t address, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" bool nat_rust_global_is_match_data(uint64_t value) noexcept {
+    return nat_llvm_unpack(value).is_match_data();
+}
+
+extern "C" void nat_rust_global_set_verbose(bool verbose) noexcept {
+    GlobalEnv::the()->set_verbose(verbose);
+}
+
+extern "C" Status nat_rust_global_warn_deprecated(Env *env, SymbolObject *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        env->deprecation_warn("'{}' is deprecated", name->string());
+        return Status::Ok;
+    },
+        native_exception, payload);
+}
+
+extern "C" Status nat_rust_global_to_integer(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
-        auto hook = reinterpret_cast<GlobalVariableInfo::write_hook_t>(address);
-        return nat_llvm_pack(hook(env, nat_llvm_unpack(value), *info));
+        return nat_llvm_pack(nat_llvm_unpack(value).to_int(env));
+    },
+        native_exception, payload);
+}
+
+extern "C" Status nat_rust_global_responds_to_write(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(bool_object(nat_llvm_unpack(value).respond_to(env, "write"_s)));
+    },
+        native_exception, payload);
+}
+
+extern "C" Status nat_rust_global_write_error(Env *env, SymbolObject *name, WriteGlobalHook hook, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Status {
+        switch (hook) {
+        case WriteGlobalHook::StringOrNil:
+        case WriteGlobalHook::DeprecatedString:
+            env->raise("TypeError", "value of {} must be String", name->string());
+        case WriteGlobalHook::LastMatch:
+            env->raise("TypeError", "wrong argument type {} (expected MatchData)", nat_llvm_unpack(value).klass()->inspect_module());
+        case WriteGlobalHook::Stdout:
+            env->raise("TypeError", "$stdout must have write method, {} given", nat_llvm_unpack(value).klass()->inspect_module());
+        case WriteGlobalHook::ExceptionBacktrace:
+            env->raise("ArgumentError", "$! not set");
+        default:
+            abort();
+        }
     },
         native_exception, payload);
 }
@@ -63,16 +104,12 @@ bool GlobalVariableInfo::is_readonly() const {
     return nat_rust_global_is_readonly(m_data);
 }
 
-const String &GlobalVariableInfo::name() const {
-    return nat_rust_global_name(m_data)->string();
-}
-
 void GlobalVariableInfo::set_read_hook(ReadGlobalHook hook) {
     nat_rust_install_global_read_hook(m_data, hook);
 }
 
-void GlobalVariableInfo::set_write_hook(write_hook_t hook) {
-    nat_rust_install_global_write_hook(m_data, hook ? reinterpret_cast<uintptr_t>(hook) : 0);
+void GlobalVariableInfo::set_write_hook(WriteGlobalHook hook) {
+    nat_rust_install_global_write_hook(m_data, hook);
 }
 
 void GlobalVariableInfo::visit_children(Visitor &visitor) const {

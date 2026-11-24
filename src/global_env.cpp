@@ -123,7 +123,7 @@ void GlobalEnv::global_set_read_hook(Env *env, SymbolObject *name, bool readonly
     info->set_read_hook(read_hook);
 }
 
-void GlobalEnv::global_set_write_hook(Env *env, SymbolObject *name, GlobalVariableInfo::write_hook_t write_hook) {
+void GlobalEnv::global_set_write_hook(Env *env, SymbolObject *name, Rust::WriteGlobalHook write_hook) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
     auto info = nat_rust_global_info(m_global_variables, name);

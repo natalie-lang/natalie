@@ -89,7 +89,7 @@ public:
     Value global_alias(Env *, SymbolObject *, SymbolObject *);
     ArrayObject *global_list(Env *);
     void global_set_read_hook(Env *, SymbolObject *, bool, Rust::ReadGlobalHook);
-    void global_set_write_hook(Env *, SymbolObject *, GlobalVariableInfo::write_hook_t);
+    void global_set_write_hook(Env *, SymbolObject *, Rust::WriteGlobalHook);
 
     bool is_verbose() const { return m_verbose; }
     void set_verbose(const bool verbose) { m_verbose = verbose; }

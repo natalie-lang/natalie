@@ -24,21 +24,31 @@ namespace Rust {
         LastCapture,
         WholeMatch,
     };
+
+    // Keep this in sync with WriteHook in src/global_variable_info/write_hooks.rs.
+    enum class WriteGlobalHook : uint8_t {
+        None,
+        StringOrNil,
+        DeprecatedString,
+        Deprecated,
+        ToInteger,
+        LastMatch,
+        Stdout,
+        Verbose,
+        ExceptionBacktrace,
+    };
 }
 
 class GlobalVariableInfo : public Cell {
 public:
-    using write_hook_t = Value (*)(Env *, Value, GlobalVariableInfo &);
-
     GlobalVariableInfo(SymbolObject *name, Optional<Value> value, bool readonly);
     GlobalVariableInfo(const GlobalVariableInfo &) = delete;
     GlobalVariableInfo &operator=(const GlobalVariableInfo &) = delete;
 
     bool is_readonly() const;
-    const String &name() const;
 
     void set_read_hook(Rust::ReadGlobalHook);
-    void set_write_hook(write_hook_t);
+    void set_write_hook(Rust::WriteGlobalHook);
 
     virtual void visit_children(Visitor &visitor) const override final;
 
@@ -47,7 +57,7 @@ public:
 private:
     friend void *nat_rust_global_data(GlobalVariableInfo *) noexcept;
     // Capacity and alignment are checked by GlobalVariableData in Rust.
-    alignas(8) std::byte m_data[48];
+    alignas(8) std::byte m_data[32];
 };
 
 }

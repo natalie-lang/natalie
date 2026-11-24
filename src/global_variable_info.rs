@@ -1,29 +1,27 @@
 use crate::{
-    nat_rust_visit_cell, nat_rust_visit_value, read_outcome, read_value_outcome, write_outcome,
+    nat_rust_visit_cell, nat_rust_visit_value, read_outcome, write_outcome,
     RubyResult, Status, Value,
 };
 use core::ffi::c_void;
 
 mod read_hooks;
+mod write_hooks;
 use read_hooks::ReadHook;
+use write_hooks::WriteHook;
 
 struct GlobalVariableData {
     name: *mut c_void,
     value: Option<Value>,
     readonly: bool,
     read_hook: ReadHook,
-    write_hook: usize,
+    write_hook: WriteHook,
 }
 
-const _: () = assert!(core::mem::size_of::<GlobalVariableData>() <= 48);
+const _: () = assert!(core::mem::size_of::<GlobalVariableData>() <= 32);
 const _: () = assert!(core::mem::align_of::<GlobalVariableData>() <= 8);
 
 extern "C" {
     fn nat_rust_global_data(info: *mut c_void) -> *mut c_void;
-    fn nat_rust_call_global_write_hook(
-        env: *mut c_void, info: *mut c_void, hook: usize, value: Value,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_raise_global_readonly(
         env: *mut c_void, name: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -59,14 +57,11 @@ pub(crate) unsafe fn update_info(
     }
     let Some(value) = value else { return Ok(()) };
     let hook = unsafe { (*data).write_hook };
-    if hook == 0 {
+    if matches!(hook, WriteHook::None) {
         unsafe { (*data).value = Some(value) };
     } else {
-        let mut detail = 0;
-        let status = unsafe {
-            nat_rust_call_global_write_hook(env, info, hook, value, native_exception, &mut detail)
-        };
-        let value = read_value_outcome(status, detail)?;
+        let original_name = unsafe { (*data).name };
+        let value = unsafe { hook.write(env, original_name, value, native_exception) }?;
         // The callback may run GC or change aliases. Keep using the cell
         // address across the callback rather than retaining its interior address.
         let data = unsafe { nat_rust_global_data(info) }.cast::<GlobalVariableData>();
@@ -80,13 +75,14 @@ unsafe extern "C" fn nat_rust_init_global_data(
     data: *mut GlobalVariableData, name: *mut c_void, value: Value, present: bool, readonly: bool,
 ) {
     unsafe {
-        data.write(GlobalVariableData { name, value: present.then_some(value), readonly, read_hook: ReadHook::None, write_hook: 0 })
+        data.write(GlobalVariableData {
+            name,
+            value: present.then_some(value),
+            readonly,
+            read_hook: ReadHook::None,
+            write_hook: WriteHook::None,
+        })
     };
-}
-
-#[no_mangle]
-unsafe extern "C" fn nat_rust_global_name(data: *const GlobalVariableData) -> *mut c_void {
-    unsafe { (*data).name }
 }
 
 #[no_mangle]
@@ -109,7 +105,7 @@ unsafe extern "C" fn nat_rust_install_global_read_hook(data: *mut GlobalVariable
 }
 
 #[no_mangle]
-unsafe extern "C" fn nat_rust_install_global_write_hook(data: *mut GlobalVariableData, hook: usize) {
+unsafe extern "C" fn nat_rust_install_global_write_hook(data: *mut GlobalVariableData, hook: WriteHook) {
     unsafe { (*data).write_hook = hook };
 }
 
