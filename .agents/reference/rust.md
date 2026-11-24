@@ -163,8 +163,9 @@ boundary.
   Class declarations use the same checked lookup when validating a reopening.
 - Rust validates superclass candidates for new classes and runs the shared
   class and module initializer block with a receiver scoped to that
-  invocation. The native bridge allocates class cells, sets up their
-  superclass and singleton class, and prepares the diagnostics.
+  invocation. Rust builds the subclass's singleton-class chain and selects
+  the inherited instance type. The bridge allocates cells, formats names
+  and diagnostics, and stores the resulting links in the native layout.
 - Method listings walk the same chain in Rust and select names by their
   effective visibility. Rust owns the symbol-keyed method tables, copies
   their entries, and traces their method cells. Included modules share the

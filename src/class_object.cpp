@@ -62,11 +62,34 @@ extern "C" Rust::Status nat_rust_class_initialization_error(Env *env, uint64_t s
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_apply_class_superclass(Env *env, uint64_t self, uint64_t superclass, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" ClassObject *nat_rust_subclass_parent(ClassObject *parent, ObjectType *object_type) noexcept {
+    *object_type = parent->object_type();
+    return parent->singleton_class();
+}
+
+extern "C" Rust::Status nat_rust_create_singleton_subclass(ClassObject *parent_singleton, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
-        auto *parent = nat_llvm_unpack(superclass).as_class();
-        parent->initialize_subclass_without_checks(nat_llvm_unpack(self).as_class(), env, "", parent->object_type());
-        return self;
+        return nat_llvm_pack(ClassObject::create(parent_singleton));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_finish_subclass(ClassObject *subclass, ClassObject *parent, ClassObject *singleton, const String *name, size_t singleton_depth, ObjectType object_type, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        if (singleton)
+            subclass->set_singleton_class(singleton);
+        if (name && !name->is_empty()) {
+            String full_name;
+            for (size_t depth = 0; depth < singleton_depth; ++depth)
+                full_name.append("#<Class:");
+            full_name.append(*name);
+            full_name.append_char('>', singleton_depth);
+            subclass->set_name(std::move(full_name));
+        }
+        subclass->m_superclass = parent;
+        subclass->m_object_type = object_type;
+        subclass->m_is_initialized = true;
+        return nat_llvm_pack(subclass);
     },
         native_exception, payload);
 }
@@ -126,23 +149,13 @@ void ClassObject::initialize_subclass(ClassObject *subclass, Env *env, String na
     initialize_subclass_without_checks(subclass, env, std::move(name), object_type);
 }
 
+extern "C" Rust::Status nat_rust_initialize_subclass(ClassObject *, ClassObject *, const String *, ObjectType, bool has_type, std::exception_ptr *, uint64_t *) noexcept;
+
 void ClassObject::initialize_subclass_without_checks(ClassObject *subclass, Env *env, const String name, Optional<Type> object_type) {
-    if (singleton_class()) {
-        String singleton_name;
-        if (!name.is_empty())
-            singleton_name = String::format("#<Class:{}>", name);
-        auto my_singleton_class = singleton_class();
-        ClassObject *singleton = ClassObject::create(my_singleton_class);
-        my_singleton_class->initialize_subclass_without_checks(singleton, env, singleton_name, my_singleton_class->object_type());
-        subclass->set_singleton_class(singleton);
-    }
-    if (!name.is_empty())
-        subclass->set_name(name);
-    subclass->m_superclass = this;
-    if (!object_type)
-        object_type = m_object_type;
-    subclass->m_object_type = *object_type;
-    subclass->m_is_initialized = true;
+    std::exception_ptr native_exception;
+    uint64_t payload = NIL_VALUE;
+    auto status = nat_rust_initialize_subclass(subclass, this, &name, object_type.value_or(Type::Object), object_type.has_value(), &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
 }
 
 ClassObject *ClassObject::bootstrap_class_class(Env *env) {

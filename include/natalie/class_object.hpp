@@ -12,6 +12,8 @@
 
 namespace Natalie {
 
+extern "C" Rust::Status nat_rust_finish_subclass(ClassObject *, ClassObject *, ClassObject *, const String *, size_t, ObjectType, std::exception_ptr *, uint64_t *) noexcept;
+
 class ClassObject : public ModuleObject {
 public:
     static ClassObject *create() {
@@ -90,6 +92,8 @@ protected:
         , m_is_initialized { other.m_is_initialized } { }
 
 private:
+    friend Rust::Status nat_rust_finish_subclass(ClassObject *, ClassObject *, ClassObject *, const String *, size_t, ObjectType, std::exception_ptr *, uint64_t *) noexcept;
+
     static ClassObject *validate_superclass(Env *, Value);
     ClassObject *allocate_subclass(Env *, String, Type);
     Rust::Status initialize_checked(Env *, Optional<Value>, Block *, std::exception_ptr *, uint64_t *) noexcept;

@@ -247,6 +247,39 @@ class CompilerTest < Minitest::Test
     RUBY
   end
 
+  def test_subclasses_preserve_deep_singleton_chains_and_instance_types
+    assert_program(
+      <<~RUBY,
+      class SubclassChainParent < String
+        def self.inherited_method = :class_method
+      end
+      parent_singleton = SubclassChainParent.singleton_class
+      parent_metaclass = parent_singleton.singleton_class
+
+      class SubclassChainChild < SubclassChainParent
+      end
+      anonymous = Class.new(SubclassChainParent)
+      child_singleton = SubclassChainChild.singleton_class
+      child_metaclass = child_singleton.singleton_class
+      GC.start
+
+      p [
+        child_singleton.superclass.equal?(parent_singleton),
+        child_metaclass.superclass.equal?(parent_metaclass),
+        SubclassChainChild.inherited_method,
+        child_metaclass.inspect,
+        SubclassChainChild.new("contents").to_s
+      ]
+      p [
+        anonymous.name.nil?,
+        anonymous.singleton_class.superclass.equal?(parent_singleton),
+        anonymous.singleton_class.singleton_class.superclass.equal?(parent_metaclass)
+      ]
+    RUBY
+      "[true, true, :class_method, \"#<Class:#<Class:SubclassChainChild>>\", \"contents\"]\n[true, true, true]\n",
+    )
+  end
+
   def test_class_and_module_initializers_keep_a_reused_proc_receiver
     assert_program(<<~RUBY, "[true, true, true, true, true, :exited, true]\n")
       outer = self

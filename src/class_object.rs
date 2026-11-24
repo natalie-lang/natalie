@@ -1,5 +1,8 @@
 use crate::{module_object, read_value_outcome, write_value_outcome, RubyResult, Status, Value};
-use core::ffi::c_void;
+use core::{
+    ffi::{c_int, c_void},
+    ptr,
+};
 
 extern "C" {
     fn nat_rust_uninitialized_class(
@@ -15,13 +18,95 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_apply_class_superclass(
-        env: *mut c_void,
-        receiver: Value,
-        superclass: Value,
+    fn nat_rust_subclass_parent(parent: *mut c_void, object_type: *mut c_int) -> *mut c_void;
+    fn nat_rust_create_singleton_subclass(
+        parent_singleton: *mut c_void,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+    fn nat_rust_finish_subclass(
+        subclass: *mut c_void,
+        parent: *mut c_void,
+        singleton: *mut c_void,
+        name: *const c_void,
+        singleton_depth: usize,
+        object_type: c_int,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+}
+
+unsafe fn initialize_subclass(
+    subclass: *mut c_void,
+    parent: *mut c_void,
+    name: *const c_void,
+    singleton_depth: usize,
+    object_type: Option<c_int>,
+    native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let mut parent_type = 0;
+    let parent_singleton = unsafe { nat_rust_subclass_parent(parent, &mut parent_type) };
+    let mut payload = 0;
+    let singleton = if parent_singleton.is_null() {
+        ptr::null_mut()
+    } else {
+        let status = unsafe {
+            nat_rust_create_singleton_subclass(parent_singleton, native_exception, &mut payload)
+        };
+        let singleton = read_value_outcome(status, payload)?.to_bits() as *mut c_void;
+        unsafe {
+            initialize_subclass(
+                singleton,
+                parent_singleton,
+                name,
+                singleton_depth.wrapping_add(1),
+                None,
+                native_exception,
+            )
+        }?;
+        singleton
+    };
+    let status = unsafe {
+        nat_rust_finish_subclass(
+            subclass,
+            parent,
+            singleton,
+            name,
+            singleton_depth,
+            object_type.unwrap_or(parent_type),
+            native_exception,
+            &mut payload,
+        )
+    };
+    read_value_outcome(status, payload)
+}
+
+/// # Safety
+///
+/// Both class cells, the native name (if supplied), and the output slots must
+/// stay live across allocation. The parent must have been validated or come
+/// from the trusted bootstrap or singleton-class setup.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_initialize_subclass(
+    subclass: *mut c_void,
+    parent: *mut c_void,
+    name: *const c_void,
+    object_type: c_int,
+    has_type: bool,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let outcome = unsafe {
+        initialize_subclass(
+            subclass,
+            parent,
+            name,
+            0,
+            has_type.then_some(object_type),
+            native_exception,
+        )
+    };
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 // Keep the tags in sync with src/class_object.cpp.
@@ -100,11 +185,16 @@ pub(crate) unsafe extern "C" fn nat_rust_class_initialize(
     let outcome = (|| {
         let superclass =
             unsafe { validate_superclass(env, superclass, class_class, native_exception) }?;
-        let mut result = 0;
-        let status = unsafe {
-            nat_rust_apply_class_superclass(env, receiver, superclass, native_exception, &mut result)
-        };
-        read_value_outcome(status, result)?;
+        unsafe {
+            initialize_subclass(
+                receiver.to_bits() as *mut c_void,
+                superclass.to_bits() as *mut c_void,
+                ptr::null(),
+                0,
+                None,
+                native_exception,
+            )
+        }?;
         unsafe { module_object::initialize(env, receiver, block, native_exception) }
     })();
     unsafe { write_value_outcome(outcome, payload) }
