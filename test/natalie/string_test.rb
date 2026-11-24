@@ -841,6 +841,37 @@ describe 'string' do
     end
   end
 
+  describe 'string partitioning' do
+    it 'keeps short suffixes after a multi-byte or zero-width match' do
+      'a<>z'.partition('<>').should == %w[a <> z]
+      'a<>z'.partition(/<>/).should == %w[a <> z]
+      'aé'.partition(/(?=é)/).should == ['a', '', 'é']
+      'aé'.rpartition(/(?=é)/).should == ['a', '', 'é']
+      'z'.partition('').should == ['', '', 'z']
+    end
+
+    it 'reads the receiver after coercion and returns the literal separator' do
+      string = +'old'
+      separator = "\0é"
+      argument = Object.new
+      argument.define_singleton_method(:to_str) do
+        GC.start
+        string.replace("a\0éz")
+        separator
+      end
+      result = string.partition(argument)
+      result.should == ['a', separator, 'z']
+      result[1].should equal(separator)
+    end
+
+    it 'matches only at character boundaries and checks encoding compatibility' do
+      %i[partition rpartition].each do |method|
+        'é'.public_send(method, "\xA9")[1].should == ''
+        -> { 'é'.public_send(method, 'é'.encode(Encoding::UTF_16LE)) }.should raise_error(Encoding::CompatibilityError)
+      end
+    end
+  end
+
   describe '#scan' do
     it 'advances from the actual byte position of an empty match' do
       string = 'aéé'

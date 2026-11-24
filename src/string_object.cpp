@@ -1209,9 +1209,9 @@ extern "C" Rust::Status nat_rust_scan_pattern(Env *env, uint64_t argument, std::
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_scan_match(Env *env, StringObject *string, uint64_t pattern, size_t offset, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_search_string_regexp(Env *env, StringObject *string, uint64_t pattern, size_t offset, bool reverse, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
-        return nat_llvm_pack(nat_llvm_unpack(pattern).as_regexp()->match_at_byte_offset(env, string, offset));
+        return nat_llvm_pack(nat_llvm_unpack(pattern).as_regexp()->match_at_byte_offset(env, string, offset, reverse));
     },
         native_exception, payload);
 }
@@ -4181,107 +4181,31 @@ Value StringObject::chop_in_place(Env *env) {
     return remove_string_end(env, this, {}, true, true);
 }
 
-Value StringObject::partition(Env *env, Value val) {
-    auto ary = ArrayObject::create();
+extern "C" Rust::Status nat_rust_partition_string(Env *, StringObject *, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-    if (val.is_regexp()) {
-        auto match_result = val.as_regexp()->match(env, this);
-
-        ssize_t start_byte_index;
-        ssize_t end_byte_index;
-
-        if (match_result.is_nil()) {
-            return ArrayObject::create({ StringObject::create(*this), StringObject::create("", m_encoding), StringObject::create("", m_encoding) });
-        } else {
-            start_byte_index = match_result.as_match_data()->beg_byte_index(0);
-            end_byte_index = match_result.as_match_data()->end_byte_index(0);
-            ary->push(StringObject::create(m_string.substring(0, start_byte_index), m_encoding));
-        }
-
-        ary->push(StringObject::create(m_string.substring(start_byte_index, end_byte_index - start_byte_index), m_encoding));
-
-        auto last_val_index = start_byte_index + (end_byte_index - start_byte_index);
-        auto last_char_index = m_string.length() - 1;
-        if (last_val_index < static_cast<long>(last_char_index)) {
-            ary->push(StringObject::create(m_string.substring(end_byte_index, m_string.length() - end_byte_index), m_encoding));
-            return ary;
-        }
-    } else {
-        if (!val.is_string()) {
-            val = val.to_str(env);
-        }
-
-        auto query = val.as_string()->string();
-        auto query_idx = m_string.find(query);
-
-        if (query_idx == -1) {
-            return ArrayObject::create({ StringObject::create(m_string, m_encoding), StringObject::create("", m_encoding), StringObject::create("", m_encoding) });
-        } else {
-            ary->push(StringObject::create(m_string.substring(0, query_idx), m_encoding));
-        }
-
-        ary->push(val);
-
-        auto last_val_index = query_idx + query.length();
-        auto last_char_index = m_string.length() - 1;
-        if (last_val_index < last_char_index) {
-            ary->push(StringObject::create(m_string.substring(query_idx + 1, last_char_index - query_idx), m_encoding));
-            return ary;
-        }
-    }
-
-    ary->push(StringObject::create("", m_encoding));
-    return ary;
+extern "C" bool nat_rust_value_is_regexp(uint64_t value) noexcept {
+    return nat_llvm_unpack(value).is_regexp();
 }
 
-Value StringObject::rpartition(Env *env, Value val) {
-    auto ary = ArrayObject::create();
+extern "C" size_t nat_rust_match_byte_span(uint64_t value, size_t *end) noexcept {
+    auto match = nat_llvm_unpack(value).as_match_data();
+    *end = match->end_byte_index(0);
+    return match->beg_byte_index(0);
+}
 
-    if (val.is_regexp()) {
-        auto match_result = val.as_regexp()->match_at_byte_offset(env, const_cast<StringObject *>(this), bytesize(), true);
+static Value partition_string(Env *env, StringObject *string, Value separator, bool reverse) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_partition_string(env, string, nat_llvm_pack(separator), reverse, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
 
-        ssize_t start_byte_index;
-        ssize_t end_byte_index;
+Value StringObject::partition(Env *env, Value separator) {
+    return partition_string(env, this, separator, false);
+}
 
-        if (match_result.is_nil()) {
-            return ArrayObject::create({ StringObject::create("", m_encoding), StringObject::create("", m_encoding), StringObject::create(m_string, m_encoding) });
-        } else {
-            start_byte_index = match_result.as_match_data()->beg_byte_index(0);
-            end_byte_index = match_result.as_match_data()->end_byte_index(0);
-            ary->push(StringObject::create(m_string.substring(0, start_byte_index), m_encoding));
-        }
-
-        ary->push(StringObject::create(m_string.substring(start_byte_index, end_byte_index - start_byte_index), m_encoding));
-
-        if (end_byte_index < static_cast<ssize_t>(m_string.length())) {
-            ary->push(StringObject::create(m_string.substring(end_byte_index, m_string.length() - end_byte_index), m_encoding));
-            return ary;
-        }
-    } else {
-        if (!val.is_string()) {
-            val = val.to_str(env);
-        }
-
-        auto query = val.as_string();
-        auto query_idx = rindex_int(env, query, bytesize());
-
-        if (query_idx < 0) {
-            return ArrayObject::create({ StringObject::create("", m_encoding), StringObject::create("", m_encoding), StringObject::create(m_string, m_encoding) });
-        } else {
-            ary->push(StringObject::create(m_string.substring(0, query_idx), m_encoding));
-        }
-
-        ary->push(val);
-
-        auto after_start = static_cast<size_t>(query_idx) + query->bytesize();
-        if (after_start < m_string.length()) {
-            ary->push(StringObject::create(m_string.substring(after_start, m_string.length() - after_start), m_encoding));
-            return ary;
-        }
-    }
-
-    ary->push(StringObject::create("", m_encoding));
-    return ary;
+Value StringObject::rpartition(Env *env, Value separator) {
+    return partition_string(env, this, separator, true);
 }
 
 Value StringObject::sum(Env *env, Optional<Value> val) {

@@ -205,8 +205,9 @@ unsafe extern "C" fn nat_rust_iterate_string(
 
 extern "C" {
     fn nat_rust_scan_pattern(env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_scan_match(
-        env: *mut c_void, string: *mut c_void, pattern: Value, offset: usize, native_exception: *mut c_void, payload: *mut u64,
+    fn nat_rust_search_string_regexp(
+        env: *mut c_void, string: *mut c_void, pattern: Value, offset: usize, reverse: bool,
+        native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_scan_element(
         env: *mut c_void, value: Value, end: *mut usize, empty: *mut bool, native_exception: *mut c_void, payload: *mut u64,
@@ -252,7 +253,9 @@ unsafe extern "C" fn nat_rust_scan_string(
         let mut last = Value::NIL;
         let mut offset = 0;
         loop {
-            let status = unsafe { nat_rust_scan_match(env, string, pattern, offset, native_exception, &mut detail) };
+            let status = unsafe {
+                nat_rust_search_string_regexp(env, string, pattern, offset, false, native_exception, &mut detail)
+            };
             let matched = read_value_outcome(status, detail)?;
             if matched.is_nil() {
                 break;
@@ -284,6 +287,108 @@ unsafe extern "C" fn nat_rust_scan_string(
             IterationDestination::Block(_) => Value::from_bits(string as u64),
             IterationDestination::Array(array) => array,
         })
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+extern "C" {
+    fn nat_rust_value_is_regexp(value: Value) -> bool;
+    fn nat_rust_match_byte_span(value: Value, end: *mut usize) -> usize;
+    fn memmem(haystack: *const c_void, haystack_len: usize, needle: *const c_void, needle_len: usize) -> *const u8;
+}
+
+fn partition_literal_offset(
+    string: *mut c_void, length: usize, separator: *mut c_void, width: usize, reverse: bool,
+) -> Option<usize> {
+    if width == 0 {
+        return Some(if reverse { length } else { 0 });
+    }
+    let limit = length.checked_sub(width)?;
+    if !unsafe { nat_rust_string_valid_encoding(separator) } {
+        return None;
+    }
+    let bytes = unsafe { nat_rust_string_bytes(string) };
+    let needle = unsafe { nat_rust_string_bytes(separator) };
+    if reverse {
+        let mut offset = limit;
+        loop {
+            if unsafe {
+                memcmp(bytes.add(offset).cast(), needle.cast(), width) == 0
+                    && nat_rust_string_char_boundary(string, offset)
+                    && nat_rust_string_char_boundary(string, offset.wrapping_add(width))
+            } {
+                return Some(offset);
+            }
+            offset = offset.checked_sub(1)?;
+        }
+    }
+
+    let mut offset = 0;
+    while offset <= limit {
+        let found = unsafe { memmem(bytes.add(offset).cast(), length.wrapping_sub(offset), needle.cast(), width) };
+        if found.is_null() {
+            return None;
+        }
+        let start = (found as usize).wrapping_sub(bytes as usize);
+        if unsafe { nat_rust_string_char_boundary(string, start) && nat_rust_string_char_boundary(string, start.wrapping_add(width)) } {
+            return Some(start);
+        }
+        offset = start.wrapping_add(1);
+    }
+    None
+}
+
+/// # Safety
+///
+/// The caller keeps the receiver and argument live through coercion and allocation.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_partition_string(
+    env: *mut c_void, string: *mut c_void, argument: Value, reverse: bool,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut detail = 0;
+        let regexp = unsafe { nat_rust_value_is_regexp(argument) };
+        let separator = if regexp { null_mut() } else { coerce_string(env, argument, native_exception)? };
+        let length = unsafe { nat_rust_string_length(string) };
+        let span = if regexp {
+            let status = unsafe { nat_rust_validate_string_iteration(env, string, native_exception, &mut detail) };
+            read_outcome(status, detail)?;
+            let offset = if reverse { length } else { 0 };
+            let status = unsafe {
+                nat_rust_search_string_regexp(env, string, argument, offset, reverse, native_exception, &mut detail)
+            };
+            let matched = read_value_outcome(status, detail)?;
+            if matched.is_nil() {
+                None
+            } else {
+                let mut end = 0;
+                let begin = unsafe { nat_rust_match_byte_span(matched, &mut end) };
+                Some((begin.min(end), end))
+            }
+        } else {
+            compatible_string_encoding(env, string, separator, native_exception)?;
+            let width = unsafe { nat_rust_string_length(separator) };
+            partition_literal_offset(string, length, separator, width, reverse)
+                .map(|start| (start, start.wrapping_add(width)))
+        };
+
+        let (_, result) = ArrayHandle::create(3, native_exception)?;
+        let (before, after) = span.unwrap_or(if reverse { (0, 0) } else { (length, length) });
+        let prefix = copy_string_span(string, 0, before, native_exception)?;
+        let status = unsafe { nat_rust_collect_string_element(result, prefix, native_exception, &mut detail) };
+        read_outcome(status, detail)?;
+        let middle = if span.is_some() && !regexp {
+            Value::from_bits(separator as u64)
+        } else {
+            copy_string_span(string, before, after.wrapping_sub(before), native_exception)?
+        };
+        let status = unsafe { nat_rust_collect_string_element(result, middle, native_exception, &mut detail) };
+        read_outcome(status, detail)?;
+        let suffix = copy_string_span(string, after, length.wrapping_sub(after), native_exception)?;
+        let status = unsafe { nat_rust_collect_string_element(result, suffix, native_exception, &mut detail) };
+        read_outcome(status, detail)?;
+        Ok(result)
     })();
     unsafe { write_value_outcome(outcome, payload) }
 }

@@ -379,6 +379,9 @@ boundary.
 - Rust drives the match loop for `String#scan`, advances empty matches from
   their actual byte offset, and publishes the last match on normal completion.
   The native bridge supplies regexp search and capture values.
+- Rust resolves literal byte matches and builds the three result strings for
+  `String#partition` and `String#rpartition`. Regexp separators use the same
+  checked search as scan, which supplies match offsets and updates `$~`.
 - Rust computes the retained byte range for both sides of string trimming
   from decoded codepoints and copies or compacts the retained bytes. The
   native bridge validates the encoding, allocates the output for copies, or
