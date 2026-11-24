@@ -8,13 +8,13 @@
 #include "natalie/gc.hpp"
 #include "natalie/global_variable_info.hpp"
 #include "natalie/value.hpp"
-#include "tm/hashmap.hpp"
 #include "tm/span.hpp"
 
 namespace Natalie {
 
 namespace Rust {
     struct GlobalVariables;
+    struct LoadedFiles;
 }
 
 extern "C" {
@@ -101,9 +101,8 @@ public:
     bool rescued() const { return m_rescued; }
     void set_rescued(bool rescued) { m_rescued = rescued; }
 
-    bool has_file(SymbolObject *name) const { return m_files.get(name); }
-    void add_file(Env *env, SymbolObject *name);
-    void remove_file(Env *env, SymbolObject *name);
+    bool begin_require(Env *, SymbolObject *);
+    void cancel_require(Env *, SymbolObject *);
 
     void set_interned_strings(StringObject **, size_t);
 
@@ -157,7 +156,7 @@ private:
     bool m_rescued { false };
     bool m_verbose { false };
 
-    TM::Hashmap<SymbolObject *> m_files {};
+    Rust::LoadedFiles *m_files { nullptr };
 
     MethodVisibility m_top_level_method_visibility { MethodVisibility::Private };
 };

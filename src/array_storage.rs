@@ -129,6 +129,20 @@ impl ArrayStorage {
         }
         self.size = start.wrapping_add(tail);
     }
+
+    pub(crate) fn retain(&mut self, mut keep: impl FnMut(Value) -> bool) {
+        let mut retained = 0;
+        let mut index = 0;
+        while index < self.size {
+            let value = unsafe { self.get_unchecked(index) };
+            if keep(value) {
+                unsafe { self.replace(retained, value) };
+                retained = retained.wrapping_add(1);
+            }
+            index = index.wrapping_add(1);
+        }
+        self.size = retained;
+    }
 }
 
 pub(crate) fn resolve_index(size: usize, index: i64) -> Option<usize> {

@@ -8,6 +8,8 @@ use crate::{
 use core::ffi::c_void;
 use core::ptr::null_mut;
 
+mod loaded_files;
+
 // GlobalEnv owns the table and holds the collector lock across access.
 // Aliases share one info cell owned by the Ruby heap.
 pub(crate) type GlobalVariables = SymbolTable<*mut c_void>;

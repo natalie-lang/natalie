@@ -6,6 +6,7 @@
 namespace Natalie {
 
 using Rust::GlobalVariables;
+using Rust::LoadedFiles;
 using Rust::Status;
 
 extern "C" GlobalVariableInfo *nat_rust_global_info(const GlobalVariables *, SymbolObject *) noexcept;
@@ -15,6 +16,10 @@ extern "C" Status nat_rust_alias_global(GlobalVariables **, Env *, SymbolObject 
 extern "C" Status nat_rust_list_globals(const GlobalVariables *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Status nat_rust_visit_globals(const GlobalVariables *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" void nat_rust_drop_globals(GlobalVariables *) noexcept;
+extern "C" Status nat_rust_begin_require(LoadedFiles **, Env *, SymbolObject *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Status nat_rust_cancel_require(LoadedFiles *, Env *, SymbolObject *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Status nat_rust_visit_loaded_files(const LoadedFiles *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" void nat_rust_drop_loaded_files(LoadedFiles *) noexcept;
 
 extern "C" Status nat_rust_create_global_info(SymbolObject *name, uint64_t value, bool present, bool readonly, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
@@ -33,32 +38,44 @@ extern "C" Status nat_rust_raise_global_readonly(Env *env, SymbolObject *name, s
         native_exception, payload);
 }
 
+extern "C" Status nat_rust_loaded_features(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(env->global_get("$\""_s));
+    },
+        native_exception, payload);
+}
+
+extern "C" Status nat_rust_loaded_file_string(Env *env, SymbolObject *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(name->to_s(env));
+    },
+        native_exception, payload);
+}
+
+extern "C" bool nat_rust_loaded_file_matches(SymbolObject *name, uint64_t bits) noexcept {
+    auto entry = nat_llvm_unpack(bits);
+    return entry.is_string() && entry.as_string()->string() == name->string();
+}
+
 GlobalEnv::~GlobalEnv() {
     nat_rust_drop_globals(m_global_variables);
+    nat_rust_drop_loaded_files(m_files);
 }
 
-void GlobalEnv::add_file(Env *env, SymbolObject *name) {
+bool GlobalEnv::begin_require(Env *env, SymbolObject *name) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    m_files.set(name);
-
-    auto loaded_features = global_get(env, "$\""_s);
-    loaded_features.as_array()->push(name->to_s(env));
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_begin_require(&m_files, env, name, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).is_truthy();
 }
 
-void GlobalEnv::remove_file(Env *env, SymbolObject *name) {
+void GlobalEnv::cancel_require(Env *env, SymbolObject *name) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    m_files.remove(name);
-    auto features = global_get(env, "$\""_s).as_array();
-    size_t remaining = 0;
-    for (size_t i = 0; i < features->size(); ++i) {
-        auto feature = features->at(i);
-        if (feature.is_string() && feature.as_string()->string() == name->string())
-            continue;
-        features->set(remaining++, feature);
-    }
-    if (remaining < features->size())
-        features->truncate(remaining);
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_cancel_require(m_files, env, name, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
 }
 
 static void validate_global_name(Env *env, SymbolObject *name) {
@@ -150,8 +167,8 @@ void GlobalEnv::visit_children(Visitor &visitor) const {
     Rust::unwrap(status, payload, native_exception);
     for (size_t i = 0; i < EncodingCount; i++)
         visitor.visit(m_Encodings[i]);
-    for (auto pair : m_files)
-        visitor.visit(pair.first);
+    status = nat_rust_visit_loaded_files(m_files, &visitor, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
     for (const auto &span : m_interned_strings)
         for (auto str : span)
             visitor.visit(str);

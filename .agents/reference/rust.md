@@ -354,6 +354,10 @@ boundary.
   access hooks, and traces the payload. Rust implements the special-global
   read and write hooks. The native bridge supplies operations such as
   match string extraction, integer coercion, and error reporting.
+- Rust owns the required-file table and updates `$LOADED_FEATURES`.
+  The native bridge holds the GC lock across the initial lookup and
+  registration. On a failed require, Rust removes the table entry and
+  compacts the loaded-features array in place.
 - Modules own Rust constant tables keyed by interned symbol identity.
   Included modules share their owner's table. A module copy gets its own
   table, with the original constant cells traced from both tables.

@@ -467,6 +467,7 @@ file 'build/rust_runtime.rs.o' => %w[
        src/constant.rs
        src/env.rs
        src/global_env.rs
+       src/global_env/loaded_files.rs
        src/global_variable_info.rs
        src/global_variable_info/read_hooks.rs
        src/global_variable_info/write_hooks.rs

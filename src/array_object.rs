@@ -1291,6 +1291,16 @@ impl ArrayHandle {
         unsafe { (*self.storage).get(index) }
     }
 
+    // The caller must hold the GC lock and keep the array live.
+    pub(crate) unsafe fn push_locked(&self, value: Value) {
+        unsafe { (*self.storage).push(value) };
+    }
+
+    // The caller holds the GC lock and the predicate must not reenter Ruby.
+    pub(crate) unsafe fn retain_locked(&self, keep: impl FnMut(Value) -> bool) {
+        unsafe { (*self.storage).retain(keep) };
+    }
+
     // Only use this on the private array copy at an initialized index.
     unsafe fn replace_in_copy(&self, index: usize, value: Value) {
         unsafe { (*self.storage).replace(index, value) };

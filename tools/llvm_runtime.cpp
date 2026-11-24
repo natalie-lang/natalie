@@ -414,12 +414,10 @@ extern "C" bool nat_rust_matches_file_return(Rust::Status, uint64_t, int64_t) no
 
 static Rust::Status llvm_load(Env *env, const char *path, LlvmCheckedFn fn, int require_once, int64_t return_point, uint64_t *payload) {
     auto filename = SymbolObject::intern(path);
-    if (require_once && GlobalEnv::the()->has_file(filename)) {
+    if (require_once && !GlobalEnv::the()->begin_require(env, filename)) {
         *payload = FALSE_VALUE;
         return Rust::Status::Ok;
     }
-    if (require_once)
-        GlobalEnv::the()->add_file(env, filename);
     Env loaded;
     loaded.set_caller(env);
     loaded.set_lexical_scope(GlobalEnv::the()->main_env()->lexical_scope());
@@ -432,7 +430,7 @@ static Rust::Status llvm_load(Env *env, const char *path, LlvmCheckedFn fn, int 
         return Rust::Status::Ok;
     }
     if (require_once)
-        GlobalEnv::the()->remove_file(env, filename);
+        GlobalEnv::the()->cancel_require(env, filename);
     if (status == Rust::Status::NativeException)
         std::rethrow_exception(native_exception);
     return status;
