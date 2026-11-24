@@ -1,3 +1,4 @@
+use crate::array_storage::ArrayStorage;
 use crate::{
     read_outcome, read_value_outcome, write_outcome, write_value_outcome, Block, ExceptionScope,
     RubyExit, RubyResult, Status, Value,
@@ -5,9 +6,6 @@ use crate::{
 use core::ffi::c_void;
 
 extern "C" {
-    fn nat_rust_array_size(array: *mut c_void) -> usize;
-    fn nat_rust_array_get(array: *mut c_void, index: usize, value: *mut Value) -> bool;
-    fn nat_rust_array_replace_element(array: *mut c_void, index: usize, value: Value);
     fn nat_rust_array_store(
         env: *mut c_void,
         array: *mut c_void,
@@ -40,21 +38,26 @@ extern "C" {
     ) -> Status;
 }
 
-// The C++ entry points supply live array handles for the duration of each call.
-struct Array(*mut c_void);
+// The C++ caller keeps this descriptor on its stack, including the owning
+// object pointer. The collector recognizes cell starts, not interior pointers.
+#[repr(C)]
+pub(crate) struct ArrayHandle {
+    owner: *mut c_void,
+    storage: *mut ArrayStorage,
+}
 
-impl Array {
+impl ArrayHandle {
     fn len(&self) -> usize {
-        unsafe { nat_rust_array_size(self.0) }
+        unsafe { (*self.storage).len() }
     }
 
     fn get(&self, index: usize) -> Option<Value> {
-        let mut element = Value::NIL;
-        if unsafe { nat_rust_array_get(self.0, index, &mut element) } {
-            Some(element)
-        } else {
-            None
-        }
+        unsafe { (*self.storage).get(index) }
+    }
+
+    // Only use this on the private array copy at an initialized index.
+    unsafe fn replace_in_copy(&self, index: usize, value: Value) {
+        unsafe { (*self.storage).replace(index, value) };
     }
 
     fn store(&self, block: &Block, index: usize, element: Value) -> RubyResult<()> {
@@ -62,7 +65,7 @@ impl Array {
         let status = unsafe {
             nat_rust_array_store(
                 block.env,
-                self.0,
+                self.owner,
                 index,
                 element,
                 block.native_exception,
@@ -73,7 +76,7 @@ impl Array {
     }
 }
 
-fn each(array: Array, block: &mut Block) -> RubyResult<u64> {
+fn each(array: &ArrayHandle, block: &mut Block) -> RubyResult<u64> {
     let mut index = 0;
     while let Some(element) = array.get(index) {
         block.run(&[element])?;
@@ -82,7 +85,7 @@ fn each(array: Array, block: &mut Block) -> RubyResult<u64> {
     Ok(0)
 }
 
-fn each_index(array: Array, block: &mut Block) -> RubyResult<u64> {
+fn each_index(array: &ArrayHandle, block: &mut Block) -> RubyResult<u64> {
     let mut index = 0;
     while index < array.len() {
         // The backing buffer stores at least one machine word per index,
@@ -93,7 +96,7 @@ fn each_index(array: Array, block: &mut Block) -> RubyResult<u64> {
     Ok(0)
 }
 
-fn reverse_each(array: Array, block: &mut Block) -> RubyResult<u64> {
+fn reverse_each(array: &ArrayHandle, block: &mut Block) -> RubyResult<u64> {
     let mut remaining = array.len();
     while remaining != 0 {
         remaining = remaining.wrapping_sub(1);
@@ -109,53 +112,53 @@ fn reverse_each(array: Array, block: &mut Block) -> RubyResult<u64> {
 
 /// # Safety
 ///
-/// The runtime must provide a live environment, block, and array, initialized
+/// The runtime must provide a live environment, block, and ArrayHandle, initialized
 /// native exception storage, and writable storage for the returned payload.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_array_each(
     env: *mut c_void,
     block: *mut c_void,
     native_exception: *mut c_void,
-    array: *mut c_void,
+    array: *const ArrayHandle,
     payload: *mut u64,
 ) -> Status {
     let mut block = unsafe { Block::new(env, block, native_exception) };
-    unsafe { write_outcome(each(Array(array), &mut block), payload) }
+    unsafe { write_outcome(each(&*array, &mut block), payload) }
 }
 
 /// # Safety
 ///
-/// The runtime must provide a live environment, block, and array, initialized
+/// The runtime must provide a live environment, block, and ArrayHandle, initialized
 /// native exception storage, and writable storage for the returned payload.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_array_each_index(
     env: *mut c_void,
     block: *mut c_void,
     native_exception: *mut c_void,
-    array: *mut c_void,
+    array: *const ArrayHandle,
     payload: *mut u64,
 ) -> Status {
     let mut block = unsafe { Block::new(env, block, native_exception) };
-    unsafe { write_outcome(each_index(Array(array), &mut block), payload) }
+    unsafe { write_outcome(each_index(&*array, &mut block), payload) }
 }
 
 /// # Safety
 ///
-/// The runtime must provide a live environment, block, and array, initialized
+/// The runtime must provide a live environment, block, and ArrayHandle, initialized
 /// native exception storage, and writable storage for the returned payload.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_array_reverse_each(
     env: *mut c_void,
     block: *mut c_void,
     native_exception: *mut c_void,
-    array: *mut c_void,
+    array: *const ArrayHandle,
     payload: *mut u64,
 ) -> Status {
     let mut block = unsafe { Block::new(env, block, native_exception) };
-    unsafe { write_outcome(reverse_each(Array(array), &mut block), payload) }
+    unsafe { write_outcome(reverse_each(&*array, &mut block), payload) }
 }
 
-fn drop_while(array: Array, block: &mut Block) -> RubyResult<u64> {
+fn drop_while(array: &ArrayHandle, block: &mut Block) -> RubyResult<u64> {
     let mut index = 0;
     // The block can mutate the array, so read its current contents each time.
     while let Some(element) = array.get(index) {
@@ -171,26 +174,26 @@ fn drop_while(array: Array, block: &mut Block) -> RubyResult<u64> {
 
 /// # Safety
 ///
-/// The runtime must provide a live environment, block, and array, initialized
+/// The runtime must provide a live environment, block, and ArrayHandle, initialized
 /// native exception storage, and writable storage for the returned payload.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_array_drop_while(
     env: *mut c_void,
     block: *mut c_void,
     native_exception: *mut c_void,
-    array: *mut c_void,
+    array: *const ArrayHandle,
     payload: *mut u64,
 ) -> Status {
     let mut block = unsafe { Block::new(env, block, native_exception) };
-    unsafe { write_outcome(drop_while(Array(array), &mut block), payload) }
+    unsafe { write_outcome(drop_while(&*array, &mut block), payload) }
 }
 
-fn map(copy: Array, block: &mut Block) -> RubyResult<()> {
+fn map(copy: &ArrayHandle, block: &mut Block) -> RubyResult<()> {
     let mut index = 0;
     while let Some(element) = copy.get(index) {
         let mapped = block.run(&[element])?;
         // The copy is private to map, so the block cannot change its length.
-        unsafe { nat_rust_array_replace_element(copy.0, index, mapped) };
+        unsafe { copy.replace_in_copy(index, mapped) };
         index = index.wrapping_add(1);
     }
     Ok(())
@@ -198,21 +201,21 @@ fn map(copy: Array, block: &mut Block) -> RubyResult<()> {
 
 /// # Safety
 ///
-/// The runtime must provide a live environment, block and private array copy,
+/// The runtime must provide a live environment, block, and ArrayHandle for a private copy,
 /// initialized native exception storage, and writable storage for the payload.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_array_map(
     env: *mut c_void,
     block: *mut c_void,
     native_exception: *mut c_void,
-    copy: *mut c_void,
+    copy: *const ArrayHandle,
     payload: *mut u64,
 ) -> Status {
     let mut block = unsafe { Block::new(env, block, native_exception) };
-    unsafe { write_outcome(map(Array(copy), &mut block).map(|()| 0), payload) }
+    unsafe { write_outcome(map(&*copy, &mut block).map(|()| 0), payload) }
 }
 
-fn map_in_place(array: Array, block: &mut Block) -> RubyResult<u64> {
+fn map_in_place(array: &ArrayHandle, block: &mut Block) -> RubyResult<u64> {
     let mut index = 0;
     while let Some(element) = array.get(index) {
         let mapped = block.run(&[element])?;
@@ -225,28 +228,28 @@ fn map_in_place(array: Array, block: &mut Block) -> RubyResult<u64> {
 
 /// # Safety
 ///
-/// The runtime must provide a live environment, block, and array, initialized
+/// The runtime must provide a live environment, block, and ArrayHandle, initialized
 /// native exception storage, and writable storage for the returned payload.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_array_map_in_place(
     env: *mut c_void,
     block: *mut c_void,
     native_exception: *mut c_void,
-    array: *mut c_void,
+    array: *const ArrayHandle,
     payload: *mut u64,
 ) -> Status {
     let mut block = unsafe { Block::new(env, block, native_exception) };
-    unsafe { write_outcome(map_in_place(Array(array), &mut block), payload) }
+    unsafe { write_outcome(map_in_place(&*array, &mut block), payload) }
 }
 
-fn filter(copy: Array, block: &mut Block, keep_truthy: bool) -> RubyResult<u64> {
+fn filter(copy: &ArrayHandle, block: &mut Block, keep_truthy: bool) -> RubyResult<u64> {
     let mut read = 0;
     let mut write = 0;
     // Callbacks can mutate the receiver, but only this function sees the copy.
     while let Some(element) = copy.get(read) {
         if block.run(&[element])?.is_truthy() == keep_truthy {
             if read != write {
-                unsafe { nat_rust_array_replace_element(copy.0, write, element) };
+                unsafe { copy.replace_in_copy(write, element) };
             }
             write = write.wrapping_add(1);
         }
@@ -257,22 +260,22 @@ fn filter(copy: Array, block: &mut Block, keep_truthy: bool) -> RubyResult<u64> 
 
 /// # Safety
 ///
-/// The runtime must provide a live environment, block and private array copy,
+/// The runtime must provide a live environment, block, and ArrayHandle for a private copy,
 /// initialized native exception storage, and writable storage for the payload.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_array_filter(
     env: *mut c_void,
     block: *mut c_void,
     native_exception: *mut c_void,
-    copy: *mut c_void,
+    copy: *const ArrayHandle,
     keep_truthy: bool,
     payload: *mut u64,
 ) -> Status {
     let mut block = unsafe { Block::new(env, block, native_exception) };
-    unsafe { write_outcome(filter(Array(copy), &mut block, keep_truthy), payload) }
+    unsafe { write_outcome(filter(&*copy, &mut block, keep_truthy), payload) }
 }
 
-fn filter_in_place(array: Array, block: &mut Block, keep_truthy: bool) -> RubyResult<u64> {
+fn filter_in_place(array: &ArrayHandle, block: &mut Block, keep_truthy: bool) -> RubyResult<u64> {
     let mut read = 0;
     let mut write = 0;
     let outcome: RubyResult<()> = (|| {
@@ -302,7 +305,7 @@ fn filter_in_place(array: Array, block: &mut Block, keep_truthy: bool) -> RubyRe
         let status = unsafe {
             nat_rust_array_erase_range(
                 block.env,
-                array.0,
+                array.owner,
                 write,
                 read,
                 block.native_exception,
@@ -316,19 +319,19 @@ fn filter_in_place(array: Array, block: &mut Block, keep_truthy: bool) -> RubyRe
 
 /// # Safety
 ///
-/// The runtime must provide a live environment, block, and array, initialized
+/// The runtime must provide a live environment, block, and ArrayHandle, initialized
 /// native exception storage, and writable storage for the returned payload.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_array_filter_in_place(
     env: *mut c_void,
     block: *mut c_void,
     native_exception: *mut c_void,
-    array: *mut c_void,
+    array: *const ArrayHandle,
     keep_truthy: bool,
     payload: *mut u64,
 ) -> Status {
     let mut block = unsafe { Block::new(env, block, native_exception) };
-    unsafe { write_outcome(filter_in_place(Array(array), &mut block, keep_truthy), payload) }
+    unsafe { write_outcome(filter_in_place(&*array, &mut block, keep_truthy), payload) }
 }
 
 fn compare(block: &mut Block, left: Value, right: Value) -> RubyResult<i64> {
@@ -351,7 +354,7 @@ fn compare(block: &mut Block, left: Value, right: Value) -> RubyResult<i64> {
     Ok(read_outcome(status, payload)? as i64)
 }
 
-fn minmax(array: Array, block: &mut Block) -> RubyResult<Value> {
+fn minmax(array: &ArrayHandle, block: &mut Block) -> RubyResult<Value> {
     let (min, max) = if let Some(first) = array.get(0) {
         let mut min = first;
         let mut max = first;
@@ -377,7 +380,7 @@ fn minmax(array: Array, block: &mut Block) -> RubyResult<Value> {
 
 /// # Safety
 ///
-/// The runtime must provide a live environment and array, initialized native
+/// The runtime must provide a live environment and ArrayHandle, initialized native
 /// exception storage, and writable storage for the payload. A non-null block
 /// must be live until the method returns.
 #[no_mangle]
@@ -385,9 +388,9 @@ pub(crate) unsafe extern "C" fn nat_rust_array_minmax(
     env: *mut c_void,
     block: *mut c_void,
     native_exception: *mut c_void,
-    array: *mut c_void,
+    array: *const ArrayHandle,
     payload: *mut u64,
 ) -> Status {
     let mut block = unsafe { Block::new(env, block, native_exception) };
-    unsafe { write_value_outcome(minmax(Array(array), &mut block), payload) }
+    unsafe { write_value_outcome(minmax(&*array, &mut block), payload) }
 }

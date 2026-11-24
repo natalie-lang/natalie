@@ -27,6 +27,23 @@ fn byte_len(count: usize) -> usize {
 }
 
 impl ArrayStorage {
+    pub(crate) fn len(&self) -> usize {
+        self.size
+    }
+
+    pub(crate) fn get(&self, index: usize) -> Option<Value> {
+        if index < self.size {
+            Some(unsafe { self.data.add(index).read() })
+        } else {
+            None
+        }
+    }
+
+    // The caller must provide an index in the initialized prefix.
+    pub(crate) unsafe fn replace(&mut self, index: usize, value: Value) {
+        unsafe { self.data.add(index).write(value) };
+    }
+
     fn reserve(&mut self, capacity: usize) {
         if capacity <= self.capacity {
             return;

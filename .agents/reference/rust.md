@@ -166,7 +166,9 @@ boundary.
 - Rust owns Array element buffer allocation, growth, copying, and movement.
   The descriptor is inline in the C++ Array cell. Rust visits only the
   initialized elements through the same checked visitor adapter as constants.
-  A callback can grow the buffer, so keep indices across Ruby calls.
+  Ported methods access the descriptor directly. The native entry point
+  keeps the owning cell pointer on its stack for conservative GC. A callback
+  can grow the buffer, so keep indices across Ruby calls.
 - Each Rust collection owns and drains its mark worklist. The C++ visitor
   borrows an opaque handle while supplying roots and visiting cells through
   the virtual interface. The worklist grows outside the Ruby heap and can
