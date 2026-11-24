@@ -1506,7 +1506,8 @@ pub(crate) unsafe extern "C" fn nat_rust_array_fetch(
     unsafe { write_value_outcome(result, payload) }
 }
 
-unsafe fn store_value(
+// The caller keeps the destination Array live for the entire store.
+pub(crate) unsafe fn store_value(
     array: *mut c_void,
     block: &Block,
     index: usize,

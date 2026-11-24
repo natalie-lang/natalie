@@ -1,5 +1,5 @@
 use crate::args::nat_rust_argument_value;
-use crate::array_object::{fetch_into_array, nat_rust_array_pair};
+use crate::array_object::{fetch_into_array, nat_rust_array_pair, store_value};
 use crate::{
     append_hash, box_hash, elements_equal, hash_as_i64, nat_rust_visit_cell, nat_rust_visit_value,
     read_outcome, read_value_outcome, value_hash, with_comparison, with_hashing, write_outcome,
@@ -490,7 +490,7 @@ impl Drop for HashIteration {
 }
 
 extern "C" {
-    fn nat_rust_hash_delete_iteration_key(
+    fn nat_rust_hash_delete_key(
         env: *mut c_void,
         hash: *mut c_void,
         key: Value,
@@ -532,9 +532,17 @@ extern "C" {
 // The handle and its owning Hash must stay live throughout the callbacks.
 unsafe fn iterate(
     handle: &HashIterationHandle,
-    mut visit: impl FnMut(Value, Value) -> RubyResult<()>,
+    visit: impl FnMut(Value, Value) -> RubyResult<()>,
 ) -> RubyResult<u64> {
     let _iteration = unsafe { HashIteration::enter(handle.depth) };
+    unsafe { visit_entries(handle, visit) }
+}
+
+// The owner and cursor must stay live if the visitor calls back into Ruby.
+unsafe fn visit_entries(
+    handle: &HashIterationHandle,
+    mut visit: impl FnMut(Value, Value) -> RubyResult<()>,
+) -> RubyResult<u64> {
     let mut node = unsafe { handle.head.read() };
     while !node.is_null() {
         let data = unsafe { key_data(node, handle.data_offset) };
@@ -543,6 +551,77 @@ unsafe fn iterate(
         node = unsafe { nat_rust_hash_next_key(head, node, handle.data_offset) };
     }
     Ok(0)
+}
+
+/// # Safety
+///
+/// The handle, environment, and initially empty destination Array must
+/// stay live. Both outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_collect_entries(
+    env: *mut c_void,
+    handle: &HashIterationHandle,
+    destination: *mut c_void,
+    keys: bool,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let block = unsafe { Block::new(env, core::ptr::null_mut(), native_exception) };
+    let mut index = 0;
+    let result = unsafe {
+        visit_entries(handle, |key, value| {
+            store_value(destination, &block, index, if keys { key } else { value })?;
+            index = index.wrapping_add(1);
+            Ok(())
+        })
+    };
+    unsafe { write_outcome(result, payload) }
+}
+
+/// # Safety
+///
+/// Both hashes, the environment, and the argument frame must stay live
+/// across callbacks. The frame has count elements. Both outcome slots
+/// must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_hash_select_keys(
+    env: *mut c_void,
+    source: &HashIterationHandle,
+    destination: *mut c_void,
+    args: *const c_void,
+    count: usize,
+    except: bool,
+    native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let mut payload_value = 0;
+    let mut store = |key, value| {
+        let status = unsafe {
+            nat_rust_hash_store_pair(env, destination, key, value, native_exception, &mut payload_value)
+        };
+        read_outcome(status, payload_value).map(|_| ())
+    };
+    let result = (|| {
+        if except {
+            unsafe { visit_entries(source, &mut store) }?;
+        }
+        let mut index = 0;
+        while index < count {
+            let key = unsafe { nat_rust_argument_value(args, index) };
+            if except {
+                let mut payload = 0;
+                let status = unsafe {
+                    nat_rust_hash_delete_key(env, destination, key, native_exception, &mut payload)
+                };
+                read_outcome(status, payload)?;
+            } else if let Some(value) = unsafe { lookup(env, source.owner, key, native_exception) }? {
+                store(key, value)?;
+            }
+            index = index.wrapping_add(1);
+        }
+        Ok(0)
+    })();
+    unsafe { write_outcome(result, payload) }
 }
 
 /// # Safety
@@ -664,7 +743,7 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_iterate(
                 let pair = read_value_outcome(status, payload)?;
                 block.run(&[pair])?;
             } else if block.run(&[key, value])?.is_truthy() == delete_truthy {
-                let status = nat_rust_hash_delete_iteration_key(
+                let status = nat_rust_hash_delete_key(
                     env, handle.owner, key, native_exception, &mut payload,
                 );
                 read_outcome(status, payload)?;

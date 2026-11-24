@@ -755,6 +755,27 @@ describe 'hash' do
     end
   end
 
+  describe '#slice' do
+    it 'reads later requested keys after a key hash callback changes the source' do
+      hash = { later: false }
+      key = Object.new
+      update = false
+      key.define_singleton_method(:hash) do
+        if update
+          hash[:later] = :updated
+          GC.start
+        end
+        42
+      end
+      hash[key] = nil
+      update = true
+
+      result = hash.slice(key, :later, :absent)
+      result.keys.should == [key, :later]
+      result.values.should == [nil, :updated]
+    end
+  end
+
   describe '#fetch_values' do
     it 'keeps fetched values across suspension and looks up later keys on the current hash' do
       hash = { first: String.new('held') }

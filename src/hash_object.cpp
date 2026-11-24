@@ -594,7 +594,7 @@ Value HashObject::each(Env *env, Block *block) {
 
 extern "C" Rust::Status nat_rust_hash_iterate(Env *, Block *, const HashIterationHandle *, bool pair_as_array, bool delete_truthy, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_hash_delete_iteration_key(Env *env, HashObject *hash, uint64_t key, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_hash_delete_key(Env *env, HashObject *hash, uint64_t key, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         hash->delete_key(env, nat_llvm_unpack(key), nullptr);
         return Rust::Status::Ok;
@@ -616,17 +616,7 @@ Value HashObject::iterate(Env *env, Block *block, Iteration iteration) {
 }
 
 Value HashObject::except(Env *env, Args &&args) {
-    HashObject *new_hash = HashObject::create();
-    if (is_comparing_by_identity())
-        new_hash->set_comparing_by_identity(true);
-    for (auto &node : *this) {
-        new_hash->put(env, node.key(), node.val());
-    }
-
-    for (size_t i = 0; i < args.size(); i++) {
-        new_hash->remove(env, args[i]);
-    }
-    return new_hash;
+    return select_keys(env, args, true);
 }
 
 extern "C" Rust::Status nat_rust_hash_fetch(Env *, Block *, std::exception_ptr *, HashObject *, uint64_t key, const uint64_t *default_value, uint64_t *payload) noexcept;
@@ -666,12 +656,20 @@ Value HashObject::fetch_values(Env *env, Args &&args, Block *block) {
     return result;
 }
 
+extern "C" Rust::Status nat_rust_hash_collect_entries(Env *, const HashIterationHandle *, ArrayObject *, bool keys, std::exception_ptr *, uint64_t *) noexcept;
+
+Value HashObject::collect_entries(Env *env, bool keys) {
+    auto *result = ArrayObject::create(size());
+    auto handle = HashIterationHandle::from(this);
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_hash_collect_entries(env, &handle, result, keys, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
+    return result;
+}
+
 Value HashObject::keys(Env *env) {
-    ArrayObject *array = ArrayObject::create(size());
-    for (HashKey &node : *this) {
-        array->push(node.key());
-    }
-    return array;
+    return collect_entries(env, true);
 }
 
 Value HashObject::keep_if(Env *env, Block *block) {
@@ -731,11 +729,7 @@ Value HashObject::to_h(Env *env, Block *block) {
 }
 
 Value HashObject::values(Env *env) {
-    ArrayObject *array = ArrayObject::create(size());
-    for (HashKey &node : *this) {
-        array->push(node.val());
-    }
-    return array;
+    return collect_entries(env, false);
 }
 
 extern "C" Rust::Status nat_rust_hash_digest(Env *, const HashIterationHandle *, const RecursionFrame **, std::exception_ptr *, uint64_t *) noexcept;
@@ -788,17 +782,21 @@ Value HashObject::merge_in_place(Env *env, Args &&args, Block *block) {
     return this;
 }
 
+extern "C" Rust::Status nat_rust_hash_select_keys(Env *, const HashIterationHandle *, HashObject *, const Args *, size_t, bool except, std::exception_ptr *, uint64_t *) noexcept;
+
+Value HashObject::select_keys(Env *env, const Args &args, bool except) {
+    auto *result = HashObject::create();
+    result->set_comparing_by_identity(is_comparing_by_identity());
+    auto handle = HashIterationHandle::from(this);
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_hash_select_keys(env, &handle, result, &args, args.size(), except, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
+    return result;
+}
+
 Value HashObject::slice(Env *env, Args &&args) {
-    auto new_hash = HashObject::create();
-    if (is_comparing_by_identity())
-        new_hash->set_comparing_by_identity(true);
-    for (size_t i = 0; i < args.size(); i++) {
-        Value key = args[i];
-        auto value = this->get(env, key);
-        if (value)
-            new_hash->put(env, key, value.value());
-    }
-    return new_hash;
+    return select_keys(env, args, false);
 }
 
 void HashObject::visit_children(Visitor &visitor) const {

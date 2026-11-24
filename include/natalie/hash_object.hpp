@@ -220,6 +220,8 @@ private:
         DeleteIf,
         KeepIf };
     Value iterate(Env *, Block *, Iteration);
+    Value collect_entries(Env *, bool keys);
+    Value select_keys(Env *, const Args &, bool except);
     bool compare_equal(Env *, Value, bool strict);
     void set_comparing_by_identity(bool);
     friend struct HashIterationHandle;
