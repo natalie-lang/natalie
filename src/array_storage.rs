@@ -560,6 +560,39 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_resize(
     storage.size = size;
 }
 
+/// # Safety
+/// The storage must be live and exclusively accessible. The start must be
+/// nonnegative.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_storage_fill(
+    storage: *mut ArrayStorage,
+    start: usize,
+    length: i64,
+    value: Value,
+    by_block: bool,
+) -> bool {
+    if length < 0 {
+        return true;
+    }
+    let Some(end) = start.checked_add(length as usize) else {
+        return false;
+    };
+    if start >= MAX_CAPACITY || end > MAX_CAPACITY {
+        return false;
+    }
+    if end > unsafe { (*storage).len() } {
+        unsafe { nat_rust_array_storage_resize(storage, end, Value::NIL) };
+    }
+    if !by_block {
+        let mut index = start;
+        while index < end {
+            unsafe { (*storage).replace(index, value) };
+            index = index.wrapping_add(1);
+        }
+    }
+    true
+}
+
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_array_storage_insert(
     storage: *mut ArrayStorage,

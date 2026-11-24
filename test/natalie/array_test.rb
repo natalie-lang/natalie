@@ -2822,6 +2822,45 @@ describe 'array' do
     end
   end
 
+  describe '#fill' do
+    it 'fills an inclusive zero endpoint and extends to a zero-width start' do
+      [1].fill(:value, 0..0).should == [:value]
+      [1].fill(:value, 4, 0).should == [1, nil, nil, nil]
+    end
+
+    it 'stops when the block removes the current index' do
+      array = [0, 1, 2, 3]
+      seen = []
+      result =
+        array.fill do |index|
+          seen << index
+          array.pop(3) if index == 1
+          :value
+        end
+
+      result.should equal(array)
+      array.should == [:value]
+      seen.should == [0, 1]
+    end
+
+    it 'coerces the start before checking whether the receiver is frozen' do
+      index = Object.new
+      index.define_singleton_method(:to_int) { raise 'conversion failed' }
+
+      -> { [1].freeze.fill(:value, index) }.should raise_error(RuntimeError, 'conversion failed')
+    end
+
+    it 'finishes a fill when the block freezes its receiver' do
+      array = [0, 0]
+      array
+        .fill do |index|
+          array.freeze
+          index
+        end
+        .should == [0, 1]
+    end
+  end
+
   describe '#values_at' do
     it 'includes in-range negative starts and continues after empty ranges' do
       [1, 2, 3].values_at(-2..-1, 2..1, 0).should == [2, 3, 1]

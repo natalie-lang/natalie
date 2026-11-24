@@ -106,8 +106,6 @@ public:
 
     void push_splat(Env *, Value);
 
-    void expand_with_nil(Env *, size_t);
-
     Value *data() {
         return m_vector.data();
     }

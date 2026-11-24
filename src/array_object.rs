@@ -19,7 +19,7 @@ extern "C" {
         env: *mut c_void,
         args: *const c_void,
         index: usize,
-        operand: *mut ValuesOperand,
+        operand: *mut ArrayOperand,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -36,6 +36,37 @@ extern "C" {
         destination: *const ArrayHandle,
         start: usize,
         count: usize,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_array_fill_operand(
+        env: *mut c_void,
+        start: Value,
+        allow_range: bool,
+        operand: *mut ArrayOperand,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_array_fill_range_error(
+        env: *mut c_void,
+        range: Value,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_array_prepare_fill(
+        env: *mut c_void,
+        array: *const ArrayHandle,
+        start: usize,
+        length: i64,
+        value: Value,
+        by_block: bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_array_fill_store(
+        array: *const ArrayHandle,
+        index: usize,
+        value: Value,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -129,7 +160,8 @@ extern "C" {
 }
 
 #[repr(C)]
-pub(crate) struct ValuesOperand {
+#[derive(Default)]
+pub(crate) struct ArrayOperand {
     start: i64,
     end: i64,
     is_range: bool,
@@ -156,7 +188,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_values_at(
         let mut index = 0;
         let mut payload = 0;
         while index < count {
-            let mut operand = ValuesOperand { start: 0, end: 0, is_range: false, exclude_end: false };
+            let mut operand = ArrayOperand::default();
             let status = unsafe {
                 nat_rust_array_values_operand(env, args, index, &mut operand, native_exception, &mut payload)
             };
@@ -188,6 +220,97 @@ pub(crate) unsafe extern "C" fn nat_rust_array_values_at(
         }
         Ok(0)
     })();
+    unsafe { write_outcome(result, payload) }
+}
+
+fn fill(
+    array: &ArrayHandle,
+    block: &mut Block,
+    value: Value,
+    start_arg: Value,
+    length_arg: Value,
+    allow_range: bool,
+) -> RubyResult<u64> {
+    let original_len = array.len();
+    let mut payload = 0;
+    let mut operand = ArrayOperand::default();
+    if !start_arg.is_nil() {
+        let status = unsafe {
+            nat_rust_array_fill_operand(
+                block.env, start_arg, allow_range, &mut operand, block.native_exception, &mut payload,
+            )
+        };
+        read_outcome(status, payload)?;
+    }
+
+    let mut start = operand.start;
+    let length = if operand.is_range {
+        if start < 0 {
+            start = start.wrapping_add(original_len as i64);
+        }
+        if start < 0 {
+            let status = unsafe {
+                nat_rust_array_fill_range_error(block.env, start_arg, block.native_exception, &mut payload)
+            };
+            return read_outcome(status, payload);
+        }
+        range_width(original_len, start, operand.end, !operand.exclude_end)
+    } else {
+        let size = array.len() as i64;
+        if start < 0 {
+            start = start.wrapping_add(size).max(0);
+        }
+        if length_arg.is_nil() {
+            size.wrapping_sub(start)
+        } else {
+            let status = unsafe {
+                nat_rust_array_index_to_i64(block.env, length_arg, block.native_exception, &mut payload)
+            };
+            read_outcome(status, payload)? as i64
+        }
+    };
+
+    let by_block = !block.block.is_null();
+    let status = unsafe {
+        nat_rust_array_prepare_fill(
+            block.env, array, start as usize, length, value, by_block, block.native_exception, &mut payload,
+        )
+    };
+    read_outcome(status, payload)?;
+    if by_block && length > 0 {
+        let end = start.wrapping_add(length) as usize;
+        let mut index = start as usize;
+        while index < end {
+            let replacement = block.run(&[Value::from_nonnegative_fixnum(index)])?;
+            let status = unsafe {
+                nat_rust_array_fill_store(array, index, replacement, block.native_exception, &mut payload)
+            };
+            if read_outcome(status, payload)? == 0 {
+                break;
+            }
+            index = index.wrapping_add(1);
+        }
+    }
+    Ok(0)
+}
+
+/// # Safety
+/// The environment, array handle, and any non-null block must stay live.
+/// Arguments must be valid tagged values and both outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_fill(
+    env: *mut c_void,
+    block: *mut c_void,
+    native_exception: *mut c_void,
+    array: *const ArrayHandle,
+    value: Value,
+    start: Value,
+    length: Value,
+    allow_range: bool,
+    payload: *mut u64,
+) -> Status {
+    let mut block = unsafe { Block::new(env, block, native_exception) };
+    let result = fill(unsafe { &*array }, &mut block, value, start, length, allow_range);
     unsafe { write_outcome(result, payload) }
 }
 

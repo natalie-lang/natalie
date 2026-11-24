@@ -9,6 +9,7 @@ extern "C" void nat_rust_array_storage_reserve(ArrayStorage *, size_t) noexcept;
 extern "C" void nat_rust_array_storage_copy_from(ArrayStorage *, const Value *, size_t) noexcept;
 extern "C" void nat_rust_array_storage_drop(ArrayStorage *) noexcept;
 extern "C" void nat_rust_array_storage_resize(ArrayStorage *, size_t, uint64_t) noexcept;
+extern "C" bool nat_rust_array_storage_fill(ArrayStorage *, size_t, int64_t, uint64_t, bool by_block) noexcept;
 extern "C" void nat_rust_array_storage_insert(ArrayStorage *, size_t, uint64_t) noexcept;
 extern "C" void nat_rust_array_storage_erase(ArrayStorage *, size_t, size_t) noexcept;
 extern "C" void nat_rust_array_storage_append(ArrayStorage *, const ArrayStorage *, size_t, size_t) noexcept;
@@ -548,7 +549,7 @@ struct ArrayHandle {
     ArrayStorage *storage;
 };
 
-struct ValuesOperand {
+struct ArrayOperand {
     int64_t start;
     int64_t end;
     bool is_range;
@@ -557,7 +558,7 @@ struct ValuesOperand {
 
 extern "C" Rust::Status nat_rust_array_values_at(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const Args *, size_t, uint64_t *) noexcept;
 
-static bool values_range(Env *env, Value operand, Value &begin, Value &end, bool &exclude_end) {
+static bool array_range_components(Env *env, Value operand, Value &begin, Value &end, bool &exclude_end) {
     if (operand.is_range()) {
         auto range = operand.as_range();
         begin = range->begin();
@@ -577,18 +578,20 @@ static bool values_range(Env *env, Value operand, Value &begin, Value &end, bool
     return true;
 }
 
-extern "C" Rust::Status nat_rust_array_values_operand(Env *env, const Args *args, size_t index, ValuesOperand *output, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+static ArrayOperand convert_array_operand(Env *env, Value operand, bool allow_range) {
+    Value begin, end;
+    bool exclude_end = false;
+    if (allow_range && array_range_components(env, operand, begin, end, exclude_end)) {
+        auto start = begin.is_nil() ? 0 : IntegerMethods::convert_to_nat_int_t(env, begin);
+        auto stop = end.is_nil() ? -1 : IntegerMethods::convert_to_nat_int_t(env, end);
+        return { start, stop, true, !end.is_nil() && exclude_end };
+    }
+    return { IntegerMethods::convert_to_nat_int_t(env, operand), 0, false, false };
+}
+
+extern "C" Rust::Status nat_rust_array_values_operand(Env *env, const Args *args, size_t index, ArrayOperand *output, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
-        auto operand = (*args)[index];
-        Value begin, end;
-        bool exclude_end = false;
-        if (values_range(env, operand, begin, end, exclude_end)) {
-            auto start = begin.is_nil() ? 0 : IntegerMethods::convert_to_nat_int_t(env, begin);
-            auto stop = end.is_nil() ? -1 : IntegerMethods::convert_to_nat_int_t(env, end);
-            *output = { start, stop, true, !end.is_nil() && exclude_end };
-        } else {
-            *output = { IntegerMethods::convert_to_nat_int_t(env, operand), 0, false, false };
-        }
+        *output = convert_array_operand(env, (*args)[index], true);
         return 0;
     },
         native_exception, payload);
@@ -623,6 +626,67 @@ Value ArrayObject::values_at(Env *env, Args &&args) {
     auto status = nat_rust_array_values_at(env, &native_exception, &source, &destination, &args, args.size(), &payload);
     Rust::unwrap(status, payload, native_exception);
     return result;
+}
+
+extern "C" Rust::Status nat_rust_array_fill(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t value, uint64_t start, uint64_t length, bool allow_range, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_array_fill_operand(Env *env, uint64_t start, bool allow_range, ArrayOperand *output, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        *output = convert_array_operand(env, nat_llvm_unpack(start), allow_range);
+        return 0;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_array_fill_range_error(Env *env, uint64_t range, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        env->raise("RangeError", "{} out of range", nat_llvm_unpack(range).inspected(env));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_array_prepare_fill(Env *env, const ArrayHandle *array, size_t start, int64_t length, uint64_t value, bool by_block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        array->owner->assert_not_frozen(env);
+        std::unique_lock<std::recursive_mutex> lock(g_gc_recursive_mutex);
+        if (!nat_rust_array_storage_fill(array->storage, start, length, value, by_block)) {
+            lock.unlock();
+            env->raise("ArgumentError", "argument too big");
+        }
+        return 0;
+    },
+        native_exception, payload);
+}
+
+Value ArrayObject::fill(Env *env, Optional<Value> object, Optional<Value> start, Optional<Value> length, Block *block) {
+    if (block && length)
+        env->raise("ArgumentError", "wrong number of arguments (given 3, expected 0..2)");
+    if (!block && !object)
+        env->raise("ArgumentError", "wrong number of arguments (given 0, expected 1..3)");
+    if (block) {
+        length = start;
+        start = object;
+    }
+
+    ArrayHandle handle { this, &m_vector };
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_array_fill(env, block, &native_exception, &handle,
+        nat_llvm_pack(block ? Value::nil() : object.value()), nat_llvm_pack(start.value_or(Value::nil())),
+        nat_llvm_pack(length.value_or(Value::nil())), !length, &payload);
+    Rust::unwrap(status, payload, native_exception);
+    return this;
+}
+
+extern "C" Rust::Status nat_rust_array_fill_store(const ArrayHandle *array, size_t index, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+        // Ruby 4.0.9 checks the frozen flag before the fill loop. A callback
+        // can shrink the array, in which case the fill must stop at this slot.
+        return index < array->storage->size()
+            && nat_rust_array_storage_fill(array->storage, index, 1, value, false);
+    },
+        native_exception, payload);
 }
 
 enum class ArrayComparison : uint8_t { Equal,

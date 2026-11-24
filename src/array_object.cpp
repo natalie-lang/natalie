@@ -209,84 +209,6 @@ Value ArrayObject::any(Env *env, Args &&args, Block *block) {
     return result;
 }
 
-Value ArrayObject::fill(Env *env, Optional<Value> obj_arg, Optional<Value> start_arg, Optional<Value> length_arg, Block *block) {
-    assert_not_frozen(env);
-
-    if (block && length_arg)
-        env->raise("ArgumentError", "wrong number of arguments (given 3, expected 0..2)");
-
-    if (!obj_arg && !block)
-        env->raise("ArgumentError", "wrong number of arguments (given 0, expected 1..3)");
-
-    if (!length_arg && block) {
-        length_arg = start_arg;
-        start_arg = obj_arg;
-    }
-
-    nat_int_t start = 0;
-    nat_int_t max = size();
-
-    if (start_arg && !start_arg->is_nil()) {
-        auto start_obj = start_arg.value();
-        if (!length_arg && start_arg->is_range()) {
-
-            Value begin = start_obj.as_range()->begin();
-            if (!begin.is_nil()) {
-                start = IntegerMethods::convert_to_nat_int_t(env, begin);
-
-                if (start < 0)
-                    start += size();
-                if (start < 0)
-                    env->raise("RangeError", "{} out of range", start_obj.inspected(env));
-            }
-
-            auto end = start_obj.as_range()->end();
-
-            if (!end.is_nil()) {
-                max = IntegerMethods::convert_to_nat_int_t(env, end);
-
-                if (max < 0)
-                    max += size();
-                if (max != 0 && !start_obj.as_range()->exclude_end())
-                    ++max;
-            }
-        } else {
-            start = IntegerMethods::convert_to_nat_int_t(env, start_obj);
-
-            if (start < 0)
-                start += size();
-            if (start < 0)
-                start = 0;
-
-            if (length_arg && !length_arg->is_nil()) {
-                auto length = IntegerMethods::convert_to_nat_int_t(env, length_arg.value());
-                if (length >= 2LL << 60)
-                    env->raise("ArgumentError", "argument too big");
-
-                if (length <= 0)
-                    return this;
-
-                if (__builtin_add_overflow(start, length, &max))
-                    env->raise("ArgumentError", "argument too big");
-            }
-        }
-    }
-
-    if (start >= max)
-        return this;
-
-    if (max > (nat_int_t)size())
-        expand_with_nil(env, max);
-
-    for (size_t i = start; i < (size_t)max; ++i) {
-        if (block)
-            m_vector[i] = block->run(env, { Value::integer(i) }, nullptr);
-        else
-            m_vector[i] = obj_arg.value();
-    }
-    return this;
-}
-
 Value ArrayObject::flatten(Env *env, Optional<Value> depth) {
     ArrayObject *copy = ArrayObject::create(m_vector);
     copy->flatten_in_place(env, depth);
@@ -496,12 +418,6 @@ void ArrayObject::push_splat(Env *env, Value val) {
         m_vector.concat(val.as_array()->m_vector);
     } else {
         push(val);
-    }
-}
-
-void ArrayObject::expand_with_nil(Env *env, size_t total) {
-    for (size_t i = size(); i < total; i++) {
-        push(Value::nil());
     }
 }
 
