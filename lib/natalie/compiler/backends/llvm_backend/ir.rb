@@ -92,7 +92,7 @@ module Natalie
           declare void @nat_llvm_hash_merge(ptr, i64, i64)
           declare i32 @nat_llvm_loop_step_checked(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr, i64, i64, i64, ptr)
           declare void @nat_llvm_redo()
-          declare i64 @nat_llvm_catch_return(ptr, i64, ptr, i64)
+          declare i64 @nat_llvm_run_entry(ptr, i64, ptr, i64)
           declare i64 @nat_llvm_cvar_get(ptr, i64, ptr, i32)
           declare void @nat_llvm_cvar_set(ptr, i64, ptr, i64)
           declare i64 @nat_llvm_alias_global(ptr, i64, i64)
@@ -163,7 +163,7 @@ module Natalie
           @body = []
           @scope_env = @scope || top_scope
           @region_stack = region_stack
-          @checked = checked
+          @checked = checked || @function_name == 'nat_llvm_eval'
           unless @region_stack || @shared[:repl] ||
                    @instructions.to_a.any? { |instruction|
                      SHARED_LOCAL_REGIONS.any? { |type| instruction.is_a?(type) }
@@ -249,7 +249,7 @@ module Natalie
           output + <<~LLVM + (@debug&.generate || '')
             define #{@shared[:module_initializer] || @shared[:repl] ? 'hidden ' : ''}i64 @#{@shared[:entrypoint]}(ptr %env, i64 %self) uwtable {
             entry:
-              %result = call i64 @nat_llvm_catch_return(ptr %env, i64 %self, ptr @nat_llvm_eval_body, i64 #{@return_point})
+              %result = call i64 @nat_llvm_run_entry(ptr %env, i64 %self, ptr @nat_llvm_eval_body, i64 #{@return_point})
               ret i64 %result
             }
           LLVM

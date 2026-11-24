@@ -1013,7 +1013,13 @@ class CompilerTest < Minitest::Test
 
   def test_top_level_return_crosses_loop_and_ensure_regions
     assert_program('i=0; begin; while true; i+=1; return if i==2; end; ensure; p i; end; puts :unreachable', "2\n")
-    assert_program('begin; [1].each { return }; ensure; puts :done; end; puts :unreachable', "done\n")
+    code = 'begin; [1].each { return }; ensure; puts :done; end; puts :unreachable'
+    assert_program(code, "done\n")
+
+    ir, stderr, status = run_cli('--emit-llvm', '-e', code)
+    assert status.success?, stderr
+    assert_includes ir, 'define internal i32 @nat_llvm_eval_body'
+    assert_includes ir, 'call i64 @nat_llvm_run_entry'
   end
 
   def test_return_in_required_file_only_exits_that_file

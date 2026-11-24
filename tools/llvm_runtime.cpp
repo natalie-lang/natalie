@@ -706,14 +706,14 @@ extern "C" void nat_llvm_redo() {
     FiberObject::current()->set_redo_flag();
 }
 
-extern "C" uint64_t nat_llvm_catch_return(Env *env, uint64_t self, uint64_t (*fn)(Env *, uint64_t), int64_t point) {
-    try {
-        return fn(env, self);
-    } catch (ExceptionObject *exception) {
-        if (exception->is_local_jump_error_with_break_point(point))
-            return nat_llvm_pack(exception->ivar_get(env, "@exit_value"_s));
-        throw;
-    }
+using LlvmEntryFn = Rust::Status (*)(Env *, uint64_t, uint64_t *);
+
+extern "C" uint64_t nat_llvm_run_entry(Env *env, uint64_t self, LlvmEntryFn fn, int64_t point) {
+    uint64_t payload = NIL_VALUE;
+    auto status = Rust::capture_ruby_exit([&] { return fn(env, self, &payload); }, &payload);
+    if (status == Rust::Status::RubyException && nat_rust_matches_jump(payload, point))
+        return nat_llvm_pack(reinterpret_cast<ExceptionObject *>(payload)->ivar_get(env, "@exit_value"_s));
+    return Rust::unwrap(status, payload, {});
 }
 
 extern "C" uint64_t nat_llvm_cvar_get(Env *env, uint64_t self_bits, const char *name, int nil_default) {
