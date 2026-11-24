@@ -408,15 +408,6 @@ Value ArrayObject::hash(Env *env) {
     });
 }
 
-Value ArrayObject::fetch_values(Env *env, Args &&args, Block *block) {
-    const auto size = args.size();
-    auto result = new ArrayObject { size };
-    for (size_t i = 0; i < size; i++) {
-        result->push(fetch(env, args[i], {}, block));
-    }
-    return result;
-}
-
 Value ArrayObject::none(Env *env, Args &&args, Block *block) {
     // FIXME: delegating to Enumerable#none? like this does not have the same semantics as MRI,
     // i.e. one can override Enumerable#none? in MRI and it won't affect Array#none?.

@@ -1,6 +1,12 @@
 use crate::{read_outcome, write_outcome, RubyResult, Status, Value};
 use core::{ffi::c_void, marker::PhantomData};
 
+extern "C" {
+    /// Reads a valid index of a live argument frame on the current fiber.
+    /// Nested Ruby calls can grow the backing stack, so resolve each read afresh.
+    pub(crate) fn nat_rust_argument_value(args: *const c_void, index: usize) -> Value;
+}
+
 #[no_mangle]
 pub(crate) extern "C" fn nat_rust_argc_matches(count: usize, min: usize, max: usize) -> bool {
     count >= min && count <= max

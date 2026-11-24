@@ -12,6 +12,10 @@ Value Args::operator[](size_t index) const {
     return (*tl_current_arg_stack)[m_cursor.start + index];
 }
 
+extern "C" uint64_t nat_rust_argument_value(const Args *args, size_t index) noexcept {
+    return nat_llvm_pack((*args)[index]);
+}
+
 Value Args::at(size_t index) const {
     return tl_current_arg_stack->at(m_cursor.start + index);
 }

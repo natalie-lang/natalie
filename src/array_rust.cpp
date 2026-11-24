@@ -778,6 +778,7 @@ extern "C" Rust::Status nat_rust_array_find_index(Env *, Block *, std::exception
 extern "C" Rust::Status nat_rust_array_delete(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t target, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_bsearch(Env *, Block *, std::exception_ptr *, const ArrayHandle *, bool return_index, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_fetch(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t index, const uint64_t *default_value, uint64_t *payload) noexcept;
+extern "C" Rust::Status nat_rust_array_fetch_values(Env *, Block *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const Args *, size_t count, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_each(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_each_index(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_reverse_each(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
@@ -967,6 +968,18 @@ Value ArrayObject::fetch(Env *env, Value index, Optional<Value> default_value, B
     uint64_t payload;
     auto status = nat_rust_array_fetch(env, block, &native_exception, &handle, nat_llvm_pack(index), default_value ? &fallback : nullptr, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
+Value ArrayObject::fetch_values(Env *env, Args &&args, Block *block) {
+    auto count = args.size();
+    auto *result = ArrayObject::create(count);
+    auto source = ArrayHandle::from(this);
+    auto destination = ArrayHandle::from(result);
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_array_fetch_values(env, block, &native_exception, &source, &destination, &args, count, &payload);
+    Rust::unwrap(status, payload, native_exception);
+    return result;
 }
 
 extern "C" Rust::Status nat_rust_array_store(Env *env, ArrayObject *array, size_t index, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {

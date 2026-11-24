@@ -1837,6 +1837,29 @@ describe 'array' do
     end
   end
 
+  describe '#fetch_values' do
+    it 'keeps its partial result and reads later indexes after a fallback mutates the receiver' do
+      array = [String.new('held')]
+      index = Object.new
+      index.define_singleton_method(:to_int) { 8 }
+      count = ->(*arguments) { arguments.size }
+      many = Array.new(150, :argument)
+      fiber =
+        Fiber.new do
+          array.fetch_values(0, index, -1) do |missing|
+            missing.should equal(index)
+            array.replace([:replacement])
+            Fiber.yield(:paused)
+            count.call(*many)
+          end
+        end
+
+      fiber.resume.should == :paused
+      GC.start
+      fiber.resume.should == ['held', 150, :replacement]
+    end
+  end
+
   describe '#assoc' do
     it 'should return nil on empty array' do
       a = []

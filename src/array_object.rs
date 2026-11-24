@@ -1,3 +1,4 @@
+use crate::args::nat_rust_argument_value;
 use crate::array_storage::{range_width, resolve_index, ArrayStorage, MAX_CAPACITY};
 use crate::bsearch;
 use crate::{
@@ -1570,6 +1571,39 @@ pub(crate) unsafe extern "C" fn nat_rust_array_fetch(
     let default_value = unsafe { default_value.as_ref() }.copied();
     let result = fetch(unsafe { &*array }, &mut block, index, default_value);
     unsafe { write_value_outcome(result, payload) }
+}
+
+/// # Safety
+///
+/// The environment, distinct array handles, and any non-null block must stay
+/// live. Only this call may mutate the destination, which starts empty.
+/// The argument frame must stay live with at least count elements.
+/// The native exception and outcome slots must be valid.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_fetch_values(
+    env: *mut c_void,
+    block: *mut c_void,
+    native_exception: *mut c_void,
+    source: *const ArrayHandle,
+    destination: *const ArrayHandle,
+    args: *const c_void,
+    count: usize,
+    payload: *mut u64,
+) -> Status {
+    let mut block = unsafe { Block::new(env, block, native_exception) };
+    let source = unsafe { &*source };
+    let destination = unsafe { &*destination };
+    let result = (|| {
+        let mut index = 0;
+        while index < count {
+            let requested_index = unsafe { nat_rust_argument_value(args, index) };
+            let value = fetch(source, &mut block, requested_index, None)?;
+            destination.store(&block, index, value)?;
+            index = index.wrapping_add(1);
+        }
+        Ok(0)
+    })();
+    unsafe { write_outcome(result, payload) }
 }
 
 fn each(array: &ArrayHandle, block: &mut Block) -> RubyResult<u64> {
