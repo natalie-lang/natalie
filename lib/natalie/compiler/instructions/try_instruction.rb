@@ -26,13 +26,19 @@ module Natalie
         body = transform.fetch_block_of_instructions(until_instruction: CatchInstruction)
         handler = transform.fetch_block_of_instructions(expected_label: :try)
         baseline = transform.stack.dup
-        protected_fn, protected_size = transform.region(body, baseline)
-        catch_fn, catch_size = transform.region(handler, baseline)
+        protected_fn, protected_size = transform.region(body, baseline, checked: @has_ensure)
+        catch_fn, catch_size = transform.region(handler, baseline, checked: @has_ensure)
         frame = transform.argument_array(baseline)
         transform.stack.replace(baseline.take([protected_size, catch_size].min))
-        transform.push_call(
-          "call i64 @nat_llvm_try(ptr %env, i64 %self, ptr #{transform.function_args}, ptr #{transform.function_block}, ptr #{protected_fn}, ptr #{catch_fn}, ptr #{frame}, i32 #{@has_ensure ? 1 : 0}, i32 #{@discard_catch_result ? 1 : 0}, i64 #{transform.break_point([:retry, @serial])})",
-        )
+        arguments =
+          "ptr %env, i64 %self, ptr #{transform.function_args}, ptr #{transform.function_block}, ptr #{protected_fn}, ptr #{catch_fn}, ptr #{frame}"
+        if @has_ensure
+          transform.push_checked_call('nat_llvm_ensure_checked', arguments)
+        else
+          transform.push_call(
+            "call i64 @nat_llvm_try(#{arguments}, i32 0, i32 #{@discard_catch_result ? 1 : 0}, i64 #{transform.break_point([:retry, @serial])})",
+          )
+        end
       end
 
       @serial = 0

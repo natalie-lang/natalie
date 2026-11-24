@@ -675,6 +675,38 @@ class CompilerTest < Minitest::Test
     )
   end
 
+  def test_ensure_regions_return_checked_send_exits_through_rust_callbacks
+    code = <<~'RUBY'
+      def invoke(log)
+        begin
+          :receiver.tap do |value|
+            begin
+              raise "from #{value}"
+            ensure
+              GC.start
+              log << [:block, $!.message]
+            end
+          end
+        ensure
+          log << [:method, $!.message]
+        end
+      end
+
+      log = []
+      begin
+        invoke(log)
+      rescue RuntimeError => error
+        p [error.message, log]
+      end
+    RUBY
+    assert_program(code, "[\"from receiver\", [[:block, \"from receiver\"], [:method, \"from receiver\"]]]\n")
+    ir, stderr, status = run_cli('--emit-llvm', '-e', code)
+    assert status.success?, stderr
+    assert_includes ir, 'call i32 @nat_llvm_send_checked'
+    assert_includes ir, 'call i32 @nat_llvm_ensure_checked'
+    assert_match(/ret i32 %/, ir)
+  end
+
   def test_throw_runs_nested_ensures_and_preserves_the_pending_value_and_exception_state
     assert_program(<<~'RUBY', "[\"payload\", [[:inner, \"outer\"], [:outer, \"outer\"]]]\nnil\n")
       events = []

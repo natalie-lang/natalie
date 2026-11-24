@@ -14,19 +14,29 @@ enum class Status : uint32_t {
     NativeException = 3,
 };
 
-// Pass the original exception or jump back to the C++ caller without
-// unwinding through Rust.
 template <typename Operation>
-Status capture(Operation operation, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+Status capture_ruby_exit(Operation operation, uint64_t *payload) {
     try {
-        *payload = operation();
-        return Status::Ok;
+        return operation();
     } catch (ExceptionObject *exception) {
         *payload = reinterpret_cast<uintptr_t>(exception);
         return Status::RubyException;
     } catch (ThrowCatchException *jump) {
         *payload = reinterpret_cast<uintptr_t>(jump);
         return Status::RubyThrow;
+    }
+}
+
+// Pass the original exception or jump back to the C++ caller without
+// unwinding through Rust.
+template <typename Operation>
+Status capture(Operation operation, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    try {
+        return capture_ruby_exit([&] {
+            *payload = operation();
+            return Status::Ok;
+        },
+            payload);
     } catch (...) {
         *native_exception = std::current_exception();
         return Status::NativeException;

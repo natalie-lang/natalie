@@ -18,10 +18,18 @@ module Natalie
           @flags = [metadata('!{i32 2, !"Dwarf Version", i32 4}'), metadata('!{i32 2, !"Debug Info Version", i32 3}')]
         end
 
-        def function(name, path, line, parameters)
+        def function(name, path, line, parameters, checked: false)
+          return_type =
+            (
+              if checked
+                (@status ||= metadata('!DIBasicType(name: "uint32_t", size: 32, encoding: DW_ATE_unsigned)'))
+              else
+                @word
+              end
+            )
           type =
-            @types[parameters.size] ||= metadata(
-              "!DISubroutineType(types: !{#{[@word, *parameters.map { |p| p == 'self' ? @word : @pointer }].join(', ')}})",
+            @types[[parameters.size, checked]] ||= metadata(
+              "!DISubroutineType(types: !{#{[return_type, *parameters.map { |p| p == 'self' ? @word : @pointer }].join(', ')}})",
             )
           metadata(
             "distinct !DISubprogram(name: #{quote(name)}, scope: #{file(path)}, file: #{file(path)}, line: #{line}, type: #{type}, scopeLine: #{line}, spFlags: DISPFlagDefinition, unit: #{@unit})",

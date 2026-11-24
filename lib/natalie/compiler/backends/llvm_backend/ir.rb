@@ -31,6 +31,8 @@ module Natalie
           declare i64 @nat_llvm_object_class()
           declare i64 @nat_llvm_const(ptr, i64, i64, ptr, i32, i32)
           declare i64 @nat_llvm_send(ptr, i64, i64, ptr, i64, ptr, i32, i32, ptr, i64, i64)
+          declare i32 @nat_llvm_send_checked(ptr, i64, i64, ptr, i64, ptr, i32, i32, ptr, i64, i64, ptr)
+          declare void @nat_llvm_resume_exit(i32, i64) noreturn
           declare void @nat_llvm_build_vars(ptr, i64)
           declare void @nat_llvm_grow_vars(ptr, i64)
           declare i64 @nat_llvm_var_get(ptr, i64, i64)
@@ -67,6 +69,7 @@ module Natalie
           declare void @nat_llvm_string_append(ptr, i64, i64)
           declare i64 @nat_llvm_case_equal(ptr, i64, i64, i32)
           declare i64 @nat_llvm_try(ptr, i64, ptr, ptr, ptr, ptr, ptr, i32, i32, i64)
+          declare i32 @nat_llvm_ensure_checked(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr)
           declare void @nat_llvm_jump(ptr, i64, i32, i64) noreturn
           declare i64 @nat_llvm_match_break(ptr, ptr, i64)
           declare i64 @nat_llvm_match_exception(ptr, ptr, i64)
@@ -118,6 +121,7 @@ module Natalie
           units: nil,
           module_entry: false,
           region_stack: nil,
+          checked_region: false,
           return_point: nil,
           loop_points: nil,
           debug_info: false,
@@ -153,6 +157,7 @@ module Natalie
           @body = []
           @scope_env = @scope || top_scope
           @region_stack = region_stack
+          @checked_region = checked_region
           unless @region_stack || @shared[:repl] ||
                    @instructions.to_a.any? { |instruction|
                      SHARED_LOCAL_REGIONS.any? { |type| instruction.is_a?(type) }
@@ -170,7 +175,8 @@ module Natalie
           @parameters = %w[env self]
           @parameters += %w[args block] unless @function_name == 'nat_llvm_eval'
           @parameters += %w[frame exception] if @region_stack
-          @subprogram = @debug&.function(@debug_name, *@function_location, @parameters)
+          @parameters << 'outcome' if @checked_region
+          @subprogram = @debug&.function(@debug_name, *@function_location, @parameters, checked: @checked_region)
         end
 
         def generate
@@ -212,9 +218,14 @@ module Natalie
             @body.unshift(*symbols)
           end
           result = @stack.last || 4
-          emit "ret i64 #{result}"
+          if @checked_region
+            emit "store volatile i64 #{result}, ptr %outcome"
+            emit 'ret i32 0'
+          else
+            emit "ret i64 #{result}"
+          end
           function = <<~LLVM
-            define #{@module_entry ? 'hidden' : 'internal'} i64 @#{llvm_function_name}(ptr %env, i64 %self#{@function_name == 'nat_llvm_eval' ? '' : ', ptr %args, ptr %block'}#{@region_stack ? ', ptr %frame, ptr %exception' : ''}) uwtable#{@subprogram ? " !dbg #{@subprogram}" : ''} {
+            define #{@module_entry ? 'hidden' : 'internal'} #{@checked_region ? 'i32' : 'i64'} @#{llvm_function_name}(ptr %env, i64 %self#{@function_name == 'nat_llvm_eval' ? '' : ', ptr %args, ptr %block'}#{@region_stack ? ', ptr %frame, ptr %exception' : ''}#{@checked_region ? ', ptr %outcome' : ''}) uwtable#{@subprogram ? " !dbg #{@subprogram}" : ''} {
             entry:
             #{@allocas.join("\n")}
             #{@debug&.parameters(@subprogram, *@function_location, @parameters)}
@@ -315,7 +326,7 @@ module Natalie
           end
         end
 
-        def region(body, baseline)
+        def region(body, baseline, checked: false)
           fn = name('region')
           child =
             self.class.new(
@@ -327,6 +338,7 @@ module Natalie
               required_files: @required_files,
               native_extensions: @native_extensions,
               region_stack: baseline,
+              checked_region: checked,
               loop_points: @loop_points,
               return_point: @return_point,
               debug_name: "#{@debug_name} (callback)",
@@ -527,6 +539,28 @@ module Natalie
           root = slot('root')
           emit "store volatile i64 #{result}, ptr #{root}"
           @stack << result
+        end
+
+        def checked_region? = @checked_region
+
+        def push_checked_call(function, arguments)
+          payload = slot('outcome')
+          status = value("call i32 @#{function}(#{arguments}, ptr #{payload})")
+          ok = value("icmp eq i32 #{status}, 0")
+          success = name('success')
+          exit = name('ruby_exit')
+          emit "br i1 #{ok}, label %#{success}, label %#{exit}"
+          emit "#{exit}:"
+          pending = value("load volatile i64, ptr #{payload}")
+          if @checked_region
+            emit "store volatile i64 #{pending}, ptr %outcome"
+            emit "ret i32 #{status}"
+          else
+            emit "call void @nat_llvm_resume_exit(i32 #{status}, i64 #{pending})"
+            emit 'unreachable'
+          end
+          emit "#{success}:"
+          push(value("load volatile i64, ptr #{payload}"))
         end
 
         def slot(prefix)

@@ -1,4 +1,5 @@
 #include "natalie/llvm_runtime.hpp"
+#include "natalie/rust_runtime.hpp"
 #include "natalie/throw_catch_exception.hpp"
 #include <cstddef>
 
@@ -76,6 +77,19 @@ extern "C" uint64_t nat_llvm_send(Env *env, uint64_t self_bits, uint64_t receive
     if (public_only)
         return nat_llvm_pack(receiver.public_send(env, symbol, std::move(args), to_block(env, nat_llvm_unpack(block_bits)), nat_llvm_unpack(self_bits)));
     return nat_llvm_pack(receiver.send(env, symbol, std::move(args), to_block(env, nat_llvm_unpack(block_bits))));
+}
+
+extern "C" Rust::Status nat_llvm_send_checked(Env *env, uint64_t self, uint64_t receiver, const char *name, uint64_t argc, const uint64_t *argv, int public_only, int keywords, const char *file, uint64_t line, uint64_t block, uint64_t *payload) {
+    return Rust::capture_ruby_exit([&] {
+        *payload = nat_llvm_send(env, self, receiver, name, argc, argv, public_only, keywords, file, line, block);
+        return Rust::Status::Ok;
+    },
+        payload);
+}
+
+extern "C" [[noreturn]] void nat_llvm_resume_exit(Rust::Status status, uint64_t payload) {
+    Rust::unwrap(status, payload, {});
+    std::terminate();
 }
 
 extern "C" void nat_llvm_set_zero(Env *env, const char *path) {
@@ -379,6 +393,42 @@ extern "C" uint64_t nat_llvm_case_equal(Env *env, uint64_t value, uint64_t patte
 // Exception regions keep C++ exception handling in the bridge. LLVM callbacks
 // share their caller's Env, so locals and closures retain their Ruby scope.
 using LlvmRegionFn = uint64_t (*)(Env *, uint64_t, Args *, Block *, uint64_t *, ExceptionObject *);
+using LlvmCheckedRegionFn = Rust::Status (*)(Env *, uint64_t, Args *, Block *, uint64_t *, ExceptionObject *, uint64_t *);
+
+extern "C" Rust::Status nat_llvm_ensure_checked(Env *env, uint64_t self, Args *args, Block *block, LlvmCheckedRegionFn body, LlvmCheckedRegionFn handler, uint64_t *frame, uint64_t *payload) {
+    auto pending = Rust::capture_ruby_exit([&] {
+        return body(env, self, args, block, frame, nullptr, payload);
+    },
+        payload);
+    if (pending == Rust::Status::Ok) {
+        GlobalEnv::the()->set_rescued(false);
+        return pending;
+    }
+
+    // Leave the pending value in the caller's GC-visible slot while cleanup runs.
+    auto exception = pending == Rust::Status::RubyException ? reinterpret_cast<ExceptionObject *>(*payload) : nullptr;
+    auto previous = env->exception();
+    Defer restore([&] {
+        if (exception)
+            env->set_exception(previous);
+    });
+    if (exception && exception->local_jump_error_type() == LocalJumpErrorType::None)
+        env->set_exception(exception);
+
+    uint64_t replacement;
+    auto cleanup = Rust::capture_ruby_exit([&] {
+        return handler(env, self, args, block, frame, exception, &replacement);
+    },
+        &replacement);
+    if (cleanup != Rust::Status::Ok) {
+        *payload = replacement;
+        return cleanup;
+    }
+    if (exception)
+        GlobalEnv::the()->set_rescued(true);
+    return pending;
+}
+
 extern "C" uint64_t nat_llvm_once(Env *env, uint64_t self, Args *args, Block *block, OnceCache **cache, LlvmRegionFn body, uint64_t *frame) {
     OnceCache::Guard guard(env, cache);
     if (auto cached = guard.value())

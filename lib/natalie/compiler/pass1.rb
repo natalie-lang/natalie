@@ -386,11 +386,8 @@ module Natalie
         end
 
         if node.ensure_clause&.statements
-          # The TryInstruction with has_ensure: true re-throws the caught
-          # exception itself at the C++ level after the ensure body runs, so
-          # we don't include a synthetic `raise` here — that would re-raise
-          # $! (which is intentionally preserved, not set to the caught
-          # exception, so the ensure body sees the right value).
+          # The ensure region propagates the original exit after running the
+          # handler. The copy after the region handles normal completion.
           instructions.unshift(TryInstruction.new(discard_catch_result: true, has_ensure: true))
           instructions += [
             CatchInstruction.new,

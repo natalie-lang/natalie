@@ -235,8 +235,11 @@ top-level closures retain their `<main>` source scope, and `at_exit` backtraces
 omit the script frame that has already finished.
 
 Exception bodies and handlers compile to LLVM callbacks that share their caller's
-environment. The C++ bridge catches Ruby exceptions, restores `$!`, runs ensure
-handlers, and reuses Natalie's local-jump exceptions for non-local control flow.
+environment. Ensure bodies and handlers return a status and payload. Fixed-arity
+sends in those callbacks return exits through that ABI, so nested ensure regions
+can pass the exit on explicitly. The C++ bridge catches exits from legacy
+operations, restores `$!`, and translates back to unwinding at legacy callers.
+Rescue regions still use the existing unwinding path.
 
 Loop branches remain in LLVM; scoped body/condition callbacks use the bridge to
 translate local jumps into branch statuses after intervening ensure handlers run.
