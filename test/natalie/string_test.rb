@@ -644,6 +644,51 @@ describe 'string' do
     end
   end
 
+  describe 'prefix and suffix deletion' do
+    it 'returns a base String without invoking duplication hooks on a miss' do
+      subclass =
+        Class.new(String) do
+          def initialize_dup(_)
+            raise 'unexpected duplication hook'
+          end
+        end
+      string = subclass.new('unchanged')
+      %i[delete_prefix delete_suffix].each do |method|
+        copy = string.public_send(method, 'absent')
+        copy.should be_an_instance_of(String)
+        copy.should == string
+        copy.should_not equal(string)
+      end
+    end
+
+    it 'reports only the deletion when coercion changes the receiver' do
+      %i[delete_prefix! delete_suffix!].each do |method|
+        string = +'old'
+        affix = Object.new
+        affix.define_singleton_method(:to_str) do
+          GC.start
+          string.replace('new')
+          'absent'
+        end
+        string.public_send(method, affix).should be_nil
+        string.should == 'new'
+      end
+    end
+
+    it 'raises if coercion freezes the receiver before a deletion' do
+      %i[delete_prefix! delete_suffix!].each do |method|
+        string = +'delete'
+        affix = Object.new
+        affix.define_singleton_method(:to_str) do
+          string.freeze
+          'delete'
+        end
+        -> { string.public_send(method, affix) }.should raise_error(FrozenError)
+        string.should == 'delete'
+      end
+    end
+  end
+
   describe '#chomp' do
     it 'does not read out of bounds' do
       "\n".chomp.should == ''

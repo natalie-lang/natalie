@@ -338,10 +338,10 @@ extern "C" Rust::Status nat_rust_previous_string_codepoint(StringObject *string,
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_validate_chomp_suffix(Env *env, StringObject *string, StringObject *separator, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_validate_string_affix(Env *env, StringObject *string, StringObject *affix, bool require_valid, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
-        string->assert_compatible_string(env, separator);
-        return nat_llvm_pack(bool_object(separator->valid_encoding()));
+        string->assert_compatible_string(env, affix);
+        return nat_llvm_pack(bool_object(!require_valid || affix->valid_encoding()));
     },
         native_exception, payload);
 }
@@ -4421,55 +4421,36 @@ Value StringObject::strict_convert_float() {
     }
 }
 
+extern "C" Rust::Status nat_rust_delete_string_affix(Env *, StringObject *, uint64_t, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_coerce_string_affix(Env *env, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(nat_llvm_unpack(argument).to_str(env));
+    },
+        native_exception, payload);
+}
+
+static Value delete_string_affix(Env *env, StringObject *string, Value affix, bool suffix, bool inplace) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_delete_string_affix(env, string, nat_llvm_pack(affix), suffix, inplace, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
 Value StringObject::delete_prefix(Env *env, Value val) {
-    if (!val.is_string())
-        val = val.to_str(env);
-
-    auto arg_len = val.as_string()->length();
-
-    if (start_with(env, { val })) {
-        auto after_delete = StringObject::create(c_str() + arg_len, length() - arg_len, m_encoding);
-        return after_delete;
-    }
-
-    return duplicate(env);
+    return delete_string_affix(env, this, val, false, false);
 }
 
 Value StringObject::delete_prefix_in_place(Env *env, Value val) {
-    assert_not_frozen(env);
-
-    StringObject *copy = duplicate(env).as_string();
-    *this = *delete_prefix(env, val).as_string();
-
-    if (*this == *copy) {
-        return Value::nil();
-    }
-    return this;
+    return delete_string_affix(env, this, val, false, true);
 }
 
 Value StringObject::delete_suffix(Env *env, Value val) {
-    if (!val.is_string())
-        val = val.to_str(env);
-
-    auto arg_len = val.as_string()->length();
-
-    if (end_with(env, val)) {
-        return StringObject::create(c_str(), length() - arg_len, m_encoding);
-    }
-
-    return duplicate(env).as_string();
+    return delete_string_affix(env, this, val, true, false);
 }
 
 Value StringObject::delete_suffix_in_place(Env *env, Value val) {
-    assert_not_frozen(env);
-
-    StringObject *copy = duplicate(env).as_string();
-    *this = *delete_suffix(env, val).as_string();
-
-    if (*this == *copy) {
-        return Value::nil();
-    }
-    return this;
+    return delete_string_affix(env, this, val, true, true);
 }
 
 Value StringObject::chop(Env *env) const {

@@ -295,9 +295,12 @@ extern "C" {
     fn nat_rust_previous_string_codepoint(
         string: *mut c_void, offset: *mut usize, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_validate_chomp_suffix(
-        env: *mut c_void, string: *mut c_void, separator: *mut c_void,
+    fn nat_rust_validate_string_affix(
+        env: *mut c_void, string: *mut c_void, affix: *mut c_void, require_valid: bool,
         native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_coerce_string_affix(
+        env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
     fn nat_rust_string_char_boundary(string: *mut c_void, offset: usize) -> bool;
@@ -306,6 +309,16 @@ extern "C" {
 
 const LF: u64 = 10;
 const CR: u64 = 13;
+
+// The caller checks that the nonempty affix fits before borrowing the bytes.
+fn matches_affix(
+    string: *mut c_void, affix: *mut c_void, start: usize, length: usize, boundary: usize,
+) -> bool {
+    unsafe {
+        memcmp(nat_rust_string_bytes(string).add(start).cast(), nat_rust_string_bytes(affix).cast(), length) == 0
+            && nat_rust_string_char_boundary(string, boundary)
+    }
+}
 
 fn previous_codepoint(
     string: *mut c_void, mut end: usize, native_exception: *mut c_void,
@@ -363,17 +376,13 @@ fn chomp_end(
 
     let mut detail = 0;
     let status = unsafe {
-        nat_rust_validate_chomp_suffix(env, string, separator, native_exception, &mut detail)
+        nat_rust_validate_string_affix(env, string, separator, true, native_exception, &mut detail)
     };
     if !read_value_outcome(status, detail)?.is_truthy() {
         return Ok(length);
     }
     let suffix = length.wrapping_sub(separator_length);
-    let matches = unsafe {
-        memcmp(nat_rust_string_bytes(string).add(suffix).cast(), nat_rust_string_bytes(separator).cast(), separator_length) == 0
-            && nat_rust_string_char_boundary(string, suffix)
-    };
-    Ok(if matches { suffix } else { length })
+    Ok(if matches_affix(string, separator, suffix, separator_length, suffix) { suffix } else { length })
 }
 
 /// # Safety
@@ -422,6 +431,58 @@ unsafe extern "C" fn nat_rust_remove_string_end(
         }
         let status = unsafe {
             nat_rust_apply_string_trim(string, 0, end, inplace, native_exception, &mut detail)
+        };
+        read_value_outcome(status, detail)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// The native caller supplies a live environment, string, argument, and writable outcomes.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_delete_string_affix(
+    env: *mut c_void, string: *mut c_void, argument: Value, suffix: bool, inplace: bool,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut detail = 0;
+        if inplace {
+            let status = unsafe {
+                nat_rust_prepare_string_trim(env, string, false, true, native_exception, &mut detail)
+            };
+            read_outcome(status, detail)?;
+        }
+        let status = unsafe { nat_rust_coerce_string_affix(env, argument, native_exception, &mut detail) };
+        let affix = read_value_outcome(status, detail)?.to_bits() as *mut c_void;
+        let status = unsafe {
+            nat_rust_validate_string_affix(env, string, affix, suffix, native_exception, &mut detail)
+        };
+        let valid = read_value_outcome(status, detail)?.is_truthy();
+        let length = unsafe { nat_rust_string_length(string) };
+        let affix_length = unsafe { nat_rust_string_length(affix) };
+        let mut start = 0;
+        let mut retained = length;
+        if valid && affix_length != 0 && affix_length <= length {
+            let remaining = length.wrapping_sub(affix_length);
+            let (offset, boundary) = if suffix { (remaining, remaining) } else { (0, affix_length) };
+            if matches_affix(string, affix, offset, affix_length, boundary) {
+                start = if suffix { 0 } else { affix_length };
+                retained = remaining;
+            }
+        }
+        if inplace {
+            if retained == length {
+                return Ok(Value::NIL);
+            }
+            // The conversion may have frozen the receiver.
+            let status = unsafe {
+                nat_rust_prepare_string_trim(env, string, false, true, native_exception, &mut detail)
+            };
+            read_outcome(status, detail)?;
+        }
+        let status = unsafe {
+            nat_rust_apply_string_trim(string, start, retained, inplace, native_exception, &mut detail)
         };
         read_value_outcome(status, detail)
     })();

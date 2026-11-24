@@ -378,6 +378,9 @@ boundary.
 - Rust computes the suffix removed by chomp and chop. It handles newline
   pairs and paragraph mode at codepoint boundaries and reads the string
   after separator coercion. Both operations reuse the trimming write path.
+- Prefix and suffix deletion use Rust's affix check and shared trimming
+  write path. Rust computes the range from the receiver after string
+  coercion and reports whether a bang method removed bytes.
 - Modules own Rust constant tables keyed by interned symbol identity.
   Included modules share their owner's table. A module copy gets its own
   table, with the original constant cells traced from both tables.
