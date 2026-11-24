@@ -157,6 +157,9 @@ boundary.
 - Rust checks method visibility for heap objects and walks ancestor
   membership for protected calls. The bridge records the denial reason
   used by `method_missing`.
+- Native value and object sends use the same Rust resolver and checked
+  dispatch. Immediate receivers follow the same visibility rules. The bridge
+  supplies locked lookup, argument normalization, and method invocation.
 - Module comparisons, `Module#include?`, and `Module#ancestors` use the Rust
   ancestor walk. The bridge reads chain nodes and fills Ruby arrays.
 - Rust resolves the Ruby class and existing singleton class for a tagged

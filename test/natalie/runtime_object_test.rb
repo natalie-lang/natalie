@@ -1,6 +1,17 @@
 require_relative '../spec_helper'
 
 describe 'Object and module runtime behavior' do
+  it 'checks private visibility on immediate and heap integer receivers' do
+    Integer.class_eval { private def runtime_private_dispatch_marker = :called }
+
+    [1, 1 << 100].each do |integer|
+      integer.send(:runtime_private_dispatch_marker).should == :called
+      -> { integer.public_send(:runtime_private_dispatch_marker) }.should raise_error(NoMethodError, /private method/)
+    end
+  ensure
+    Integer.send(:remove_method, :runtime_private_dispatch_marker)
+  end
+
   it 'uses builtin integer classes and checks singleton ancestry for membership' do
     [1, 1 << 100].each do |integer|
       integer.class.should equal(Integer)

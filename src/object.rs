@@ -425,6 +425,10 @@ pub(crate) unsafe extern "C" fn nat_rust_value_type(value: Value) -> c_int {
     value_type(value, unsafe { heap_data(value).as_ref() })
 }
 
+pub(crate) unsafe fn uses_immediate_dispatch(value: Value) -> bool {
+    matches!(unsafe { nat_rust_value_type(value) }, INTEGER | NIL | TRUE | FALSE)
+}
+
 /// # Safety
 ///
 /// Heap values must refer to live objects.
@@ -476,6 +480,12 @@ pub(crate) unsafe extern "C" fn nat_rust_value_class(value: Value) -> *mut c_voi
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_value_singleton_class(value: Value) -> *mut c_void {
     existing_singleton(value, unsafe { heap_data(value).as_ref() })
+}
+
+pub(crate) unsafe fn dispatch_class(value: Value) -> *mut c_void {
+    let data = unsafe { heap_data(value).as_ref() };
+    let singleton = existing_singleton(value, data);
+    if singleton.is_null() { class_of(value, data) } else { singleton }
 }
 
 /// # Safety

@@ -786,12 +786,26 @@ Value Object::module_function(Env *env, Args &&args) {
 }
 
 Value Object::send(Env *env, SymbolObject *name, Args &&args, Block *block, MethodVisibility visibility_at_least, Optional<Value> sent_from, Rust::CheckedExit *exit) {
-    Method *method = find_method(env, name, visibility_at_least, sent_from);
-    // TODO: make a copy if has empty keyword hash (unless that's not rare)
-    args.pop_empty_keyword_hash();
-    if (method)
-        return method->call(env, this, std::move(args), block, exit);
-    return Rust::dispatch_missing(env, this, name, std::move(args), block, false, exit);
+    auto caller = sent_from.value_or(Value::nil());
+    return Rust::dispatch_send(env, this, name, std::move(args), block, visibility_at_least, sent_from ? &caller : nullptr, exit);
+}
+
+extern "C" Rust::Status nat_rust_normalize_send_args(Args *args, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args->pop_empty_keyword_hash();
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_invoke_send_method(Env *env, Method *method, uint64_t receiver, Args *args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        Rust::CheckedExit exit;
+        auto result = method->call(env, nat_llvm_unpack(receiver), std::move(*args), block, &exit);
+        *payload = exit.status == Rust::Status::Ok ? nat_llvm_pack(result) : exit.payload;
+        return exit.status;
+    },
+        native_exception, payload);
 }
 
 static Args prepend_missing_name(SymbolObject *name, const Args &args) {
@@ -853,7 +867,21 @@ extern "C" MethodAccess nat_rust_missing_method_reason() noexcept {
     return static_cast<MethodAccess>(GlobalEnv::the()->method_missing_reason());
 }
 
-extern "C" Rust::Status nat_rust_method_access(Env *, ModuleObject *, bool defined, MethodVisibility, MethodVisibility minimum, const uint64_t *caller, MethodAccess *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" void nat_rust_set_missing_method_reason(MethodAccess access) noexcept {
+    GlobalEnv::the()->set_method_missing_reason(static_cast<MethodMissingReason>(access));
+}
+
+extern "C" Rust::Status nat_rust_lookup_send_method(Env *env, ModuleObject *scope, SymbolObject *name, MethodVisibility *visibility, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&]() -> uint64_t {
+        assert(scope);
+        auto info = scope->find_method(env, name);
+        *visibility = info.visibility();
+        return info.is_defined() ? reinterpret_cast<uintptr_t>(info.method()) : 0;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_resolve_send_method(Env *, uint64_t, SymbolObject *, MethodVisibility, const uint64_t *caller, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_protected_caller(Env *env, uint64_t caller, ModuleObject *receiver_class, bool *allowed, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
@@ -864,24 +892,11 @@ extern "C" Rust::Status nat_rust_protected_caller(Env *env, uint64_t caller, Mod
 }
 
 Method *Object::find_method(Env *env, SymbolObject *method_name, MethodVisibility visibility_at_least, Optional<Value> sent_from) const {
-    ModuleObject *klass = singleton_class();
-    if (!klass)
-        klass = this->klass();
-    assert(klass);
-    auto method_info = klass->find_method(env, method_name);
-
     auto caller = sent_from ? nat_llvm_pack(sent_from.value()) : NIL_VALUE;
-    MethodAccess access;
     std::exception_ptr native_exception;
-    uint64_t payload = NIL_VALUE;
-    auto status = nat_rust_method_access(env, klass, method_info.is_defined(), method_info.visibility(), visibility_at_least, sent_from ? &caller : nullptr, &access, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    if (access == MethodAccess::Allowed)
-        return method_info.method();
-
-    // FIXME: store on current thread
-    GlobalEnv::the()->set_method_missing_reason(static_cast<MethodMissingReason>(access));
-    return nullptr;
+    uint64_t payload = 0;
+    auto status = nat_rust_resolve_send_method(env, nat_llvm_pack(const_cast<Object *>(this)), method_name, visibility_at_least, sent_from ? &caller : nullptr, &native_exception, &payload);
+    return reinterpret_cast<Method *>(Rust::unwrap(status, payload, native_exception));
 }
 
 static_assert(static_cast<int>(ObjectType::Array) == 1 && static_cast<int>(ObjectType::Hash) == 18 && static_cast<int>(ObjectType::String) == 32);

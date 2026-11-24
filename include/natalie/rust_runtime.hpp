@@ -83,6 +83,6 @@ Status capture(Operation operation, std::exception_ptr *native_exception, uint64
 uint64_t unwrap(Status status, uint64_t payload, const std::exception_ptr &native_exception);
 
 Status dig_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-Value dispatch_missing(Env *, Value receiver, SymbolObject *, Args &&, Block *, bool immediate, CheckedExit *);
+Value dispatch_send(Env *, Value receiver, SymbolObject *, Args &&, Block *, MethodVisibility, const Value *caller, CheckedExit *);
 
 }

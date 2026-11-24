@@ -43,26 +43,22 @@ Value Value::integer(TM::String &&str) {
             NativeProfiler::the()->push(event->end_now());                              \
     });
 
-// FIXME: this doesn't check method visibility, but no tests are failing yet :-)
-Value Value::immediate_send(Env *env, SymbolObject *name, Args &&args, Block *block, MethodVisibility visibility, Rust::CheckedExit *exit) {
-    auto method_info = klass()->find_method(env, name);
-    if (!method_info.is_defined()) {
-        // FIXME: store missing reason on current thread
-        GlobalEnv::the()->set_method_missing_reason(MethodMissingReason::Undefined);
-        return Rust::dispatch_missing(env, *this, name, std::move(args), block, true, exit);
-    }
+extern "C" Rust::Status nat_rust_send(Env *, uint64_t, SymbolObject *, Args *, Block *, MethodVisibility, const uint64_t *, Rust::CheckedExit *, std::exception_ptr *, uint64_t *) noexcept;
 
-    args.pop_empty_keyword_hash();
-    return method_info.method()->call(env, *this, std::move(args), block, exit);
+extern "C" Rust::Status nat_rust_method_missing_symbol(std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([] { return nat_llvm_pack("method_missing"_s); }, native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_dispatch_missing(Env *, uint64_t receiver, SymbolObject *, uint64_t hook, Args *, Block *, bool immediate, Rust::CheckedExit *, std::exception_ptr *, uint64_t *) noexcept;
-
-Value Rust::dispatch_missing(Env *env, Value receiver, SymbolObject *name, Args &&args, Block *block, bool immediate, CheckedExit *exit) {
+Value Rust::dispatch_send(Env *env, Value receiver, SymbolObject *name, Args &&args, Block *block, MethodVisibility visibility, const Value *caller, CheckedExit *exit) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
-    auto status = nat_rust_dispatch_missing(env, nat_llvm_pack(receiver), name, nat_llvm_pack("method_missing"_s), &args, block, immediate, exit, &native_exception, &payload);
+    auto caller_bits = caller ? nat_llvm_pack(*caller) : NIL_VALUE;
+    auto status = nat_rust_send(env, nat_llvm_pack(receiver), name, &args, block, visibility, caller ? &caller_bits : nullptr, exit, &native_exception, &payload);
     return nat_llvm_unpack(unwrap(status, payload, native_exception));
+}
+
+Value Value::immediate_send(Env *env, SymbolObject *name, Args &&args, Block *block, MethodVisibility visibility, Rust::CheckedExit *exit) {
+    return Rust::dispatch_send(env, *this, name, std::move(args), block, visibility, nullptr, exit);
 }
 
 // Keep these tags in sync with BuiltinClass in src/object.rs.
@@ -148,28 +144,19 @@ StringObject *Value::to_str2(Env *env) {
 Value Value::public_send(Env *env, SymbolObject *name, Args &&args, Block *block, Value sent_from, Rust::CheckedExit *exit) {
     PROFILED_SEND(NativeProfilerEvent::Type::PUBLIC_SEND);
 
-    if (is_integer() || is_nil() || is_true() || is_false())
-        return immediate_send(env, name, std::move(args), block, MethodVisibility::Public, exit);
-
-    return object()->public_send(env, name, std::move(args), block, sent_from, exit);
+    return Rust::dispatch_send(env, *this, name, std::move(args), block, MethodVisibility::Public, &sent_from, exit);
 }
 
 Value Value::public_send(Env *env, SymbolObject *name, Args &&args, Block *block, Rust::CheckedExit *exit) {
     PROFILED_SEND(NativeProfilerEvent::Type::PUBLIC_SEND);
 
-    if (is_integer() || is_nil() || is_true() || is_false())
-        return immediate_send(env, name, std::move(args), block, MethodVisibility::Public, exit);
-
-    return object()->public_send(env, name, std::move(args), block, {}, exit);
+    return Rust::dispatch_send(env, *this, name, std::move(args), block, MethodVisibility::Public, nullptr, exit);
 }
 
 Value Value::send(Env *env, SymbolObject *name, Args &&args, Block *block, Rust::CheckedExit *exit) {
     PROFILED_SEND(NativeProfilerEvent::Type::SEND);
 
-    if (is_integer() || is_nil() || is_true() || is_false())
-        return immediate_send(env, name, std::move(args), block, MethodVisibility::Private, exit);
-
-    return object()->send(env, name, std::move(args), block, MethodVisibility::Private, {}, exit);
+    return Rust::dispatch_send(env, *this, name, std::move(args), block, MethodVisibility::Private, nullptr, exit);
 }
 
 Integer Value::integer() const {
