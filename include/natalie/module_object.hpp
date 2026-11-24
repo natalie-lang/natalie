@@ -34,7 +34,7 @@ extern "C" Rust::Status nat_rust_define_copied_method(Env *, uint64_t, SymbolObj
 extern "C" Rust::Status nat_rust_mutate_method_under_lock(Env *, uint64_t, SymbolObject *, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::ModuleEvalDefaults *nat_rust_method_definition_defaults(uint64_t) noexcept;
 extern "C" Rust::Status nat_rust_insert_mixin_node(ModuleObject *, ModuleObject *, ModuleObject *, bool, std::exception_ptr *, uint64_t *) noexcept;
-extern "C" IClassObject *nat_rust_mixin_inclusion_at(ModuleObject *, size_t, ModuleObject **) noexcept;
+extern "C" const void *nat_rust_module_ancestry(const ModuleObject *) noexcept;
 
 class ModuleObject : public Object {
 public:
@@ -299,7 +299,7 @@ protected:
     friend Rust::Status nat_rust_mutate_method_under_lock(Env *, uint64_t, SymbolObject *, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
     friend Rust::ModuleEvalDefaults *nat_rust_method_definition_defaults(uint64_t) noexcept;
     friend Rust::Status nat_rust_insert_mixin_node(ModuleObject *, ModuleObject *, ModuleObject *, bool, std::exception_ptr *, uint64_t *) noexcept;
-    friend IClassObject *nat_rust_mixin_inclusion_at(ModuleObject *, size_t, ModuleObject **) noexcept;
+    friend const void *nat_rust_module_ancestry(const ModuleObject *) noexcept;
     Rust::ModuleEvalDefaults m_definition_defaults { MethodVisibility::Public, false };
 };
 

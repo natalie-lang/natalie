@@ -15,6 +15,7 @@ mod env;
 mod exception_object;
 mod gc;
 mod hash_object;
+mod iclass_object;
 mod instance_variables;
 mod kernel_module;
 mod lexical_scope;

@@ -31,7 +31,6 @@ extern "C" ClassObject *nat_rust_module_chain_next(const void *) noexcept;
 extern "C" void nat_rust_set_module_chain_next(void *, ClassObject *) noexcept;
 extern "C" ClassObject *nat_rust_module_origin(const void *) noexcept;
 extern "C" void nat_rust_register_mixin_proxy(void *receiver, void *after, void *wrapped, IClassObject *, bool origin) noexcept;
-extern "C" IClassObject *nat_rust_module_inclusion_at(const void *, size_t) noexcept;
 extern "C" Rust::Status nat_rust_trace_module_ancestry(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
 ModuleObject::ModuleObject()
@@ -163,24 +162,13 @@ extern "C" MixinNode nat_rust_read_mixin_node(ModuleObject *node) noexcept {
     return { node->chain_super(), node->is_origin_hollow() ? nullptr : node->defined_class(), node->is_iclass() };
 }
 
-extern "C" ClassObject *nat_rust_mixin_origin(ModuleObject *node) noexcept {
-    return node->origin();
-}
-
-extern "C" IClassObject *nat_rust_mixin_inclusion_at(ModuleObject *module, size_t index, ModuleObject **includer) noexcept {
-    auto *iclass = nat_rust_module_inclusion_at(module->m_ancestry, index);
-    if (!iclass)
-        return nullptr;
-    *includer = iclass->includer();
-    assert(*includer);
-    return iclass;
+extern "C" const void *nat_rust_module_ancestry(const ModuleObject *module) noexcept {
+    return module->m_ancestry;
 }
 
 extern "C" Rust::Status nat_rust_insert_mixin_node(ModuleObject *receiver, ModuleObject *after, ModuleObject *wrapped, bool origin, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
-        auto *iclass = IClassObject::create(wrapped, after->chain_super());
-        if (!origin)
-            iclass->set_includer(receiver);
+        auto *iclass = IClassObject::create(wrapped, after->chain_super(), origin ? nullptr : receiver);
         nat_rust_register_mixin_proxy(receiver->m_ancestry, after->m_ancestry, wrapped->m_ancestry, iclass, origin);
         return reinterpret_cast<uintptr_t>(iclass);
     },

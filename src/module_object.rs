@@ -4,6 +4,7 @@ use crate::{
     args::nat_rust_argument_value,
     class_variables::{self, ClassVariables},
     constant::{append_table_names, nat_rust_const_table_get, Constants},
+    iclass_object,
     instance_variables::SymbolTable,
     lexical_scope,
     method::{cache_method, cached_method, table_method, MethodCache, MethodTable, TableMethod},
@@ -105,15 +106,6 @@ pub(crate) unsafe extern "C" fn nat_rust_register_mixin_proxy(
     unsafe { (*after).next = proxy };
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_module_inclusion_at(
-    data: *const ModuleAncestry,
-    index: usize,
-) -> *mut c_void {
-    unsafe { (*data).includers.get(index) }
-        .map_or(ptr::null_mut(), |value| value.to_bits() as *mut c_void)
-}
-
 /// # Safety
 ///
 /// The payload and visitor must be live and both outcome slots writable.
@@ -166,12 +158,7 @@ enum MethodBodyError {
 extern "C" {
     fn abort() -> !;
     fn nat_rust_read_mixin_node(node: *mut c_void) -> MixinNode;
-    fn nat_rust_mixin_origin(node: *mut c_void) -> *mut c_void;
-    fn nat_rust_mixin_inclusion_at(
-        module: *mut c_void,
-        index: usize,
-        includer: *mut *mut c_void,
-    ) -> *mut c_void;
+    fn nat_rust_module_ancestry(node: *const c_void) -> *const c_void;
     fn nat_rust_insert_mixin_node(
         receiver: *mut c_void,
         after: *mut c_void,
@@ -408,7 +395,8 @@ pub(crate) unsafe extern "C" fn nat_rust_splice_mixin(
     payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
-        let mut origin = unsafe { nat_rust_mixin_origin(receiver) };
+        let ancestry = unsafe { nat_rust_module_ancestry(receiver) }.cast::<ModuleAncestry>();
+        let mut origin = unsafe { (*ancestry).origin };
         if prepend && origin.is_null() {
             // The origin proxy keeps the receiver's own methods after prepends.
             let mut result = 0;
@@ -422,11 +410,11 @@ pub(crate) unsafe extern "C" fn nat_rust_splice_mixin(
         unsafe { splice_module_chain(receiver, source, insertion, stop_at, native_exception) }?;
 
         let mut index = 0usize;
-        loop {
-            let mut includer = ptr::null_mut();
-            let proxy = unsafe { nat_rust_mixin_inclusion_at(receiver, index, &mut includer) };
-            if proxy.is_null() {
-                break;
+        while let Some(proxy) = unsafe { (*ancestry).includers.get(index) } {
+            let proxy = proxy.to_bits() as *mut c_void;
+            let includer = unsafe { iclass_object::includer(proxy) };
+            if includer.is_null() {
+                unsafe { abort() };
             }
 
             // Late includes go after each proxy. Late prepends start at its predecessor.
