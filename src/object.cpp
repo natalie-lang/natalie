@@ -9,11 +9,7 @@ namespace Natalie {
 
 extern "C" void nat_rust_ivar_table_drop(Rust::InstanceVariables *) noexcept;
 extern "C" Rust::InstanceVariables *nat_rust_ivar_table_copy(const Rust::InstanceVariables *) noexcept;
-extern "C" bool nat_rust_ivar_table_get(const Rust::InstanceVariables *, SymbolObject *, uint64_t *) noexcept;
-extern "C" void nat_rust_ivar_table_set(Rust::InstanceVariables **, SymbolObject *, uint64_t) noexcept;
-extern "C" bool nat_rust_ivar_table_remove(Rust::InstanceVariables *, SymbolObject *, uint64_t *) noexcept;
-extern "C" size_t nat_rust_ivar_table_size(const Rust::InstanceVariables *) noexcept;
-extern "C" Rust::Status nat_rust_ivar_append_names(const Rust::InstanceVariables *, ArrayObject *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_access_ivar_table(Env *, Rust::InstanceVariables **, SymbolObject *, uint64_t, Rust::IvarOperation, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_trace_ivars(const Rust::InstanceVariables *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
 Object::Object(const Object &other)
@@ -598,65 +594,67 @@ Value Object::ivar_set(Env *env, Value self, SymbolObject *name, Value val) {
     return self->ivar_set(env, name, val);
 }
 
+extern "C" Rust::Status nat_rust_raise_missing_ivar(Env *env, SymbolObject *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        env->raise("NameError", "instance variable {} not defined", name->string());
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_access_ivar(Env *env, Object *receiver, SymbolObject *name, uint64_t bits, Rust::IvarOperation operation, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        using Rust::IvarOperation;
+        if (operation == IvarOperation::Set) {
+            auto value = nat_llvm_unpack(bits);
+            NAT_GC_GUARD_VALUE(value);
+        }
+        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+
+        if (operation == IvarOperation::Set)
+            receiver->assert_not_frozen(env);
+        if (operation != IvarOperation::List && !name->is_ivar_name()) {
+            if (operation == IvarOperation::Remove)
+                env->raise("NameError", "`{}' is not allowed as an instance variable name", name->string());
+            env->raise_name_error(name, "`{}' is not allowed as an instance variable name", name->string());
+        }
+        if (operation == IvarOperation::List && receiver && receiver->m_type == Object::Type::Float)
+            receiver = nullptr;
+
+        // Listing can allocate while Rust borrows the table slot.
+        Object *volatile owner = receiver;
+        auto *table = receiver ? &receiver->m_ivars : nullptr;
+        auto status = nat_rust_access_ivar_table(env, table, name, bits, operation, native_exception, payload);
+        static_cast<void>(owner);
+        return status;
+    },
+        native_exception, payload);
+}
+
+static Value access_object_ivar(Env *env, Object *receiver, SymbolObject *name, Value value, Rust::IvarOperation operation) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_access_ivar(env, receiver, name, nat_llvm_pack(value), operation, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
 bool Object::ivar_defined(Env *env, SymbolObject *name) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    if (!name->is_ivar_name())
-        env->raise_name_error(name, "`{}' is not allowed as an instance variable name", name->string());
-
-    return nat_rust_ivar_table_get(m_ivars, name, nullptr);
+    return access_object_ivar(env, this, name, Value::nil(), Rust::IvarOperation::Defined).is_true();
 }
 
 Value Object::ivar_get(Env *env, SymbolObject *name) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    if (!name->is_ivar_name())
-        env->raise_name_error(name, "`{}' is not allowed as an instance variable name", name->string());
-
-    uint64_t bits;
-    if (nat_rust_ivar_table_get(m_ivars, name, &bits))
-        return nat_llvm_unpack(bits);
-    return Value::nil();
+    return access_object_ivar(env, this, name, Value::nil(), Rust::IvarOperation::Get);
 }
 
 Value Object::ivar_remove(Env *env, SymbolObject *name) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    if (!name->is_ivar_name())
-        env->raise("NameError", "`{}' is not allowed as an instance variable name", name->string());
-
-    uint64_t bits;
-    if (nat_rust_ivar_table_remove(m_ivars, name, &bits))
-        return nat_llvm_unpack(bits);
-    env->raise("NameError", "instance variable {} not defined", name->string());
+    return access_object_ivar(env, this, name, Value::nil(), Rust::IvarOperation::Remove);
 }
 
-Value Object::ivar_set(Env *env, SymbolObject *name, Value val) {
-    NAT_GC_GUARD_VALUE(val);
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    assert_not_frozen(env);
-
-    if (!name->is_ivar_name())
-        env->raise_name_error(name, "`{}' is not allowed as an instance variable name", name->string());
-
-    nat_rust_ivar_table_set(&m_ivars, name, nat_llvm_pack(val));
-    return val;
+Value Object::ivar_set(Env *env, SymbolObject *name, Value value) {
+    return access_object_ivar(env, this, name, value, Rust::IvarOperation::Set);
 }
 
 Value Object::instance_variables(Env *env) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    if (m_type == Type::Float || !m_ivars)
-        return ArrayObject::create();
-
-    Object *volatile owner = this;
-    ArrayObject *ary = ArrayObject::create(nat_rust_ivar_table_size(m_ivars));
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_ivar_append_names(owner->m_ivars, ary, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    return ary;
+    return access_object_ivar(env, this, nullptr, Value::nil(), Rust::IvarOperation::List);
 }
 
 Value Object::cvar_get(Env *env, SymbolObject *name) {

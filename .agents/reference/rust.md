@@ -197,6 +197,9 @@ boundary.
 - Compiled instance-variable reads, writes, and `defined?` checks use the
   Rust ivar path. The LLVM bridge interns names and adapts the predicate to
   the compiler's existing `defined?` probe protocol.
+- Rust dispatches instance-variable table operations for compiled,
+  reflective, and native callers, including name enumeration and missing
+  removal. The bridge holds the GC lock and checks names and mutability.
 - `Kernel#define_singleton_method` shares Rust's body classification and
   owner validation. A copied method runs with the new singleton receiver.
 - Rust selects the owner and installs method aliases with the original

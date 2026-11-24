@@ -1,5 +1,5 @@
 use crate::{
-    nat_rust_append_symbol, nat_rust_visit_cell, nat_rust_visit_value, read_outcome,
+    array_object::ArrayHandle, nat_rust_append_symbol, nat_rust_visit_cell, nat_rust_visit_value, read_outcome,
     read_value_outcome, value::identity_hash, write_value_outcome, RubyResult, Status, Value,
 };
 use core::ffi::c_void;
@@ -23,6 +23,9 @@ extern "C" {
         receiver: Value,
         native_exception: *mut c_void,
         payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_raise_missing_ivar(
+        env: *mut c_void, name: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_access_ivar(
         env: *mut c_void,
@@ -371,29 +374,13 @@ pub(crate) unsafe extern "C" fn nat_rust_ivar_table_copy(
     allocate(source.copy())
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_ivar_table_get(
-    table: *const InstanceVariables,
-    name: *mut c_void,
-    value: *mut Value,
-) -> bool {
-    let Some(table) = (unsafe { table.as_ref() }) else { return false };
+unsafe fn get_ivar(table: *const InstanceVariables, name: *mut c_void) -> Option<Value> {
+    let table = unsafe { table.as_ref() }?;
     let entry = table.find(name);
-    if entry.is_null() {
-        return false;
-    }
-    if !value.is_null() {
-        unsafe { value.write((*entry).value) };
-    }
-    true
+    unsafe { entry.as_ref() }.map(|entry| entry.value)
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_ivar_table_set(
-    owner: *mut *mut InstanceVariables,
-    name: *mut c_void,
-    value: Value,
-) {
+unsafe fn set_ivar(owner: *mut *mut InstanceVariables, name: *mut c_void, value: Value) {
     if unsafe { owner.read() }.is_null() {
         unsafe { owner.write(allocate(InstanceVariables::new(32))) };
     }
@@ -404,45 +391,60 @@ pub(crate) unsafe extern "C" fn nat_rust_ivar_table_set(
     }
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_ivar_table_remove(
-    table: *mut InstanceVariables,
-    name: *mut c_void,
-    value: *mut Value,
-) -> bool {
-    let Some(table) = (unsafe { table.as_mut() }) else { return false };
+unsafe fn remove_ivar(table: *mut InstanceVariables, name: *mut c_void) -> Option<Value> {
+    let table = unsafe { table.as_mut() }?;
     let entry = table.unlink(name);
-    if entry.is_null() {
-        return false;
-    }
-    unsafe {
-        value.write((*entry).value);
-        free(entry.cast());
-    }
-    true
+    let value = unsafe { entry.as_ref() }?.value;
+    unsafe { free(entry.cast()) };
+    Some(value)
 }
 
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_ivar_table_size(table: *const InstanceVariables) -> usize {
-    unsafe { table.as_ref() }.map_or(0, |table| table.len)
-}
-
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_ivar_append_names(
-    table: *const InstanceVariables,
-    array: *mut c_void,
-    native_exception: *mut c_void,
-    payload: *mut u64,
-) -> Status {
-    let Some(table) = (unsafe { table.as_ref() }) else { return Status::Ok };
-    for entry in table.entries() {
-        let name = unsafe { (*entry).name };
-        let status = unsafe { nat_rust_append_symbol(array, name, native_exception, payload) };
-        if !matches!(status, Status::Ok) {
-            return status;
+unsafe fn list_ivar_names(table: *const InstanceVariables, native_exception: *mut c_void) -> RubyResult<Value> {
+    let table = unsafe { table.as_ref() };
+    let (_, result) = ArrayHandle::create(table.map_or(0, |table| table.len), native_exception)?;
+    if let Some(table) = table {
+        for entry in table.entries() {
+            let name = unsafe { (*entry).name };
+            let mut detail = 0;
+            let status = unsafe {
+                nat_rust_append_symbol(result.to_bits() as *mut c_void, name, native_exception, &mut detail)
+            };
+            read_outcome(status, detail)?;
         }
     }
-    Status::Ok
+    Ok(result)
+}
+
+/// # Safety
+///
+/// The caller holds the GC lock and keeps the table owner and operands live.
+/// The table slot may be null when listing on a receiver without ivars. The
+/// caller validates names and mutability and supplies writable outcome slots.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_access_ivar_table(
+    env: *mut c_void, owner: *mut *mut InstanceVariables, name: *mut c_void, value: Value,
+    operation: IvarOperation, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let table = if owner.is_null() { null_mut() } else { unsafe { owner.read() } };
+    let outcome = match operation {
+        IvarOperation::Defined => Ok(Value::from_bool(unsafe { get_ivar(table, name) }.is_some())),
+        IvarOperation::Get => Ok(unsafe { get_ivar(table, name) }.unwrap_or(Value::NIL)),
+        IvarOperation::Set => {
+            unsafe { set_ivar(owner, name, value) };
+            Ok(value)
+        }
+        IvarOperation::Remove => {
+            if let Some(removed) = unsafe { remove_ivar(table, name) } {
+                Ok(removed)
+            } else {
+                let mut detail = 0;
+                let status = unsafe { nat_rust_raise_missing_ivar(env, name, native_exception, &mut detail) };
+                read_value_outcome(status, detail)
+            }
+        }
+        IvarOperation::List => unsafe { list_ivar_names(table, native_exception) },
+    };
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 #[no_mangle]

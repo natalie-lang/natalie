@@ -1072,25 +1072,6 @@ extern "C" Rust::Status nat_rust_check_ivar_mutable(Env *env, uint64_t receiver,
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_access_ivar(Env *env, Object *receiver, SymbolObject *name, uint64_t value, IvarOperation operation, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        switch (operation) {
-        case IvarOperation::Defined:
-            return nat_llvm_pack(bool_object(receiver->ivar_defined(env, name)));
-        case IvarOperation::Get:
-            return nat_llvm_pack(receiver->ivar_get(env, name));
-        case IvarOperation::Set:
-            return nat_llvm_pack(receiver->ivar_set(env, name, nat_llvm_unpack(value)));
-        case IvarOperation::Remove:
-            return nat_llvm_pack(receiver->ivar_remove(env, name));
-        case IvarOperation::List:
-            return nat_llvm_pack(receiver ? receiver->instance_variables(env) : Value(ArrayObject::create()));
-        }
-        NAT_UNREACHABLE();
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_reflect_ivar(Env *, uint64_t receiver, uint64_t name, uint64_t value, IvarOperation, std::exception_ptr *, uint64_t *) noexcept;
 
 template <IvarOperation Operation>

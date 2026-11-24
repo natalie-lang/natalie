@@ -17,6 +17,7 @@ namespace Natalie {
 
 namespace Rust {
     struct InstanceVariables;
+    enum class IvarOperation : uint32_t;
 }
 
 extern "C" {
@@ -24,6 +25,7 @@ extern "C" {
 }
 
 extern "C" Rust::Status nat_rust_allocate_object_cell(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_access_ivar(Env *, Object *, SymbolObject *, uint64_t, Rust::IvarOperation, std::exception_ptr *, uint64_t *) noexcept;
 
 class Object : public Cell {
 public:
@@ -240,6 +242,7 @@ protected:
 
 private:
     friend Rust::Status nat_rust_allocate_object_cell(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+    friend Rust::Status nat_rust_access_ivar(Env *, Object *, SymbolObject *, uint64_t, Rust::IvarOperation, std::exception_ptr *, uint64_t *) noexcept;
     static Optional<Value> create_instance(ClassObject *);
 
     Type m_type { Type::Object };
