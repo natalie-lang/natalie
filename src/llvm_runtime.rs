@@ -1,4 +1,5 @@
 use crate::{
+    array_object::{append_splat, case_equal, destructure_array},
     env::ExceptionScope, exception_object::matches_jump, once_cache::{OnceCache, OnceGuard},
     read_outcome, read_value_outcome, write_value_outcome, RubyExit, RubyResult,
     Status, Value,
@@ -19,6 +20,41 @@ type Callback = unsafe extern "C" fn(
 type LoadedFile = unsafe extern "C" fn(
     *mut c_void, Value, *mut c_void, *mut c_void, *mut u64,
 ) -> Status;
+
+/// # Safety
+///
+/// The environment and values must stay live across dispatch. The destination
+/// is a compiler-owned Array and both outcome slots must be writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_append_splat(
+    env: *mut c_void, destination: Value, input: Value, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = append_splat(env, destination, input, native_exception).map(|_| Value::NIL);
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// The environment and input must stay live across conversion and both outcome
+/// slots must be writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_destructure_array(
+    env: *mut c_void, input: Value, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = destructure_array(env, input, native_exception).map(|(_, array)| array);
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// The environment, input, and pattern must stay live across dispatch and both
+/// outcome slots must be writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_case_equal(
+    env: *mut c_void, input: Value, pattern: Value, splat: bool, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(case_equal(env, input, pattern, splat, native_exception), payload) }
+}
 
 extern "C" {
     fn nat_rust_prepare_load(

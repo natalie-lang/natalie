@@ -811,8 +811,6 @@ module Natalie
             body = when_statement.statements&.body
 
             options.each do |option|
-              # Splats are handled in the backend.
-              # For C++, it's done in the is_case_equal() function.
               if option.type == :splat_node
                 option = option.expression
                 is_splat = true

@@ -616,6 +616,10 @@ boundary.
   uses the Rust conversion path. Existing C++ callers unwrap its outcome.
   Rust String methods, Regexp initialization, and Integer indexing use the
   same path directly.
+- Compiled explicit splats use `to_a` in Rust. Multiple assignment and
+  block autosplat use `to_ary` and copy the extracted elements for their
+  private argument arrays. Splatted case comparisons snapshot the patterns
+  before calling Ruby, and all three operations propagate checked outcomes.
 - Integer string conversion and inspection render tagged values and bignum
   magnitudes in Rust. Power-of-two radices group bits directly. Other
   radices divide a scratch copy into multi-digit chunks, preserving zeros

@@ -1,4 +1,4 @@
-use crate::{read_outcome, write_outcome, RubyResult, Status, Value};
+use crate::{array_object::destructure_array, read_outcome, write_outcome, write_value_outcome, RubyResult, Status, Value};
 use core::{ffi::c_void, marker::PhantomData};
 
 extern "C" {
@@ -86,14 +86,12 @@ pub(crate) unsafe extern "C" fn nat_rust_remove_keyword_arg(cursor: &mut ArgsCur
 
 extern "C" {
     fn nat_rust_materialize_block_args(
-        env: *mut c_void,
         start: usize,
         count: usize,
-        unpack: bool,
-        len: *mut usize,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+    fn nat_rust_block_argument_at(index: usize) -> Value;
     fn nat_rust_resize_block_args(
         env: *mut c_void,
         array: Value,
@@ -125,11 +123,16 @@ pub(crate) unsafe extern "C" fn nat_rust_project_block_args(
     } else {
         count
     };
-    let mut len = 0;
-    let status = unsafe {
-        nat_rust_materialize_block_args(
-            env, start, direct_count, unpack, &mut len, native_exception, payload,
-        )
+    let mut len = direct_count;
+    let status = if unpack {
+        let input = unsafe { nat_rust_block_argument_at(start) };
+        let outcome = destructure_array(env, input, native_exception).map(|(array, value)| {
+            len = array.len();
+            value
+        });
+        unsafe { write_value_outcome(outcome, payload) }
+    } else {
+        unsafe { nat_rust_materialize_block_args(start, direct_count, native_exception, payload) }
     };
     if !matches!(status, Status::Ok) || as_method {
         return status;

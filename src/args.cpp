@@ -128,14 +128,12 @@ ArrayObject *Args::to_array(bool include_keyword_hash) const {
 
 extern "C" Rust::Status nat_rust_project_block_args(Env *, size_t start, size_t count, ssize_t min, ssize_t max, bool spread, bool as_method, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_materialize_block_args(Env *env, size_t start, size_t count, bool unpack, size_t *len, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto array = unpack
-            ? to_ary(env, tl_current_arg_stack->at(start), true)->duplicate(env).as_array()
-            : ArrayObject::create(count, tl_current_arg_stack->data() + start);
-        *len = array->size();
-        return nat_llvm_pack(array);
-    },
+extern "C" uint64_t nat_rust_block_argument_at(size_t index) noexcept {
+    return nat_llvm_pack(tl_current_arg_stack->at(index));
+}
+
+extern "C" Rust::Status nat_rust_materialize_block_args(size_t start, size_t count, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(ArrayObject::create(count, tl_current_arg_stack->data() + start)); },
         native_exception, payload);
 }
 

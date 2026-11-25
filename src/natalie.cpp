@@ -585,35 +585,6 @@ Env *build_top_env() {
     return env;
 }
 
-Value splat(Env *env, Value obj) {
-    if (obj.is_array()) {
-        return ArrayObject::create(*obj.as_array());
-    } else {
-        return to_ary(env, obj, false);
-    }
-}
-
-Value is_case_equal(Env *env, Value case_value, Value when_value, bool is_splat) {
-    if (is_splat) {
-        if (!when_value.is_array() && when_value.respond_to(env, "to_a"_s)) {
-            auto original_class = when_value.klass();
-            when_value = when_value.send(env, "to_a"_s);
-            if (!when_value.is_array()) {
-                env->raise("TypeError", "can't convert {} to Array ({}#to_a gives {})", original_class->inspect_module(), original_class->inspect_module(), when_value.klass()->inspect_module());
-            }
-        }
-        if (when_value.is_array()) {
-            for (auto item : *when_value.as_array()) {
-                if (item.send(env, "==="_s, { case_value }).is_truthy()) {
-                    return Value::True();
-                }
-            }
-            return Value::False();
-        }
-    }
-    return when_value.send(env, "==="_s, { case_value });
-}
-
 void run_at_exit_handlers(Env *env) {
     ArrayObject *at_exit_handlers = env->global_get("$NAT_at_exit_handlers"_s).as_array_or_raise(env);
 
@@ -694,60 +665,6 @@ void handle_top_level_exception(Env *env, ExceptionObject *exception, bool run_e
     } else if (ThreadObject::current()->report_on_exception()) {
         print_exception_with_backtrace(env, exception, ThreadObject::current());
     }
-}
-
-ArrayObject *to_ary(Env *env, Value obj, bool raise_for_non_array) {
-    if (obj.is_array()) {
-        return obj.as_array();
-    }
-
-    if (obj.respond_to(env, "to_ary"_s)) {
-        auto array = obj.send(env, "to_ary"_s);
-        if (!array.is_nil()) {
-            if (array.is_array()) {
-                return array.as_array();
-            } else if (raise_for_non_array) {
-                auto class_name = obj.klass()->inspect_module();
-                env->raise("TypeError", "can't convert {} to Array ({}#to_ary gives {})", class_name, class_name, array.klass()->inspect_module());
-            }
-        }
-    }
-
-    if (obj.respond_to(env, "to_a"_s)) {
-        auto array = obj.send(env, "to_a"_s);
-        if (!array.is_nil()) {
-            if (array.is_array()) {
-                return array.as_array();
-            } else if (raise_for_non_array) {
-                auto class_name = obj.klass()->inspect_module();
-                env->raise("TypeError", "can't convert {} to Array ({}#to_a gives {})", class_name, class_name, array.klass()->inspect_module());
-            }
-        }
-    }
-
-    return ArrayObject::create({ obj });
-}
-
-Value to_ary_for_masgn(Env *env, Value obj) {
-    if (obj.is_array()) {
-        if (obj.klass() == GlobalEnv::the()->Array()) {
-            return obj->duplicate(env).as_array();
-        } else {
-            return obj.as_array()->to_a();
-        }
-    }
-
-    if (obj.respond_to(env, "to_ary"_s)) {
-        auto array = obj.send(env, "to_ary"_s);
-        if (array.is_array()) {
-            return array->duplicate(env).as_array();
-        } else if (!array.is_nil()) {
-            auto class_name = obj.klass()->inspect_module();
-            env->raise("TypeError", "can't convert {} to Array ({}#to_a gives {})", class_name, class_name, array.klass()->inspect_module());
-        }
-    }
-
-    return ArrayObject::create({ obj });
 }
 
 void arg_spread(Env *env, const Args &args, const char *arrangement, ...) {

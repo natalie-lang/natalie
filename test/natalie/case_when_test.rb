@@ -92,6 +92,25 @@ describe 'case/when' do
     result.should == 'one or two'
   end
 
+  it 'keeps the splatted patterns through a comparison that clears the source' do
+    patterns = []
+    first = Object.new
+    first.define_singleton_method(:===) do |_|
+      patterns.clear
+      GC.start
+      false
+    end
+    patterns.push(first, Regexp.new('needle'))
+
+    result =
+      case 'needle'
+      when *patterns
+        :matched
+      end
+    result.should == :matched
+    patterns.should == []
+  end
+
   it 'does not have unintended side-effects' do
     o1 = CaseTestObj.new
     o2 = CaseTestObj.new

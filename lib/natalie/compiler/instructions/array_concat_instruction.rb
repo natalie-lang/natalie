@@ -9,7 +9,7 @@ module Natalie
 
       def generate_llvm(transform)
         other = transform.pop
-        transform.emit "call void @nat_llvm_array_concat(ptr %env, i64 #{transform.peek}, i64 #{other})"
+        transform.checked_call('nat_llvm_array_concat_checked', "ptr %env, i64 #{transform.peek}, i64 #{other}")
       end
     end
   end

@@ -104,8 +104,6 @@ public:
 
     void erase_range(size_t start, size_t end) { m_vector.erase_range(start, end); }
 
-    void push_splat(Env *, Value);
-
     Value *data() {
         return m_vector.data();
     }

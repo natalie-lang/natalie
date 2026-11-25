@@ -1,5 +1,5 @@
 use crate::{
-    args::Args, array_object::ArrayHandle, box_complex, box_rational,
+    args::Args, array_object::{singleton_array, ArrayHandle}, box_complex, box_rational,
     complex_object::complex_parts,
     float_object::{box_float, float_operand, float_to_integer, float_to_rational},
     integer_methods::{integer_float, integer_ratio_to_float, is_integer},
@@ -932,12 +932,7 @@ fn convert_collection(
     }
 
     match conversion {
-        CollectionConversion::Array => {
-            let (array, value) = ArrayHandle::create(1, native_exception)?;
-            let no_block = unsafe { Block::new(env, ptr::null_mut(), native_exception) };
-            array.store(&no_block, 0, input)?;
-            Ok(value)
-        }
+        CollectionConversion::Array => singleton_array(env, input, native_exception).map(|(_, array)| array),
         CollectionConversion::Hash if ArrayHandle::from_value(input).is_some_and(|array| array.len() == 0) => {
             create_hash(native_exception)
         }

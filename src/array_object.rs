@@ -2,6 +2,7 @@ use crate::args::nat_rust_argument_value;
 use crate::array_storage::{nat_rust_array_storage_resize, range_width, resolve_index, ArrayStorage, MAX_CAPACITY};
 use crate::bsearch;
 use crate::env::ExceptionScope;
+use crate::value::{call_optional_conversion, conversion_error, ConversionError};
 use crate::{
     append_hash, box_hash, compare_elements, elements_equal, hash_as_i64, nat_rust_string_append_parts,
     nat_rust_string_create, read_outcome, read_value_outcome, value_hash, with_comparison,
@@ -9,7 +10,7 @@ use crate::{
     Block, Comparison, RecursionFrame, RubyExit, RubyResult, Status, Value,
     ORDERED_HASH_SEED,
 };
-use core::ffi::{c_char, c_void};
+use core::ffi::{c_char, c_void, CStr};
 
 const SMALL_ARRAY_LEN: usize = 16;
 
@@ -260,7 +261,7 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_array_concat_finish(
+    fn nat_rust_append_array(
         env: *mut c_void,
         receiver: *mut c_void,
         staged: *mut c_void,
@@ -1214,7 +1215,7 @@ fn concat(
 
     if !core::ptr::eq(receiver, destination) {
         let status = unsafe {
-            nat_rust_array_concat_finish(env, receiver, destination, native_exception, &mut payload)
+            nat_rust_append_array(env, receiver, destination, native_exception, &mut payload)
         };
         read_outcome(status, payload)?;
     }
@@ -1806,6 +1807,101 @@ pub(crate) fn array_pair(first: Value, second: Value, native_exception: *mut c_v
     let mut detail = 0;
     let status = unsafe { nat_rust_array_pair(first, second, native_exception, &mut detail) };
     read_value_outcome(status, detail)
+}
+
+fn array_conversion(
+    env: *mut c_void, input: Value, method: &CStr, native_exception: *mut c_void,
+) -> RubyResult<Option<Value>> {
+    if ArrayHandle::from_value(input).is_some() {
+        return Ok(Some(input));
+    }
+    let Some(array) = unsafe { call_optional_conversion(env, input, method, native_exception) }? else {
+        return Ok(None);
+    };
+    if array.is_nil() {
+        return Ok(None);
+    }
+    if ArrayHandle::from_value(array).is_some() {
+        return Ok(Some(array));
+    }
+    conversion_error(env, input, c"Array", ConversionError::BadResult(method, array), native_exception).map(Some)
+}
+
+fn append_array(
+    env: *mut c_void, destination: Value, source: Value, native_exception: *mut c_void,
+) -> RubyResult<()> {
+    let mut detail = 0;
+    let status = unsafe {
+        nat_rust_append_array(
+            env, destination.to_bits() as *mut c_void, source.to_bits() as *mut c_void, native_exception, &mut detail,
+        )
+    };
+    read_outcome(status, detail)?;
+    Ok(())
+}
+
+pub(crate) fn singleton_array(env: *mut c_void, input: Value, native_exception: *mut c_void) -> RubyResult<(ArrayHandle, Value)> {
+    let (array, value) = ArrayHandle::create(1, native_exception)?;
+    let no_block = unsafe { Block::new(env, core::ptr::null_mut(), native_exception) };
+    array.store(&no_block, 0, input)?;
+    Ok((array, value))
+}
+
+pub(crate) fn destructure_array(env: *mut c_void, input: Value, native_exception: *mut c_void) -> RubyResult<(ArrayHandle, Value)> {
+    match array_conversion(env, input, c"to_ary", native_exception)? {
+        Some(source) => array_snapshot(env, source, native_exception),
+        None => singleton_array(env, input, native_exception),
+    }
+}
+
+fn array_snapshot(env: *mut c_void, source: Value, native_exception: *mut c_void) -> RubyResult<(ArrayHandle, Value)> {
+    let (array, copy) = ArrayHandle::create(0, native_exception)?;
+    append_array(env, copy, source, native_exception)?;
+    Ok((array, copy))
+}
+
+pub(crate) fn append_splat(
+    env: *mut c_void, destination: Value, input: Value, native_exception: *mut c_void,
+) -> RubyResult<()> {
+    if input.is_nil() {
+        return Ok(());
+    }
+    if let Some(source) = array_conversion(env, input, c"to_a", native_exception)? {
+        return append_array(env, destination, source, native_exception);
+    }
+    let Some(array) = ArrayHandle::from_value(destination) else {
+        // The compiler always supplies an Array destination.
+        return conversion_error(env, destination, c"Array", ConversionError::Implicit, native_exception).map(|_| ());
+    };
+    let no_block = unsafe { Block::new(env, core::ptr::null_mut(), native_exception) };
+    array.store(&no_block, array.len(), input)
+}
+
+pub(crate) fn case_equal(
+    env: *mut c_void, input: Value, pattern: Value, splat: bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    if !splat {
+        return crate::send_operation(env, pattern, c"===", input, native_exception);
+    }
+    if pattern.is_nil() {
+        return Ok(Value::from_bool(false));
+    }
+    let Some(source) = array_conversion(env, pattern, c"to_a", native_exception)? else {
+        return crate::send_operation(env, pattern, c"===", input, native_exception);
+    };
+    // Pattern callbacks may modify the source array. Match against the
+    // elements captured by the splat before dispatching the first callback.
+    let (patterns, snapshot) = array_snapshot(env, source, native_exception)?;
+    let mut index = 0;
+    while let Some(item) = patterns.get(index) {
+        let matched = crate::send_operation(env, item, c"===", input, native_exception)?;
+        core::hint::black_box(snapshot);
+        if matched.is_truthy() {
+            return Ok(Value::from_bool(true));
+        }
+        index = index.wrapping_add(1);
+    }
+    Ok(Value::from_bool(false))
 }
 
 /// # Safety

@@ -313,8 +313,18 @@ extern "C" void nat_llvm_check_args(Env *env, Args *args, int64_t min, int64_t m
         args->ensure_argc_between(env, min, max, keywords, required);
 }
 
-extern "C" uint64_t nat_llvm_args(Env *env, Args *args, int for_block, int64_t min, int64_t max, int autosplat, int keywords) {
-    return nat_llvm_pack(for_block ? args->to_array_for_block(env, min, max, autosplat, keywords) : args->to_array(keywords));
+extern "C" uint64_t nat_llvm_args_array(Args *args, int keywords) {
+    return nat_llvm_pack(args->to_array(keywords));
+}
+
+extern "C" Rust::Status nat_rust_project_block_args(Env *, size_t, size_t, ssize_t, ssize_t, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_llvm_block_args_checked(Env *env, Args *args, int64_t min, int64_t max, int autosplat, int keywords, uint64_t *payload) {
+    std::exception_ptr native_exception;
+    auto status = nat_rust_project_block_args(env, args->start_index(), args->size(keywords), min, max, autosplat != 0, env->method() != nullptr, &native_exception, payload);
+    if (status == Rust::Status::NativeException)
+        std::rethrow_exception(native_exception);
+    return status;
 }
 
 static Rust::Status llvm_run_yield_checked(Env *env, Args &&args, uint64_t *payload) {
@@ -491,22 +501,29 @@ extern "C" Rust::Status nat_llvm_send_dynamic_checked(Env *env, uint64_t self, u
     return with_array_args(array, keywords, dispatch, payload);
 }
 
-extern "C" void nat_llvm_array_concat(Env *env, uint64_t array, uint64_t other) {
-    auto value = nat_llvm_unpack(other);
-    if (!value.is_nil())
-        nat_llvm_unpack(array).as_array()->push_splat(env, value);
+extern "C" Rust::Status nat_rust_append_splat(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_destructure_array(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_case_equal(Env *, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
+
+template <typename Operation>
+static Rust::Status checked_array_operation(Operation operation) {
+    std::exception_ptr native_exception;
+    auto status = operation(&native_exception);
+    if (status == Rust::Status::NativeException)
+        std::rethrow_exception(native_exception);
+    return status;
+}
+
+extern "C" Rust::Status nat_llvm_array_concat_checked(Env *env, uint64_t array, uint64_t other, uint64_t *payload) {
+    return checked_array_operation([&](auto *native_exception) { return nat_rust_append_splat(env, array, other, native_exception, payload); });
 }
 
 extern "C" void nat_llvm_array_push(uint64_t array, uint64_t value) {
     nat_llvm_unpack(array).as_array()->push(nat_llvm_unpack(value));
 }
 
-extern "C" uint64_t nat_llvm_splat(Env *env, uint64_t value) {
-    return nat_llvm_pack(splat(env, nat_llvm_unpack(value)));
-}
-
-extern "C" uint64_t nat_llvm_to_array(Env *env, uint64_t value) {
-    return nat_llvm_pack(to_ary_for_masgn(env, nat_llvm_unpack(value)));
+extern "C" Rust::Status nat_llvm_to_array_checked(Env *env, uint64_t value, uint64_t *payload) {
+    return checked_array_operation([&](auto *native_exception) { return nat_rust_destructure_array(env, value, native_exception, payload); });
 }
 
 extern "C" Rust::Status nat_llvm_yield_array_checked(Env *env, uint64_t array, int keywords, uint64_t *payload) {
@@ -557,8 +574,8 @@ extern "C" void nat_llvm_string_append(Env *env, uint64_t string, uint64_t part)
     Rust::unwrap(status, payload, native_exception);
 }
 
-extern "C" uint64_t nat_llvm_case_equal(Env *env, uint64_t value, uint64_t pattern, int splat) {
-    return nat_llvm_pack(is_case_equal(env, nat_llvm_unpack(value), nat_llvm_unpack(pattern), splat));
+extern "C" Rust::Status nat_llvm_case_equal_checked(Env *env, uint64_t value, uint64_t pattern, int splat, uint64_t *payload) {
+    return checked_array_operation([&](auto *native_exception) { return nat_rust_case_equal(env, value, pattern, splat != 0, native_exception, payload); });
 }
 
 // Exception regions keep C++ exception handling in the bridge. LLVM callbacks

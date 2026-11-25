@@ -193,7 +193,7 @@ extern "C" Rust::Status nat_rust_array_concat_operand(Env *env, ArrayObject *tar
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_array_concat_finish(Env *env, ArrayObject *receiver, ArrayObject *staged, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_append_array(Env *env, ArrayObject *receiver, ArrayObject *staged, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         append_array(env, receiver, staged);
         return 0;
