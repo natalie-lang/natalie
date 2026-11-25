@@ -115,7 +115,7 @@ extern "C" {
         env: *mut c_void, matched: *const c_void, name: Value, missing_ok: bool,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_match_named_count(matched: *const c_void) -> usize;
+    pub(crate) fn nat_rust_match_named_count(matched: *const c_void) -> usize;
     fn nat_rust_match_list_names(
         env: *mut c_void, matched: *const c_void, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -251,7 +251,7 @@ unsafe extern "C" fn nat_rust_match_hash(
     unsafe { write_value_outcome(outcome, payload) }
 }
 
-fn capture(matched: *const c_void, index: usize, native_exception: *mut c_void) -> RubyResult<Value> {
+pub(crate) fn capture(matched: *const c_void, index: usize, native_exception: *mut c_void) -> RubyResult<Value> {
     let mut end = 0;
     let begin = unsafe { nat_rust_match_capture_span(matched, index, &mut end) };
     if begin < 0 {
@@ -260,6 +260,18 @@ fn capture(matched: *const c_void, index: usize, native_exception: *mut c_void) 
     let subject = unsafe { nat_rust_match_subject(matched) };
     let length = end.max(begin).wrapping_sub(begin) as usize;
     copy_string_span(subject, begin as usize, length, native_exception)
+}
+
+pub(crate) fn last_capture(matched: *const c_void, native_exception: *mut c_void) -> RubyResult<Value> {
+    let mut index = unsafe { nat_rust_match_capture_count(matched) };
+    while index > 1 {
+        index = index.wrapping_sub(1);
+        let found = capture(matched, index, native_exception)?;
+        if !found.is_nil() {
+            return Ok(found);
+        }
+    }
+    Ok(Value::NIL)
 }
 
 pub(crate) fn first_capture_begin(matched: *const c_void) -> Value {
@@ -510,23 +522,27 @@ unsafe extern "C" fn nat_rust_match_extract(
 unsafe extern "C" fn nat_rust_match_surrounding(
     matched: *const c_void, after: bool, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
-    let result = (|| {
-        let mut end = 0;
-        let begin = unsafe { nat_rust_match_capture_span(matched, 0, &mut end) };
-        if begin < 0 {
-            return Ok(Value::NIL);
-        }
-        let subject = unsafe { nat_rust_match_subject(matched) };
-        let (start, length) = if after {
-            let start = end as usize;
-            let size = unsafe { nat_rust_string_length(subject) };
-            (start, size.wrapping_sub(start))
-        } else {
-            (0, begin as usize)
-        };
-        copy_string_span(subject, start, length, native_exception)
-    })();
+    let result = surrounding_capture(matched, after, native_exception);
     unsafe { write_value_outcome(result, payload) }
+}
+
+pub(crate) fn surrounding_capture(
+    matched: *const c_void, after: bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let mut end = 0;
+    let begin = unsafe { nat_rust_match_capture_span(matched, 0, &mut end) };
+    if begin < 0 {
+        return Ok(Value::NIL);
+    }
+    let subject = unsafe { nat_rust_match_subject(matched) };
+    let (start, length) = if after {
+        let start = end as usize;
+        let size = unsafe { nat_rust_string_length(subject) };
+        (start, size.wrapping_sub(start))
+    } else {
+        (0, begin as usize)
+    };
+    copy_string_span(subject, start, length, native_exception)
 }
 
 /// # Safety

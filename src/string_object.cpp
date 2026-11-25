@@ -2394,69 +2394,20 @@ void StringObject::regexp_sub(Env *env, TM::String &out, StringObject *orig_stri
     return;
 }
 
+extern "C" Rust::Status nat_rust_expand_replacement(Env *, StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_invalid_replacement_name(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        env->raise("RuntimeError", "invalid group name reference format");
+    },
+        native_exception, payload);
+}
+
 StringObject *StringObject::expand_backrefs(Env *env, StringObject *str, MatchDataObject *match) {
-    const char *c_str = str->c_str();
-    size_t len = strlen(c_str);
-    StringObject *expanded = StringObject::create("");
-    for (size_t i = 0; i < len; i++) {
-        auto c = c_str[i];
-        switch (c) {
-        case '\\':
-            if (i == len - 1) {
-                expanded->append_char('\\');
-                break;
-            }
-            c = c_str[++i];
-            switch (c) {
-            case '0':
-            case '1':
-            case '2':
-            case '3':
-            case '4':
-            case '5':
-            case '6':
-            case '7':
-            case '8':
-            case '9': {
-                int num = c - 48;
-                auto val = match->group(num);
-                if (val.is_string())
-                    expanded->append(val.as_string());
-                break;
-            }
-            case '\\':
-                expanded->append_char(c);
-                break;
-            case '&':
-                expanded->append(match->group(0));
-                break;
-            case '`':
-                expanded->append(match->pre_match(env));
-                break;
-            case '\'':
-                expanded->append(match->post_match(env));
-                break;
-            case '+': {
-                auto captures = match->captures(env).to_ary(env)->compact(env).to_ary(env);
-                if (!captures->is_empty())
-                    expanded->append(captures->last());
-                break;
-            }
-            // TODO: there are other back references we need to handle, e.g. \k
-            case 'k':
-                expanded->append(String::format("<unhandled backref: {}>", c));
-                break;
-            default:
-                expanded->append_char('\\');
-                expanded->append_char(c);
-                break;
-            }
-            break;
-        default:
-            expanded->append_char(c);
-        }
-    }
-    return expanded;
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_expand_replacement(env, str, nat_llvm_pack(match), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_string();
 }
 
 Value StringObject::to_c(Env *env) {

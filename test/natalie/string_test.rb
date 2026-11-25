@@ -3,6 +3,30 @@
 
 require_relative '../spec_helper'
 
+describe 'String replacement expansion' do
+  it 'preserves null bytes before and after a reference' do
+    'abc'.sub(/b/, "x\0z").should == "ax\0zc"
+    'abba'.gsub(/b/, "x\0<\\&>\0z").should == "ax\0<b>\0zx\0<b>\0za"
+  end
+
+  it 'reads replacement syntax in the replacement encoding' do
+    input = 'abbc'.encode('UTF-16LE')
+    pattern = Regexp.new('b'.encode('UTF-16LE'))
+    replacement = '<\&>'.encode('UTF-16LE')
+
+    input.sub(pattern, replacement).should == 'a<b>bc'.encode('UTF-16LE')
+    input.gsub(pattern, replacement).should == 'a<b><b>c'.encode('UTF-16LE')
+  end
+
+  it 'validates named references and expands unmatched groups to empty strings' do
+    pattern = /(?<first>a)?(?<second>b)/
+    'bc'.sub(pattern, '<\k<first>\k<second>>').should == '<b>c'
+    'bc'.sub(pattern, '<\1\+>').should == '<b>c'
+    -> { 'bc'.sub(pattern, '\k<missing>') }.should raise_error(IndexError, 'undefined group name reference: missing')
+    -> { 'bc'.sub(pattern, '\k<first') }.should raise_error(RuntimeError, 'invalid group name reference format')
+  end
+end
+
 describe 'String regexp matching' do
   it 'compiles string patterns in their original encoding' do
     input = 'aab'.encode('UTF-16LE')
