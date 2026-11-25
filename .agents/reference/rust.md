@@ -730,6 +730,9 @@ boundary.
   and the C library time functions. A time with a fixed offset keeps the
   real instant and shows the wall clock at that offset; only `"UTC"`, `"Z"`,
   and `"-00:00"` make it a UTC time.
+- `src/ioutil.rs` parses IO mode strings such as `"r+b:UTF-8:EUC-JP"` into
+  open flags, binary or text mode, and the byte ranges of the encoding
+  names. The bridge looks up the encodings and raises for invalid modes.
 - `src/byte_buffer.rs` is a growable byte buffer outside the Ruby heap for
   Rust code that builds output before allocating a Ruby string.
 - `src/random_object.rs` implements `Random` with MRI's Mersenne Twister,

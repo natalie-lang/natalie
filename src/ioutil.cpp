@@ -30,6 +30,26 @@ namespace ioutil {
         return ::stat(io.as_string()->c_str(), sb);
     }
 
+    // Keep these layouts and values in sync with src/ioutil.rs.
+    enum class AccessReadMode : uint8_t {
+        None,
+        Binary,
+        Text,
+    };
+
+    struct AccessMode {
+        int flags;
+        AccessReadMode read_mode;
+        size_t external_start;
+        size_t external_length;
+        size_t internal_start;
+        size_t internal_length;
+        bool has_external;
+        bool has_internal;
+    };
+
+    extern "C" bool nat_rust_parse_access_mode(const char *, size_t, AccessMode *) noexcept;
+
     void flags_struct::parse_flags_obj(Env *env, Value flags_obj) {
         if (flags_obj.is_nil())
             return;
@@ -49,56 +69,28 @@ namespace ioutil {
             return;
         }
 
-        switch (flags_obj.type()) {
-        case Object::Type::String: {
-            Value colon = StringObject::create(":");
-            auto flagsplit = flags_obj.as_string()->split(env, colon).as_array();
-            auto flags_str = flagsplit->fetch(env, Value::integer(static_cast<nat_int_t>(0)), Value(StringObject::create("")), nullptr).as_string()->string();
-            auto extenc = flagsplit->ref(env, Value::integer(static_cast<nat_int_t>(1)));
-            auto intenc = flagsplit->ref(env, Value::integer(static_cast<nat_int_t>(2)));
-            if (!extenc.is_nil()) m_external_encoding = EncodingObject::find_encoding(env, extenc);
-            if (!intenc.is_nil()) m_internal_encoding = EncodingObject::find_encoding(env, intenc);
-
-            if (flags_str.length() < 1 || flags_str.length() > 3)
-                env->raise("ArgumentError", "invalid access mode {}", flags_str);
-
-            // rb+ => 'r', 'b', '+'
-            auto main_mode = flags_str.at(0);
-            auto read_write_mode = flags_str.length() > 1 ? flags_str.at(1) : 0;
-            auto binary_text_mode = flags_str.length() > 2 ? flags_str.at(2) : 0;
-
-            // rb+ => r+b
-            if (read_write_mode == 'b' || read_write_mode == 't')
-                std::swap(read_write_mode, binary_text_mode);
-
-            if (binary_text_mode && binary_text_mode != 'b' && binary_text_mode != 't')
-                env->raise("ArgumentError", "invalid access mode {}", flags_str);
-
-            if (binary_text_mode == 'b') {
-                m_read_mode = flags_struct::read_mode::binary;
-            } else if (binary_text_mode == 't') {
-                m_read_mode = flags_struct::read_mode::text;
-            }
-
-            if (main_mode == 'r' && !read_write_mode)
-                m_flags = O_RDONLY;
-            else if (main_mode == 'r' && read_write_mode == '+')
-                m_flags = O_RDWR;
-            else if (main_mode == 'w' && !read_write_mode)
-                m_flags = O_WRONLY | O_CREAT | O_TRUNC;
-            else if (main_mode == 'w' && read_write_mode == '+')
-                m_flags = O_RDWR | O_CREAT | O_TRUNC;
-            else if (main_mode == 'a' && !read_write_mode)
-                m_flags = O_WRONLY | O_CREAT | O_APPEND;
-            else if (main_mode == 'a' && read_write_mode == '+')
-                m_flags = O_RDWR | O_CREAT | O_APPEND;
-            else
-                env->raise("ArgumentError", "invalid access mode {}", flags_str);
-            break;
-        }
-        default:
+        if (!flags_obj.is_string())
             env->raise("TypeError", "no implicit conversion of {} into String", flags_obj.klass()->inspect_module());
+
+        auto &mode = flags_obj.as_string()->string();
+        AccessMode access;
+        auto valid = nat_rust_parse_access_mode(mode.c_str(), mode.length(), &access);
+        // As with String#split, trailing empty names are absent.
+        auto has_internal = access.has_internal && access.internal_length > 0;
+        auto has_external = access.has_external && (access.external_length > 0 || has_internal);
+        if (has_external)
+            m_external_encoding = EncodingObject::find_encoding(env, StringObject::create(mode.substring(access.external_start, access.external_length)));
+        if (has_internal)
+            m_internal_encoding = EncodingObject::find_encoding(env, StringObject::create(mode.substring(access.internal_start, access.internal_length)));
+        if (!valid) {
+            auto colon = mode.find(':');
+            env->raise("ArgumentError", "invalid access mode {}", colon == -1 ? mode : mode.substring(0, colon));
         }
+        if (access.read_mode == AccessReadMode::Binary)
+            m_read_mode = flags_struct::read_mode::binary;
+        else if (access.read_mode == AccessReadMode::Text)
+            m_read_mode = flags_struct::read_mode::text;
+        m_flags = access.flags;
     }
 
     void flags_struct::parse_mode(Env *env) {
