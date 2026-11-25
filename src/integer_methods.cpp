@@ -499,36 +499,59 @@ Value IntegerMethods::coerce(Env *env, Value self, Value arg) {
     return ary;
 }
 
-Value IntegerMethods::ceil(Env *env, Integer self, Optional<Value> arg) {
-    if (!arg)
-        return self;
+extern "C" Rust::Status nat_rust_integer_rounding(Env *, uint64_t, int, Rust::DecimalRounding, std::exception_ptr *, uint64_t *) noexcept;
 
-    arg->assert_integer(env);
-
-    auto precision = arg->integer().to_nat_int_t();
-    if (precision >= 0)
-        return self;
-
-    double f = ::pow(10, precision);
-    auto result = ::ceil(self.to_nat_int_t() * f) / f;
-
-    return Value::integer(result);
+static Rust::Status directed_integer_rounding(Env *env, Value self, const Args &args, Rust::DecimalRounding mode, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_between(env, 0, 1);
+        auto precision = rounding_precision(env, args.maybe_at(0));
+        return nat_rust_integer_rounding(env, nat_llvm_pack(self), precision, mode, native_exception, payload);
+    },
+        native_exception, payload);
 }
 
-Value IntegerMethods::floor(Env *env, Integer self, Optional<Value> arg) {
-    if (!arg)
-        return self;
+Rust::Status IntegerMethods::floor_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return directed_integer_rounding(env, self, args, Rust::DecimalRounding::Floor, native_exception, payload);
+}
 
-    arg->assert_integer(env);
+Rust::Status IntegerMethods::ceil_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return directed_integer_rounding(env, self, args, Rust::DecimalRounding::Ceil, native_exception, payload);
+}
 
-    auto precision = arg->integer().to_nat_int_t();
-    if (precision >= 0)
-        return self;
+Rust::Status IntegerMethods::truncate_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return directed_integer_rounding(env, self, args, Rust::DecimalRounding::Truncate, native_exception, payload);
+}
 
-    double f = ::pow(10, precision);
-    auto result = ::floor(self.to_nat_int_t() * f) / f;
+Rust::Status IntegerMethods::round_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_between(env, 0, 1, true);
+        auto *half_key = "half"_s;
+        args.check_keyword_args(env, {}, { half_key }, Args::KeywordRestType::None);
+        if (args.size(false) == 0) {
+            *payload = nat_llvm_pack(self);
+            return Rust::Status::Ok;
+        }
+        auto precision = rounding_precision(env, args[0]);
+        auto mode = rounding_mode_from_value(env, args.keyword_arg(env, half_key));
+        return nat_rust_integer_rounding(env, nat_llvm_pack(self), precision, mode, native_exception, payload);
+    },
+        native_exception, payload);
+}
 
-    return Value::integer(result);
+static Value round_integer(Env *env, Integer self, Optional<Value> argument, Rust::DecimalRounding mode) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto precision = rounding_precision(env, argument);
+    auto status = nat_rust_integer_rounding(env, nat_llvm_pack(self), precision, mode, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
+Value IntegerMethods::floor(Env *env, Integer self, Optional<Value> argument) {
+    return round_integer(env, self, argument, Rust::DecimalRounding::Floor);
+}
+
+Value IntegerMethods::truncate(Env *env, Integer self, Optional<Value> argument) {
+    return round_integer(env, self, argument, Rust::DecimalRounding::Truncate);
 }
 
 Value IntegerMethods::gcd(Env *env, Integer self, Value divisor) {
@@ -586,65 +609,6 @@ Value IntegerMethods::sqrt(Env *env, Value arg) {
     }
 
     return Natalie::sqrt(argument);
-}
-
-Value IntegerMethods::round(Env *env, Integer self, Optional<Value> ndigits, Optional<Value> half) {
-    if (!ndigits)
-        return self;
-
-    int digits = convert_to_int(env, ndigits.value());
-    RoundingMode rounding_mode = rounding_mode_from_value(env, half);
-
-    if (digits >= 0)
-        return self;
-
-    auto result = self;
-    auto dividend = Natalie::pow(Integer(10), -digits);
-
-    auto dividend_half = dividend / 2;
-    auto remainder = result.modulo_c(dividend);
-    auto remainder_abs = Natalie::abs(remainder);
-
-    if (remainder_abs < dividend_half) {
-        result -= remainder;
-    } else if (remainder_abs > dividend_half) {
-        result += dividend - remainder;
-    } else {
-        switch (rounding_mode) {
-        case RoundingMode::Up:
-            result += remainder;
-            break;
-        case RoundingMode::Down:
-            result -= remainder;
-            break;
-        case RoundingMode::Even:
-            auto digit = result.modulo_c(dividend * 10).div_c(dividend);
-            if (digit % 2 == 0) {
-                result -= remainder;
-            } else {
-                result += remainder;
-            }
-            break;
-        }
-    }
-
-    return result;
-}
-
-Value IntegerMethods::truncate(Env *env, Integer self, Optional<Value> ndigits) {
-    if (!ndigits)
-        return self;
-
-    int digits = convert_to_int(env, ndigits.value());
-
-    if (digits >= 0)
-        return self;
-
-    auto result = self;
-    auto dividend = Natalie::pow(Integer(10), -digits);
-    auto remainder = result.modulo_c(dividend);
-
-    return result - remainder;
 }
 
 Value IntegerMethods::ref(Env *env, Integer self, Value offset_obj, Optional<Value> size_obj) {

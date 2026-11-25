@@ -90,7 +90,6 @@ public:
     static Rust::Status pred_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status size_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status succ_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Value ceil(Env *, Integer, Optional<Value>);
     static Value coerce(Env *, Value, Value);
     static Value floor(Env *, Integer, Optional<Value>);
     static Value gcd(Env *, Integer, Value);
@@ -101,7 +100,10 @@ public:
     static Rust::Status complement_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value ord(Integer self) { return self; }
     static Value denominator() { return Value::integer(1); }
-    static Value round(Env *, Integer, Optional<Value>, Optional<Value>);
+    static Rust::Status floor_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status ceil_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status round_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status truncate_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value truncate(Env *, Integer, Optional<Value>);
     static Value ref(Env *, Integer, Value, Optional<Value>);
 

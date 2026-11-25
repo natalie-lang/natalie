@@ -1,6 +1,39 @@
 require_relative '../spec_helper'
 
 describe 'integer' do
+  describe 'decimal rounding' do
+    it 'preserves bignum results for directed rounding' do
+      scale = 10**75
+      (scale + 1).floor(-75).should eql(scale)
+      (scale + 1).ceil(-75).should eql(2 * scale)
+      (-scale - 1).floor(-75).should eql(-2 * scale)
+      (-scale - 1).truncate(-75).should eql(-scale)
+      (-(1 << 62) + 1).floor(-1).should eql(-4_611_686_018_427_387_910)
+      ((1 << 62) - 1).ceil(-1).should eql(4_611_686_018_427_387_910)
+    end
+
+    it 'rounds negative values away from zero when appropriate' do
+      (-16).round(-1).should == -20
+      (-14).round(-1).should == -10
+      scale = 10**75
+      half = scale / 2
+      (-scale - half).round(-75, half: :even).should == -2 * scale
+      (-2 * scale - half).round(-75, half: :even).should == -2 * scale
+      (-scale - half).round(-75, half: :up).should == -2 * scale
+      (-scale - half).round(-75, half: :down).should == -scale
+    end
+
+    it 'coerces the precision and avoids constructing a scale for a zero result' do
+      precision = Object.new
+      precision.define_singleton_method(:to_int) { -1 }
+      123.floor(precision).should == 120
+      123.ceil(-1.9).should == 130
+      123.round(-(1 << 31)).should == 0
+      (-123).truncate(-(1 << 31)).should == 0
+      -> { 123.floor(1 << 31) }.should raise_error(RangeError, "integer 2147483648 too big to convert to 'int'")
+    end
+  end
+
   describe 'exponentiation' do
     it 'retains exact powers across the fixnum boundaries' do
       ((-2)**61).should eql(-(1 << 61))

@@ -39,12 +39,8 @@ describe :integer_floor_precision, shared: true do
 
     # Bug #20654
     it "returns -(10**precision.abs) when self is negative and precision.abs is larger than the number digits of self" do
-      # Integer overflows int64 instead of returning a Bignum; Rational
-      # returns the wrong type. eql? catches all of these.
-      NATFIXME 'floor(negative) should return a Bignum result', condition: @method != :Float do
-        send(@method, -123).floor(-20).should.eql?(-100000000000000000000)
-        send(@method, -123).floor(-50).should.eql?(-100000000000000000000000000000000000000000000000000)
-      end
+      send(@method, -123).floor(-20).should.eql?(-100000000000000000000)
+      send(@method, -123).floor(-50).should.eql?(-100000000000000000000000000000000000000000000000000)
     end
   end
 end

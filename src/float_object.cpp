@@ -8,96 +8,35 @@
 
 namespace Natalie {
 
-// Keep these tags in sync with float_object.rs.
-enum class FloatRounding : uint8_t {
-    Floor,
-    Ceil,
-    Truncate,
-    HalfUp,
-    HalfDown,
-    HalfEven,
-};
+extern "C" Rust::Status nat_rust_float_rounding(Env *, uint64_t, int, Rust::DecimalRounding, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_float_rounding(Env *, uint64_t, int, FloatRounding, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_round_float_decimal(Env *env, uint64_t numerator_bits, uint64_t denominator_bits, int precision, FloatRounding mode, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_float_from_decimal_integer(uint64_t quotient, int precision, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
-        auto numerator = nat_llvm_unpack(numerator_bits).integer();
-        auto denominator = nat_llvm_unpack(denominator_bits).integer();
-        auto digits = precision < 0 ? -static_cast<nat_int_t>(precision) : static_cast<nat_int_t>(precision);
-        auto scale = IntegerMethods::pow(env, Integer(10), Integer(digits)).integer();
-        if (precision < 0)
-            denominator *= scale;
-        else
-            numerator *= scale;
-        auto quotient = numerator.div_c(denominator);
-        auto remainder = numerator.modulo_c(denominator);
-        if (!remainder.is_zero()) {
-            auto direction = numerator.is_negative() ? -1 : 1;
-            if (mode == FloatRounding::Floor && direction < 0) {
-                quotient -= 1;
-            } else if (mode == FloatRounding::Ceil && direction > 0) {
-                quotient += 1;
-            } else if (mode == FloatRounding::HalfUp || mode == FloatRounding::HalfDown || mode == FloatRounding::HalfEven) {
-                auto twice = Natalie::abs(remainder) * 2;
-                bool ties_away = mode == FloatRounding::HalfUp
-                    || (mode == FloatRounding::HalfEven && quotient.modulo_c(2) != 0);
-                if (twice > denominator || (twice == denominator && ties_away))
-                    quotient += direction;
-            }
-        }
-
-        if (precision < 0)
-            return nat_llvm_pack(quotient * scale);
-        auto text = String::format("{}e-{}", quotient.to_string(), precision);
+        auto text = String::format("{}e-{}", nat_llvm_unpack(quotient).integer().to_string(), precision);
         return nat_llvm_pack(FloatObject::create(strtod(text.c_str(), nullptr)));
     },
         native_exception, payload);
 }
 
-static FloatRounding float_rounding_mode(RoundingMode mode) {
-    switch (mode) {
-    case RoundingMode::Up:
-        return FloatRounding::HalfUp;
-    case RoundingMode::Down:
-        return FloatRounding::HalfDown;
-    case RoundingMode::Even:
-        return FloatRounding::HalfEven;
-    }
-    NAT_UNREACHABLE();
-}
-
-static int float_rounding_precision(Env *env, Optional<Value> argument) {
-    if (!argument)
-        return 0;
-    auto integer = argument->to_int(env);
-    if (integer < LLONG_MIN || integer > LLONG_MAX)
-        env->raise("RangeError", "bignum too big to convert into 'long'");
-    auto number = integer.to_nat_int_t();
-    if (number < INT_MIN || number > INT_MAX)
-        env->raise("RangeError", "integer {} too {} to convert to 'int'", number, number < INT_MIN ? "small" : "big");
-    return static_cast<int>(number);
-}
-
-static Rust::Status directed_float_rounding(Env *env, Value self, const Args &args, FloatRounding mode, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+static Rust::Status directed_float_rounding(Env *env, Value self, const Args &args, Rust::DecimalRounding mode, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         args.ensure_argc_between(env, 0, 1);
-        auto precision = float_rounding_precision(env, args.maybe_at(0));
+        auto precision = rounding_precision(env, args.maybe_at(0));
         return nat_rust_float_rounding(env, nat_llvm_pack(self), precision, mode, native_exception, payload);
     },
         native_exception, payload);
 }
 
 Rust::Status FloatObject::floor_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return directed_float_rounding(env, self, args, FloatRounding::Floor, native_exception, payload);
+    return directed_float_rounding(env, self, args, Rust::DecimalRounding::Floor, native_exception, payload);
 }
 
 Rust::Status FloatObject::ceil_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return directed_float_rounding(env, self, args, FloatRounding::Ceil, native_exception, payload);
+    return directed_float_rounding(env, self, args, Rust::DecimalRounding::Ceil, native_exception, payload);
 }
 
 Rust::Status FloatObject::truncate_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return directed_float_rounding(env, self, args, FloatRounding::Truncate, native_exception, payload);
+    return directed_float_rounding(env, self, args, Rust::DecimalRounding::Truncate, native_exception, payload);
 }
 
 Rust::Status FloatObject::round_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -105,18 +44,18 @@ Rust::Status FloatObject::round_checked(Env *env, Value self, Args &&args, Block
         args.ensure_argc_between(env, 0, 1, true);
         auto *half_key = "half"_s;
         args.check_keyword_args(env, {}, { half_key }, Args::KeywordRestType::None);
-        auto precision = float_rounding_precision(env, args.size(false) == 1 ? Optional<Value>(args[0]) : Optional<Value>());
-        auto mode = float_rounding_mode(rounding_mode_from_value(env, args.keyword_arg(env, half_key)));
+        auto precision = rounding_precision(env, args.size(false) == 1 ? Optional<Value>(args[0]) : Optional<Value>());
+        auto mode = rounding_mode_from_value(env, args.keyword_arg(env, half_key));
         return nat_rust_float_rounding(env, nat_llvm_pack(self), precision, mode, native_exception, payload);
     },
         native_exception, payload);
 }
 
 Value FloatObject::floor(Env *env, Optional<Value> argument) {
-    auto precision = float_rounding_precision(env, argument);
+    auto precision = rounding_precision(env, argument);
     std::exception_ptr native_exception;
     uint64_t payload = 0;
-    auto status = nat_rust_float_rounding(env, nat_llvm_pack(this), precision, FloatRounding::Floor, &native_exception, &payload);
+    auto status = nat_rust_float_rounding(env, nat_llvm_pack(this), precision, Rust::DecimalRounding::Floor, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 

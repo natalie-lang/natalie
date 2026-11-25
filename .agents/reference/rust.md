@@ -556,6 +556,11 @@ boundary.
   multiplication and read bignum exponent bits from the native backend.
   Exact reciprocals use the existing power size limit and a normalized
   Rational result.
+- Integer decimal rounding and Float's exact rounding path share Rust
+  quotient adjustment for directed and halfway modes. A bit-length check
+  avoids building a decimal scale when Integer rounding can return zero.
+  The bridge converts the scaled decimal coefficient to Float for positive
+  Float precision.
 - String character counts, regexp starting positions, and MatchData
   character spans share the Rust traversal of encoding boundaries. The
   native encoding objects still decode each character.

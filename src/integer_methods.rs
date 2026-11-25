@@ -4,7 +4,7 @@ use crate::{
     read_outcome, read_value_outcome, write_value_outcome, zero_division, Block, NumericComparison, RubyResult, Status, Value,
 };
 use core::cmp::Ordering;
-use core::ffi::{c_char, c_void, CStr};
+use core::ffi::{c_char, c_int, c_void, CStr};
 use core::ptr::null_mut;
 
 #[repr(u8)]
@@ -454,6 +454,35 @@ extern "C" {
     ) -> Status;
 }
 
+fn truncated_division(
+    left: Value, right: Value, want_quotient: bool, want_remainder: bool, native_exception: *mut c_void,
+) -> RubyResult<(Value, Value, bool)> {
+    if let (Some(dividend), Some(divisor)) = (left.as_fixnum(), right.as_fixnum()) {
+        let Some(remainder) = dividend.checked_rem(divisor) else { unsafe { abort() } };
+        let quotient = if want_quotient {
+            dividend.checked_div(divisor).and_then(|number| fixnum_if_in_range(i128::from(number)))
+        } else {
+            Some(Value::NIL)
+        };
+        if let Some(quotient) = quotient {
+            return Ok((quotient, Value::from_fixnum(remainder), remainder != 0));
+        }
+    }
+
+    let mut quotient = Value::NIL;
+    let mut remainder = Value::NIL;
+    let mut detail = 0;
+    let status = unsafe {
+        nat_rust_integer_truncated_divmod(
+            left, right,
+            if want_quotient { &mut quotient } else { null_mut() },
+            if want_remainder { &mut remainder } else { null_mut() },
+            native_exception, &mut detail,
+        )
+    };
+    Ok((quotient, remainder, read_outcome(status, detail)? != 0))
+}
+
 impl IntegerArithmetic {
     fn method(self) -> &'static CStr {
         match self {
@@ -521,31 +550,10 @@ impl IntegerArithmetic {
             return zero_division(env, native_exception);
         }
 
-        if let (Some(dividend), Some(divisor)) = (left.as_fixnum(), right.as_fixnum()) {
-            let Some(quotient) = dividend.checked_div(divisor) else { unsafe { abort() } };
-            let Some(remainder) = dividend.checked_rem(divisor) else { unsafe { abort() } };
-            let adjust = remainder != 0 && (dividend < 0) != (divisor < 0);
-            let quotient = quotient.wrapping_sub(i64::from(adjust));
-            let remainder = if adjust { remainder.wrapping_add(divisor) } else { remainder };
-            if let Some(quotient) = fixnum_if_in_range(i128::from(quotient)) {
-                return self.division_result(quotient, Value::from_fixnum(remainder), native_exception);
-            }
-        }
-
         let want_quotient = !matches!(self, Self::Modulo);
         let want_remainder = !matches!(self, Self::Divide);
-        let mut quotient = Value::NIL;
-        let mut remainder = Value::NIL;
-        let mut detail = 0;
-        let status = unsafe {
-            nat_rust_integer_truncated_divmod(
-                left, right,
-                if want_quotient { &mut quotient } else { null_mut() },
-                if want_remainder { &mut remainder } else { null_mut() },
-                native_exception, &mut detail,
-            )
-        };
-        let remainder_nonzero = read_outcome(status, detail)? != 0;
+        let (mut quotient, mut remainder, remainder_nonzero) =
+            truncated_division(left, right, want_quotient, want_remainder, native_exception)?;
         if remainder_nonzero && (compare_integers(left, zero) == Ordering::Less) != (divisor_order == Ordering::Less) {
             if want_quotient {
                 quotient = Self::Subtract.integral(quotient, Value::from_fixnum(1), native_exception)?;
@@ -686,6 +694,13 @@ fn power_error(
     read_value_outcome(status, detail)
 }
 
+fn magnitude_bits(value: Value) -> u32 {
+    if let Some(number) = value.as_fixnum() {
+        return 64u32.wrapping_sub(number.unsigned_abs().leading_zeros());
+    }
+    unsafe { nat_rust_integer_magnitude_bits(value, null_mut()) }
+}
+
 fn exponent_bit(exponent: Value, index: u32) -> bool {
     if let Some(number) = exponent.as_fixnum() {
         return BINARY_SCALES.get(index as usize).is_some_and(|mask| number as u64 & mask != 0);
@@ -802,11 +817,7 @@ fn modular_power(
     if factor.as_fixnum() == Some(0) {
         return Ok(factor);
     }
-    let bit_count = if let Some(number) = exponent.as_fixnum() {
-        64u32.wrapping_sub((number as u64).leading_zeros())
-    } else {
-        unsafe { nat_rust_integer_magnitude_bits(exponent, null_mut()) }
-    };
+    let bit_count = magnitude_bits(exponent);
     let multiply_reduced = |left, right| {
         reduce(IntegerArithmetic::Multiply.integral(left, right, native_exception)?)
     };
@@ -865,4 +876,107 @@ unsafe extern "C" fn nat_rust_integer_power(
 ) -> Status {
     let modulus = has_modulus.then_some(modulus);
     unsafe { write_value_outcome(integer_power(env, base, exponent, modulus, native_exception), payload) }
+}
+
+// Keep these tags in sync with rounding_mode.hpp.
+#[repr(u8)]
+#[derive(Clone, Copy)]
+#[allow(dead_code)]
+pub(crate) enum DecimalRounding {
+    Floor,
+    Ceil,
+    Truncate,
+    HalfUp,
+    HalfDown,
+    HalfEven,
+}
+
+impl DecimalRounding {
+    pub(crate) fn nearest(self) -> bool {
+        matches!(self, Self::HalfUp | Self::HalfDown | Self::HalfEven)
+    }
+
+    fn rounds_toward_zero(self, negative: bool) -> bool {
+        match self {
+            Self::Floor => !negative,
+            Self::Ceil => negative,
+            Self::Truncate => true,
+            _ => false,
+        }
+    }
+
+    fn round_quotient(self, numerator: Value, denominator: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+        let (quotient, remainder, nonzero) = truncated_division(numerator, denominator, true, true, native_exception)?;
+        if !nonzero {
+            return Ok(quotient);
+        }
+
+        let zero = Value::from_fixnum(0);
+        let negative = compare_integers(numerator, zero) == Ordering::Less;
+        if self.rounds_toward_zero(negative) {
+            return Ok(quotient);
+        }
+        let step = if negative { -1 } else { 1 };
+        if self.nearest() {
+            let magnitude = if negative {
+                IntegerArithmetic::Subtract.integral(zero, remainder, native_exception)?
+            } else {
+                remainder
+            };
+            let twice = IntegerArithmetic::Add.integral(magnitude, magnitude, native_exception)?;
+            let ties_away = matches!(self, Self::HalfUp) || (matches!(self, Self::HalfEven) && exponent_bit(quotient, 0));
+            match compare_integers(twice, denominator) {
+                Ordering::Less => return Ok(quotient),
+                Ordering::Equal if !ties_away => return Ok(quotient),
+                _ => {}
+            }
+        }
+        step_integer(quotient, step, native_exception)
+    }
+}
+
+// For a negative precision the result is an Integer multiple of the scale.
+// For a nonnegative precision it is the coefficient of a decimal fraction.
+pub(crate) fn round_decimal_fraction(
+    env: *mut c_void, numerator: Value, denominator: Value, precision: c_int, mode: DecimalRounding, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let digits = Value::from_fixnum(i64::from(precision.unsigned_abs()));
+    let scale = integral_power(env, Value::from_fixnum(10), digits, native_exception)?;
+    let multiply = |left, right| IntegerArithmetic::Multiply.integral(left, right, native_exception);
+    if precision < 0 {
+        let divisor = if denominator.as_fixnum() == Some(1) { scale } else { multiply(denominator, scale)? };
+        let quotient = mode.round_quotient(numerator, divisor, native_exception)?;
+        return multiply(quotient, scale);
+    }
+    mode.round_quotient(multiply(numerator, scale)?, denominator, native_exception)
+}
+
+fn integer_rounding(
+    env: *mut c_void, number: Value, precision: c_int, mode: DecimalRounding, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    if precision >= 0 || number.as_fixnum() == Some(0) {
+        return Ok(number);
+    }
+
+    let zero = Value::from_fixnum(0);
+    let negative = compare_integers(number, zero) == Ordering::Less;
+    // 2^(3 * digits - 1) is smaller than half of 10^digits. If the
+    // magnitude fits in fewer than 3 * digits bits, rounding can be zero
+    // without constructing a potentially enormous decimal scale.
+    let digits = u64::from(precision.unsigned_abs());
+    if (mode.nearest() || mode.rounds_toward_zero(negative)) && u64::from(magnitude_bits(number)) < digits.wrapping_mul(3) {
+        return Ok(zero);
+    }
+    round_decimal_fraction(env, number, Value::from_fixnum(1), precision, mode, native_exception)
+}
+
+/// # Safety
+///
+/// The receiver must be a live Integer, the mode must be valid, and the
+/// environment and both writable outcome slots must remain live.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_integer_rounding(
+    env: *mut c_void, number: Value, precision: c_int, mode: DecimalRounding, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(integer_rounding(env, number, precision, mode, native_exception), payload) }
 }

@@ -1,4 +1,4 @@
-use crate::{box_rational, coerce_operands, integer_methods::BINARY_SCALES, send_operation, array_object::array_pair, nat_rust_string_create, read_outcome, read_value_outcome, write_value_outcome, zero_division, NumericComparison, RubyResult, Status, Value};
+use crate::{box_rational, coerce_operands, integer_methods::{round_decimal_fraction, DecimalRounding, BINARY_SCALES}, send_operation, array_object::array_pair, nat_rust_string_create, read_outcome, read_value_outcome, write_value_outcome, zero_division, NumericComparison, RubyResult, Status, Value};
 use core::cmp::Ordering;
 use core::ffi::{c_char, c_int, c_void, CStr};
 use core::ptr::null_mut;
@@ -769,34 +769,16 @@ unsafe extern "C" fn nat_rust_float_coerce(
     unsafe { write_value_outcome(float_coerce(env, receiver, argument, native_exception), payload) }
 }
 
-// Keep the ABI tags in sync with float_object.cpp.
-#[repr(u8)]
-#[derive(Clone, Copy)]
-#[allow(dead_code)]
-enum FloatRounding {
-    Floor,
-    Ceil,
-    Truncate,
-    HalfUp,
-    HalfDown,
-    HalfEven,
-}
-
 extern "C" {
     fn floor(number: f64) -> f64;
     fn ceil(number: f64) -> f64;
     fn frexp(number: f64, exponent: *mut c_int) -> f64;
-    fn nat_rust_round_float_decimal(
-        env: *mut c_void, numerator: Value, denominator: Value, precision: c_int, mode: FloatRounding,
-        native_exception: *mut c_void, payload: *mut u64,
+    fn nat_rust_float_from_decimal_integer(
+        coefficient: Value, precision: c_int, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
 }
 
-impl FloatRounding {
-    fn nearest(self) -> bool {
-        matches!(self, Self::HalfUp | Self::HalfDown | Self::HalfEven)
-    }
-
+impl DecimalRounding {
     fn scaled(self, number: f64, scale: f64) -> f64 {
         match self {
             Self::Floor => {
@@ -842,28 +824,30 @@ impl FloatRounding {
     fn decimal(
         self, env: *mut c_void, numerator: Value, denominator: Value, precision: c_int, native_exception: *mut c_void,
     ) -> RubyResult<Value> {
+        let coefficient = round_decimal_fraction(env, numerator, denominator, precision, self, native_exception)?;
+        if precision < 0 {
+            return Ok(coefficient);
+        }
         let mut detail = 0;
-        let status = unsafe {
-            nat_rust_round_float_decimal(env, numerator, denominator, precision, self, native_exception, &mut detail)
-        };
+        let status = unsafe { nat_rust_float_from_decimal_integer(coefficient, precision, native_exception, &mut detail) };
         read_value_outcome(status, detail)
     }
 }
 
 fn float_rounding(
-    env: *mut c_void, receiver: Value, precision: c_int, mode: FloatRounding, native_exception: *mut c_void,
+    env: *mut c_void, receiver: Value, precision: c_int, mode: DecimalRounding, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
     let Some(number) = float_operand(receiver) else { unsafe { abort() } };
     if number == 0.0 {
         return Ok(if precision > 0 { receiver } else { Value::from_fixnum(0) });
     }
     let mode = match mode {
-        FloatRounding::Truncate if number.is_sign_negative() => FloatRounding::Ceil,
-        FloatRounding::Truncate => FloatRounding::Floor,
+        DecimalRounding::Truncate if number.is_sign_negative() => DecimalRounding::Ceil,
+        DecimalRounding::Truncate => DecimalRounding::Floor,
         mode => mode,
     };
     if !number.is_finite() {
-        if precision == 0 && matches!(mode, FloatRounding::HalfEven) {
+        if precision == 0 && matches!(mode, DecimalRounding::HalfEven) {
             return float_domain_error(env, f64::NAN, native_exception);
         }
         return if precision > 0 && (mode.nearest() || !(15..18).contains(&precision)) {
@@ -877,7 +861,7 @@ fn float_rounding(
         if precision == 0 {
             return float_to_integer(env, integral, native_exception);
         }
-        if precision < -309 && (mode.nearest() || matches!(mode, FloatRounding::Floor) == (number > 0.0)) {
+        if precision < -309 && (mode.nearest() || matches!(mode, DecimalRounding::Floor) == (number > 0.0)) {
             return Ok(Value::from_fixnum(0));
         }
         let numerator = float_to_integer(env, integral, native_exception)?;
@@ -896,7 +880,7 @@ fn float_rounding(
         return Ok(receiver);
     }
     if binary_exponent < 0 && (precision as u32) < exponent_magnitude / 4
-        && (mode.nearest() || matches!(mode, FloatRounding::Floor) == (number > 0.0))
+        && (mode.nearest() || matches!(mode, DecimalRounding::Floor) == (number > 0.0))
     {
         return box_float(0.0, native_exception);
     }
@@ -915,7 +899,7 @@ fn float_rounding(
 /// mode and both writable outcome slots.
 #[no_mangle]
 unsafe extern "C" fn nat_rust_float_rounding(
-    env: *mut c_void, receiver: Value, precision: c_int, mode: FloatRounding,
+    env: *mut c_void, receiver: Value, precision: c_int, mode: DecimalRounding,
     native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     unsafe { write_value_outcome(float_rounding(env, receiver, precision, mode, native_exception), payload) }

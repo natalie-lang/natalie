@@ -4,12 +4,21 @@
 
 namespace Natalie {
 
-enum class RoundingMode {
-    Up,
-    Down,
-    Even,
-};
+namespace Rust {
 
-RoundingMode rounding_mode_from_value(Env *env, Optional<Value> value, RoundingMode default_rounding_mode = RoundingMode::Up);
+    // Keep these tags in sync with DecimalRounding in src/integer_methods.rs.
+    enum class DecimalRounding : uint8_t {
+        Floor,
+        Ceil,
+        Truncate,
+        HalfUp,
+        HalfDown,
+        HalfEven,
+    };
+
+}
+
+int rounding_precision(Env *, Optional<Value>);
+Rust::DecimalRounding rounding_mode_from_value(Env *, Optional<Value>);
 
 }
