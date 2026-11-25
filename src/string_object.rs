@@ -3103,7 +3103,7 @@ fn string_build_error<T>(
     unsafe { abort() }
 }
 
-fn allocate_sized_string(
+pub(crate) fn allocate_sized_string(
     size: usize, encoding: *mut c_void, native_exception: *mut c_void,
 ) -> RubyResult<(Value, *mut u8)> {
     let mut bytes = null_mut();
@@ -3382,7 +3382,7 @@ unsafe extern "C" fn nat_rust_interpolate_string(
     unsafe { write_outcome(outcome, payload) }
 }
 
-fn joined_string_size(
+pub(crate) fn joined_string_size(
     env: *mut c_void, left: usize, right: usize, native_exception: *mut c_void,
 ) -> RubyResult<usize> {
     if let Some(size) = left.checked_add(right).filter(|&size| size <= MAX_STRING_BYTES) {

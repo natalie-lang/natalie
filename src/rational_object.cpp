@@ -1,5 +1,4 @@
 #include "natalie.hpp"
-#include "natalie/integer_methods.hpp"
 #include "natalie/llvm_runtime.hpp"
 #include "natalie/rounding_mode.hpp"
 #include "natalie/rust_runtime.hpp"
@@ -33,8 +32,8 @@ extern "C" bool nat_rust_read_rational(uint64_t value, uint64_t *numerator, uint
         return false;
 
     auto *rational = object.as_rational();
-    *numerator = nat_llvm_pack(rational->numerator(nullptr));
-    *denominator = nat_llvm_pack(rational->denominator(nullptr));
+    *numerator = nat_llvm_pack(rational->numerator());
+    *denominator = nat_llvm_pack(rational->denominator());
     return true;
 }
 
@@ -138,10 +137,6 @@ Rust::Status RationalObject::coerce_checked(Env *env, Value self, Args &&args, B
         native_exception, payload);
 }
 
-Value RationalObject::denominator(Env *env) {
-    return m_denominator;
-}
-
 Rust::Status RationalObject::round_with_precision(Env *env, Value precision, Rust::DecimalRounding mode, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return nat_rust_rational_rounding(env, nat_llvm_pack(this), nat_llvm_pack(m_numerator), nat_llvm_pack(m_denominator), nat_llvm_pack(precision), mode, native_exception, payload);
 }
@@ -193,32 +188,50 @@ Rust::Status RationalObject::to_i_checked(Env *env, Value self, Args &&args, Blo
         native_exception, payload);
 }
 
-Value RationalObject::inspect(Env *env) {
-    return StringObject::format("({}/{})", m_numerator, m_denominator);
-}
+// Keep these tags in sync with rational_object.rs.
+enum class RationalUnary : uint8_t {
+    Numerator,
+    Denominator,
+    Identity,
+    Zero,
+    ToFloat,
+    MarshalDump,
+    Inspect,
+    ToString,
+};
 
-Value RationalObject::marshal_dump(Env *env) {
-    return ArrayObject::create({ m_numerator, m_denominator });
-}
+extern "C" Rust::Status nat_rust_rational_unary(Env *, uint64_t, RationalUnary, std::exception_ptr *, uint64_t *) noexcept;
 
-Value RationalObject::numerator(Env *env) {
-    return m_numerator;
-}
+#define NAT_DEFINE_RATIONAL_UNARY(name, operation)                                                                                                              \
+    Rust::Status RationalObject::name##_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept { \
+        return Rust::capture_status([&] {                                                                                                                       \
+            args.ensure_argc_is(env, 0);                                                                                                                        \
+            return nat_rust_rational_unary(env, nat_llvm_pack(self), RationalUnary::operation, native_exception, payload);                                      \
+        },                                                                                                                                                      \
+            native_exception, payload);                                                                                                                         \
+    }
+
+NAT_DEFINE_RATIONAL_UNARY(numerator, Numerator)
+NAT_DEFINE_RATIONAL_UNARY(denominator, Denominator)
+NAT_DEFINE_RATIONAL_UNARY(to_r, Identity)
+NAT_DEFINE_RATIONAL_UNARY(rationalize, Identity)
+NAT_DEFINE_RATIONAL_UNARY(is_zero, Zero)
+NAT_DEFINE_RATIONAL_UNARY(to_f, ToFloat)
+NAT_DEFINE_RATIONAL_UNARY(marshal_dump, MarshalDump)
+NAT_DEFINE_RATIONAL_UNARY(inspect, Inspect)
+NAT_DEFINE_RATIONAL_UNARY(to_s, ToString)
+
+#undef NAT_DEFINE_RATIONAL_UNARY
 
 Value RationalObject::to_f(Env *env) {
-    return IntegerMethods::fdiv(env, m_numerator, m_denominator);
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_rational_unary(env, nat_llvm_pack(this), RationalUnary::ToFloat, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value RationalObject::to_i(Env *env) {
     return round_to_integer(env, Rust::DecimalRounding::Truncate);
-}
-
-Value RationalObject::to_s(Env *env) {
-    return StringObject::format("{}/{}", m_numerator, m_denominator);
-}
-
-Value RationalObject::rationalize(Env *env) {
-    return this;
 }
 
 }

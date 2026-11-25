@@ -98,4 +98,26 @@ describe 'rational' do
     value.coerce(Complex(2, 0.0)).should eql([Complex(2, 0.0), Complex(value, 0)])
     value.coerce(Complex(2, 1)).should eql([Complex(2, 1), Complex(value, 0)])
   end
+
+  it 'formats and serializes both bignum components' do
+    numerator = -(1 << 150)
+    denominator = (1 << 140) + 1
+    value = Rational(numerator, denominator)
+    text = "#{numerator}/#{denominator}"
+
+    value.to_s.should == text
+    value.inspect.should == "(#{text})"
+    value.to_s.encoding.should == Encoding::US_ASCII
+    value.inspect.encoding.should == Encoding::US_ASCII
+    value.send(:marshal_dump).should eql([numerator, denominator])
+    Marshal.load(Marshal.dump(value)).should eql(value)
+  end
+
+  it 'clips integer iteration at the exact Rational endpoint' do
+    bound = Rational(9, 4)
+    0.upto(bound).to_a.should eql([0, 1, 2])
+    4.downto(bound).to_a.should eql([4, 3])
+    0.downto(-bound).to_a.should eql([0, -1, -2])
+    -4.upto(-bound).to_a.should eql([-4, -3])
+  end
 end

@@ -160,27 +160,10 @@ Rust::Status IntegerMethods::fdiv_checked(Env *env, Value self, Args &&args, Blo
         native_exception, payload);
 }
 
-Value IntegerMethods::fdiv(Env *env, Integer numerator, Integer denominator) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_integer_fdiv(env, nat_llvm_pack(numerator), nat_llvm_pack(denominator), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 extern "C" Rust::Status nat_rust_integer_power(Env *, uint64_t, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" bool nat_rust_bignum_magnitude_bit(uint64_t exponent, uint32_t index) noexcept {
     return nat_llvm_unpack(exponent).integer().bigint_pointer()->get_bit(index);
-}
-
-extern "C" Rust::Status nat_rust_complex_power_base(Env *env, uint64_t base, uint64_t exponent, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto value = nat_llvm_unpack(exponent);
-        if (value.is_rational() && value.as_rational()->denominator(env).integer() != 1)
-            return nat_llvm_pack(ComplexObject::create(nat_llvm_unpack(base)));
-        return nat_llvm_pack(Value::nil());
-    },
-        native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_raise_integer_error(Env *env, const char *type, const char *message, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -274,22 +257,6 @@ extern "C" Rust::Status nat_rust_offset_iteration_integer(uint64_t value, int32_
 extern "C" Rust::Status nat_rust_count_iteration_integers(uint64_t low, uint64_t high, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         return nat_llvm_pack(nat_llvm_unpack(high).integer() - nat_llvm_unpack(low).integer() + Integer(1));
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_integer_iteration_rational_limit(uint64_t endpoint, bool descending, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto value = nat_llvm_unpack(endpoint);
-        if (!value.is_rational())
-            return nat_llvm_pack(Value::nil());
-        auto *rational = value.as_rational();
-        auto numerator = rational->numerator(nullptr).integer();
-        auto denominator = rational->denominator(nullptr).integer();
-        auto quotient = numerator.div_c(denominator);
-        if (numerator.is_negative() != descending && !numerator.modulo_c(denominator).is_zero())
-            quotient += descending ? 1 : -1;
-        return nat_llvm_pack(quotient);
     },
         native_exception, payload);
 }

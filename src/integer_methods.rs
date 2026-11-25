@@ -1,8 +1,8 @@
 use crate::{
-    arithmetic_sequence_object::finite_float_count, array_object::array_pair, box_rational, coerce_operands, numeric_double, send_operation, try_coerce_operands,
+    arithmetic_sequence_object::finite_float_count, array_object::array_pair, box_complex, box_rational, coerce_operands, numeric_double, send_operation, try_coerce_operands,
     float_object::{box_float, compare_float_and_integer, float_divmod_numbers, float_domain_error, float_operand, float_power_numbers, float_to_integer, BinaryFraction},
     string_object::{nat_rust_ascii_encoding, nat_rust_binary_encoding, resolve_string_encoding, write_utf8_character},
-    range_object::range_endpoints, read_outcome, read_value_outcome, write_value_outcome, zero_division, Block, NumericComparison, RubyResult, Status, Value,
+    range_object::range_endpoints, rational_object::rational_parts, read_outcome, read_value_outcome, write_value_outcome, zero_division, Block, NumericComparison, RubyResult, Status, Value,
 };
 use core::cmp::Ordering;
 use core::ffi::{c_char, c_int, c_void, CStr};
@@ -34,9 +34,6 @@ extern "C" {
     fn nat_rust_compare_integers(left: Value, right: Value) -> i32;
     fn nat_rust_offset_iteration_integer(value: Value, offset: i32, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_count_iteration_integers(low: Value, high: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_integer_iteration_rational_limit(
-        endpoint: Value, descending: bool, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_integer_iteration_past_endpoint(
         env: *mut c_void, current: Value, endpoint: Value, descending: bool, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -75,12 +72,12 @@ impl IntegerIteration {
             return Ok(Endpoint::Integer(value));
         }
         let Some(number) = float_operand(value) else {
-            let mut detail = 0;
-            let status = unsafe {
-                nat_rust_integer_iteration_rational_limit(value, self.descending(), native_exception, &mut detail)
+            let Some((numerator, denominator)) = rational_parts(value) else {
+                return Ok(Endpoint::Dynamic(value));
             };
-            let integral = read_value_outcome(status, detail)?;
-            return Ok(if integral.is_nil() { Endpoint::Dynamic(value) } else { Endpoint::Integer(integral) });
+            let mode = if self.descending() { DecimalRounding::Ceil } else { DecimalRounding::Floor };
+            let integral = mode.round_quotient(numerator, denominator, native_exception)?;
+            return Ok(Endpoint::Integer(integral));
         };
         if number.is_nan() {
             if sizing {
@@ -958,9 +955,6 @@ unsafe extern "C" fn nat_rust_compare_integer(
 
 extern "C" {
     fn nat_rust_bignum_magnitude_bit(exponent: Value, index: u32) -> bool;
-    fn nat_rust_complex_power_base(
-        env: *mut c_void, base: Value, exponent: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_raise_integer_error(
         env: *mut c_void, error: *const c_char, message: *const c_char, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -1130,13 +1124,12 @@ fn integer_power(
         let Some(base) = integer_float(base) else { unsafe { abort() } };
         return float_power_numbers(base, exponent, native_exception);
     }
-    if compare_integers(base, Value::from_fixnum(0)) == Ordering::Less {
-        let mut detail = 0;
-        let status = unsafe { nat_rust_complex_power_base(env, base, exponent, native_exception, &mut detail) };
-        let complex = read_value_outcome(status, detail)?;
-        if !complex.is_nil() {
-            return send_operation(env, complex, c"**", exponent, native_exception);
-        }
+    let zero = Value::from_fixnum(0);
+    if compare_integers(base, zero) == Ordering::Less
+        && rational_parts(exponent).is_some_and(|(_, denominator)| denominator.as_fixnum() != Some(1))
+    {
+        let complex = box_complex(base, zero, native_exception)?;
+        return send_operation(env, complex, c"**", exponent, native_exception);
     }
     if try_coerce_operands(env, &mut base, &mut exponent, false, native_exception)? {
         return send_operation(env, base, c"**", exponent, native_exception);
@@ -1373,7 +1366,7 @@ fn render_radix_chunks(output: &mut IntegerDigits, scratch: *mut u32, mut count:
     }
 }
 
-fn with_integer_text<T>(
+pub(crate) fn with_integer_text<T>(
     env: *mut c_void, number: Value, radix: u32, native_exception: *mut c_void,
     finish: impl FnOnce(*const u8, usize) -> RubyResult<T>,
 ) -> RubyResult<T> {

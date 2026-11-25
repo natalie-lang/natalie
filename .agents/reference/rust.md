@@ -578,6 +578,10 @@ boundary.
   Rational coercion converts a Complex operand to a Rational pair only
   when the imaginary part is an exact zero. An already Rational real
   component is reused so the fraction retains an Integer numerator.
+- Rational accessors and Marshal's dump pair read the same tagged
+  components used by arithmetic. Formatting uses Rust's Integer renderer
+  and writes one US-ASCII String. Integer iteration uses exact Rational
+  floor and ceiling for its bounds.
 - Integer string conversion and inspection render tagged values and bignum
   magnitudes in Rust. Power-of-two radices group bits directly. Other
   radices divide a scratch copy into multi-digit chunks, preserving zeros

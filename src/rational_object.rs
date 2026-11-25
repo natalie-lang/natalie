@@ -3,8 +3,9 @@ use crate::{
     float_object::{box_float, float_operand, float_power_numbers, FloatOperation},
     integer_methods::{
         compare_integers, fixnum_if_in_range, greatest_common_divisor, has_terminating_decimal, integer_error, integer_ratio_to_float, integral_power, is_integer,
-        magnitude_bits, round_scaled_fraction, truncated_division, DecimalRounding, IntegerArithmetic,
+        magnitude_bits, round_scaled_fraction, truncated_division, with_integer_text, DecimalRounding, IntegerArithmetic,
     },
+    string_object::{allocate_sized_string, joined_string_size, nat_rust_ascii_encoding},
     read_value_outcome, send_operation, try_coerce_operands, write_value_outcome, zero_division, NumericComparison, RubyResult, Status, Value,
 };
 use core::cmp::Ordering;
@@ -129,6 +130,7 @@ impl RationalOperation {
 
 extern "C" {
     fn abort() -> !;
+    fn memcpy(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
     fn nat_rust_read_rational(value: Value, numerator: *mut Value, denominator: *mut Value) -> bool;
     fn nat_rust_rational_coercion_error(
         env: *mut c_void, other: Value, inspect_literals: bool, native_exception: *mut c_void, payload: *mut u64,
@@ -138,7 +140,7 @@ extern "C" {
     ) -> Status;
 }
 
-fn rational_parts(value: Value) -> Option<(Value, Value)> {
+pub(crate) fn rational_parts(value: Value) -> Option<(Value, Value)> {
     let mut numerator = Value::NIL;
     let mut denominator = Value::NIL;
     let is_rational = unsafe { nat_rust_read_rational(value, &mut numerator, &mut denominator) };
@@ -343,4 +345,78 @@ unsafe extern "C" fn nat_rust_coerce_rational(
     env: *mut c_void, receiver: Value, other: Value, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     unsafe { write_value_outcome(coerce_rational(env, receiver, other, native_exception), payload) }
+}
+
+// Keep these tags in sync with rational_object.cpp.
+#[repr(u8)]
+#[allow(dead_code)]
+enum RationalUnary {
+    Numerator,
+    Denominator,
+    Identity,
+    Zero,
+    ToFloat,
+    MarshalDump,
+    Inspect,
+    ToString,
+}
+
+fn format_rational(
+    env: *mut c_void, numerator: Value, denominator: Value, parens: bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    with_integer_text(env, numerator, 10, native_exception, |numerator_bytes, numerator_length| {
+        with_integer_text(env, denominator, 10, native_exception, |denominator_bytes, denominator_length| {
+            let digits = joined_string_size(env, numerator_length, denominator_length, native_exception)?;
+            let size = joined_string_size(env, digits, if parens { 3 } else { 1 }, native_exception)?;
+            let encoding = unsafe { nat_rust_ascii_encoding() };
+            let (result, bytes) = allocate_sized_string(size, encoding, native_exception)?;
+
+            unsafe {
+                let numerator_start = if parens {
+                    bytes.write(b'(');
+                    bytes.add(1)
+                } else {
+                    bytes
+                };
+                memcpy(numerator_start.cast(), numerator_bytes.cast(), numerator_length);
+                let separator = numerator_start.add(numerator_length);
+                separator.write(b'/');
+                memcpy(separator.add(1).cast(), denominator_bytes.cast(), denominator_length);
+                if parens {
+                    bytes.add(size.wrapping_sub(1)).write(b')');
+                }
+            }
+            Ok(result)
+        })
+    })
+}
+
+fn rational_unary(
+    env: *mut c_void, receiver: Value, operation: RationalUnary, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let Some((numerator, denominator)) = rational_parts(receiver) else { unsafe { abort() } };
+    match operation {
+        RationalUnary::Numerator => Ok(numerator),
+        RationalUnary::Denominator => Ok(denominator),
+        RationalUnary::Identity => Ok(receiver),
+        RationalUnary::Zero => Ok(Value::from_bool(numerator.as_fixnum() == Some(0))),
+        RationalUnary::ToFloat => {
+            let number = integer_ratio_to_float(env, numerator, denominator, 0, native_exception)?;
+            box_float(number, native_exception)
+        }
+        RationalUnary::MarshalDump => array_pair(numerator, denominator, native_exception),
+        RationalUnary::Inspect | RationalUnary::ToString => {
+            format_rational(env, numerator, denominator, matches!(operation, RationalUnary::Inspect), native_exception)
+        }
+    }
+}
+
+/// # Safety
+/// The receiver must be a live Rational. The operation, environment, and
+/// both writable outcome slots must be valid.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_rational_unary(
+    env: *mut c_void, receiver: Value, operation: RationalUnary, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(rational_unary(env, receiver, operation, native_exception), payload) }
 }

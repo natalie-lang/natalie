@@ -23,26 +23,19 @@ public:
 
     static RationalObject *create(Env *env, Integer numerator, Integer denominator);
 
-    bool is_zero() const {
-        return m_numerator.is_zero();
-    }
+    Integer numerator() const { return m_numerator; }
+    Integer denominator() const { return m_denominator; }
+    bool is_zero() const { return m_numerator.is_zero(); }
 
     Value add(Env *, Value);
     Value cmp(Env *, Value);
-    Value denominator(Env *);
     Value div(Env *, Value);
     bool eq(Env *, Value);
     Value floor(Env *);
-    Value inspect(Env *);
-    Value marshal_dump(Env *);
     Value mul(Env *, Value);
-    Value numerator(Env *);
-    Value rationalize(Env *);
     Value sub(Env *, Value);
     Value to_f(Env *);
     Value to_i(Env *);
-    Value to_r() { return this; }
-    Value to_s(Env *);
     static Rust::Status ceil_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status floor_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status round_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
@@ -56,6 +49,15 @@ public:
     static Rust::Status coerce_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status to_i_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status truncate_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status numerator_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status denominator_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status to_r_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status rationalize_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status is_zero_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status to_f_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status marshal_dump_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status inspect_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status to_s_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     virtual void visit_children(Visitor &visitor) const override {
         Object::visit_children(visitor);
