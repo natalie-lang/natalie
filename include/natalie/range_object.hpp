@@ -33,15 +33,16 @@ public:
 
     Value initialize(Env *, Value, Value, Optional<Value>);
     Value to_a(Env *);
-    Value each(Env *, Block *);
-    Value first(Env *, Optional<Value>);
+    static Rust::Status to_a_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status each_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status first_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value inspect(Env *);
     Value last(Env *, Optional<Value>);
     String to_s() const;
     Value to_s(Env *);
     bool eq(Env *, Value);
     bool eql(Env *, Value);
-    bool include(Env *, Value);
+    static Rust::Status include_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value bsearch(Env *, Block *);
     Value step(Env *, Optional<Value>, Block *);
 

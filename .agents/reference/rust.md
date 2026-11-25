@@ -399,7 +399,8 @@ boundary.
   with their original padding and yields through checked outcomes.
 - Rust dispatches Range traversal and advances immediate integers directly.
   Native operations supply big integer arithmetic and Ruby method sends.
-  Range consumers share the same checked visitor, including early stops.
+  `Range#each`, `#to_a`, `#first`, and `#include?` consume the iterator
+  in Rust. Integer membership compares endpoints at their full precision.
 - Rust parses and intersects character selectors for `String#count`,
   `String#delete`, and `String#squeeze`. It keeps multibyte ranges as
   intervals and compacts output while traversing encoded characters.

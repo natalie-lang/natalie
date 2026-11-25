@@ -31,15 +31,17 @@ const COLLECTED: c_int = 0;
 const ARRAY: c_int = 1;
 const BIGINT: c_int = 2;
 const CLASS: c_int = 4;
-const FLOAT: c_int = 17;
+pub(crate) const FLOAT: c_int = 17;
 const HASH: c_int = 18;
 const MODULE: c_int = 24;
 pub(crate) const INTEGER: c_int = 19;
 const NIL: c_int = 25;
 const FALSE: c_int = 13;
 const TRUE: c_int = 39;
+pub(crate) const RATIONAL: c_int = 30;
 pub(crate) const STRING: c_int = 32;
 pub(crate) const SYMBOL: c_int = 33;
+pub(crate) const TIME: c_int = 38;
 
 impl ObjectData {
     fn new(klass: *mut c_void, object_type: c_int) -> Self {

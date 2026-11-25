@@ -315,6 +315,26 @@ describe 'range' do
   end
 
   describe '#include?' do
+    it 'compares arbitrary precision integers without narrowing them' do
+      start = 2**100
+      finish = start + 2
+      (start..finish).include?(finish).should == true
+      (start...finish).member?(finish).should == false
+      (start..finish).member?(start - 1).should == false
+    end
+
+    it 'raises for beginless and endless text ranges' do
+      -> { ('a'..).include?('b') }.should raise_error(TypeError)
+      -> { (..:z).member?(:a) }.should raise_error(TypeError)
+    end
+
+    it 'requires a numeric or time argument when both bounds are missing' do
+      range = Range.new(nil, nil)
+      range.include?(2**100).should == true
+      range.include?(Time.at(0)).should == true
+      -> { range.include?('a') }.should raise_error(TypeError)
+    end
+
     it 'returns true if the given string is in the range with end' do
       r = 'a'..'z'
       r.include?('a').should == true
