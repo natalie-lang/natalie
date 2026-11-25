@@ -87,6 +87,12 @@ extern "C" {
         env: *mut c_void, left: Value, method: *const c_char, right: Value,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
+    fn nat_rust_top_level_constant(
+        env: *mut c_void, name: *const c_char, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_global_get(
+        env: *mut c_void, name: *const c_char, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
     fn nat_rust_numeric_double(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_string_create(
         text: *const c_char,
@@ -300,6 +306,31 @@ pub(crate) fn send_without_arguments(
 ) -> RubyResult<Value> {
     let mut detail = 0;
     let status = unsafe { nat_rust_send_without_arguments(env, receiver, method.as_ptr(), native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+pub(crate) fn send_with_arguments(
+    env: *mut c_void, receiver: Value, method: &CStr, arguments: &[Value], native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let name = value::intern_method_name(method, native_exception)?;
+    let source = ArgsSource::tagged(arguments);
+    let frame = unsafe { Args::push(&source, arguments.len(), false, native_exception) }?;
+    unsafe {
+        value::forward_send(
+            env, receiver, name.to_bits() as *mut c_void, &frame, core::ptr::null_mut(), false, native_exception,
+        )
+    }
+}
+
+pub(crate) fn top_level_constant(env: *mut c_void, name: &CStr, native_exception: *mut c_void) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_top_level_constant(env, name.as_ptr(), native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+pub(crate) fn read_global(env: *mut c_void, name: &CStr, native_exception: *mut c_void) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_global_get(env, name.as_ptr(), native_exception, &mut detail) };
     read_value_outcome(status, detail)
 }
 

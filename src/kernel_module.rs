@@ -4,12 +4,13 @@ use crate::{
     float_object::{box_float, float_operand, float_to_integer, float_to_rational},
     integer_methods::{integer_float, integer_ratio_to_float, is_integer},
     rational_object::{divide_rational_parts, integer_or_rational_parts, rational_parts},
-    responds_to, send_operation, send_without_arguments, string_object::{parse_complex, parse_float, parse_integer, parse_rational},
+    read_global, responds_to, send_operation, send_with_arguments, send_without_arguments, top_level_constant,
+    string_object::{parse_complex, parse_float, parse_integer, parse_rational},
     env::{caller_environment, current_exception, has_catch, raise_prepared},
     module_object::{define_copied_method, define_method_name, nat_rust_read_method_body, MethodBodyKind},
     hash_object::create_hash,
     object::{dispatch_class, nat_rust_value_type, singleton_class, ARRAY, HASH, STRING},
-    value::{call_optional_conversion, call_respond_hook, conversion_error, forward_send, intern_method_name, probe_method, ConversionError},
+    value::{call_optional_conversion, call_respond_hook, coerce_value, conversion_error, ValueConversion, forward_send, intern_method_name, probe_method, ConversionError},
     read_outcome, read_value_outcome, throw_catch_exception, write_value_outcome, Block, RubyExit,
     RubyResult, Status, Value,
 };
@@ -950,4 +951,62 @@ unsafe extern "C" fn nat_rust_kernel_convert_collection(
     native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     unsafe { write_value_outcome(convert_collection(env, input, conversion, native_exception), payload) }
+}
+
+fn raise_system_exit(env: *mut c_void, arguments: &[Value], native_exception: *mut c_void) -> RubyResult<Value> {
+    let class = top_level_constant(env, c"SystemExit", native_exception)?;
+    let exception = send_with_arguments(env, class, c"new", arguments, native_exception)?;
+    unsafe { raise_prepared(env, exception.to_bits(), native_exception) }
+}
+
+fn kernel_exit(env: *mut c_void, status: Option<Value>, native_exception: *mut c_void) -> RubyResult<Value> {
+    let status = match status {
+        None => Value::from_fixnum(0),
+        Some(status) if status.is_boolean() => status,
+        Some(status) => coerce_value(env, status, ValueConversion::Integer, native_exception)?,
+    };
+    let message = crate::format_start(c"exit", native_exception)?;
+    raise_system_exit(env, &[status, message], native_exception)
+}
+
+fn kernel_abort(env: *mut c_void, message: Option<Value>, native_exception: *mut c_void) -> RubyResult<Value> {
+    let status = Value::from_fixnum(1);
+    let Some(message) = message else {
+        return kernel_exit(env, Some(status), native_exception);
+    };
+    let message = coerce_value(env, message, ValueConversion::String, native_exception)?;
+    let class = top_level_constant(env, c"SystemExit", native_exception)?;
+    let exception = send_with_arguments(env, class, c"new", &[status, message], native_exception)?;
+    let stderr = read_global(env, c"$stderr", native_exception)?;
+    send_with_arguments(env, stderr, c"puts", &[message], native_exception)?;
+    unsafe { raise_prepared(env, exception.to_bits(), native_exception) }
+}
+
+// Keep these tags in sync with kernel_module.cpp.
+#[repr(u8)]
+#[allow(dead_code)] // The native binding selects the operation.
+pub(crate) enum KernelExit {
+    Exit,
+    ExitBang,
+    Abort,
+}
+
+/// # Safety
+///
+/// The environment and argument stay live across Ruby calls. Both outcome
+/// slots must be writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_kernel_exit(
+    env: *mut c_void, operation: KernelExit, argument: Value, has_argument: bool,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let argument = has_argument.then_some(argument);
+    let outcome = match operation {
+        KernelExit::Exit => kernel_exit(env, argument, native_exception),
+        KernelExit::ExitBang => read_global(env, c"$NAT_at_exit_handlers", native_exception)
+            .and_then(|handlers| send_without_arguments(env, handlers, c"clear", native_exception))
+            .and_then(|_| kernel_exit(env, argument, native_exception)),
+        KernelExit::Abort => kernel_abort(env, argument, native_exception),
+    };
+    unsafe { write_value_outcome(outcome, payload) }
 }

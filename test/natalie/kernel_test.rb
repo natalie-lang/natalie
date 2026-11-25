@@ -287,3 +287,22 @@ describe 'Kernel' do
     end
   end
 end
+
+describe 'Kernel#exit and #abort' do
+  def system_exit_details
+    yield
+  rescue SystemExit => e
+    [e.status, e.message]
+  end
+
+  it 'raises SystemExit with the exit message' do
+    [[[], 0], [[true], 0], [[false], 1], [[3], 3]].each do |args, status|
+      system_exit_details { exit(*args) }.should == [status, 'exit']
+    end
+    system_exit_details { abort }.should == [1, 'exit']
+  end
+
+  it 'converts the exit status with to_int' do
+    -> { exit('x') }.should raise_error(TypeError, 'no implicit conversion of String into Integer')
+  end
+end

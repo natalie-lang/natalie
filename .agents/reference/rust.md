@@ -920,6 +920,13 @@ boundary.
   scope and supplies ancestor links.
 - Rust uses the same parameter table to reflect method and proc signatures.
   The bridge creates the Ruby arrays and interns parameter names.
+- `send_with_arguments`, `top_level_constant`, and `read_global` in
+  `rust_runtime.rs` give Rust ports general Ruby sends, constant lookups,
+  and global reads without a dedicated bridge per call site.
+- Rust raises `SystemExit` for `Kernel#exit`, `exit!`, and `abort` and the
+  `Process` module functions. It converts the status with `to_int`, clears
+  the at-exit handlers for `exit!`, and writes the abort message to
+  `$stderr` before raising.
 - Use `RubyResult` for Rust operations that can raise or exit non-locally. Use
   `?` to propagate an exit and match it when the Ruby operation should handle
   it. The shared C++ capture helper turns exceptions into a status and payload

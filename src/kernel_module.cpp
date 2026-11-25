@@ -61,27 +61,35 @@ Rust::Status KernelModule::String_checked(Env *env, Value, Args &&args, Block *,
     return collection_conversion_checked(env, args, CollectionConversion::String, native_exception, payload);
 }
 
-Value KernelModule::abort_method(Env *env, Optional<Value> message_arg) {
-    auto SystemExit = GlobalEnv::the()->Object()->const_fetch("SystemExit"_s);
-    ExceptionObject *exception;
+// Keep these tags in sync with KernelExit in kernel_module.rs.
+enum class KernelExit : uint8_t {
+    Exit,
+    ExitBang,
+    Abort,
+};
 
-    if (message_arg) {
-        auto message = message_arg.value();
-        if (!message.is_string())
-            message = message.to_str(env);
-        message.assert_type(env, Object::Type::String, "String");
+extern "C" Rust::Status nat_rust_kernel_exit(Env *, KernelExit, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-        exception = SystemExit.send(env, "new"_s, { Value::integer(1), message }).as_exception();
+static Rust::Status kernel_exit_checked(Env *env, Args &args, KernelExit operation, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_between(env, 0, 1);
+        auto has_argument = args.size() == 1;
+        auto argument = has_argument ? args[0] : Value::nil();
+        return nat_rust_kernel_exit(env, operation, nat_llvm_pack(argument), has_argument, native_exception, payload);
+    },
+        native_exception, payload);
+}
 
-        auto out = env->global_get("$stderr"_s);
-        out.send(env, "puts"_s, { message });
-    } else {
-        exception = SystemExit.send(env, "new"_s, { Value::integer(1) }).as_exception();
-    }
+Rust::Status KernelModule::abort_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return kernel_exit_checked(env, args, KernelExit::Abort, native_exception, payload);
+}
 
-    env->raise_exception(exception);
+Rust::Status KernelModule::exit_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return kernel_exit_checked(env, args, KernelExit::Exit, native_exception, payload);
+}
 
-    return Value::nil();
+Rust::Status KernelModule::exit_bang_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return kernel_exit_checked(env, args, KernelExit::ExitBang, native_exception, payload);
 }
 
 Value KernelModule::at_exit(Env *env, Block *block) {
@@ -239,27 +247,6 @@ Value KernelModule::cur_dir(Env *env) {
             absolute->truncate(last_slash);
         return absolute;
     }
-}
-
-Value KernelModule::exit(Env *env, Optional<Value> status_arg) {
-    auto status = Value::integer(0);
-    if (status_arg) {
-        if (status_arg->is_false()) {
-            status = Value::integer(1);
-        } else if (status_arg->is_integer()) {
-            status = status_arg.value();
-        }
-    }
-
-    ExceptionObject *exception = ExceptionObject::create(find_top_level_const(env, "SystemExit"_s).as_class(), StringObject::create("exit"));
-    exception->ivar_set(env, "@status"_s, status.to_int(env));
-    env->raise_exception(exception);
-    return Value::nil();
-}
-
-Value KernelModule::exit_bang(Env *env, Optional<Value> status) {
-    env->global_get("$NAT_at_exit_handlers"_s).as_array_or_raise(env)->clear(env);
-    return exit(env, status);
 }
 
 Rust::Status KernelModule::Integer_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
