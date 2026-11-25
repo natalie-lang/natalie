@@ -1,6 +1,42 @@
 require_relative '../spec_helper'
 
 describe 'regexp' do
+  describe 'capture extraction' do
+    it 'coerces integer keys and counts characters in the capture span' do
+      matched = /(?<hit>🙂é)(?<empty>)(?<missing>z)?/.match('ø🙂é')
+      key = Object.new
+      key.define_singleton_method(:to_int) do
+        GC.start
+        1
+      end
+      matched.match(key).should == '🙂é'
+      matched.match_length(key).should == 2
+      matched.match_length(:empty).should == 0
+      matched.match_length(:missing).should be_nil
+      %i[match match_length].each do |method|
+        -> { matched.public_send(method, -1) }.should raise_error(IndexError, 'index -1 out of matches')
+        -> { matched.public_send(method, :other) }.should raise_error(
+                     IndexError,
+                     'undefined group name reference: other',
+                   )
+      end
+    end
+
+    it 'copies the bytes before and after the match from the subject snapshot' do
+      subject = +"ø\0é🙂"
+      matched = /é/.match(subject)
+      subject.replace('changed')
+      GC.start
+      matched.pre_match.should == "ø\0"
+      matched.post_match.should == '🙂'
+      matched.pre_match.clear
+      matched.post_match.clear
+      matched.string.should == "ø\0é🙂"
+      /\A/.match('é').pre_match.should == ''
+      /\z/.match('é').post_match.should == ''
+    end
+  end
+
   describe 'match storage' do
     it 'traces a frozen subject and regexp through an independent duplicate' do
       subject = +'øéa'

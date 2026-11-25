@@ -401,6 +401,8 @@ boundary.
   bridge reads Onigmo capture spans and resolves names using the match region.
   Capture offset methods use the same lookup and return byte or character
   positions directly from the span.
+  `match_length` counts the capture's characters without allocating a string.
+  Rust also copies the prefix and suffix of the frozen match subject.
 - MatchData keeps its subject, regexp, and owned Onigmo region in inline
   Rust storage. Rust traces the Ruby references and drops the region.
   A duplicate gets an independent region and shares the frozen subject.

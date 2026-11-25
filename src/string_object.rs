@@ -404,12 +404,15 @@ fn count_characters_to(string: *mut c_void, offset: &mut usize, limit: usize) ->
     count
 }
 
-pub(crate) fn byte_character_index(string: *mut c_void, byte_index: usize) -> usize {
+pub(crate) fn byte_span_character_count(string: *mut c_void, mut start: usize, end: usize) -> usize {
     if unsafe { nat_rust_string_single_byte_encoding(string) } {
-        return byte_index;
+        return end.saturating_sub(start);
     }
-    let mut offset = 0;
-    count_characters_to(string, &mut offset, byte_index)
+    count_characters_to(string, &mut start, end)
+}
+
+pub(crate) fn byte_character_index(string: *mut c_void, byte_index: usize) -> usize {
+    byte_span_character_count(string, 0, byte_index)
 }
 
 /// # Safety

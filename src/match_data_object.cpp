@@ -260,29 +260,21 @@ Value MatchDataObject::inspect(Env *env) {
     return out;
 }
 
-Value MatchDataObject::match(Env *env, Value index) {
-    if (!index.is_integer()) {
-        if (index.is_symbol())
-            index = index.to_s(env);
+extern "C" Rust::Status nat_rust_match_extract(Env *, const MatchDataObject *, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-        auto name = reinterpret_cast<const UChar *>(index.to_str(env)->c_str());
-        const auto backref_number = onig_name_to_backref_number(regexp_object()->m_regex, name, name + index.as_string()->bytesize(), region());
-
-        return group(backref_number);
-    }
-    auto match = this->group(IntegerMethods::convert_to_int(env, index));
-    if (match.is_nil()) {
-        return Value::nil();
-    }
-    return match;
+static Value extract_match(Env *env, const MatchDataObject *match, Value key, bool length_only) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_match_extract(env, match, nat_llvm_pack(key), length_only, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Value MatchDataObject::match_length(Env *env, Value index) {
-    auto match = this->match(env, index);
-    if (match.is_nil()) {
-        return match;
-    }
-    return match.as_string()->size(env);
+Value MatchDataObject::match(Env *env, Value key) {
+    return extract_match(env, this, key, false);
+}
+
+Value MatchDataObject::match_length(Env *env, Value key) {
+    return extract_match(env, this, key, true);
 }
 
 Value MatchDataObject::named_captures(Env *env, Optional<Value> symbolize_names_kwarg) const {
@@ -325,26 +317,21 @@ Value MatchDataObject::names() const {
     return regexp_object()->names();
 }
 
-Value MatchDataObject::post_match(Env *env) {
-    if (region()->beg[0] == -1)
-        return Value::nil();
+extern "C" Rust::Status nat_rust_match_surrounding(const MatchDataObject *, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-    auto length = string()->bytesize() - region()->end[0];
-    if (length == 0)
-        return StringObject::create("", string()->encoding());
-
-    return StringObject::create(string()->string().substring(region()->end[0], length), string()->encoding());
+static Value surrounding_match(const MatchDataObject *match, bool after) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_match_surrounding(match, after, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Value MatchDataObject::pre_match(Env *env) {
-    if (region()->beg[0] == -1)
-        return Value::nil();
+Value MatchDataObject::post_match(Env *) {
+    return surrounding_match(this, true);
+}
 
-    auto length = region()->beg[0];
-    if (length == 0)
-        return StringObject::create("", string()->encoding());
-
-    return StringObject::create(string()->string().substring(0, length), string()->encoding());
+Value MatchDataObject::pre_match(Env *) {
+    return surrounding_match(this, false);
 }
 
 Value MatchDataObject::regexp() const {

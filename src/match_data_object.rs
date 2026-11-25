@@ -2,7 +2,7 @@ use crate::{
     args::nat_rust_argument_value, array_object::ArrayHandle,
     array_storage::{range_width, resolve_index, MAX_CAPACITY},
     nat_rust_visit_cell, read_outcome,
-    string_object::{byte_character_index, byte_character_span, coerce_string_index, copy_string_span, range_endpoints},
+    string_object::{byte_character_index, byte_character_span, byte_span_character_count, coerce_string_index, copy_string_span, range_endpoints},
     write_outcome, write_value_outcome, Block, RubyResult, Status, Value,
 };
 use core::ffi::{c_int, c_void};
@@ -101,6 +101,7 @@ extern "C" {
     fn nat_rust_copy_match_region(region: *const c_void) -> *mut c_void;
     fn nat_rust_match_capture_count(matched: *const c_void) -> usize;
     fn nat_rust_match_subject(matched: *const c_void) -> *mut c_void;
+    fn nat_rust_string_length(string: *mut c_void) -> usize;
     fn nat_rust_match_capture_span(matched: *const c_void, index: usize, end: *mut isize) -> isize;
     fn nat_rust_lookup_capture_name(
         env: *mut c_void, matched: *const c_void, name: Value, native_exception: *mut c_void, payload: *mut u64,
@@ -201,6 +202,18 @@ fn capture_key(
     single_capture(matched, length, capture_index(env, matched, key, native_exception)?, native_exception)
 }
 
+fn required_capture_index(
+    env: *mut c_void, matched: *const c_void, key: Value, native_exception: *mut c_void,
+) -> RubyResult<usize> {
+    let index = capture_index(env, matched, key, native_exception)?;
+    if index < 0 || index as usize >= unsafe { nat_rust_match_capture_count(matched) } {
+        let mut detail = 0;
+        let status = unsafe { nat_rust_match_capture_bounds_error(env, index, native_exception, &mut detail) };
+        read_outcome(status, detail)?;
+    }
+    Ok(index as usize)
+}
+
 fn capture_range(
     env: *mut c_void, length: usize, (begin, end, exclude_end): (Value, Value, bool),
     native_exception: *mut c_void,
@@ -236,14 +249,9 @@ unsafe extern "C" fn nat_rust_match_capture_offsets(
     native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     let result = (|| {
-        let index = capture_index(env, matched, key, native_exception)?;
-        if index < 0 || index as usize >= unsafe { nat_rust_match_capture_count(matched) } {
-            let mut detail = 0;
-            let status = unsafe { nat_rust_match_capture_bounds_error(env, index, native_exception, &mut detail) };
-            return read_outcome(status, detail).map(Value::from_bits);
-        }
+        let index = required_capture_index(env, matched, key, native_exception)?;
         let mut end = 0;
-        let begin = unsafe { nat_rust_match_capture_span(matched, index as usize, &mut end) };
+        let begin = unsafe { nat_rust_match_capture_span(matched, index, &mut end) };
         let subject = unsafe { nat_rust_match_subject(matched) };
         let (left, right) = if begin < 0 {
             if matches!(operation, CaptureOffsets::Begin | CaptureOffsets::End) {
@@ -264,6 +272,57 @@ unsafe extern "C" fn nat_rust_match_capture_offsets(
         append_capture_value(array, left, native_exception)?;
         append_capture_value(array, right, native_exception)?;
         Ok(array)
+    })();
+    unsafe { write_value_outcome(result, payload) }
+}
+
+/// # Safety
+///
+/// The caller keeps MatchData and the key live through coercion and allocation
+/// and supplies writable outcome slots.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_match_extract(
+    env: *mut c_void, matched: *const c_void, key: Value, length_only: bool,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let result = (|| {
+        let index = required_capture_index(env, matched, key, native_exception)?;
+        if !length_only {
+            return capture(matched, index, native_exception);
+        }
+        let mut end = 0;
+        let begin = unsafe { nat_rust_match_capture_span(matched, index, &mut end) };
+        if begin < 0 {
+            return Ok(Value::NIL);
+        }
+        let subject = unsafe { nat_rust_match_subject(matched) };
+        Ok(Value::from_nonnegative_fixnum(byte_span_character_count(subject, begin as usize, end as usize)))
+    })();
+    unsafe { write_value_outcome(result, payload) }
+}
+
+/// # Safety
+///
+/// The native caller supplies live MatchData and writable outcome slots.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_match_surrounding(
+    matched: *const c_void, after: bool, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let result = (|| {
+        let mut end = 0;
+        let begin = unsafe { nat_rust_match_capture_span(matched, 0, &mut end) };
+        if begin < 0 {
+            return Ok(Value::NIL);
+        }
+        let subject = unsafe { nat_rust_match_subject(matched) };
+        let (start, length) = if after {
+            let start = end as usize;
+            let size = unsafe { nat_rust_string_length(subject) };
+            (start, size.wrapping_sub(start))
+        } else {
+            (0, begin as usize)
+        };
+        copy_string_span(subject, start, length, native_exception)
     })();
     unsafe { write_value_outcome(result, payload) }
 }
