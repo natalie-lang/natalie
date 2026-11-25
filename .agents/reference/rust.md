@@ -657,8 +657,8 @@ boundary.
   shares the Rust encoder used by native encoding callbacks. Other
   encoding objects supply their codepoint rules and bytes at the boundary.
 - String character counts, regexp starting positions, and MatchData
-  character spans share the Rust traversal of encoding boundaries. The
-  native encoding objects still decode each character.
+  character spans share the Rust traversal of encoding boundaries. Rust
+  decodes each character from the string's bytes and encoding number.
 - Rust drives `Regexp#match`, `Regexp#match?`, the match operators, and
   shared byte-offset matching. It orders coercion and validation, publishes
   match state, and yields MatchData through the checked block path. Rust
@@ -714,7 +714,9 @@ boundary.
   Rust storage. Rust traces the Ruby references and drops the region.
   A duplicate gets an independent region and shares the frozen subject.
 - `src/encoding.rs` owns character decoding for every native encoding and
-  dispatches on the native `Encoding` number. Each number maps to a family:
+  dispatches on the native `Encoding` number. Rust string operations read a
+  string's bytes and encoding number and decode in place, without calling
+  back into C++. Each number maps to a family:
   UTF-8, fixed-order UTF-16 or UTF-32, single-byte, multibyte CJK, or dummy.
   The C++ `EncodingObject` is one concrete class that keeps the names and
   forwards character, codepoint, boundary, and property queries to Rust.
@@ -753,8 +755,8 @@ boundary.
   it keeps the resolved offset across value coercion and checks the live
   receiver before handing the edit to the native storage bridge.
 - Rust computes and fills the output for repetition and justification.
-  The bridge provides character decoding, encoding compatibility, and the
-  destination string allocation.
+  The bridge provides encoding compatibility and the destination string
+  allocation.
 - Rust builds the result for string addition and stages variadic appends
   before changing the receiver. The native bridge checks encoding
   compatibility, encodes integer operands, and appends bytes.

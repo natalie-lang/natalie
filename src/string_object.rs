@@ -1,5 +1,6 @@
 use crate::{
     args::nat_rust_argument_value, box_complex,
+    encoding::{previous_string_codepoint, quote_character, string_char_boundary, string_next_character, string_single_byte_encoding},
     float_object::{box_float, float_operand}, rational_object::{rational_parts, scale_rational}, array_object::ArrayHandle, array_storage::{range_width, resolve_index},
     env::{caller_environment, nat_rust_env_set_last_match},
     hash_object::nat_rust_hash_ref,
@@ -565,7 +566,7 @@ unsafe extern "C" fn nat_rust_substitute_string(
                 if cursor == shape.length {
                     break;
                 }
-                unsafe { nat_rust_string_next_character(string, &mut cursor) };
+                unsafe { string_next_character(string, &mut cursor) };
                 append_encoded_span(env, output, string, end, cursor, native_exception)?;
             }
         }
@@ -630,7 +631,7 @@ unsafe extern "C" fn nat_rust_scan_string(
             }
             // Search can find an empty match after the previous cursor.
             // Advance from the actual match end by an encoded character.
-            if empty && !unsafe { nat_rust_string_next_character(string, &mut offset) } {
+            if empty && !unsafe { string_next_character(string, &mut offset) } {
                 break;
             }
         }
@@ -677,7 +678,7 @@ fn find_line_break(
     let needle = unsafe { nat_rust_string_bytes(separator) };
     while start < length {
         let found = find_bytes(bytes, length, needle, width, start)?;
-        if unsafe { nat_rust_string_char_boundary(string, found) } {
+        if unsafe { string_char_boundary(string, found) } {
             return Some(found);
         }
         start = found.wrapping_add(1);
@@ -886,8 +887,8 @@ fn literal_search_offset(
         loop {
             if unsafe {
                 memcmp(bytes.add(offset).cast(), needle.cast(), width) == 0
-                    && nat_rust_string_char_boundary(string, offset)
-                    && nat_rust_string_char_boundary(string, offset.wrapping_add(width))
+                    && string_char_boundary(string, offset)
+                    && string_char_boundary(string, offset.wrapping_add(width))
             } {
                 return Some(offset);
             }
@@ -897,7 +898,7 @@ fn literal_search_offset(
 
     while offset <= limit {
         let start = find_bytes(bytes, length, needle, width, offset)?;
-        if unsafe { nat_rust_string_char_boundary(string, start) && nat_rust_string_char_boundary(string, start.wrapping_add(width)) } {
+        if unsafe { string_char_boundary(string, start) && string_char_boundary(string, start.wrapping_add(width)) } {
             return Some(start);
         }
         offset = start.wrapping_add(1);
@@ -1063,7 +1064,7 @@ fn split_characters(output: &mut SplitOutput) -> RubyResult<usize> {
     let mut cursor = 0;
     while cursor < output.shape.length && output.fields_left != 0 {
         let start = cursor;
-        if !unsafe { nat_rust_string_next_character(output.string, &mut cursor) } {
+        if !unsafe { string_next_character(output.string, &mut cursor) } {
             break;
         }
         output.field(start, cursor)?;
@@ -1097,14 +1098,14 @@ fn split_regexp(output: &mut SplitOutput, regexp: Value) -> RubyResult<usize> {
         let Some((begin, end)) = region.span(0) else { break };
         if cursor == begin && begin == end {
             if !skipped_empty {
-                if cursor == output.shape.length || !unsafe { nat_rust_string_next_character(output.string, &mut cursor) } {
+                if cursor == output.shape.length || !unsafe { string_next_character(output.string, &mut cursor) } {
                     break;
                 }
                 skipped_empty = true;
                 continue;
             }
             let mut after_character = start;
-            unsafe { nat_rust_string_next_character(output.string, &mut after_character) };
+            unsafe { string_next_character(output.string, &mut after_character) };
             output.field(start, after_character)?;
             start = cursor;
         } else {
@@ -1188,7 +1189,7 @@ fn character_byte_offset(string: *mut c_void, index: usize, clamp: bool) -> Opti
     if index > length {
         return clamp.then_some(length);
     }
-    if unsafe { nat_rust_string_single_byte_encoding(string) } {
+    if unsafe { string_single_byte_encoding(string) } {
         return Some(index);
     }
     let mut offset = 0;
@@ -1197,7 +1198,7 @@ fn character_byte_offset(string: *mut c_void, index: usize, clamp: bool) -> Opti
 
 fn advance_characters(string: *mut c_void, offset: &mut usize, mut count: usize) -> bool {
     while count != 0 {
-        if !unsafe { nat_rust_string_next_character(string, offset) } {
+        if !unsafe { string_next_character(string, offset) } {
             return false;
         }
         count = count.wrapping_sub(1);
@@ -1207,14 +1208,14 @@ fn advance_characters(string: *mut c_void, offset: &mut usize, mut count: usize)
 
 fn count_characters_to(string: *mut c_void, offset: &mut usize, limit: usize) -> usize {
     let mut count = 0usize;
-    while *offset < limit && unsafe { nat_rust_string_next_character(string, offset) } {
+    while *offset < limit && unsafe { string_next_character(string, offset) } {
         count = count.wrapping_add(1);
     }
     count
 }
 
 pub(crate) fn byte_span_character_count(string: *mut c_void, mut start: usize, end: usize) -> usize {
-    if unsafe { nat_rust_string_single_byte_encoding(string) } {
+    if unsafe { string_single_byte_encoding(string) } {
         return end.saturating_sub(start);
     }
     count_characters_to(string, &mut start, end)
@@ -1246,7 +1247,7 @@ pub(crate) fn regexp_start_byte(string: *mut c_void, index: i64, clamp: bool) ->
 }
 
 pub(crate) fn byte_character_span(string: *mut c_void, begin: usize, end: usize) -> (usize, usize) {
-    if unsafe { nat_rust_string_single_byte_encoding(string) } {
+    if unsafe { string_single_byte_encoding(string) } {
         return (begin, end);
     }
     let mut cursor = 0;
@@ -1284,7 +1285,7 @@ unsafe extern "C" fn nat_rust_index_string(
             }
             return Ok(Value::NIL);
         };
-        if !characters && !unsafe { nat_rust_string_char_boundary(string, start) } {
+        if !characters && !unsafe { string_char_boundary(string, start) } {
             return byte_edit_error(env, ByteEditError::Boundary, start as u64, native_exception);
         }
 
@@ -1472,15 +1473,11 @@ extern "C" {
         env: *mut c_void, argument: Value, supplied: bool,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_previous_string_codepoint(
-        string: *mut c_void, offset: *mut usize, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_validate_string_affix(
         env: *mut c_void, string: *mut c_void, affix: *mut c_void, require_valid: bool,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
-    fn nat_rust_string_char_boundary(string: *mut c_void, offset: usize) -> bool;
     fn memcmp(left: *const c_void, right: *const c_void, length: usize) -> c_int;
 }
 
@@ -1493,7 +1490,7 @@ fn matches_affix(
 ) -> bool {
     unsafe {
         memcmp(nat_rust_string_bytes(string).add(start).cast(), nat_rust_string_bytes(affix).cast(), length) == 0
-            && nat_rust_string_char_boundary(string, boundary)
+            && string_char_boundary(string, boundary)
     }
 }
 
@@ -1543,39 +1540,32 @@ unsafe extern "C" fn nat_rust_has_string_affix(
     unsafe { write_value_outcome(outcome, payload) }
 }
 
-fn previous_codepoint(
-    string: *mut c_void, mut end: usize, native_exception: *mut c_void,
-) -> RubyResult<(u64, usize)> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_previous_string_codepoint(string, &mut end, native_exception, &mut detail) };
-    Ok((read_outcome(status, detail)?, end))
+fn previous_codepoint(string: *mut c_void, mut end: usize) -> (u64, usize) {
+    let codepoint = unsafe { previous_string_codepoint(string, &mut end) };
+    (codepoint as u64, end)
 }
 
-fn include_preceding_cr(
-    string: *mut c_void, start_of_lf: usize, native_exception: *mut c_void,
-) -> RubyResult<usize> {
+fn include_preceding_cr(string: *mut c_void, start_of_lf: usize) -> usize {
     if start_of_lf == 0 {
-        return Ok(0);
+        return 0;
     }
-    let (previous, start) = previous_codepoint(string, start_of_lf, native_exception)?;
-    Ok(if previous == CR { start } else { start_of_lf })
+    let (previous, start) = previous_codepoint(string, start_of_lf);
+    if previous == CR { start } else { start_of_lf }
 }
 
-fn chomp_newline(
-    string: *mut c_void, mut end: usize, paragraph: bool, native_exception: *mut c_void,
-) -> RubyResult<usize> {
+fn chomp_newline(string: *mut c_void, mut end: usize, paragraph: bool) -> usize {
     while end != 0 {
-        let (last, start) = previous_codepoint(string, end, native_exception)?;
+        let (last, start) = previous_codepoint(string, end);
         match last {
-            CR if !paragraph => return Ok(start),
-            LF => end = include_preceding_cr(string, start, native_exception)?,
+            CR if !paragraph => return start,
+            LF => end = include_preceding_cr(string, start),
             _ => break,
         }
         if !paragraph {
             break;
         }
     }
-    Ok(end)
+    end
 }
 
 fn chomp_end(
@@ -1591,10 +1581,10 @@ fn chomp_end(
         return Ok(length);
     }
     if separator_length == 0 {
-        return chomp_newline(string, length, true, native_exception);
+        return Ok(chomp_newline(string, length, true));
     }
-    if previous_codepoint(separator, separator_length, native_exception)? == (LF, 0) {
-        return chomp_newline(string, length, false, native_exception);
+    if previous_codepoint(separator, separator_length) == (LF, 0) {
+        return Ok(chomp_newline(string, length, false));
     }
 
     let mut detail = 0;
@@ -1639,8 +1629,8 @@ unsafe extern "C" fn nat_rust_remove_string_end(
         } else if length == 0 {
             0
         } else {
-            let (last, start) = previous_codepoint(string, length, native_exception)?;
-            if last == LF { include_preceding_cr(string, start, native_exception)? } else { start }
+            let (last, start) = previous_codepoint(string, length);
+            if last == LF { include_preceding_cr(string, start) } else { start }
         };
         if inplace && end == length {
             return Ok(Value::NIL);
@@ -1757,7 +1747,7 @@ fn character_slice_span(string: *mut c_void, start: usize, count: usize, allow_e
         return None;
     }
     let remaining = length.wrapping_sub(begin);
-    let width = if unsafe { nat_rust_string_single_byte_encoding(string) } || count >= remaining {
+    let width = if unsafe { string_single_byte_encoding(string) } || count >= remaining {
         count.min(remaining)
     } else {
         let mut end = begin;
@@ -3360,8 +3350,6 @@ extern "C" {
     fn memmove(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
     fn memset(destination: *mut c_void, value: c_int, length: usize) -> *mut c_void;
     fn nat_rust_string_encoding(string: *mut c_void) -> *mut c_void;
-    fn nat_rust_string_single_byte_encoding(string: *mut c_void) -> bool;
-    fn nat_rust_string_next_character(string: *mut c_void, offset: *mut usize) -> bool;
     fn nat_rust_compatible_string_encoding(
         env: *mut c_void, string: *mut c_void, padding: *mut c_void,
         native_exception: *mut c_void, payload: *mut u64,
@@ -3474,7 +3462,7 @@ unsafe extern "C" fn nat_rust_first_string_character(
     string: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     let mut end = 0;
-    unsafe { nat_rust_string_next_character(string, &mut end) };
+    unsafe { string_next_character(string, &mut end) };
     let outcome = copy_string_span(string, 0, end, native_exception);
     unsafe { write_value_outcome(outcome, payload) }
 }
@@ -3509,7 +3497,7 @@ unsafe extern "C" fn write_reversed_string(context: *const c_void, output: *mut 
     let mut end = 0;
     while end < length {
         let start = end;
-        if !unsafe { nat_rust_string_next_character(string, &mut end) } || end <= start || end > length {
+        if !unsafe { string_next_character(string, &mut end) } || end <= start || end > length {
             unsafe { abort() };
         }
         unsafe {
@@ -3555,7 +3543,7 @@ fn padding_bytes(pad: *mut c_void, chars: usize, pattern_chars: usize, pattern_l
     let partial_chars = chars.wrapping_sub(repeats.wrapping_mul(pattern_chars));
     let mut bytes = 0;
     let mut remaining = partial_chars;
-    while remaining > 0 && unsafe { nat_rust_string_next_character(pad, &mut bytes) } {
+    while remaining > 0 && unsafe { string_next_character(pad, &mut bytes) } {
         remaining = remaining.wrapping_sub(1);
     }
     repeats.checked_mul(pattern_len)?.checked_add(bytes)
@@ -4569,7 +4557,6 @@ extern "C" {
     pub(crate) fn nat_rust_binary_encoding() -> *mut c_void;
     fn nat_rust_quote_encoding_name(encoding: *mut c_void, length: *mut usize) -> *const u8;
     fn nat_rust_quote_encoding_flags(encoding: *mut c_void) -> u8;
-    fn nat_rust_quote_character(string: *mut c_void, offset: *mut usize) -> i64;
     fn nat_rust_quote_printable(encoding: *mut c_void, codepoint: u32) -> bool;
 }
 
@@ -5434,7 +5421,7 @@ fn quote_next(source: *mut c_void, offset: &mut usize, length: usize, decode: bo
         return Some(u32::from(byte));
     }
     let start = *offset;
-    let codepoint = unsafe { nat_rust_quote_character(source, offset) };
+    let codepoint = unsafe { quote_character(source, offset) };
     *offset = (*offset).max(start.wrapping_add(1)).min(length);
     u32::try_from(codepoint).ok()
 }

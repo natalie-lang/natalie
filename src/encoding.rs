@@ -853,3 +853,85 @@ pub(crate) unsafe extern "C" fn nat_rust_encoding_expected_byte_count(
 ) -> i32 {
     unsafe { expected_byte_count(encoding, bytes, length, index) }
 }
+
+extern "C" {
+    fn nat_rust_string_bytes(string: *mut core::ffi::c_void) -> *const u8;
+    fn nat_rust_string_length(string: *mut core::ffi::c_void) -> usize;
+    fn nat_rust_string_encoding(string: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
+    fn nat_rust_encoding_number(encoding: *const core::ffi::c_void) -> usize;
+}
+
+struct StringBytes {
+    bytes: *const u8,
+    length: usize,
+    encoding: usize,
+}
+
+/// # Safety
+///
+/// The string is live and is not mutated while the bytes are in use.
+unsafe fn string_bytes(string: *mut core::ffi::c_void) -> StringBytes {
+    unsafe {
+        StringBytes {
+            bytes: nat_rust_string_bytes(string),
+            length: nat_rust_string_length(string),
+            encoding: nat_rust_encoding_number(nat_rust_string_encoding(string)),
+        }
+    }
+}
+
+/// # Safety
+///
+/// The string is live.
+pub(crate) unsafe fn string_single_byte_encoding(string: *mut core::ffi::c_void) -> bool {
+    matches!(family(unsafe { string_bytes(string) }.encoding), Family::SingleByte)
+}
+
+/// Advance past the character at `offset`. Returns false at the end.
+///
+/// # Safety
+///
+/// The string is live.
+pub(crate) unsafe fn string_next_character(string: *mut core::ffi::c_void, offset: &mut usize) -> bool {
+    let text = unsafe { string_bytes(string) };
+    unsafe { next_char(text.encoding, text.bytes, text.length, offset) }.1 != 0
+}
+
+/// # Safety
+///
+/// The string is live.
+pub(crate) unsafe fn string_char_boundary(string: *mut core::ffi::c_void, offset: usize) -> bool {
+    let text = unsafe { string_bytes(string) };
+    unsafe { is_char_boundary(text.encoding, text.bytes, text.length, offset) }
+}
+
+/// Step back over the character before `offset` and return its codepoint,
+/// or -1 when there is none.
+///
+/// # Safety
+///
+/// The string is live and `offset` is within it.
+pub(crate) unsafe fn previous_string_codepoint(string: *mut core::ffi::c_void, offset: &mut usize) -> i64 {
+    let text = unsafe { string_bytes(string) };
+    let (_, size) = unsafe { prev_char(text.encoding, text.bytes, offset) };
+    if size == 0 {
+        return -1;
+    }
+    unsafe { decode(text.encoding, text.bytes.wrapping_add(*offset), size) }
+}
+
+/// Advance past the character at `offset` and return its codepoint, or -1
+/// at the end or for an invalid character.
+///
+/// # Safety
+///
+/// The string is live.
+pub(crate) unsafe fn quote_character(string: *mut core::ffi::c_void, offset: &mut usize) -> i64 {
+    let text = unsafe { string_bytes(string) };
+    let start = *offset;
+    let (valid, size) = unsafe { next_char(text.encoding, text.bytes, text.length, offset) };
+    if size == 0 || !valid {
+        return -1;
+    }
+    unsafe { decode(text.encoding, text.bytes.wrapping_add(start), size) }
+}

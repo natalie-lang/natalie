@@ -199,18 +199,6 @@ extern "C" EncodingObject *nat_rust_string_encoding(StringObject *string) noexce
 
 extern "C" size_t nat_rust_string_character_count(const StringObject *) noexcept;
 
-extern "C" bool nat_rust_string_single_byte_encoding(StringObject *string) noexcept {
-    return string->encoding()->is_single_byte_encoding();
-}
-
-extern "C" bool nat_rust_string_next_character(StringObject *string, size_t *offset) noexcept {
-    auto character = string->next_char(offset);
-    if (character.is_empty())
-        return false;
-    *offset = character.offset() + character.length();
-    return true;
-}
-
 extern "C" Rust::Status nat_rust_compatible_string_encoding(Env *env, StringObject *string, StringObject *padding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         auto encoding = EncodingObject::compatible(string, padding);
@@ -270,14 +258,6 @@ extern "C" Rust::Status nat_rust_chomp_separator(Env *env, uint64_t argument, bo
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_previous_string_codepoint(StringObject *string, size_t *offset, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto character = string->prev_char(offset);
-        return static_cast<uint64_t>(character.is_empty() ? -1 : string->encoding()->decode_codepoint(character));
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_validate_string_affix(Env *env, StringObject *string, StringObject *affix, bool require_valid, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         string->assert_compatible_string(env, affix);
@@ -288,10 +268,6 @@ extern "C" Rust::Status nat_rust_validate_string_affix(Env *env, StringObject *s
 
 extern "C" const char *nat_rust_string_bytes(StringObject *string) noexcept {
     return string->c_str();
-}
-
-extern "C" bool nat_rust_string_char_boundary(StringObject *string, size_t offset) noexcept {
-    return string->is_char_boundary(offset);
 }
 
 static Value remove_string_end(Env *env, const StringObject *string, Optional<Value> separator, bool chop, bool inplace) {
@@ -394,14 +370,6 @@ extern "C" uint8_t nat_rust_quote_encoding_flags(const EncodingObject *encoding)
     default:
         return flags;
     }
-}
-
-extern "C" int64_t nat_rust_quote_character(const StringObject *string, size_t *offset) noexcept {
-    auto [valid, view] = string->next_char_result(offset);
-    if (view.is_empty())
-        return -1;
-    *offset = view.offset() + view.size();
-    return valid ? string->encoding()->decode_codepoint(view) : -1;
 }
 
 extern "C" bool nat_rust_quote_printable(const EncodingObject *encoding, uint32_t codepoint) noexcept {
