@@ -73,18 +73,6 @@ Value FloatObject::to_marshal_string() const {
     return format_float(m_double, FloatFormat::Marshal);
 }
 
-Value FloatObject::coerce(Env *env, Value arg) {
-    ArrayObject *ary = ArrayObject::create(2);
-    if (arg.is_integer())
-        ary->push(FloatObject::create(arg.integer().to_double()));
-    else if (arg.is_float())
-        ary->push(arg);
-    else
-        ary->push(KernelModule::Float(env, arg, true));
-    ary->push(this);
-    return ary;
-}
-
 extern "C" Rust::Status nat_rust_float_to_integer(Env *, double, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_float_domain_error(Env *env, const char *text, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -255,30 +243,44 @@ Rust::Status FloatObject::divmod_checked(Env *env, Value self, Args &&args, Bloc
     return float_modulo_checked(env, self, std::move(args), true, native_exception, payload);
 }
 
+extern "C" Rust::Status nat_rust_float_power(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_float_coerce(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_box_float_complex(uint64_t real, uint64_t imaginary, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(ComplexObject::create(nat_llvm_unpack(real), nat_llvm_unpack(imaginary)));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_float_coerce_conversion(Env *env, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(KernelModule::Float(env, nat_llvm_unpack(argument), true));
+    },
+        native_exception, payload);
+}
+
 Value FloatObject::pow(Env *env, Value rhs) {
-    Value lhs = this;
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_float_power(env, nat_llvm_pack(this), nat_llvm_pack(rhs), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
 
-    if ((rhs.is_float() || rhs.is_rational()) && to_double() < 0) {
-        auto comp = ComplexObject::create(this);
-        return comp->send(env, "**"_s, { rhs });
-    }
+Rust::Status FloatObject::pow_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 1);
+        return nat_rust_float_power(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), native_exception, payload);
+    },
+        native_exception, payload);
+}
 
-    if (!rhs.is_float()) {
-        auto coerced = Natalie::coerce(env, rhs, lhs);
-        lhs = coerced.first;
-        rhs = coerced.second;
-    }
-
-    if (!lhs.is_float()) return lhs.send(env, "**"_s, { rhs });
-    if (!rhs.is_float()) rhs.assert_type(env, Object::Type::Float, "Float");
-
-    double base = to_double();
-    double exponent = rhs.as_float()->to_double();
-
-    if (base < 0 && ::floor(exponent) != exponent)
-        env->raise("ArgumentError", "Not yet implemented: negative raised to a fractional power");
-
-    return FloatObject::create(::pow(base, exponent));
+Rust::Status FloatObject::coerce_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 1);
+        return nat_rust_float_coerce(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), native_exception, payload);
+    },
+        native_exception, payload);
 }
 
 // Keep these tags in sync with float_object.rs.

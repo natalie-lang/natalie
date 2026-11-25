@@ -48,6 +48,35 @@ describe 'float' do
     it 'raises to a power' do
       (2.2**3).should be_close(10.648, TOLERANCE)
     end
+
+    it 'keeps integral powers of negative Floats real' do
+      ((-2.0)**2.0).should eql(4.0)
+      ((-2.0)**Rational(3, 1)).should eql(-8.0)
+      ((-2.0)**Float::INFINITY).should == Float::INFINITY
+    end
+
+    it 'handles the imaginary axis without squaring the base' do
+      result = (-Float::MAX)**0.5
+      result.real.should == 0.0
+      (result.imaginary / Math.sqrt(Float::MAX)).should be_close(1.0, TOLERANCE)
+      ((-Float::INFINITY)**1.5).should == Complex(0.0, -Float::INFINITY)
+      ((-1.0)**((2**40) + 0.5)).should == Complex(0.0, 1.0)
+    end
+
+    it 'retains the small real component next to the imaginary axis' do
+      exponent = 0.5.prev_float
+      result = (-1.0)**exponent
+      (result.real / ((0.5 - exponent) * Math::PI)).should be_close(1.0, TOLERANCE)
+    end
+
+    it 'uses a replacement base after coercion' do
+      operand = Object.new
+      def operand.coerce(_)
+        [-4.0, 0.5]
+      end
+
+      (10.0**operand).should == Complex(0.0, 2.0)
+    end
   end
 
   describe 'arithmetic coercion' do

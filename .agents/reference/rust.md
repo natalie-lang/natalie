@@ -524,6 +524,10 @@ boundary.
 - Float modulo and `divmod` share the remainder and sign adjustment in
   Rust. `divmod` derives the integer quotient from the unadjusted
   remainder, avoiding a premature rounding in floating-point division.
+- Float exponentiation uses the replacement operands from checked
+  coercion. Rust reduces the phase for negative bases with fractional
+  exponents and builds the principal complex result. `Float#coerce` shares
+  numeric conversion and two-element Array construction with other methods.
 - String character counts, regexp starting positions, and MatchData
   character spans share the Rust traversal of encoding boundaries. The
   native encoding objects still decode each character.

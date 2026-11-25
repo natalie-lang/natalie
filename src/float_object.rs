@@ -654,7 +654,7 @@ extern "C" {
     ) -> Status;
 }
 
-fn modulo_divisor(value: Value, native_exception: *mut c_void) -> RubyResult<Option<f64>> {
+fn numeric_float(value: Value, native_exception: *mut c_void) -> RubyResult<Option<f64>> {
     if let Some(integer) = value.as_fixnum() {
         return Ok(Some(integer as f64));
     }
@@ -673,7 +673,7 @@ fn modulo_divisor(value: Value, native_exception: *mut c_void) -> RubyResult<Opt
 fn float_modulo(
     env: *mut c_void, mut left: Value, mut right: Value, with_quotient: bool, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
-    let divisor = modulo_divisor(right, native_exception)?;
+    let divisor = numeric_float(right, native_exception)?;
     if divisor.is_none() {
         coerce_operands(env, &mut left, &mut right, native_exception)?;
     }
@@ -683,7 +683,7 @@ fn float_modulo(
     };
     let divisor = match divisor {
         Some(number) => Some(number),
-        None => modulo_divisor(right, native_exception)?,
+        None => numeric_float(right, native_exception)?,
     };
     let Some(divisor) = divisor else {
         let mut detail = 0;
@@ -713,9 +713,7 @@ fn float_modulo(
     let quotient = if adjust { quotient - 1.0 } else { quotient };
     let integral = float_to_integer(env, unsafe { round(quotient) }, native_exception)?;
     let remainder = box_float(remainder, native_exception)?;
-    let mut detail = 0;
-    let status = unsafe { nat_rust_array_pair(integral, remainder, native_exception, &mut detail) };
-    read_value_outcome(status, detail)
+    float_pair(integral, remainder, native_exception)
 }
 
 /// # Safety
@@ -727,4 +725,122 @@ unsafe extern "C" fn nat_rust_float_modulo(
     env: *mut c_void, left: Value, right: Value, with_quotient: bool, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     unsafe { write_value_outcome(float_modulo(env, left, right, with_quotient, native_exception), payload) }
+}
+
+extern "C" {
+    fn pow(base: f64, exponent: f64) -> f64;
+    fn sin(angle: f64) -> f64;
+    fn cos(angle: f64) -> f64;
+    fn nat_rust_box_float_complex(
+        real: Value, imaginary: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_float_coerce_conversion(
+        env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+fn float_pair(first: Value, second: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_array_pair(first, second, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+fn complex_power(base: f64, exponent: f64) -> (f64, f64) {
+    if exponent.is_nan() {
+        return (f64::NAN, f64::NAN);
+    }
+
+    let magnitude = unsafe { pow(-base, exponent) };
+    // The principal argument of a negative real is pi. Reduce the exponent
+    // before multiplying by pi to retain the phase for large values.
+    let turn = exponent.abs() % 2.0;
+    let second_half = turn >= 1.0;
+    let half = if second_half { turn - 1.0 } else { turn };
+    let reflected = half > 0.5;
+    let quarter = if reflected { 1.0 - half } else { half };
+
+    let (real, imaginary) = if quarter == 0.5 {
+        (0.0, magnitude)
+    } else {
+        let (cosine, sine) = if quarter == 0.25 {
+            (core::f64::consts::FRAC_1_SQRT_2, core::f64::consts::FRAC_1_SQRT_2)
+        } else if quarter > 0.25 {
+            let angle = (0.5 - quarter) * core::f64::consts::PI;
+            (unsafe { sin(angle) }, unsafe { cos(angle) })
+        } else {
+            let angle = quarter * core::f64::consts::PI;
+            (unsafe { cos(angle) }, unsafe { sin(angle) })
+        };
+        let real = magnitude * cosine;
+        (if second_half != reflected { -real } else { real }, magnitude * sine)
+    };
+    (real, if exponent.is_sign_negative() != second_half { -imaginary } else { imaginary })
+}
+
+fn float_power(
+    env: *mut c_void, mut left: Value, mut right: Value, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let exponent = numeric_float(right, native_exception)?;
+    if exponent.is_none() {
+        coerce_operands(env, &mut left, &mut right, native_exception)?;
+    }
+    let Some(base) = float_operand(left) else {
+        return send_operation(env, left, c"**", right, native_exception);
+    };
+    let exponent = match exponent {
+        Some(value) => Some(value),
+        None => numeric_float(right, native_exception)?,
+    };
+    let Some(exponent) = exponent else {
+        let mut detail = 0;
+        let status = unsafe { nat_rust_float_cannot_coerce(env, right, native_exception, &mut detail) };
+        return read_value_outcome(status, detail);
+    };
+
+    if base < 0.0 && (exponent.is_nan() || (exponent.is_finite() && exponent % 1.0 != 0.0)) {
+        let (real, imaginary) = complex_power(base, exponent);
+        let real = box_float(real, native_exception)?;
+        let imaginary = box_float(imaginary, native_exception)?;
+        let mut detail = 0;
+        let status = unsafe { nat_rust_box_float_complex(real, imaginary, native_exception, &mut detail) };
+        return read_value_outcome(status, detail);
+    }
+    box_float(unsafe { pow(base, exponent) }, native_exception)
+}
+
+/// # Safety
+///
+/// Both operands and the environment must remain live through Ruby dispatch.
+/// Both outcome slots must be writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_float_power(
+    env: *mut c_void, left: Value, right: Value, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(float_power(env, left, right, native_exception), payload) }
+}
+
+fn float_coerce(
+    env: *mut c_void, receiver: Value, argument: Value, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let other = if float_operand(argument).is_some() {
+        argument
+    } else if let Some(number) = numeric_float(argument, native_exception)? {
+        box_float(number, native_exception)?
+    } else {
+        let mut detail = 0;
+        let status = unsafe { nat_rust_float_coerce_conversion(env, argument, native_exception, &mut detail) };
+        read_value_outcome(status, detail)?
+    };
+    float_pair(other, receiver, native_exception)
+}
+
+/// # Safety
+///
+/// Both values and the environment must remain live through Ruby conversion.
+/// Both outcome slots must be writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_float_coerce(
+    env: *mut c_void, receiver: Value, argument: Value, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(float_coerce(env, receiver, argument, native_exception), payload) }
 }
