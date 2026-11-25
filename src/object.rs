@@ -292,7 +292,7 @@ extern "C" {
         env: *mut c_void, value: Value, unfreeze: bool, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_attach_cloned_singleton(copy: Value, singleton: Value);
-    fn nat_rust_freeze_cloned_object(copy: Value);
+    pub(crate) fn nat_rust_freeze_value(value: Value);
     fn nat_rust_copy_chilled_string_state(source: Value, copy: Value);
     fn nat_rust_invoke_initialize_clone(
         env: *mut c_void, source: Value, copy: Value, freeze: Value,
@@ -781,13 +781,20 @@ unsafe fn duplicate_object_cell(
 pub(crate) unsafe extern "C" fn nat_rust_duplicate_object_cell(
     env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
+    let outcome = unsafe { duplicate_value(env, source, native_exception) };
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// The environment, source and native exception slot must remain live through copying.
+pub(crate) unsafe fn duplicate_value(env: *mut c_void, source: Value, native_exception: *mut c_void) -> RubyResult<Value> {
     let data = copy_source_data(source);
-    let outcome = if data.is_null() {
+    if data.is_null() {
         Ok(source)
     } else {
         unsafe { duplicate_object_cell(env, source, data, native_exception) }
-    };
-    unsafe { write_value_outcome(outcome, payload) }
+    }
 }
 
 /// # Safety
@@ -847,7 +854,7 @@ unsafe fn clone_object(
     };
     read_outcome(status, detail)?;
     if freeze.is_true() || (freeze.is_nil() && unsafe { (*data).frozen }) {
-        unsafe { nat_rust_freeze_cloned_object(copy) };
+        unsafe { nat_rust_freeze_value(copy) };
     } else if unsafe { (*data).object_type == STRING } {
         unsafe { nat_rust_copy_chilled_string_state(source, copy) };
     }

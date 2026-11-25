@@ -162,13 +162,7 @@ public:
     void set_chilled(Chilled chilled) { m_chilled = chilled; }
     void unset_chilled() { m_chilled = Chilled::None; }
 
-    bool valid_encoding() const {
-        if (m_validity != Validity::Unknown)
-            return m_validity == Validity::Valid;
-        auto valid = check_valid_encoding();
-        m_validity = valid ? Validity::Valid : Validity::Invalid;
-        return valid;
-    }
+    bool valid_encoding() const;
 
     void update_validity(StringObject *other) {
         if (m_validity == Validity::Valid)
@@ -325,7 +319,7 @@ public:
 
     Value add(Env *, Value) const;
     Value append_as_bytes(Env *, Args &&);
-    Value b(Env *) const;
+    static Rust::Status binary_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value bytes(Env *, Block *);
     Value byteslice(Env *, Value, Optional<Value> = {});
     Value bytesplice(Env *, Args &&);
@@ -359,7 +353,7 @@ public:
     Value encode_in_place(Env *, Optional<Value> = {}, Optional<Value> = {}, HashObject * = nullptr);
     bool eq(Env *, Value arg);
     Value eqtilde(Env *, Value);
-    Value force_encoding(Env *, Value);
+    static Rust::Status force_encoding_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     bool has_match(Env *, Value, Optional<Value> = {});
     Value hex(Env *) const;
     bool include(Env *, Value);
@@ -407,13 +401,13 @@ public:
     Value tr_s(Env *, Value, Value) const;
     Value tr_s_in_place(Env *, Value, Value);
     static Value try_convert(Env *, Value);
-    Value uminus(Env *);
+    static Rust::Status uminus_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value undump(Env *) const;
     Value unpack(Env *, Value, Optional<Value> = {}) const;
     Value unpack1(Env *, Value, Optional<Value> = {}) const;
     StringObject *upcase(Env *, Optional<Value> = {}, Optional<Value> = {});
     Value upcase_in_place(Env *, Optional<Value> = {}, Optional<Value> = {});
-    Value uplus(Env *);
+    static Rust::Status uplus_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status upto_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     Value strict_convert_float();
@@ -635,10 +629,6 @@ private:
     }
 
     nat_int_t unpack_offset(Env *, Optional<Value>) const;
-
-    bool check_valid_encoding() const {
-        return m_encoding->check_string_valid_in_encoding(m_string);
-    }
 
     using Object::Object;
 

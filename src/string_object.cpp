@@ -371,7 +371,7 @@ extern "C" EncodingObject *nat_rust_inspect_encoding() noexcept {
     return encoding->is_ascii_compatible() ? encoding : EncodingObject::get(Encoding::US_ASCII);
 }
 
-extern "C" EncodingObject *nat_rust_dump_binary_encoding() noexcept {
+extern "C" EncodingObject *nat_rust_binary_encoding() noexcept {
     return EncodingObject::get(Encoding::ASCII_8BIT);
 }
 
@@ -881,8 +881,14 @@ Value StringObject::prepend(Env *env, Args &&args) {
     return concat_strings(env, this, args, true);
 }
 
-Value StringObject::b(Env *env) const {
-    return StringObject::create(m_string, Encoding::ASCII_8BIT);
+extern "C" Rust::Status nat_rust_binary_string(const StringObject *, std::exception_ptr *, uint64_t *) noexcept;
+
+Rust::Status StringObject::binary_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 0);
+        return nat_rust_binary_string(self.as_string(), native_exception, payload);
+    },
+        native_exception, payload);
 }
 
 Value StringObject::bytes(Env *env, Block *block) {
@@ -1202,11 +1208,19 @@ Value StringObject::encode_in_place(Env *env, Optional<Value> dst_encoding_arg, 
     return this;
 }
 
-Value StringObject::force_encoding(Env *env, Value encoding) {
-    assert_not_frozen(env);
-    m_validity = Validity::Unknown;
-    set_encoding(EncodingObject::find_encoding(env, encoding));
-    return this;
+extern "C" Rust::Status nat_rust_force_string_encoding(Env *, StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" void nat_rust_set_string_encoding(StringObject *string, EncodingObject *encoding) noexcept {
+    string->set_encoding(encoding);
+    string->force_validity(StringObject::Validity::Unknown);
+}
+
+Rust::Status StringObject::force_encoding_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 1);
+        return nat_rust_force_string_encoding(env, self.as_string(), nat_llvm_pack(args[0]), native_exception, payload);
+    },
+        native_exception, payload);
 }
 
 bool StringObject::has_match(Env *env, Value other, Optional<Value> start) {
@@ -2199,23 +2213,26 @@ Value StringObject::swapcase_in_place(Env *env, Optional<Value> first, Optional<
     return convert_string_case(env, this, first, second, StringCase::Swap, true);
 }
 
-Value StringObject::uplus(Env *env) {
-    if (this->is_frozen()) {
-        return this->duplicate(env);
-    } else if (is_chilled()) {
-        return StringObject::create(*this);
-    } else {
-        return this;
-    }
+extern "C" Rust::Status nat_rust_unary_string(Env *, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" bool nat_rust_string_is_chilled(const StringObject *string) noexcept {
+    return string->is_chilled();
 }
 
-Value StringObject::uminus(Env *env) {
-    if (this->is_frozen()) {
-        return this;
-    }
-    auto duplicate = this->duplicate(env);
-    duplicate->freeze();
-    return duplicate;
+static Rust::Status unary_string(Env *env, Value self, Args &&args, bool freeze, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 0);
+        return nat_rust_unary_string(env, nat_llvm_pack(self), freeze, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+Rust::Status StringObject::uplus_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return unary_string(env, self, std::move(args), false, native_exception, payload);
+}
+
+Rust::Status StringObject::uminus_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return unary_string(env, self, std::move(args), true, native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_string_upto(Env *, StringObject *, uint64_t, uint64_t, bool, Block *, std::exception_ptr *, uint64_t *) noexcept;
@@ -2265,10 +2282,23 @@ Value StringObject::reverse_in_place(Env *env) {
     return reverse_string(env, this, true);
 }
 
+extern "C" bool nat_rust_string_ascii_only(const StringObject *) noexcept;
+extern "C" bool nat_rust_string_encoding_validity(const StringObject *, StringObject::Validity *) noexcept;
+
+static_assert(static_cast<int>(StringObject::Validity::Unknown) == 0
+    && static_cast<int>(StringObject::Validity::Valid) == 1
+    && static_cast<int>(StringObject::Validity::Invalid) == 2);
+
+extern "C" bool nat_rust_check_string_encoding_validity(const StringObject *string) noexcept {
+    return string->encoding()->check_string_valid_in_encoding(string->string());
+}
+
+bool StringObject::valid_encoding() const {
+    return nat_rust_string_encoding_validity(this, &m_validity);
+}
+
 bool StringObject::is_ascii_only() const {
-    if (!m_encoding->is_ascii_compatible())
-        return false;
-    return m_string.is_ascii_only();
+    return nat_rust_string_ascii_only(this);
 }
 
 void StringObject::assert_compatible_string(Env *env, const StringObject *other_string) const {

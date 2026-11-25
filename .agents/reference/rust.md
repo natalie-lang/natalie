@@ -484,6 +484,10 @@ boundary.
 - Rust validates String initialization options, copies replacement bytes,
   and controls when the receiver is updated. The bridge provides keyword
   access, encoding lookup, and allocation of the backing buffer.
+- Rust decides whether unary String operators return the receiver or a
+  copy. It also drives binary copies, encoding changes, ASCII byte checks,
+  and the encoding validity cache. The encoding objects still validate
+  individual encodings.
 - String character counts, regexp starting positions, and MatchData
   character spans share the Rust traversal of encoding boundaries. The
   native encoding objects still decode each character.

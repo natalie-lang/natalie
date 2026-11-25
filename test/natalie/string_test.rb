@@ -769,6 +769,16 @@ describe 'string' do
   end
 
   describe '#force_encoding' do
+    it 'recomputes cached validity when the encoding changes' do
+      string = "\xFF".dup
+      string.should_not.valid_encoding?
+      string.force_encoding(Encoding::BINARY).should.equal?(string)
+      string.should.valid_encoding?
+      string.force_encoding(Encoding::UTF_8)
+      string.should_not.valid_encoding?
+      string.bytes.should == [255]
+    end
+
     it 'changes the encoding without reinterpreting the characters' do
       s = ''.encode 'utf-8'
       s.encoding.should == Encoding::UTF_8

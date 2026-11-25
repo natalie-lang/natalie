@@ -5,7 +5,7 @@ use crate::{
     match_data_object::{capture, last_capture, lookup_capture, lookup_capture_span, nat_rust_match_named_count, nat_rust_match_subject, surrounding_capture, CaptureSpan},
     regexp_object::{is_empty_pattern, match_at_byte_offset, match_at_start, nat_rust_regexp_ascii_compatible, nat_rust_regexp_quote, nat_rust_regexp_quote_character,
         nat_rust_regexp_quote_uses_ascii_bytes, regexp_match, MatchOperation, SearchRegion},
-    compare_elements, instance_variables::allocate, nat_rust_visit_cell, object::nat_rust_value_is_frozen,
+    compare_elements, instance_variables::allocate, nat_rust_visit_cell, object::{duplicate_value, nat_rust_freeze_value, nat_rust_value_is_frozen},
     read_outcome, with_comparison, Comparison, RecursionFrame,
     read_value_outcome, write_outcome, write_value_outcome, Block, RubyResult, Status, Value,
 };
@@ -1982,9 +1982,18 @@ fn install_string_parts<const N: usize>(
 }
 
 extern "C" {
+    fn nat_rust_string_is_chilled(string: *const c_void) -> bool;
+    fn nat_rust_set_string_encoding(string: *mut c_void, encoding: *mut c_void);
+    fn nat_rust_check_string_encoding_validity(string: *const c_void) -> bool;
     fn nat_rust_resolve_string_encoding(
         env: *mut c_void, encoding: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
+}
+
+fn resolve_string_encoding(env: *mut c_void, encoding: Value, native_exception: *mut c_void) -> RubyResult<*mut c_void> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_resolve_string_encoding(env, encoding, native_exception, &mut detail) };
+    Ok(read_outcome(status, detail)? as *mut c_void)
 }
 
 /// # Safety
@@ -2013,9 +2022,7 @@ unsafe extern "C" fn nat_rust_initialize_string(
         let encoding = if encoding.is_nil() {
             unsafe { nat_rust_string_encoding(source) }
         } else {
-            let mut detail = 0;
-            let status = unsafe { nat_rust_resolve_string_encoding(env, encoding, native_exception, &mut detail) };
-            read_outcome(status, detail)? as *mut c_void
+            resolve_string_encoding(env, encoding, native_exception)?
         };
         if unsafe { nat_rust_value_is_frozen(result) } {
             assert_string_editable(env, receiver, native_exception)?;
@@ -2066,6 +2073,106 @@ unsafe extern "C" fn nat_rust_clear_string(
         assert_string_editable(env, receiver, native_exception)?;
         unsafe { nat_rust_truncate_string(receiver, 0) };
         Ok(Value::from_bits(receiver as u64))
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// The caller keeps both values and the environment live through coercion.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_force_string_encoding(
+    env: *mut c_void, receiver: *mut c_void, encoding: Value, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        assert_string_editable(env, receiver, native_exception)?;
+        let encoding = resolve_string_encoding(env, encoding, native_exception)?;
+        let result = Value::from_bits(receiver as u64);
+        if unsafe { nat_rust_value_is_frozen(result) } {
+            assert_string_editable(env, receiver, native_exception)?;
+        }
+        unsafe { nat_rust_set_string_encoding(receiver, encoding) };
+        Ok(result)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// The caller supplies a live String.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_string_ascii_only(string: *mut c_void) -> bool {
+    if !unsafe { nat_rust_regexp_ascii_compatible(nat_rust_string_encoding(string)) } {
+        return false;
+    }
+    let length = unsafe { nat_rust_string_length(string) };
+    let bytes = unsafe { nat_rust_string_bytes(string) };
+    let mut offset = 0;
+    while offset < length {
+        if !unsafe { bytes.add(offset).read() }.is_ascii() {
+            return false;
+        }
+        offset = offset.wrapping_add(1);
+    }
+    true
+}
+
+// Keep these values in sync with StringObject::Validity.
+const VALIDITY_UNKNOWN: c_int = 0;
+const VALIDITY_VALID: c_int = 1;
+const VALIDITY_INVALID: c_int = 2;
+
+/// # Safety
+///
+/// The caller supplies a live String and its writable encoding cache.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_string_encoding_validity(string: *const c_void, cache: *mut c_int) -> bool {
+    let state = unsafe { cache.read() };
+    if state != VALIDITY_UNKNOWN {
+        return state == VALIDITY_VALID;
+    }
+    let valid = unsafe { nat_rust_check_string_encoding_validity(string) };
+    unsafe { cache.write(if valid { VALIDITY_VALID } else { VALIDITY_INVALID }) };
+    valid
+}
+
+/// # Safety
+///
+/// The caller keeps the receiver live through copying and supplies writable
+/// outcome slots.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_binary_string(
+    receiver: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let encoding = unsafe { nat_rust_binary_encoding() };
+    let length = unsafe { nat_rust_string_length(receiver) };
+    let outcome = copy_encoded_span(receiver, encoding, 0, length, native_exception);
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// The environment and String must stay live through copying. Both outcome
+/// slots must be writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_unary_string(
+    env: *mut c_void, string: Value, freeze: bool, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let frozen = unsafe { nat_rust_value_is_frozen(string) };
+        let should_copy = if freeze {
+            !frozen
+        } else {
+            frozen || unsafe { nat_rust_string_is_chilled(string.to_bits() as *const c_void) }
+        };
+        if !should_copy {
+            return Ok(string);
+        }
+        let copy = unsafe { duplicate_value(env, string, native_exception) }?;
+        if freeze {
+            unsafe { nat_rust_freeze_value(copy) };
+        }
+        Ok(copy)
     })();
     unsafe { write_value_outcome(outcome, payload) }
 }
@@ -2414,6 +2521,12 @@ pub(crate) fn copy_string_span(
     string: *mut c_void, start: usize, length: usize, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
     let encoding = unsafe { nat_rust_string_encoding(string) };
+    copy_encoded_span(string, encoding, start, length, native_exception)
+}
+
+fn copy_encoded_span(
+    string: *mut c_void, encoding: *mut c_void, start: usize, length: usize, native_exception: *mut c_void,
+) -> RubyResult<Value> {
     let (result, bytes) = allocate_sized_string(length, encoding, native_exception)?;
     if length != 0 {
         // Read the buffer after allocation, which can run the collector.
@@ -3583,7 +3696,7 @@ const QUOTE_UTF8: u8 = 8;
 
 extern "C" {
     fn nat_rust_inspect_encoding() -> *mut c_void;
-    fn nat_rust_dump_binary_encoding() -> *mut c_void;
+    fn nat_rust_binary_encoding() -> *mut c_void;
     fn nat_rust_quote_encoding_name(encoding: *mut c_void, length: *mut usize) -> *const u8;
     fn nat_rust_quote_encoding_flags(encoding: *mut c_void) -> u8;
     fn nat_rust_quote_character(string: *mut c_void, offset: *mut usize) -> i64;
@@ -4479,7 +4592,7 @@ pub(crate) fn quote_string(
     let target_encoding = if !dump {
         unsafe { nat_rust_inspect_encoding() }
     } else if suffix {
-        unsafe { nat_rust_dump_binary_encoding() }
+        unsafe { nat_rust_binary_encoding() }
     } else {
         encoding
     };

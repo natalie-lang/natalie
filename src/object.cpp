@@ -975,8 +975,8 @@ extern "C" void nat_rust_attach_cloned_singleton(uint64_t copy, uint64_t singlet
     nat_llvm_unpack(copy)->set_singleton_class(nat_llvm_unpack(singleton).as_class());
 }
 
-extern "C" void nat_rust_freeze_cloned_object(uint64_t copy) noexcept {
-    nat_llvm_unpack(copy)->freeze();
+extern "C" void nat_rust_freeze_value(uint64_t value) noexcept {
+    nat_llvm_unpack(value)->freeze();
 }
 
 extern "C" void nat_rust_copy_chilled_string_state(uint64_t source, uint64_t copy) noexcept {
