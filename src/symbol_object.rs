@@ -1,8 +1,8 @@
 use crate::{
-    array_object::ArrayHandle, format_append, format_start, nat_rust_append_symbol, nat_rust_visit_cell,
-    object::{nat_rust_value_type, SYMBOL}, read_outcome, read_value_outcome,
+    args::Args, array_object::ArrayHandle, format_append, format_start, nat_rust_append_symbol, nat_rust_visit_cell,
+    method::ParamDescriptor, object::{nat_rust_value_type, SYMBOL}, read_outcome, read_value_outcome,
     string_object::{byte_order, ordering_value, quote_string},
-    value::identity_hash, write_value_outcome, RubyResult, Status, Value,
+    value::{forward_send, identity_hash}, write_value_outcome, RubyResult, Status, Value,
 };
 use core::ffi::{c_int, c_void};
 use core::mem::size_of;
@@ -388,4 +388,45 @@ unsafe extern "C" fn nat_rust_symbol_is_empty(symbol: *const c_void) -> bool {
     let mut length = 0;
     unsafe { nat_rust_symbol_bytes(symbol, &mut length) };
     length == 0
+}
+
+
+extern "C" {
+    fn nat_rust_create_symbol_proc(
+        symbol: Value, arity: c_int, parameters: *const ParamDescriptor, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_symbol_proc_no_receiver(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
+}
+
+/// # Safety
+///
+/// The symbol and both outcome slots must be live. The parameter table is
+/// promoted to static storage for the lifetime of the Proc.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_symbol_to_proc(
+    symbol: Value, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    const PARAMETERS: &[ParamDescriptor] =
+        &[ParamDescriptor::ANONYMOUS_REQUIRED, ParamDescriptor::ANONYMOUS_REST, ParamDescriptor::TERMINATOR];
+    unsafe { nat_rust_create_symbol_proc(symbol, -2, PARAMETERS.as_ptr(), native_exception, payload) }
+}
+
+/// # Safety
+///
+/// The invocation frame, captured symbol, arguments and optional block must
+/// stay live across dispatch. Both outcome slots must be writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_call_symbol_proc(
+    env: *mut c_void, name: *mut c_void, args: *const c_void, block: *mut c_void,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let Some((receiver, tail)) = unsafe { Args::split_first(args, native_exception) }? else {
+            let mut detail = 0;
+            let status = unsafe { nat_rust_symbol_proc_no_receiver(env, native_exception, &mut detail) };
+            return read_value_outcome(status, detail);
+        };
+        unsafe { forward_send(env, receiver, name, &tail, block, true, native_exception) }
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }

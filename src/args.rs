@@ -352,6 +352,31 @@ impl Args {
         let mut offset = 0;
         let mut has_keywords = false;
         let len = unsafe { nat_rust_argument_window(args, &mut offset, &mut has_keywords) };
+        unsafe { Self::copy_stack_window(offset, len, has_keywords, prefix, native_exception) }
+    }
+
+    /// # Safety
+    ///
+    /// The original frame and exception slot must be live. Drop the returned
+    /// tail on the current fiber before dropping the original frame.
+    pub(crate) unsafe fn split_first(args: *const c_void, native_exception: *mut c_void) -> RubyResult<Option<(Value, Self)>> {
+        let mut offset = 0;
+        let mut has_keywords = false;
+        let len = unsafe { nat_rust_argument_window(args, &mut offset, &mut has_keywords) };
+        if len == 0 {
+            return Ok(None);
+        }
+
+        let first = unsafe { nat_rust_argument_value(args, 0) };
+        let tail = unsafe {
+            Self::copy_stack_window(offset.wrapping_add(1), len.wrapping_sub(1), has_keywords && len > 1, None, native_exception)
+        }?;
+        Ok(Some((first, tail)))
+    }
+
+    unsafe fn copy_stack_window(
+        offset: usize, len: usize, has_keywords: bool, prefix: Option<Value>, native_exception: *mut c_void,
+    ) -> RubyResult<Self> {
         let source = if let Some(first) = prefix.as_ref() {
             ArgsSource { kind: 3, data: (first as *const Value).cast(), offset }
         } else {

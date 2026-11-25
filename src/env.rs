@@ -95,6 +95,11 @@ extern "C" {
     ) -> Status;
 }
 
+// The environment pointer must refer to a live invocation frame.
+pub(crate) unsafe fn caller_environment(env: *mut c_void) -> *mut c_void {
+    unsafe { (*nat_rust_env_references(env)).caller }
+}
+
 impl EnvReferences {
     fn new(outer: *mut c_void) -> Self {
         Self {

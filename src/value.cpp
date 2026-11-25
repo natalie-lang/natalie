@@ -53,6 +53,20 @@ extern "C" Rust::Status nat_rust_send_from_frame(Env *env, uint64_t receiver, Sy
         native_exception, payload);
 }
 
+extern "C" Rust::Status nat_rust_forward_send(Env *env, uint64_t receiver, SymbolObject *name, size_t start, size_t count, bool has_keywords, Block *block, bool public_only, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto self = nat_llvm_unpack(receiver);
+        auto args = Args::borrow_stack_frame(start, count, has_keywords);
+        Rust::CheckedExit exit;
+        auto result = public_only
+            ? self.public_send(env, name, std::move(args), block, &exit)
+            : self.send(env, name, std::move(args), block, &exit);
+        *payload = exit.status == Rust::Status::Ok ? nat_llvm_pack(result) : exit.payload;
+        return exit.status;
+    },
+        native_exception, payload);
+}
+
 extern "C" Rust::Status nat_rust_method_missing_symbol(std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([] { return nat_llvm_pack("method_missing"_s); }, native_exception, payload);
 }

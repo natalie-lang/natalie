@@ -372,6 +372,12 @@ const KEYWORD_REST: u8 = 6;
 const NO_KEYWORDS: u8 = 7;
 const BLOCK: u8 = 8;
 
+impl ParamDescriptor {
+    pub(crate) const ANONYMOUS_REQUIRED: Self = Self { kind: REQUIRED, name: core::ptr::null() };
+    pub(crate) const ANONYMOUS_REST: Self = Self { kind: REST, name: core::ptr::null() };
+    pub(crate) const TERMINATOR: Self = Self { kind: END, name: core::ptr::null() };
+}
+
 #[repr(C)]
 pub(crate) struct MethodArity {
     min: usize,

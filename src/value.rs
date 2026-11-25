@@ -86,6 +86,18 @@ extern "C" {
         env: *mut c_void, receiver: Value, name: *mut c_void, start: usize, count: usize,
         has_keywords: bool, block: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
+    fn nat_rust_forward_send(
+        env: *mut c_void,
+        receiver: Value,
+        name: *mut c_void,
+        start: usize,
+        count: usize,
+        has_keywords: bool,
+        block: *mut c_void,
+        public_only: bool,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
     fn nat_rust_new_missing_method_exception(
         env: *mut c_void,
         receiver: Value,
@@ -228,6 +240,24 @@ pub(crate) unsafe fn call_respond_hook(
         )
     };
     Ok(read_value_outcome(status, result)?.is_truthy())
+}
+
+/// # Safety
+///
+/// The caller keeps the environment, receiver, name, frame and block live
+/// across dispatch.
+pub(crate) unsafe fn forward_send(
+    env: *mut c_void, receiver: Value, name: *mut c_void, frame: &Args, block: *mut c_void,
+    public_only: bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe {
+        nat_rust_forward_send(
+            env, receiver, name, frame.start(), frame.len(), frame.has_keywords(),
+            block, public_only, native_exception, &mut detail,
+        )
+    };
+    read_value_outcome(status, detail)
 }
 
 unsafe fn resolve_send_method(

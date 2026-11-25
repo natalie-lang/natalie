@@ -94,6 +94,27 @@ describe 'symbol' do
     it 'returns a proc that can be called with multiple arguments' do
       :+.to_proc.call(1, 2).should == 3
     end
+
+    it 'forwards keywords and propagates a nonlocal exit from the caller block' do
+      receiver =
+        Class
+          .new do
+            def forward(value:, &block)
+              block.call(value)
+            end
+          end
+          .new
+      result = catch(:done) { :forward.to_proc.call(receiver, value: 42) { |value| throw :done, value } }
+      result.should == 42
+    end
+
+    it 'takes a keyword hash as the receiver when it is the only argument' do
+      :class.to_proc.call(key: 3).should == Hash
+    end
+
+    it 'keeps the captured method name when invoked with a different self' do
+      Object.new.instance_exec('42', &:to_i).should == 42
+    end
   end
 
   describe '#start_with?' do

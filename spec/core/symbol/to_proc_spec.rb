@@ -68,9 +68,7 @@ describe "Symbol#to_proc" do
         :m.to_proc.call(self) { :value }
       end
     end
-    NATFIXME 'Pass the block along', exception: LocalJumpError, message: 'no block given' do
-      klass.new.to_proc.should == :value
-    end
+    klass.new.to_proc.should == :value
   end
 
   it "produces a proc with source location nil" do

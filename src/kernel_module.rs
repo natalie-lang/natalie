@@ -1,9 +1,9 @@
 use crate::{
     args::Args,
-    env::{current_exception, has_catch, raise_prepared},
+    env::{caller_environment, current_exception, has_catch, raise_prepared},
     module_object::{define_copied_method, define_method_name, nat_rust_read_method_body, MethodBodyKind},
     object::{dispatch_class, singleton_class},
-    value::{call_respond_hook, probe_method},
+    value::{call_respond_hook, forward_send, probe_method},
     read_outcome, read_value_outcome, throw_catch_exception, write_value_outcome, Block, RubyExit,
     RubyResult, Status, Value,
 };
@@ -29,18 +29,6 @@ extern "C" {
     fn nat_rust_take_send_name(
         env: *mut c_void,
         args: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_forward_send(
-        env: *mut c_void,
-        receiver: Value,
-        name: *mut c_void,
-        start: usize,
-        count: usize,
-        has_keywords: bool,
-        block: *mut c_void,
-        public_only: bool,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -208,16 +196,12 @@ pub(crate) unsafe extern "C" fn nat_rust_dynamic_send(
         return status;
     }
     let name = unsafe { *payload } as *mut c_void;
-    let frame = match unsafe { Args::copy_window(args, None, native_exception) } {
-        Ok(frame) => frame,
-        Err(exit) => return unsafe { write_value_outcome(Err(exit), payload) },
-    };
-    unsafe {
-        nat_rust_forward_send(
-            env, receiver, name, frame.start(), frame.len(), frame.has_keywords(),
-            block, public_only, native_exception, payload,
-        )
-    }
+    let outcome = (|| {
+        let frame = unsafe { Args::copy_window(args, None, native_exception) }?;
+        let caller = unsafe { caller_environment(env) };
+        unsafe { forward_send(caller, receiver, name, &frame, block, public_only, native_exception) }
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 /// # Safety

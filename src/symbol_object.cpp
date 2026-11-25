@@ -156,24 +156,47 @@ Value SymbolObject::is_casecmp(Env *env, Value other) {
     return to_s(env)->is_casecmp(env, other.as_symbol()->to_s(env));
 }
 
-ProcObject *SymbolObject::to_proc(Env *env) {
-    OwnedPtr<Env> block_env { Env::create() };
-    block_env->var_set("name", 0, true, this);
-    static const ParamDescriptor params[] = {
-        { ParamKind::Req, nullptr },
-        { ParamKind::Rest, nullptr },
-        { ParamKind::End, nullptr },
-    };
-    Block *proc_block = Block::create(std::move(block_env), this, SymbolObject::to_proc_block_fn, -2, false, Block::BlockType::Lambda, params);
-    return ProcObject::create(proc_block);
+extern "C" Rust::Status nat_rust_symbol_to_proc(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_call_symbol_proc(Env *, SymbolObject *, Args *, Block *, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_create_symbol_proc(uint64_t symbol, int arity, const ParamDescriptor *parameters, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto name = nat_llvm_unpack(symbol);
+        OwnedPtr<Env> closure { Env::create() };
+        closure->var_set("name", 0, true, name);
+        auto body = [](Env *env, Value, Args &&args, Block *block, std::exception_ptr *exception, uint64_t *result) noexcept {
+            return Rust::capture_status([&] {
+                auto *name = env->outer()->var_get("name", 0).as_symbol();
+                return nat_rust_call_symbol_proc(env, name, &args, block, exception, result);
+            },
+                exception, result);
+        };
+        auto *block = Block::create(std::move(closure), name, nullptr, arity, false, Block::BlockType::Lambda, parameters, body);
+        return nat_llvm_pack(ProcObject::create(block));
+    },
+        native_exception, payload);
 }
 
-Value SymbolObject::to_proc_block_fn(Env *env, Value self_value, Args &&args, Block *block) {
-    args.ensure_argc_at_least(env, 1);
-    SymbolObject *name_obj = env->outer()->var_get("name", 0).as_symbol();
-    assert(name_obj);
-    auto receiver = args.shift(env, true);
-    return receiver.public_send(env, name_obj, std::move(args));
+extern "C" Rust::Status nat_rust_symbol_proc_no_receiver(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        env->raise("ArgumentError", "no receiver given");
+    },
+        native_exception, payload);
+}
+
+ProcObject *SymbolObject::to_proc(Env *) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_symbol_to_proc(nat_llvm_pack(this), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_proc();
+}
+
+Rust::Status SymbolObject::to_proc_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 0);
+        return nat_rust_symbol_to_proc(nat_llvm_pack(self), native_exception, payload);
+    },
+        native_exception, payload);
 }
 
 Value SymbolObject::cmp(Env *, Value other) {
