@@ -209,61 +209,6 @@ pub(crate) unsafe fn utf8_decode(bytes: *const u8, length: usize) -> i64 {
 
 /// # Safety
 ///
-/// The buffer holds `length` readable bytes. The outputs are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_utf8_next_codepoint(
-    bytes: *const u8, length: usize, index: *mut usize, size: *mut i32, codepoint: *mut i64,
-) -> bool {
-    let decoded = unsafe { utf8_next_codepoint(bytes, length, &mut *index) };
-    unsafe {
-        size.write(decoded.length as i32);
-        codepoint.write(decoded.codepoint);
-    }
-    decoded.valid
-}
-
-/// # Safety
-///
-/// The buffer holds `length` readable bytes. The outputs are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_utf8_next_char(
-    bytes: *const u8, length: usize, index: *mut usize, size: *mut usize,
-) -> bool {
-    let (valid, count) = unsafe { utf8_next_char(bytes, length, &mut *index) };
-    unsafe { size.write(count) };
-    valid
-}
-
-/// # Safety
-///
-/// The buffer holds at least `*index` readable bytes. The outputs are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_utf8_prev_char(bytes: *const u8, index: *mut usize, size: *mut usize) -> bool {
-    let (valid, count) = unsafe { utf8_prev_char(bytes, &mut *index) };
-    unsafe { size.write(count) };
-    valid
-}
-
-/// # Safety
-///
-/// The buffer holds `length` readable bytes and the index is writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_utf8_next_grapheme_cluster(
-    bytes: *const u8, length: usize, index: *mut usize,
-) -> usize {
-    unsafe { utf8_next_grapheme_cluster(bytes, length, &mut *index) }
-}
-
-/// # Safety
-///
-/// The buffer holds `length` readable bytes.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_utf8_decode(bytes: *const u8, length: usize) -> i64 {
-    unsafe { utf8_decode(bytes, length) }
-}
-
-/// # Safety
-///
 /// Two bytes at `offset` are readable.
 unsafe fn utf16_unit(bytes: *const u8, offset: usize, big_endian: bool) -> u32 {
     let first = unsafe { byte(bytes, offset) } as u32;
@@ -447,62 +392,8 @@ unsafe fn wide_encode(codepoint: i64, unit: u8, big_endian: bool, output: *mut u
 
 /// # Safety
 ///
-/// The buffer holds `length` readable bytes. The outputs are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_wide_next_char(
-    bytes: *const u8, length: usize, index: *mut usize, unit: u8, big_endian: bool, size: *mut usize,
-) -> bool {
-    let index = unsafe { &mut *index };
-    let (valid, count) = if unit == 4 {
-        unsafe { utf32_next_char(bytes, length, index, big_endian) }
-    } else {
-        unsafe { utf16_next_char(bytes, length, index, big_endian) }
-    };
-    unsafe { size.write(count) };
-    valid
-}
-
-/// # Safety
-///
-/// The buffer holds at least `*index` readable bytes. The outputs are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_wide_prev_char(
-    bytes: *const u8, index: *mut usize, unit: u8, big_endian: bool, size: *mut usize,
-) -> bool {
-    let index = unsafe { &mut *index };
-    let (valid, count) = if unit == 4 {
-        unsafe { utf32_prev_char(bytes, index, big_endian) }
-    } else {
-        unsafe { utf16_prev_char(bytes, index, big_endian) }
-    };
-    unsafe { size.write(count) };
-    valid
-}
-
-/// # Safety
-///
 /// The buffer holds `length` readable bytes.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_wide_decode(bytes: *const u8, length: usize, unit: u8, big_endian: bool) -> i64 {
-    if unit == 4 {
-        return if length == 4 { unsafe { utf32_decode(bytes, big_endian) } } else { -1 };
-    }
-    unsafe { utf16_decode(bytes, length, big_endian) }
-}
-
-/// # Safety
-///
-/// The output has room for four bytes.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_wide_encode(codepoint: i64, unit: u8, big_endian: bool, output: *mut u8) -> usize {
-    unsafe { wide_encode(codepoint, unit, big_endian, output) }
-}
-
-/// # Safety
-///
-/// The buffer holds `length` readable bytes.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_wide_expected_byte_count(
+unsafe fn wide_expected_byte_count(
     bytes: *const u8, length: usize, index: usize, unit: u8, big_endian: bool,
 ) -> i32 {
     if unit == 4 {
@@ -517,8 +408,7 @@ pub(crate) unsafe extern "C" fn nat_rust_wide_expected_byte_count(
 /// # Safety
 ///
 /// The buffer holds `length` readable bytes.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_wide_is_char_boundary(
+unsafe fn wide_is_char_boundary(
     bytes: *const u8, length: usize, offset: usize, unit: u8, big_endian: bool,
 ) -> bool {
     if unit == 4 {
@@ -531,4 +421,435 @@ pub(crate) unsafe extern "C" fn nat_rust_wide_is_char_boundary(
         return false;
     }
     !is_low_surrogate(unsafe { utf16_unit(bytes, offset, big_endian) })
+}
+
+// Every native encoding belongs to one decoding family. Keep these numbers
+// in sync with Encoding in encodings.hpp.
+#[derive(Clone, Copy)]
+enum Family {
+    Utf8,
+    Wide { unit: u8, big_endian: bool },
+    SingleByte,
+    MultiByte,
+    // UTF-16 and UTF-32 with a byte order mark. Only codepoint decoding
+    // looks at the mark; otherwise they behave like other dummy encodings.
+    Marked { unit: u8 },
+    Dummy,
+}
+
+const IBM037: usize = 10;
+
+fn family(encoding: usize) -> Family {
+    match encoding {
+        3 => Family::Utf8,
+        4 => Family::Wide { unit: 4, big_endian: false },
+        5 => Family::Wide { unit: 4, big_endian: true },
+        6 => Family::Wide { unit: 2, big_endian: false },
+        7 => Family::Wide { unit: 2, big_endian: true },
+        8 | 9 | 57 => Family::MultiByte,
+        1 | 2 | 10..=52 => Family::SingleByte,
+        53 => Family::Marked { unit: 2 },
+        54 => Family::Marked { unit: 4 },
+        _ => Family::Dummy,
+    }
+}
+
+/// # Safety
+///
+/// The buffer holds `length` readable bytes.
+pub(crate) unsafe fn next_char(encoding: usize, bytes: *const u8, length: usize, index: &mut usize) -> (bool, usize) {
+    let mut size = 0;
+    let valid = match family(encoding) {
+        Family::Utf8 => return unsafe { utf8_next_char(bytes, length, index) },
+        Family::Wide { unit: 4, big_endian } => return unsafe { utf32_next_char(bytes, length, index, big_endian) },
+        Family::Wide { big_endian, .. } => return unsafe { utf16_next_char(bytes, length, index, big_endian) },
+        Family::SingleByte => unsafe { single_byte::next_char(encoding, bytes, length, index, &mut size) },
+        Family::MultiByte => {
+            let (valid, count) = unsafe { multibyte::next_char(encoding, bytes, length, index) };
+            size = count;
+            valid
+        },
+        Family::Marked { .. } | Family::Dummy => {
+            if *index >= length {
+                return (true, 0);
+            }
+            *index = index.wrapping_add(1);
+            return (true, 1);
+        }
+    };
+    (valid, size)
+}
+
+/// # Safety
+///
+/// The buffer holds at least `*index` readable bytes.
+pub(crate) unsafe fn prev_char(encoding: usize, bytes: *const u8, index: &mut usize) -> (bool, usize) {
+    let mut size = 0;
+    let valid = match family(encoding) {
+        Family::Utf8 => return unsafe { utf8_prev_char(bytes, index) },
+        Family::Wide { unit: 4, big_endian } => return unsafe { utf32_prev_char(bytes, index, big_endian) },
+        Family::Wide { big_endian, .. } => return unsafe { utf16_prev_char(bytes, index, big_endian) },
+        Family::SingleByte => unsafe { single_byte::prev_char(encoding, bytes, index, &mut size) },
+        Family::MultiByte => {
+            let (valid, count) = unsafe { multibyte::prev_char(encoding, bytes, index) };
+            size = count;
+            valid
+        },
+        Family::Marked { .. } | Family::Dummy => {
+            if *index == 0 {
+                return (true, 0);
+            }
+            *index = index.wrapping_sub(1);
+            return (true, 1);
+        }
+    };
+    (valid, size)
+}
+
+/// # Safety
+///
+/// The buffer holds `length` readable bytes.
+pub(crate) unsafe fn decode(encoding: usize, bytes: *const u8, length: usize) -> i64 {
+    if length == 0 {
+        return -1;
+    }
+    match family(encoding) {
+        Family::Utf8 => unsafe { utf8_decode(bytes, length) },
+        Family::Wide { unit: 4, big_endian } => {
+            if length == 4 { unsafe { utf32_decode(bytes, big_endian) } } else { -1 }
+        }
+        Family::Wide { big_endian, .. } => unsafe { utf16_decode(bytes, length, big_endian) },
+        Family::SingleByte => unsafe { single_byte::decode(encoding, bytes, length) },
+        Family::MultiByte => unsafe { multibyte::decode(encoding, bytes, length) },
+        Family::Marked { .. } | Family::Dummy => if length == 1 { (unsafe { byte(bytes, 0) }) as i64 } else { -1 },
+    }
+}
+
+/// # Safety
+///
+/// The buffer holds `length` readable bytes.
+pub(crate) unsafe fn next_codepoint(encoding: usize, bytes: *const u8, length: usize, index: &mut usize) -> Decoded {
+    match family(encoding) {
+        Family::Utf8 => return unsafe { utf8_next_codepoint(bytes, length, index) },
+        Family::Marked { unit } if *index < length && length >= unit as usize => {
+            let at = |offset| unsafe { byte(bytes, offset) };
+            let marked = if unit == 2 {
+                match (at(0), at(1)) {
+                    (0xFE, 0xFF) => Some(7),
+                    (0xFF, 0xFE) => Some(6),
+                    _ => None,
+                }
+            } else {
+                match (at(0), at(1), at(2), at(3)) {
+                    (0x00, 0x00, 0xFE, 0xFF) => Some(5),
+                    (0xFF, 0xFE, 0x00, 0x00) => Some(4),
+                    _ => None,
+                }
+            };
+            if let Some(delegate) = marked {
+                if *index == 0 {
+                    *index = unit as usize;
+                }
+                return unsafe { next_codepoint(delegate, bytes, length, index) };
+            }
+        }
+        _ => {}
+    }
+    let start = *index;
+    let (valid, size) = unsafe { next_char(encoding, bytes, length, index) };
+    let codepoint = if size == 0 { 0 } else { unsafe { decode(encoding, bytes.wrapping_add(start), size) } };
+    Decoded { valid, length: size, codepoint }
+}
+
+/// # Safety
+///
+/// The output has room for four bytes.
+pub(crate) unsafe fn encode(encoding: usize, codepoint: i64, output: *mut u8) -> usize {
+    match family(encoding) {
+        Family::Utf8 if codepoint < 0 => {}
+        Family::Utf8 if codepoint >= 0x200000 => {
+            unsafe {
+                output.write(0xFF);
+                output.wrapping_add(1).write(0xFD);
+            }
+            return 2;
+        }
+        Family::Utf8 => return unsafe { crate::string_object::nat_rust_write_utf8_codepoint(codepoint as u32, output) },
+        Family::Wide { unit, big_endian } => return unsafe { wide_encode(codepoint, unit, big_endian, output) },
+        Family::MultiByte => return unsafe { multibyte::encode(encoding, codepoint, output) },
+        _ => {}
+    }
+    unsafe { output.write(codepoint as u8) };
+    1
+}
+
+fn valid_codepoint(encoding: usize, codepoint: i64) -> bool {
+    match family(encoding) {
+        Family::Utf8 | Family::Wide { .. } => valid_unicode(codepoint),
+        Family::SingleByte => single_byte::valid_codepoint(encoding, codepoint),
+        Family::MultiByte => multibyte::valid_codepoint(encoding, codepoint),
+        Family::Marked { .. } | Family::Dummy => codepoint >= 0 && codepoint <= 0xFF,
+    }
+}
+
+fn in_codepoint_range(encoding: usize, codepoint: i64) -> bool {
+    match family(encoding) {
+        Family::Utf8 => codepoint >= 0 && codepoint < 0x110000,
+        Family::Wide { .. } => codepoint >= 0 && codepoint < 0x10000000000,
+        Family::MultiByte => multibyte::in_range(encoding, codepoint),
+        _ => valid_codepoint(encoding, codepoint),
+    }
+}
+
+fn to_unicode(encoding: usize, codepoint: i64) -> i64 {
+    match family(encoding) {
+        Family::SingleByte => single_byte::to_unicode(encoding, codepoint),
+        Family::MultiByte => multibyte::to_unicode(encoding, codepoint),
+        _ => codepoint,
+    }
+}
+
+fn from_unicode(encoding: usize, codepoint: i64) -> i64 {
+    match family(encoding) {
+        Family::SingleByte => single_byte::from_unicode(encoding, codepoint),
+        Family::MultiByte => multibyte::from_unicode(encoding, codepoint),
+        Family::Marked { .. } | Family::Dummy => -1,
+        _ => codepoint,
+    }
+}
+
+pub(crate) fn is_ascii_compatible(encoding: usize) -> bool {
+    match family(encoding) {
+        Family::Utf8 | Family::MultiByte => true,
+        Family::SingleByte => encoding != IBM037,
+        _ => false,
+    }
+}
+
+fn is_dummy(encoding: usize) -> bool {
+    matches!(family(encoding), Family::Marked { .. } | Family::Dummy) || encoding == IBM037
+}
+
+/// # Safety
+///
+/// The buffer holds `length` readable bytes.
+unsafe fn is_char_boundary(encoding: usize, bytes: *const u8, length: usize, offset: usize) -> bool {
+    match family(encoding) {
+        Family::Wide { unit, big_endian } => {
+            return unsafe { wide_is_char_boundary(bytes, length, offset, unit, big_endian) };
+        }
+        Family::SingleByte => return true,
+        _ => {}
+    }
+    if offset == 0 || offset >= length {
+        return true;
+    }
+    if matches!(family(encoding), Family::Utf8) {
+        return unsafe { byte(bytes, offset) } & 0xC0 != 0x80;
+    }
+    // Walk back to an ASCII byte, which always starts a character in an
+    // ASCII-compatible encoding, then decode forward (as Onigmo does).
+    let mut index = 0;
+    if is_ascii_compatible(encoding) {
+        let mut position = offset;
+        while position > 0 {
+            if unsafe { byte(bytes, position.wrapping_sub(1)) } < 0x80 {
+                index = position;
+                break;
+            }
+            position = position.wrapping_sub(1);
+        }
+    }
+    while index < offset {
+        if unsafe { next_char(encoding, bytes, length, &mut index) }.1 == 0 {
+            return false;
+        }
+    }
+    index == offset
+}
+
+/// # Safety
+///
+/// The buffer holds `length` readable bytes.
+unsafe fn valid_string(encoding: usize, bytes: *const u8, length: usize) -> bool {
+    match family(encoding) {
+        Family::SingleByte => return unsafe { single_byte::valid_string(encoding, bytes, length) },
+        Family::Marked { .. } | Family::Dummy => return true,
+        _ => {}
+    }
+    let mut index = 0;
+    loop {
+        let decoded = unsafe { next_codepoint(encoding, bytes, length, &mut index) };
+        if !decoded.valid {
+            return false;
+        }
+        if decoded.length == 0 {
+            return true;
+        }
+    }
+}
+
+/// # Safety
+///
+/// The index must be within the buffer.
+unsafe fn expected_byte_count(encoding: usize, bytes: *const u8, length: usize, index: usize) -> i32 {
+    match family(encoding) {
+        Family::Utf8 => {
+            let first = unsafe { byte(bytes, index) };
+            if first >> 3 == 0b11110 {
+                4
+            } else if first >> 4 == 0b1110 {
+                3
+            } else if first >> 5 == 0b110 {
+                2
+            } else {
+                1
+            }
+        }
+        Family::Wide { unit, big_endian } => unsafe {
+            wide_expected_byte_count(bytes, length, index, unit, big_endian)
+        },
+        Family::MultiByte => unsafe { multibyte::expected_byte_count(encoding, bytes, index) },
+        _ => 1,
+    }
+}
+
+// Keep these property tags in sync with encoding_object.cpp.
+#[repr(u8)]
+#[allow(dead_code)] // The native bridge selects the property.
+pub(crate) enum EncodingProperty {
+    AsciiCompatible,
+    Dummy,
+    SingleByte,
+    CodeUnitSize,
+}
+
+#[no_mangle]
+pub(crate) extern "C" fn nat_rust_encoding_property(encoding: usize, property: EncodingProperty) -> usize {
+    match property {
+        EncodingProperty::AsciiCompatible => is_ascii_compatible(encoding) as usize,
+        EncodingProperty::Dummy => is_dummy(encoding) as usize,
+        EncodingProperty::SingleByte => matches!(family(encoding), Family::SingleByte) as usize,
+        EncodingProperty::CodeUnitSize => match family(encoding) {
+            Family::Wide { unit, .. } => unit as usize,
+            _ => 1,
+        },
+    }
+}
+
+// Keep these codepoint operation tags in sync with encoding_object.cpp.
+#[repr(u8)]
+#[allow(dead_code)] // The native bridge selects the operation.
+pub(crate) enum CodepointOperation {
+    Valid,
+    InRange,
+    ToUnicode,
+    FromUnicode,
+}
+
+#[no_mangle]
+pub(crate) extern "C" fn nat_rust_encoding_codepoint(encoding: usize, operation: CodepointOperation, codepoint: i64) -> i64 {
+    match operation {
+        CodepointOperation::Valid => valid_codepoint(encoding, codepoint) as i64,
+        CodepointOperation::InRange => in_codepoint_range(encoding, codepoint) as i64,
+        CodepointOperation::ToUnicode => to_unicode(encoding, codepoint),
+        CodepointOperation::FromUnicode => from_unicode(encoding, codepoint),
+    }
+}
+
+/// # Safety
+///
+/// The buffer holds `length` readable bytes. The outputs are writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_encoding_next_char(
+    encoding: usize, bytes: *const u8, length: usize, index: *mut usize, size: *mut usize,
+) -> bool {
+    let (valid, count) = unsafe { next_char(encoding, bytes, length, &mut *index) };
+    unsafe { size.write(count) };
+    valid
+}
+
+/// # Safety
+///
+/// The buffer holds at least `*index` readable bytes. The outputs are writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_encoding_prev_char(
+    encoding: usize, bytes: *const u8, index: *mut usize, size: *mut usize,
+) -> bool {
+    let (valid, count) = unsafe { prev_char(encoding, bytes, &mut *index) };
+    unsafe { size.write(count) };
+    valid
+}
+
+/// # Safety
+///
+/// The buffer holds `length` readable bytes. The outputs are writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_encoding_next_codepoint(
+    encoding: usize, bytes: *const u8, length: usize, index: *mut usize, size: *mut i32, codepoint: *mut i64,
+) -> bool {
+    let decoded = unsafe { next_codepoint(encoding, bytes, length, &mut *index) };
+    unsafe {
+        size.write(decoded.length as i32);
+        codepoint.write(decoded.codepoint);
+    }
+    decoded.valid
+}
+
+/// # Safety
+///
+/// The buffer holds `length` readable bytes and the index is writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_encoding_next_grapheme_cluster(
+    encoding: usize, bytes: *const u8, length: usize, index: *mut usize,
+) -> usize {
+    let index = unsafe { &mut *index };
+    if matches!(family(encoding), Family::Utf8) {
+        return unsafe { utf8_next_grapheme_cluster(bytes, length, index) };
+    }
+    unsafe { next_char(encoding, bytes, length, index) }.1
+}
+
+/// # Safety
+///
+/// The buffer holds `length` readable bytes.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_encoding_decode(encoding: usize, bytes: *const u8, length: usize) -> i64 {
+    unsafe { decode(encoding, bytes, length) }
+}
+
+/// # Safety
+///
+/// The output has room for four bytes.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_encoding_encode(encoding: usize, codepoint: i64, output: *mut u8) -> usize {
+    unsafe { encode(encoding, codepoint, output) }
+}
+
+/// # Safety
+///
+/// The buffer holds `length` readable bytes.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_encoding_is_char_boundary(
+    encoding: usize, bytes: *const u8, length: usize, offset: usize,
+) -> bool {
+    unsafe { is_char_boundary(encoding, bytes, length, offset) }
+}
+
+/// # Safety
+///
+/// The buffer holds `length` readable bytes.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_encoding_valid_string(encoding: usize, bytes: *const u8, length: usize) -> bool {
+    unsafe { valid_string(encoding, bytes, length) }
+}
+
+/// # Safety
+///
+/// The index must be within the buffer.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_encoding_expected_byte_count(
+    encoding: usize, bytes: *const u8, length: usize, index: usize,
+) -> i32 {
+    unsafe { expected_byte_count(encoding, bytes, length, index) }
 }

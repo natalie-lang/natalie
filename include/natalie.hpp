@@ -26,14 +26,6 @@
 #include "natalie/iclass_object.hpp"
 
 #include "natalie/encoding/converter_object.hpp"
-#include "natalie/encoding/iso2022jp_encoding_object.hpp"
-#include "natalie/encoding/multibyte_encoding_object.hpp"
-#include "natalie/encoding/single_byte_encoding_object.hpp"
-#include "natalie/encoding/utf16_encoding_object.hpp"
-#include "natalie/encoding/utf32_encoding_object.hpp"
-#include "natalie/encoding/utf7_encoding_object.hpp"
-#include "natalie/encoding/utf8_encoding_object.hpp"
-#include "natalie/encoding/wide_unicode_encoding_object.hpp"
 
 #include "natalie/ctype.hpp"
 #include "natalie/encoding_object.hpp"

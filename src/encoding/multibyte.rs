@@ -82,7 +82,7 @@ fn big5_trail(value: i64) -> bool {
     within(value, 0x40, 0x7E) || within(value, 0xA1, 0xFE)
 }
 
-fn valid_codepoint(encoding: usize, codepoint: i64) -> bool {
+pub(super) fn valid_codepoint(encoding: usize, codepoint: i64) -> bool {
     match encoding {
         SHIFT_JIS => {
             if sjis_single(codepoint) {
@@ -110,7 +110,7 @@ fn valid_codepoint(encoding: usize, codepoint: i64) -> bool {
     }
 }
 
-fn in_range(encoding: usize, codepoint: i64) -> bool {
+pub(super) fn in_range(encoding: usize, codepoint: i64) -> bool {
     let highest = match encoding {
         SHIFT_JIS => 0xFD39,
         EUC_JP => 0x8FFEFE,
@@ -122,7 +122,7 @@ fn in_range(encoding: usize, codepoint: i64) -> bool {
 /// # Safety
 ///
 /// The buffer holds `length` readable bytes.
-unsafe fn next_char(encoding: usize, bytes: *const u8, length: usize, index: &mut usize) -> (bool, usize) {
+pub(super) unsafe fn next_char(encoding: usize, bytes: *const u8, length: usize, index: &mut usize) -> (bool, usize) {
     let start = *index;
     if start >= length {
         return (true, 0);
@@ -234,7 +234,7 @@ unsafe fn euc_left_adjust(bytes: *const u8, end: usize, target: usize) -> usize 
 /// # Safety
 ///
 /// The buffer holds at least `*index` readable bytes.
-unsafe fn prev_char(encoding: usize, bytes: *const u8, index: &mut usize) -> (bool, usize) {
+pub(super) unsafe fn prev_char(encoding: usize, bytes: *const u8, index: &mut usize) -> (bool, usize) {
     if *index == 0 {
         return (true, 0);
     }
@@ -481,7 +481,7 @@ fn big5_from_unicode(codepoint: i64) -> i64 {
 /// # Safety
 ///
 /// The output has room for three bytes.
-unsafe fn encode(encoding: usize, codepoint: i64, output: *mut u8) -> usize {
+pub(super) unsafe fn encode(encoding: usize, codepoint: i64, output: *mut u8) -> usize {
     let mut size: usize = 0;
     let mut push = |value: i64| {
         unsafe { output.wrapping_add(size).write(value as u8) };
@@ -500,7 +500,7 @@ unsafe fn encode(encoding: usize, codepoint: i64, output: *mut u8) -> usize {
 /// # Safety
 ///
 /// The buffer holds `length` readable bytes.
-unsafe fn decode(encoding: usize, bytes: *const u8, length: usize) -> i64 {
+pub(super) unsafe fn decode(encoding: usize, bytes: *const u8, length: usize) -> i64 {
     let at = |index| (unsafe { byte(bytes, index) }) as i64;
     match length {
         1 => at(0),
@@ -513,7 +513,7 @@ unsafe fn decode(encoding: usize, bytes: *const u8, length: usize) -> i64 {
 /// # Safety
 ///
 /// The index must be within the buffer.
-unsafe fn expected_byte_count(encoding: usize, bytes: *const u8, index: usize) -> i32 {
+pub(super) unsafe fn expected_byte_count(encoding: usize, bytes: *const u8, index: usize) -> i32 {
     let first = unsafe { byte(bytes, index) } as i64;
     match encoding {
         SHIFT_JIS => if sjis_lead(first) { 2 } else { 1 },
@@ -523,42 +523,7 @@ unsafe fn expected_byte_count(encoding: usize, bytes: *const u8, index: usize) -
     }
 }
 
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_multibyte_valid_codepoint(encoding: usize, codepoint: i64) -> bool {
-    valid_codepoint(encoding, codepoint)
-}
-
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_multibyte_in_range(encoding: usize, codepoint: i64) -> bool {
-    in_range(encoding, codepoint)
-}
-
-/// # Safety
-///
-/// The buffer holds `length` readable bytes. The outputs are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_multibyte_next_char(
-    encoding: usize, bytes: *const u8, length: usize, index: *mut usize, size: *mut usize,
-) -> bool {
-    let (valid, count) = unsafe { next_char(encoding, bytes, length, &mut *index) };
-    unsafe { size.write(count) };
-    valid
-}
-
-/// # Safety
-///
-/// The buffer holds at least `*index` readable bytes. The outputs are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_multibyte_prev_char(
-    encoding: usize, bytes: *const u8, index: *mut usize, size: *mut usize,
-) -> bool {
-    let (valid, count) = unsafe { prev_char(encoding, bytes, &mut *index) };
-    unsafe { size.write(count) };
-    valid
-}
-
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_multibyte_to_unicode(encoding: usize, codepoint: i64) -> i64 {
+pub(super) fn to_unicode(encoding: usize, codepoint: i64) -> i64 {
     match encoding {
         SHIFT_JIS => sjis_to_unicode(codepoint),
         EUC_JP => euc_to_unicode(codepoint),
@@ -567,38 +532,11 @@ pub(crate) extern "C" fn nat_rust_multibyte_to_unicode(encoding: usize, codepoin
     }
 }
 
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_multibyte_from_unicode(encoding: usize, codepoint: i64) -> i64 {
+pub(super) fn from_unicode(encoding: usize, codepoint: i64) -> i64 {
     match encoding {
         SHIFT_JIS => sjis_from_unicode(codepoint),
         EUC_JP => euc_from_unicode(codepoint),
         BIG5_ENCODING => big5_from_unicode(codepoint),
         _ => -1,
     }
-}
-
-/// # Safety
-///
-/// The output has room for three bytes.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_multibyte_encode(encoding: usize, codepoint: i64, output: *mut u8) -> usize {
-    unsafe { encode(encoding, codepoint, output) }
-}
-
-/// # Safety
-///
-/// The buffer holds `length` readable bytes.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_multibyte_decode(encoding: usize, bytes: *const u8, length: usize) -> i64 {
-    unsafe { decode(encoding, bytes, length) }
-}
-
-/// # Safety
-///
-/// The index must be within the buffer.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_multibyte_expected_byte_count(
-    encoding: usize, bytes: *const u8, index: usize,
-) -> i32 {
-    unsafe { expected_byte_count(encoding, bytes, index) }
 }

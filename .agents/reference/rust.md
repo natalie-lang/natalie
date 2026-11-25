@@ -713,26 +713,25 @@ boundary.
 - MatchData keeps its subject, regexp, and owned Onigmo region in inline
   Rust storage. Rust traces the Ruby references and drops the region.
   A duplicate gets an independent region and shares the frozen subject.
-- `src/encoding.rs` decodes characters for the native encodings. UTF-8
-  codepoint, character, previous-character, grapheme-cluster, and decode
-  operations run there, and the C++ encoding object delegates to them. An
-  invalid sequence advances by the bytes read for codepoints and by one byte
-  for character iteration.
-- UTF-16 and UTF-32 in both byte orders share one C++
-  `WideUnicodeEncodingObject` that passes its unit size and byte order to the
-  Rust codec in `src/encoding.rs`. A lone surrogate is one invalid code unit.
-- Shift_JIS, EUC-JP, and Big5 share one C++ `MultiByteEncodingObject`.
-  `src/encoding/multibyte.rs` decodes their bytes and converts codepoints
-  using the WHATWG index tables in `src/encoding/cjk_tables.rs`, with CRuby's
-  exceptions. Codepoints pack multibyte sequences big-endian. Stepping back
-  a character follows Onigmo's `left_adjust_char_head`, since a trail byte
-  can also be a lead or an ASCII byte.
+- `src/encoding.rs` owns character decoding for every native encoding and
+  dispatches on the native `Encoding` number. Each number maps to a family:
+  UTF-8, fixed-order UTF-16 or UTF-32, single-byte, multibyte CJK, or dummy.
+  The C++ `EncodingObject` is one concrete class that keeps the names and
+  forwards character, codepoint, boundary, and property queries to Rust.
+  An invalid UTF-8 sequence advances by the bytes read for codepoints and by
+  one byte for character iteration. A lone UTF-16 surrogate is one invalid
+  code unit. The UTF-16 and UTF-32 dummies decode codepoints through the
+  fixed-order family named by a byte order mark.
 - `src/encoding/single_byte.rs` holds the Unicode tables for single-byte
-  encodings, keyed by the native `Encoding` number. One C++
-  `SingleByteEncodingObject` class serves every single-byte encoding,
-  including US-ASCII and ASCII-8BIT, and asks Rust for byte validity,
-  decoding, and Unicode mappings. Rust reports unimplemented mappings with
-  markers the bridge turns into `NotImplementedError`.
+  encodings, including US-ASCII and ASCII-8BIT byte validity. It reports
+  unimplemented mappings with markers the bridge turns into
+  `NotImplementedError`.
+- `src/encoding/multibyte.rs` decodes Shift_JIS, EUC-JP, and Big5 and
+  converts codepoints using the WHATWG index tables in
+  `src/encoding/cjk_tables.rs`, with CRuby's exceptions. Codepoints pack
+  multibyte sequences big-endian. Stepping back a character follows Onigmo's
+  `left_adjust_char_head`, since a trail byte can also be a lead or an ASCII
+  byte.
 - Rust computes the retained byte range for both sides of string trimming
   from decoded codepoints and copies or compacts the retained bytes. The
   native bridge validates the encoding, allocates the output for copies, or

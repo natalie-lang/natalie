@@ -197,208 +197,208 @@ Env *build_top_env() {
     ClassObject *EncodingConverter = Encoding->subclass(env, "Converter", Object::Type::EncodingConverter);
     Encoding->const_set("Converter"_s, EncodingConverter);
 
-    Value EncodingAscii8Bit = new SingleByteEncodingObject { Encoding::ASCII_8BIT, { "ASCII-8BIT", "BINARY" } };
+    Value EncodingAscii8Bit = new EncodingObject { Encoding::ASCII_8BIT, { "ASCII-8BIT", "BINARY" } };
     Encoding->const_set("ASCII_8BIT"_s, EncodingAscii8Bit);
     Encoding->const_set("BINARY"_s, EncodingAscii8Bit);
 
-    Value EncodingUsAscii = new SingleByteEncodingObject { Encoding::US_ASCII, { "US-ASCII", "ASCII", "ANSI_X3.4-1968", "646" } };
+    Value EncodingUsAscii = new EncodingObject { Encoding::US_ASCII, { "US-ASCII", "ASCII", "ANSI_X3.4-1968", "646" } };
     Encoding->const_set("US_ASCII"_s, EncodingUsAscii);
     Encoding->const_set("ASCII"_s, EncodingUsAscii);
     Encoding->const_set("ANSI_X3_4_1968"_s, EncodingUsAscii);
 
-    Value EncodingUTF8 = new Utf8EncodingObject {};
+    Value EncodingUTF8 = new EncodingObject { Encoding::UTF_8, { "UTF-8", "CP65001" } };
     Encoding->const_set("UTF_8"_s, EncodingUTF8);
     Encoding->const_set("CP65001"_s, EncodingUTF8);
 
-    Value EncodingUTF16LE = new WideUnicodeEncodingObject { Encoding::UTF_16LE, { "UTF-16LE" }, 2, false };
+    Value EncodingUTF16LE = new EncodingObject { Encoding::UTF_16LE, { "UTF-16LE" } };
     Encoding->const_set("UTF_16LE"_s, EncodingUTF16LE);
 
-    Value EncodingUTF16BE = new WideUnicodeEncodingObject { Encoding::UTF_16BE, { "UTF-16BE" }, 2, true };
+    Value EncodingUTF16BE = new EncodingObject { Encoding::UTF_16BE, { "UTF-16BE" } };
     Encoding->const_set("UTF_16BE"_s, EncodingUTF16BE);
 
-    Value EncodingUTF16 = new Utf16EncodingObject {};
+    Value EncodingUTF16 = new EncodingObject { Encoding::UTF_16, { "UTF-16" } };
     Encoding->const_set("UTF_16"_s, EncodingUTF16);
 
-    Value EncodingUTF32LE = new WideUnicodeEncodingObject { Encoding::UTF_32LE, { "UTF-32LE", "UCS-4LE" }, 4, false };
+    Value EncodingUTF32LE = new EncodingObject { Encoding::UTF_32LE, { "UTF-32LE", "UCS-4LE" } };
     Encoding->const_set("UTF_32LE"_s, EncodingUTF32LE);
     Encoding->const_set("UCS_4LE"_s, EncodingUTF32LE);
 
-    Value EncodingUTF32BE = new WideUnicodeEncodingObject { Encoding::UTF_32BE, { "UTF-32BE", "UCS-4BE" }, 4, true };
+    Value EncodingUTF32BE = new EncodingObject { Encoding::UTF_32BE, { "UTF-32BE", "UCS-4BE" } };
     Encoding->const_set("UTF_32BE"_s, EncodingUTF32BE);
     Encoding->const_set("UCS_4BE"_s, EncodingUTF32BE);
 
-    Value EncodingUTF32 = new Utf32EncodingObject {};
+    Value EncodingUTF32 = new EncodingObject { Encoding::UTF_32, { "UTF-32" } };
     Encoding->const_set("UTF_32"_s, EncodingUTF32);
 
-    Value EncodingUTF7 = new Utf7EncodingObject {};
+    Value EncodingUTF7 = new EncodingObject { Encoding::UTF_7, { "UTF-7", "CP65000" } };
     Encoding->const_set("UTF_7"_s, EncodingUTF7);
 
-    Value EncodingISO2022JP = new Iso2022JpEncodingObject {};
+    Value EncodingISO2022JP = new EncodingObject { Encoding::ISO_2022_JP, { "ISO-2022-JP", "ISO2022-JP" } };
     Encoding->const_set("ISO_2022_JP"_s, EncodingISO2022JP);
 
-    Value EncodingIBM037 = new SingleByteEncodingObject { Encoding::IBM037, { "IBM037", "ebcdic-cp-us" }, false, true };
+    Value EncodingIBM037 = new EncodingObject { Encoding::IBM037, { "IBM037", "ebcdic-cp-us" } };
     Encoding->const_set("IBM037"_s, EncodingIBM037);
-    Value EncodingIBM437 = new SingleByteEncodingObject { Encoding::IBM437, { "IBM437", "CP437" } };
+    Value EncodingIBM437 = new EncodingObject { Encoding::IBM437, { "IBM437", "CP437" } };
     Encoding->const_set("IBM437"_s, EncodingIBM437);
     Encoding->const_set("CP437"_s, EncodingIBM437);
-    Value EncodingIBM720 = new SingleByteEncodingObject { Encoding::IBM720, { "IBM720", "CP720" } };
+    Value EncodingIBM720 = new EncodingObject { Encoding::IBM720, { "IBM720", "CP720" } };
     Encoding->const_set("IBM720"_s, EncodingIBM720);
     Encoding->const_set("CP720"_s, EncodingIBM720);
-    Value EncodingIBM737 = new SingleByteEncodingObject { Encoding::IBM737, { "IBM737", "CP737" } };
+    Value EncodingIBM737 = new EncodingObject { Encoding::IBM737, { "IBM737", "CP737" } };
     Encoding->const_set("IBM737"_s, EncodingIBM737);
     Encoding->const_set("CP737"_s, EncodingIBM737);
-    Value EncodingIBM775 = new SingleByteEncodingObject { Encoding::IBM775, { "IBM775", "CP775" } };
+    Value EncodingIBM775 = new EncodingObject { Encoding::IBM775, { "IBM775", "CP775" } };
     Encoding->const_set("IBM775"_s, EncodingIBM775);
     Encoding->const_set("CP775"_s, EncodingIBM775);
-    Value EncodingIBM850 = new SingleByteEncodingObject { Encoding::IBM850, { "IBM850", "CP850" } };
+    Value EncodingIBM850 = new EncodingObject { Encoding::IBM850, { "IBM850", "CP850" } };
     Encoding->const_set("IBM850"_s, EncodingIBM850);
     Encoding->const_set("CP850"_s, EncodingIBM850);
-    Value EncodingIBM852 = new SingleByteEncodingObject { Encoding::IBM852, { "IBM852", "CP852" } };
+    Value EncodingIBM852 = new EncodingObject { Encoding::IBM852, { "IBM852", "CP852" } };
     Encoding->const_set("IBM852"_s, EncodingIBM852);
     Encoding->const_set("CP852"_s, EncodingIBM852);
-    Value EncodingIBM855 = new SingleByteEncodingObject { Encoding::IBM855, { "IBM855", "CP855" } };
+    Value EncodingIBM855 = new EncodingObject { Encoding::IBM855, { "IBM855", "CP855" } };
     Encoding->const_set("IBM855"_s, EncodingIBM855);
     Encoding->const_set("CP855"_s, EncodingIBM855);
-    Value EncodingIBM857 = new SingleByteEncodingObject { Encoding::IBM857, { "IBM857", "CP857" } };
+    Value EncodingIBM857 = new EncodingObject { Encoding::IBM857, { "IBM857", "CP857" } };
     Encoding->const_set("IBM857"_s, EncodingIBM857);
     Encoding->const_set("CP857"_s, EncodingIBM857);
-    Value EncodingIBM860 = new SingleByteEncodingObject { Encoding::IBM860, { "IBM860", "CP860" } };
+    Value EncodingIBM860 = new EncodingObject { Encoding::IBM860, { "IBM860", "CP860" } };
     Encoding->const_set("IBM860"_s, EncodingIBM860);
     Encoding->const_set("CP860"_s, EncodingIBM860);
-    Value EncodingIBM861 = new SingleByteEncodingObject { Encoding::IBM861, { "IBM861", "CP861" } };
+    Value EncodingIBM861 = new EncodingObject { Encoding::IBM861, { "IBM861", "CP861" } };
     Encoding->const_set("IBM861"_s, EncodingIBM861);
     Encoding->const_set("CP861"_s, EncodingIBM861);
-    Value EncodingIBM862 = new SingleByteEncodingObject { Encoding::IBM862, { "IBM862", "CP862" } };
+    Value EncodingIBM862 = new EncodingObject { Encoding::IBM862, { "IBM862", "CP862" } };
     Encoding->const_set("IBM862"_s, EncodingIBM862);
     Encoding->const_set("CP862"_s, EncodingIBM862);
-    Value EncodingIBM863 = new SingleByteEncodingObject { Encoding::IBM863, { "IBM863", "CP863" } };
+    Value EncodingIBM863 = new EncodingObject { Encoding::IBM863, { "IBM863", "CP863" } };
     Encoding->const_set("IBM863"_s, EncodingIBM863);
     Encoding->const_set("CP863"_s, EncodingIBM863);
-    Value EncodingIBM864 = new SingleByteEncodingObject { Encoding::IBM864, { "IBM864", "CP864" } };
+    Value EncodingIBM864 = new EncodingObject { Encoding::IBM864, { "IBM864", "CP864" } };
     Encoding->const_set("IBM864"_s, EncodingIBM864);
     Encoding->const_set("CP864"_s, EncodingIBM864);
-    Value EncodingIBM865 = new SingleByteEncodingObject { Encoding::IBM865, { "IBM865", "CP865" } };
+    Value EncodingIBM865 = new EncodingObject { Encoding::IBM865, { "IBM865", "CP865" } };
     Encoding->const_set("IBM865"_s, EncodingIBM865);
     Encoding->const_set("CP865"_s, EncodingIBM865);
-    Value EncodingIBM866 = new SingleByteEncodingObject { Encoding::IBM866, { "IBM866", "CP866" } };
+    Value EncodingIBM866 = new EncodingObject { Encoding::IBM866, { "IBM866", "CP866" } };
     Encoding->const_set("IBM866"_s, EncodingIBM866);
     Encoding->const_set("CP866"_s, EncodingIBM866);
-    Value EncodingIBM869 = new SingleByteEncodingObject { Encoding::IBM869, { "IBM869", "CP869" } };
+    Value EncodingIBM869 = new EncodingObject { Encoding::IBM869, { "IBM869", "CP869" } };
     Encoding->const_set("IBM869"_s, EncodingIBM869);
     Encoding->const_set("CP869"_s, EncodingIBM869);
 
-    Value EncodingShiftJis = new MultiByteEncodingObject { Encoding::SHIFT_JIS, { "Shift_JIS", "SJIS" } };
+    Value EncodingShiftJis = new EncodingObject { Encoding::SHIFT_JIS, { "Shift_JIS", "SJIS" } };
     Encoding->const_set("Shift_JIS"_s, EncodingShiftJis);
     Encoding->const_set("SHIFT_JIS"_s, EncodingShiftJis);
 
-    Value EncodingEucJp = new MultiByteEncodingObject { Encoding::EUC_JP, { "EUC-JP", "eucJP" } };
+    Value EncodingEucJp = new EncodingObject { Encoding::EUC_JP, { "EUC-JP", "eucJP" } };
     Encoding->const_set("EUC_JP"_s, EncodingEucJp);
     Encoding->const_set("EUCJP"_s, EncodingEucJp);
 
-    Value EncodingBig5 = new MultiByteEncodingObject { Encoding::BIG5, { "Big5", "CP950" } };
+    Value EncodingBig5 = new EncodingObject { Encoding::BIG5, { "Big5", "CP950" } };
     Encoding->const_set("Big5"_s, EncodingBig5);
     Encoding->const_set("BIG5"_s, EncodingBig5);
     Encoding->const_set("CP950"_s, EncodingBig5);
 
-    Value EncodingIso88591 = new SingleByteEncodingObject { Encoding::ISO_8859_1, { "ISO-8859-1", "ISO8859-1" } };
+    Value EncodingIso88591 = new EncodingObject { Encoding::ISO_8859_1, { "ISO-8859-1", "ISO8859-1" } };
     Encoding->const_set("ISO_8859_1"_s, EncodingIso88591);
     Encoding->const_set("ISO8859_1"_s, EncodingIso88591);
 
-    Value EncodingIso88592 = new SingleByteEncodingObject { Encoding::ISO_8859_2, { "ISO-8859-2", "ISO8859-2" } };
+    Value EncodingIso88592 = new EncodingObject { Encoding::ISO_8859_2, { "ISO-8859-2", "ISO8859-2" } };
     Encoding->const_set("ISO_8859_2"_s, EncodingIso88592);
     Encoding->const_set("ISO8859_2"_s, EncodingIso88592);
 
-    Value EncodingIso88593 = new SingleByteEncodingObject { Encoding::ISO_8859_3, { "ISO-8859-3", "ISO8859-3" } };
+    Value EncodingIso88593 = new EncodingObject { Encoding::ISO_8859_3, { "ISO-8859-3", "ISO8859-3" } };
     Encoding->const_set("ISO_8859_3"_s, EncodingIso88593);
     Encoding->const_set("ISO8859_3"_s, EncodingIso88593);
 
-    Value EncodingIso88594 = new SingleByteEncodingObject { Encoding::ISO_8859_4, { "ISO-8859-4", "ISO8859-4" } };
+    Value EncodingIso88594 = new EncodingObject { Encoding::ISO_8859_4, { "ISO-8859-4", "ISO8859-4" } };
     Encoding->const_set("ISO_8859_4"_s, EncodingIso88594);
     Encoding->const_set("ISO8859_4"_s, EncodingIso88594);
 
-    Value EncodingIso88595 = new SingleByteEncodingObject { Encoding::ISO_8859_5, { "ISO-8859-5", "ISO8859-5" } };
+    Value EncodingIso88595 = new EncodingObject { Encoding::ISO_8859_5, { "ISO-8859-5", "ISO8859-5" } };
     Encoding->const_set("ISO_8859_5"_s, EncodingIso88595);
     Encoding->const_set("ISO8859_5"_s, EncodingIso88595);
 
-    Value EncodingIso88596 = new SingleByteEncodingObject { Encoding::ISO_8859_6, { "ISO-8859-6", "ISO8859-6" } };
+    Value EncodingIso88596 = new EncodingObject { Encoding::ISO_8859_6, { "ISO-8859-6", "ISO8859-6" } };
     Encoding->const_set("ISO_8859_6"_s, EncodingIso88596);
     Encoding->const_set("ISO8859_6"_s, EncodingIso88596);
 
-    Value EncodingIso88597 = new SingleByteEncodingObject { Encoding::ISO_8859_7, { "ISO-8859-7", "ISO8859-7" } };
+    Value EncodingIso88597 = new EncodingObject { Encoding::ISO_8859_7, { "ISO-8859-7", "ISO8859-7" } };
     Encoding->const_set("ISO_8859_7"_s, EncodingIso88597);
     Encoding->const_set("ISO8859_7"_s, EncodingIso88597);
 
-    Value EncodingIso88598 = new SingleByteEncodingObject { Encoding::ISO_8859_8, { "ISO-8859-8", "ISO8859-8" } };
+    Value EncodingIso88598 = new EncodingObject { Encoding::ISO_8859_8, { "ISO-8859-8", "ISO8859-8" } };
     Encoding->const_set("ISO_8859_8"_s, EncodingIso88598);
     Encoding->const_set("ISO8859_8"_s, EncodingIso88598);
 
-    Value EncodingIso88599 = new SingleByteEncodingObject { Encoding::ISO_8859_9, { "ISO-8859-9", "ISO8859-9" } };
+    Value EncodingIso88599 = new EncodingObject { Encoding::ISO_8859_9, { "ISO-8859-9", "ISO8859-9" } };
     Encoding->const_set("ISO_8859_9"_s, EncodingIso88599);
     Encoding->const_set("ISO8859_9"_s, EncodingIso88599);
 
-    Value EncodingIso885910 = new SingleByteEncodingObject { Encoding::ISO_8859_10, { "ISO-8859-10", "ISO8859-10" } };
+    Value EncodingIso885910 = new EncodingObject { Encoding::ISO_8859_10, { "ISO-8859-10", "ISO8859-10" } };
     Encoding->const_set("ISO_8859_10"_s, EncodingIso885910);
     Encoding->const_set("ISO8859_10"_s, EncodingIso885910);
 
-    Value EncodingIso885911 = new SingleByteEncodingObject { Encoding::ISO_8859_11, { "ISO-8859-11", "ISO8859-11" } };
+    Value EncodingIso885911 = new EncodingObject { Encoding::ISO_8859_11, { "ISO-8859-11", "ISO8859-11" } };
     Encoding->const_set("ISO_8859_11"_s, EncodingIso885911);
     Encoding->const_set("ISO8859_11"_s, EncodingIso885911);
 
-    Value EncodingIso885913 = new SingleByteEncodingObject { Encoding::ISO_8859_13, { "ISO-8859-13", "ISO8859-13" } };
+    Value EncodingIso885913 = new EncodingObject { Encoding::ISO_8859_13, { "ISO-8859-13", "ISO8859-13" } };
     Encoding->const_set("ISO_8859_13"_s, EncodingIso885913);
     Encoding->const_set("ISO8859_13"_s, EncodingIso885913);
 
-    Value EncodingIso885914 = new SingleByteEncodingObject { Encoding::ISO_8859_14, { "ISO-8859-14", "ISO8859-14" } };
+    Value EncodingIso885914 = new EncodingObject { Encoding::ISO_8859_14, { "ISO-8859-14", "ISO8859-14" } };
     Encoding->const_set("ISO_8859_14"_s, EncodingIso885914);
     Encoding->const_set("ISO8859_14"_s, EncodingIso885914);
 
-    Value EncodingIso885915 = new SingleByteEncodingObject { Encoding::ISO_8859_15, { "ISO-8859-15", "ISO8859-15" } };
+    Value EncodingIso885915 = new EncodingObject { Encoding::ISO_8859_15, { "ISO-8859-15", "ISO8859-15" } };
     Encoding->const_set("ISO_8859_15"_s, EncodingIso885915);
     Encoding->const_set("ISO8859_15"_s, EncodingIso885915);
 
-    Value EncodingIso885916 = new SingleByteEncodingObject { Encoding::ISO_8859_16, { "ISO-8859-16", "ISO8859-16" } };
+    Value EncodingIso885916 = new EncodingObject { Encoding::ISO_8859_16, { "ISO-8859-16", "ISO8859-16" } };
     Encoding->const_set("ISO_8859_16"_s, EncodingIso885916);
     Encoding->const_set("ISO8859_16"_s, EncodingIso885916);
 
-    Value EncodingKoi8R = new SingleByteEncodingObject { Encoding::KOI8_R, { "KOI8-R", "CP878" } };
+    Value EncodingKoi8R = new EncodingObject { Encoding::KOI8_R, { "KOI8-R", "CP878" } };
     Encoding->const_set("KOI8_R"_s, EncodingKoi8R);
     Encoding->const_set("CP878"_s, EncodingKoi8R);
-    Value EncodingKoi8U = new SingleByteEncodingObject { Encoding::KOI8_U, { "KOI8-U" } };
+    Value EncodingKoi8U = new EncodingObject { Encoding::KOI8_U, { "KOI8-U" } };
     Encoding->const_set("KOI8_U"_s, EncodingKoi8U);
 
-    Value EncodingWindows1250 = new SingleByteEncodingObject { Encoding::Windows_1250, { "Windows-1250", "CP1250" } };
+    Value EncodingWindows1250 = new EncodingObject { Encoding::Windows_1250, { "Windows-1250", "CP1250" } };
     Encoding->const_set("Windows_1250"_s, EncodingWindows1250);
     Encoding->const_set("WINDOWS_1250"_s, EncodingWindows1250);
     Encoding->const_set("CP1250"_s, EncodingWindows1250);
-    Value EncodingWindows1251 = new SingleByteEncodingObject { Encoding::Windows_1251, { "Windows-1251", "CP1251" } };
+    Value EncodingWindows1251 = new EncodingObject { Encoding::Windows_1251, { "Windows-1251", "CP1251" } };
     Encoding->const_set("Windows_1251"_s, EncodingWindows1251);
     Encoding->const_set("WINDOWS_1251"_s, EncodingWindows1251);
     Encoding->const_set("CP1251"_s, EncodingWindows1251);
-    Value EncodingWindows1252 = new SingleByteEncodingObject { Encoding::Windows_1252, { "Windows-1252", "CP1252" } };
+    Value EncodingWindows1252 = new EncodingObject { Encoding::Windows_1252, { "Windows-1252", "CP1252" } };
     Encoding->const_set("Windows_1252"_s, EncodingWindows1252);
     Encoding->const_set("WINDOWS_1252"_s, EncodingWindows1252);
     Encoding->const_set("CP1252"_s, EncodingWindows1252);
-    Value EncodingWindows1253 = new SingleByteEncodingObject { Encoding::Windows_1253, { "Windows-1253", "CP1253" } };
+    Value EncodingWindows1253 = new EncodingObject { Encoding::Windows_1253, { "Windows-1253", "CP1253" } };
     Encoding->const_set("Windows_1253"_s, EncodingWindows1253);
     Encoding->const_set("WINDOWS_1253"_s, EncodingWindows1253);
     Encoding->const_set("CP1253"_s, EncodingWindows1253);
-    Value EncodingWindows1254 = new SingleByteEncodingObject { Encoding::Windows_1254, { "Windows-1254", "CP1254" } };
+    Value EncodingWindows1254 = new EncodingObject { Encoding::Windows_1254, { "Windows-1254", "CP1254" } };
     Encoding->const_set("Windows_1254"_s, EncodingWindows1254);
     Encoding->const_set("WINDOWS_1254"_s, EncodingWindows1254);
     Encoding->const_set("CP1254"_s, EncodingWindows1254);
-    Value EncodingWindows1255 = new SingleByteEncodingObject { Encoding::Windows_1255, { "Windows-1255", "CP1255" } };
+    Value EncodingWindows1255 = new EncodingObject { Encoding::Windows_1255, { "Windows-1255", "CP1255" } };
     Encoding->const_set("Windows_1255"_s, EncodingWindows1255);
     Encoding->const_set("WINDOWS_1255"_s, EncodingWindows1255);
     Encoding->const_set("CP1255"_s, EncodingWindows1255);
-    Value EncodingWindows1256 = new SingleByteEncodingObject { Encoding::Windows_1256, { "Windows-1256", "CP1256" } };
+    Value EncodingWindows1256 = new EncodingObject { Encoding::Windows_1256, { "Windows-1256", "CP1256" } };
     Encoding->const_set("Windows_1256"_s, EncodingWindows1256);
     Encoding->const_set("WINDOWS_1256"_s, EncodingWindows1256);
     Encoding->const_set("CP1256"_s, EncodingWindows1256);
-    Value EncodingWindows1257 = new SingleByteEncodingObject { Encoding::Windows_1257, { "Windows-1257", "CP1257" } };
+    Value EncodingWindows1257 = new EncodingObject { Encoding::Windows_1257, { "Windows-1257", "CP1257" } };
     Encoding->const_set("Windows_1257"_s, EncodingWindows1257);
     Encoding->const_set("WINDOWS_1257"_s, EncodingWindows1257);
     Encoding->const_set("CP1257"_s, EncodingWindows1257);
-    Value EncodingWindows1258 = new SingleByteEncodingObject { Encoding::Windows_1258, { "Windows-1258", "CP1258" } };
+    Value EncodingWindows1258 = new EncodingObject { Encoding::Windows_1258, { "Windows-1258", "CP1258" } };
     Encoding->const_set("Windows_1258"_s, EncodingWindows1258);
     Encoding->const_set("WINDOWS_1258"_s, EncodingWindows1258);
     Encoding->const_set("CP1258"_s, EncodingWindows1258);

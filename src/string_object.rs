@@ -5150,7 +5150,7 @@ pub(crate) unsafe fn write_utf8_character(character: char, output: *mut u8) -> u
 /// The caller supplies room for four bytes and a codepoint below 0x200000.
 /// Callers that require Unicode scalar values validate before encoding.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_write_utf8_codepoint(codepoint: u32, output: *mut u8) -> usize {
+pub(crate) unsafe extern "C" fn nat_rust_write_utf8_codepoint(codepoint: u32, output: *mut u8) -> usize {
     let continuation = |bits| 0x80 | (bits as u8 & 0x3f);
     unsafe {
         if codepoint < 0x80 {

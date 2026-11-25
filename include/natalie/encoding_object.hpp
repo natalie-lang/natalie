@@ -44,78 +44,40 @@ public:
 
     Value inspect(Env *) const;
 
-    virtual bool in_encoding_codepoint_range(nat_int_t codepoint) const { NAT_UNREACHABLE(); }
-    virtual bool is_ascii_compatible() const { return false; } // default
-    virtual bool is_dummy() const { return false; }
+    // Rust decodes characters and maps codepoints by encoding number.
+    bool in_encoding_codepoint_range(nat_int_t codepoint) const;
+    bool is_ascii_compatible() const;
+    bool is_dummy() const;
+    bool valid_codepoint(nat_int_t codepoint) const;
 
-    virtual bool valid_codepoint(nat_int_t codepoint) const = 0;
-
-    virtual std::tuple<bool, int, nat_int_t> next_codepoint(const String &, size_t *) const;
-
-    virtual std::pair<bool, StringView> prev_char(const String &, size_t *) const = 0;
-    virtual std::pair<bool, StringView> next_char(const String &, size_t *) const = 0;
+    std::tuple<bool, int, nat_int_t> next_codepoint(const String &, size_t *) const;
+    std::pair<bool, StringView> prev_char(const String &, size_t *) const;
+    std::pair<bool, StringView> next_char(const String &, size_t *) const;
 
     bool is_valid_codepoint_boundary(const String &string, size_t index) const {
         return next_char(string, &index).first;
     }
 
-    // NOTE: This is a naiive and wasteful fallback; we should override this
-    // in each encoding where a more efficient approach is possible.
-    virtual bool check_string_valid_in_encoding(const String &string) const {
-        size_t index = 0;
-        for (;;) {
-            auto [valid, length, codepoint] = next_codepoint(string, &index);
-            if (!valid)
-                return false;
-            if (length == 0)
-                break;
-        }
-        return true;
-    }
+    bool check_string_valid_in_encoding(const String &string) const;
+    StringView next_grapheme_cluster(const String &str, size_t *index) const;
 
-    virtual StringView next_grapheme_cluster(const String &str, size_t *index) const {
-        auto [_valid, view] = next_char(str, index);
-        return view;
-    }
+    String encode_codepoint(nat_int_t codepoint) const;
+    nat_int_t decode_codepoint(StringView &str) const;
 
-    virtual String encode_codepoint(nat_int_t codepoint) const = 0;
-    virtual nat_int_t decode_codepoint(StringView &str) const = 0;
+    nat_int_t to_unicode_codepoint(nat_int_t codepoint) const;
+    nat_int_t from_unicode_codepoint(nat_int_t codepoint) const;
 
-    virtual nat_int_t to_unicode_codepoint(nat_int_t codepoint) const = 0;
-    virtual nat_int_t from_unicode_codepoint(nat_int_t codepoint) const = 0;
-
-    virtual bool is_single_byte_encoding() const = 0;
-
-    virtual bool is_char_boundary(const String &string, size_t byte_offset) const {
-        if (byte_offset == 0 || byte_offset >= string.size())
-            return true;
-        // For ASCII-compatible encodings, walk back to the nearest ASCII byte as a guaranteed
-        // character head (matches Oniguruma's onigenc_get_left_adjust_char_head fallback).
-        size_t index = 0;
-        if (is_ascii_compatible()) {
-            for (size_t i = byte_offset; i > 0; --i) {
-                if ((unsigned char)string[i - 1] < 0x80) {
-                    index = i;
-                    break;
-                }
-            }
-        }
-        while (index < byte_offset) {
-            auto [valid, view] = next_char(string, &index);
-            if (view.is_empty())
-                return false;
-        }
-        return index == byte_offset;
-    }
+    bool is_single_byte_encoding() const;
+    bool is_char_boundary(const String &string, size_t byte_offset) const;
 
     // Returns the expected number of bytes for a character starting at the given position.
     // Used by Encoding::Converter to detect read-again bytes and incomplete input.
-    virtual int expected_byte_count(const String &string, size_t index) const { return 1; }
+    int expected_byte_count(const String &string, size_t index) const;
 
     // Returns the size of one code unit in bytes (1 for byte-oriented, 2 for UTF-16, 4 for UTF-32).
-    virtual int code_unit_size() const { return 1; }
+    int code_unit_size() const;
 
-    virtual bool is_compatible_with(EncodingObject *) const;
+    bool is_compatible_with(EncodingObject *) const;
 
     [[noreturn]] void raise_encoding_invalid_byte_sequence_error(Env *, const String &, size_t) const;
     [[noreturn]] void raise_compatibility_error(Env *, const EncodingObject *) const;

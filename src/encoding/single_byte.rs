@@ -67,16 +67,14 @@ fn highest_byte(encoding: usize) -> i64 {
     if encoding == US_ASCII { 0x7F } else { 0xFF }
 }
 
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_single_byte_valid_codepoint(encoding: usize, codepoint: i64) -> bool {
+pub(super) fn valid_codepoint(encoding: usize, codepoint: i64) -> bool {
     codepoint >= 0 && codepoint <= highest_byte(encoding)
 }
 
 /// # Safety
 ///
 /// The buffer holds `length` readable bytes. The outputs are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_single_byte_next_char(
+pub(super) unsafe fn next_char(
     encoding: usize, bytes: *const u8, length: usize, index: *mut usize, size: *mut usize,
 ) -> bool {
     let start = unsafe { *index };
@@ -88,14 +86,13 @@ pub(crate) unsafe extern "C" fn nat_rust_single_byte_next_char(
         index.write(start.wrapping_add(1));
         size.write(1);
     }
-    nat_rust_single_byte_valid_codepoint(encoding, unsafe { bytes.wrapping_add(start).read() } as i64)
+    valid_codepoint(encoding, unsafe { bytes.wrapping_add(start).read() } as i64)
 }
 
 /// # Safety
 ///
 /// The buffer holds at least `*index` readable bytes. The outputs are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_single_byte_prev_char(
+pub(super) unsafe fn prev_char(
     encoding: usize, bytes: *const u8, index: *mut usize, size: *mut usize,
 ) -> bool {
     let end = unsafe { *index };
@@ -108,29 +105,27 @@ pub(crate) unsafe extern "C" fn nat_rust_single_byte_prev_char(
         index.write(start);
         size.write(1);
     }
-    nat_rust_single_byte_valid_codepoint(encoding, unsafe { bytes.wrapping_add(start).read() } as i64)
+    valid_codepoint(encoding, unsafe { bytes.wrapping_add(start).read() } as i64)
 }
 
 /// # Safety
 ///
 /// The buffer holds `length` readable bytes.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_single_byte_decode(encoding: usize, bytes: *const u8, length: usize) -> i64 {
+pub(super) unsafe fn decode(encoding: usize, bytes: *const u8, length: usize) -> i64 {
     if length != 1 {
         return -1;
     }
     let value = unsafe { bytes.read() } as i64;
-    if nat_rust_single_byte_valid_codepoint(encoding, value) { value } else { -1 }
+    if valid_codepoint(encoding, value) { value } else { -1 }
 }
 
 /// # Safety
 ///
 /// The buffer holds `length` readable bytes.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_single_byte_valid_string(encoding: usize, bytes: *const u8, length: usize) -> bool {
+pub(super) unsafe fn valid_string(encoding: usize, bytes: *const u8, length: usize) -> bool {
     let mut index: usize = 0;
     while index < length {
-        if !nat_rust_single_byte_valid_codepoint(encoding, unsafe { bytes.wrapping_add(index).read() } as i64) {
+        if !valid_codepoint(encoding, unsafe { bytes.wrapping_add(index).read() } as i64) {
             return false;
         }
         index = index.wrapping_add(1);
@@ -140,8 +135,7 @@ pub(crate) unsafe extern "C" fn nat_rust_single_byte_valid_string(encoding: usiz
 
 /// Returns the Unicode codepoint, -1 for an undefined byte, or one of the
 /// unimplemented markers.
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_single_byte_to_unicode(encoding: usize, codepoint: i64) -> i64 {
+pub(super) fn to_unicode(encoding: usize, codepoint: i64) -> i64 {
     match map(encoding) {
         Map::Binary => if codepoint >= 128 { -1 } else { codepoint },
         Map::Ebcdic => EBCDIC,
@@ -157,8 +151,7 @@ pub(crate) extern "C" fn nat_rust_single_byte_to_unicode(encoding: usize, codepo
 
 /// Returns the byte for a Unicode codepoint, -1 when the encoding cannot
 /// represent it, or one of the unimplemented markers.
-#[no_mangle]
-pub(crate) extern "C" fn nat_rust_single_byte_from_unicode(encoding: usize, codepoint: i64) -> i64 {
+pub(super) fn from_unicode(encoding: usize, codepoint: i64) -> i64 {
     match map(encoding) {
         Map::Binary | Map::Ascii => if codepoint >= 128 { -1 } else { codepoint },
         Map::Ebcdic => EBCDIC,

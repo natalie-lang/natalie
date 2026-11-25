@@ -270,12 +270,132 @@ Value EncodingObject::inspect(Env *env) const {
     return StringObject::format("#<Encoding:{}>", name());
 }
 
-// Default implementation is pretty dumb; we'll need to override this for
-// every multi-byte encoding, I think.
+// Keep these tags in sync with src/encoding.rs.
+enum class EncodingProperty : uint8_t {
+    AsciiCompatible,
+    Dummy,
+    SingleByte,
+    CodeUnitSize,
+};
+
+enum class CodepointOperation : uint8_t {
+    Valid,
+    InRange,
+    ToUnicode,
+    FromUnicode,
+};
+
+extern "C" size_t nat_rust_encoding_property(size_t, EncodingProperty) noexcept;
+extern "C" nat_int_t nat_rust_encoding_codepoint(size_t, CodepointOperation, nat_int_t) noexcept;
+extern "C" bool nat_rust_encoding_next_char(size_t, const char *, size_t, size_t *, size_t *) noexcept;
+extern "C" bool nat_rust_encoding_prev_char(size_t, const char *, size_t *, size_t *) noexcept;
+extern "C" bool nat_rust_encoding_next_codepoint(size_t, const char *, size_t, size_t *, int *, nat_int_t *) noexcept;
+extern "C" size_t nat_rust_encoding_next_grapheme_cluster(size_t, const char *, size_t, size_t *) noexcept;
+extern "C" nat_int_t nat_rust_encoding_decode(size_t, const char *, size_t) noexcept;
+extern "C" size_t nat_rust_encoding_encode(size_t, nat_int_t, char *) noexcept;
+extern "C" bool nat_rust_encoding_is_char_boundary(size_t, const char *, size_t, size_t) noexcept;
+extern "C" bool nat_rust_encoding_valid_string(size_t, const char *, size_t) noexcept;
+extern "C" int nat_rust_encoding_expected_byte_count(size_t, const char *, size_t, size_t) noexcept;
+
+static_assert(static_cast<size_t>(Encoding::UTF_8) == 3 && static_cast<size_t>(Encoding::UTF_16BE) == 7 && static_cast<size_t>(Encoding::UTF_32) == 54 && static_cast<size_t>(Encoding::BIG5) == 57);
+
+bool EncodingObject::is_ascii_compatible() const {
+    return nat_rust_encoding_property(static_cast<size_t>(m_num), EncodingProperty::AsciiCompatible);
+}
+
+bool EncodingObject::is_dummy() const {
+    return nat_rust_encoding_property(static_cast<size_t>(m_num), EncodingProperty::Dummy);
+}
+
+bool EncodingObject::is_single_byte_encoding() const {
+    return nat_rust_encoding_property(static_cast<size_t>(m_num), EncodingProperty::SingleByte);
+}
+
+int EncodingObject::code_unit_size() const {
+    return static_cast<int>(nat_rust_encoding_property(static_cast<size_t>(m_num), EncodingProperty::CodeUnitSize));
+}
+
+bool EncodingObject::valid_codepoint(nat_int_t codepoint) const {
+    return nat_rust_encoding_codepoint(static_cast<size_t>(m_num), CodepointOperation::Valid, codepoint);
+}
+
+bool EncodingObject::in_encoding_codepoint_range(nat_int_t codepoint) const {
+    return nat_rust_encoding_codepoint(static_cast<size_t>(m_num), CodepointOperation::InRange, codepoint);
+}
+
+// Keep these markers in sync with src/encoding/single_byte.rs.
+static nat_int_t checked_mapping(nat_int_t result) {
+    if (result == -2)
+        NAT_NOT_YET_IMPLEMENTED("Conversion above Unicode Basic Latin (0x00..0x7F) not implemented");
+    if (result == -3)
+        NAT_NOT_YET_IMPLEMENTED("Conversion of EBCDIC not implemented");
+    return result;
+}
+
+nat_int_t EncodingObject::to_unicode_codepoint(nat_int_t codepoint) const {
+    return checked_mapping(nat_rust_encoding_codepoint(static_cast<size_t>(m_num), CodepointOperation::ToUnicode, codepoint));
+}
+
+nat_int_t EncodingObject::from_unicode_codepoint(nat_int_t codepoint) const {
+    return checked_mapping(nat_rust_encoding_codepoint(static_cast<size_t>(m_num), CodepointOperation::FromUnicode, codepoint));
+}
+
 std::tuple<bool, int, nat_int_t> EncodingObject::next_codepoint(const String &string, size_t *index) const {
-    auto [valid, view] = next_char(string, index);
-    auto codepoint = view.is_empty() ? 0 : decode_codepoint(view);
-    return { valid, view.length(), codepoint };
+    int length = 0;
+    nat_int_t codepoint = 0;
+    auto valid = nat_rust_encoding_next_codepoint(static_cast<size_t>(m_num), string.c_str(), string.size(), index, &length, &codepoint);
+    return { valid, length, codepoint };
+}
+
+std::pair<bool, StringView> EncodingObject::prev_char(const String &string, size_t *index) const {
+    size_t length = 0;
+    auto valid = nat_rust_encoding_prev_char(static_cast<size_t>(m_num), string.c_str(), index, &length);
+    if (length == 0)
+        return { valid, StringView() };
+    return { valid, StringView(&string, *index, length) };
+}
+
+std::pair<bool, StringView> EncodingObject::next_char(const String &string, size_t *index) const {
+    auto start = *index;
+    size_t length = 0;
+    auto valid = nat_rust_encoding_next_char(static_cast<size_t>(m_num), string.c_str(), string.size(), index, &length);
+    if (length == 0)
+        return { valid, StringView() };
+    return { valid, StringView(&string, start, length) };
+}
+
+StringView EncodingObject::next_grapheme_cluster(const String &string, size_t *index) const {
+    auto start = *index;
+    auto length = nat_rust_encoding_next_grapheme_cluster(static_cast<size_t>(m_num), string.c_str(), string.size(), index);
+    if (length == 0)
+        return StringView();
+    return StringView { &string, start, length };
+}
+
+bool EncodingObject::check_string_valid_in_encoding(const String &string) const {
+    return nat_rust_encoding_valid_string(static_cast<size_t>(m_num), string.c_str(), string.size());
+}
+
+String EncodingObject::encode_codepoint(nat_int_t codepoint) const {
+    char bytes[4];
+    auto length = nat_rust_encoding_encode(static_cast<size_t>(m_num), codepoint, bytes);
+    if (length == 0)
+        TM_UNREACHABLE();
+    return String(static_cast<const char *>(bytes), length);
+}
+
+nat_int_t EncodingObject::decode_codepoint(StringView &str) const {
+    if (str.is_empty())
+        return -1;
+    return nat_rust_encoding_decode(static_cast<size_t>(m_num), str.dangerous_pointer_to_underlying_data(), str.size());
+}
+
+bool EncodingObject::is_char_boundary(const String &string, size_t byte_offset) const {
+    return nat_rust_encoding_is_char_boundary(static_cast<size_t>(m_num), string.c_str(), string.size(), byte_offset);
+}
+
+int EncodingObject::expected_byte_count(const String &string, size_t index) const {
+    return nat_rust_encoding_expected_byte_count(static_cast<size_t>(m_num), string.c_str(), string.size(), index);
 }
 
 Value EncodingObject::locale_charmap() {
