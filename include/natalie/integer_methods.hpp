@@ -75,7 +75,9 @@ public:
     static Value powmod(Env *, Integer, Integer, Integer);
     static Value powmod(Env *, Integer, Value, Optional<Value>);
     static Value cmp(Env *, Integer, Value);
-    static Value times(Env *, Integer, Block *);
+    static Rust::Status times_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status upto_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status downto_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value bitwise_and(Env *, Integer, Value);
     static Value bitwise_or(Env *, Integer, Value);
     static Value bitwise_xor(Env *, Integer, Value);

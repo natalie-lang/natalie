@@ -1,4 +1,6 @@
 #include "natalie.hpp"
+#include "natalie/llvm_runtime.hpp"
+#include "natalie/rust_runtime.hpp"
 
 #include <math.h>
 
@@ -365,21 +367,113 @@ bool IntegerMethods::gte(Env *env, Integer self, Value other) {
     env->raise("ArgumentError", "comparison of Integer with {} failed", other.inspected(env));
 }
 
-Value IntegerMethods::times(Env *env, Integer self, Block *block) {
-    if (!block) {
-        auto enumerator = Value(self).send(env, "enum_for"_s, { "times"_s });
-        enumerator->ivar_set(env, "@size"_s, self < 0 ? Value::integer(0) : self);
-        return enumerator;
-    }
+// Keep the ABI tags in sync with integer_methods.rs.
+enum class IntegerIteration : uint8_t {
+    Times,
+    Upto,
+    Downto,
+};
 
-    if (self <= 0)
-        return self;
+extern "C" Rust::Status nat_rust_iterate_integer(Env *, uint64_t, uint64_t, IntegerIteration, Block *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_integer_iteration_size(Env *, uint64_t, uint64_t, IntegerIteration, std::exception_ptr *, uint64_t *) noexcept;
 
-    for (Integer i = 0; i < self; ++i) {
-        block->run(env, Args({ i }, false), nullptr);
-    }
-    return self;
+extern "C" int32_t nat_rust_compare_iteration_integers(uint64_t left, uint64_t right) noexcept {
+    auto lhs = nat_llvm_unpack(left).integer();
+    auto rhs = nat_llvm_unpack(right).integer();
+    return (lhs > rhs) - (lhs < rhs);
 }
+
+extern "C" Rust::Status nat_rust_offset_iteration_integer(uint64_t value, int32_t offset, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(nat_llvm_unpack(value).integer() + Integer(offset)); }, native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_count_iteration_integers(uint64_t low, uint64_t high, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(nat_llvm_unpack(high).integer() - nat_llvm_unpack(low).integer() + Integer(1));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_integer_iteration_rational_limit(uint64_t endpoint, bool descending, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto value = nat_llvm_unpack(endpoint);
+        if (!value.is_rational())
+            return nat_llvm_pack(Value::nil());
+        auto *rational = value.as_rational();
+        auto numerator = rational->numerator(nullptr).integer();
+        auto denominator = rational->denominator(nullptr).integer();
+        auto quotient = numerator.div_c(denominator);
+        if (numerator.is_negative() != descending && !numerator.modulo_c(denominator).is_zero())
+            quotient += descending ? 1 : -1;
+        return nat_llvm_pack(quotient);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_integer_iteration_past_endpoint(Env *env, uint64_t current, uint64_t endpoint, bool descending, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&]() -> uint64_t {
+        return nat_llvm_unpack(current).send(env, descending ? "<"_s : ">"_s, { nat_llvm_unpack(endpoint) }).is_truthy();
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_integer_iteration_dynamic_size(Env *env, uint64_t start, uint64_t endpoint, bool descending, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto first = nat_llvm_unpack(start);
+        auto last = nat_llvm_unpack(endpoint);
+        auto span = last.send(env, "-"_s, { first });
+        auto quotient = span.send(env, "div"_s, { Value::integer(descending ? -1 : 1) });
+        return nat_llvm_pack(quotient.send(env, "+"_s, { Value::integer(1) }));
+    },
+        native_exception, payload);
+}
+
+static Rust::Status integer_iteration_size_block(Env *env, Value self, Args &&, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto endpoint = env->outer()->var_get("endpoint", 0);
+        auto mode = static_cast<IntegerIteration>(env->outer()->var_get("mode", 1).integer().to_nat_int_t());
+        return nat_rust_integer_iteration_size(env, nat_llvm_pack(self), nat_llvm_pack(endpoint), mode, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_integer_iteration_enumerator(Env *env, uint64_t receiver, uint64_t limit, IntegerIteration mode, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto self = nat_llvm_unpack(receiver);
+        auto endpoint = nat_llvm_unpack(limit);
+        auto closure = Env::create();
+        closure->var_set("endpoint", 0, true, endpoint);
+        closure->var_set("mode", 1, true, Value::integer(static_cast<int>(mode)));
+        auto *size = Block::create(*closure, self, nullptr, 0, false, Block::BlockType::Proc, nullptr, integer_iteration_size_block);
+        Rust::CheckedExit exit;
+        auto method = mode == IntegerIteration::Times ? "times"_s : mode == IntegerIteration::Upto ? "upto"_s
+                                                                                                   : "downto"_s;
+        auto args = mode == IntegerIteration::Times ? Args { method } : Args { method, endpoint };
+        auto result = self.send(env, "enum_for"_s, std::move(args), size, &exit);
+        *payload = exit.status == Rust::Status::Ok ? nat_llvm_pack(result) : exit.payload;
+        return exit.status;
+    },
+        native_exception, payload);
+}
+
+static Rust::Status integer_iteration_checked(Env *env, Value self, const Args &args, Block *block, IntegerIteration mode, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, mode == IntegerIteration::Times ? 0 : 1);
+        return nat_rust_iterate_integer(env, nat_llvm_pack(self), nat_llvm_pack(args.at(0, Value::nil())), mode, block, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+#define NAT_DEFINE_INTEGER_ITERATION(name, mode)                                                                                                                     \
+    Rust::Status IntegerMethods::name##_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept { \
+        return integer_iteration_checked(env, self, args, block, IntegerIteration::mode, native_exception, payload);                                                 \
+    }
+
+NAT_DEFINE_INTEGER_ITERATION(times, Times)
+NAT_DEFINE_INTEGER_ITERATION(upto, Upto)
+NAT_DEFINE_INTEGER_ITERATION(downto, Downto)
+
+#undef NAT_DEFINE_INTEGER_ITERATION
 
 Value IntegerMethods::bitwise_and(Env *env, Integer self, Value arg) {
     if (!arg.is_integer() && arg.respond_to(env, "coerce"_s)) {

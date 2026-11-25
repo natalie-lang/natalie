@@ -532,6 +532,10 @@ boundary.
   precision and rounding behavior. Negative precision and high positive
   precision use the native Integer backend for exact decimal arithmetic.
   `Float#round` accepts the same `half:` options as Integer rounding.
+- `Integer#times`, `#upto`, and `#downto` share a checked Rust loop and
+  lazy Enumerator sizing. Rust advances fixnums directly and uses the
+  native Integer backend at bignum boundaries. Generic endpoints still
+  use Ruby comparison.
 - String character counts, regexp starting positions, and MatchData
   character spans share the Rust traversal of encoding boundaries. The
   native encoding objects still decode each character.

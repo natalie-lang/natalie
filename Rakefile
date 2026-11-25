@@ -476,6 +476,7 @@ file 'build/rust_runtime.rs.o' => %w[
        src/hash_object.rs
        src/iclass_object.rs
        src/instance_variables.rs
+       src/integer_methods.rs
        src/kernel_module.rs
        src/lexical_scope.rs
        src/llvm_runtime.rs

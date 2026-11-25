@@ -203,7 +203,7 @@ fn progression_box(env: *mut c_void, value: f64, integer: bool, native_exception
     read_value_outcome(status, detail)
 }
 
-fn finite_float_count(begin: f64, end: f64, step: f64, exclusive: bool) -> f64 {
+pub(crate) fn finite_float_count(begin: f64, end: f64, step: f64, exclusive: bool) -> f64 {
     if step.is_infinite() {
         let in_order = if step > 0.0 { begin <= end } else { begin >= end };
         return f64::from(u8::from(in_order));

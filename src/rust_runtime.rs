@@ -22,6 +22,7 @@ mod gc;
 mod hash_object;
 mod iclass_object;
 mod instance_variables;
+mod integer_methods;
 mod kernel_module;
 mod lexical_scope;
 mod llvm_runtime;

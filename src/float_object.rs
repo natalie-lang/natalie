@@ -220,7 +220,7 @@ pub(crate) fn box_float(number: f64, native_exception: *mut c_void) -> RubyResul
     read_value_outcome(status, detail)
 }
 
-fn float_operand(value: Value) -> Option<f64> {
+pub(crate) fn float_operand(value: Value) -> Option<f64> {
     let mut number = 0.0;
     unsafe { nat_rust_read_float(value, &mut number) }.then_some(number)
 }
@@ -452,7 +452,7 @@ extern "C" {
     fn nat_rust_float_domain_error(env: *mut c_void, text: *const c_char, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
 
-fn float_to_integer(env: *mut c_void, number: f64, native_exception: *mut c_void) -> RubyResult<Value> {
+pub(crate) fn float_to_integer(env: *mut c_void, number: f64, native_exception: *mut c_void) -> RubyResult<Value> {
     // The signed fixnum range is [-2^62, 2^62). Use a strict upper bound
     // because converting the greatest fixnum to f64 rounds it up to 2^62.
     const FIXNUM_BOUND: f64 = (1u64 << 62) as f64;
@@ -468,7 +468,7 @@ fn float_to_integer(env: *mut c_void, number: f64, native_exception: *mut c_void
     fraction.numerator(native_exception)
 }
 
-fn float_domain_error(env: *mut c_void, number: f64, native_exception: *mut c_void) -> RubyResult<Value> {
+pub(crate) fn float_domain_error(env: *mut c_void, number: f64, native_exception: *mut c_void) -> RubyResult<Value> {
     let Some(text) = special_float_text(number, FloatFormat::Display) else { unsafe { abort() } };
     let mut detail = 0;
     let status = unsafe { nat_rust_float_domain_error(env, text.as_ptr(), native_exception, &mut detail) };
@@ -654,7 +654,7 @@ extern "C" {
     ) -> Status;
 }
 
-fn numeric_float(value: Value, native_exception: *mut c_void) -> RubyResult<Option<f64>> {
+pub(crate) fn numeric_float(value: Value, native_exception: *mut c_void) -> RubyResult<Option<f64>> {
     if let Some(integer) = value.as_fixnum() {
         return Ok(Some(integer as f64));
     }

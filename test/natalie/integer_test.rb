@@ -1,6 +1,50 @@
 require_relative '../spec_helper'
 
 describe 'integer' do
+  describe 'iteration' do
+    it 'crosses both fixnum boundaries without losing a value' do
+      high = (1 << 62) - 1
+      low = -(1 << 62)
+      high.upto(high + 2).to_a.should == [high, high + 1, high + 2]
+      low.downto(low - 2).to_a.should == [low, low - 1, low - 2]
+      low.upto(high).size.should == 1 << 63
+    end
+
+    it 'retains the endpoint for lazy sizing and returns the receiver on completion' do
+      first = 1 << 80
+      iterator = first.upto(first + 2)
+      GC.start
+      iterator.size.should == 3
+      iterator.to_a.should == [first, first + 1, first + 2]
+      first.upto(first) {}.should == first
+      1.downto(2) {}.should == 1
+    end
+
+    it 'sizes non-integral endpoints and defers invalid endpoint errors' do
+      1.upto(2.9).size.should == 2
+      1.downto(Rational(-5, 2)).size.should == 4
+      (-(1 << 62)).upto(Rational(7, 2)).size.should == (1 << 62) + 4
+      1.upto(Float::INFINITY).size.should == Float::INFINITY
+      invalid = 1.upto('x')
+      -> { invalid.size }.should raise_error(ArgumentError)
+    end
+
+    it 'preserves block exits across bignum iteration' do
+      events = []
+      high = 1 << 62
+      result =
+        high.upto(high + 5) do |value|
+          GC.start
+          break value if value == high + 1
+        ensure
+          events << value
+        end
+      result.should == high + 1
+      events.should == [high, high + 1]
+      (1 << 80).times { |value| break value if value == 1 }.should == 1
+    end
+  end
+
   describe '#succ' do
     it 'returns the next successive integer' do
       -1.succ.should == 0
