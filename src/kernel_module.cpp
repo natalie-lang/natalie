@@ -502,110 +502,17 @@ Value KernelModule::sleep(Env *env, Optional<Value> length_arg) {
     return ThreadObject::current()->sleep(env, secs);
 }
 
+extern "C" Rust::Status nat_rust_process_spawn(Env *, const Args *, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_raise_errno_code(Env *env, int code, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status { env->raise_errno(code); }, native_exception, payload);
+}
+
 Value KernelModule::spawn(Env *env, Args &&args) {
-    pid_t pid;
-    int result;
-
-    Vector<char *> new_env;
-
-    Defer free_new_env([&]() {
-        for (auto str : new_env) {
-            free(str);
-        }
-    });
-
-    if (args.size() >= 1 && (args.at(0).is_hash() || args.at(0).respond_to(env, "to_hash"_s))) {
-        auto hash = args.shift(env, true).to_hash(env);
-        for (auto ep = environ; *ep; ep++)
-            new_env.push(strdup(*ep));
-        for (auto pair : *hash) {
-            auto key = pair.key().to_str(env);
-            if (key->include(env, '='))
-                env->raise("ArgumentError", "environment name contains a equal : {}", key->string());
-            if (key->include(env, '\0'))
-                env->raise("ArgumentError", "string contains null byte");
-            auto val = pair.val().to_str(env);
-            if (val->include(env, '\0'))
-                env->raise("ArgumentError", "string contains null byte");
-            auto combined = String::format(
-                "{}={}",
-                key->string(),
-                val->string());
-            new_env.push(strdup(combined.c_str()));
-        }
-        new_env.push(nullptr);
-    }
-
-    args.ensure_argc_at_least(env, 1);
-
-    if (args.size() == 1) {
-        auto arg = args.at(0).to_str(env);
-        bool needs_escaping = false;
-        for (auto c : *arg) {
-            if (c == '"' || c == '\'' || c == '$' || c == '<' || c == '>') {
-                needs_escaping = true;
-                break;
-            }
-        }
-        if (needs_escaping) {
-            const char *cmd[] = {
-                "sh",
-                "-c",
-                arg->c_str(),
-                nullptr
-            };
-            result = posix_spawnp(
-                &pid,
-                "/bin/sh",
-                NULL,
-                NULL,
-                const_cast<char *const *>(cmd),
-                new_env.is_empty() ? environ : new_env.data());
-        } else {
-            auto splitter = RegexpObject::create(env, "\\s+");
-            auto split = arg->split(env, Value(splitter), Value::integer(0)).as_array();
-            if (split->is_empty()) {
-                errno = ENOENT;
-                env->raise_errno();
-            }
-            const char *cmd[split->size() + 1];
-            for (size_t i = 0; i < split->size(); i++) {
-                cmd[i] = split->at(i).as_string()->c_str();
-            }
-            cmd[split->size()] = nullptr;
-            result = posix_spawnp(
-                &pid,
-                cmd[0],
-                NULL,
-                NULL,
-                const_cast<char *const *>(cmd),
-                new_env.is_empty() ? environ : new_env.data());
-        }
-    } else {
-        const char *cmd[args.size() + 1];
-        for (size_t i = 0; i < args.size(); i++) {
-            cmd[i] = args[i].to_str(env)->c_str();
-        }
-        cmd[args.size()] = nullptr;
-        auto program = args[0].to_str(env);
-        result = posix_spawnp(
-            &pid,
-            program->c_str(),
-            NULL,
-            NULL,
-            const_cast<char *const *>(cmd),
-            new_env.is_empty() ? environ : new_env.data());
-    }
-
-    if (result != 0) {
-// MacOS posix_spawnp(2) can return a non-zero value without setting errno.
-#ifdef __APPLE__
-        env->raise_errno(result);
-#endif
-        env->raise_errno();
-    }
-
-    return Value::integer(pid);
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_process_spawn(env, &args, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value KernelModule::this_method(Env *env) {

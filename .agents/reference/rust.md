@@ -737,6 +737,9 @@ boundary.
 - `src/ioutil.rs` parses IO mode strings such as `"r+b:UTF-8:EUC-JP"` into
   open flags, binary or text mode, and the byte ranges of the encoding
   names. The bridge looks up the encodings and raises for invalid modes.
+- `src/process_module.rs` implements `Kernel#spawn` and `Process.spawn`. It
+  builds argv and envp in malloc buffers and calls `posix_spawnp`, using
+  `/bin/sh -c` when the command string has quotes, `$`, or redirection.
 - `ENV` is a plain object whose methods live in `src/env.rb`. They call one
   private primitive, `ENV.__env`, which `src/env_object.rs` implements over
   `getenv`, `setenv`, `unsetenv`, and `environ`, rejecting names and values
