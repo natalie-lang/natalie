@@ -757,6 +757,13 @@ boundary.
 - `Symbol#succ`, the case methods, `casecmp`, `casecmp?`, `end_with?`, and
   `length` are Ruby in `src/symbol.rb` over `Symbol#to_s`. `start_with?` stays
   native because a Regexp prefix must set the caller's `$~`.
+- `IO::Buffer` is Ruby in `src/io/buffer.rb` over `IO::Buffer.__buffer` and
+  `IO::Buffer#__buffer`, implemented in `src/io_buffer_object.rs`. The C++
+  `IoBufferObject` only embeds an `IoBufferState` (base, size, flags, source)
+  for the collector and calls Rust to release it. `get_value` and `set_value`
+  go through `String#unpack1` and `Array#pack`. Prelude class bodies run in
+  alphabetical file order, so `src/io/buffer.rb` can't use methods defined in
+  later files such as `numeric.rb` or `kernel.rb` at load time.
 - `ENV` is a plain object whose methods live in `src/env.rb`. They call one
   private primitive, `ENV.__env`, which `src/env_object.rs` implements over
   `getenv`, `setenv`, `unsetenv`, and `environ`, rejecting names and values

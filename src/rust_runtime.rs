@@ -29,6 +29,7 @@ mod gc;
 mod hash_object;
 mod iclass_object;
 mod instance_variables;
+mod io_buffer_object;
 mod ioutil;
 mod integer_methods;
 mod kernel_module;

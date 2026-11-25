@@ -487,6 +487,7 @@ file 'build/rust_runtime.rs.o' => %w[
        src/hash_object.rs
        src/iclass_object.rs
        src/instance_variables.rs
+       src/io_buffer_object.rs
        src/ioutil.rs
        src/integer_methods.rs
        src/kernel_module.rs
