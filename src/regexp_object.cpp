@@ -328,6 +328,8 @@ enum class PatternError : uint8_t {
     UnicodeEscape,
     HexEscape,
     ShortEscape,
+    BinarySource,
+    BinaryUnicodeEscape,
 };
 
 static const char *pattern_error_message(PatternError error) {
@@ -342,6 +344,10 @@ static const char *pattern_error_message(PatternError error) {
         return "invalid hex escape";
     case PatternError::ShortEscape:
         return "too short escape sequence";
+    case PatternError::BinarySource:
+        return "/.../n has a non escaped non ASCII character in non ASCII-8BIT script";
+    case PatternError::BinaryUnicodeEscape:
+        return "incompatible character encoding";
     default:
         TM_UNREACHABLE();
     }
@@ -358,11 +364,12 @@ extern "C" Rust::Status nat_rust_regexp_pattern_error(Env *env, const StringObje
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_regexp_snapshot(const StringObject *pattern, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_regexp_snapshot(const StringObject *pattern, EncodingObject *encoding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
-        if (pattern->is_frozen())
+        const bool change_encoding = encoding && encoding != pattern->encoding();
+        if (pattern->is_frozen() && !change_encoding)
             return reinterpret_cast<uintptr_t>(pattern);
-        auto *snapshot = StringObject::create(*pattern);
+        auto *snapshot = change_encoding ? StringObject::create(pattern->string(), encoding) : StringObject::create(*pattern);
         snapshot->freeze();
         return reinterpret_cast<uintptr_t>(snapshot);
     },
@@ -371,6 +378,10 @@ extern "C" Rust::Status nat_rust_regexp_snapshot(const StringObject *pattern, st
 
 extern "C" bool nat_rust_regexp_pattern_is_ascii(const StringObject *pattern) noexcept {
     return pattern->is_ascii_only();
+}
+
+extern "C" EncodingObject *nat_rust_regexp_ascii_encoding(bool binary) noexcept {
+    return EncodingObject::get(binary ? Encoding::ASCII_8BIT : Encoding::US_ASCII);
 }
 
 extern "C" Rust::Status nat_rust_onig_compile_regexp(Env *env, const StringObject *pattern, const OnigUChar *start, const OnigUChar *end, int options, EncodingObject *encoding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {

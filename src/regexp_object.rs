@@ -16,6 +16,8 @@ enum PatternError {
     UnicodeEscape,
     HexEscape,
     ShortEscape,
+    BinarySource,
+    BinaryUnicodeEscape,
 }
 
 struct PatternOutput(*mut u8);
@@ -69,8 +71,20 @@ fn hex_digit(byte: u8) -> Option<u32> {
     }
 }
 
+struct PatternEncoding {
+    fixed: bool,
+    non_ascii_unicode: bool,
+}
+
+impl PatternEncoding {
+    fn record_unicode(&mut self, character: char) {
+        self.non_ascii_unicode |= !character.is_ascii();
+        self.fixed |= !character.is_ascii();
+    }
+}
+
 fn prepare_unicode_list(
-    input: &mut impl Iterator<Item = u8>, output: &mut PatternOutput, fixed_encoding: &mut bool,
+    input: &mut impl Iterator<Item = u8>, output: &mut PatternOutput, encoding: &mut PatternEncoding,
 ) -> Result<(), PatternError> {
     let mut next = input.next();
     loop {
@@ -92,7 +106,7 @@ fn prepare_unicode_list(
             return Err(PatternError::UnicodeList);
         }
         let character = char::from_u32(codepoint).ok_or(PatternError::UnicodeRange)?;
-        *fixed_encoding |= !character.is_ascii();
+        encoding.record_unicode(character);
         output.push_codepoint(character);
 
         while matches!(next, Some(byte) if byte.is_ascii_whitespace() || byte == b'\x0b') {
@@ -107,35 +121,34 @@ fn prepare_unicode_list(
 }
 
 fn prepare_pattern(
-    bytes: &[u8], output: &mut PatternOutput, fixed_encoding: &mut bool,
+    bytes: &[u8], output: &mut PatternOutput, encoding: &mut PatternEncoding,
 ) -> Result<(), PatternError> {
-    let mut input = bytes.iter().copied();
-    while let Some(byte) = input.next() {
+    let mut input = bytes.iter();
+    while let Some(&byte) = input.next() {
         if byte != b'\\' {
-            *fixed_encoding |= !byte.is_ascii();
+            encoding.fixed |= !byte.is_ascii();
             output.push(byte);
             continue;
         }
-        let escape = input.next().ok_or(PatternError::ShortEscape)?;
+        let escape = *input.next().ok_or(PatternError::ShortEscape)?;
         if escape == b'u' {
-            let first = input.next().ok_or(PatternError::UnicodeEscape)?;
+            let first = *input.next().ok_or(PatternError::UnicodeEscape)?;
             if first == b'{' {
-                prepare_unicode_list(&mut input, output, fixed_encoding)?;
+                prepare_unicode_list(&mut input.by_ref().copied(), output, encoding)?;
                 continue;
             }
-            if !first.is_ascii_hexdigit() {
-                return Err(PatternError::UnicodeEscape);
-            }
+            let mut codepoint = hex_digit(first).ok_or(PatternError::UnicodeEscape)?;
             output.push(b'\\');
             output.push(b'u');
             output.push(first);
             let mut remaining = 3u8;
             while remaining != 0 {
-                let digit = input.next().filter(u8::is_ascii_hexdigit).ok_or(PatternError::UnicodeEscape)?;
+                let digit = *input.next().ok_or(PatternError::UnicodeEscape)?;
+                codepoint = (codepoint << 4) | hex_digit(digit).ok_or(PatternError::UnicodeEscape)?;
                 output.push(digit);
                 remaining = remaining.wrapping_sub(1);
             }
-            *fixed_encoding = true;
+            encoding.record_unicode(char::from_u32(codepoint).ok_or(PatternError::UnicodeRange)?);
             continue;
         }
 
@@ -143,12 +156,12 @@ fn prepare_pattern(
         output.push(escape);
         match escape {
             b'p' => {
-                *fixed_encoding = true;
-                if let Some(byte) = input.next() {
+                encoding.fixed = true;
+                if let Some(&byte) = input.next() {
                     output.push(byte);
                     if byte == b'{' {
                         // Onigmo needs a closing brace to report a bad property.
-                        for byte in input.by_ref().take_while(|byte| !matches!(*byte, b'}' | 0)) {
+                        for byte in input.by_ref().copied().take_while(|byte| !matches!(*byte, b'}' | 0)) {
                             output.push(byte);
                         }
                         output.push(b'}');
@@ -156,9 +169,17 @@ fn prepare_pattern(
                 }
             }
             b'x' => {
-                let digit = input.next().filter(u8::is_ascii_hexdigit).ok_or(PatternError::HexEscape)?;
-                output.push(digit);
-                *fixed_encoding = true;
+                let first = *input.next().ok_or(PatternError::HexEscape)?;
+                let mut byte = hex_digit(first).ok_or(PatternError::HexEscape)?;
+                output.push(first);
+                if let Some(&second) = input.clone().next() {
+                    if let Some(digit) = hex_digit(second) {
+                        input.next();
+                        output.push(second);
+                        byte = (byte << 4) | digit;
+                    }
+                }
+                encoding.fixed |= byte > 0x7f;
             }
             _ => {}
         }
@@ -172,7 +193,7 @@ struct PatternBuffer {
 }
 
 impl PatternBuffer {
-    fn prepare(input: &[u8], fixed_encoding: &mut bool) -> Result<Self, PatternError> {
+    fn prepare(input: &[u8], encoding: &mut PatternEncoding) -> Result<Self, PatternError> {
         // A one-digit codepoint and its delimiter can expand to a four-byte
         // hex escape. Reserve one more byte for an unclosed property.
         let capacity = input.len().checked_mul(2).and_then(|size| size.checked_add(1))
@@ -183,7 +204,7 @@ impl PatternBuffer {
         }
         let mut buffer = Self { start: bytes, end: bytes };
         let mut output = PatternOutput(bytes);
-        prepare_pattern(input, &mut output, fixed_encoding)?;
+        prepare_pattern(input, &mut output, encoding)?;
         buffer.end = output.0;
         Ok(buffer)
     }
@@ -237,26 +258,40 @@ unsafe extern "C" fn nat_rust_compile_regexp(
             return pattern_error(env, pattern, PatternError::AlreadyInitialized, native_exception);
         }
         let mut detail = 0;
-        let status = unsafe { nat_rust_regexp_snapshot(pattern, native_exception, &mut detail) };
-        let pattern = read_outcome(status, detail)? as *mut c_void;
+        let mut pattern = snapshot_pattern(pattern, null_mut(), native_exception)?;
         let length = unsafe { nat_rust_string_length(pattern) };
-        let mut fixed_encoding = options & FIXED_ENCODING != 0;
+        let mut pattern_encoding = PatternEncoding { fixed: options & FIXED_ENCODING != 0, non_ascii_unicode: false };
         let prepared = {
             let input = unsafe { &*core::ptr::slice_from_raw_parts(nat_rust_string_bytes(pattern), length) };
-            PatternBuffer::prepare(input, &mut fixed_encoding)
+            PatternBuffer::prepare(input, &mut pattern_encoding)
         }.or_else(|error| pattern_error(env, pattern, error, native_exception))?;
 
-        if fixed_encoding {
+        let no_encoding = options & NO_ENCODING != 0;
+        let source_encoding = unsafe { nat_rust_string_encoding(pattern) };
+        if no_encoding {
+            let binary = unsafe { nat_rust_regexp_ascii_encoding(true) };
+            if !unsafe { nat_rust_regexp_pattern_is_ascii(pattern) } {
+                if source_encoding != binary {
+                    return pattern_error(env, pattern, PatternError::BinarySource, native_exception);
+                }
+                pattern_encoding.fixed = true;
+            }
+            if pattern_encoding.non_ascii_unicode {
+                return pattern_error(env, pattern, PatternError::BinaryUnicodeEscape, native_exception);
+            }
+            let encoding = if pattern_encoding.fixed { binary } else { unsafe { nat_rust_regexp_ascii_encoding(false) } };
+            if source_encoding != encoding {
+                pattern = snapshot_pattern(pattern, encoding, native_exception)?;
+            }
+        }
+        if pattern_encoding.fixed {
             options |= FIXED_ENCODING;
         }
-        let mut engine_options = options & !(FIXED_ENCODING | NO_ENCODING);
+        let engine_options = options & !(FIXED_ENCODING | NO_ENCODING);
         let encoding = if !explicit_encoding.is_null() {
             explicit_encoding
-        } else if fixed_encoding && options & NO_ENCODING == 0 {
-            unsafe { nat_rust_string_encoding(pattern) }
-        } else if !unsafe { nat_rust_regexp_pattern_is_ascii(pattern) } {
-            engine_options |= FIXED_ENCODING;
-            unsafe { nat_rust_string_encoding(pattern) }
+        } else if !no_encoding && (pattern_encoding.fixed || !unsafe { nat_rust_regexp_pattern_is_ascii(pattern) }) {
+            source_encoding
         } else {
             null_mut()
         };
@@ -269,6 +304,14 @@ unsafe extern "C" fn nat_rust_compile_regexp(
         Ok(0)
     })();
     unsafe { write_outcome(outcome, payload) }
+}
+
+fn snapshot_pattern(
+    pattern: *mut c_void, encoding: *mut c_void, native_exception: *mut c_void,
+) -> RubyResult<*mut c_void> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_regexp_snapshot(pattern, encoding, native_exception, &mut detail) };
+    Ok(read_outcome(status, detail)? as *mut c_void)
 }
 
 fn pattern_error<T>(
@@ -328,9 +371,10 @@ extern "C" {
     fn nat_rust_string_length(string: *mut c_void) -> usize;
     fn nat_rust_string_encoding(string: *mut c_void) -> *mut c_void;
     fn nat_rust_regexp_snapshot(
-        pattern: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+        pattern: *mut c_void, encoding: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_regexp_pattern_is_ascii(pattern: *mut c_void) -> bool;
+    fn nat_rust_regexp_ascii_encoding(binary: bool) -> *mut c_void;
     fn nat_rust_regexp_pattern_error(
         env: *mut c_void, pattern: *mut c_void, error: PatternError, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;

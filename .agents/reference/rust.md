@@ -400,7 +400,9 @@ boundary.
   succeeds. Rust traces the pattern and releases the compiled engine.
 - Rust prepares and owns the temporary pattern buffer, selects compilation
   options and encoding, and installs the compiled state on success. The
-  native bridge snapshots the source and calls Onigmo.
+  native bridge snapshots the source and calls Onigmo. Rust distinguishes
+  ASCII escapes from high bytes in `/n` patterns, so the self-hosted compiler
+  receives the expected source encoding.
 - Rust selects MatchData groups and builds capture arrays, including slices
   with unmatched groups. `values_at` shares capture lookup and range
   normalization with `[]` and pads ranges in the result array. The native

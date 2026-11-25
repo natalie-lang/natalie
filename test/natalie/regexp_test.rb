@@ -380,6 +380,27 @@ describe 'regexp' do
       r.options.should == Regexp::FIXEDENCODING
     end
 
+    it 'distinguishes ASCII escapes from binary bytes in no-encoding patterns' do
+      ascii = Regexp.new('\x41\u0042', Regexp::NOENCODING)
+      ascii.source.encoding.should == Encoding::US_ASCII
+      ascii.encoding.should == Encoding::US_ASCII
+      ascii.options.should == Regexp::NOENCODING
+      ascii.match?('AB').should == true
+
+      binary = Regexp.new('\xFF', Regexp::NOENCODING)
+      binary.source.encoding.should == Encoding::BINARY
+      binary.encoding.should == Encoding::BINARY
+      binary.options.should == (Regexp::FIXEDENCODING | Regexp::NOENCODING)
+      binary.match?("\xff".b).should == true
+      Regexp.new(binary).source.encoding.should == Encoding::BINARY
+    end
+
+    it 'rejects Unicode characters in no-encoding patterns unless the input is binary' do
+      -> { Regexp.new('é', Regexp::NOENCODING) }.should raise_error(RegexpError, /non ASCII character/)
+      -> { Regexp.new('\u{e9}', Regexp::NOENCODING) }.should raise_error(RegexpError, /incompatible character encoding/)
+      Regexp.new('é'.b, Regexp::NOENCODING).source.encoding.should == Encoding::BINARY
+    end
+
     it 'recognizes character properties' do
       Regexp.new("\\p{L}").should be_an_instance_of(Regexp)
       Regexp.new("\\p{Arabic}").should be_an_instance_of(Regexp)

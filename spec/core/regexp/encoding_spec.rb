@@ -61,8 +61,6 @@ describe "Regexp#encoding" do
   end
 
   it "allows otherwise invalid characters if NOENCODING is specified" do
-    NATFIXME 'Encoding', exception: SpecFailedException do
-      Regexp.new('([\x00-\xFF])', Regexp::IGNORECASE | Regexp::NOENCODING).encoding.should == Encoding::BINARY
-    end
+    Regexp.new('([\x00-\xFF])', Regexp::IGNORECASE | Regexp::NOENCODING).encoding.should == Encoding::BINARY
   end
 end
