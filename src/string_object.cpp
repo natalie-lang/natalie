@@ -2634,42 +2634,6 @@ Value StringObject::rstrip_in_place(Env *env) {
     return trim_string(env, this, TrimSide::Right, true);
 }
 
-// This implements checking the case-fold options passed into arguments like
-// downcase, upcase, casecmp, etc and sets a bitfield enum.
-uint8_t StringObject::check_case_options(Env *env, Value arg1, Value arg2, bool downcase) {
-    SymbolObject *turk = "turkic"_s;
-    SymbolObject *lith = "lithuanian"_s;
-    // return for zero arg case
-    if (arg1.is_nil() && arg2.is_nil())
-        return CaseMapFull;
-    // two arg case only accepts turkic and lithuanian (in either order)
-    if (!arg1.is_nil() && !arg2.is_nil()) {
-        if ((arg1 == turk && arg2 == lith) || (arg1 == lith && arg2 == turk)) {
-            return CaseMapTurkicAzeri | CaseMapLithuanian;
-        } else {
-            // any other pair of arguments is an error
-            env->raise("ArgumentError", "invalid option");
-        }
-    }
-    // acceptable symbols as options: [turkic lithuanian ascii fold]
-    if (arg1 == "ascii"_s) {
-        return CaseMapAscii;
-    } else if (arg1 == "fold"_s) {
-        if (downcase) {
-            return CaseMapFold;
-        } else {
-            env->raise("ArgumentError", "option :fold only allowed for downcasing");
-        }
-    } else if (arg1 == turk) {
-        return CaseMapTurkicAzeri;
-    } else if (arg1 == lith) {
-        return CaseMapLithuanian;
-    } else {
-        env->raise("ArgumentError", "invalid option");
-    }
-    return CaseMapFull;
-}
-
 // TODO: It is probably more efficient to do the cmp inline so that the
 // entire StringObject does not need to be downcased.
 Value StringObject::casecmp(Env *env, Value other) {
@@ -2711,77 +2675,139 @@ Value StringObject::is_casecmp(Env *env, Value other) {
     return Value::False();
 }
 
-StringObject *StringObject::capitalize(Env *env, Optional<Value> arg1, Optional<Value> arg2) {
-    assert_compatible_encoding_for_operation(env);
-    auto flags = check_case_options(env, arg1, arg2);
-    auto str = StringObject::create("", m_encoding);
-    bool first_char = true;
-    nat_int_t result[3] = {};
-    uint8_t length = 0;
-    for (StringView c : *this) {
-        nat_int_t codepoint = m_encoding->decode_codepoint(c);
-        if (first_char)
-            length = EncodingObject::codepoint_to_titlecase(codepoint, result, flags);
-        else
-            length = EncodingObject::codepoint_to_lowercase(codepoint, result, flags);
-        for (uint8_t i = 0; i < length; i++)
-            str->append(m_encoding->encode_codepoint(result[i]));
-        first_char = false;
-    }
-    return str;
+// Keep these tags in sync with string_object.rs.
+enum class StringCase : uint8_t {
+    Upper,
+    Lower,
+    Title,
+    Swap,
+};
+
+enum class CaseOptionError : uint8_t {
+    Invalid,
+    InvalidSecond,
+    TooMany,
+    Fold,
+};
+
+extern "C" Rust::Status nat_rust_convert_string_case(Env *, StringObject *, uint64_t, uint64_t, uint8_t, StringCase, bool, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" uint8_t nat_rust_string_case_option(uint64_t argument) noexcept {
+    auto value = nat_llvm_unpack(argument);
+    if (!value.is_symbol())
+        return 0;
+    const auto &name = value.as_symbol()->string();
+    if (name == "ascii")
+        return CaseMapAscii;
+    if (name == "turkic")
+        return CaseMapTurkicAzeri;
+    if (name == "lithuanian")
+        return CaseMapLithuanian;
+    if (name == "fold")
+        return CaseMapFold;
+    return 0;
 }
 
-Value StringObject::capitalize_in_place(Env *env, Optional<Value> arg1, Optional<Value> arg2) {
-    assert_not_frozen(env);
-
-    auto copy = capitalize(env, arg1, arg2);
-    if (*this == *copy) {
-        return Value::nil();
-    }
-    *this = *copy;
-    return this;
-}
-
-StringObject *StringObject::downcase(Env *env, Optional<Value> arg1, Optional<Value> arg2) {
-    assert_compatible_encoding_for_operation(env);
-    auto flags = check_case_options(env, arg1, arg2, true);
-    auto str = StringObject::create("", m_encoding);
-    nat_int_t result[3] = {};
-    for (StringView c : *this) {
-        auto codepoint = m_encoding->decode_codepoint(c);
-        if (flags & CaseMapAscii) {
-            EncodingObject::codepoint_to_lowercase(codepoint, result, flags);
-            str->append(m_encoding->encode_codepoint(result[0]));
-        } else if ((flags & CaseMapFold || flags & CaseMapLithuanian) && !(flags & CaseMapTurkicAzeri)) {
-            auto result = EncodingObject::casefold_full(codepoint);
-            if (result.is_array()) {
-                for (auto item : *result.as_array()) {
-                    str->append(m_encoding->encode_codepoint(item.integer().to_nat_int_t()));
-                }
-            } else if (result.is_integer()) {
-                str->append(m_encoding->encode_codepoint(result.integer().to_nat_int_t()));
-            } else {
-                str->append(m_encoding->encode_codepoint(codepoint));
-            }
-        } else {
-            auto length = EncodingObject::codepoint_to_lowercase(codepoint, result, flags);
-            for (uint8_t i = 0; i < length; i++)
-                str->append(m_encoding->encode_codepoint(result[i]));
+extern "C" Rust::Status nat_rust_string_case_option_error(Env *env, CaseOptionError error, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        switch (error) {
+        case CaseOptionError::Invalid:
+            env->raise("ArgumentError", "invalid option");
+        case CaseOptionError::InvalidSecond:
+            env->raise("ArgumentError", "invalid second option");
+        case CaseOptionError::TooMany:
+            env->raise("ArgumentError", "too many options");
+        case CaseOptionError::Fold:
+            env->raise("ArgumentError", "option :fold only allowed for downcasing");
         }
-    }
-    return str;
+        TM_UNREACHABLE();
+    },
+        native_exception, payload);
 }
 
-Value StringObject::downcase_in_place(Env *env, Optional<Value> arg1, Optional<Value> arg2) {
-    assert_not_frozen(env);
+extern "C" bool nat_rust_string_case_is_byte_encoding(const EncodingObject *encoding, bool ascii) noexcept {
+    if (ascii)
+        return encoding->num() == Encoding::UTF_8 || (encoding->is_single_byte_encoding() && encoding->is_ascii_compatible());
+    return encoding->num() == Encoding::ASCII_8BIT || encoding->num() == Encoding::US_ASCII;
+}
 
-    StringObject *copy = duplicate(env).as_string();
-    *this = *downcase(env, arg1, arg2);
+static OnigCaseFoldType onig_case_flags(StringCase operation, uint8_t flags) {
+    OnigCaseFoldType result = 0;
+    if (operation == StringCase::Title)
+        result |= ONIGENC_CASE_TITLECASE;
+    if (operation != StringCase::Lower)
+        result |= ONIGENC_CASE_UPCASE;
+    if (operation == StringCase::Swap || operation == StringCase::Lower)
+        result |= ONIGENC_CASE_DOWNCASE;
+    if (flags & CaseMapAscii)
+        result |= ONIGENC_CASE_ASCII_ONLY;
+    if (flags & CaseMapTurkicAzeri)
+        result |= ONIGENC_CASE_FOLD_TURKISH_AZERI;
+    if (flags & CaseMapLithuanian)
+        result |= ONIGENC_CASE_FOLD_LITHUANIAN;
+    if (flags & CaseMapFold)
+        result = (result & ~ONIGENC_CASE_DOWNCASE) | ONIGENC_CASE_FOLD;
+    return result;
+}
 
-    if (*this == *copy) {
-        return Value::nil();
-    }
-    return this;
+extern "C" Rust::Status nat_rust_map_string_case_character(Env *env, StringObject *string, size_t *offset, StringCase operation, uint8_t flags, unsigned char *out, size_t capacity, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&]() -> uint64_t {
+        auto [valid, view] = string->next_char_result(offset);
+        if (!valid || view.is_empty())
+            env->raise("ArgumentError", "input string invalid");
+        *offset = view.offset() + view.size();
+
+        auto *encoding = string->encoding();
+        const auto onig_encoding = RegexpObject::ruby_encoding_to_onig_encoding(encoding);
+        const auto *bytes = reinterpret_cast<const unsigned char *>(string->c_str() + view.offset());
+        if (((flags & CaseMapAscii) && encoding->decode_codepoint(view) >= 128)
+            || (onig_encoding == ONIG_ENCODING_ASCII && (view.size() != 1 || bytes[0] >= 128))) {
+            if (view.size() > capacity)
+                abort();
+            memcpy(out, bytes, view.size());
+            return view.size();
+        }
+        auto options = onig_case_flags(operation, flags);
+        auto end = bytes + view.size();
+        auto written = onig_encoding->case_map(&options, &bytes, end, out, out + capacity, onig_encoding);
+        if (written < 0)
+            env->raise("ArgumentError", "input string invalid");
+        return static_cast<uint64_t>(written);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_append_string_bytes(StringObject *output, const char *bytes, size_t length, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        output->append(bytes, length);
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+static Value convert_string_case(Env *env, StringObject *string, Optional<Value> first, Optional<Value> second, StringCase operation, bool inplace) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    const uint8_t count = second ? 2 : first ? 1
+                                             : 0;
+    auto status = nat_rust_convert_string_case(env, string, nat_llvm_pack(first.value_or(Value::nil())), nat_llvm_pack(second.value_or(Value::nil())), count, operation, inplace, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
+StringObject *StringObject::capitalize(Env *env, Optional<Value> first, Optional<Value> second) {
+    return convert_string_case(env, this, first, second, StringCase::Title, false).as_string();
+}
+
+Value StringObject::capitalize_in_place(Env *env, Optional<Value> first, Optional<Value> second) {
+    return convert_string_case(env, this, first, second, StringCase::Title, true);
+}
+
+StringObject *StringObject::downcase(Env *env, Optional<Value> first, Optional<Value> second) {
+    return convert_string_case(env, this, first, second, StringCase::Lower, false).as_string();
+}
+
+Value StringObject::downcase_in_place(Env *env, Optional<Value> first, Optional<Value> second) {
+    return convert_string_case(env, this, first, second, StringCase::Lower, true);
 }
 
 Value StringObject::dump(Env *env) {
@@ -2850,55 +2876,20 @@ Value StringObject::dump(Env *env) {
     return StringObject::create(std::move(out), result_encoding);
 }
 
-StringObject *StringObject::upcase(Env *env, Optional<Value> arg1, Optional<Value> arg2) {
-    assert_compatible_encoding_for_operation(env);
-    auto flags = check_case_options(env, arg1, arg2);
-    auto str = StringObject::create("", m_encoding);
-    nat_int_t result[3] = {};
-    for (StringView c : *this) {
-        auto codepoint = m_encoding->decode_codepoint(c);
-        auto length = EncodingObject::codepoint_to_uppercase(codepoint, result, flags);
-        for (uint8_t i = 0; i < length; i++)
-            str->append(m_encoding->encode_codepoint(result[i]));
-    }
-    return str;
+StringObject *StringObject::upcase(Env *env, Optional<Value> first, Optional<Value> second) {
+    return convert_string_case(env, this, first, second, StringCase::Upper, false).as_string();
 }
 
-Value StringObject::upcase_in_place(Env *env, Optional<Value> arg1, Optional<Value> arg2) {
-    assert_not_frozen(env);
-
-    StringObject *copy = duplicate(env).as_string();
-    *this = *upcase(env, arg1, arg2);
-
-    if (*this == *copy) {
-        return Value::nil();
-    }
-    return this;
+Value StringObject::upcase_in_place(Env *env, Optional<Value> first, Optional<Value> second) {
+    return convert_string_case(env, this, first, second, StringCase::Upper, true);
 }
 
-StringObject *StringObject::swapcase(Env *env, Optional<Value> arg1, Optional<Value> arg2) {
-    assert_compatible_encoding_for_operation(env);
-    auto flags = check_case_options(env, arg1, arg2);
-    auto str = StringObject::create("", m_encoding);
-    nat_int_t result[SPECIAL_CASE_UPPER_MAX_SIZE] = {};
-    for (StringView c : *this) {
-        auto codepoint = m_encoding->decode_codepoint(c);
-        auto length = EncodingObject::codepoint_to_swapcase(codepoint, result, flags);
-        for (uint8_t i = 0; i < length; i++)
-            str->append(m_encoding->encode_codepoint(result[i]));
-    }
-    return str;
+StringObject *StringObject::swapcase(Env *env, Optional<Value> first, Optional<Value> second) {
+    return convert_string_case(env, this, first, second, StringCase::Swap, false).as_string();
 }
 
-Value StringObject::swapcase_in_place(Env *env, Optional<Value> arg1, Optional<Value> arg2) {
-    assert_not_frozen(env);
-
-    StringObject *copy = duplicate(env).as_string();
-    *this = *swapcase(env, arg1, arg2);
-    if (*this == *copy) {
-        return Value::nil();
-    }
-    return this;
+Value StringObject::swapcase_in_place(Env *env, Optional<Value> first, Optional<Value> second) {
+    return convert_string_case(env, this, first, second, StringCase::Swap, true);
 }
 
 Value StringObject::uplus(Env *env) {

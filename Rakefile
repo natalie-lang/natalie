@@ -234,8 +234,6 @@ desc 'Format C++ code with clang-format'
 task :format do
   sh 'find include src lib ' \
        "-type f -name '*.?pp' " \
-       '! -path src/encoding/casemap.cpp ' \
-       '! -path src/encoding/casefold.cpp ' \
        '-exec clang-format -i --style=file {} +'
   if Rake::Task.task_defined?('stree:write')
     Rake::Task['stree:write'].invoke

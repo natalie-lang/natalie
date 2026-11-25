@@ -378,6 +378,9 @@ boundary.
 - Rust drives the first-character operations `String#chr` and `String#ord`
   and writes reversed strings in character order. `String#reverse!` fills
   the replacement buffer directly before installing it on the receiver.
+- Rust validates case conversion options and assembles the result for
+  `capitalize`, `upcase`, `downcase`, `swapcase`, and their bang variants.
+  The bridge uses Onigmo's encoding-specific case tables.
 - Rust parses and intersects character selectors for `String#count`,
   `String#delete`, and `String#squeeze`. It keeps multibyte ranges as
   intervals and compacts output while traversing encoded characters.

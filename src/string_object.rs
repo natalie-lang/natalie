@@ -2368,6 +2368,158 @@ fn append_string_with_encoding(
     read_outcome(status, detail).map(|_| ())
 }
 
+// Keep these tags and option bits in sync with string_object.cpp.
+#[repr(u8)]
+#[derive(Clone, Copy)]
+#[allow(dead_code)]
+enum StringCase {
+    Upper,
+    Lower,
+    Title,
+    Swap,
+}
+
+#[repr(u8)]
+enum CaseOptionError {
+    Invalid,
+    InvalidSecond,
+    TooMany,
+    Fold,
+}
+
+const CASE_ASCII: u8 = 1;
+const CASE_TURKIC: u8 = 2;
+const CASE_LITHUANIAN: u8 = 4;
+const CASE_FOLD: u8 = 8;
+
+extern "C" {
+    fn nat_rust_string_case_option(argument: Value) -> u8;
+    fn nat_rust_string_case_option_error(
+        env: *mut c_void, error: CaseOptionError, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_string_case_is_byte_encoding(encoding: *mut c_void, ascii: bool) -> bool;
+    fn nat_rust_map_string_case_character(
+        env: *mut c_void, string: *mut c_void, offset: *mut usize, operation: StringCase, flags: u8,
+        out: *mut u8, capacity: usize, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_append_string_bytes(
+        output: *mut c_void, bytes: *const u8, length: usize, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+fn case_options(operation: StringCase, first: Value, second: Value, count: u8) -> Result<u8, CaseOptionError> {
+    if count == 0 {
+        return Ok(0);
+    }
+    let first = unsafe { nat_rust_string_case_option(first) };
+    if count == 2 {
+        let other_locale = match first {
+            CASE_TURKIC => CASE_LITHUANIAN,
+            CASE_LITHUANIAN => CASE_TURKIC,
+            _ => return Err(CaseOptionError::TooMany),
+        };
+        if unsafe { nat_rust_string_case_option(second) } != other_locale {
+            return Err(CaseOptionError::InvalidSecond);
+        }
+        return Ok(first | other_locale);
+    }
+    if first == 0 {
+        return Err(CaseOptionError::Invalid);
+    }
+    if first == CASE_FOLD && !matches!(operation, StringCase::Lower) {
+        return Err(CaseOptionError::Fold);
+    }
+    Ok(first)
+}
+
+fn map_ascii_case(byte: u8, operation: StringCase) -> u8 {
+    match operation {
+        StringCase::Upper | StringCase::Title => byte.to_ascii_uppercase(),
+        StringCase::Lower => byte.to_ascii_lowercase(),
+        StringCase::Swap if byte.is_ascii_lowercase() => byte.to_ascii_uppercase(),
+        StringCase::Swap => byte.to_ascii_lowercase(),
+    }
+}
+
+/// # Safety
+///
+/// The caller keeps the receiver and environment live across allocations and
+/// any warnings, and supplies writable outcome slots.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_convert_string_case(
+    env: *mut c_void, string: *mut c_void, first: Value, second: Value, count: u8, operation: StringCase,
+    inplace: bool, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut detail = 0;
+        let flags = match case_options(operation, first, second, count) {
+            Ok(flags) => flags,
+            Err(error) => {
+                let status = unsafe { nat_rust_string_case_option_error(env, error, native_exception, &mut detail) };
+                return read_value_outcome(status, detail);
+            }
+        };
+        if inplace {
+            let status = unsafe { nat_rust_prepare_string_trim(env, string, false, true, native_exception, &mut detail) };
+            read_outcome(status, detail)?;
+        }
+        let status = unsafe { nat_rust_prepare_string_trim(env, string, true, false, native_exception, &mut detail) };
+        read_outcome(status, detail)?;
+        let length = unsafe { nat_rust_string_length(string) };
+        let encoding = unsafe { nat_rust_string_encoding(string) };
+        let simple = matches!(operation, StringCase::Upper | StringCase::Lower);
+        let bytewise = (flags == 0 && unsafe { nat_rust_string_case_is_byte_encoding(encoding, false) })
+            || (flags == CASE_ASCII && simple && unsafe { nat_rust_string_case_is_byte_encoding(encoding, true) });
+        let mut position = 0;
+        let mut run_start = 0;
+        let mut output = Value::NIL;
+        let mut mapped = [0u8; 32];
+        while position < length {
+            let start = position;
+            let operation = if start != 0 && matches!(operation, StringCase::Title) { StringCase::Lower } else { operation };
+            let mapped_len = if bytewise {
+                let byte = unsafe { nat_rust_string_bytes(string).add(start).read() };
+                mapped[0] = map_ascii_case(byte, operation);
+                position = position.wrapping_add(1);
+                1
+            } else {
+                let status = unsafe {
+                    nat_rust_map_string_case_character(env, string, &mut position, operation, flags,
+                        mapped.as_mut_ptr(), mapped.len(), native_exception, &mut detail)
+                };
+                read_outcome(status, detail)? as usize
+            };
+            if mapped_len == position.wrapping_sub(start) && unsafe {
+                memcmp(nat_rust_string_bytes(string).add(start).cast(), mapped.as_ptr().cast(), mapped_len) == 0
+            } {
+                continue;
+            }
+            if output.is_nil() {
+                output = allocate_sized_string(0, encoding, native_exception)?.0;
+            }
+            let destination = output.to_bits() as *mut c_void;
+            append_string_span(env, destination, string, run_start, start.wrapping_sub(run_start), native_exception)?;
+            joined_string_size(env, unsafe { nat_rust_string_length(destination) }, mapped_len, native_exception)?;
+            let status = unsafe {
+                nat_rust_append_string_bytes(destination, mapped.as_ptr(), mapped_len, native_exception, &mut detail)
+            };
+            read_outcome(status, detail)?;
+            run_start = position;
+        }
+        if output.is_nil() {
+            return if inplace { Ok(Value::NIL) } else { copy_string_span(string, 0, length, native_exception) };
+        }
+        let destination = output.to_bits() as *mut c_void;
+        append_string_span(env, destination, string, run_start, length.wrapping_sub(run_start), native_exception)?;
+        if inplace {
+            let status = unsafe { nat_rust_replace_string_contents(env, string, destination, native_exception, &mut detail) };
+            return read_value_outcome(status, detail);
+        }
+        Ok(output)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
 // Keep these tags in sync with string_object.cpp.
 #[repr(u8)]
 #[derive(Clone, Copy)]

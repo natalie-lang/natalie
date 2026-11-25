@@ -3,6 +3,34 @@
 
 require_relative '../spec_helper'
 
+describe 'String case conversion' do
+  it 'maps supplementary Unicode letters and keeps uncased characters intact' do
+    '𐐨😀ß'.upcase.should == '𐐀😀SS'
+    '𐐀😀Σ'.downcase.should == '𐐨😀σ'
+    'ǳABC'.capitalize.should == 'ǲabc'
+  end
+
+  it 'honors the case table of the receiver encoding' do
+    'é'.encode('ISO-8859-1').upcase.bytes.should == [0xC9]
+    'ß'.encode('ISO-8859-1').swapcase(:ascii).bytes.should == [0xDF]
+    "\xE9".b.upcase.bytes.should == [0xE9]
+    input = 'Aア'.encode('Shift_JIS')
+    input.downcase(:ascii).bytes.should == [0x61, 0x83, 0x41]
+  end
+
+  it 'validates supplied options and distinguishes full conversion from ASCII conversion' do
+    -> { 'a'.downcase(nil) }.should raise_error(ArgumentError, 'invalid option')
+    -> { 'a'.downcase(:turkic, :ascii) }.should raise_error(ArgumentError, 'invalid second option')
+
+    input = "A\xFF".dup.force_encoding('UTF-8')
+    -> { input.downcase! }.should raise_error(ArgumentError, 'input string invalid')
+    input.bytes.should == [0x41, 0xFF]
+    input.downcase!(:ascii).should equal(input)
+    input.bytes.should == [0x61, 0xFF]
+    input.downcase!(:ascii).should == nil
+  end
+end
+
 describe 'String line splitting' do
   it 'keeps reading the original bytes and encoding after the receiver changes' do
     input = +"first\nsecond\nlast"

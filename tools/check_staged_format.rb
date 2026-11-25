@@ -26,7 +26,6 @@ paths.reject! { |path| path.match?(%r{\A(?:build|ext)/}) }
 ruby_files =
   paths.select { |path| path.match?(/\.(?:rb|rake|gemspec)\z/) || %w[Gemfile Rakefile bin/natalie].include?(path) }
 cpp_files = paths.select { |path| path.match?(/\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx)\z/) }
-cpp_files -= %w[src/encoding/casemap.cpp src/encoding/casefold.cpp]
 exit 0 if ruby_files.empty? && cpp_files.empty?
 
 configs =
