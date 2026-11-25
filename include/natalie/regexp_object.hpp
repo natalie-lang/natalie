@@ -100,17 +100,11 @@ public:
     EncodingObject *encoding() const;
     int options() const;
 
-    int options(Env *env) const {
-        assert_initialized(env);
-        return options();
-    }
+    int options(Env *) const;
 
     bool operator==(const RegexpObject &other) const;
 
-    bool casefold(Env *env) const {
-        assert_initialized(env);
-        return options() & RegexOpts::IgnoreCase;
-    }
+    bool casefold(Env *) const;
 
     long search(Env *env, const StringObject *string_obj, long start, OnigRegion *region, OnigOptionType options, bool reverse = false);
 

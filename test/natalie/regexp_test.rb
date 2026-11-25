@@ -1,6 +1,22 @@
 require_relative '../spec_helper'
 
 describe 'regexp' do
+  describe 'regexp queries' do
+    it 'looks up one last-match capture by name or index' do
+      /(?<first>a)(?<second>b)/ =~ 'ab'
+      Regexp.last_match(:first).should == 'a'
+      Regexp.last_match(-1).should == 'b'
+      Regexp.last_match(3).should be_nil
+      error =
+        begin
+          Regexp.last_match(0..1)
+        rescue TypeError => raised
+          raised
+        end
+      error.should be_an_instance_of(TypeError)
+    end
+  end
+
   describe 'regexp initialization' do
     it 'copies the compiled encoding and flags' do
       original = /abc/e

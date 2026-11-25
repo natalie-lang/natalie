@@ -57,6 +57,23 @@ int RegexpObject::options() const {
     return nat_rust_regexp_options(m_data);
 }
 
+extern "C" Rust::Status nat_rust_regexp_read_options(Env *, const void *, bool, std::exception_ptr *, uint64_t *) noexcept;
+
+static uint64_t read_regexp_options(Env *env, const void *state, bool casefold) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    const auto status = nat_rust_regexp_read_options(env, state, casefold, &native_exception, &payload);
+    return Rust::unwrap(status, payload, native_exception);
+}
+
+int RegexpObject::options(Env *env) const {
+    return static_cast<int>(read_regexp_options(env, m_data, false));
+}
+
+bool RegexpObject::casefold(Env *env) const {
+    return read_regexp_options(env, m_data, true);
+}
+
 extern "C" EncodingObject *nat_rust_regexp_encoding(const void *) noexcept;
 extern "C" bool nat_rust_regexp_fixed_encoding(const void *) noexcept;
 
@@ -148,11 +165,13 @@ OnigEncoding RegexpObject::ruby_encoding_to_onig_encoding(NonNullPtr<const Encod
     return ONIG_ENCODING_ASCII;
 }
 
+extern "C" Rust::Status nat_rust_regexp_last_match(Env *, Env *, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
+
 Value RegexpObject::last_match(Env *env, Optional<Value> ref) {
-    auto match = env->caller()->last_match();
-    if (ref && match.is_match_data())
-        return match.as_match_data()->ref(env, ref.value());
-    return match;
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    const auto status = nat_rust_regexp_last_match(env, env->caller(), nat_llvm_pack(ref.value_or(Value::nil())), ref.has_value(), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 extern "C" Rust::Status nat_rust_regexp_quote(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;

@@ -421,6 +421,8 @@ boundary.
   the result encoding before compiling the assembled pattern.
 - Rust compares Regexp source bytes, options, and encodings for both Regexp
   and MatchData. Regexp hashing uses the source and matching flags.
+- Rust reads Regexp options and resolves `Regexp.last_match` from the
+  caller's match state with the shared MatchData capture lookup.
 - Rust selects MatchData groups and builds capture arrays, including slices
   with unmatched groups. `values_at` shares capture lookup and range
   normalization with `[]` and pads ranges in the result array. The native

@@ -338,6 +338,14 @@ fn capture_key(
     single_capture(matched, length, capture_index(env, matched, key, native_exception)?, native_exception)
 }
 
+pub(crate) fn lookup_capture(
+    env: *mut c_void, matched: Value, key: Value, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let matched = matched.to_bits() as *const c_void;
+    let length = unsafe { nat_rust_match_capture_count(matched) };
+    capture_key(env, matched, length, key, native_exception)
+}
+
 fn required_capture_index(
     env: *mut c_void, matched: *const c_void, key: Value, native_exception: *mut c_void,
 ) -> RubyResult<usize> {

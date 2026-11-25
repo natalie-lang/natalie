@@ -1,9 +1,9 @@
 use crate::{
     args::nat_rust_argument_value,
     array_object::ArrayHandle,
-    env::nat_rust_env_set_last_match, nat_rust_visit_cell, read_outcome, read_value_outcome,
+    env::{nat_rust_env_last_match, nat_rust_env_set_last_match}, nat_rust_visit_cell, read_outcome, read_value_outcome,
     hash_object::{create_hash, store_pair},
-    match_data_object::first_capture_begin,
+    match_data_object::{first_capture_begin, lookup_capture},
     object::nat_rust_value_is_frozen,
     string_object::{coerce_string_index, regexp_start_byte}, write_outcome, write_value_outcome,
     Block, RubyResult, Status, Value,
@@ -504,6 +504,41 @@ unsafe extern "C" fn nat_rust_regexp_pattern(state: *const RegexpState) -> *cons
 #[no_mangle]
 unsafe extern "C" fn nat_rust_regexp_options(state: *const RegexpState) -> c_int {
     unsafe { (*state).options }
+}
+
+/// # Safety
+///
+/// The state and environment refer to live native objects.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_regexp_read_options(
+    env: *mut c_void, state: *const RegexpState, casefold: bool, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let state = unsafe { &*state };
+    let outcome = if state.compiled.is_null() {
+        pattern_error(env, null_mut(), PatternError::Uninitialized, native_exception)
+    } else if casefold {
+        Ok(u64::from(state.options & IGNORE_CASE != 0))
+    } else {
+        Ok(state.options as u64)
+    };
+    unsafe { write_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// Both environments and the optional key stay live through capture lookup.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_regexp_last_match(
+    env: *mut c_void, caller: *mut c_void, key: Value, supplied: bool,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let matched = unsafe { nat_rust_env_last_match(caller, null_mut()) };
+    let outcome = if supplied && !matched.is_nil() {
+        lookup_capture(env, matched, key, native_exception)
+    } else {
+        Ok(matched)
+    };
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 fn regexp_encoding(state: &RegexpState) -> *mut c_void {
