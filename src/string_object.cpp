@@ -1524,9 +1524,34 @@ extern "C" Rust::Status nat_rust_invalid_replacement_name(Env *env, std::excepti
         native_exception, payload);
 }
 
-Value StringObject::to_c(Env *env) {
-    assert_ascii_compatible_encoding(env);
-    return KernelModule::Complex(env, this, false, true);
+extern "C" Rust::Status nat_rust_string_to_complex(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
+Rust::Status StringObject::to_c_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 0);
+        return nat_rust_string_to_complex(env, nat_llvm_pack(self), native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_complex_parse_error(Env *env, uint64_t input, bool null_byte, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        if (null_byte)
+            env->raise("ArgumentError", "string contains null byte");
+        env->raise("ArgumentError", "invalid value for convert(): {}", nat_llvm_unpack(input).inspected(env));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_complex_polar(Env *env, uint64_t magnitude, uint64_t angle, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto complex = GlobalEnv::the()->Object()->const_get(env, "Complex"_s);
+        Rust::CheckedExit exit;
+        auto result = complex.send(env, "polar"_s, Args { nat_llvm_unpack(magnitude), nat_llvm_unpack(angle) }, nullptr, &exit);
+        *payload = exit.status == Rust::Status::Ok ? nat_llvm_pack(result) : exit.payload;
+        return exit.status;
+    },
+        native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_parse_string_float(Env *, const StringObject *, bool, std::exception_ptr *, uint64_t *) noexcept;

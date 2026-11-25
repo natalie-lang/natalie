@@ -589,8 +589,11 @@ boundary.
   components. Rust initializes, copies, and traces the fields, and both
   the checked accessors and Rational coercion read the same payload.
 - `Kernel.Complex` normalizes both arguments in Rust, validates `to_c`
-  results, and uses checked dispatch for Numeric callbacks. String
-  arguments use the shared native parser before normalization.
+  results, and uses checked dispatch for Numeric callbacks. It shares
+  Rust's Complex text parser with `String#to_c`. The strict path checks
+  the whole string, and the prefix path retains the last complete
+  expression. Both use the existing Integer, Float, and Rational
+  conversion machinery for components.
 - Integer string conversion and inspection render tagged values and bignum
   magnitudes in Rust. Power-of-two radices group bits directly. Other
   radices divide a scratch copy into multi-digit chunks, preserving zeros

@@ -1,5 +1,6 @@
 use crate::{
-    args::{nat_rust_argument_value, Args, ArgsSource}, array_object::ArrayHandle, array_storage::{range_width, resolve_index},
+    args::{nat_rust_argument_value, Args, ArgsSource}, box_complex,
+    float_object::{box_float, float_operand}, rational_object::rational_parts, array_object::ArrayHandle, array_storage::{range_width, resolve_index},
     env::{caller_environment, nat_rust_env_set_last_match},
     hash_object::nat_rust_hash_ref,
     match_data_object::{capture, last_capture, lookup_capture, lookup_capture_span, nat_rust_match_named_count, nat_rust_match_subject, surrounding_capture, CaptureSpan},
@@ -2583,6 +2584,28 @@ fn box_float_text(text: *const u8, native_exception: *mut c_void) -> RubyResult<
     read_value_outcome(status, detail)
 }
 
+fn box_float_span(text: &NumericText, (start, end): (usize, usize), native_exception: *mut c_void) -> RubyResult<Value> {
+    if !text.separates_digits && end == text.length {
+        return box_float_text(unsafe { text.bytes.add(start) }, native_exception);
+    }
+
+    let mut scratch = [0u8; 128];
+    let length = end.wrapping_sub(start);
+    if length < scratch.len() {
+        normalize_float_text(text.bytes, start, end, scratch.as_mut_ptr());
+        return box_float_text(scratch.as_ptr(), native_exception);
+    }
+
+    let output = unsafe { realloc(null_mut(), length.wrapping_add(1)) };
+    if output.is_null() {
+        unsafe { abort() };
+    }
+    normalize_float_text(text.bytes, start, end, output.cast());
+    let result = box_float_text(output.cast(), native_exception);
+    unsafe { free(output) };
+    result
+}
+
 /// # Safety
 ///
 /// The environment, receiver and both writable outcome slots must be live
@@ -2603,25 +2626,7 @@ unsafe extern "C" fn nat_rust_parse_string_float(
             return if strict { Ok(Value::NIL) } else { box_float_text(c"0".as_ptr().cast(), native_exception) };
         };
 
-        if !text.separates_digits && end == text.length {
-            return box_float_text(unsafe { text.bytes.add(start) }, native_exception);
-        }
-
-        let mut scratch = [0u8; 128];
-        let length = end.wrapping_sub(start);
-        if length < scratch.len() {
-            normalize_float_text(text.bytes, start, end, scratch.as_mut_ptr());
-            return box_float_text(scratch.as_ptr(), native_exception);
-        }
-
-        let output = unsafe { realloc(null_mut(), length.wrapping_add(1)) };
-        if output.is_null() {
-            unsafe { abort() };
-        }
-        normalize_float_text(text.bytes, start, end, output.cast());
-        let result = box_float_text(output.cast(), native_exception);
-        unsafe { free(output) };
-        result
+        box_float_span(&text, (start, end), native_exception)
     })();
     unsafe { write_value_outcome(outcome, payload) }
 }
@@ -2641,6 +2646,20 @@ struct RationalDecimal {
 }
 
 impl NumericText {
+    fn exponent_value(&self, mut offset: usize, negative: bool) -> Option<i64> {
+        let mut exponent = 0i64;
+        while offset < self.offset {
+            let byte = self.byte_at(offset);
+            if byte != b'_' {
+                let digit = i64::from(byte.wrapping_sub(b'0'));
+                let digit = if negative { digit.wrapping_neg() } else { digit };
+                exponent = exponent.checked_mul(10)?.checked_add(digit)?;
+            }
+            offset = offset.wrapping_add(1);
+        }
+        Some(exponent)
+    }
+
     fn scan_rational_decimal(&mut self) -> Option<RationalDecimal> {
         let start = self.offset;
         let whole = self.scan_digits(10);
@@ -2664,17 +2683,7 @@ impl NumericText {
                 self.skip_sign();
                 let start = self.offset;
                 self.scan_digits(10);
-                let negative = next == b'-';
-                let mut offset = start;
-                while offset < self.offset {
-                    let byte = self.byte_at(offset);
-                    if byte != b'_' {
-                        let digit = i64::from(byte.wrapping_sub(b'0'));
-                        let digit = if negative { digit.wrapping_neg() } else { digit };
-                        exponent = exponent.and_then(|value| value.checked_mul(10)?.checked_add(digit));
-                    }
-                    offset = offset.wrapping_add(1);
-                }
+                exponent = self.exponent_value(start, next == b'-');
             }
         }
 
@@ -2770,6 +2779,269 @@ unsafe extern "C" fn nat_rust_parse_string_rational(
 ) -> Status {
     let outcome = box_rational_text(env, string, strict, quiet, native_exception);
     unsafe { write_value_outcome(outcome, payload) }
+}
+
+enum ComplexNumberKind {
+    Integer,
+    Float,
+    Fraction(RationalDecimal),
+}
+
+struct ComplexNumber {
+    start: usize,
+    end: usize,
+    negative: bool,
+    decimal: RationalDecimal,
+    kind: ComplexNumberKind,
+}
+
+enum ComplexPart {
+    Unit(Value),
+    Number(ComplexNumber),
+}
+
+enum ComplexForm {
+    Real,
+    Imaginary,
+    Cartesian,
+    Polar,
+}
+
+fn imaginary_unit(byte: u8) -> bool {
+    matches!(byte, b'i' | b'I' | b'j' | b'J')
+}
+
+impl NumericText {
+    fn scan_complex_unit(&mut self) -> Option<ComplexPart> {
+        let sign = self.current();
+        let signed = matches!(sign, b'+' | b'-');
+        let unit = self.offset.wrapping_add(usize::from(signed));
+        if !imaginary_unit(self.byte_at(unit)) {
+            return None;
+        }
+        self.offset = unit.wrapping_add(1);
+        Some(ComplexPart::Unit(Value::from_fixnum(if sign == b'-' { -1 } else { 1 })))
+    }
+
+    fn scan_complex_number(&mut self, allow_incomplete_exponent_sign: bool) -> Option<ComplexPart> {
+        let start = self.offset;
+        let negative = self.current() == b'-';
+        self.skip_sign();
+        let coefficient_start = self.offset;
+        let whole = self.scan_digits(10);
+        let point = self.current() == b'.' && self.byte_at(self.offset.wrapping_add(1)).is_ascii_digit();
+        let fraction = if point {
+            self.offset = self.offset.wrapping_add(1);
+            self.scan_digits(10)
+        } else {
+            0
+        };
+        if whole == 0 && fraction == 0 {
+            return None;
+        }
+        let coefficient_end = self.offset;
+        let mut exponent = Some(0i64);
+        let mut float = point;
+        if matches!(self.current(), b'e' | b'E') {
+            let exponent_mark = self.offset;
+            self.offset = self.offset.wrapping_add(1);
+            let negative_exponent = self.current() == b'-';
+            let signed = self.skip_sign();
+            let digits_start = self.offset;
+            if self.scan_digits(10) != 0 {
+                exponent = self.exponent_value(digits_start, negative_exponent);
+                float = true;
+            } else {
+                // A prefix can retain a Float before an incomplete signed exponent,
+                // but the incomplete exponent disqualifies a polar angle.
+                if signed && !allow_incomplete_exponent_sign {
+                    return None;
+                }
+                float |= signed;
+                self.offset = exponent_mark;
+            }
+        }
+
+        let decimal = RationalDecimal {
+            start: coefficient_start,
+            end: coefficient_end,
+            digits: whole.wrapping_add(fraction),
+            scale: exponent.and_then(|value| value.checked_sub(fraction as i64)),
+        };
+        let kind = if self.current() == b'/' && self.byte_at(self.offset.wrapping_add(1)).is_ascii_digit() {
+            self.offset = self.offset.wrapping_add(1);
+            let start = self.offset;
+            let digits = self.scan_digits(10);
+            ComplexNumberKind::Fraction(RationalDecimal { start, end: self.offset, digits, scale: Some(0) })
+        } else if float {
+            ComplexNumberKind::Float
+        } else {
+            ComplexNumberKind::Integer
+        };
+        Some(ComplexPart::Number(ComplexNumber { start, end: self.offset, negative, decimal, kind }))
+    }
+
+    fn scan_complex(&mut self) -> Option<(ComplexPart, Option<ComplexPart>, ComplexForm)> {
+        self.skip_space();
+        if let Some(unit) = self.scan_complex_unit() {
+            return Some((unit, None, ComplexForm::Imaginary));
+        }
+        let first = self.scan_complex_number(true)?;
+        let separator = self.current();
+        let checkpoint = self.offset;
+        let second = match separator {
+            b'i' | b'I' | b'j' | b'J' => {
+                self.offset = self.offset.wrapping_add(1);
+                return Some((first, None, ComplexForm::Imaginary));
+            }
+            b'@' => {
+                self.offset = self.offset.wrapping_add(1);
+                if let Some(angle) = self.scan_complex_number(false) {
+                    return Some((first, Some(angle), ComplexForm::Polar));
+                }
+                None
+            }
+            b'+' | b'-' => {
+                if let Some(unit) = self.scan_complex_unit() {
+                    return Some((first, Some(unit), ComplexForm::Cartesian));
+                }
+                let second = self.scan_complex_number(true);
+                if second.is_some() && imaginary_unit(self.current()) {
+                    self.offset = self.offset.wrapping_add(1);
+                    return Some((first, second, ComplexForm::Cartesian));
+                }
+                second
+            }
+            _ => None,
+        };
+        // Keep a scanned second component for numeric errors, then stop at
+        // the longest complete expression for prefix conversion.
+        self.offset = checkpoint;
+        Some((first, second, ComplexForm::Real))
+    }
+}
+
+impl ComplexPart {
+    fn followed_by_double_underscore(&self, text: &NumericText) -> bool {
+        match self {
+            Self::Number(number) => text.byte_at(number.end) == b'_'
+                && text.byte_at(number.end.wrapping_add(1)) == b'_',
+            Self::Unit(_) => false,
+        }
+    }
+
+    fn value(
+        self, env: *mut c_void, string: *mut c_void, text: &NumericText, native_exception: *mut c_void,
+    ) -> RubyResult<Value> {
+        let number = match self {
+            Self::Unit(unit) => return Ok(unit),
+            Self::Number(number) => number,
+        };
+        match number.kind {
+            ComplexNumberKind::Float => box_float_span(text, (number.start, number.end), native_exception),
+            ComplexNumberKind::Integer => number.decimal.coefficient(string, number.negative, native_exception),
+            ComplexNumberKind::Fraction(denominator) => {
+                let numerator = number.decimal.coefficient(string, number.negative, native_exception)?;
+                let denominator = denominator.coefficient(string, false, native_exception)?;
+                let scale = number.decimal.scale.unwrap_or(i64::MAX);
+                let mut detail = 0;
+                let status = unsafe { nat_rust_build_string_rational(env, numerator, denominator, scale, false, native_exception, &mut detail) };
+                read_value_outcome(status, detail)
+            }
+        }
+    }
+}
+
+extern "C" {
+    fn memchr(bytes: *const c_void, byte: c_int, length: usize) -> *const c_void;
+    fn nat_rust_complex_parse_error(
+        env: *mut c_void, input: Value, null_byte: bool, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_complex_polar(
+        env: *mut c_void, magnitude: Value, angle: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+fn complex_parse_error(
+    env: *mut c_void, input: Value, null_byte: bool, raise: bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    if !raise {
+        return Ok(Value::NIL);
+    }
+    let mut detail = 0;
+    let status = unsafe { nat_rust_complex_parse_error(env, input, null_byte, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+fn zero_polar_argument(value: Value) -> bool {
+    value.as_fixnum() == Some(0) || float_operand(value) == Some(0.0)
+        || rational_parts(value).is_some_and(|(numerator, _)| numerator.as_fixnum() == Some(0))
+}
+
+pub(crate) fn parse_complex(
+    env: *mut c_void, input: Value, strict: bool, raise: bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let string = input.to_bits() as *mut c_void;
+    check_numeric_encoding(env, string, native_exception)?;
+    let mut text = NumericText {
+        bytes: unsafe { nat_rust_string_bytes(string) },
+        length: unsafe { nat_rust_string_length(string) },
+        offset: 0,
+        separates_digits: false,
+    };
+    if strict && !unsafe { memchr(text.bytes.cast(), 0, text.length) }.is_null() {
+        return complex_parse_error(env, input, true, raise, native_exception);
+    }
+
+    let zero = Value::from_fixnum(0);
+    let Some((first, second, form)) = text.scan_complex() else {
+        return if strict {
+            complex_parse_error(env, input, false, raise, native_exception)
+        } else {
+            box_complex(zero, zero, native_exception)
+        };
+    };
+    text.skip_space();
+    if strict && first.followed_by_double_underscore(&text) {
+        return complex_parse_error(env, input, false, raise, native_exception);
+    }
+    let first = first.value(env, string, &text, native_exception)?;
+    text.bytes = unsafe { nat_rust_string_bytes(string) };
+    let second = if let Some(second) = second {
+        if strict && second.followed_by_double_underscore(&text) {
+            return complex_parse_error(env, input, false, raise, native_exception);
+        }
+        second.value(env, string, &text, native_exception)?
+    } else {
+        zero
+    };
+    if strict && text.offset != text.length {
+        return complex_parse_error(env, input, false, raise, native_exception);
+    }
+
+    match form {
+        ComplexForm::Real => box_complex(first, zero, native_exception),
+        ComplexForm::Imaginary => box_complex(zero, first, native_exception),
+        ComplexForm::Cartesian => box_complex(first, second, native_exception),
+        ComplexForm::Polar => {
+            if zero_polar_argument(first) || zero_polar_argument(second) {
+                let imaginary = box_float(0.0, native_exception)?;
+                return box_complex(first, imaginary, native_exception);
+            }
+            let mut detail = 0;
+            let status = unsafe { nat_rust_complex_polar(env, first, second, native_exception, &mut detail) };
+            read_value_outcome(status, detail)
+        }
+    }
+}
+
+/// # Safety
+/// The receiver must be a live String. The environment and writable outcome slots must be valid.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_string_to_complex(
+    env: *mut c_void, receiver: Value, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(parse_complex(env, receiver, false, false, native_exception), payload) }
 }
 
 enum AssignmentTarget {

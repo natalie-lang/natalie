@@ -14,6 +14,26 @@ describe 'Kernel.Complex' do
     Complex('1', :symbol, exception: false).should be_nil
   end
 
+  it 'parses decimal integers, signed exponents, and fractions exactly where appropriate' do
+    Complex('012+008i').should eql(Complex(12, 8))
+    Complex('1e+2-3e-3i').should eql(Complex(100.0, -0.003))
+    Complex('.5+1e-2/3i').should eql(Complex(0.5, Rational(1, 300)))
+    Complex('  1  ').should eql(Complex(1, 0))
+    Complex('1@0').should eql(Complex(1, 0.0))
+  end
+
+  it 'requires a complete expression for strict conversion and keeps the valid prefix for to_c' do
+    Complex('1+2', exception: false).should be_nil
+    '1+2'.to_c.should eql(Complex(1, 0))
+    '1+2iñ'.to_c.should eql(Complex(1, 2))
+    'x1'.to_c.should eql(Complex(0, 0))
+    "1\0+2i".to_c.should eql(Complex(1, 0))
+    '3@1e+'.to_c.should eql(Complex(3, 0))
+    Complex('1/0__', exception: false).should be_nil
+    -> { Complex("x\0") }.should raise_error(ArgumentError, 'string contains null byte')
+    -> { '1+1/0junk'.to_c }.should raise_error(ZeroDivisionError, 'divided by 0')
+  end
+
   it 'preserves an existing Complex with an exact zero second argument' do
     value = Complex(3, 2)
     Complex(value, Rational(0)).should equal(value)

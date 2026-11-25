@@ -4,7 +4,7 @@ use crate::{
     float_object::float_operand,
     integer_methods::is_integer,
     rational_object::rational_parts,
-    responds_to, send_operation, send_without_arguments,
+    responds_to, send_operation, send_without_arguments, string_object::parse_complex,
     env::{caller_environment, current_exception, has_catch, raise_prepared},
     module_object::{define_copied_method, define_method_name, nat_rust_read_method_body, MethodBodyKind},
     object::{dispatch_class, singleton_class},
@@ -376,9 +376,6 @@ enum ComplexConversionError {
 
 extern "C" {
     fn nat_rust_value_is_string(value: Value) -> bool;
-    fn nat_rust_parse_complex_argument(
-        env: *mut c_void, value: Value, raise: bool, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_is_numeric_instance(
         env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -426,9 +423,7 @@ fn parse_complex_argument(env: *mut c_void, value: Value, raise: bool, native_ex
     if !unsafe { nat_rust_value_is_string(value) } {
         return Ok(value);
     }
-    let mut detail = 0;
-    let status = unsafe { nat_rust_parse_complex_argument(env, value, raise, native_exception, &mut detail) };
-    read_value_outcome(status, detail)
+    parse_complex(env, value, true, raise, native_exception)
 }
 
 fn numeric_zero(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<bool> {

@@ -23,7 +23,6 @@ public:
     static Value caller_locations(Env *env, Optional<Value> start = {}, Optional<Value> length = {});
     static Rust::Status catch_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status Complex_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Value Complex(Env *env, StringObject *input, bool exception, bool string_to_c);
     static Value cur_callee(Env *env);
     static Value cur_dir(Env *env);
     static Value exit(Env *env, Optional<Value> status);

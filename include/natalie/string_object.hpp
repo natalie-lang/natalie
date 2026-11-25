@@ -392,7 +392,7 @@ public:
     static Rust::Status sum_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     StringObject *swapcase(Env *, Optional<Value>, Optional<Value>);
     Value swapcase_in_place(Env *, Optional<Value>, Optional<Value>);
-    Value to_c(Env *);
+    static Rust::Status to_c_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status to_f_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status to_i_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status to_r_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;

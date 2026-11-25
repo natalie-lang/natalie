@@ -1479,7 +1479,7 @@ gen.binding('String', 'succ!', 'StringObject', 'successive_in_place', argc: 0, p
 gen.static_binding_as_instance_method('String', 'sum', 'StringObject', 'sum_checked', argc: 0..1, pass_env: true, pass_block: false, return_type: :checked)
 gen.binding('String', 'swapcase', 'StringObject', 'swapcase', argc: 0..2, pass_env: true, pass_block: false, return_type: :Value)
 gen.binding('String', 'swapcase!', 'StringObject', 'swapcase_in_place', argc: 0..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'to_c', 'StringObject', 'to_c', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
+gen.static_binding_as_instance_method('String', 'to_c', 'StringObject', 'to_c_checked', argc: 0, pass_env: true, pass_block: false, return_type: :checked)
 gen.static_binding_as_instance_method('String', 'to_f', 'StringObject', 'to_f_checked', argc: 0, pass_env: true, pass_block: false, return_type: :checked)
 gen.static_binding_as_instance_method('String', 'to_i', 'StringObject', 'to_i_checked', argc: 0..1, pass_env: true, pass_block: false, return_type: :checked)
 gen.static_binding_as_instance_method('String', 'to_r', 'StringObject', 'to_r_checked', argc: 0, pass_env: true, pass_block: false, return_type: :checked)
