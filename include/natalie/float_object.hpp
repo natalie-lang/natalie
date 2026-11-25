@@ -128,9 +128,10 @@ public:
     Value coerce(Env *, Value);
     Value div(Env *, Value);
     static Rust::Status div_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    Value divmod(Env *, Value);
+    static Rust::Status divmod_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value floor(Env *, Optional<Value>);
     Value mod(Env *, Value);
+    static Rust::Status mod_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value mul(Env *, Value);
     static Rust::Status mul_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value pow(Env *, Value);

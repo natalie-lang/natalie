@@ -86,6 +86,38 @@ describe 'float' do
     end
   end
 
+  describe '#divmod and #modulo' do
+    it 'uses the remainder to recover the quotient near a rounding boundary' do
+      quotient, remainder = 1.0.divmod(0.1)
+      quotient.should == 9
+      remainder.should == 1.0 % 0.1
+      Float::MAX.divmod(1.0).should == [Float::MAX.to_i, 0.0]
+    end
+
+    it 'preserves signed zero and accounts for the sign of an infinite divisor' do
+      (1.0 / (-0.0).modulo(-Float::INFINITY)).should == -Float::INFINITY
+      (-2.0).divmod(-Float::INFINITY).should == [0, -2.0]
+      2.0.divmod(-Float::INFINITY).should == [-1, -Float::INFINITY]
+      (-2.0).modulo(Float::INFINITY).should == Float::INFINITY
+      smallest = 0.0.next_float
+      smallest.divmod(-0.1).should == [0, smallest]
+      -> { Float::NAN.divmod(0.0) }.should raise_error(ZeroDivisionError, 'divided by 0')
+    end
+
+    it 'uses both replacement operands and coerces only once per operation' do
+      calls = []
+      operand = Object.new
+      operand.define_singleton_method(:coerce) do |number|
+        calls << number
+        [7.0, 2]
+      end
+
+      (10.0 % operand).should == 1.0
+      10.0.divmod(operand).should == [3, 1.0]
+      calls.should == [10.0, 10.0]
+    end
+  end
+
   describe '#to_r' do
     it 'returns a rational' do
       2.0.to_r.should == Rational(2, 1)

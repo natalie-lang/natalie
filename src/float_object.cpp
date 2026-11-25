@@ -202,49 +202,57 @@ NAT_DEFINE_FLOAT_ARITHMETIC_METHOD(div, Divide)
 
 #undef NAT_DEFINE_FLOAT_ARITHMETIC_METHOD
 
-Value FloatObject::mod(Env *env, Value rhs) {
-    Value lhs = this;
+extern "C" Rust::Status nat_rust_float_modulo(Env *, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-    bool rhs_is_non_zero = (rhs.is_float() && !rhs.as_float()->is_zero()) || (rhs.is_integer() && !rhs.integer().is_zero());
-
-    if (rhs.is_float() && rhs.as_float()->is_negative_infinity()) return FloatObject::create(rhs.as_float()->to_double());
-    if (is_negative_zero() && rhs_is_non_zero) return FloatObject::create(m_double);
-
-    if (!rhs.is_float()) {
-        auto coerced = Natalie::coerce(env, rhs, lhs);
-        lhs = coerced.first;
-        rhs = coerced.second;
-    }
-
-    if (!lhs.is_float()) return lhs.send(env, "%"_s, { rhs });
-    if (!rhs.is_float()) rhs.assert_type(env, Object::Type::Float, "Float");
-
-    double dividend = to_double();
-    double divisor = rhs.as_float()->to_double();
-
-    if (divisor == 0) env->raise("ZeroDivisionError", "divided by 0");
-
-    auto result = fmod(dividend, divisor);
-
-    if (result != 0.0 && signbit(dividend) != signbit(divisor))
-        result += divisor;
-
-    return FloatObject::create(result);
+extern "C" Rust::Status nat_rust_float_bignum_as_double(uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        double number = nat_llvm_unpack(value).integer().to_double();
+        uint64_t bits;
+        static_assert(sizeof(bits) == sizeof(number));
+        memcpy(&bits, &number, sizeof(bits));
+        return bits;
+    },
+        native_exception, payload);
 }
 
-Value FloatObject::divmod(Env *env, Value arg) {
-    if (is_nan()) env->raise("FloatDomainError", "NaN");
-    if (is_infinity()) env->raise("FloatDomainError", "Infinity");
+extern "C" Rust::Status nat_rust_float_zero_division(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        env->raise("ZeroDivisionError", "divided by 0");
+    },
+        native_exception, payload);
+}
 
-    if (!arg.is_numeric()) env->raise("TypeError", "{} can't be coerced into Float", arg.klass()->inspect_module());
-    if (arg.is_float() && arg.as_float()->is_nan()) env->raise("FloatDomainError", "NaN");
-    if (arg.is_float() && arg.as_float()->is_zero()) env->raise("ZeroDivisionError", "divided by 0");
-    if (arg.is_integer() && arg.integer().is_zero()) env->raise("ZeroDivisionError", "divided by 0");
+extern "C" Rust::Status nat_rust_float_cannot_coerce(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        auto other = nat_llvm_unpack(value);
+        if (other.is_nil() || other.is_true() || other.is_false() || other.is_symbol())
+            env->raise("TypeError", "{} can't be coerced into Float", other.inspected(env));
+        env->raise("TypeError", "{} can't be coerced into Float", other.klass()->inspect_module());
+    },
+        native_exception, payload);
+}
 
-    Value division = div(env, arg);
-    Value modulus = mod(env, arg);
+Value FloatObject::mod(Env *env, Value rhs) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_float_modulo(env, nat_llvm_pack(this), nat_llvm_pack(rhs), false, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
 
-    return ArrayObject::create({ f_to_i_or_bigint(::floor(division.as_float()->to_double())), modulus });
+static Rust::Status float_modulo_checked(Env *env, Value self, Args &&args, bool with_quotient, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 1);
+        return nat_rust_float_modulo(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), with_quotient, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+Rust::Status FloatObject::mod_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return float_modulo_checked(env, self, std::move(args), false, native_exception, payload);
+}
+
+Rust::Status FloatObject::divmod_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return float_modulo_checked(env, self, std::move(args), true, native_exception, payload);
 }
 
 Value FloatObject::pow(Env *env, Value rhs) {

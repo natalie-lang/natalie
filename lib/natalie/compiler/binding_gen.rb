@@ -802,7 +802,7 @@ gen.binding('Dir', 'seek', 'DirObject', 'seek', argc: 1, pass_env: true, pass_bl
 gen.binding('Dir', 'tell', 'DirObject', 'tell', argc: 0, pass_env: true, pass_block: false, aliases: ['pos'], return_type: :Value)
 
 gen.undefine_singleton_method('Float', 'new')
-gen.binding('Float', '%', 'FloatObject', 'mod', argc: 1, pass_env: true, pass_block: false, aliases: ['modulo'], return_type: :Value)
+gen.static_binding_as_instance_method('Float', '%', 'FloatObject', 'mod_checked', argc: 1, pass_env: true, pass_block: false, aliases: ['modulo'], return_type: :checked)
 gen.static_binding_as_instance_method('Float', '*', 'FloatObject', 'mul_checked', argc: 1, pass_env: true, pass_block: false, return_type: :checked)
 gen.binding('Float', '**', 'FloatObject', 'pow', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
 gen.static_binding_as_instance_method('Float', '+', 'FloatObject', 'add_checked', argc: 1, pass_env: true, pass_block: false, return_type: :checked)
@@ -821,7 +821,7 @@ gen.static_binding_as_instance_method('Float', 'arg', 'FloatObject', 'arg_checke
 gen.binding('Float', 'ceil', 'FloatObject', 'ceil', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
 gen.binding('Float', 'coerce', 'FloatObject', 'coerce', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
 gen.static_binding_as_instance_method('Float', 'denominator', 'FloatObject', 'denominator_checked', argc: 0, pass_env: true, pass_block: false, return_type: :checked)
-gen.binding('Float', 'divmod', 'FloatObject', 'divmod', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
+gen.static_binding_as_instance_method('Float', 'divmod', 'FloatObject', 'divmod_checked', argc: 1, pass_env: true, pass_block: false, return_type: :checked)
 gen.static_binding_as_instance_method('Float', 'eql?', 'FloatObject', 'eql_checked', argc: 1, pass_env: false, pass_block: false, return_type: :checked)
 gen.static_binding_as_instance_method('Float', 'finite?', 'FloatObject', 'is_finite_checked', argc: 0, pass_env: false, pass_block: false, return_type: :checked)
 gen.binding('Float', 'floor', 'FloatObject', 'floor', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)

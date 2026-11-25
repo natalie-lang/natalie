@@ -521,6 +521,9 @@ boundary.
   Large Float-to-Integer conversions reuse the same binary decomposition.
   The native bridge boxes large shifted integers and constructs the reduced
   Rational. `Kernel.Rational` converts Float operands before exact division.
+- Float modulo and `divmod` share the remainder and sign adjustment in
+  Rust. `divmod` derives the integer quotient from the unadjusted
+  remainder, avoiding a premature rounding in floating-point division.
 - String character counts, regexp starting positions, and MatchData
   character spans share the Rust traversal of encoding boundaries. The
   native encoding objects still decode each character.

@@ -1,4 +1,4 @@
-use crate::{nat_rust_string_create, read_outcome, read_value_outcome, write_value_outcome, RubyResult, Status, Value};
+use crate::{array_object::nat_rust_array_pair, nat_rust_string_create, read_outcome, read_value_outcome, write_value_outcome, RubyResult, Status, Value};
 use core::cmp::Ordering;
 use core::ffi::{c_char, c_int, c_void, CStr};
 use core::ptr::null_mut;
@@ -643,4 +643,88 @@ unsafe extern "C" fn nat_rust_float_to_rational(
     env: *mut c_void, number: f64, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     unsafe { write_value_outcome(float_to_rational(env, number, native_exception), payload) }
+}
+
+extern "C" {
+    fn round(number: f64) -> f64;
+    fn nat_rust_float_bignum_as_double(value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_float_zero_division(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_float_cannot_coerce(
+        env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+fn modulo_divisor(value: Value, native_exception: *mut c_void) -> RubyResult<Option<f64>> {
+    if let Some(integer) = value.as_fixnum() {
+        return Ok(Some(integer as f64));
+    }
+    if let Some(number) = float_operand(value) {
+        return Ok(Some(number));
+    }
+    if !unsafe { nat_rust_value_is_integer(value) } {
+        return Ok(None);
+    }
+
+    let mut detail = 0;
+    let status = unsafe { nat_rust_float_bignum_as_double(value, native_exception, &mut detail) };
+    Ok(Some(f64::from_bits(read_outcome(status, detail)?)))
+}
+
+fn float_modulo(
+    env: *mut c_void, mut left: Value, mut right: Value, with_quotient: bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let divisor = modulo_divisor(right, native_exception)?;
+    if divisor.is_none() {
+        coerce_operands(env, &mut left, &mut right, native_exception)?;
+    }
+    let method = if with_quotient { c"divmod" } else { c"%" };
+    let Some(dividend) = float_operand(left) else {
+        return send_operation(env, left, method, right, native_exception);
+    };
+    let divisor = match divisor {
+        Some(number) => Some(number),
+        None => modulo_divisor(right, native_exception)?,
+    };
+    let Some(divisor) = divisor else {
+        let mut detail = 0;
+        let status = unsafe { nat_rust_float_cannot_coerce(env, right, native_exception, &mut detail) };
+        return read_value_outcome(status, detail);
+    };
+    if divisor == 0.0 {
+        let mut detail = 0;
+        let status = unsafe { nat_rust_float_zero_division(env, native_exception, &mut detail) };
+        return read_value_outcome(status, detail);
+    }
+
+    let raw_remainder = dividend % divisor;
+    // MRI tests the product, which can underflow to signed zero.
+    let adjust = raw_remainder * divisor < 0.0;
+    let remainder = if adjust { raw_remainder + divisor } else { raw_remainder };
+    if !with_quotient {
+        return box_float(remainder, native_exception);
+    }
+
+    if dividend.is_infinite() && divisor.is_finite() {
+        return float_domain_error(env, dividend, native_exception);
+    }
+    // Subtract the unadjusted remainder before dividing. This recovers
+    // the integral quotient even if direct division rounded across it.
+    let quotient = if raw_remainder == 0.0 { dividend / divisor } else { (dividend - raw_remainder) / divisor };
+    let quotient = if adjust { quotient - 1.0 } else { quotient };
+    let integral = float_to_integer(env, unsafe { round(quotient) }, native_exception)?;
+    let remainder = box_float(remainder, native_exception)?;
+    let mut detail = 0;
+    let status = unsafe { nat_rust_array_pair(integral, remainder, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+/// # Safety
+///
+/// The receiver, divisor, and environment must stay live through dispatch.
+/// The caller supplies both writable outcome slots.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_float_modulo(
+    env: *mut c_void, left: Value, right: Value, with_quotient: bool, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(float_modulo(env, left, right, with_quotient, native_exception), payload) }
 }
