@@ -936,3 +936,124 @@ pub(crate) unsafe fn quote_character(string: *mut core::ffi::c_void, offset: &mu
     }
     unsafe { decode(text.encoding, text.bytes.wrapping_add(start), size) }
 }
+
+extern "C" {
+    fn nat_rust_value_encoding(env: *mut core::ffi::c_void, value: crate::Value) -> *mut core::ffi::c_void;
+}
+
+const US_ASCII: usize = 2;
+
+fn encoding_number(encoding: *mut core::ffi::c_void) -> usize {
+    unsafe { nat_rust_encoding_number(encoding) }
+}
+
+/// The encoding that can hold text in both encodings, or null.
+pub(crate) fn compatible_encodings(
+    first: *mut core::ffi::c_void, first_ascii: bool, second: *mut core::ffi::c_void, second_ascii: bool,
+) -> *mut core::ffi::c_void {
+    if first == second {
+        return first;
+    }
+    if !is_ascii_compatible(encoding_number(first)) || !is_ascii_compatible(encoding_number(second)) {
+        return core::ptr::null_mut();
+    }
+    match (first_ascii, second_ascii) {
+        (true, true) | (false, true) => first,
+        (true, false) => second,
+        (false, false) => core::ptr::null_mut(),
+    }
+}
+
+/// # Safety
+///
+/// Both strings are live.
+pub(crate) unsafe fn compatible_string_encodings(
+    first: *mut core::ffi::c_void, second: *mut core::ffi::c_void,
+) -> *mut core::ffi::c_void {
+    use crate::string_object::nat_rust_string_ascii_only as ascii_only;
+    let (first_encoding, second_encoding) = unsafe { (nat_rust_string_encoding(first), nat_rust_string_encoding(second)) };
+    if first_encoding == second_encoding || unsafe { nat_rust_string_length(second) } == 0 {
+        return first_encoding;
+    }
+    if unsafe { nat_rust_string_length(first) } == 0 {
+        return if is_ascii_compatible(encoding_number(first_encoding)) && unsafe { ascii_only(second) } {
+            first_encoding
+        } else {
+            second_encoding
+        };
+    }
+    compatible_encodings(first_encoding, unsafe { ascii_only(first) }, second_encoding, unsafe { ascii_only(second) })
+}
+
+#[no_mangle]
+pub(crate) extern "C" fn nat_rust_compatible_encodings(
+    first: *mut core::ffi::c_void, first_ascii: bool, second: *mut core::ffi::c_void, second_ascii: bool,
+) -> *mut core::ffi::c_void {
+    compatible_encodings(first, first_ascii, second, second_ascii)
+}
+
+/// # Safety
+///
+/// Both strings are live.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_compatible_string_encodings(
+    first: *mut core::ffi::c_void, second: *mut core::ffi::c_void,
+) -> *mut core::ffi::c_void {
+    unsafe { compatible_string_encodings(first, second) }
+}
+
+/// Encoding.compatible? for Strings, Symbols, Regexps, and Encodings.
+///
+/// # Safety
+///
+/// The environment and values are live.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_compatible_value_encodings(
+    env: *mut core::ffi::c_void, first: crate::Value, second: crate::Value,
+) -> crate::Value {
+    use crate::object::{nat_rust_value_type, STRING, SYMBOL};
+    use crate::Value;
+    let pointer = |value: Value| value.to_bits() as *mut core::ffi::c_void;
+    let as_value = |encoding: *mut core::ffi::c_void| {
+        if encoding.is_null() { Value::NIL } else { Value::from_bits(encoding as u64) }
+    };
+    let (first_encoding, second_encoding) = unsafe { (nat_rust_value_encoding(env, first), nat_rust_value_encoding(env, second)) };
+    if first_encoding.is_null() || second_encoding.is_null() {
+        return Value::NIL;
+    }
+    if first_encoding == second_encoding {
+        return as_value(first_encoding);
+    }
+    let first_string = unsafe { nat_rust_value_type(first) } == STRING;
+    let second_string = unsafe { nat_rust_value_type(second) } == STRING;
+    if first_string && second_string {
+        return as_value(unsafe { compatible_string_encodings(pointer(first), pointer(second)) });
+    }
+    if second_string && unsafe { nat_rust_string_length(pointer(second)) } == 0 {
+        return as_value(first_encoding);
+    }
+    if !is_ascii_compatible(encoding_number(first_encoding)) || !is_ascii_compatible(encoding_number(second_encoding)) {
+        return Value::NIL;
+    }
+    if !second_string && encoding_number(second_encoding) == US_ASCII {
+        return as_value(first_encoding);
+    }
+    if !first_string && encoding_number(first_encoding) == US_ASCII {
+        return as_value(second_encoding);
+    }
+    if !first_string && !second_string {
+        // A Symbol is ASCII-only exactly when its encoding is US-ASCII.
+        let ascii = |value: Value, encoding| unsafe { nat_rust_value_type(value) } == SYMBOL && encoding_number(encoding) == US_ASCII;
+        return match (ascii(first, first_encoding), ascii(second, second_encoding)) {
+            (true, false) => as_value(second_encoding),
+            (false, true) => as_value(first_encoding),
+            _ => Value::NIL,
+        };
+    }
+    // A 7-bit string takes the other operand's encoding.
+    let string = if first_string { first } else { second };
+    if unsafe { crate::string_object::nat_rust_string_ascii_only(pointer(string)) } {
+        return as_value(second_encoding);
+    }
+    Value::NIL
+}

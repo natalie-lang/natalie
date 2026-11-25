@@ -2134,7 +2134,7 @@ unsafe extern "C" fn nat_rust_force_string_encoding(
 ///
 /// The caller supplies a live String.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_string_ascii_only(string: *mut c_void) -> bool {
+pub(crate) unsafe extern "C" fn nat_rust_string_ascii_only(string: *mut c_void) -> bool {
     if !unsafe { nat_rust_regexp_ascii_compatible(nat_rust_string_encoding(string)) } {
         return false;
     }

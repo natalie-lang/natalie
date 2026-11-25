@@ -1,5 +1,6 @@
 #include "natalie/encoding_object.hpp"
 #include "natalie.hpp"
+#include "natalie/llvm_runtime.hpp"
 #include <langinfo.h>
 #include <locale.h>
 
@@ -8,100 +9,34 @@ namespace Natalie {
 EncodingObject::EncodingObject()
     : Object { Object::Type::Encoding, GlobalEnv::the()->Object()->const_fetch("Encoding"_s).as_class() } { }
 
-// Returns the encoding of an object, or nullptr if it doesn't have one
-static EncodingObject *encoding_of(Env *env, Value obj) {
-    if (obj.is_string())
-        return obj.as_string()->encoding();
-    if (obj.is_encoding())
-        return obj.as_encoding();
-    if (obj.is_symbol())
-        return obj.as_symbol()->encoding(env);
-    if (obj.is_regexp())
-        return obj.as_regexp()->encoding();
+// Returns the encoding of an object, or nullptr if it doesn't have one.
+extern "C" EncodingObject *nat_rust_value_encoding(Env *env, uint64_t value) noexcept {
+    auto object = nat_llvm_unpack(value);
+    if (object.is_string())
+        return object.as_string()->encoding();
+    if (object.is_encoding())
+        return object.as_encoding();
+    if (object.is_symbol())
+        return object.as_symbol()->encoding(env);
+    if (object.is_regexp())
+        return object.as_regexp()->encoding();
     return nullptr;
 }
 
-static bool is_ascii_only(Env *env, Value obj) {
-    if (obj.is_string())
-        return obj.as_string()->is_ascii_only();
-    if (obj.is_symbol()) {
-        auto enc = obj.as_symbol()->encoding(env);
-        return enc->num() == Encoding::US_ASCII;
-    }
-    return false;
-}
+extern "C" EncodingObject *nat_rust_compatible_encodings(EncodingObject *, bool, EncodingObject *, bool) noexcept;
+extern "C" EncodingObject *nat_rust_compatible_string_encodings(const StringObject *, const StringObject *) noexcept;
+extern "C" uint64_t nat_rust_compatible_value_encodings(Env *, uint64_t, uint64_t) noexcept;
 
 EncodingObject *EncodingObject::compatible(EncodingObject *enc1, bool ascii1, EncodingObject *enc2, bool ascii2) {
-    if (enc1 == enc2)
-        return enc1;
-
-    if (!enc1->is_ascii_compatible() || !enc2->is_ascii_compatible())
-        return nullptr;
-
-    if (ascii1)
-        return ascii2 ? enc1 : enc2;
-    if (ascii2)
-        return enc1;
-
-    return nullptr;
+    return nat_rust_compatible_encodings(enc1, ascii1, enc2, ascii2);
 }
 
 EncodingObject *EncodingObject::compatible(const StringObject *s1, const StringObject *s2) {
-    if (s1->encoding() == s2->encoding())
-        return s1->encoding();
-
-    if (s2->is_empty())
-        return s1->encoding();
-
-    if (s1->is_empty()) {
-        auto enc1 = s1->encoding();
-        return (enc1->is_ascii_compatible() && s2->is_ascii_only()) ? enc1 : s2->encoding();
-    }
-
-    return compatible(s1->encoding(), s1->is_ascii_only(), s2->encoding(), s2->is_ascii_only());
+    return nat_rust_compatible_string_encodings(s1, s2);
 }
 
 Value EncodingObject::compatible(Env *env, Value obj1, Value obj2) {
-    auto enc1 = encoding_of(env, obj1);
-    auto enc2 = encoding_of(env, obj2);
-
-    if (!enc1 || !enc2)
-        return Value::nil();
-
-    if (enc1 == enc2)
-        return enc1;
-
-    const bool isstr1 = obj1.is_string();
-    const bool isstr2 = obj2.is_string();
-
-    if (isstr1 && isstr2) {
-        auto enc = compatible(obj1.as_string(), obj2.as_string());
-        return enc ? Value(enc) : Value::nil();
-    }
-
-    if (isstr2 && obj2.as_string()->is_empty())
-        return enc1;
-
-    if (!enc1->is_ascii_compatible() || !enc2->is_ascii_compatible())
-        return Value::nil();
-
-    if (!isstr2 && enc2->num() == Encoding::US_ASCII)
-        return enc1;
-    if (!isstr1 && enc1->num() == Encoding::US_ASCII)
-        return enc2;
-
-    if (!isstr1 && !isstr2) {
-        if (is_ascii_only(env, obj1) && !is_ascii_only(env, obj2)) return enc2;
-        if (!is_ascii_only(env, obj1) && is_ascii_only(env, obj2)) return enc1;
-        return Value::nil();
-    }
-
-    // A 7-bit string takes the position-2 encoding.
-    auto str_obj = isstr1 ? obj1.as_string() : obj2.as_string();
-    if (str_obj->is_ascii_only())
-        return enc2;
-
-    return Value::nil();
+    return nat_llvm_unpack(nat_rust_compatible_value_encodings(env, nat_llvm_pack(obj1), nat_llvm_pack(obj2)));
 }
 
 HashObject *EncodingObject::aliases(Env *env) {

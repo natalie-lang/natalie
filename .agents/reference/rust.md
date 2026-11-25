@@ -756,6 +756,9 @@ boundary.
   one byte for character iteration. A lone UTF-16 surrogate is one invalid
   code unit. The UTF-16 and UTF-32 dummies decode codepoints through the
   fixed-order family named by a byte order mark.
+- Encoding compatibility for strings, symbols, regexps, and encodings runs in
+  Rust (`Encoding.compatible?` and the string operations that combine text).
+  The bridge only reports a value's encoding.
 - `src/encoding/single_byte.rs` holds the Unicode tables for single-byte
   encodings, including US-ASCII and ASCII-8BIT byte validity. It reports
   unimplemented mappings with markers the bridge turns into
