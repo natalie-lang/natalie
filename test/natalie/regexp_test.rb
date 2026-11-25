@@ -1,6 +1,27 @@
 require_relative '../spec_helper'
 
 describe 'regexp' do
+  describe 'regexp equality and hashing' do
+    it 'compares fixed encodings and ignores the no-encoding option when the encoding is the same' do
+      utf8 = /abc/u
+      euc_jp = /abc/e
+      utf8.should_not == euc_jp
+      utf8.eql?(euc_jp).should == false
+      utf8.hash.should == euc_jp.hash
+      /abc/n.should == /abc/
+      /abc/n.hash.should == /abc/.hash
+    end
+
+    it 'checks initialization only when comparing distinct regexps' do
+      regexp = Regexp.allocate
+      regexp.eql?(regexp).should == true
+      regexp.eql?(nil).should == false
+      -> { regexp.eql?(/abc/) }.should raise_error(TypeError, 'uninitialized Regexp')
+      -> { /abc/.eql?(regexp) }.should raise_error(TypeError, 'uninitialized Regexp')
+      -> { regexp.hash }.should raise_error(TypeError, 'uninitialized Regexp')
+    end
+  end
+
   describe 'regexp string rendering' do
     it 'quotes extended-mode metacharacters and converts objects to strings' do
       source = Object.new

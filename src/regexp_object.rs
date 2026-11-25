@@ -5,7 +5,7 @@ use crate::{
     string_object::{coerce_string_index, regexp_start_byte}, write_outcome, write_value_outcome,
     Block, RubyResult, Status, Value,
 };
-use core::ffi::{c_int, c_void};
+use core::ffi::{c_char, c_int, c_void};
 use core::ptr::null_mut;
 
 // Keep these tags in sync with regexp_object.cpp.
@@ -364,6 +364,81 @@ unsafe extern "C" fn nat_rust_regexp_options(state: *const RegexpState) -> c_int
 
 /// # Safety
 ///
+/// The owners and both inline states refer to live regexps.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_regexp_equal(
+    left: *const c_void, left_state: *const RegexpState, right: *const c_void, right_state: *const RegexpState,
+) -> bool {
+    if left == right {
+        return true;
+    }
+    let (left_state, right_state) = unsafe { (&*left_state, &*right_state) };
+    if left_state.pattern.is_null() || right_state.pattern.is_null() {
+        return false;
+    }
+    // Encoding and all Ruby options except /n participate in equality.
+    if (left_state.options ^ right_state.options) & !NO_ENCODING != 0
+        || unsafe { nat_rust_regexp_encoding(left) != nat_rust_regexp_encoding(right) }
+    {
+        return false;
+    }
+    let left_pattern = left_state.pattern.cast_mut();
+    let right_pattern = right_state.pattern.cast_mut();
+    let length = unsafe { nat_rust_string_length(left_pattern) };
+    length == unsafe { nat_rust_string_length(right_pattern) }
+        && unsafe {
+            memcmp(nat_rust_string_bytes(left_pattern).cast(), nat_rust_string_bytes(right_pattern).cast(), length) == 0
+        }
+}
+
+/// # Safety
+///
+/// Both owners and states refer to live Regexp objects, and the environment
+/// and outcome slots are valid.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_regexp_equal_checked(
+    env: *mut c_void, left: *const c_void, left_state: *const RegexpState, right: *const c_void,
+    right_state: *const RegexpState, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = if left == right {
+        Ok(1)
+    } else if unsafe { (*left_state).compiled.is_null() || (*right_state).compiled.is_null() } {
+        pattern_error(env, null_mut(), PatternError::Uninitialized, native_exception)
+    } else {
+        Ok(u64::from(unsafe { nat_rust_regexp_equal(left, left_state, right, right_state) }))
+    };
+    unsafe { write_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// The caller keeps the Regexp and the environment live and supplies
+/// writable outcome slots.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_regexp_hash(
+    env: *mut c_void, state: *const RegexpState, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let state = unsafe { &*state };
+        if state.compiled.is_null() {
+            return pattern_error(env, null_mut(), PatternError::Uninitialized, native_exception);
+        }
+        let pattern = state.pattern.cast_mut();
+        let length = unsafe { nat_rust_string_length(pattern) };
+        let bytes = unsafe { &*core::ptr::slice_from_raw_parts(nat_rust_string_bytes(pattern), length) };
+        let mut digest = 5381u32;
+        for &byte in bytes {
+            // Preserve the existing djb2 hash over native char values.
+            digest = digest.wrapping_mul(33).wrapping_add(byte as c_char as u32);
+        }
+        let options = state.options & !(FIXED_ENCODING | NO_ENCODING);
+        Ok(Value::from_fixnum(i64::from(digest.wrapping_add(options as u32))))
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
 /// The visitor may trace the pattern in the live state and write the outcome.
 #[no_mangle]
 unsafe extern "C" fn nat_rust_trace_regexp(
@@ -440,7 +515,7 @@ unsafe extern "C" fn nat_rust_regexp_captures(
         } else {
             let count = unsafe { onig_number_of_names(compiled) } as usize;
             let (_, names) = ArrayHandle::create(count, native_exception)?;
-            (names, unsafe { nat_rust_regexp_capture_encoding(owner) })
+            (names, unsafe { nat_rust_regexp_encoding(owner) })
         };
         let mut table = CaptureTable { env, destination, encoding, grouped, native_exception, outcome: Ok(0) };
         unsafe { onig_foreach_name(compiled, collect_capture_name, (&mut table as *mut CaptureTable).cast()) };
@@ -683,6 +758,7 @@ extern "C" {
     fn abort() -> !;
     fn malloc(size: usize) -> *mut c_void;
     fn free(address: *mut c_void);
+    fn memcmp(left: *const c_void, right: *const c_void, length: usize) -> c_int;
     fn onig_free(compiled: *mut c_void);
     fn onig_number_of_names(compiled: *const c_void) -> c_int;
     fn onig_foreach_name(
@@ -690,7 +766,7 @@ extern "C" {
         visitor: unsafe extern "C" fn(*const u8, *const u8, c_int, *const c_int, *mut c_void, *mut c_void) -> c_int,
         data: *mut c_void,
     ) -> c_int;
-    fn nat_rust_regexp_capture_encoding(owner: *const c_void) -> *mut c_void;
+    fn nat_rust_regexp_encoding(owner: *const c_void) -> *mut c_void;
     fn nat_rust_regexp_text(
         bytes: *const u8, length: usize, encoding: *mut c_void,
         native_exception: *mut c_void, payload: *mut u64,

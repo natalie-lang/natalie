@@ -83,11 +83,7 @@ public:
         return regex;
     }
 
-    Value hash(Env *env) {
-        assert_initialized(env);
-        auto hash = (options() & ~RegexOpts::NoEncoding & ~RegexOpts::FixedEncoding) + HashKeyHandler<String>::hash(pattern()->string());
-        return Value::integer(hash);
-    }
+    Value hash(Env *env);
 
     void initialize_internal(Env *, const StringObject *, int = 0, EncodingObject * = nullptr);
 
@@ -116,13 +112,7 @@ public:
 
     long search(Env *env, const StringObject *string_obj, long start, OnigRegion *region, OnigOptionType options, bool reverse = false);
 
-    bool eq(Env *env, Value other) const {
-        assert_initialized(env);
-        if (!other.is_regexp()) return false;
-        RegexpObject *other_regexp = other.as_regexp();
-        other_regexp->assert_initialized(env);
-        return *this == *other_regexp;
-    }
+    bool eq(Env *env, Value other) const;
 
     bool eqeqeq(Env *env, Value other) {
         assert_initialized(env);

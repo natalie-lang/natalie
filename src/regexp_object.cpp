@@ -479,7 +479,7 @@ bool RegexpObject::has_match(Env *env, Value other, Optional<Value> start) {
     return regexp_match(env, this, other, start, nullptr, true).is_truthy();
 }
 
-extern "C" EncodingObject *nat_rust_regexp_capture_encoding(const RegexpObject *regexp) noexcept {
+extern "C" EncodingObject *nat_rust_regexp_encoding(const RegexpObject *regexp) noexcept {
     return regexp->encoding();
 }
 
@@ -507,12 +507,29 @@ Value RegexpObject::names(Env *env) const {
     return collect_captures(env, this, m_data, false);
 }
 
-bool RegexpObject::operator==(const RegexpObject &other) const {
-    // /n encoding option is ignored when doing == in ruby MRI
-    int our_options = options() | RegexOpts::NoEncoding;
-    int their_options = other.options() | RegexOpts::NoEncoding;
+extern "C" bool nat_rust_regexp_equal(const RegexpObject *, const void *, const RegexpObject *, const void *) noexcept;
+extern "C" Rust::Status nat_rust_regexp_equal_checked(Env *, const RegexpObject *, const void *, const RegexpObject *, const void *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_regexp_hash(Env *, const void *, std::exception_ptr *, uint64_t *) noexcept;
 
-    return pattern()->string() == other.pattern()->string() && our_options == their_options;
+bool RegexpObject::operator==(const RegexpObject &other) const {
+    return nat_rust_regexp_equal(this, m_data, &other, other.m_data);
+}
+
+bool RegexpObject::eq(Env *env, Value other) const {
+    if (!other.is_regexp())
+        return false;
+    const auto *regexp = other.as_regexp();
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    const auto status = nat_rust_regexp_equal_checked(env, this, m_data, regexp, regexp->m_data, &native_exception, &payload);
+    return Rust::unwrap(status, payload, native_exception);
+}
+
+Value RegexpObject::hash(Env *env) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    const auto status = nat_rust_regexp_hash(env, m_data, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 long RegexpObject::search(Env *env, const StringObject *string_obj, long start, OnigRegion *region, OnigOptionType options, bool reverse) {
