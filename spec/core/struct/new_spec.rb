@@ -125,9 +125,7 @@ describe "Struct.new" do
       struct = StructClasses::Apple.new('Computer', :size)
       struct.should == StructClasses::Apple::Computer
     ensure
-      NATFIXME 'Unable to remove this one', exception: NameError, message: 'constant Computer not defined' do
-        StructClasses::Apple.send(:remove_const, :Computer)
-      end
+      StructClasses::Apple.send(:remove_const, :Computer)
     end
 
     it "creates an instance" do
