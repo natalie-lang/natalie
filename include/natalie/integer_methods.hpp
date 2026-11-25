@@ -104,7 +104,7 @@ public:
     static Rust::Status round_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status truncate_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value truncate(Env *, Integer, Optional<Value>);
-    static Value ref(Env *, Integer, Value, Optional<Value>);
+    static Rust::Status ref_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     static bool neq(Env *env, Value self, Value other) { return self.send(env, "=="_s, { other }).is_falsey(); }
     static Rust::Status eq_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;

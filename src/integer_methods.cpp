@@ -618,70 +618,14 @@ Value IntegerMethods::sqrt(Env *env, Value arg) {
     return Natalie::sqrt(argument);
 }
 
-Value IntegerMethods::ref(Env *env, Integer self, Value offset_obj, Optional<Value> size_obj) {
-    auto from_offset_and_size = [self, env](Optional<nat_int_t> offset_or_empty, Optional<nat_int_t> size_or_empty = {}) -> Value {
-        auto offset = offset_or_empty.value_or(0);
+extern "C" Rust::Status nat_rust_integer_ref(Env *, uint64_t, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-        if (!size_or_empty.has_value() && offset < 0)
-            return Value::integer(0);
-
-        auto size = size_or_empty.value_or(1);
-
-        Integer result;
-        if (offset < 0)
-            result = self << -offset;
-        else
-            result = self >> offset;
-
-        if (size >= 0)
-            result = result & ((1 << size) - 1);
-
-        if (result != 0 && !offset_or_empty.has_value())
-            env->raise("ArgumentError", "The beginless range for Integer#[] results in infinity");
-
-        return result;
-    };
-
-    if (!size_obj && offset_obj.is_range()) {
-        auto range = offset_obj.as_range();
-
-        Optional<nat_int_t> begin;
-        if (!range->begin().is_nil()) {
-            auto begin_obj = range->begin().to_int(env);
-            begin = begin_obj.to_nat_int_t();
-        }
-
-        Optional<nat_int_t> end;
-        if (!range->end().is_nil()) {
-            auto end_obj = range->end().to_int(env);
-            end = end_obj.to_nat_int_t();
-        }
-
-        Optional<nat_int_t> size;
-        if (!end || (begin && end.value() < begin.value()))
-            size = -1;
-        else if (end)
-            size = end.value() - begin.value_or(0) + 1;
-
-        return from_offset_and_size(begin, size);
-    } else {
-        auto offset_integer = offset_obj.to_int(env);
-        if (offset_integer.is_bignum())
-            return Value::integer(0);
-
-        auto offset = offset_integer.to_nat_int_t();
-
-        Optional<nat_int_t> size;
-        if (size_obj) {
-            auto size_integer = size_obj->to_int(env);
-            if (size_integer.is_bignum())
-                env->raise("RangeError", "shift width too big");
-
-            size = size_integer.to_nat_int_t();
-        }
-
-        return from_offset_and_size(offset, size);
-    }
+Rust::Status IntegerMethods::ref_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_between(env, 1, 2);
+        return nat_rust_integer_ref(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), nat_llvm_pack(args.at(1, Value::nil())), args.size() == 2, native_exception, payload);
+    },
+        native_exception, payload);
 }
 
 nat_int_t IntegerMethods::convert_to_nat_int_t(Env *env, Value arg) {

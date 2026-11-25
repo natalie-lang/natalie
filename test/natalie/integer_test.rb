@@ -1,6 +1,42 @@
 require_relative '../spec_helper'
 
 describe 'integer' do
+  describe '#[]' do
+    it 'indexes signed bignums without losing the borrow through zero words' do
+      number = -(1 << 96)
+      number[95].should == 0
+      number[96].should == 1
+      number[97].should == 1
+      number[1 << 90].should == 1
+      number[-(1 << 90)].should == 0
+      (-number)[1 << 90].should == 0
+    end
+
+    it 'masks wide slices and pads negative offsets with zeros' do
+      (-1)[60, 66].should == (1 << 66) - 1
+      (-1)[-33, 65].should == ((1 << 32) - 1) << 33
+      (1 << 70)[-64, 63].should == 0
+      (1 << 70)[0, 4096].should == 1 << 70
+      (-1)[1 << 90, 5].should == 31
+      (-1)[3, -(1 << 90)].should == -1
+      -> { (1 << 70)[1 << 90, 5] }.should raise_error(RangeError, "bignum too big to convert into 'long long'")
+      -> { (1 << 70)[3, -(1 << 90)] }.should raise_error(RangeError, "bignum too big to convert into 'long long'")
+    end
+
+    it 'honors exclusive, beginless, and reversed ranges' do
+      15[1...3].should == 3
+      15[1...1].should == 0
+      15[2...1].should == 3
+      15[1.9...2.05].should == 0
+      (-(1 << 96))[...96].should == 0
+      -> { (-(1 << 96))[..96] }.should raise_error(ArgumentError)
+      (1 << 96)[..-1].should == 0
+      far = 1 << 90
+      (-(1 << 96))[far..far].should == 1
+      (-(1 << 96))[far...far].should == 0
+    end
+  end
+
   describe '#to_f' do
     it 'rounds halfway to even and accounts for bits below the midpoint' do
       [53, 61, 62, 63, 86, 127, 200].each do |exponent|

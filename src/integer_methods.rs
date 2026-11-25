@@ -1,7 +1,7 @@
 use crate::{
     arithmetic_sequence_object::finite_float_count, array_object::array_pair, box_rational, coerce_operands, send_operation,
     float_object::{box_float, compare_float_and_integer, float_divmod_numbers, float_domain_error, float_operand, float_power_numbers, float_to_integer},
-    read_outcome, read_value_outcome, write_value_outcome, zero_division, Block, NumericComparison, RubyResult, Status, Value,
+    range_object::range_endpoints, read_outcome, read_value_outcome, write_value_outcome, zero_division, Block, NumericComparison, RubyResult, Status, Value,
 };
 use core::cmp::Ordering;
 use core::ffi::{c_char, c_int, c_void, CStr};
@@ -358,16 +358,25 @@ fn shifted_fixnum(number: i64, distance: u64, left: bool) -> Option<Value> {
     Some(Value::from_fixnum((magnitude as i64) ^ extension))
 }
 
+fn integer_index(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    if is_integer(value) {
+        return Ok(value);
+    }
+    let mut detail = 0;
+    let status = unsafe { nat_rust_integer_shift_count(env, value, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+fn shift_width_error(env: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_integer_shift_too_wide(env, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
 fn integer_shift(
     env: *mut c_void, value: Value, arg: Value, left: bool, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
-    let mut detail = 0;
-    let count = if is_integer(arg) {
-        arg
-    } else {
-        let status = unsafe { nat_rust_integer_shift_count(env, arg, native_exception, &mut detail) };
-        read_value_outcome(status, detail)?
-    };
+    let count = integer_index(env, arg, native_exception)?;
     if value.as_fixnum() == Some(0) || count.as_fixnum() == Some(0) {
         return Ok(value);
     }
@@ -379,6 +388,7 @@ fn integer_shift(
             return Ok(result);
         }
         if !left || distance < (1u64 << 32) {
+            let mut detail = 0;
             let status = unsafe { nat_rust_integer_shift_native(value, distance, left, native_exception, &mut detail) };
             return read_value_outcome(status, detail);
         }
@@ -386,8 +396,7 @@ fn integer_shift(
         return Ok(Value::from_fixnum(if compare_integers(value, zero) == Ordering::Less { -1 } else { 0 }));
     }
 
-    let status = unsafe { nat_rust_integer_shift_too_wide(env, native_exception, &mut detail) };
-    read_value_outcome(status, detail)
+    shift_width_error(env, native_exception)
 }
 
 fn integer_bits(
@@ -1180,7 +1189,7 @@ pub(crate) fn integer_float(number: Value) -> Option<f64> {
     Some(unsafe { nat_rust_integer_words_to_double(words, count, negative) })
 }
 
-fn float_conversion_scale(bits: usize) -> u64 {
+fn binary_scale(bits: usize) -> u64 {
     BINARY_SCALES.get(bits).copied().unwrap_or_else(|| unsafe { abort() })
 }
 
@@ -1213,14 +1222,14 @@ unsafe extern "C" fn nat_rust_integer_words_to_double(words: *const u32, count: 
     let offset = cut % 32;
     let low = u64::from(unsafe { words.add(index).read() });
     let middle = u64::from(unsafe { words.add(index.wrapping_add(1)).read() });
-    let scale = float_conversion_scale(offset);
+    let scale = binary_scale(offset);
     let Some(mut prefix) = ((middle << 32) | low).checked_div(scale) else { unsafe { abort() } };
     let next = index.wrapping_add(2);
     if next < count {
         // A third word is needed only when the offset leaves less than
         // 54 bits in the two lower words.
         let upper = u64::from(unsafe { words.add(next).read() });
-        prefix |= upper.wrapping_mul(float_conversion_scale(64usize.wrapping_sub(offset)));
+        prefix |= upper.wrapping_mul(binary_scale(64usize.wrapping_sub(offset)));
     }
     let mut significand = prefix >> 1;
     if prefix & 1 != 0 {
@@ -1253,4 +1262,210 @@ unsafe extern "C" fn nat_rust_integer_to_float(
 ) -> Status {
     let Some(number) = integer_float(number) else { unsafe { abort() } };
     unsafe { write_value_outcome(box_float(number, native_exception), payload) }
+}
+
+fn integer_bit_at(number: Value, offset: Value) -> Value {
+    let zero = Value::from_fixnum(0);
+    if compare_integers(offset, zero) == Ordering::Less {
+        return zero;
+    }
+    let Some(offset) = offset.as_fixnum().map(|value| value as usize) else {
+        return Value::from_fixnum(i64::from(compare_integers(number, zero) == Ordering::Less));
+    };
+    let bit = if let Some(number) = number.as_fixnum() {
+        match BINARY_SCALES.get(offset) {
+            Some(mask) => (number as u64 & *mask) != 0,
+            None => number < 0,
+        }
+    } else {
+        let mut count = 0;
+        let mut negative = false;
+        let words = unsafe { nat_rust_bignum_words(number, &mut count, &mut negative) };
+        let index = offset / 32;
+        if index >= count {
+            negative
+        } else {
+            let mut word = unsafe { words.add(index).read() };
+            if negative {
+                // Two's complement is the complement of magnitude minus one.
+                // The subtraction borrows through all the lower zero limbs.
+                let mut lower = 0usize;
+                while lower < index && unsafe { words.add(lower).read() } == 0 {
+                    lower = lower.wrapping_add(1);
+                }
+                word = !word.wrapping_sub(u32::from(lower == index));
+            }
+            let mask = binary_scale(offset % 32);
+            u64::from(word) & mask != 0
+        }
+    };
+    Value::from_fixnum(i64::from(bit))
+}
+
+fn low_bits(
+    env: *mut c_void, number: Value, length: i64, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let zero = Value::from_fixnum(0);
+    if length == 0 {
+        return Ok(zero);
+    }
+    if compare_integers(number, zero) != Ordering::Less && u64::from(magnitude_bits(number)) <= length as u64 {
+        return Ok(number);
+    }
+    let mask = if let Some(scale) = BINARY_SCALES.get(length as usize) {
+        Value::from_fixnum(scale.wrapping_sub(1) as i64)
+    } else {
+        let one = Value::from_fixnum(1);
+        let high = integer_shift(env, one, Value::from_fixnum(length), true, native_exception)?;
+        IntegerArithmetic::Subtract.integral(high, one, native_exception)?
+    };
+    IntegerBits::And.binary(env, number, mask, native_exception)
+}
+
+fn integer_slice(
+    env: *mut c_void, number: Value, offset: Value, length: Option<Value>, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let zero = Value::from_fixnum(0);
+    let Some(length) = length else {
+        return integer_shift(env, number, offset, false, native_exception);
+    };
+    // MRI's two-argument bignum path converts both operands to signed
+    // long long before processing the slice, even for a negative length.
+    if number.as_fixnum().is_none() && [offset, length].iter().any(|value| {
+        value.as_fixnum().is_none() && IntegerBits::Length.width(*value).as_fixnum().is_some_and(|width| width > 63)
+    }) {
+        return integer_error(env, c"RangeError", c"bignum too big to convert into 'long long'", native_exception);
+    }
+    if compare_integers(length, zero) == Ordering::Less {
+        return integer_shift(env, number, offset, false, native_exception);
+    }
+    let Some(length) = length.as_fixnum() else {
+        return shift_width_error(env, native_exception);
+    };
+    if length == 0 {
+        return Ok(zero);
+    }
+    if compare_integers(offset, zero) == Ordering::Less {
+        let Some(offset_fixnum) = offset.as_fixnum() else {
+            return if number.as_fixnum() == Some(0) { Ok(zero) } else { shift_width_error(env, native_exception) };
+        };
+        let remaining = length.wrapping_add(offset_fixnum);
+        if remaining <= 0 {
+            return Ok(zero);
+        }
+        let truncated = low_bits(env, number, remaining, native_exception)?;
+        return integer_shift(env, truncated, offset, false, native_exception);
+    }
+    let shifted = integer_shift(env, number, offset, false, native_exception)?;
+    low_bits(env, shifted, length, native_exception)
+}
+
+fn beginless_slice(
+    env: *mut c_void, number: Value, length: Value, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let Some(mut length) = length.as_fixnum().map(|length| length as u64) else {
+        return shift_width_error(env, native_exception);
+    };
+    let zero = Value::from_fixnum(0);
+    if length == 0 || number.as_fixnum() == Some(0) {
+        return Ok(zero);
+    }
+    if let Some(number) = number.as_fixnum() {
+        if length <= u64::from(number.trailing_zeros()) {
+            return Ok(zero);
+        }
+    } else {
+        // An integer's sign does not change the number of low zero bits.
+        let mut count = 0;
+        let mut negative = false;
+        let words = unsafe { nat_rust_bignum_words(number, &mut count, &mut negative) };
+        let mut index = 0usize;
+        while index < count {
+            let word = unsafe { words.add(index).read() };
+            if length <= u64::from(word.trailing_zeros()) {
+                return Ok(zero);
+            }
+            if word != 0 {
+                break;
+            }
+            length = length.wrapping_sub(32);
+            index = index.wrapping_add(1);
+        }
+    }
+    integer_error(env, c"ArgumentError", c"The beginless range for Integer#[] results in infinity", native_exception)
+}
+
+fn integer_range_slice(
+    env: *mut c_void, number: Value, begin: Value, end: Value, exclusive: bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let zero = Value::from_fixnum(0);
+    let one = Value::from_fixnum(1);
+    if begin.is_nil() && end.is_nil() {
+        return integer_error(env, c"ArgumentError", c"comparison of NilClass with 0 failed", native_exception);
+    }
+    let start = if begin.is_nil() { zero } else { begin };
+    let offset = integer_index(env, start, native_exception)?;
+    if end.is_nil() {
+        return integer_slice(env, number, offset, None, native_exception);
+    }
+    let length = if begin.is_nil() {
+        end
+    } else if is_integer(end) && is_integer(start) {
+        IntegerArithmetic::Subtract.integral(end, start, native_exception)?
+    } else {
+        send_operation(env, end, c"-", start, native_exception)?
+    };
+    let negative = if is_integer(length) {
+        compare_integers(length, zero) == Ordering::Less
+    } else {
+        send_operation(env, length, c"<", zero, native_exception)?.is_truthy()
+    };
+    if negative {
+        return if begin.is_nil() { Ok(zero) } else { integer_slice(env, number, offset, None, native_exception) };
+    }
+    let length = if exclusive {
+        length
+    } else if is_integer(length) {
+        step_integer(length, 1, native_exception)?
+    } else {
+        send_operation(env, length, c"+", one, native_exception)?
+    };
+    let length = integer_index(env, length, native_exception)?;
+    if begin.is_nil() {
+        return beginless_slice(env, number, length, native_exception);
+    }
+    match length.as_fixnum() {
+        Some(0) => Ok(zero),
+        Some(1) => Ok(integer_bit_at(number, offset)),
+        _ => integer_slice(env, number, offset, Some(length), native_exception),
+    }
+}
+
+fn integer_ref(
+    env: *mut c_void, number: Value, offset: Value, length: Option<Value>, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    if length.is_none() {
+        if let Some((begin, end, exclusive)) = range_endpoints(offset) {
+            return integer_range_slice(env, number, begin, end, exclusive, native_exception);
+        }
+    }
+    let offset = integer_index(env, offset, native_exception)?;
+    let Some(length) = length else {
+        return Ok(integer_bit_at(number, offset));
+    };
+    let length = integer_index(env, length, native_exception)?;
+    integer_slice(env, number, offset, Some(length), native_exception)
+}
+
+/// # Safety
+///
+/// The receiver must be a live Integer. Arguments and the environment must
+/// remain live through Ruby dispatch, with valid writable outcome slots.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_integer_ref(
+    env: *mut c_void, number: Value, offset: Value, length: Value, has_length: bool,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let result = integer_ref(env, number, offset, has_length.then_some(length), native_exception);
+    unsafe { write_value_outcome(result, payload) }
 }

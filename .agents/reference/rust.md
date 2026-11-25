@@ -568,6 +568,9 @@ boundary.
 - Integer-to-Float conversion reads the bignum magnitude directly and rounds
   to binary64 using the discarded bits. Ruby methods, Rust mixed-numeric
   operations, and native bignum callers share the conversion.
+- Integer bit indexing reads limbs with two's-complement sign extension.
+  Slicing uses the Rust shift and mask paths, clips negative offsets before
+  shifting, and checks beginless ranges without constructing a mask.
 - String character counts, regexp starting positions, and MatchData
   character spans share the Rust traversal of encoding boundaries. The
   native encoding objects still decode each character.

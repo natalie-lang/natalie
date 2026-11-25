@@ -26,6 +26,14 @@ extern "C" {
     fn nat_rust_range_bounds(range: Value) -> *const RangeBounds;
 }
 
+pub(crate) fn range_endpoints(value: Value) -> Option<(Value, Value, bool)> {
+    if unsafe { nat_rust_value_type(value) } != RANGE {
+        return None;
+    }
+    let bounds = unsafe { nat_rust_range_bounds(value).read() };
+    Some((bounds.begin, bounds.end, bounds.exclusive))
+}
+
 #[no_mangle]
 unsafe extern "C" fn nat_rust_store_range_bounds(
     bounds: *mut RangeBounds, begin: Value, end: Value, exclusive: bool, initialized: bool,

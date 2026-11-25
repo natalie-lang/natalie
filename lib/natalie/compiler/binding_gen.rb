@@ -911,7 +911,7 @@ gen.static_binding_as_instance_method('Integer', '<<', 'IntegerMethods', 'left_s
 gen.static_binding_as_instance_method('Integer', '<=', 'IntegerMethods', 'lte_checked', argc: 1, pass_env: true, pass_block: false, return_type: :checked)
 gen.static_binding_as_instance_method('Integer', '>', 'IntegerMethods', 'gt_checked', argc: 1, pass_env: true, pass_block: false, return_type: :checked)
 gen.static_binding_as_instance_method('Integer', '>>', 'IntegerMethods', 'right_shift_checked', argc: 1, pass_env: true, pass_block: false, return_type: :checked)
-gen.static_binding_as_instance_method('Integer', '[]', 'IntegerMethods', 'ref', argc: 1..2, pass_env: true, cast_self: true, pass_block: false, return_type: :Value)
+gen.static_binding_as_instance_method('Integer', '[]', 'IntegerMethods', 'ref_checked', argc: 1..2, pass_env: true, pass_block: false, return_type: :checked)
 gen.static_binding_as_instance_method('Integer', '>=', 'IntegerMethods', 'gte_checked', argc: 1, pass_env: true, pass_block: false, return_type: :checked)
 gen.static_binding_as_instance_method('Integer', '===', 'IntegerMethods', 'eq_checked', argc: 1, pass_env: true, pass_block: false, aliases: ['=='], return_type: :checked)
 gen.static_binding_as_instance_method('Integer', '^', 'IntegerMethods', 'bitwise_xor_checked', argc: 1, pass_env: true, pass_block: false, return_type: :checked)
