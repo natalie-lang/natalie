@@ -6,42 +6,43 @@
 
 namespace Natalie {
 
-Value IntegerMethods::to_s(Env *env, Integer self, Optional<Value> base_value) {
-    if (self == 0)
-        return StringObject::create("0");
+extern "C" Rust::Status nat_rust_format_integer(Env *, uint64_t, int, std::exception_ptr *, uint64_t *) noexcept;
 
-    nat_int_t base = 10;
-    if (base_value) {
-        base = convert_to_nat_int_t(env, base_value.value());
+extern "C" const uint32_t *nat_rust_bignum_words(uint64_t value, size_t *count, bool *negative) noexcept {
+    auto *bigint = nat_llvm_unpack(value).integer().bigint_pointer();
+    *negative = bigint->is_negative();
+    return bigint->words(*count);
+}
 
-        if (base < 2 || base > 36) {
-            env->raise("ArgumentError", "invalid radix {}", base);
-        }
-    }
+extern "C" Rust::Status nat_rust_integer_text_string(const char *bytes, size_t length, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(StringObject::create(String(bytes, length), Encoding::US_ASCII));
+    },
+        native_exception, payload);
+}
 
-    if (base == 10)
-        return StringObject::create(self.to_string(), Encoding::US_ASCII);
+extern "C" Rust::Status nat_rust_invalid_integer_radix(Env *env, int radix, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        env->raise("ArgumentError", "invalid radix {}", radix);
+    },
+        native_exception, payload);
+}
 
-    auto str = StringObject::create("", Encoding::US_ASCII);
-    auto num = self;
-    bool negative = false;
-    if (num < 0) {
-        negative = true;
-        num *= -1;
-    }
-    while (num > 0) {
-        auto digit = num % base;
-        char c;
-        if (digit >= 0 && digit <= 9)
-            c = digit.to_nat_int_t() + '0';
-        else
-            c = digit.to_nat_int_t() + 'a' - 10;
-        str->prepend_char(env, c);
-        num /= base;
-    }
-    if (negative)
-        str->prepend_char(env, '-');
-    return str;
+Rust::Status IntegerMethods::to_s_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_between(env, 0, 1);
+        auto radix = args.size() == 0 ? 10 : convert_to_int(env, args[0]);
+        return nat_rust_format_integer(env, nat_llvm_pack(self), radix, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+Rust::Status IntegerMethods::inspect_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 0);
+        return nat_rust_format_integer(env, nat_llvm_pack(self), 10, native_exception, payload);
+    },
+        native_exception, payload);
 }
 
 Value IntegerMethods::to_f(Integer self) {
@@ -145,10 +146,6 @@ extern "C" bool nat_rust_bignum_magnitude_bit(uint64_t exponent, uint32_t index)
     return nat_llvm_unpack(exponent).integer().bigint_pointer()->get_bit(index);
 }
 
-extern "C" Rust::Status nat_rust_bignum_decimal_width(uint64_t base, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] { return nat_llvm_unpack(base).integer().to_string().length(); }, native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_complex_power_base(Env *env, uint64_t base, uint64_t exponent, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         auto value = nat_llvm_unpack(exponent);
@@ -159,7 +156,7 @@ extern "C" Rust::Status nat_rust_complex_power_base(Env *env, uint64_t base, uin
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_integer_power_error(Env *env, const char *type, const char *message, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_raise_integer_error(Env *env, const char *type, const char *message, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status {
         env->raise(type, "{}", message);
     },
@@ -683,14 +680,12 @@ nat_int_t IntegerMethods::convert_to_nat_int_t(Env *env, Value arg) {
 }
 
 int IntegerMethods::convert_to_int(Env *env, Value arg) {
-    auto result = convert_to_nat_int_t(env, arg);
-
-    if (result < std::numeric_limits<int>::min())
-        env->raise("RangeError", "integer {} too small to convert to 'int'");
-    else if (result > std::numeric_limits<int>::max())
-        env->raise("RangeError", "integer {} too big to convert to 'int'");
-
-    return (int)result;
+    auto number = arg.to_int(env).to_nat_int_t_or_none();
+    if (!number)
+        env->raise("RangeError", "bignum too big to convert into 'long'");
+    if (*number < INT_MIN || *number > INT_MAX)
+        env->raise("RangeError", "integer {} too {} to convert to 'int'", *number, *number < INT_MIN ? "small" : "big");
+    return static_cast<int>(*number);
 }
 
 gid_t IntegerMethods::convert_to_gid(Env *env, Value arg) {

@@ -105,6 +105,11 @@ public:
             biginterator.m_data, denominator.m_data);
     }
 
+    const bigint_word *words(size_t &count) const {
+        count = m_data->size;
+        return m_data->words;
+    }
+
     void write(
         char *dst,
         int *n_dst,

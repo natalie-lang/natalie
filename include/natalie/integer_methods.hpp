@@ -58,11 +58,9 @@ public:
 
     static Value sqrt(Env *, Value);
 
-    static Value inspect(Env *env, Integer self) { return to_s(env, self); }
-
     static String to_s(const Integer self) { return self.to_string(); }
-
-    static Value to_s(Env *, Integer self, Optional<Value> = {});
+    static Rust::Status inspect_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status to_s_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value to_i(Integer self) { return self; }
     static Value to_f(Integer self);
     static Rust::Status add_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;

@@ -561,6 +561,10 @@ boundary.
   avoids building a decimal scale when Integer rounding can return zero.
   The bridge converts the scaled decimal coefficient to Float for positive
   Float precision.
+- Integer string conversion and inspection render tagged values and bignum
+  magnitudes in Rust. Power-of-two radices group bits directly. Other
+  radices divide a scratch copy into multi-digit chunks, preserving zeros
+  between chunks. String construction copies the finished US-ASCII bytes.
 - String character counts, regexp starting positions, and MatchData
   character spans share the Rust traversal of encoding boundaries. The
   native encoding objects still decode each character.

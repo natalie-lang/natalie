@@ -5,6 +5,7 @@ use crate::{
 };
 use core::cmp::Ordering;
 use core::ffi::{c_char, c_int, c_void, CStr};
+use core::mem::size_of;
 use core::ptr::null_mut;
 
 #[repr(u8)]
@@ -677,21 +678,21 @@ unsafe extern "C" fn nat_rust_compare_integer(
 
 extern "C" {
     fn nat_rust_bignum_magnitude_bit(exponent: Value, index: u32) -> bool;
-    fn nat_rust_bignum_decimal_width(base: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_complex_power_base(
         env: *mut c_void, base: Value, exponent: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_integer_power_error(
+    fn nat_rust_raise_integer_error(
         env: *mut c_void, error: *const c_char, message: *const c_char, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
 }
 
-fn power_error(
+fn integer_error<T>(
     env: *mut c_void, error: &CStr, message: &CStr, native_exception: *mut c_void,
-) -> RubyResult<Value> {
+) -> RubyResult<T> {
     let mut detail = 0;
-    let status = unsafe { nat_rust_integer_power_error(env, error.as_ptr(), message.as_ptr(), native_exception, &mut detail) };
-    read_value_outcome(status, detail)
+    let status = unsafe { nat_rust_raise_integer_error(env, error.as_ptr(), message.as_ptr(), native_exception, &mut detail) };
+    read_outcome(status, detail)?;
+    unsafe { abort() }
 }
 
 fn magnitude_bits(value: Value) -> u32 {
@@ -708,7 +709,7 @@ fn exponent_bit(exponent: Value, index: u32) -> bool {
     unsafe { nat_rust_bignum_magnitude_bit(exponent, index) }
 }
 
-fn power_decimal_width(base: Value, native_exception: *mut c_void) -> RubyResult<u64> {
+fn power_decimal_width(env: *mut c_void, base: Value, native_exception: *mut c_void) -> RubyResult<u64> {
     if let Some(number) = base.as_fixnum() {
         let mut width: u64 = if number < 0 { 2 } else { 1 };
         let mut magnitude = number.unsigned_abs();
@@ -719,9 +720,7 @@ fn power_decimal_width(base: Value, native_exception: *mut c_void) -> RubyResult
         return Ok(width);
     }
 
-    let mut detail = 0;
-    let status = unsafe { nat_rust_bignum_decimal_width(base, native_exception, &mut detail) };
-    read_outcome(status, detail)
+    with_integer_text(env, base, 10, native_exception, |_, length| Ok(length as u64))
 }
 
 fn integral_power(env: *mut c_void, mut base: Value, exponent: Value, native_exception: *mut c_void) -> RubyResult<Value> {
@@ -748,11 +747,11 @@ fn integral_power(env: *mut c_void, mut base: Value, exponent: Value, native_exc
     let magnitude = exponent.as_fixnum().map(i64::unsigned_abs);
     let magnitude = match magnitude {
         Some(magnitude) if magnitude <= LIMIT => magnitude,
-        _ => return power_error(env, c"ArgumentError", c"exponent is too large", native_exception),
+        _ => return integer_error(env, c"ArgumentError", c"exponent is too large", native_exception),
     };
-    let width = power_decimal_width(base, native_exception)?;
+    let width = power_decimal_width(env, base, native_exception)?;
     if !matches!(width.checked_mul(magnitude), Some(size) if size <= LIMIT) {
-        return power_error(env, c"ArgumentError", c"exponent is too large", native_exception);
+        return integer_error(env, c"ArgumentError", c"exponent is too large", native_exception);
     }
 
     let mut numerator = one;
@@ -783,13 +782,13 @@ fn modular_power(
     let zero = Value::from_fixnum(0);
     let one = Value::from_fixnum(1);
     if !is_integer(exponent) {
-        return power_error(env, c"TypeError", c"Integer#pow() 2nd argument not allowed unless a 1st argument is integer", native_exception);
+        return integer_error(env, c"TypeError", c"Integer#pow() 2nd argument not allowed unless a 1st argument is integer", native_exception);
     }
     if compare_integers(exponent, zero) == Ordering::Less {
-        return power_error(env, c"RangeError", c"Integer#pow() 1st argument cannot be negative when 2nd argument specified", native_exception);
+        return integer_error(env, c"RangeError", c"Integer#pow() 1st argument cannot be negative when 2nd argument specified", native_exception);
     }
     if !is_integer(modulus) {
-        return power_error(env, c"TypeError", c"Integer#pow() 2nd argument not allowed unless all arguments are integers", native_exception);
+        return integer_error(env, c"TypeError", c"Integer#pow() 2nd argument not allowed unless all arguments are integers", native_exception);
     }
 
     // Ruby returns immediately for a zero base and a positive exponent.
@@ -979,4 +978,190 @@ unsafe extern "C" fn nat_rust_integer_rounding(
     env: *mut c_void, number: Value, precision: c_int, mode: DecimalRounding, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     unsafe { write_value_outcome(integer_rounding(env, number, precision, mode, native_exception), payload) }
+}
+
+extern "C" {
+    fn malloc(length: usize) -> *mut c_void;
+    fn free(pointer: *mut c_void);
+    fn memcpy(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
+    fn nat_rust_bignum_words(value: Value, count: *mut usize, negative: *mut bool) -> *const u32;
+    fn nat_rust_integer_text_string(
+        bytes: *const u8, length: usize, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_invalid_integer_radix(
+        env: *mut c_void, radix: c_int, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+struct IntegerTextAllocation(*mut u8);
+
+impl Drop for IntegerTextAllocation {
+    fn drop(&mut self) {
+        unsafe { free(self.0.cast()) };
+    }
+}
+
+struct IntegerDigits {
+    bytes: *mut u8,
+    start: usize,
+}
+
+impl IntegerDigits {
+    // The caller reserves one byte per magnitude bit plus room for a sign.
+    fn push(&mut self, byte: u8) {
+        self.start = self.start.wrapping_sub(1);
+        unsafe { self.bytes.add(self.start).write(byte) };
+    }
+
+    fn digit(&mut self, digit: u8) {
+        self.push(if digit < 10 { b'0'.wrapping_add(digit) } else { b'a'.wrapping_add(digit.wrapping_sub(10)) });
+    }
+
+    fn chunk(&mut self, mut value: u64, radix: u64, mut minimum_digits: usize) {
+        loop {
+            let Some(digit) = value.checked_rem(radix) else { unsafe { abort() } };
+            let Some(quotient) = value.checked_div(radix) else { unsafe { abort() } };
+            self.digit(digit as u8);
+            minimum_digits = minimum_digits.saturating_sub(1);
+            if quotient == 0 && minimum_digits == 0 {
+                break;
+            }
+            value = quotient;
+        }
+    }
+}
+
+// Group bits directly for binary, octal, hexadecimal and the other
+// power-of-two radices. Only the high limb contributes fewer than 32 bits.
+fn render_bit_groups(output: &mut IntegerDigits, words: *const u32, count: usize, radix: u32) {
+    let digit_bits = radix.trailing_zeros();
+    let digit_mask = u64::from(radix.wrapping_sub(1));
+    let mut pending = 0u64;
+    let mut pending_bits = 0u32;
+    let mut index = 0usize;
+    while index < count {
+        let word = unsafe { words.add(index).read() };
+        index = index.wrapping_add(1);
+        let Some(scale) = BINARY_SCALES.get(pending_bits as usize) else { unsafe { abort() } };
+        pending |= u64::from(word).wrapping_mul(*scale);
+        let word_bits = if index == count { 32u32.wrapping_sub(word.leading_zeros()) } else { 32 };
+        pending_bits = pending_bits.wrapping_add(word_bits);
+        while pending_bits >= digit_bits {
+            output.digit((pending & digit_mask) as u8);
+            let Some(rest) = pending.checked_div(u64::from(radix)) else { unsafe { abort() } };
+            pending = rest;
+            pending_bits = pending_bits.wrapping_sub(digit_bits);
+        }
+    }
+    if pending_bits != 0 {
+        output.digit(pending as u8);
+    }
+}
+
+fn render_radix_chunks(output: &mut IntegerDigits, scratch: *mut u32, mut count: usize, radix: u32) {
+    // Divide by the largest power of the radix that fits in one limb.
+    // Lower chunks must keep their leading zeros.
+    let mut factor = radix;
+    let mut digits = 1usize;
+    while let Some(next) = factor.checked_mul(radix) {
+        factor = next;
+        digits = digits.wrapping_add(1);
+    }
+    let divisor = u64::from(factor);
+    while count != 0 {
+        let mut remainder = 0u64;
+        let mut index = count;
+        while index != 0 {
+            index = index.wrapping_sub(1);
+            let word = unsafe { scratch.add(index) };
+            let dividend = (remainder << 32) | u64::from(unsafe { word.read() });
+            let Some(quotient) = dividend.checked_div(divisor) else { unsafe { abort() } };
+            let Some(rest) = dividend.checked_rem(divisor) else { unsafe { abort() } };
+            unsafe { word.write(quotient as u32) };
+            remainder = rest;
+        }
+        while count != 0 && unsafe { scratch.add(count.wrapping_sub(1)).read() } == 0 {
+            count = count.wrapping_sub(1);
+        }
+        output.chunk(remainder, u64::from(radix), if count == 0 { 0 } else { digits });
+    }
+}
+
+fn with_integer_text<T>(
+    env: *mut c_void, number: Value, radix: u32, native_exception: *mut c_void,
+    finish: impl FnOnce(*const u8, usize) -> RubyResult<T>,
+) -> RubyResult<T> {
+    if let Some(number) = number.as_fixnum() {
+        let mut bytes = [0u8; 64];
+        let mut digits = IntegerDigits { bytes: bytes.as_mut_ptr(), start: bytes.len() };
+        digits.chunk(number.unsigned_abs(), u64::from(radix), 0);
+        if number < 0 {
+            digits.push(b'-');
+        }
+        return finish(unsafe { bytes.as_ptr().add(digits.start) }, bytes.len().wrapping_sub(digits.start));
+    }
+
+    let mut count = 0;
+    let mut negative = false;
+    let words = unsafe { nat_rust_bignum_words(number, &mut count, &mut negative) };
+    if count == 0 {
+        return finish(c"0".as_ptr().cast(), 1);
+    }
+
+    // The native limb pointer is borrowed only until formatting finishes.
+    // The allocation and conversion below do not invoke the Ruby collector.
+    let bit_groups = radix.is_power_of_two();
+    let bits_per_digit = 31u32.wrapping_sub(radix.leading_zeros()) as usize;
+    let Some(text_capacity) = count.checked_mul(32)
+        .and_then(|bits| bits.checked_div(bits_per_digit))
+        .and_then(|digits| digits.checked_add(2)) // Round up and leave room for the sign.
+    else {
+        return integer_error(env, c"NoMemoryError", c"Integer string is too large", native_exception);
+    };
+    let scratch_bytes = if bit_groups { 0 } else { count.wrapping_mul(size_of::<u32>()) };
+    let Some(capacity) = text_capacity.checked_add(scratch_bytes) else {
+        return integer_error(env, c"NoMemoryError", c"Integer string is too large", native_exception);
+    };
+    let allocation = IntegerTextAllocation(unsafe { malloc(capacity) }.cast());
+    if allocation.0.is_null() {
+        return integer_error(env, c"NoMemoryError", c"unable to allocate Integer string", native_exception);
+    }
+    let bytes = unsafe { allocation.0.add(scratch_bytes) };
+    let mut digits = IntegerDigits { bytes, start: text_capacity };
+    if bit_groups {
+        render_bit_groups(&mut digits, words, count, radix);
+    } else {
+        let scratch = allocation.0.cast::<u32>();
+        unsafe { memcpy(scratch.cast(), words.cast(), scratch_bytes) };
+        render_radix_chunks(&mut digits, scratch, count, radix);
+    }
+    if negative {
+        digits.push(b'-');
+    }
+    finish(unsafe { bytes.add(digits.start) }, text_capacity.wrapping_sub(digits.start))
+}
+
+fn format_integer(env: *mut c_void, number: Value, radix: c_int, native_exception: *mut c_void) -> RubyResult<Value> {
+    if !(2..=36).contains(&radix) {
+        let mut detail = 0;
+        let status = unsafe { nat_rust_invalid_integer_radix(env, radix, native_exception, &mut detail) };
+        return read_value_outcome(status, detail);
+    }
+
+    with_integer_text(env, number, radix as u32, native_exception, |bytes, length| {
+        let mut detail = 0;
+        let status = unsafe { nat_rust_integer_text_string(bytes, length, native_exception, &mut detail) };
+        read_value_outcome(status, detail)
+    })
+}
+
+/// # Safety
+///
+/// The receiver must be a live Integer. The environment and both outcome
+/// slots must be valid through construction of the Ruby String.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_format_integer(
+    env: *mut c_void, number: Value, radix: c_int, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(format_integer(env, number, radix, native_exception), payload) }
 }

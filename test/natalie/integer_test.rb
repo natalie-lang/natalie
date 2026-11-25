@@ -696,6 +696,29 @@ describe 'integer' do
       1981.to_s(16).should == '7bd'
       -1981.to_s(16).should == '-7bd'
     end
+
+    it 'validates and coerces the radix even for zero' do
+      calls = []
+      radix = Object.new
+      radix.define_singleton_method(:to_int) do
+        calls << :to_int
+        16
+      end
+      0.to_s(radix).should == '0'
+      calls.should == [:to_int]
+      0.to_s.encoding.should == Encoding::US_ASCII
+      0.inspect.encoding.should == Encoding::US_ASCII
+      -> { 0.to_s(1) }.should raise_error(ArgumentError, 'invalid radix 1')
+      -> { 0.to_s(1 << 31) }.should raise_error(RangeError, "integer 2147483648 too big to convert to 'int'")
+    end
+
+    it 'keeps zero digits between bignum limbs and between radix chunks' do
+      ((1 << 127) + 1).to_s(32).should == '4' + '0' * 24 + '1'
+      (-((1 << 96) + 7)).to_s(8).should == '-1' + '0' * 31 + '7'
+      ((36**30) + 35).to_s(36).should == '1' + '0' * 29 + 'z'
+      (-(10**36) - 1).inspect.should == '-1' + '0' * 35 + '1'
+      (-(1 << 62)).to_s(2).should == '-1' + '0' * 62
+    end
   end
 
   describe '#truncate' do

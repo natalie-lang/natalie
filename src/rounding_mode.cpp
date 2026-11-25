@@ -1,19 +1,12 @@
 #include "natalie/rounding_mode.hpp"
+#include "natalie/integer_methods.hpp"
 
 #include <strings.h>
 
 namespace Natalie {
 
 int rounding_precision(Env *env, Optional<Value> argument) {
-    if (!argument)
-        return 0;
-    auto integer = argument->to_int(env);
-    if (integer.is_bignum() && (integer < LLONG_MIN || integer > LLONG_MAX))
-        env->raise("RangeError", "bignum too big to convert into 'long'");
-    auto number = integer.to_nat_int_t();
-    if (number < INT_MIN || number > INT_MAX)
-        env->raise("RangeError", "integer {} too {} to convert to 'int'", number, number < INT_MIN ? "small" : "big");
-    return static_cast<int>(number);
+    return argument ? IntegerMethods::convert_to_int(env, *argument) : 0;
 }
 
 Rust::DecimalRounding rounding_mode_from_value(Env *env, Optional<Value> value_arg) {
