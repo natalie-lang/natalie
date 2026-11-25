@@ -2240,19 +2240,19 @@ unsafe extern "C" fn nat_rust_unary_string(
 }
 
 extern "C" {
-    fn nat_rust_require_ascii_integer_encoding(env: *mut c_void, string: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_require_ascii_numeric_encoding(env: *mut c_void, string: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_string_integer_int(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_invalid_string_radix(env: *mut c_void, radix: c_int, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_box_string_bigint(digits: Value, base: c_int, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_box_string_checksum(high: u64, low: u64, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
 
-fn check_integer_encoding(env: *mut c_void, string: *mut c_void, native_exception: *mut c_void) -> RubyResult<()> {
+fn check_numeric_encoding(env: *mut c_void, string: *mut c_void, native_exception: *mut c_void) -> RubyResult<()> {
     if unsafe { nat_rust_regexp_ascii_compatible(nat_rust_string_encoding(string)) } {
         return Ok(());
     }
     let mut detail = 0;
-    let status = unsafe { nat_rust_require_ascii_integer_encoding(env, string, native_exception, &mut detail) };
+    let status = unsafe { nat_rust_require_ascii_numeric_encoding(env, string, native_exception, &mut detail) };
     read_outcome(status, detail).map(|_| ())
 }
 
@@ -2265,7 +2265,7 @@ fn integer_option(env: *mut c_void, value: Value, native_exception: *mut c_void)
     Ok(read_outcome(status, detail)? as c_int)
 }
 
-fn integer_space(byte: u8) -> bool {
+fn numeric_space(byte: u8) -> bool {
     matches!(byte, 9..=13 | b' ')
 }
 
@@ -2306,7 +2306,7 @@ fn parse_integer_bytes(
     let byte = |offset: usize| if offset < length { unsafe { bytes.add(offset).read() } } else { 0 };
     let invalid = if strict { Value::NIL } else { Value::from_fixnum(0) };
     let mut offset = 0;
-    while integer_space(byte(offset)) {
+    while numeric_space(byte(offset)) {
         offset = offset.wrapping_add(1);
     }
 
@@ -2344,7 +2344,7 @@ fn parse_integer_bytes(
         if !last_was_digit {
             return Ok(invalid);
         }
-        while integer_space(byte(offset)) {
+        while numeric_space(byte(offset)) {
             offset = offset.wrapping_add(1);
         }
         if offset != length {
@@ -2393,14 +2393,14 @@ unsafe extern "C" fn nat_rust_parse_string_integer(
     native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
-        check_integer_encoding(env, string, native_exception)?;
+        check_numeric_encoding(env, string, native_exception)?;
         let base = if supplied { integer_option(env, radix, native_exception)? } else { base };
         if base != 0 && !(2..=36).contains(&base) {
             let mut detail = 0;
             let status = unsafe { nat_rust_invalid_string_radix(env, base, native_exception, &mut detail) };
             return read_value_outcome(status, detail);
         }
-        check_integer_encoding(env, string, native_exception)?;
+        check_numeric_encoding(env, string, native_exception)?;
         parse_integer_bytes(string, base as u32, fallback as u32, false, native_exception)
     })();
     unsafe { write_value_outcome(outcome, payload) }
@@ -2414,7 +2414,7 @@ unsafe extern "C" fn nat_rust_parse_strict_string_integer(
     env: *mut c_void, string: *mut c_void, base: i64, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
-        check_integer_encoding(env, string, native_exception)?;
+        check_numeric_encoding(env, string, native_exception)?;
         if base != 0 && !(2..=36).contains(&base) {
             return Ok(Value::NIL);
         }
@@ -2456,6 +2456,165 @@ unsafe extern "C" fn nat_rust_sum_string_bytes(
         let mut detail = 0;
         let status = unsafe { nat_rust_box_string_checksum((sum >> 64) as u64, sum as u64, native_exception, &mut detail) };
         read_value_outcome(status, detail)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+extern "C" {
+    fn nat_rust_box_string_float(text: *const u8, native_exception: *mut c_void, payload: *mut u64) -> Status;
+}
+
+struct FloatText {
+    bytes: *const u8,
+    length: usize,
+    offset: usize,
+    separates_digits: bool,
+}
+
+impl FloatText {
+    fn byte_at(&self, offset: usize) -> u8 {
+        if offset < self.length { unsafe { self.bytes.add(offset).read() } } else { 0 }
+    }
+
+    fn current(&self) -> u8 {
+        self.byte_at(self.offset)
+    }
+
+    fn skip_space(&mut self) {
+        while numeric_space(self.current()) {
+            self.offset = self.offset.wrapping_add(1);
+        }
+    }
+
+    fn skip_sign(&mut self) -> bool {
+        if matches!(self.current(), b'+' | b'-') {
+            self.offset = self.offset.wrapping_add(1);
+            return true;
+        }
+        false
+    }
+
+    fn scan_digits(&mut self, base: u32) -> bool {
+        let start = self.offset;
+        let is_digit = |byte| digit_value(byte).is_some_and(|digit| digit < base);
+        while is_digit(self.current()) {
+            self.offset = self.offset.wrapping_add(1);
+            if self.current() == b'_' && is_digit(self.byte_at(self.offset.wrapping_add(1))) {
+                self.separates_digits = true;
+                self.offset = self.offset.wrapping_add(1);
+            }
+        }
+        self.offset != start
+    }
+
+    fn scan_number(&mut self, strict: bool) -> Option<(usize, usize)> {
+        self.skip_space();
+        let start = self.offset;
+        let signed = self.skip_sign();
+        // Prefix conversion recognizes hexadecimal input only after a sign.
+        let hex = (strict || signed) && self.current() == b'0'
+            && matches!(self.byte_at(self.offset.wrapping_add(1)), b'x' | b'X');
+        let base = if hex {
+            self.offset = self.offset.wrapping_add(2);
+            16
+        } else {
+            10
+        };
+
+        let whole = self.scan_digits(base);
+        let fraction = if self.current() == b'.' {
+            self.offset = self.offset.wrapping_add(1);
+            self.scan_digits(base)
+        } else {
+            false
+        };
+        if !whole && !fraction {
+            return None;
+        }
+
+        let exponent = if hex { b'p' } else { b'e' };
+        if self.current().to_ascii_lowercase() == exponent {
+            let before_exponent = self.offset;
+            self.offset = self.offset.wrapping_add(1);
+            self.skip_sign();
+            if !self.scan_digits(10) {
+                if hex || strict {
+                    return None;
+                }
+                self.offset = before_exponent;
+            }
+        }
+        let end = self.offset;
+        if strict {
+            self.skip_space();
+            if self.offset != self.length {
+                return None;
+            }
+        }
+        Some((start, end))
+    }
+}
+
+fn normalize_float_text(bytes: *const u8, start: usize, end: usize, mut output: *mut u8) {
+    let mut offset = start;
+    while offset < end {
+        let byte = unsafe { bytes.add(offset).read() };
+        if byte != b'_' {
+            unsafe {
+                output.write(byte);
+                output = output.add(1);
+            }
+        }
+        offset = offset.wrapping_add(1);
+    }
+    unsafe { output.write(0) };
+}
+
+fn box_float_text(text: *const u8, native_exception: *mut c_void) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_box_string_float(text, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+/// # Safety
+///
+/// The environment, receiver and both writable outcome slots must be live
+/// through conversion and allocation.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_parse_string_float(
+    env: *mut c_void, string: *mut c_void, strict: bool, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        check_numeric_encoding(env, string, native_exception)?;
+        let mut text = FloatText {
+            bytes: unsafe { nat_rust_string_bytes(string) },
+            length: unsafe { nat_rust_string_length(string) },
+            offset: 0,
+            separates_digits: false,
+        };
+        let Some((start, end)) = text.scan_number(strict) else {
+            return if strict { Ok(Value::NIL) } else { box_float_text(c"0".as_ptr().cast(), native_exception) };
+        };
+
+        if !text.separates_digits && end == text.length {
+            return box_float_text(unsafe { text.bytes.add(start) }, native_exception);
+        }
+
+        let mut scratch = [0u8; 128];
+        let length = end.wrapping_sub(start);
+        if length < scratch.len() {
+            normalize_float_text(text.bytes, start, end, scratch.as_mut_ptr());
+            return box_float_text(scratch.as_ptr(), native_exception);
+        }
+
+        let output = unsafe { realloc(null_mut(), length.wrapping_add(1)) };
+        if output.is_null() {
+            unsafe { abort() };
+        }
+        normalize_float_text(text.bytes, start, end, output.cast());
+        let result = box_float_text(output.cast(), native_exception);
+        unsafe { free(output) };
+        result
     })();
     unsafe { write_value_outcome(outcome, payload) }
 }

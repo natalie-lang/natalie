@@ -393,7 +393,7 @@ public:
     StringObject *swapcase(Env *, Optional<Value>, Optional<Value>);
     Value swapcase_in_place(Env *, Optional<Value>, Optional<Value>);
     Value to_c(Env *);
-    Value to_f(Env *) const;
+    static Rust::Status to_f_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status to_i_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value to_r(Env *) const;
     Value tr(Env *, Value, Value) const;
@@ -411,7 +411,7 @@ public:
     static Rust::Status uplus_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status upto_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
-    Value strict_convert_float();
+    Value strict_convert_float(Env *) const;
     Value strict_convert_integer(Env *, nat_int_t base);
 
     unsigned char at(size_t index) const {

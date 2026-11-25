@@ -1353,13 +1353,34 @@ describe 'string' do
   end
 
   describe '#to_f' do
-    it 'returns a Float by recognizing digts in the string' do
+    it 'returns a Float by recognizing digits in the string' do
       '1.1'.to_f.should be_close(1.1, TOLERANCE)
       '1'.to_f.should be_close(1.0, TOLERANCE)
       '1.0'.to_f.should be_close(1.0, TOLERANCE)
       '9.9a'.to_f.should be_close(9.9, TOLERANCE)
       'a'.to_f.should be_close(0.0, TOLERANCE)
       ''.to_f.should be_close(0.0, TOLERANCE)
+    end
+
+    it 'reads floating-point prefixes and preserves signed zero' do
+      '0x1.8p2'.to_f.should == 0.0
+      ' -0x1.8p2 trailing'.to_f.should == -6.0
+      '-0x1p_2'.to_f.should == 0.0
+      '1.e+'.to_f.should == 1.0
+      (1.0 / '-1e-999'.to_f).should == -Float::INFINITY
+    end
+
+    it 'validates the entire String for Kernel.Float' do
+      Float(' 0x1.8p2 ').should == 6.0
+      Float('1.e-2').should be_close(0.01, TOLERANCE)
+      ['1.e+', '1__2', '0x_1', "1\0"].each { |text| Float(text, exception: false).should == nil }
+      -> { Float('1'.encode('UTF-16LE'), exception: false) }.should raise_error(Encoding::CompatibilityError)
+    end
+
+    it 'removes separators from long floating-point text' do
+      text = '1.5' + '_0' * 100 + 'e1'
+      Float(text).should == 15.0
+      "#{text} trailing".to_f.should == 15.0
     end
   end
 

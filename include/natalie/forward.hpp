@@ -50,7 +50,6 @@ class ModuleObject;
 struct ParamDescriptor;
 class NatalieProfiler;
 class NatalieProfilerEvent;
-class NumberParser;
 class ParserObject;
 class ProcObject;
 class RandomObject;

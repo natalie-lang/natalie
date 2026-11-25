@@ -4,7 +4,6 @@
 #include "natalie/crypt.h"
 #include "natalie/integer_methods.hpp"
 #include "natalie/llvm_runtime.hpp"
-#include "natalie/number_parser.hpp"
 #include "natalie/rust_runtime.hpp"
 #include "natalie/string_unpacker.hpp"
 #include "string.h"
@@ -1249,7 +1248,7 @@ Rust::Status StringObject::force_encoding_checked(Env *env, Value self, Args &&a
 
 extern "C" Rust::Status nat_rust_parse_string_integer(Env *, const StringObject *, int, int, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_require_ascii_integer_encoding(Env *env, const StringObject *string, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_require_ascii_numeric_encoding(Env *env, const StringObject *string, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         string->assert_ascii_compatible_encoding(env);
         return Rust::Status::Ok;
@@ -1540,9 +1539,18 @@ Value StringObject::to_c(Env *env) {
     return KernelModule::Complex(env, this, false, true);
 }
 
-Value StringObject::to_f(Env *env) const {
-    assert_ascii_compatible_encoding(env);
-    return NumberParser::string_to_f(this);
+extern "C" Rust::Status nat_rust_parse_string_float(Env *, const StringObject *, bool, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_box_string_float(const char *text, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(FloatObject::create(strtod(text, nullptr))); }, native_exception, payload);
+}
+
+Rust::Status StringObject::to_f_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 0);
+        return nat_rust_parse_string_float(env, self.as_string(), false, native_exception, payload);
+    },
+        native_exception, payload);
 }
 
 Value StringObject::to_r(Env *env) const {
@@ -2352,62 +2360,11 @@ Value StringObject::strict_convert_integer(Env *env, nat_int_t base) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Value StringObject::strict_convert_float() {
-    if (m_string.length() == 0 || m_string[0] == '_' || m_string.last_char() == '_')
-        return Value::nil();
-
-    auto check_underscores = [this](char delimiter) -> bool {
-        ssize_t p = m_string.find(delimiter);
-        if (p == -1)
-            p = m_string.find((char)toupper(delimiter));
-
-        if (p == -1)
-            return true;
-
-        if (p > 0 && m_string[p - 1] == '_')
-            return false;
-
-        if (p < (ssize_t)m_string.length() && m_string[p + 1] == '_')
-            return false;
-
-        return true;
-    };
-
-    if (m_string[0] == '0' && (m_string[1] == 'x' || m_string[1] == 'X') && m_string[2] == '_')
-        return Value::nil();
-    if (m_string[0] == '0' && m_string[1] == '_' && (m_string[2] == 'x' || m_string[2] == 'X'))
-        return Value::nil();
-
-    if (!check_underscores('p') || !check_underscores('e'))
-        return Value::nil();
-
-    if (m_string.find(0) != -1)
-        return Value::nil();
-
-    char *endptr = nullptr;
-    String string = String(m_string);
-
-    // check for two consecutive underscores
-    for (size_t i = 1; i < string.length(); ++i) {
-        auto c2 = string[i];
-        auto c1 = string[i - 1];
-        if (c1 == '_' && c2 == '_')
-            return Value::nil();
-    }
-
-    string.remove('_');
-    string.strip_trailing_whitespace();
-
-    if (string.length() == 0)
-        return Value::nil();
-
-    double value = strtod(string.c_str(), &endptr);
-
-    if (endptr[0] == '\0') {
-        return FloatObject::create(value);
-    } else {
-        return Value::nil();
-    }
+Value StringObject::strict_convert_float(Env *env) const {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_parse_string_float(env, this, true, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 extern "C" Rust::Status nat_rust_delete_string_affix(Env *, StringObject *, uint64_t, bool, bool, std::exception_ptr *, uint64_t *) noexcept;

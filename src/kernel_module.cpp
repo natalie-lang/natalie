@@ -493,7 +493,7 @@ Value KernelModule::Float(Env *env, Value value, bool exception) {
     if (value.is_float()) {
         return value;
     } else if (value.is_string()) {
-        auto result = value.as_string()->strict_convert_float();
+        auto result = value.as_string()->strict_convert_float(env);
         if (result.is_nil() && exception) {
             env->raise("ArgumentError", "invalid value for Float(): {}", value.inspected(env));
         }

@@ -494,6 +494,9 @@ boundary.
   String path of `Kernel.Integer`. Small results use tagged integers and
   large results use the native bignum backend. `String#sum` accumulates
   unsigned bytes and applies the requested checksum width in Rust.
+- Rust scans floating-point text for `String#to_f` and the String path of
+  `Kernel.Float`. The native bridge rounds the normalized text with
+  `strtod` before allocating the Float.
 - String character counts, regexp starting positions, and MatchData
   character spans share the Rust traversal of encoding boundaries. The
   native encoding objects still decode each character.
