@@ -127,6 +127,11 @@ describe 'symbol' do
   end
 
   describe '#[]' do
+    it 'uses the frozen name as the regexp match subject' do
+      :abc[/a(?<part>b)/, :part].should == 'b'
+      $~.string.should.equal?(:abc.name)
+    end
+
     it 'subscripts the symbol as if it were a string' do
       :foo_bar[0..2].should == 'foo'
       :foo_bar[1..-2].should == 'oo_ba'

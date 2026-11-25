@@ -71,7 +71,7 @@ public:
     static Rust::Status match_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value length(Env *);
     Value name(Env *) const;
-    Value ref(Env *, Value, Optional<Value> = {});
+    static Rust::Status ref_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     const String &string() const { return m_name; }
     EncodingObject *encoding(Env *env) const { return m_encoding; }

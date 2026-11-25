@@ -473,6 +473,9 @@ boundary.
   It shares regexp search, assembles output using compatible encodings,
   and checks the receiver after a replacement callback before reusing
   offsets. Replacement templates use the shared MatchData capture lookups.
+- `String#[]` and `Symbol#[]` share Rust character, literal, and regexp
+  slicing. Rust normalizes ranges, copies spans at character boundaries,
+  and resolves regexp captures after publishing the match.
 - String character counts, regexp starting positions, and MatchData
   character spans share the Rust traversal of encoding boundaries. The
   native encoding objects still decode each character.

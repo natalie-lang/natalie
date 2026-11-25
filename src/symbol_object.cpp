@@ -248,7 +248,7 @@ Rust::Status SymbolObject::has_match_checked(Env *env, Value self, Args &&args, 
     return match_symbol(env, self, std::move(args), SymbolMatch::Predicate, nullptr, native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_symbol_match_subject(Env *env, const SymbolObject *symbol, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_get_symbol_name(Env *env, const SymbolObject *symbol, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] { return nat_llvm_pack(symbol->name(env)); }, native_exception, payload);
 }
 
@@ -274,10 +274,14 @@ Value SymbolObject::name(Env *) const {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Value SymbolObject::ref(Env *env, Value index_obj, Optional<Value> length_obj) {
-    // The next line worked in nearly every case, except it did not set `$~`
-    // return to_s(env).send(env, intern("[]"), { index_obj, length_obj });
-    return to_s(env)->ref(env, index_obj, length_obj);
+extern "C" Rust::Status nat_rust_slice_symbol(Env *, SymbolObject *, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
+
+Rust::Status SymbolObject::ref_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_between(env, 1, 2);
+        return nat_rust_slice_symbol(env, self.as_symbol(), nat_llvm_pack(args[0]), nat_llvm_pack(args.at(1, Value::nil())), args.size() == 2, native_exception, payload);
+    },
+        native_exception, payload);
 }
 
 }

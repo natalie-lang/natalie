@@ -849,6 +849,41 @@ describe 'string' do
   end
 
   describe '#[]' do
+    it 'clips an enormous slice length to the remaining characters' do
+      'aあb'[1, (1 << 63) - 1].should == 'あb'
+    end
+
+    it 'normalizes the range before coercion can resize the string' do
+      string = String.new('abcdef')
+      start = Object.new
+      start.define_singleton_method(:<=>) { |_| 0 }
+      start.define_singleton_method(:to_int) do
+        string.replace('こんにちは')
+        -3
+      end
+      string[start..-1].should == 'ちは'
+    end
+
+    it 'coerces a regexp capture index once and only after a match' do
+      calls = 0
+      index = Object.new
+      index.define_singleton_method(:to_int) do
+        calls += 1
+        1
+      end
+      'abc'[/a(?<part>b)/, index].should == 'b'
+      'abc'[/z(b)/, index].should be_nil
+      calls.should == 1
+      'abc'[/a(?<part>b)/, :part].should == 'b'
+      $~[0].should == 'ab'
+    end
+
+    it 'finds a string slice only at compatible character boundaries' do
+      continuation = "\xA9".force_encoding(Encoding::UTF_8)
+      'é'[continuation].should be_nil
+      -> { 'é'[continuation.b] }.should raise_error(Encoding::CompatibilityError)
+    end
+
     it 'returns the character at the given index' do
       s = '😉”ăa'.encode 'utf-8'
       s[0].should == '😉'

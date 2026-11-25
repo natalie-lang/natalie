@@ -1,6 +1,6 @@
 use crate::{
     args::nat_rust_argument_value, array_object::ArrayHandle, array_storage::{range_width, resolve_index},
-    env::{nat_rust_env_propagate_last_match, nat_rust_env_set_last_match},
+    env::{caller_environment, nat_rust_env_propagate_last_match, nat_rust_env_set_last_match},
     hash_object::nat_rust_hash_ref,
     match_data_object::{capture, last_capture, lookup_capture, nat_rust_match_named_count, nat_rust_match_subject, surrounding_capture},
     regexp_object::{is_empty_pattern, match_at_byte_offset, match_at_start, nat_rust_regexp_ascii_compatible, nat_rust_regexp_quote, nat_rust_regexp_quote_character,
@@ -1144,14 +1144,17 @@ fn character_byte_offset(string: *mut c_void, index: usize, clamp: bool) -> Opti
         return Some(index);
     }
     let mut offset = 0;
-    let mut remaining = index;
-    while remaining > 0 {
-        if !unsafe { nat_rust_string_next_character(string, &mut offset) } {
-            return clamp.then_some(length);
+    if advance_characters(string, &mut offset, index) { Some(offset) } else { clamp.then_some(length) }
+}
+
+fn advance_characters(string: *mut c_void, offset: &mut usize, mut count: usize) -> bool {
+    while count != 0 {
+        if !unsafe { nat_rust_string_next_character(string, offset) } {
+            return false;
         }
-        remaining = remaining.wrapping_sub(1);
+        count = count.wrapping_sub(1);
     }
-    Some(offset)
+    true
 }
 
 fn count_characters_to(string: *mut c_void, offset: &mut usize, limit: usize) -> usize {
@@ -1689,8 +1692,98 @@ fn coerce_string(env: *mut c_void, value: Value, native_exception: *mut c_void) 
     Ok(read_value_outcome(status, detail)?.to_bits() as *mut c_void)
 }
 
-fn byteslice_start(size: usize, index: i64, allow_end: bool) -> Option<usize> {
+fn slice_start(size: usize, index: i64, allow_end: bool) -> Option<usize> {
     if allow_end && index == size as i64 { Some(size) } else { resolve_index(size, index) }
+}
+
+fn copy_character_span(
+    string: *mut c_void, start: usize, count: usize, allow_end: bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let Some(begin) = character_byte_offset(string, start, false) else { return Ok(Value::NIL) };
+    let length = unsafe { nat_rust_string_length(string) };
+    if begin == length && !allow_end {
+        return Ok(Value::NIL);
+    }
+    let remaining = length.wrapping_sub(begin);
+    let width = if unsafe { nat_rust_string_single_byte_encoding(string) } || count >= remaining {
+        count.min(remaining)
+    } else {
+        let mut end = begin;
+        advance_characters(string, &mut end, count);
+        end.wrapping_sub(begin)
+    };
+    copy_string_span(string, begin, width, native_exception)
+}
+
+pub(crate) fn slice_string(
+    env: *mut c_void, string: *mut c_void, index: Value, count: Option<Value>, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    if unsafe { nat_rust_value_is_regexp(index) } {
+        let matched = regexp_match(
+            env, unsafe { caller_environment(env) }, index, Value::from_bits(string as u64),
+            None, MatchOperation::Match, null_mut(), native_exception,
+        )?;
+        if matched.is_nil() {
+            return Ok(matched);
+        }
+        return if let Some(key) = count {
+            lookup_capture(env, matched, key, native_exception)
+        } else {
+            capture(matched.to_bits() as *const c_void, 0, native_exception)
+        };
+    }
+
+    if count.is_none() {
+        if let Some((begin, end, exclude_end)) = range_endpoints(index) {
+            // Normalize both endpoints against the character count before coercion.
+            let size = character_count(string);
+            let begin = if begin.is_nil() { 0 } else { coerce_string_index(env, begin, native_exception)? };
+            let endless = end.is_nil();
+            let end = if endless { -1 } else { coerce_string_index(env, end, native_exception)? };
+            let Some(start) = slice_start(size, begin, true) else { return Ok(Value::NIL) };
+            let width = range_width(size, start as i64, end, !exclude_end || endless);
+            return copy_character_span(string, start, width as usize, true, native_exception);
+        }
+        if unsafe { nat_rust_value_is_string(index) } {
+            let needle = index.to_bits() as *mut c_void;
+            let width = unsafe { nat_rust_string_length(needle) };
+            if width == 0 || find_literal(env, string, needle, 0, false, native_exception)?.is_some() {
+                return copy_string_span(needle, 0, width, native_exception);
+            }
+            return Ok(Value::NIL);
+        }
+    }
+
+    let index = coerce_string_index(env, index, native_exception)?;
+    let (width, allow_end) = if let Some(count) = count {
+        let count = coerce_string_index(env, count, native_exception)?;
+        if count < 0 {
+            return Ok(Value::NIL);
+        }
+        (count as usize, true)
+    } else {
+        (1, false)
+    };
+    let start = if index >= 0 {
+        index as usize
+    } else {
+        let Some(start) = resolve_index(character_count(string), index) else { return Ok(Value::NIL) };
+        start
+    };
+    copy_character_span(string, start, width, allow_end, native_exception)
+}
+
+/// # Safety
+///
+/// The environment, receiver and arguments must be live across coercion and
+/// allocation. Both outcome slots must be writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_slice_string(
+    env: *mut c_void, string: *mut c_void, index: Value, count: Value, supplied: bool,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let result = slice_string(env, string, index, supplied.then_some(count), native_exception);
+    unsafe { write_value_outcome(result, payload) }
 }
 
 fn byteslice_bounds(
@@ -1704,7 +1797,7 @@ fn byteslice_bounds(
         let size = unsafe { nat_rust_string_length(string) };
         let begin = if range.begin.is_nil() { 0 } else { coerce_string_index(env, range.begin, native_exception)? };
         let end = if range.end.is_nil() { -1 } else { coerce_string_index(env, range.end, native_exception)? };
-        let Some(start) = byteslice_start(size, begin, true) else { return Ok(None) };
+        let Some(start) = slice_start(size, begin, true) else { return Ok(None) };
         let width = range_width(size, start as i64, end, range.end.is_nil() || !range.exclude_end);
         let width = (width as usize).min(size.wrapping_sub(start));
         let current_size = unsafe { nat_rust_string_length(string) };
@@ -1726,7 +1819,7 @@ fn byteslice_bounds(
         (1, false)
     };
     let size = unsafe { nat_rust_string_length(string) };
-    Ok(byteslice_start(size, start, allow_end).map(|start| (start, width.min(size.wrapping_sub(start)))))
+    Ok(slice_start(size, start, allow_end).map(|start| (start, width.min(size.wrapping_sub(start)))))
 }
 
 /// # Safety
@@ -1867,7 +1960,7 @@ impl ByteSplice {
         let size = unsafe { nat_rust_string_length(string) };
         let begin = if range.begin.is_nil() { 0 } else { coerce_string_index(self.env, range.begin, self.native_exception)? };
         let end = if range.end.is_nil() { -1 } else { coerce_string_index(self.env, range.end, self.native_exception)? };
-        let Some(start) = byteslice_start(size, begin, true) else {
+        let Some(start) = slice_start(size, begin, true) else {
             return self.error(ByteEditError::RangeBounds, operand.to_bits());
         };
         let width = range_width(size, start as i64, end, range.end.is_nil() || !range.exclude_end);
@@ -1876,7 +1969,7 @@ impl ByteSplice {
 
     fn span(&self, string: *mut c_void, bounds: ByteSpliceBounds) -> RubyResult<(usize, usize)> {
         let size = unsafe { nat_rust_string_length(string) };
-        let Some(start) = byteslice_start(size, bounds.start, true) else {
+        let Some(start) = slice_start(size, bounds.start, true) else {
             return self.error(ByteEditError::Index, bounds.start as u64);
         };
         if bounds.count < 0 {

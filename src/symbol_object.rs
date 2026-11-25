@@ -2,7 +2,7 @@ use crate::{
     args::Args, array_object::ArrayHandle, env::caller_environment, format_append, format_start, nat_rust_append_symbol, nat_rust_visit_cell,
     method::ParamDescriptor, object::{nat_rust_value_type, STRING, SYMBOL}, read_outcome, read_value_outcome,
     regexp_object::{regexp_match, MatchOperation},
-    string_object::{byte_order, nat_rust_value_is_regexp, ordering_value, quote_string, send_regexp_match, string_match_pattern},
+    string_object::{byte_order, nat_rust_value_is_regexp, ordering_value, quote_string, send_regexp_match, slice_string, string_match_pattern},
     value::{forward_send, identity_hash}, write_value_outcome, Block, RubyResult, Status, Value,
 };
 use core::ffi::{c_int, c_void};
@@ -443,7 +443,7 @@ enum SymbolMatch {
 }
 
 extern "C" {
-    fn nat_rust_symbol_match_subject(
+    fn nat_rust_get_symbol_name(
         env: *mut c_void, symbol: *const c_void, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_symbol_match_reverse(
@@ -473,7 +473,7 @@ unsafe extern "C" fn nat_rust_match_symbol(
             string_match_pattern(env, argument, false, native_exception)?
         };
 
-        let status = unsafe { nat_rust_symbol_match_subject(env, symbol, native_exception, &mut detail) };
+        let status = unsafe { nat_rust_get_symbol_name(env, symbol, native_exception, &mut detail) };
         let subject = read_value_outcome(status, detail)?;
         let position = supplied.then_some(position);
         match operation {
@@ -500,4 +500,22 @@ unsafe extern "C" fn nat_rust_match_symbol(
         }
     })();
     unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// The environment, symbol and arguments must be live across coercion and
+/// allocation. Both outcome slots must be writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_slice_symbol(
+    env: *mut c_void, symbol: *const c_void, index: Value, count: Value, supplied: bool,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let result = (|| {
+        let mut detail = 0;
+        let status = unsafe { nat_rust_get_symbol_name(env, symbol, native_exception, &mut detail) };
+        let name = read_value_outcome(status, detail)?;
+        slice_string(env, name.to_bits() as *mut c_void, index, supplied.then_some(count), native_exception)
+    })();
+    unsafe { write_value_outcome(result, payload) }
 }

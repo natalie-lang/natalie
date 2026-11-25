@@ -375,11 +375,8 @@ public:
     Value partition(Env *, Value);
     Value rpartition(Env *, Value);
     Value prepend(Env *, Args &&);
-    Value ref(Env *, Value, Optional<Value> = {});
+    static Rust::Status ref_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value ref_slice_range_in_place(size_t, size_t);
-    Value ref_fast_index(Env *, size_t) const;
-    Value ref_fast_range(Env *, size_t, size_t) const;
-    Value ref_fast_range_endless(Env *, size_t) const;
     Value refeq(Env *, Value, Optional<Value>, Optional<Value>);
     Value reverse(Env *);
     Value reverse_in_place(Env *);
