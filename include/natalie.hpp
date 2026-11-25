@@ -31,7 +31,6 @@
 #include "natalie/encoding_object.hpp"
 #include "natalie/enumerator/arithmetic_sequence_object.hpp"
 #include "natalie/env.hpp"
-#include "natalie/env_object.hpp"
 #include "natalie/exception_object.hpp"
 #include "natalie/false_methods.hpp"
 #include "natalie/fiber_object.hpp"

@@ -312,7 +312,6 @@ bool Value::is_class() const { return type() == ObjectType::Class; }
 bool Value::is_complex() const { return type() == ObjectType::Complex; }
 bool Value::is_dir() const { return type() == ObjectType::Dir; }
 bool Value::is_encoding() const { return type() == ObjectType::Encoding; }
-bool Value::is_env() const { return type() == ObjectType::Env; }
 bool Value::is_exception() const { return type() == ObjectType::Exception; }
 bool Value::is_float() const { return type() == ObjectType::Float; }
 bool Value::is_hash() const { return type() == ObjectType::Hash; }
@@ -386,11 +385,6 @@ DirObject *Value::as_dir() const {
 EncodingObject *Value::as_encoding() const {
     assert(is_encoding());
     return reinterpret_cast<EncodingObject *>(m_value);
-}
-
-EnvObject *Value::as_env() const {
-    assert(is_env());
-    return reinterpret_cast<EnvObject *>(m_value);
 }
 
 ExceptionObject *Value::as_exception() const {

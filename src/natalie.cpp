@@ -525,7 +525,7 @@ Env *build_top_env() {
     GlobalEnv::the()->global_set_read_hook(env, "$+"_s, true, Rust::ReadGlobalHook::LastCapture);
     GlobalEnv::the()->global_set_read_hook(env, "$&"_s, true, Rust::ReadGlobalHook::WholeMatch);
 
-    Value ENV = new Natalie::EnvObject {};
+    Value ENV = Object::create();
     Object->const_set("ENV"_s, ENV);
     ENV->extend_once(env, Enumerable);
 

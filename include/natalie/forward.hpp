@@ -30,7 +30,6 @@ class DirObject;
 class EncodingConverterObject;
 class EncodingObject;
 class Env;
-class EnvObject;
 class ExceptionObject;
 class FalseMethods;
 class FiberObject;

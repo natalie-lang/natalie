@@ -140,7 +140,6 @@ public:
     bool is_complex() const;
     bool is_dir() const;
     bool is_encoding() const;
-    bool is_env() const;
     bool is_exception() const;
     bool is_float() const;
     bool is_hash() const;
@@ -175,7 +174,6 @@ public:
     ComplexObject *as_complex() const;
     DirObject *as_dir() const;
     EncodingObject *as_encoding() const;
-    EnvObject *as_env() const;
     ExceptionObject *as_exception() const;
     FiberObject *as_fiber() const;
     FileObject *as_file() const;

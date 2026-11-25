@@ -737,6 +737,10 @@ boundary.
 - `src/ioutil.rs` parses IO mode strings such as `"r+b:UTF-8:EUC-JP"` into
   open flags, binary or text mode, and the byte ranges of the encoding
   names. The bridge looks up the encodings and raises for invalid modes.
+- `ENV` is a plain object whose methods live in `src/env.rb`. They call one
+  private primitive, `ENV.__env`, which `src/env_object.rs` implements over
+  `getenv`, `setenv`, `unsetenv`, and `environ`, rejecting names and values
+  with NUL bytes.
 - `src/byte_buffer.rs` is a growable byte buffer outside the Ruby heap for
   Rust code that builds output before allocating a Ruby string.
 - `src/random_object.rs` implements `Random` with MRI's Mersenne Twister,
