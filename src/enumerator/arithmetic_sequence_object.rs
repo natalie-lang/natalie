@@ -1,12 +1,79 @@
 use crate::{
     array_object::ArrayHandle,
     array_storage::MAX_CAPACITY,
-    compare_elements,
-    object::{nat_rust_value_type, FLOAT, INTEGER},
+    append_hash, box_hash, compare_elements, elements_equal, hash_as_i64,
+    object::{nat_rust_value_type, ARITHMETIC_SEQUENCE, FLOAT, INTEGER},
     range_object::{integer_order, next_integer},
-    read_outcome, read_value_outcome, write_value_outcome, Block, Comparison, RubyResult, Status, Value,
+    read_outcome, read_value_outcome, value_hash, write_value_outcome, Block, Comparison, RubyResult, Status, Value, ORDERED_HASH_SEED,
 };
-use core::{cmp::Ordering, ffi::c_void};
+use core::{cmp::Ordering, ffi::c_void, mem::MaybeUninit};
+
+#[repr(C)]
+struct ProgressionIdentity {
+    begin: Value,
+    end: Value,
+    step: Value,
+    exclusive: bool,
+}
+
+extern "C" {
+    fn nat_rust_progression_identity(sequence: Value, identity: *mut ProgressionIdentity);
+}
+
+// The argument must be an ArithmeticSequence.
+unsafe fn progression_identity(sequence: Value) -> ProgressionIdentity {
+    let mut identity = MaybeUninit::uninit();
+    unsafe {
+        nat_rust_progression_identity(sequence, identity.as_mut_ptr());
+        identity.assume_init()
+    }
+}
+
+/// # Safety
+///
+/// The receiver must be a live ArithmeticSequence. The argument and
+/// environment must stay live across Ruby calls, and the outcomes writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_arithmetic_sequence_equal(
+    env: *mut c_void, receiver: Value, other: Value, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        if receiver.to_bits() == other.to_bits() {
+            return Ok(Value::from_bool(true));
+        }
+        if unsafe { nat_rust_value_type(other) } != ARITHMETIC_SEQUENCE {
+            return Ok(Value::from_bool(false));
+        }
+        let left = unsafe { progression_identity(receiver) };
+        let right = unsafe { progression_identity(other) };
+        let equal = |a, b| elements_equal(env, native_exception, a, b, Comparison::Equal);
+        Ok(Value::from_bool(equal(left.begin, right.begin)? && equal(left.end, right.end)?
+            && equal(left.step, right.step)? && left.exclusive == right.exclusive))
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// The receiver must be a live ArithmeticSequence. The environment must
+/// stay live across Ruby calls, and the outcome slots must be writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_arithmetic_sequence_hash(
+    env: *mut c_void, receiver: Value, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let identity = unsafe { progression_identity(receiver) };
+        let mut digest = ORDERED_HASH_SEED;
+        for &field in &[identity.begin, identity.end, identity.step, Value::from_bool(identity.exclusive)] {
+            let hash = value_hash(env, field, native_exception)?;
+            if !hash.is_nil() {
+                digest = append_hash(digest, hash_as_i64(env, hash, native_exception)?);
+            }
+        }
+        box_hash(digest, native_exception)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
 
 // The native bridge supplies the original endpoints and the cached count.
 #[repr(C)]

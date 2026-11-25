@@ -411,6 +411,9 @@ boundary.
 - `ArithmeticSequence#last` starts at the requested tail using the shared
   count. Integer tails use the same indexes as iteration, while float
   tails use the last value as the rounding anchor.
+- ArithmeticSequence equality compares the endpoints, stride, and
+  exclusivity in Rust. Hashing uses the same fields and the shared ordered
+  hash accumulator.
 - Rust parses and intersects character selectors for `String#count`,
   `String#delete`, and `String#squeeze`. It keeps multibyte ranges as
   intervals and compacts output while traversing encoded characters.

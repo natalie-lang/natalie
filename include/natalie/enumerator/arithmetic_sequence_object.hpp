@@ -30,9 +30,9 @@ public:
     Value begin() const { return m_begin; }
     static Rust::Status each_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value end() const { return m_end; }
-    bool eq(Env *, Value);
+    static Rust::Status eq_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     bool exclude_end() const { return m_exclude_end; }
-    Value hash(Env *);
+    static Rust::Status hash_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     bool has_step() { return !m_step.is_nil(); }
     Value inspect(Env *);
     static Rust::Status last_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;

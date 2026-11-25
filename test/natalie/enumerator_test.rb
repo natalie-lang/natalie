@@ -20,6 +20,35 @@ class YieldMultiple
 end
 
 describe 'Enumerator::ArithmeticSequence' do
+  it 'compares sequence fields even when their hashes collide' do
+    measure =
+      Class.new(Numeric) do
+        attr_reader :amount
+
+        def initialize(amount)
+          @amount = amount
+        end
+
+        def ==(other)
+          other.is_a?(self.class) && amount == other.amount
+        end
+
+        def hash
+          17
+        end
+      end
+
+    first = measure.new(1).step
+    different = measure.new(2).step
+    equivalent = measure.new(1).step
+    first.hash.should == different.hash
+    (first == different).should == false
+    first.eql?(different).should == false
+    first.eql?(equivalent).should == true
+    { first => :present }[equivalent].should == :present
+    (1.step(4) == 1.0.step(4)).should == true
+  end
+
   it 'indexes the tail of a large descending integer sequence' do
     first = 2**100
     sequence = (first...0).step(-3)

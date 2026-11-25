@@ -1,6 +1,5 @@
 #include "natalie/enumerator/arithmetic_sequence_object.hpp"
 #include "natalie.hpp"
-#include "natalie/integer_methods.hpp"
 #include "natalie/llvm_runtime.hpp"
 #include "natalie/rust_runtime.hpp"
 
@@ -165,38 +164,35 @@ Value ArithmeticSequenceObject::enum_block(Env *env, Value self, Args &&args, Bl
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-bool ArithmeticSequenceObject::eq(Env *env, Value other) {
-    if (!other.is_enumerator_arithmetic_sequence())
-        return false;
+struct ProgressionIdentity {
+    uint64_t begin;
+    uint64_t end;
+    uint64_t step;
+    bool exclusive;
+};
 
-    ArithmeticSequenceObject *other_sequence = other.as_enumerator_arithmetic_sequence();
-    return Object::equal(hash(env), other_sequence->hash(env));
+extern "C" void nat_rust_progression_identity(uint64_t value, ProgressionIdentity *identity) noexcept {
+    auto *sequence = nat_llvm_unpack(value).as_enumerator_arithmetic_sequence();
+    *identity = { nat_llvm_pack(sequence->begin()), nat_llvm_pack(sequence->end()), nat_llvm_pack(sequence->step()), sequence->exclude_end() };
 }
 
-Value ArithmeticSequenceObject::hash(Env *env) {
-    HashBuilder hash_builder {};
-    auto hash_method = "hash"_s;
+extern "C" Rust::Status nat_rust_arithmetic_sequence_equal(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_arithmetic_sequence_hash(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
-    auto add = [&hash_builder, &hash_method, env](Value value) {
-        auto hash = value.send(env, hash_method);
+Rust::Status ArithmeticSequenceObject::eq_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 1);
+        return nat_rust_arithmetic_sequence_equal(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), native_exception, payload);
+    },
+        native_exception, payload);
+}
 
-        if (hash.is_nil())
-            return;
-
-        auto nat_int = IntegerMethods::convert_to_nat_int_t(env, hash);
-        hash_builder.append(nat_int);
-    };
-
-    add(m_begin);
-    add(m_end);
-    add(step());
-
-    if (m_exclude_end)
-        add(Value::True());
-    else
-        add(Value::False());
-
-    return Value::integer(hash_builder.digest());
+Rust::Status ArithmeticSequenceObject::hash_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 0);
+        return nat_rust_arithmetic_sequence_hash(env, nat_llvm_pack(self), native_exception, payload);
+    },
+        native_exception, payload);
 }
 
 Value ArithmeticSequenceObject::inspect(Env *env) {
