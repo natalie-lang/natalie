@@ -129,10 +129,10 @@ extern "C" Status nat_rust_string_append_parts(uint64_t output, const char *pref
         native_exception, payload);
 }
 
-extern "C" Status nat_rust_format_fragment(Env *env, uint64_t raw, bool inspect, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Status nat_rust_inspect_fragment(Env *env, uint64_t raw, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return capture([&] {
         auto value = nat_llvm_unpack(raw);
-        return nat_llvm_pack(inspect ? StringObject::create(value.inspected(env)) : value.to_s(env));
+        return nat_llvm_pack(StringObject::create(value.inspected(env)));
     },
         native_exception, payload);
 }

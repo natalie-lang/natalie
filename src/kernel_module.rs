@@ -9,11 +9,11 @@ use crate::{
     module_object::{define_copied_method, define_method_name, nat_rust_read_method_body, MethodBodyKind},
     hash_object::create_hash,
     object::{dispatch_class, nat_rust_value_type, singleton_class, ARRAY, HASH, STRING},
-    value::{call_optional_conversion, call_respond_hook, forward_send, intern_method_name, probe_method},
+    value::{call_optional_conversion, call_respond_hook, conversion_error, forward_send, intern_method_name, probe_method, ConversionError},
     read_outcome, read_value_outcome, throw_catch_exception, write_value_outcome, Block, RubyExit,
     RubyResult, Status, Value,
 };
-use core::{ffi::{c_char, c_int, c_void, CStr}, ptr};
+use core::{ffi::{c_int, c_void, CStr}, ptr};
 
 extern "C" {
     fn nat_rust_singleton_method_body_error(
@@ -908,25 +908,6 @@ impl CollectionConversion {
     }
 }
 
-extern "C" {
-    fn nat_rust_collection_conversion_error(
-        env: *mut c_void, target: *const c_char, input: Value, method: *const c_char, output: Value,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-}
-
-fn collection_conversion_error(
-    env: *mut c_void, target: &CStr, input: Value, method: Option<&CStr>, output: Value,
-    native_exception: *mut c_void,
-) -> RubyResult<Value> {
-    let method = method.map_or(ptr::null(), CStr::as_ptr);
-    let mut detail = 0;
-    let status = unsafe {
-        nat_rust_collection_conversion_error(env, target.as_ptr(), input, method, output, native_exception, &mut detail)
-    };
-    read_value_outcome(status, detail)
-}
-
 fn convert_collection(
     env: *mut c_void, input: Value, conversion: CollectionConversion, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
@@ -945,7 +926,7 @@ fn convert_collection(
                 return Ok(output);
             }
             if !output.is_nil() || method == c"to_s" {
-                return collection_conversion_error(env, target_name, input, Some(method), output, native_exception);
+                return conversion_error(env, input, target_name, ConversionError::BadResult(method, output), native_exception);
             }
         }
     }
@@ -960,7 +941,7 @@ fn convert_collection(
         CollectionConversion::Hash if ArrayHandle::from_value(input).is_some_and(|array| array.len() == 0) => {
             create_hash(native_exception)
         }
-        _ => collection_conversion_error(env, target_name, input, None, Value::NIL, native_exception),
+        _ => conversion_error(env, input, target_name, ConversionError::Missing, native_exception),
     }
 }
 

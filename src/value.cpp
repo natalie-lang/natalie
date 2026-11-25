@@ -151,48 +151,6 @@ ClassObject *Value::singleton_class(Env *env) {
     return Object::singleton_class(env, *this);
 }
 
-StringObject *Value::to_str(Env *env) {
-    if (is_string())
-        return as_string();
-
-    auto to_str = "to_str"_s;
-    if (!respond_to(env, to_str))
-        env->raise_type_error(*this, "String");
-
-    auto result = send(env, to_str);
-
-    if (result.is_string())
-        return result.as_string();
-
-    env->raise(
-        "TypeError", "can't convert {} to String ({}#to_str gives {})",
-        klass()->inspect_module(),
-        klass()->inspect_module(),
-        result.klass()->inspect_module());
-}
-
-// This is just like Value::to_str, but it raises more consistent error messages.
-// We still need the old error messages because CRuby is inconsistent. :-(
-StringObject *Value::to_str2(Env *env) {
-    if (is_string())
-        return as_string();
-
-    auto to_str = "to_str"_s;
-    if (!respond_to(env, to_str))
-        env->raise_type_error2(*this, "String");
-
-    auto result = send(env, to_str);
-
-    if (result.is_string())
-        return result.as_string();
-
-    env->raise(
-        "TypeError", "can't convert {} to String ({}#to_str gives {})",
-        klass()->inspect_module(),
-        klass()->inspect_module(),
-        result.klass()->inspect_module());
-}
-
 Value Value::public_send(Env *env, SymbolObject *name, Args &&args, Block *block, Value sent_from, Rust::CheckedExit *exit) {
     PROFILED_SEND(NativeProfilerEvent::Type::PUBLIC_SEND);
 
@@ -605,120 +563,84 @@ StringObject *Value::as_string_or_raise(Env *env) const {
     return reinterpret_cast<StringObject *>(m_value);
 }
 
+// Keep these tags in sync with value.rs.
+enum class ConversionErrorKind : uint8_t { Missing,
+    BadResult,
+    Implicit,
+    ImplicitLiteral,
+    Stringify };
+
+extern "C" Rust::Status nat_rust_conversion_error(Env *env, ConversionErrorKind kind, uint64_t input, const char *target, const char *method, uint64_t output, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        auto value = nat_llvm_unpack(input);
+        switch (kind) {
+        case ConversionErrorKind::Missing:
+            env->raise("TypeError", "can't convert {} into {}", value.klass()->inspect_module(), target);
+        case ConversionErrorKind::BadResult: {
+            auto type = value.klass()->inspect_module();
+            env->raise("TypeError", "can't convert {} to {} ({}#{} gives {})", type, target, type, method, nat_llvm_unpack(output).klass()->inspect_module());
+        }
+        case ConversionErrorKind::Implicit:
+            env->raise_type_error(value, target);
+        case ConversionErrorKind::ImplicitLiteral:
+            env->raise_type_error2(value, target);
+        case ConversionErrorKind::Stringify:
+            env->raise("TypeError", "no implicit conversion of {} into String", value.klass()->name());
+        }
+        NAT_UNREACHABLE();
+    },
+        native_exception, payload);
+}
+
+enum class ValueConversion : uint8_t { Array,
+    Float,
+    Hash,
+    Io,
+    Integer,
+    String,
+    StringLiteralError,
+    Stringify };
+static_assert(static_cast<int>(ObjectType::Io) == 20 && static_cast<int>(ObjectType::File) == 15);
+
+extern "C" Rust::Status nat_rust_coerce_value(Env *, uint64_t, ValueConversion, std::exception_ptr *, uint64_t *) noexcept;
+
+static Value coerce_value(Env *env, Value input, ValueConversion conversion) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_coerce_value(env, nat_llvm_pack(input), conversion, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
 ArrayObject *Value::to_ary(Env *env) {
-    if (is_array())
-        return as_array();
-
-    auto original_class = klass()->inspect_module();
-
-    auto to_ary = "to_ary"_s;
-
-    if (!respond_to(env, to_ary)) {
-        if (is_nil())
-            env->raise("TypeError", "no implicit conversion of nil into Array");
-        env->raise("TypeError", "no implicit conversion of {} into Array", original_class);
-    }
-
-    Value val = send(env, to_ary);
-
-    if (val.is_array()) {
-        return val.as_array();
-    }
-
-    env->raise(
-        "TypeError", "can't convert {} to Array ({}#to_ary gives {})",
-        original_class,
-        original_class,
-        val.klass()->inspect_module());
-}
-
-IoObject *Value::to_io(Env *env) {
-    if (is_io())
-        return as_io();
-
-    auto to_io = "to_io"_s;
-    if (!respond_to(env, to_io))
-        assert_type(env, Object::Type::Io, "IO");
-
-    auto result = send(env, to_io);
-
-    if (result.is_io())
-        return result.as_io();
-
-    env->raise(
-        "TypeError", "can't convert {} to IO ({}#to_io gives {})",
-        klass()->inspect_module(),
-        klass()->inspect_module(),
-        result.klass()->inspect_module());
-}
-
-Integer Value::to_int(Env *env) {
-    if (is_integer())
-        return integer();
-
-    auto to_int = "to_int"_s;
-    if (!respond_to(env, to_int))
-        assert_integer(env);
-
-    auto result = send(env, to_int);
-
-    if (result.is_integer())
-        return result.integer();
-
-    auto the_klass = klass();
-    env->raise(
-        "TypeError", "can't convert {} to Integer ({}#to_int gives {})",
-        the_klass->inspect_module(),
-        the_klass->inspect_module(),
-        result.klass()->inspect_module());
+    return coerce_value(env, *this, ValueConversion::Array).as_array();
 }
 
 FloatObject *Value::to_f(Env *env) {
-    if (is_float())
-        return as_float();
-
-    auto to_f = "to_f"_s;
-    if (!respond_to(env, to_f))
-        assert_type(env, Object::Type::Float, "Float");
-
-    auto result = send(env, to_f);
-    result.assert_type(env, Object::Type::Float, "Float");
-    return result.as_float();
+    return coerce_value(env, *this, ValueConversion::Float).as_float();
 }
 
 HashObject *Value::to_hash(Env *env) {
-    if (is_hash())
-        return as_hash();
+    return coerce_value(env, *this, ValueConversion::Hash).as_hash();
+}
 
-    auto original_class = klass()->inspect_module();
+IoObject *Value::to_io(Env *env) {
+    return coerce_value(env, *this, ValueConversion::Io).as_io();
+}
 
-    auto to_hash = "to_hash"_s;
+Integer Value::to_int(Env *env) {
+    return coerce_value(env, *this, ValueConversion::Integer).integer();
+}
 
-    if (!respond_to(env, to_hash)) {
-        if (is_nil())
-            env->raise("TypeError", "no implicit conversion of nil into Hash");
-        env->raise("TypeError", "no implicit conversion of {} into Hash", original_class);
-    }
+StringObject *Value::to_str(Env *env) {
+    return coerce_value(env, *this, ValueConversion::String).as_string();
+}
 
-    Value val = send(env, to_hash);
-
-    if (val.is_hash()) {
-        return val.as_hash();
-    }
-
-    env->raise(
-        "TypeError", "can't convert {} to Hash ({}#to_hash gives {})",
-        original_class,
-        original_class,
-        val.klass()->inspect_module());
+StringObject *Value::to_str2(Env *env) {
+    return coerce_value(env, *this, ValueConversion::StringLiteralError).as_string();
 }
 
 StringObject *Value::to_s(Env *env) {
-    auto str = send(env, "to_s"_s);
-    if (!str.is_string())
-        env->raise("TypeError", "no implicit conversion of {} into String", klass()->name());
-
-    return str.as_string();
+    return coerce_value(env, *this, ValueConversion::Stringify).as_string();
 }
 
 SymbolObject *Value::to_symbol(Env *env, Conversion conversion) {

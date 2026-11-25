@@ -612,6 +612,10 @@ boundary.
   conversion methods in Rust. Their optional dispatch honors private
   converters, `respond_to?`, and custom `method_missing`, and carries its
   Ruby exits through the checked call path.
+- Native `Value` coercion for Array, Float, Hash, Integer, IO, and String
+  uses the Rust conversion path. Existing C++ callers unwrap its outcome.
+  Rust String methods, Regexp initialization, and Integer indexing use the
+  same path directly.
 - Integer string conversion and inspection render tagged values and bignum
   magnitudes in Rust. Power-of-two radices group bits directly. Other
   radices divide a scratch copy into multi-digit chunks, preserving zeros

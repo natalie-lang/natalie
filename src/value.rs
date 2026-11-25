@@ -4,10 +4,12 @@ use crate::{
     hash_object::nat_rust_hash_ref,
     kernel_module::respond_to_method,
     method::{forward_checked_exit, nat_rust_method_access, CheckedExit, MethodAccess},
-    object::{dispatch_class, uses_immediate_dispatch},
+    object::{dispatch_class, nat_rust_value_type, uses_immediate_dispatch, ARRAY, FILE, FLOAT, HASH, INTEGER, IO, STRING},
+    responds_to, send_without_arguments,
     read_outcome, read_value_outcome, write_value_outcome, EvalScopeGuard, RubyExit, RubyResult, Status,
 };
 use core::ffi::{c_char, c_int, c_void, CStr};
+use core::ptr;
 
 pub(crate) fn identity_hash(bits: u64) -> usize {
     let mixed = (bits ^ (bits >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
@@ -335,6 +337,124 @@ pub(crate) unsafe fn call_optional_conversion(
         }
     }
     result.map(Some)
+}
+
+pub(crate) enum ConversionError<'a> {
+    Missing,
+    BadResult(&'a CStr, Value),
+    Implicit,
+    ImplicitLiteral,
+    Stringify,
+}
+
+// Keep these tags in sync with value.cpp.
+#[repr(u8)]
+enum ConversionErrorKind {
+    Missing,
+    BadResult,
+    Implicit,
+    ImplicitLiteral,
+    Stringify,
+}
+
+extern "C" {
+    fn nat_rust_conversion_error(
+        env: *mut c_void, kind: ConversionErrorKind, input: Value, target: *const c_char,
+        method: *const c_char, output: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+pub(crate) fn conversion_error(
+    env: *mut c_void, input: Value, target: &CStr, error: ConversionError<'_>, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let (kind, method, output) = match error {
+        ConversionError::Missing => (ConversionErrorKind::Missing, ptr::null(), Value::NIL),
+        ConversionError::BadResult(method, output) => (ConversionErrorKind::BadResult, method.as_ptr(), output),
+        ConversionError::Implicit => (ConversionErrorKind::Implicit, ptr::null(), Value::NIL),
+        ConversionError::ImplicitLiteral => (ConversionErrorKind::ImplicitLiteral, ptr::null(), Value::NIL),
+        ConversionError::Stringify => (ConversionErrorKind::Stringify, ptr::null(), Value::NIL),
+    };
+    let mut detail = 0;
+    let status = unsafe {
+        nat_rust_conversion_error(env, kind, input, target.as_ptr(), method, output, native_exception, &mut detail)
+    };
+    read_value_outcome(status, detail)
+}
+
+// Keep these tags in sync with value.cpp.
+#[repr(u8)]
+#[allow(dead_code)] // The native value adapters select the conversion.
+pub(crate) enum ValueConversion {
+    Array,
+    Float,
+    Hash,
+    Io,
+    Integer,
+    String,
+    StringLiteralError,
+    Stringify,
+}
+
+impl ValueConversion {
+    fn signature(&self) -> (c_int, &'static CStr, &'static CStr) {
+        match self {
+            Self::Array => (ARRAY, c"Array", c"to_ary"),
+            Self::Float => (FLOAT, c"Float", c"to_f"),
+            Self::Hash => (HASH, c"Hash", c"to_hash"),
+            Self::Io => (IO, c"IO", c"to_io"),
+            Self::Integer => (INTEGER, c"Integer", c"to_int"),
+            Self::String | Self::StringLiteralError => (STRING, c"String", c"to_str"),
+            Self::Stringify => (STRING, c"String", c"to_s"),
+        }
+    }
+
+    fn missing_error(&self, input: Value) -> ConversionError<'static> {
+        match self {
+            Self::StringLiteralError => ConversionError::ImplicitLiteral,
+            Self::Array | Self::Hash if input.is_nil() => ConversionError::ImplicitLiteral,
+            _ => ConversionError::Implicit,
+        }
+    }
+}
+
+pub(crate) fn coerce_value(
+    env: *mut c_void, input: Value, conversion: ValueConversion, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let (expected, target, method) = conversion.signature();
+    let matches_type = |value| {
+        let object_type = unsafe { nat_rust_value_type(value) };
+        object_type == expected || (expected == IO && object_type == FILE)
+    };
+    let stringify = matches!(conversion, ValueConversion::Stringify);
+    if !stringify {
+        if matches_type(input) {
+            return Ok(input);
+        }
+        if !responds_to(env, input, method, native_exception)? {
+            return conversion_error(env, input, target, conversion.missing_error(input), native_exception);
+        }
+    }
+
+    let output = send_without_arguments(env, input, method, native_exception)?;
+    if matches_type(output) {
+        return Ok(output);
+    }
+    match conversion {
+        ValueConversion::Float => conversion_error(env, output, target, ConversionError::Implicit, native_exception),
+        ValueConversion::Stringify => conversion_error(env, input, target, ConversionError::Stringify, native_exception),
+        _ => conversion_error(env, input, target, ConversionError::BadResult(method, output), native_exception),
+    }
+}
+
+/// # Safety
+///
+/// The environment and input must stay live through the Ruby callbacks, and
+/// both outcome slots must be writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_coerce_value(
+    env: *mut c_void, input: Value, conversion: ValueConversion, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(coerce_value(env, input, conversion, native_exception), payload) }
 }
 
 /// # Safety

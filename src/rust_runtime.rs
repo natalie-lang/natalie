@@ -44,7 +44,7 @@ mod value;
 
 use args::{Args, ArgsSource};
 use core::ffi::{c_char, c_void, CStr};
-use value::Value;
+use value::{coerce_value, Value, ValueConversion};
 
 // Keep the C ABI tags in sync with rust_runtime.hpp.
 #[repr(u32)]
@@ -102,8 +102,8 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_format_fragment(
-        env: *mut c_void, value: Value, inspect: bool, native_exception: *mut c_void, payload: *mut u64,
+    fn nat_rust_inspect_fragment(
+        env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_value_hash(
         env: *mut c_void,
@@ -369,8 +369,11 @@ fn format_append(output: Value, fragment: Value, suffix: &CStr, native_exception
 }
 
 fn format_fragment(env: *mut c_void, value: Value, inspect: bool, native_exception: *mut c_void) -> RubyResult<Value> {
+    if !inspect {
+        return coerce_value(env, value, ValueConversion::Stringify, native_exception);
+    }
     let mut detail = 0;
-    let status = unsafe { nat_rust_format_fragment(env, value, inspect, native_exception, &mut detail) };
+    let status = unsafe { nat_rust_inspect_fragment(env, value, native_exception, &mut detail) };
     read_value_outcome(status, detail)
 }
 

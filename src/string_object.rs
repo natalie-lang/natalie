@@ -1,15 +1,15 @@
 use crate::{
-    args::{nat_rust_argument_value, Args, ArgsSource}, box_complex,
+    args::nat_rust_argument_value, box_complex,
     float_object::{box_float, float_operand}, rational_object::{rational_parts, scale_rational}, array_object::ArrayHandle, array_storage::{range_width, resolve_index},
     env::{caller_environment, nat_rust_env_set_last_match},
     hash_object::nat_rust_hash_ref,
     match_data_object::{capture, last_capture, lookup_capture, lookup_capture_span, nat_rust_match_named_count, nat_rust_match_subject, surrounding_capture, CaptureSpan},
     regexp_object::{is_empty_pattern, match_at_byte_offset, match_at_start, nat_rust_regexp_ascii_compatible, nat_rust_regexp_quote, nat_rust_regexp_quote_character,
         nat_rust_regexp_quote_uses_ascii_bytes, regexp_match, MatchOperation, SearchRegion},
-    value::{forward_send, nat_rust_value_responds_to},
+    value::{coerce_value, conversion_error, ConversionError, ValueConversion},
     compare_elements, instance_variables::allocate, nat_rust_visit_cell, object::{duplicate_value, nat_rust_freeze_value, nat_rust_value_is_frozen},
     read_outcome, with_comparison, Comparison, RecursionFrame,
-    read_value_outcome, write_outcome, write_value_outcome, Block, RubyResult, Status, Value,
+    read_value_outcome, responds_to, send_without_arguments, write_outcome, write_value_outcome, Block, RubyResult, Status, Value,
 };
 use core::cmp::Ordering;
 use core::ffi::{c_char, c_int, c_void};
@@ -212,8 +212,6 @@ unsafe extern "C" fn nat_rust_iterate_string(
 }
 
 extern "C" {
-    fn nat_rust_to_str_symbol(native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_string_conversion_error(env: *mut c_void, source: Value, result: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_reverse_string_match(env: *mut c_void, pattern: Value, subject: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_match_string_type_error(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_string_compile_match_pattern(env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
@@ -234,20 +232,14 @@ fn try_convert_string(env: *mut c_void, argument: Value, native_exception: *mut 
     if unsafe { nat_rust_value_is_string(argument) } {
         return Ok(argument);
     }
-    let mut detail = 0;
-    let status = unsafe { nat_rust_to_str_symbol(native_exception, &mut detail) };
-    let name = read_outcome(status, detail)? as *mut c_void;
-    let status = unsafe { nat_rust_value_responds_to(env, argument, name, true, native_exception, &mut detail) };
-    if !read_value_outcome(status, detail)?.is_truthy() {
+    if !responds_to(env, argument, c"to_str", native_exception)? {
         return Ok(Value::NIL);
     }
-    let frame = unsafe { Args::push(&ArgsSource::tagged(&[]), 0, false, native_exception) }?;
-    let result = unsafe { forward_send(env, argument, name, &frame, null_mut(), false, native_exception) }?;
+    let result = send_without_arguments(env, argument, c"to_str", native_exception)?;
     if result.is_nil() || unsafe { nat_rust_value_is_string(result) } {
         return Ok(result);
     }
-    let status = unsafe { nat_rust_string_conversion_error(env, argument, result, native_exception, &mut detail) };
-    read_value_outcome(status, detail)
+    conversion_error(env, argument, c"String", ConversionError::BadResult(c"to_str", result), native_exception)
 }
 
 /// # Safety
@@ -470,9 +462,6 @@ extern "C" {
     fn nat_rust_coerce_substitution_replacement(
         env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_substitution_to_string(
-        env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_replace_string_contents(
         env: *mut c_void, receiver: *mut c_void, result: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -499,8 +488,7 @@ impl SubstitutionReplacement {
                 block.run(&[value])?
             }
         };
-        let status = unsafe { nat_rust_substitution_to_string(env, result, native_exception, &mut detail) };
-        read_value_outcome(status, detail)
+        coerce_value(env, result, ValueConversion::Stringify, native_exception)
     }
 }
 
@@ -659,9 +647,6 @@ extern "C" {
     pub(crate) fn nat_rust_value_is_regexp(value: Value) -> bool;
     fn nat_rust_match_byte_span(value: Value, end: *mut usize) -> usize;
     fn memmem(haystack: *const c_void, haystack_len: usize, needle: *const c_void, needle_len: usize) -> *const u8;
-    fn nat_rust_coerce_search_needle(
-        env: *mut c_void, needle: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_check_search_regexp(
         env: *mut c_void, string: *mut c_void, pattern: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -1317,8 +1302,8 @@ unsafe extern "C" fn nat_rust_index_string(
                 unsafe { nat_rust_match_byte_span(matched, &mut end) }
             })
         } else {
-            let status = unsafe { nat_rust_coerce_search_needle(env, needle, native_exception, &mut detail) };
-            let separator = read_value_outcome(status, detail)?.to_bits() as *mut c_void;
+            let separator = coerce_value(env, needle, ValueConversion::StringLiteralError, native_exception)?;
+            let separator = separator.to_bits() as *mut c_void;
             let Some(start) = (if characters { character_byte_offset(string, start, reverse) } else { Some(start) }) else {
                 return Ok(Value::NIL);
             };
@@ -1493,9 +1478,6 @@ extern "C" {
     fn nat_rust_validate_string_affix(
         env: *mut c_void, string: *mut c_void, affix: *mut c_void, require_valid: bool,
         native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_coerce_string(
-        env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
     fn nat_rust_string_char_boundary(string: *mut c_void, offset: usize) -> bool;
@@ -1750,9 +1732,7 @@ pub(crate) fn coerce_string_index(env: *mut c_void, value: Value, native_excepti
 }
 
 fn coerce_string(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<*mut c_void> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_coerce_string(env, value, native_exception, &mut detail) };
-    Ok(read_value_outcome(status, detail)?.to_bits() as *mut c_void)
+    Ok(coerce_value(env, value, ValueConversion::String, native_exception)?.to_bits() as *mut c_void)
 }
 
 fn slice_start(size: usize, index: i64, allow_end: bool) -> Option<usize> {
@@ -5058,15 +5038,6 @@ fn iterate_ascii_bytes(
     Ok(None)
 }
 
-fn coerce_upto_string(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<*mut c_void> {
-    if unsafe { nat_rust_value_is_string(value) } {
-        return Ok(value.to_bits() as *mut c_void);
-    }
-    let mut detail = 0;
-    let status = unsafe { nat_rust_coerce_string(env, value, native_exception, &mut detail) };
-    Ok(read_value_outcome(status, detail)?.to_bits() as *mut c_void)
-}
-
 fn upto_successor(env: *mut c_void, string: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
     let mut detail = 0;
     let status = unsafe { nat_rust_string_upto_successor(env, string, native_exception, &mut detail) };
@@ -5123,7 +5094,7 @@ pub(crate) fn iterate_string_range(
         if bounded && next.is_nil() {
             break;
         }
-        current = coerce_upto_string(env, next, native_exception)?;
+        current = coerce_string(env, next, native_exception)?;
         let length = unsafe { nat_rust_string_length(current) };
         if length == 0 || (bounded && length > unsafe { nat_rust_string_length(end) }) {
             break;
@@ -5149,7 +5120,7 @@ unsafe extern "C" fn nat_rust_string_upto(
             };
             return read_value_outcome(status, detail);
         }
-        let end = coerce_upto_string(env, target, native_exception)?;
+        let end = coerce_string(env, target, native_exception)?;
         let mut block = unsafe { Block::new(env, block, native_exception) };
         iterate_string_range(env, source, end, exclusive.is_truthy(), native_exception, |item| {
             block.run(&[item])?;

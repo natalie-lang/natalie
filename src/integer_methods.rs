@@ -3,6 +3,7 @@ use crate::{
     float_object::{box_float, compare_float_and_integer, float_divmod_numbers, float_domain_error, float_operand, float_power_numbers, float_to_integer, BinaryFraction},
     string_object::{nat_rust_ascii_encoding, nat_rust_binary_encoding, resolve_string_encoding, write_utf8_character},
     range_object::range_endpoints, rational_object::rational_parts, read_outcome, read_value_outcome, write_value_outcome, zero_division, Block, NumericComparison, RubyResult, Status, Value,
+    value::{coerce_value, ValueConversion},
 };
 use core::cmp::Ordering;
 use core::ffi::{c_char, c_int, c_void, CStr};
@@ -276,9 +277,6 @@ extern "C" {
     fn nat_rust_integer_bitwise_delegate(
         env: *mut c_void, left: Value, right: Value, method: *const c_char, original: Value,
         native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_integer_shift_count(
-        env: *mut c_void, count: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_integer_shift_too_wide(
         env: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
@@ -632,12 +630,7 @@ unsafe extern "C" fn nat_rust_shift_words(
 }
 
 fn integer_index(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<Value> {
-    if is_integer(value) {
-        return Ok(value);
-    }
-    let mut detail = 0;
-    let status = unsafe { nat_rust_integer_shift_count(env, value, native_exception, &mut detail) };
-    read_value_outcome(status, detail)
+    coerce_value(env, value, ValueConversion::Integer, native_exception)
 }
 
 fn shift_width_error(env: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {

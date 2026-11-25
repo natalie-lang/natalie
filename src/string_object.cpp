@@ -507,13 +507,6 @@ bool StringObject::end_with(Env *env, Args &&args) const {
 
 extern "C" Rust::Status nat_rust_index_string(Env *, Env *, const StringObject *, uint64_t, uint64_t, bool, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_coerce_search_needle(Env *env, uint64_t needle, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(nat_llvm_unpack(needle).to_str2(env));
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_check_search_regexp(Env *env, const StringObject *haystack, uint64_t pattern, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         auto regexp = nat_llvm_unpack(pattern).as_regexp();
@@ -803,18 +796,6 @@ Rust::Status StringObject::eqtilde_checked(Env *env, Value self, Args &&args, Bl
     return Rust::capture_status([&] {
         args.ensure_argc_is(env, 1);
         return nat_rust_string_match_index(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_to_str_symbol(std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([] { return nat_llvm_pack("to_str"_s); }, native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_string_conversion_error(Env *env, uint64_t source, uint64_t result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        auto from = nat_llvm_unpack(source).klass()->inspect_module();
-        env->raise("TypeError", "can't convert {} to String ({}#to_str gives {})", from, from, nat_llvm_unpack(result).klass()->inspect_module());
     },
         native_exception, payload);
 }
@@ -1463,13 +1444,6 @@ extern "C" Rust::Status nat_rust_coerce_substitution_replacement(Env *env, uint6
                     value.klass()->inspect_module(), value.klass()->inspect_module(), hash.klass()->inspect_module());
         }
         return nat_llvm_pack(value.to_str2(env));
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_substitution_to_string(Env *env, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(nat_llvm_unpack(argument).to_s(env));
     },
         native_exception, payload);
 }
@@ -2339,13 +2313,6 @@ void StringObject::append(Value val) {
 }
 
 extern "C" Rust::Status nat_rust_delete_string_affix(Env *, StringObject *, uint64_t, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_coerce_string(Env *env, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(nat_llvm_unpack(argument).to_str(env));
-    },
-        native_exception, payload);
-}
 
 static Value delete_string_affix(Env *env, StringObject *string, Value affix, bool suffix, bool inplace) {
     std::exception_ptr native_exception;

@@ -61,16 +61,6 @@ Rust::Status KernelModule::String_checked(Env *env, Value, Args &&args, Block *,
     return collection_conversion_checked(env, args, CollectionConversion::String, native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_collection_conversion_error(Env *env, const char *target, uint64_t input, const char *method, uint64_t output, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        auto type = nat_llvm_unpack(input).klass()->inspect_module();
-        if (method)
-            env->raise("TypeError", "can't convert {} to {} ({}#{} gives {})", type, target, type, method, nat_llvm_unpack(output).klass()->inspect_module());
-        env->raise("TypeError", "can't convert {} into {}", type, target);
-    },
-        native_exception, payload);
-}
-
 Value KernelModule::abort_method(Env *env, Optional<Value> message_arg) {
     auto SystemExit = GlobalEnv::the()->Object()->const_fetch("SystemExit"_s);
     ExceptionObject *exception;

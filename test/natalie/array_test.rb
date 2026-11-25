@@ -804,6 +804,25 @@ describe 'array' do
       a = [1, 2, 3] + [4, 5, 6]
       a.should == [1, 2, 3, 4, 5, 6]
     end
+
+    it 'uses the current class name when to_ary returns the wrong type' do
+      klass =
+        Class.new do
+          def to_ary
+            Object.const_set(:NatalieNamedDuringArrayCoercion, self.class)
+            :invalid
+          end
+        end
+
+      -> { [] + klass.new }.should raise_error(
+                   TypeError,
+                   "can't convert NatalieNamedDuringArrayCoercion to Array (NatalieNamedDuringArrayCoercion#to_ary gives Symbol)",
+                 )
+    ensure
+      if Object.const_defined?(:NatalieNamedDuringArrayCoercion, false)
+        Object.send(:remove_const, :NatalieNamedDuringArrayCoercion)
+      end
+    end
   end
 
   describe '-' do

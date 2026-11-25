@@ -302,13 +302,6 @@ extern "C" Rust::Status nat_rust_regexp_assert_mutable(Env *env, uint64_t regexp
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_regexp_initialize_string(Env *env, uint64_t source, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(nat_llvm_unpack(source).to_str(env));
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_regexp_initialize(void *, Env *, uint64_t, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 Value RegexpObject::initialize(Env *env, Value source, Optional<Value> option) {

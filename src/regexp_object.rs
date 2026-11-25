@@ -6,6 +6,7 @@ use crate::{
     match_data_object::{first_capture_begin, lookup_capture},
     object::nat_rust_value_is_frozen,
     string_object::{coerce_string_index, hex_digit, regexp_start_byte, write_utf8_character}, write_outcome, write_value_outcome,
+    value::{coerce_value, ValueConversion},
     Block, RubyResult, Status, Value,
 };
 use core::ffi::{c_char, c_int, c_uint, c_void};
@@ -374,8 +375,8 @@ unsafe extern "C" fn nat_rust_regexp_initialize(
             copy_inputs(env, source, native_exception)?
         } else {
             let options = initialization_options(env, option, native_exception)?;
-            let status = unsafe { nat_rust_regexp_initialize_string(env, source, native_exception, &mut detail) };
-            (read_outcome(status, detail)? as *mut c_void, options, null_mut())
+            let pattern = coerce_value(env, source, ValueConversion::String, native_exception)?;
+            (pattern.to_bits() as *mut c_void, options, null_mut())
         };
         // Option warnings and coercion can freeze or initialize the receiver.
         check_mutable(env, regexp, native_exception)?;
@@ -1358,9 +1359,6 @@ extern "C" {
     ) -> Status;
     fn nat_rust_regexp_assert_mutable(
         env: *mut c_void, pattern: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_regexp_initialize_string(
-        env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_regexp_conversion(
         env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64,
