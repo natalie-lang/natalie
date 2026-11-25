@@ -2468,3 +2468,22 @@ describe 'string' do
     end
   end
 end
+
+describe 'String#unpack' do
+  it 'reports MRI movement errors' do
+    -> { 'abc'.unpack('X4') }.should raise_error(ArgumentError, 'X outside of string')
+    -> { 'abc'.unpack('x4') }.should raise_error(ArgumentError, 'x outside of string')
+    -> { 'abc'.unpack('@4') }.should raise_error(ArgumentError, '@ outside of string')
+  end
+
+  it 'rejects truncated strict base64' do
+    -> { 'aGVsbG8'.unpack('m0') }.should raise_error(ArgumentError, 'invalid base64')
+    'aGVsbG8='.unpack1('m0').should == 'hello'
+  end
+
+  it 'sign-extends and boxes 64-bit integers' do
+    ("\xff" * 16).b.unpack('q Q').should == [-1, 18_446_744_073_709_551_615]
+    "\x80\x00\x00\x00\x00\x00\x00\x00".b.unpack1('q>').should == -9_223_372_036_854_775_808
+    [2**70].pack('w').unpack1('w').should == 2**70
+  end
+end

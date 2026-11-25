@@ -514,6 +514,19 @@ fn box_integer_words(words: *const u32, count: c_int, negative: bool, native_exc
     read_value_outcome(status, detail)
 }
 
+pub(crate) fn box_integer_magnitude(magnitude: u64, negative: bool, native_exception: *mut c_void) -> RubyResult<Value> {
+    const LARGEST_FIXNUM: u64 = (1 << 62) - 1;
+    if magnitude <= LARGEST_FIXNUM {
+        let number = magnitude as i64;
+        return Ok(Value::from_fixnum(if negative { number.wrapping_neg() } else { number }));
+    }
+    if negative && magnitude == LARGEST_FIXNUM + 1 {
+        return Ok(Value::from_fixnum(i64::MIN >> 1));
+    }
+    let words = [magnitude as u32, (magnitude >> 32) as u32];
+    box_integer_words(words.as_ptr(), 2, negative, native_exception)
+}
+
 fn shift_integer_words(
     env: *mut c_void, value: Value, distance: u64, left: bool, native_exception: *mut c_void,
 ) -> RubyResult<Value> {

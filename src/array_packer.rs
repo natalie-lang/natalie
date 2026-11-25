@@ -2,32 +2,44 @@
 
 // Keep these layouts and values in sync with array_packer/tokenizer.hpp.
 #[repr(u8)]
-#[derive(Clone, Copy)]
-enum Endianness {
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Endianness {
     Native,
     Little,
     Big,
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub(crate) struct PackToken {
-    directive: i8,
-    count: i32,
-    star: bool,
-    native_size: bool,
-    unknown: bool,
-    endianness: Endianness,
+    pub(crate) directive: i8,
+    pub(crate) count: i32,
+    pub(crate) star: bool,
+    pub(crate) native_size: bool,
+    pub(crate) unknown: bool,
+    pub(crate) endianness: Endianness,
     // A modifier that only integer directives accept, or zero.
-    misplaced_modifier: i8,
+    pub(crate) misplaced_modifier: i8,
 }
 
-struct Directives {
+pub(crate) struct Directives {
     bytes: *const u8,
     length: usize,
     index: usize,
 }
 
 impl Directives {
+    /// # Safety
+    ///
+    /// The buffer holds `length` readable bytes while the directives are read.
+    pub(crate) unsafe fn new(bytes: *const u8, length: usize) -> Self {
+        Self { bytes, length, index: 0 }
+    }
+
+    pub(crate) fn next_token(&mut self) -> Option<PackToken> {
+        next_token(self)
+    }
+
     fn at(&self, index: usize) -> i8 {
         if index >= self.length {
             return 0;

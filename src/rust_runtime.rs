@@ -40,6 +40,7 @@ mod range_object;
 mod rational_object;
 mod regexp_object;
 mod string_object;
+mod string_unpacker;
 mod symbol_object;
 mod throw_catch_exception;
 mod value;

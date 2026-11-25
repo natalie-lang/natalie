@@ -507,6 +507,8 @@ public:
         return iterator { this, StringView(&m_string, m_string.length(), 0) };
     }
 
+    nat_int_t unpack_offset(Env *, Optional<Value>) const;
+
 private:
     friend Rust::Status nat_rust_next_string_element(Env *, StringObject *, Rust::StringIteration, size_t *, std::exception_ptr *, uint64_t *) noexcept;
 
@@ -623,8 +625,6 @@ private:
         assert(m_encoding);
         m_string = str.clone();
     }
-
-    nat_int_t unpack_offset(Env *, Optional<Value>) const;
 
     using Object::Object;
 

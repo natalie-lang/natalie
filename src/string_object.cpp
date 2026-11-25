@@ -1,11 +1,11 @@
 #include "natalie/string_object.hpp"
 #include "ctype.h"
 #include "natalie.hpp"
+#include "natalie/array_packer/tokenizer.hpp"
 #include "natalie/crypt.h"
 #include "natalie/integer_methods.hpp"
 #include "natalie/llvm_runtime.hpp"
 #include "natalie/rust_runtime.hpp"
-#include "natalie/string_unpacker.hpp"
 #include "string.h"
 
 #include <unistd.h>
@@ -1642,20 +1642,65 @@ nat_int_t StringObject::unpack_offset(Env *env, Optional<Value> offset_arg) cons
     return offset;
 }
 
+extern "C" Rust::Status nat_rust_string_unpack(Env *, const StringObject *, StringObject *, size_t, bool, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_pack_argument_error(Env *env, const char *message, size_t length, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status { env->raise("ArgumentError", String(message, length)); }, native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_unknown_unpack_directive(Env *env, StringObject *directives, signed char directive, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        unsigned char byte = static_cast<unsigned char>(directive);
+        auto fmt = ArrayPacker::quote_unprintable(directives->string());
+        if (is_ascii_printable(byte))
+            env->raise("ArgumentError", "unknown unpack directive '{}' in '{}'", directive, fmt);
+        auto hex = String::hex(byte, String::HexFormat::Lowercase);
+        if (hex.length() < 2)
+            hex.prepend_char('0');
+        env->raise("ArgumentError", "unknown unpack directive '\\x{}' in '{}'", hex, fmt);
+    },
+        native_exception, payload);
+}
+
+// P and p unpack the addresses of strings that Array#pack associated with
+// the packed string.
+extern "C" Rust::Status nat_rust_unpack_pointer(Env *env, StringObject *source, uintptr_t pointer, int length, bool limited, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        if (!pointer)
+            return nat_llvm_pack(Value::nil());
+        auto associates = source->ivar_get(env, "@__associated__"_s);
+        if (associates.is_nil())
+            env->raise("ArgumentError", "no associated pointer");
+        auto *address = reinterpret_cast<const char *>(pointer);
+        for (auto value : *associates.as_array()) {
+            if (!value.is_string() || value.as_string()->c_str() != address)
+                continue;
+            if (limited && static_cast<size_t>(length) < value.as_string()->bytesize())
+                return nat_llvm_pack(StringObject::create(address, static_cast<size_t>(length)));
+            return nat_llvm_pack(value);
+        }
+        env->raise("ArgumentError", "non associated pointer");
+    },
+        native_exception, payload);
+}
+
+static Value unpack_string(Env *env, const StringObject *string, Value format, Optional<Value> offset_kwarg, bool single) {
+    auto *directives = format.to_str(env);
+    auto offset = string->unpack_offset(env, offset_kwarg);
+    if (offset == (nat_int_t)string->bytesize())
+        return single ? Value::nil() : Value(ArrayObject::create({ Value::nil() }));
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_string_unpack(env, string, directives, static_cast<size_t>(std::max(offset, (nat_int_t)0)), single, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
 Value StringObject::unpack(Env *env, Value format, Optional<Value> offset_kwarg) const {
-    auto format_string = format.to_str(env)->string();
-    auto offset = unpack_offset(env, offset_kwarg);
-    if (offset == (nat_int_t)bytesize())
-        return ArrayObject::create({ Value::nil() });
-    return StringUnpacker { this, format_string, offset }.unpack(env);
+    return unpack_string(env, this, format, offset_kwarg, false);
 }
 
 Value StringObject::unpack1(Env *env, Value format, Optional<Value> offset_kwarg) const {
-    auto format_string = format.to_str(env)->string();
-    auto offset = unpack_offset(env, offset_kwarg);
-    if (offset == (nat_int_t)bytesize())
-        return Value::nil();
-    return StringUnpacker { this, format_string, offset }.unpack1(env);
+    return unpack_string(env, this, format, offset_kwarg, true);
 }
 
 extern "C" Rust::Status nat_rust_split_limit(Env *env, uint64_t limit, std::exception_ptr *native_exception, uint64_t *payload) noexcept {

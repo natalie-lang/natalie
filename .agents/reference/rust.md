@@ -730,7 +730,11 @@ boundary.
   `NotImplementedError`.
 - `src/array_packer.rs` parses `Array#pack` and `String#unpack` directives,
   including whitespace, comments, counts, `*`, and the endianness and native
-  size modifiers. The native packer and unpacker format the modifier error.
+  size modifiers. The native packer formats the modifier error.
+- `src/string_unpacker.rs` implements `String#unpack` and `unpack1`. String
+  directives decode in two passes, counting bytes and then filling a string
+  of that size. The bridge resolves `P` and `p` pointers through the
+  string's associated strings and formats the unknown-directive error.
 - `src/encoding/transcode.rs` runs the transcoding loop for
   `Encoding::Converter` and `String#encode`, including the newline and XML
   decorators, replacement, partial input, read-again bytes, and the output

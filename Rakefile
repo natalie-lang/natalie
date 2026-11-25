@@ -498,6 +498,7 @@ file 'build/rust_runtime.rs.o' => %w[
        src/rational_object.rs
        src/regexp_object.rs
        src/string_object.rs
+       src/string_unpacker.rs
        src/symbol_object.rs
        src/throw_catch_exception.rs
        src/thread/backtrace/location_object.rs
