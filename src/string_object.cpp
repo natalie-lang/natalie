@@ -920,24 +920,48 @@ Value StringObject::eqtilde(Env *env, Value other) {
     return other.as_regexp()->eqtilde(env, this);
 }
 
+extern "C" Rust::Status nat_rust_match_string(Env *, uint64_t, uint64_t, uint64_t, bool, Block *, bool, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_string_try_match_string(Env *env, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(StringObject::try_convert(env, nat_llvm_unpack(argument)));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_string_compile_match_pattern(Env *env, uint64_t source, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(RegexpObject::create(env, nat_llvm_unpack(source).as_string()));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_string_match_pattern_type_error(Env *env, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        auto value = nat_llvm_unpack(argument);
+        env->raise("TypeError", "wrong argument type {} (expected Regexp)", value.is_nil() ? "nil" : value.klass()->inspect_module());
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_string_send_regexp_match(Env *env, uint64_t pattern, uint64_t subject, uint64_t position, bool supplied, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto regexp = nat_llvm_unpack(pattern);
+        auto string = nat_llvm_unpack(subject);
+        return nat_llvm_pack(supplied ? regexp.send(env, "match"_s, { string, nat_llvm_unpack(position) }, block) : regexp.send(env, "match"_s, { string }, block));
+    },
+        native_exception, payload);
+}
+
+static Value match_string(Env *env, StringObject *string, Value pattern, Optional<Value> position, Block *block, bool predicate) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_match_string(env, nat_llvm_pack(string), nat_llvm_pack(pattern), nat_llvm_pack(position.value_or(Value::nil())), position.has_value(), block, predicate, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
 Value StringObject::match(Env *env, Value other, Optional<Value> index_arg, Block *block) {
-    if (!other.is_regexp()) {
-        if (other.is_string()) {
-            other = RegexpObject::create(env, other.as_string()->string());
-        } else if (other.respond_to(env, "to_str"_s)) {
-            other = RegexpObject::create(env, other.to_str(env)->string());
-        } else if (other.respond_to(env, "=~"_s)) {
-            return other.send(env, "=~"_s, { this });
-        }
-    }
-    other.assert_type(env, Object::Type::Regexp, "Regexp");
-    Value result;
-    if (index_arg)
-        result = other.send(env, "match"_s, { this, index_arg.value() }, block);
-    else
-        result = other.send(env, "match"_s, { this }, block);
-    env->propagate_last_match_to_caller();
-    return result;
+    return match_string(env, this, other, index_arg, block, false);
 }
 
 Value StringObject::ord(Env *env) const {
@@ -1287,8 +1311,7 @@ Value StringObject::force_encoding(Env *env, Value encoding) {
 }
 
 bool StringObject::has_match(Env *env, Value other, Optional<Value> start) {
-    other.assert_type(env, Object::Type::Regexp, "Regexp");
-    return other.as_regexp()->has_match(env, this, start);
+    return match_string(env, this, other, start, nullptr, true).is_truthy();
 }
 
 /**

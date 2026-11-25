@@ -391,6 +391,9 @@ boundary.
 - Rust drives `String#split` for whitespace, characters, literal separators,
   and regexps. It owns the search region across yields and checks the receiver
   and literal separator before using further offsets after a callback.
+- Rust prepares patterns for `String#match` and `String#match?`.
+  `String#match` dispatches to the regexp's Ruby method, while
+  `String#match?` uses the shared Rust regexp predicate.
 - String character counts, regexp starting positions, and MatchData
   character spans share the Rust traversal of encoding boundaries. The
   native encoding objects still decode each character.

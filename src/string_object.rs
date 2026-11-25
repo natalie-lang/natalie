@@ -1,7 +1,7 @@
 use crate::{
     args::nat_rust_argument_value, array_object::ArrayHandle, array_storage::{range_width, resolve_index},
-    env::nat_rust_env_set_last_match,
-    regexp_object::{is_empty_pattern, match_at_byte_offset, SearchRegion},
+    env::{nat_rust_env_propagate_last_match, nat_rust_env_set_last_match},
+    regexp_object::{is_empty_pattern, match_at_byte_offset, regexp_match, MatchOperation, SearchRegion},
     instance_variables::allocate, nat_rust_visit_cell, object::nat_rust_value_is_frozen, read_outcome,
     read_value_outcome, write_outcome, write_value_outcome, Block, RubyResult, Status, Value,
 };
@@ -205,11 +205,59 @@ unsafe extern "C" fn nat_rust_iterate_string(
 }
 
 extern "C" {
+    fn nat_rust_string_try_match_string(env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_string_compile_match_pattern(env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_string_match_pattern_type_error(env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_string_send_regexp_match(
+        env: *mut c_void, pattern: Value, string: Value, position: Value, supplied: bool, block: *mut c_void,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
     fn nat_rust_scan_pattern(env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_scan_element(
         env: *mut c_void, value: Value, end: *mut usize, empty: *mut bool, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_string_modified_error(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
+}
+
+fn string_match_pattern(env: *mut c_void, argument: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    if unsafe { nat_rust_value_is_regexp(argument) } {
+        return Ok(argument);
+    }
+    let mut detail = 0;
+    let status = unsafe { nat_rust_string_try_match_string(env, argument, native_exception, &mut detail) };
+    let source = read_value_outcome(status, detail)?;
+    let status = if source.is_nil() {
+        unsafe { nat_rust_string_match_pattern_type_error(env, argument, native_exception, &mut detail) }
+    } else {
+        unsafe { nat_rust_string_compile_match_pattern(env, source, native_exception, &mut detail) }
+    };
+    read_value_outcome(status, detail)
+}
+
+/// # Safety
+///
+/// The native caller supplies a live frame, receiver, pattern, optional block,
+/// and writable outcomes.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_match_string(
+    env: *mut c_void, string: Value, argument: Value, position: Value, supplied: bool, block: *mut c_void,
+    predicate: bool, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let pattern = string_match_pattern(env, argument, native_exception)?;
+        if predicate {
+            return regexp_match(env, null_mut(), pattern, string, supplied.then_some(position),
+                MatchOperation::Predicate, null_mut(), native_exception);
+        }
+        let mut detail = 0;
+        let status = unsafe {
+            nat_rust_string_send_regexp_match(env, pattern, string, position, supplied, block, native_exception, &mut detail)
+        };
+        let result = read_value_outcome(status, detail)?;
+        unsafe { nat_rust_env_propagate_last_match(env) };
+        Ok(result)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 #[derive(PartialEq, Eq)]

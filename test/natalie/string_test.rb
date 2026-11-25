@@ -3,6 +3,47 @@
 
 require_relative '../spec_helper'
 
+describe 'String regexp matching' do
+  it 'compiles string patterns in their original encoding' do
+    input = 'aab'.encode('UTF-16LE')
+    pattern = '.b'.encode('UTF-16LE')
+    input.match(pattern)[0].should == 'ab'.encode('UTF-16LE')
+    input.match?(pattern, 1).should == true
+    input.match?(pattern, 2).should == false
+  end
+
+  it 'converts patterns through to_str without updating the last match for match?' do
+    pattern = Object.new
+    def pattern.to_str
+      '.b'
+    end
+
+    /previous/.match('previous')
+    'aab'.match?(pattern).should == true
+    Regexp.last_match[0].should == 'previous'
+    'aab'.match(pattern)[0].should == 'ab'
+  end
+
+  it 'uses the builtin regexp predicate even when the pattern overrides match?' do
+    pattern = /b/.dup
+    def pattern.match?(*)
+      raise 'unexpected call'
+    end
+
+    'ab'.match?(pattern).should == true
+  end
+
+  it 'rejects a pattern that only responds to =~' do
+    pattern = Object.new
+    def pattern.=~(_)
+      raise 'unexpected call'
+    end
+
+    -> { 'a'.match(pattern) }.should raise_error(TypeError, 'wrong argument type Object (expected Regexp)')
+    -> { 'a'.match?(pattern) }.should raise_error(TypeError, 'wrong argument type Object (expected Regexp)')
+  end
+end
+
 describe 'String#split runtime behavior' do
   it 'raises if a yielding split changes the receiver size' do
     [',', /,/, ' ', ''].each do |separator|
