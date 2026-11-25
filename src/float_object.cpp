@@ -208,23 +208,6 @@ extern "C" bool nat_rust_value_is_complex(uint64_t value) noexcept {
     return nat_llvm_unpack(value).is_complex();
 }
 
-extern "C" Rust::Status nat_rust_coerce_float_operands(Env *env, uint64_t *left, uint64_t *right, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        auto [first, second] = Natalie::coerce(env, nat_llvm_unpack(*right), nat_llvm_unpack(*left));
-        *left = nat_llvm_pack(first);
-        *right = nat_llvm_pack(second);
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_send_float_operation(Env *env, uint64_t left, const char *method, uint64_t right, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(nat_llvm_unpack(left).send(env, SymbolObject::intern(method), { nat_llvm_unpack(right) }));
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_float_operand_type_error(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         auto operand = nat_llvm_unpack(value);

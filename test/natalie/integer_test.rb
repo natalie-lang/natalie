@@ -53,6 +53,50 @@ describe 'integer' do
     end
   end
 
+  describe 'bitwise operations' do
+    it 'uses both replacement operands from coerce' do
+      operand = Object.new
+      def operand.coerce(number)
+        raise unless number == 8
+        GC.start
+        [7, 3]
+      end
+
+      (8 & operand).should == 3
+      (8 | operand).should == 7
+      (8 ^ operand).should == 4
+    end
+
+    it 'coerces shift counts even when the receiver is zero' do
+      seen = []
+      count = Object.new
+      count.define_singleton_method(:to_int) do
+        seen << :converted
+        1 << 80
+      end
+
+      (0 << count).should == 0
+      (-5 >> count).should == -1
+      seen.should == %i[converted converted]
+      -> { 0 << nil }.should raise_error(TypeError)
+    end
+
+    it 'measures signed bit lengths and unsigned storage sizes exactly' do
+      (1 << 61).bit_length.should == 62
+      (-(1 << 80)).bit_length.should == 80
+      (-(1 << 80) - 1).bit_length.should == 81
+      (-(1 << 80) + 1).size.should == 10
+    end
+
+    it 'XORs the extra words of a wider bignum with zero' do
+      wide = (1 << 100) + (1 << 65) + 3
+      (0 ^ wide).should == wide
+      (wide ^ 1).should == wide - 1
+      ((-wide) ^ -wide).should == 0
+      (-1 ^ (-(1 << 63) - 1)).should == 1 << 63
+    end
+  end
+
   describe 'modulo' do
     it 'returns the modulo result' do
       (6 % 2).should == 0

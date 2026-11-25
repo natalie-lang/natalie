@@ -78,14 +78,14 @@ public:
     static Rust::Status times_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status upto_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status downto_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Value bitwise_and(Env *, Integer, Value);
-    static Value bitwise_or(Env *, Integer, Value);
-    static Value bitwise_xor(Env *, Integer, Value);
-    static Value bit_length(Env *, Integer self) { return self.bit_length(); }
-    static Value left_shift(Env *, Integer, Value);
-    static Value right_shift(Env *, Integer, Value);
+    static Rust::Status bitwise_and_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status bitwise_or_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status bitwise_xor_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status bit_length_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status left_shift_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status right_shift_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value pred(Env *env, Integer self) { return self - 1; }
-    static Value size(Env *, Integer);
+    static Rust::Status size_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value succ(Env *, Integer self) { return self + 1; }
     static Value ceil(Env *, Integer, Optional<Value>);
     static Value coerce(Env *, Value, Value);
@@ -95,7 +95,7 @@ public:
     static Value chr(Env *, Integer, Optional<Value> = {});
     static Value negate(Env *, Integer self) { return -self; }
     static Value numerator(Integer self) { return self; }
-    static Value complement(Env *, Integer self) { return ~self; }
+    static Rust::Status complement_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value ord(Integer self) { return self; }
     static Value denominator() { return Value::integer(1); }
     static Value round(Env *, Integer, Optional<Value>, Optional<Value>);

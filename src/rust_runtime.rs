@@ -62,6 +62,13 @@ enum RubyExit {
 type RubyResult<T> = Result<T, RubyExit>;
 
 extern "C" {
+    fn nat_rust_coerce_operands(
+        env: *mut c_void, left: *mut Value, right: *mut Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_send_binary_operation(
+        env: *mut c_void, left: Value, method: *const c_char, right: Value,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
     fn nat_rust_numeric_double(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_string_create(
         text: *const c_char,
@@ -219,6 +226,24 @@ fn read_outcome(status: Status, payload: u64) -> RubyResult<u64> {
 
 fn read_value_outcome(status: Status, payload: u64) -> RubyResult<Value> {
     read_outcome(status, payload).map(Value::from_bits)
+}
+
+pub(crate) fn send_operation(
+    env: *mut c_void, left: Value, method: &CStr, right: Value, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe {
+        nat_rust_send_binary_operation(env, left, method.as_ptr(), right, native_exception, &mut detail)
+    };
+    read_value_outcome(status, detail)
+}
+
+pub(crate) fn coerce_operands(
+    env: *mut c_void, left: &mut Value, right: &mut Value, native_exception: *mut c_void,
+) -> RubyResult<()> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_coerce_operands(env, left, right, native_exception, &mut detail) };
+    read_outcome(status, detail).map(|_| ())
 }
 
 fn numeric_double(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<f64> {

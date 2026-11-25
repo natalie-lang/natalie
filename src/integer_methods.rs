@@ -1,10 +1,10 @@
 use crate::{
-    arithmetic_sequence_object::finite_float_count,
+    arithmetic_sequence_object::finite_float_count, coerce_operands,
     float_object::{box_float, float_domain_error, float_operand, float_to_integer, numeric_float},
     read_outcome, read_value_outcome, write_value_outcome, Block, RubyResult, Status, Value,
 };
 use core::cmp::Ordering;
-use core::ffi::c_void;
+use core::ffi::{c_char, c_void, CStr};
 
 #[repr(u8)]
 #[derive(Clone, Copy)]
@@ -228,4 +228,192 @@ unsafe extern "C" fn nat_rust_integer_iteration_size(
     native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     unsafe { write_value_outcome(iteration_size(env, receiver, limit, mode, native_exception), payload) }
+}
+
+// Use a table for variable powers of two. The object-only debug build
+// cannot link the precondition checks emitted by Rust's variable shifts.
+pub(crate) const BINARY_SCALES: [u64; 63] = {
+    let mut scales = [1; 63];
+    let mut index = 1;
+    while index < scales.len() {
+        scales[index] = scales[index - 1] << 1;
+        index += 1;
+    }
+    scales
+};
+
+
+// Keep the ABI tags in sync with integer_methods.cpp.
+#[repr(u8)]
+#[derive(Clone, Copy)]
+#[allow(dead_code)]
+enum IntegerBits {
+    And,
+    Or,
+    Xor,
+    Complement,
+    Left,
+    Right,
+    Length,
+    Size,
+}
+
+
+extern "C" {
+    fn nat_rust_integer_bitwise_native(
+        left: Value, right: Value, operation: IntegerBits, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_integer_bitwise_coercion_error(
+        env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_integer_bitwise_delegate(
+        env: *mut c_void, left: Value, right: Value, method: *const c_char, original: Value,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_integer_shift_count(
+        env: *mut c_void, count: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_integer_shift_native(
+        number: Value, shift: u64, left: bool, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_integer_shift_too_wide(
+        env: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_integer_magnitude_bits(number: Value, negative_power_of_two: *mut bool) -> u32;
+}
+
+fn is_integer(value: Value) -> bool {
+    value.as_fixnum().is_some() || unsafe { nat_rust_value_is_integer(value) }
+}
+
+impl IntegerBits {
+    fn method(self) -> &'static CStr {
+        match self {
+            Self::And => c"&",
+            Self::Or => c"|",
+            Self::Xor => c"^",
+            _ => unsafe { abort() },
+        }
+    }
+
+    fn binary(self, env: *mut c_void, mut left: Value, mut right: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+        let mut detail = 0;
+        if !is_integer(right) {
+            let original = right;
+            coerce_operands(env, &mut left, &mut right, native_exception)?;
+            if !is_integer(left) {
+                let status = unsafe {
+                    nat_rust_integer_bitwise_delegate(env, left, right, self.method().as_ptr(), original, native_exception, &mut detail)
+                };
+                return read_value_outcome(status, detail);
+            }
+            if !is_integer(right) {
+                let status = unsafe { nat_rust_integer_bitwise_coercion_error(env, right, native_exception, &mut detail) };
+                return read_value_outcome(status, detail);
+            }
+        }
+
+        if let (Some(left), Some(right)) = (left.as_fixnum(), right.as_fixnum()) {
+            let value = match self {
+                Self::And => left & right,
+                Self::Or => left | right,
+                Self::Xor => left ^ right,
+                _ => unsafe { abort() },
+            };
+            return Ok(Value::from_fixnum(value));
+        }
+        let status = unsafe { nat_rust_integer_bitwise_native(left, right, self, native_exception, &mut detail) };
+        read_value_outcome(status, detail)
+    }
+
+    fn width(self, value: Value) -> Value {
+        if let Some(number) = value.as_fixnum() {
+            let width = if matches!(self, Self::Size) {
+                core::mem::size_of::<i64>() as u32
+            } else {
+                let magnitude = if number < 0 { !number } else { number };
+                64u32.wrapping_sub(magnitude.leading_zeros())
+            };
+            return Value::from_fixnum(i64::from(width));
+        }
+        let mut negative_power_of_two = false;
+        let correction = if matches!(self, Self::Length) { &mut negative_power_of_two } else { core::ptr::null_mut() };
+        let width = unsafe { nat_rust_integer_magnitude_bits(value, correction) };
+        let width = if matches!(self, Self::Size) { u64::from(width).wrapping_add(7) / 8 } else { u64::from(width).wrapping_sub(u64::from(negative_power_of_two)) };
+        Value::from_fixnum(width as i64)
+    }
+}
+
+fn shifted_fixnum(number: i64, distance: u64, left: bool) -> Option<Value> {
+    let factor = BINARY_SCALES.get(distance as usize).copied();
+    if left {
+        let wide = i128::from(number).wrapping_mul(i128::from(factor?));
+        return (-(1i128 << 62)..(1i128 << 62)).contains(&wide).then(|| Value::from_fixnum(wide as i64));
+    }
+    let extension = if number < 0 { -1 } else { 0 };
+    let Some(factor) = factor else { return Some(Value::from_fixnum(extension)) };
+    // Divide the unsigned bits that differ from the infinite sign bits.
+    let magnitude = ((number ^ extension) as u64).checked_div(factor)?;
+    Some(Value::from_fixnum((magnitude as i64) ^ extension))
+}
+
+fn integer_shift(
+    env: *mut c_void, value: Value, arg: Value, left: bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let mut detail = 0;
+    let count = if is_integer(arg) {
+        arg
+    } else {
+        let status = unsafe { nat_rust_integer_shift_count(env, arg, native_exception, &mut detail) };
+        read_value_outcome(status, detail)?
+    };
+    if value.as_fixnum() == Some(0) || count.as_fixnum() == Some(0) {
+        return Ok(value);
+    }
+
+    let zero = Value::from_fixnum(0);
+    let left = left != (compare_integers(count, zero) == Ordering::Less);
+    if let Some(distance) = count.as_fixnum().map(i64::unsigned_abs) {
+        if let Some(result) = value.as_fixnum().and_then(|number| shifted_fixnum(number, distance, left)) {
+            return Ok(result);
+        }
+        if !left || distance < (1u64 << 32) {
+            let status = unsafe { nat_rust_integer_shift_native(value, distance, left, native_exception, &mut detail) };
+            return read_value_outcome(status, detail);
+        }
+    } else if !left {
+        return Ok(Value::from_fixnum(if compare_integers(value, zero) == Ordering::Less { -1 } else { 0 }));
+    }
+
+    let status = unsafe { nat_rust_integer_shift_too_wide(env, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+fn integer_bits(
+    env: *mut c_void, value: Value, operand: Value, operation: IntegerBits, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    match operation {
+        IntegerBits::And | IntegerBits::Or | IntegerBits::Xor => operation.binary(env, value, operand, native_exception),
+        IntegerBits::Length | IntegerBits::Size => Ok(operation.width(value)),
+        IntegerBits::Left | IntegerBits::Right => integer_shift(env, value, operand, matches!(operation, IntegerBits::Left), native_exception),
+        IntegerBits::Complement => {
+            if let Some(number) = value.as_fixnum() {
+                return Ok(Value::from_fixnum(!number));
+            }
+            let mut detail = 0;
+            let status = unsafe { nat_rust_integer_bitwise_native(value, Value::NIL, operation, native_exception, &mut detail) };
+            read_value_outcome(status, detail)
+        },
+    }
+}
+
+/// # Safety
+///
+/// The receiver is a live Integer, and the environment and operand must
+/// remain live through dispatch. The tag and both outcome slots must be valid.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_integer_bits(
+    env: *mut c_void, value: Value, operand: Value, operation: IntegerBits, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(integer_bits(env, value, operand, operation, native_exception), payload) }
 }

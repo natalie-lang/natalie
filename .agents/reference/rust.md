@@ -536,6 +536,10 @@ boundary.
   lazy Enumerator sizing. Rust advances fixnums directly and uses the
   native Integer backend at bignum boundaries. Generic endpoints still
   use Ruby comparison.
+- Rust implements Integer bitwise operations, signed shift direction, and
+  fixnum bit lengths. The native bignum backend supplies wide bitwise
+  arithmetic and magnitude metadata for `bit_length` and `size`. Integer
+  and Float share the checked numeric coercion bridge.
 - String character counts, regexp starting positions, and MatchData
   character spans share the Rust traversal of encoding boundaries. The
   native encoding objects still decode each character.

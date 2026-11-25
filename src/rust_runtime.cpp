@@ -17,6 +17,23 @@ extern "C" Status nat_rust_numeric_double(Env *env, uint64_t input, std::excepti
         native_exception, payload);
 }
 
+extern "C" Status nat_rust_coerce_operands(Env *env, uint64_t *left, uint64_t *right, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return capture_status([&] {
+        auto [first, second] = Natalie::coerce(env, nat_llvm_unpack(*right), nat_llvm_unpack(*left));
+        *left = nat_llvm_pack(first);
+        *right = nat_llvm_pack(second);
+        return Status::Ok;
+    },
+        native_exception, payload);
+}
+
+extern "C" Status nat_rust_send_binary_operation(Env *env, uint64_t left, const char *method, uint64_t right, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return capture([&] {
+        return nat_llvm_pack(nat_llvm_unpack(left).send(env, SymbolObject::intern(method), { nat_llvm_unpack(right) }));
+    },
+        native_exception, payload);
+}
+
 extern "C" Status nat_rust_box_float(double number, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return capture([&] { return nat_llvm_pack(FloatObject::create(number)); }, native_exception, payload);
 }

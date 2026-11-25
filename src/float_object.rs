@@ -1,4 +1,4 @@
-use crate::{array_object::nat_rust_array_pair, nat_rust_string_create, read_outcome, read_value_outcome, write_value_outcome, RubyResult, Status, Value};
+use crate::{coerce_operands, integer_methods::BINARY_SCALES, send_operation, array_object::nat_rust_array_pair, nat_rust_string_create, read_outcome, read_value_outcome, write_value_outcome, RubyResult, Status, Value};
 use core::cmp::Ordering;
 use core::ffi::{c_char, c_int, c_void, CStr};
 use core::ptr::null_mut;
@@ -202,13 +202,6 @@ extern "C" {
     fn nat_rust_box_float(number: f64, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_read_float(value: Value, number: *mut f64) -> bool;
     fn nat_rust_value_is_complex(value: Value) -> bool;
-    fn nat_rust_coerce_float_operands(
-        env: *mut c_void, left: *mut Value, right: *mut Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_send_float_operation(
-        env: *mut c_void, left: Value, method: *const c_char, right: Value,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_float_operand_type_error(
         env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -223,24 +216,6 @@ pub(crate) fn box_float(number: f64, native_exception: *mut c_void) -> RubyResul
 pub(crate) fn float_operand(value: Value) -> Option<f64> {
     let mut number = 0.0;
     unsafe { nat_rust_read_float(value, &mut number) }.then_some(number)
-}
-
-fn send_operation(
-    env: *mut c_void, left: Value, method: &CStr, right: Value, native_exception: *mut c_void,
-) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe {
-        nat_rust_send_float_operation(env, left, method.as_ptr(), right, native_exception, &mut detail)
-    };
-    read_value_outcome(status, detail)
-}
-
-fn coerce_operands(
-    env: *mut c_void, left: &mut Value, right: &mut Value, native_exception: *mut c_void,
-) -> RubyResult<()> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_coerce_float_operands(env, left, right, native_exception, &mut detail) };
-    read_outcome(status, detail).map(|_| ())
 }
 
 fn float_arithmetic(
@@ -559,18 +534,6 @@ struct BinaryFraction {
     significand: i64,
     exponent: i32,
 }
-
-// Use a table for variable powers of two. The object-only debug build
-// cannot link the precondition checks emitted by Rust's variable shifts.
-const BINARY_SCALES: [u64; 63] = {
-    let mut scales = [1; 63];
-    let mut index = 1;
-    while index < scales.len() {
-        scales[index] = scales[index - 1] << 1;
-        index += 1;
-    }
-    scales
-};
 
 impl BinaryFraction {
     fn from_float(number: f64) -> Option<Self> {

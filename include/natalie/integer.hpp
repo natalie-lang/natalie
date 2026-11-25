@@ -145,7 +145,6 @@ public:
     bool is_fixnum() const { return (m_value & 0x1) == 0x1; }
     bool is_bignum() const { return (m_value & 0x1) == 0x0; }
     bool is_negative() const;
-    Integer bit_length() const;
     double to_double() const;
     TM::String to_string() const;
 

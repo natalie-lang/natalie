@@ -475,99 +475,118 @@ NAT_DEFINE_INTEGER_ITERATION(downto, Downto)
 
 #undef NAT_DEFINE_INTEGER_ITERATION
 
-Value IntegerMethods::bitwise_and(Env *env, Integer self, Value arg) {
-    if (!arg.is_integer() && arg.respond_to(env, "coerce"_s)) {
-        auto [lhs, rhs] = Natalie::coerce(env, arg, self);
-        auto and_symbol = "&"_s;
-        if (!lhs.is_integer() && lhs.respond_to(env, and_symbol))
-            return lhs.send(env, and_symbol, { rhs });
-        arg = rhs;
-    }
-    arg.assert_integer(env);
+// Keep the ABI tags in sync with integer_methods.rs.
+enum class IntegerBits : uint8_t {
+    And,
+    Or,
+    Xor,
+    Complement,
+    Left,
+    Right,
+    Length,
+    Size,
+};
 
-    return self & arg.integer();
+extern "C" Rust::Status nat_rust_integer_bits(Env *, uint64_t, uint64_t, IntegerBits, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_integer_bitwise_native(uint64_t left, uint64_t right, IntegerBits operation, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto lhs = nat_llvm_unpack(left).integer();
+        if (operation == IntegerBits::Complement)
+            return nat_llvm_pack(~lhs);
+        auto rhs = nat_llvm_unpack(right).integer();
+        switch (operation) {
+        case IntegerBits::And:
+            return nat_llvm_pack(lhs & rhs);
+        case IntegerBits::Or:
+            return nat_llvm_pack(lhs | rhs);
+        case IntegerBits::Xor:
+            return nat_llvm_pack(lhs ^ rhs);
+        default:
+            NAT_UNREACHABLE();
+        }
+    },
+        native_exception, payload);
 }
 
-Value IntegerMethods::bitwise_or(Env *env, Integer self, Value arg) {
-    Integer argument;
-    if (!arg.is_integer() && arg.respond_to(env, "coerce"_s)) {
-        auto [lhs, rhs] = Natalie::coerce(env, arg, self);
-        auto or_symbol = "|"_s;
-        if (!lhs.is_integer() && lhs.respond_to(env, or_symbol))
-            return lhs.send(env, or_symbol, { rhs });
-        arg = rhs;
-    }
-    arg.assert_integer(env);
-
-    return self | arg.integer();
+[[noreturn]] static void raise_bitwise_coercion_error(Env *env, Value value) {
+    if (value.is_nil() || value.is_true() || value.is_false() || value.is_symbol() || value.is_float())
+        env->raise("TypeError", "{} can't be coerced into Integer", value.inspected(env));
+    env->raise("TypeError", "{} can't be coerced into Integer", value.klass()->inspect_module());
 }
 
-Value IntegerMethods::bitwise_xor(Env *env, Integer self, Value arg) {
-    Integer argument;
-    if (!arg.is_integer() && arg.respond_to(env, "coerce"_s)) {
-        auto [lhs, rhs] = Natalie::coerce(env, arg, self);
-        auto xor_symbol = "^"_s;
-        if (!lhs.is_integer() && lhs.respond_to(env, xor_symbol))
-            return lhs.send(env, xor_symbol, { rhs });
-        arg = rhs;
-    }
-    arg.assert_integer(env);
-
-    return self ^ arg.integer();
+extern "C" Rust::Status nat_rust_integer_bitwise_coercion_error(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        raise_bitwise_coercion_error(env, nat_llvm_unpack(value));
+    },
+        native_exception, payload);
 }
 
-Value IntegerMethods::left_shift(Env *env, Integer self, Value arg) {
-    if (self.is_zero())
-        return Value::integer(0);
-    auto integer = arg.to_int(env);
-    if (integer.is_bignum()) {
-        if (self.is_negative() && integer.is_negative())
-            return Value::integer(-1);
-        else if (integer.is_negative())
-            return Value::integer(0);
+extern "C" Rust::Status nat_rust_integer_bitwise_delegate(Env *env, uint64_t left, uint64_t right, const char *method, uint64_t original, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto lhs = nat_llvm_unpack(left);
+        auto *symbol = SymbolObject::intern(method);
+        if (!lhs.respond_to(env, symbol))
+            raise_bitwise_coercion_error(env, nat_llvm_unpack(original));
+        return nat_llvm_pack(lhs.send(env, symbol, { nat_llvm_unpack(right) }));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_integer_shift_count(Env *env, uint64_t count, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(nat_llvm_unpack(count).to_int(env)); }, native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_integer_shift_native(uint64_t number, uint64_t shift, bool left, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto value = nat_llvm_unpack(number).integer().to_bigint();
+        if (left)
+            value <<= shift;
         else
-            env->raise("RangeError", "shift width too big");
-    }
+            value >>= shift;
+        return nat_llvm_pack(Integer(std::move(value)));
+    },
+        native_exception, payload);
+}
 
-    auto nat_int = integer.to_nat_int_t();
-
-    if (nat_int < 0)
-        return right_shift(env, self, Value::integer(-nat_int));
-
-    if (nat_int >= (static_cast<nat_int_t>(1) << 32) || nat_int <= -(static_cast<nat_int_t>(1) << 32))
+extern "C" Rust::Status nat_rust_integer_shift_too_wide(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
         env->raise("RangeError", "shift width too big");
-
-    return self << nat_int;
+    },
+        native_exception, payload);
 }
 
-Value IntegerMethods::right_shift(Env *env, Integer self, Value arg) {
-    if (self.is_zero())
-        return Value::integer(0);
-    auto integer = arg.to_int(env);
-    if (integer.is_bignum()) {
-        if (integer.is_negative())
-            env->raise("RangeError", "shift width too big");
-        else if (self.is_negative())
-            return Value::integer(-1);
-        else
-            return Value::integer(0);
+extern "C" uint32_t nat_rust_integer_magnitude_bits(uint64_t number, bool *negative_power_of_two) noexcept {
+    auto *bigint = nat_llvm_unpack(number).integer().bigint_pointer();
+    auto width = bigint->bitlength();
+    if (negative_power_of_two)
+        *negative_power_of_two = bigint->is_negative() && bigint->count_trailing_zeros() == width - 1;
+    return static_cast<uint32_t>(width);
+}
+
+static Rust::Status integer_bits_checked(Env *env, Value self, const Args &args, size_t argc, IntegerBits operation, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, argc);
+        return nat_rust_integer_bits(env, nat_llvm_pack(self), nat_llvm_pack(argc == 0 ? Value::nil() : args[0]), operation, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+#define NAT_DEFINE_INTEGER_BITS(name, argc, operation)                                                                                                          \
+    Rust::Status IntegerMethods::name##_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept { \
+        return integer_bits_checked(env, self, args, argc, IntegerBits::operation, native_exception, payload);                                                  \
     }
 
-    auto nat_int = integer.to_nat_int_t();
+NAT_DEFINE_INTEGER_BITS(bitwise_and, 1, And)
+NAT_DEFINE_INTEGER_BITS(bitwise_or, 1, Or)
+NAT_DEFINE_INTEGER_BITS(bitwise_xor, 1, Xor)
+NAT_DEFINE_INTEGER_BITS(complement, 0, Complement)
+NAT_DEFINE_INTEGER_BITS(left_shift, 1, Left)
+NAT_DEFINE_INTEGER_BITS(right_shift, 1, Right)
+NAT_DEFINE_INTEGER_BITS(bit_length, 0, Length)
+NAT_DEFINE_INTEGER_BITS(size, 0, Size)
 
-    if (nat_int < 0)
-        return left_shift(env, self, Value::integer(-nat_int));
-
-    return self >> nat_int;
-}
-
-Value IntegerMethods::size(Env *env, Integer self) {
-    if (self.is_bignum()) {
-        const nat_int_t bitstring_size = to_s(env, self, Value::integer(2)).as_string()->bytesize();
-        return Value::integer((bitstring_size + 7) / 8);
-    }
-    return Value::integer(sizeof(nat_int_t));
-}
+#undef NAT_DEFINE_INTEGER_BITS
 
 Value IntegerMethods::coerce(Env *env, Value self, Value arg) {
     ArrayObject *ary = ArrayObject::create();
