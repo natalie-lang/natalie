@@ -18,6 +18,7 @@ public:
     StringObject *inspect(Env *) const;
     Value lineno() const;
     Value path() const;
+    Value label() const;
     StringObject *to_s() const;
 
     virtual void visit_children(Visitor &) const override;

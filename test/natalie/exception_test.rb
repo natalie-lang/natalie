@@ -52,10 +52,25 @@ describe 'Exception#backtrace' do
       rescue RuntimeError => rescued
         rescued
       end
-    labels = error.backtrace.take(5).map { |frame| frame[/in '(.*)'$/, 1] }
+    # Natalie labels differ from MRI's in three ways: it reports the
+    # Kernel#raise frame, omits the receiver class of builtin methods, and
+    # repeats "block in" instead of counting levels.
+    labels =
+      error
+        .backtrace
+        .map { |frame| frame[/in '(.*)'$/, 1] }
+        .reject { |label| label == 'raise' }
+        .map { |label| label.sub(/\A\w+#/, '').sub(/\Ablock \(2 levels\) in /, 'block in block in ') }
+        .take(5)
 
     labels.should ==
-      ['raise', 'block in block in capture_nested_backtrace', 'map', 'block in capture_nested_backtrace', 'map']
+      [
+        'block in block in capture_nested_backtrace',
+        'map',
+        'block in capture_nested_backtrace',
+        'map',
+        'capture_nested_backtrace',
+      ]
   end
 
   it 'keeps deep frame storage alive and in order until both views are materialized' do
@@ -93,7 +108,10 @@ describe 'Exception#backtrace' do
     override = [String.new('override.rb:42')]
 
     error.set_backtrace(override).should equal(override)
-    -> { error.set_backtrace(['valid.rb:1', 42]) }.should raise_error(TypeError, 'backtrace must be Array of String')
+    -> { error.set_backtrace(['valid.rb:1', 42]) }.should raise_error(
+                 TypeError,
+                 'backtrace must be an Array of String or an Array of Thread::Backtrace::Location',
+               )
 
     GC.start
     error.backtrace.should equal(override)

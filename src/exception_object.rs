@@ -104,6 +104,8 @@ extern "C" {
         payload: *mut u64,
     ) -> Status;
     fn nat_rust_value_is_string(value: Value) -> bool;
+    fn nat_rust_value_is_backtrace_location(value: Value) -> bool;
+    fn nat_rust_collect_array_element(array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_rescue_pattern_is_local_jump(
         pattern: Value,
         native_exception: *mut c_void,
@@ -495,6 +497,43 @@ pub(crate) unsafe extern "C" fn nat_rust_exception_set_backtrace(
     }
 
     let replacement = if let Some(array) = ArrayHandle::from_value(value) {
+        // An Array of locations, as from backtrace_locations, sets both
+        // views. Otherwise every element must be a String.
+        let locations = array.len() > 0 && {
+            let mut index = 0;
+            let mut all = true;
+            while let Some(element) = array.get(index) {
+                all &= unsafe { nat_rust_value_is_backtrace_location(element) };
+                index = index.wrapping_add(1);
+            }
+            all
+        };
+        if locations {
+            let outcome = (|| {
+                let (strings, list) = ArrayHandle::create(array.len(), native_exception)?;
+                let mut index = 0;
+                while let Some(element) = ArrayHandle::from_value(value).and_then(|array| array.get(index)) {
+                    let text = send_without_arguments(env, element, c"to_s", native_exception)?;
+                    let mut detail = 0;
+                    let status = unsafe { nat_rust_collect_array_element(list, text, native_exception, &mut detail) };
+                    read_outcome(status, detail)?;
+                    index = index.wrapping_add(1);
+                }
+                let _ = strings;
+                Ok(list)
+            })();
+            return match outcome {
+                Ok(list) => {
+                    unsafe {
+                        (*data).backtrace_value = list.to_bits() as *mut c_void;
+                        (*data).backtrace_locations = value.to_bits() as *mut c_void;
+                        *payload = value.to_bits();
+                    }
+                    Status::Ok
+                }
+                Err(error) => unsafe { write_value_outcome(Err(error), payload) },
+            };
+        }
         let mut index = 0;
         while let Some(element) = array.get(index) {
             if !unsafe { nat_rust_value_is_string(element) } {

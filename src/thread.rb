@@ -39,3 +39,18 @@ class Thread
     Thread.current.pending_interrupt?(*args)
   end
 end
+
+class Thread
+  module Backtrace
+    class Location
+      # The label without block nesting or the receiver's class, as in MRI.
+      def base_label
+        label = self.label
+        return label if label.nil?
+
+        label = label.sub(/\A(?:(?:block|rescue|ensure)(?: \(\d+ levels\))? in )+/, '')
+        label.sub(/\A[^#.\s]+[#.](?=.)/, '')
+      end
+    end
+  end
+end

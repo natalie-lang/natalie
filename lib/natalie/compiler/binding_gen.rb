@@ -1573,6 +1573,7 @@ gen.binding('ThreadGroup', 'list', 'ThreadGroupObject', 'list', argc: 0, pass_en
 gen.undefine_singleton_method('ThreadBacktraceLocation', 'new')
 gen.binding('Thread::Backtrace::Location', 'absolute_path', 'Thread::Backtrace::LocationObject', 'absolute_path', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
 gen.binding('Thread::Backtrace::Location', 'inspect', 'Thread::Backtrace::LocationObject', 'inspect', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
+gen.binding('Thread::Backtrace::Location', 'label', 'Thread::Backtrace::LocationObject', 'label', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
 gen.binding('Thread::Backtrace::Location', 'lineno', 'Thread::Backtrace::LocationObject', 'lineno', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
 gen.binding('Thread::Backtrace::Location', 'path', 'Thread::Backtrace::LocationObject', 'path', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
 gen.binding('Thread::Backtrace::Location', 'to_s', 'Thread::Backtrace::LocationObject', 'to_s', argc: 0, pass_env: false, pass_block: false, return_type: :Value)

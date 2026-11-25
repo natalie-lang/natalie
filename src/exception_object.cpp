@@ -247,8 +247,12 @@ extern "C" Rust::Status nat_rust_exception_wrap_backtrace_string(uint64_t backtr
     return Rust::capture([&] { return nat_llvm_pack(ArrayObject::create({ nat_llvm_unpack(backtrace) })); }, native_exception, payload);
 }
 
+extern "C" bool nat_rust_value_is_backtrace_location(uint64_t value) noexcept {
+    return nat_llvm_unpack(value).is_thread_backtrace_location();
+}
+
 extern "C" Rust::Status nat_rust_exception_invalid_backtrace(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status { env->raise("TypeError", "backtrace must be Array of String"); }, native_exception, payload);
+    return Rust::capture_status([&]() -> Rust::Status { env->raise("TypeError", "backtrace must be an Array of String or an Array of Thread::Backtrace::Location"); }, native_exception, payload);
 }
 
 static Value exception_backtrace(ExceptionObject *exception, bool locations) {

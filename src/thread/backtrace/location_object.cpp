@@ -38,6 +38,12 @@ Value LocationObject::path() const {
     return nat_llvm_unpack(values.path);
 }
 
+Value LocationObject::label() const {
+    LocationValues values;
+    nat_rust_read_backtrace_location(m_data, &values);
+    return nat_llvm_unpack(values.label);
+}
+
 Value LocationObject::lineno() const {
     LocationValues values;
     nat_rust_read_backtrace_location(m_data, &values);
