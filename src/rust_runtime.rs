@@ -4,6 +4,7 @@
 mod arithmetic_sequence_object;
 mod args;
 mod array_object;
+mod array_packer;
 mod array_storage;
 mod backtrace;
 #[path = "thread/backtrace/location_object.rs"]

@@ -728,6 +728,9 @@ boundary.
   encodings, including US-ASCII and ASCII-8BIT byte validity. It reports
   unimplemented mappings with markers the bridge turns into
   `NotImplementedError`.
+- `src/array_packer.rs` parses `Array#pack` and `String#unpack` directives,
+  including whitespace, comments, counts, `*`, and the endianness and native
+  size modifiers. The native packer and unpacker format the modifier error.
 - `src/encoding/transcode.rs` runs the transcoding loop for
   `Encoding::Converter` and `String#encode`, including the newline and XML
   decorators, replacement, partial input, read-again bytes, and the output

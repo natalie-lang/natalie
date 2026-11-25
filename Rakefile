@@ -455,6 +455,7 @@ OBJECT_FILES =
 file 'build/rust_runtime.rs.o' => %w[
        src/rust_runtime.rs
        src/args.rs
+       src/array_packer.rs
        src/array_object.rs
        src/array_storage.rs
        src/backtrace.rs
