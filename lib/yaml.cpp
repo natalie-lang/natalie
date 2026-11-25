@@ -70,8 +70,8 @@ static void emit_value(Env *env, HashObject *value, yaml_emitter_t &emitter, yam
     emit(env, emitter, event);
 
     for (auto elem : *value) {
-        emit_value(env, elem.key, emitter, event);
-        emit_value(env, elem.val, emitter, event);
+        emit_value(env, elem.key(), emitter, event);
+        emit_value(env, elem.val(), emitter, event);
     }
 
     yaml_mapping_end_event_initialize(&event);
@@ -152,8 +152,8 @@ static void emit_openstruct_value(Env *env, Value value, yaml_emitter_t &emitter
 
     auto values = value.send(env, "to_h"_s).as_hash();
     for (auto elem : *values) {
-        emit_value(env, elem.key.to_s(env), emitter, event);
-        emit_value(env, elem.val, emitter, event);
+        emit_value(env, elem.key().to_s(env), emitter, event);
+        emit_value(env, elem.val(), emitter, event);
     }
 
     yaml_mapping_end_event_initialize(&event);
@@ -172,8 +172,8 @@ static void emit_struct_value(Env *env, Value value, yaml_emitter_t &emitter, ya
 
     auto values = value.send(env, "to_h"_s).as_hash();
     for (auto elem : *values) {
-        emit_value(env, elem.key.to_s(env), emitter, event);
-        emit_value(env, elem.val, emitter, event);
+        emit_value(env, elem.key().to_s(env), emitter, event);
+        emit_value(env, elem.val(), emitter, event);
     }
 
     yaml_mapping_end_event_initialize(&event);
