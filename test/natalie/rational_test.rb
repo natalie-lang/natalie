@@ -68,4 +68,34 @@ describe 'rational' do
     catch(:coercion_exit) { value * operand }.should eql(value)
     calls.should == [:ensure]
   end
+
+  it 'compares large fractions exactly and uses Float precision for mixed comparison' do
+    base = 1 << 100
+    left = Rational(base + 1, base)
+    right = Rational(base + 2, base + 1)
+    (left <=> right).should == 1
+    (left == right).should == false
+    (left <=> 1).should == 1
+    (left <=> 1.0).should == 0
+    (left == 1.0).should == true
+    (left <=> Float::NAN).should be_nil
+    (left == Float::NAN).should == false
+  end
+
+  it 'treats nil from comparison coercion as an unordered result' do
+    operand = Object.new
+    operand.define_singleton_method(:coerce) { |_| nil }
+    (Rational(3, 4) <=> operand).should be_nil
+    operand.define_singleton_method(:coerce) { |_| false }
+    -> { Rational(3, 4) <=> operand }.should raise_error(TypeError, 'coerce must return [x, y]')
+  end
+
+  it 'coerces Complex operands with an exact zero imaginary part to Rationals' do
+    value = Rational(3, 4)
+    value.coerce(Complex(2, 0)).should eql([Rational(2), value])
+    value.coerce(Complex(0.5, 0)).should eql([Rational(1, 2), value])
+    value.coerce(Complex(Rational(2, 3), Rational(0))).should eql([Rational(2, 3), value])
+    value.coerce(Complex(2, 0.0)).should eql([Complex(2, 0.0), Complex(value, 0)])
+    value.coerce(Complex(2, 1)).should eql([Complex(2, 1), Complex(value, 0)])
+  end
 end

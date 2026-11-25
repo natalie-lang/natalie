@@ -573,6 +573,11 @@ boundary.
   Rust. Mixed Float arguments reuse the Float arithmetic and power
   implementations. Unsupported operand types use the checked numeric
   coercion bridge, which also preserves exits from Ruby callbacks.
+- Rational comparison uses exact cross-products for Integer and Rational
+  operands and follows Ruby's Float conversion rule for Float operands.
+  Rational coercion converts a Complex operand to a Rational pair only
+  when the imaginary part is an exact zero. An already Rational real
+  component is reused so the fraction retains an Integer numerator.
 - Integer string conversion and inspection render tagged values and bignum
   magnitudes in Rust. Power-of-two radices group bits directly. Other
   radices divide a scratch copy into multi-digit chunks, preserving zeros

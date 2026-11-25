@@ -1,4 +1,4 @@
-use crate::{box_rational, coerce_operands, integer_methods::{integer_float, round_decimal_fraction, DecimalRounding, BINARY_SCALES}, send_operation, array_object::array_pair, nat_rust_string_create, read_outcome, read_value_outcome, write_value_outcome, zero_division, NumericComparison, RubyResult, Status, Value};
+use crate::{box_complex, box_rational, coerce_operands, integer_methods::{integer_float, round_decimal_fraction, DecimalRounding, BINARY_SCALES}, send_operation, array_object::array_pair, nat_rust_string_create, read_outcome, read_value_outcome, write_value_outcome, zero_division, NumericComparison, RubyResult, Status, Value};
 use core::cmp::Ordering;
 use core::ffi::{c_char, c_int, c_void, CStr};
 use core::ptr::null_mut;
@@ -644,9 +644,6 @@ extern "C" {
     fn pow(base: f64, exponent: f64) -> f64;
     fn sin(angle: f64) -> f64;
     fn cos(angle: f64) -> f64;
-    fn nat_rust_box_float_complex(
-        real: Value, imaginary: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_float_coerce_conversion(
         env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -712,9 +709,7 @@ pub(crate) fn float_power_numbers(base: f64, exponent: f64, native_exception: *m
         let (real, imaginary) = complex_power(base, exponent);
         let real = box_float(real, native_exception)?;
         let imaginary = box_float(imaginary, native_exception)?;
-        let mut detail = 0;
-        let status = unsafe { nat_rust_box_float_complex(real, imaginary, native_exception, &mut detail) };
-        return read_value_outcome(status, detail);
+        return box_complex(real, imaginary, native_exception);
     }
     box_float(unsafe { pow(base, exponent) }, native_exception)
 }

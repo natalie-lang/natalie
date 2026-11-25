@@ -1,11 +1,11 @@
 use crate::{
-    box_rational,
+    array_object::array_pair, box_complex, box_rational, complex_parts,
     float_object::{box_float, float_operand, float_power_numbers, FloatOperation},
     integer_methods::{
         compare_integers, fixnum_if_in_range, greatest_common_divisor, has_terminating_decimal, integer_error, integer_ratio_to_float, integral_power, is_integer,
         magnitude_bits, round_scaled_fraction, truncated_division, DecimalRounding, IntegerArithmetic,
     },
-    read_value_outcome, send_operation, try_coerce_operands, write_value_outcome, zero_division, RubyResult, Status, Value,
+    read_value_outcome, send_operation, try_coerce_operands, write_value_outcome, zero_division, NumericComparison, RubyResult, Status, Value,
 };
 use core::cmp::Ordering;
 use core::ffi::{c_void, CStr};
@@ -131,7 +131,10 @@ extern "C" {
     fn abort() -> !;
     fn nat_rust_read_rational(value: Value, numerator: *mut Value, denominator: *mut Value) -> bool;
     fn nat_rust_rational_coercion_error(
-        env: *mut c_void, other: Value, native_exception: *mut c_void, payload: *mut u64,
+        env: *mut c_void, other: Value, inspect_literals: bool, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_convert_complex_real_to_rational(
+        env: *mut c_void, real: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
 }
 
@@ -140,6 +143,22 @@ fn rational_parts(value: Value) -> Option<(Value, Value)> {
     let mut denominator = Value::NIL;
     let is_rational = unsafe { nat_rust_read_rational(value, &mut numerator, &mut denominator) };
     is_rational.then_some((numerator, denominator))
+}
+
+fn integer_or_rational_parts(value: Value) -> Option<(Value, Value)> {
+    if is_integer(value) {
+        Some((value, Value::from_fixnum(1)))
+    } else {
+        rational_parts(value)
+    }
+}
+
+fn rational_coercion_error(
+    env: *mut c_void, other: Value, inspect_literals: bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_rational_coercion_error(env, other, inspect_literals, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
 }
 
 fn rational_power(
@@ -185,18 +204,11 @@ fn rational_arithmetic(
         return operation.floats(number, other, native_exception);
     }
 
-    let other_fraction = if is_integer(other) {
-        Some((other, Value::from_fixnum(1)))
-    } else {
-        rational_parts(other)
-    };
-    let Some((other_numerator, other_denominator)) = other_fraction else {
+    let Some((other_numerator, other_denominator)) = integer_or_rational_parts(other) else {
         if try_coerce_operands(env, &mut receiver, &mut other, false, native_exception)? {
             return send_operation(env, receiver, operation.method(), other, native_exception);
         }
-        let mut detail = 0;
-        let status = unsafe { nat_rust_rational_coercion_error(env, other, native_exception, &mut detail) };
-        return read_value_outcome(status, detail);
+        return rational_coercion_error(env, other, true, native_exception);
     };
 
     let multiply = |left, right| IntegerArithmetic::Multiply.integral(left, right, native_exception);
@@ -240,4 +252,95 @@ unsafe extern "C" fn nat_rust_rational_arithmetic(
     native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     unsafe { write_value_outcome(rational_arithmetic(env, receiver, other, operation, native_exception), payload) }
+}
+
+fn compare_rational(
+    env: *mut c_void, mut receiver: Value, mut other: Value, comparison: NumericComparison, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let Some((numerator, denominator)) = rational_parts(receiver) else { unsafe { abort() } };
+    if let Some(other) = float_operand(other) {
+        let number = integer_ratio_to_float(env, numerator, denominator, 0, native_exception)?;
+        return Ok(comparison.result(number.partial_cmp(&other)));
+    }
+    if let Some((other_numerator, other_denominator)) = integer_or_rational_parts(other) {
+        let equal_denominators = compare_integers(denominator, other_denominator) == Ordering::Equal;
+        if equal_denominators {
+            return Ok(comparison.result(Some(compare_integers(numerator, other_numerator))));
+        }
+        if matches!(comparison, NumericComparison::Equal) {
+            // Fractions stored in Rational objects are reduced.
+            return Ok(Value::from_bool(false));
+        }
+        let multiply = |left, right| IntegerArithmetic::Multiply.integral(left, right, native_exception);
+        let left = multiply(numerator, other_denominator)?;
+        let right = multiply(other_numerator, denominator)?;
+        return Ok(comparison.result(Some(compare_integers(left, right))));
+    }
+    if matches!(comparison, NumericComparison::Equal) {
+        let equal = send_operation(env, other, comparison.method(), receiver, native_exception)?;
+        return Ok(Value::from_bool(equal.is_truthy()));
+    }
+    if try_coerce_operands(env, &mut receiver, &mut other, true, native_exception)? {
+        return send_operation(env, receiver, comparison.method(), other, native_exception);
+    }
+    Ok(Value::NIL)
+}
+
+fn coerce_rational(
+    env: *mut c_void, receiver: Value, other: Value, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let zero = Value::from_fixnum(0);
+    let one = Value::from_fixnum(1);
+    if is_integer(other) {
+        let fraction = box_rational(other, one, native_exception)?;
+        return array_pair(fraction, receiver, native_exception);
+    }
+    if float_operand(other).is_some() {
+        let Some((numerator, denominator)) = rational_parts(receiver) else { unsafe { abort() } };
+        let number = integer_ratio_to_float(env, numerator, denominator, 0, native_exception)?;
+        let number = box_float(number, native_exception)?;
+        return array_pair(other, number, native_exception);
+    }
+    if rational_parts(other).is_some() {
+        return array_pair(other, receiver, native_exception);
+    }
+    if let Some((real, imaginary)) = complex_parts(other) {
+        // An inexact zero keeps the operation in the Complex domain.
+        if float_operand(imaginary).is_none() && send_operation(env, imaginary, c"==", zero, native_exception)?.is_truthy() {
+            let rational = if is_integer(real) {
+                box_rational(real, one, native_exception)?
+            } else if rational_parts(real).is_some() {
+                real
+            } else {
+                let mut detail = 0;
+                let status = unsafe { nat_rust_convert_complex_real_to_rational(env, real, native_exception, &mut detail) };
+                read_value_outcome(status, detail)?
+            };
+            return array_pair(rational, receiver, native_exception);
+        }
+        let complex = box_complex(receiver, zero, native_exception)?;
+        return array_pair(other, complex, native_exception);
+    }
+    rational_coercion_error(env, other, false, native_exception)
+}
+
+/// # Safety
+/// The receiver must be a live Rational, the comparison must be Equal or Order,
+/// and the environment, operand, and both writable outcome slots must be valid.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_compare_rational(
+    env: *mut c_void, receiver: Value, other: Value, comparison: NumericComparison,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(compare_rational(env, receiver, other, comparison, native_exception), payload) }
+}
+
+/// # Safety
+/// The receiver must be a live Rational. The environment, operand, and both
+/// writable outcome slots must be valid.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_coerce_rational(
+    env: *mut c_void, receiver: Value, other: Value, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(coerce_rational(env, receiver, other, native_exception), payload) }
 }

@@ -82,6 +82,24 @@ extern "C" Status nat_rust_box_rational(uint64_t numerator, uint64_t denominator
         native_exception, payload);
 }
 
+extern "C" Status nat_rust_box_complex(uint64_t real, uint64_t imaginary, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return capture([&] {
+        return nat_llvm_pack(ComplexObject::create(nat_llvm_unpack(real), nat_llvm_unpack(imaginary)));
+    },
+        native_exception, payload);
+}
+
+extern "C" bool nat_rust_read_complex(uint64_t value, uint64_t *real, uint64_t *imaginary) noexcept {
+    auto object = nat_llvm_unpack(value);
+    if (!object.is_complex())
+        return false;
+
+    auto *complex = object.as_complex();
+    *real = nat_llvm_pack(complex->real());
+    *imaginary = nat_llvm_pack(complex->imaginary());
+    return true;
+}
+
 extern "C" bool nat_rust_value_is_string(uint64_t value) noexcept {
     return nat_llvm_unpack(value).is_string();
 }

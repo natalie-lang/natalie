@@ -38,10 +38,10 @@ extern "C" bool nat_rust_read_rational(uint64_t value, uint64_t *numerator, uint
     return true;
 }
 
-extern "C" Rust::Status nat_rust_rational_coercion_error(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_rational_coercion_error(Env *env, uint64_t value, bool inspect_literals, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status {
         auto other = nat_llvm_unpack(value);
-        auto description = other.is_nil() || other.is_true() || other.is_false() || other.is_symbol()
+        auto description = inspect_literals && (other.is_nil() || other.is_true() || other.is_false() || other.is_symbol())
             ? other.inspected(env)
             : other.klass()->inspect_module();
         env->raise("TypeError", "{} can't be coerced into Rational", description);
@@ -89,71 +89,57 @@ Value RationalObject::div(Env *env, Value other) {
     return rational_arithmetic(env, this, other, RationalOperation::Divide);
 }
 
-Value RationalObject::cmp(Env *env, Value other) {
-    if (other.is_integer()) {
-        if (m_denominator == 1)
-            return IntegerMethods::cmp(env, m_numerator, other.integer());
-        other = RationalObject::create(other.integer(), Value::integer(1));
-    }
-    if (other.is_rational()) {
-        auto rational = other.as_rational();
-        auto num1 = m_numerator * rational->denominator(env).integer();
-        auto num2 = m_denominator * rational->numerator(env).integer();
-        auto a = num1 - num2;
-        return IntegerMethods::cmp(env, a, Value::integer(0));
-    }
-    if (other.is_float()) {
-        return to_f(env).as_float()->cmp(env, other.as_float());
-    }
-    if (other.respond_to(env, "coerce"_s)) {
-        auto result = Natalie::coerce(env, other, this);
-        return result.first.send(env, "<=>"_s, { result.second });
-    }
-    return Value::nil();
+extern "C" Rust::Status nat_rust_compare_rational(Env *, uint64_t, uint64_t, Rust::NumericComparison, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_coerce_rational(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_convert_complex_real_to_rational(Env *env, uint64_t real, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(KernelModule::Rational(env, nat_llvm_unpack(real), {}, true));
+    },
+        native_exception, payload);
 }
 
-Value RationalObject::coerce(Env *env, Value other) {
-    if (other.is_integer()) {
-        return ArrayObject::create({ RationalObject::create(other.integer(), Value::integer(1)), this });
-    } else if (other.is_float()) {
-        return ArrayObject::create({ other, this->to_f(env) });
-    } else if (other.is_rational()) {
-        return ArrayObject::create({ other, this });
-    } else if (other.is_complex()) {
-        auto complex = other.as_complex();
-        if (complex->imaginary().integer().is_zero()) {
-            auto a = RationalObject::create(complex->real(), Value::integer(1));
-            auto b = ComplexObject::create(this);
-            return ArrayObject::create({ a, b });
-        } else {
-            return ArrayObject::create({ other, ComplexObject::create(this) });
-        }
-    }
+static Value rational_compare(Env *env, Value self, Value other, Rust::NumericComparison comparison) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_compare_rational(env, nat_llvm_pack(self), nat_llvm_pack(other), comparison, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
 
-    env->raise("TypeError", "{} can't be coerced into {}", other.klass()->inspect_module(), klass()->inspect_module());
+Value RationalObject::cmp(Env *env, Value other) {
+    return rational_compare(env, this, other, Rust::NumericComparison::Order);
+}
+
+bool RationalObject::eq(Env *env, Value other) {
+    return rational_compare(env, this, other, Rust::NumericComparison::Equal).is_truthy();
+}
+
+static Rust::Status rational_compare_checked(Env *env, Value self, const Args &args, Rust::NumericComparison comparison, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 1);
+        return nat_rust_compare_rational(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), comparison, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+Rust::Status RationalObject::cmp_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return rational_compare_checked(env, self, args, Rust::NumericComparison::Order, native_exception, payload);
+}
+
+Rust::Status RationalObject::eq_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return rational_compare_checked(env, self, args, Rust::NumericComparison::Equal, native_exception, payload);
+}
+
+Rust::Status RationalObject::coerce_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 1);
+        return nat_rust_coerce_rational(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), native_exception, payload);
+    },
+        native_exception, payload);
 }
 
 Value RationalObject::denominator(Env *env) {
     return m_denominator;
-}
-
-bool RationalObject::eq(Env *env, Value other) {
-    if (other.is_integer())
-        return m_denominator == 1 && m_numerator == other.integer();
-
-    if (other.is_float())
-        return to_f(env).as_float()->eq(env, other);
-
-    if (!other.is_rational())
-        return other.send(env, "=="_s, { this }).is_truthy();
-
-    if (m_numerator != other.as_rational()->m_numerator)
-        return false;
-
-    if (m_denominator != other.as_rational()->m_denominator)
-        return false;
-
-    return true;
 }
 
 Rust::Status RationalObject::round_with_precision(Env *env, Value precision, Rust::DecimalRounding mode, std::exception_ptr *native_exception, uint64_t *payload) noexcept {

@@ -213,13 +213,6 @@ Rust::Status FloatObject::divmod_checked(Env *env, Value self, Args &&args, Bloc
 extern "C" Rust::Status nat_rust_float_power(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_float_coerce(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_box_float_complex(uint64_t real, uint64_t imaginary, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(ComplexObject::create(nat_llvm_unpack(real), nat_llvm_unpack(imaginary)));
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_float_coerce_conversion(Env *env, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         return nat_llvm_pack(KernelModule::Float(env, nat_llvm_unpack(argument), true));

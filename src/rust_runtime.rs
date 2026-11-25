@@ -63,6 +63,10 @@ enum RubyExit {
 type RubyResult<T> = Result<T, RubyExit>;
 
 extern "C" {
+    fn nat_rust_read_complex(value: Value, real: *mut Value, imaginary: *mut Value) -> bool;
+    fn nat_rust_box_complex(
+        real: Value, imaginary: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
     fn nat_rust_box_rational(
         numerator: Value, denominator: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -301,6 +305,19 @@ pub(crate) fn try_coerce_operands(
     let mut detail = 0;
     let status = unsafe { nat_rust_try_coerce_operands(env, left, right, allow_nil, native_exception, &mut detail) };
     Ok(read_outcome(status, detail)? != 0)
+}
+
+pub(crate) fn complex_parts(value: Value) -> Option<(Value, Value)> {
+    let mut real = Value::NIL;
+    let mut imaginary = Value::NIL;
+    let is_complex = unsafe { nat_rust_read_complex(value, &mut real, &mut imaginary) };
+    is_complex.then_some((real, imaginary))
+}
+
+pub(crate) fn box_complex(real: Value, imaginary: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_box_complex(real, imaginary, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
 }
 
 // The caller supplies a reduced fraction with a positive denominator.
