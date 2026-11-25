@@ -67,8 +67,38 @@ extern "C" Rust::Status nat_rust_forward_send(Env *env, uint64_t receiver, Symbo
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_method_missing_symbol(std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([] { return nat_llvm_pack("method_missing"_s); }, native_exception, payload);
+extern "C" Rust::Status nat_rust_intern_method_name(const char *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(SymbolObject::intern(name)); }, native_exception, payload);
+}
+
+// Keep these tags in sync with value.rs.
+enum class CoercionHook : uint8_t { RespondTo,
+    RespondToMissing,
+    MethodMissing };
+
+extern "C" int nat_rust_coercion_hook_arguments(Method *method, CoercionHook hook) noexcept {
+    if (!method)
+        return 0;
+
+    auto entry = method->checked_fn();
+    switch (hook) {
+    case CoercionHook::RespondTo:
+        if (entry == KernelModule::respond_to_checked)
+            return 0;
+        return method->arity() == 1 ? 1 : 2;
+    case CoercionHook::RespondToMissing:
+        return entry == KernelModule::respond_to_missing_checked ? 0 : 2;
+    case CoercionHook::MethodMissing:
+        return entry == Object::method_missing_checked ? 0 : 1;
+    }
+    NAT_UNREACHABLE();
+}
+
+extern "C" Rust::Status nat_rust_coercion_missing_error(Env *env, uint64_t exception, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return Value(reinterpret_cast<ExceptionObject *>(exception)).is_a(env, find_top_level_const(env, "NoMethodError"_s));
+    },
+        native_exception, payload);
 }
 
 Value Rust::dispatch_send(Env *env, Value receiver, SymbolObject *name, Args &&args, Block *block, MethodVisibility visibility, const Value *caller, CheckedExit *exit) {

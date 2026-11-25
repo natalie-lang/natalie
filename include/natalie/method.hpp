@@ -51,6 +51,7 @@ public:
     static Method *from_other(const TM::String &name, ModuleObject *owner, Method *other);
 
     MethodFnPtr fn() { return m_fn; }
+    Block::CheckedFn checked_fn() const { return m_checked_fn; }
     void set_fn(MethodFnPtr fn, Block::CheckedFn checked_fn = nullptr) {
         m_fn = fn;
         m_checked_fn = checked_fn;

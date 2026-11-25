@@ -69,9 +69,7 @@ describe :kernel_String, shared: true do
       end
     end
 
-    NATFIXME 'Kernel.String should call #to_s if #respond_to?(:to_s) returns true', exception: TypeError, message: "can't convert MockObject into String" do
-      @object.send(@method, obj).should == "test"
-    end
+    @object.send(@method, obj).should == "test"
   end
 
   it "raises a TypeError if #to_s does not return a String" do

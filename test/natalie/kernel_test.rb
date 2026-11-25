@@ -205,6 +205,67 @@ describe 'Kernel' do
     end
   end
 
+  describe '#Array' do
+    it 'tries to_a after a speculative to_ary reaches the default missing method' do
+      value = Object.new
+      def value.method_missing(name, *args)
+        return [42] if name == :to_a
+        super
+      end
+
+      Array(value).should == [42]
+    end
+  end
+
+  describe '#Hash' do
+    it 'checks to_hash before using the empty Array fallback' do
+      value = []
+      def value.to_hash
+        { converted: true }
+      end
+
+      Hash(value).should == { converted: true }
+    end
+
+    it 'propagates a throw from an advertised conversion through ensure' do
+      calls = []
+      value = Object.new
+      value.define_singleton_method(:respond_to_missing?) do |name, private_methods|
+        name == :to_hash && private_methods
+      end
+      value.define_singleton_method(:method_missing) do |name, *args|
+        super(name, *args) unless name == :to_hash
+        throw :conversion, :result
+      ensure
+        calls << name
+      end
+
+      catch(:conversion) { Hash(value) }.should == :result
+      calls.should == [:to_hash]
+    end
+  end
+
+  describe '#String' do
+    it 'prefers a private to_str to to_s' do
+      value =
+        Class
+          .new do
+            def to_s
+              raise 'unexpected to_s'
+            end
+
+            private
+
+            def to_str
+              'converted'
+            end
+          end
+          .new
+
+      String(value).should == 'converted'
+    end
+  end
+
   describe '#Float' do
     it 'only accepts true or false as exception argument' do
       -> { Float('1.0', exception: nil) }.should raise_error(ArgumentError, 'expected true or false as exception: nil')

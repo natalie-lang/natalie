@@ -1,5 +1,5 @@
 use crate::{
-    args::Args, box_complex, box_rational,
+    args::Args, array_object::ArrayHandle, box_complex, box_rational,
     complex_object::complex_parts,
     float_object::{box_float, float_operand, float_to_integer, float_to_rational},
     integer_methods::{integer_float, integer_ratio_to_float, is_integer},
@@ -7,12 +7,13 @@ use crate::{
     responds_to, send_operation, send_without_arguments, string_object::{parse_complex, parse_float, parse_integer, parse_rational},
     env::{caller_environment, current_exception, has_catch, raise_prepared},
     module_object::{define_copied_method, define_method_name, nat_rust_read_method_body, MethodBodyKind},
-    object::{dispatch_class, singleton_class},
-    value::{call_respond_hook, forward_send, probe_method},
+    hash_object::create_hash,
+    object::{dispatch_class, nat_rust_value_type, singleton_class, ARRAY, HASH, STRING},
+    value::{call_optional_conversion, call_respond_hook, forward_send, intern_method_name, probe_method},
     read_outcome, read_value_outcome, throw_catch_exception, write_value_outcome, Block, RubyExit,
     RubyResult, Status, Value,
 };
-use core::{ffi::{c_int, c_void}, ptr};
+use core::{ffi::{c_char, c_int, c_void, CStr}, ptr};
 
 extern "C" {
     fn nat_rust_singleton_method_body_error(
@@ -30,7 +31,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_respond_to_missing_symbol(native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_take_send_name(
         env: *mut c_void,
         args: *mut c_void,
@@ -155,9 +155,7 @@ pub(crate) unsafe fn respond_to_method(
     if !found.method.is_null() && (found.visibility == PUBLIC || include_all) {
         return Ok(true);
     }
-    let mut payload = 0;
-    let status = unsafe { nat_rust_respond_to_missing_symbol(native_exception, &mut payload) };
-    let hook = read_value_outcome(status, payload)?;
+    let hook = intern_method_name(c"respond_to_missing?", native_exception)?;
     let handler = unsafe { probe_method(env, klass, hook.to_bits() as *mut c_void, native_exception) }?;
     if handler.method.is_null() {
         return Ok(false);
@@ -881,4 +879,99 @@ unsafe extern "C" fn nat_rust_kernel_integer(
     native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     unsafe { write_value_outcome(kernel_integer(env, input, has_base.then_some(base), raise, native_exception), payload) }
+}
+
+// Keep these tags in sync with kernel_module.cpp.
+#[repr(u8)]
+#[allow(dead_code)] // The native bindings supply the variants.
+enum CollectionConversion {
+    Array,
+    Hash,
+    String,
+}
+
+impl CollectionConversion {
+    fn target(&self) -> (c_int, &'static CStr) {
+        match self {
+            Self::Array => (ARRAY, c"Array"),
+            Self::Hash => (HASH, c"Hash"),
+            Self::String => (STRING, c"String"),
+        }
+    }
+
+    fn methods(&self) -> &'static [&'static CStr] {
+        match self {
+            Self::Array => &[c"to_ary", c"to_a"],
+            Self::Hash => &[c"to_hash"],
+            Self::String => &[c"to_str", c"to_s"],
+        }
+    }
+}
+
+extern "C" {
+    fn nat_rust_collection_conversion_error(
+        env: *mut c_void, target: *const c_char, input: Value, method: *const c_char, output: Value,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+fn collection_conversion_error(
+    env: *mut c_void, target: &CStr, input: Value, method: Option<&CStr>, output: Value,
+    native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let method = method.map_or(ptr::null(), CStr::as_ptr);
+    let mut detail = 0;
+    let status = unsafe {
+        nat_rust_collection_conversion_error(env, target.as_ptr(), input, method, output, native_exception, &mut detail)
+    };
+    read_value_outcome(status, detail)
+}
+
+fn convert_collection(
+    env: *mut c_void, input: Value, conversion: CollectionConversion, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let (target_type, target_name) = conversion.target();
+    let input_type = unsafe { nat_rust_value_type(input) };
+    if input_type == target_type {
+        return Ok(input);
+    }
+    if matches!(conversion, CollectionConversion::Hash) && input.is_nil() {
+        return create_hash(native_exception);
+    }
+
+    for &method in conversion.methods() {
+        if let Some(output) = unsafe { call_optional_conversion(env, input, method, native_exception) }? {
+            if unsafe { nat_rust_value_type(output) } == target_type {
+                return Ok(output);
+            }
+            if !output.is_nil() || method == c"to_s" {
+                return collection_conversion_error(env, target_name, input, Some(method), output, native_exception);
+            }
+        }
+    }
+
+    match conversion {
+        CollectionConversion::Array => {
+            let (array, value) = ArrayHandle::create(1, native_exception)?;
+            let no_block = unsafe { Block::new(env, ptr::null_mut(), native_exception) };
+            array.store(&no_block, 0, input)?;
+            Ok(value)
+        }
+        CollectionConversion::Hash if ArrayHandle::from_value(input).is_some_and(|array| array.len() == 0) => {
+            create_hash(native_exception)
+        }
+        _ => collection_conversion_error(env, target_name, input, None, Value::NIL, native_exception),
+    }
+}
+
+/// # Safety
+///
+/// The environment and input must stay live through Ruby conversion.
+/// Both outcome slots must be writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_kernel_convert_collection(
+    env: *mut c_void, input: Value, conversion: CollectionConversion,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(convert_collection(env, input, conversion, native_exception), payload) }
 }

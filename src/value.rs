@@ -5,9 +5,9 @@ use crate::{
     kernel_module::respond_to_method,
     method::{forward_checked_exit, nat_rust_method_access, CheckedExit, MethodAccess},
     object::{dispatch_class, uses_immediate_dispatch},
-    read_outcome, read_value_outcome, write_value_outcome, EvalScopeGuard, RubyResult, Status,
+    read_outcome, read_value_outcome, write_value_outcome, EvalScopeGuard, RubyExit, RubyResult, Status,
 };
-use core::ffi::{c_char, c_int, c_void};
+use core::ffi::{c_char, c_int, c_void, CStr};
 
 pub(crate) fn identity_hash(bits: u64) -> usize {
     let mixed = (bits ^ (bits >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
@@ -76,7 +76,13 @@ extern "C" {
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_missing_dispatch_slot() -> *mut *mut MissingDispatch;
-    fn nat_rust_method_missing_symbol(native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_intern_method_name(
+        name: *const c_char, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_coercion_hook_arguments(method: *mut c_void, hook: CoercionHook) -> c_int;
+    fn nat_rust_coercion_missing_error(
+        env: *mut c_void, exception: u64, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
     fn nat_rust_normalize_send_args(args: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_invoke_send_method(
         env: *mut c_void, method: *mut c_void, receiver: Value, args: *mut c_void, block: *mut c_void,
@@ -160,6 +166,13 @@ unsafe fn call_missing_hook(
     args: *const c_void, block: *mut c_void, reason: MethodAccess, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
     let frame = unsafe { Args::copy_window(args, Some(Value::from_bits(name as u64)), native_exception) }?;
+    unsafe { send_missing_from_frame(env, receiver, hook, &frame, block, reason, native_exception) }
+}
+
+unsafe fn send_missing_from_frame(
+    env: *mut c_void, receiver: Value, hook: Value, frame: &Args, block: *mut c_void,
+    reason: MethodAccess, native_exception: *mut c_void,
+) -> RubyResult<Value> {
     let mut scope = MissingDispatch { reason };
     let slot = unsafe { nat_rust_missing_dispatch_slot() };
     let _scope = if slot.is_null() {
@@ -189,9 +202,7 @@ pub(crate) unsafe extern "C" fn nat_rust_send_missing(
     exit: *mut CheckedExit, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
-        let mut result = 0;
-        let status = unsafe { nat_rust_method_missing_symbol(native_exception, &mut result) };
-        let hook = read_value_outcome(status, result)?;
+        let hook = intern_method_name(c"method_missing", native_exception)?;
         unsafe { call_missing_hook(env, receiver, name, hook, args, block, MethodAccess::Undefined, native_exception) }
     })();
     let status = unsafe { write_value_outcome(outcome, payload) };
@@ -231,15 +242,99 @@ pub(crate) unsafe fn call_respond_hook(
     native_exception: *mut c_void,
 ) -> RubyResult<bool> {
     let values = [name, Value::from_bool(include_all)];
-    let frame = unsafe { Args::push(&ArgsSource::tagged(&values), values.len(), false, native_exception) }?;
+    Ok(unsafe { send_tagged_arguments(env, receiver, hook, &values, native_exception) }?.is_truthy())
+}
+
+unsafe fn send_tagged_arguments(
+    env: *mut c_void, receiver: Value, name: Value, arguments: &[Value], native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let frame = unsafe { Args::push(&ArgsSource::tagged(arguments), arguments.len(), false, native_exception) }?;
     let mut result = 0;
     let status = unsafe {
         nat_rust_send_from_frame(
-            env, receiver, hook.to_bits() as *mut c_void, frame.start(), frame.len(), false,
+            env, receiver, name.to_bits() as *mut c_void, frame.start(), frame.len(), false,
             core::ptr::null_mut(), native_exception, &mut result,
         )
     };
-    Ok(read_value_outcome(status, result)?.is_truthy())
+    read_value_outcome(status, result)
+}
+
+// Keep these tags in sync with value.cpp.
+#[repr(u8)]
+enum CoercionHook {
+    RespondTo,
+    RespondToMissing,
+    MethodMissing,
+}
+
+pub(crate) fn intern_method_name(name: &CStr, native_exception: *mut c_void) -> RubyResult<Value> {
+    let mut result = 0;
+    let status = unsafe { nat_rust_intern_method_name(name.as_ptr(), native_exception, &mut result) };
+    read_value_outcome(status, result)
+}
+
+unsafe fn probe_value_method(
+    env: *mut c_void, receiver: Value, name: Value, native_exception: *mut c_void,
+) -> RubyResult<*mut c_void> {
+    let class = unsafe { dispatch_class(receiver) };
+    Ok(unsafe { probe_method(env, class, name.to_bits() as *mut c_void, native_exception) }?.method)
+}
+
+/// Call a conversion method if available, including private definitions and
+/// conversions supplied by a custom missing-method hook.
+///
+/// The caller keeps the receiver and environment live across callbacks.
+pub(crate) unsafe fn call_optional_conversion(
+    env: *mut c_void, receiver: Value, name: &CStr, native_exception: *mut c_void,
+) -> RubyResult<Option<Value>> {
+    let name = intern_method_name(name, native_exception)?;
+    let respond_to = intern_method_name(c"respond_to?", native_exception)?;
+    let method = unsafe { probe_value_method(env, receiver, respond_to, native_exception) }?;
+    let arguments = unsafe { nat_rust_coercion_hook_arguments(method, CoercionHook::RespondTo) };
+    if arguments != 0 {
+        let responds = if arguments == 1 {
+            unsafe { send_tagged_arguments(env, receiver, respond_to, &[name], native_exception) }?.is_truthy()
+        } else {
+            unsafe { call_respond_hook(env, receiver, respond_to, name, true, native_exception) }?
+        };
+        if !responds {
+            return Ok(None);
+        }
+    }
+
+    if !unsafe { probe_value_method(env, receiver, name, native_exception) }?.is_null() {
+        return unsafe { send_tagged_arguments(env, receiver, name, &[], native_exception) }.map(Some);
+    }
+
+    let respond_to_missing = intern_method_name(c"respond_to_missing?", native_exception)?;
+    let method = unsafe { probe_value_method(env, receiver, respond_to_missing, native_exception) }?;
+    let custom = unsafe { nat_rust_coercion_hook_arguments(method, CoercionHook::RespondToMissing) } != 0;
+    if custom && !unsafe { call_respond_hook(env, receiver, respond_to_missing, name, true, native_exception) }? {
+        return Ok(None);
+    }
+
+    let method_missing = intern_method_name(c"method_missing", native_exception)?;
+    let method = unsafe { probe_value_method(env, receiver, method_missing, native_exception) }?;
+    if unsafe { nat_rust_coercion_hook_arguments(method, CoercionHook::MethodMissing) } == 0 {
+        return Ok(None);
+    }
+    let frame = unsafe { Args::push(&ArgsSource::tagged(&[name]), 1, false, native_exception) }?;
+    let result = unsafe {
+        send_missing_from_frame(
+            env, receiver, method_missing, &frame, core::ptr::null_mut(), MethodAccess::Undefined, native_exception,
+        )
+    };
+    // A speculative method_missing can signal that the conversion is absent.
+    if let Err(RubyExit::Exception(exception)) = result {
+        if arguments == 0 && !custom {
+            let mut detail = 0;
+            let status = unsafe { nat_rust_coercion_missing_error(env, exception, native_exception, &mut detail) };
+            if read_outcome(status, detail)? != 0 {
+                return Ok(None);
+            }
+        }
+    }
+    result.map(Some)
 }
 
 /// # Safety
@@ -321,8 +416,7 @@ pub(crate) unsafe extern "C" fn nat_rust_send(
                 read_value_outcome(status, detail)
             }
             SendResolution::Missing(reason) => {
-                let status = unsafe { nat_rust_method_missing_symbol(native_exception, &mut detail) };
-                let hook = read_value_outcome(status, detail)?;
+                let hook = intern_method_name(c"method_missing", native_exception)?;
                 unsafe { dispatch_missing(env, receiver, name, hook, args, block, immediate, reason, native_exception) }
             }
         }

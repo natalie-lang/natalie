@@ -13,7 +13,7 @@ namespace Natalie {
 class KernelModule {
 public:
     // module functions
-    static Value Array(Env *env, Value value);
+    static Rust::Status Array_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value abort_method(Env *env, Optional<Value> message);
     static Value at_exit(Env *env, Block *block);
     static Value backtick(Env *, Value);
@@ -37,7 +37,7 @@ public:
     static Value gets(Env *env);
     static Value get_usage(Env *env);
     static Value global_variables(Env *env);
-    static Value Hash(Env *env, Value value);
+    static Rust::Status Hash_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value lambda(Env *env, Block *block);
     static Value p(Env *env, Args &&args);
     static Value print(Env *env, Args &&args);
@@ -47,7 +47,7 @@ public:
     static Rust::Status Rational_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value sleep(Env *env, Optional<Value> length);
     static Value spawn(Env *, Args &&);
-    static Value String(Env *env, Value value);
+    static Rust::Status String_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value test(Env *, Value, Value);
     static Value this_method(Env *env);
     static Rust::Status throw_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
@@ -91,8 +91,7 @@ public:
     static Value public_methods(Env *env, Value self, Optional<Value> recur = {});
     static Rust::Status public_send_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status remove_instance_variable_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static bool respond_to_missing(Env *, Value, Value, Value) { return false; }
-    static bool respond_to_method(Env *, Value, Value, bool);
+    static Rust::Status respond_to_missing_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status respond_to_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status send_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value singleton_methods(Env *env, Value self, Optional<Value> recur);

@@ -34,8 +34,41 @@ static bool numeric_exception_option(Env *env, const Args &args) {
     return exception_argument_to_bool(env, keywords ? keywords->get(env, exception_key) : Optional<Value> {});
 }
 
-Value KernelModule::Array(Env *env, Value value) {
-    return Natalie::to_ary(env, value, true);
+// Keep these tags in sync with kernel_module.rs.
+enum class CollectionConversion : uint8_t { Array,
+    Hash,
+    String };
+
+extern "C" Rust::Status nat_rust_kernel_convert_collection(Env *, uint64_t, CollectionConversion, std::exception_ptr *, uint64_t *) noexcept;
+
+static Rust::Status collection_conversion_checked(Env *env, const Args &args, CollectionConversion conversion, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 1);
+        return nat_rust_kernel_convert_collection(env, nat_llvm_pack(args.at(0)), conversion, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+Rust::Status KernelModule::Array_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return collection_conversion_checked(env, args, CollectionConversion::Array, native_exception, payload);
+}
+
+Rust::Status KernelModule::Hash_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return collection_conversion_checked(env, args, CollectionConversion::Hash, native_exception, payload);
+}
+
+Rust::Status KernelModule::String_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return collection_conversion_checked(env, args, CollectionConversion::String, native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_collection_conversion_error(Env *env, const char *target, uint64_t input, const char *method, uint64_t output, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        auto type = nat_llvm_unpack(input).klass()->inspect_module();
+        if (method)
+            env->raise("TypeError", "can't convert {} to {} ({}#{} gives {})", type, target, type, method, nat_llvm_unpack(output).klass()->inspect_module());
+        env->raise("TypeError", "can't convert {} into {}", type, target);
+    },
+        native_exception, payload);
 }
 
 Value KernelModule::abort_method(Env *env, Optional<Value> message_arg) {
@@ -397,16 +430,6 @@ Value KernelModule::global_variables(Env *env) {
     return GlobalEnv::the()->global_list(env);
 }
 
-Value KernelModule::Hash(Env *env, Value value) {
-    if (value.is_hash())
-        return value;
-
-    if (value.is_nil() || (value.is_array() && value.as_array()->is_empty()))
-        return HashObject::create();
-
-    return value.to_hash(env);
-}
-
 Value KernelModule::lambda(Env *env, Block *block) {
     if (block) {
         block->set_type(Block::BlockType::Lambda);
@@ -633,21 +656,6 @@ Value KernelModule::spawn(Env *env, Args &&args) {
     }
 
     return Value::integer(pid);
-}
-
-Value KernelModule::String(Env *env, Value value) {
-    if (value.is_string()) {
-        return value;
-    }
-
-    auto to_s = "to_s"_s;
-
-    if (!respond_to_method(env, value, Value(to_s), true) || !value.respond_to(env, to_s))
-        env->raise("TypeError", "can't convert {} into String", value.klass()->inspect_module());
-
-    value = value.send(env, to_s);
-    value.assert_type(env, Object::Type::String, "String");
-    return value;
 }
 
 Value KernelModule::test(Env *env, Value cmd, Value file) {
@@ -1014,24 +1022,21 @@ Rust::Status KernelModule::public_send_checked(Env *env, Value self, Args &&args
     return nat_rust_dynamic_send(env, nat_llvm_pack(self), &args, block, true, native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_respond_to_missing_symbol(std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([] { return nat_llvm_pack("respond_to_missing?"_s); }, native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_respond_to(Env *, uint64_t receiver, uint64_t name, bool include_all, std::exception_ptr *, uint64_t *) noexcept;
-
-bool KernelModule::respond_to_method(Env *env, Value self, Value name, bool include_all) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_respond_to(env, nat_llvm_pack(self), nat_llvm_pack(name), include_all, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).is_truthy();
-}
 
 Rust::Status KernelModule::respond_to_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         args.ensure_argc_between(env, 1, 2);
         auto include_all = args.at(1, Value::False()).is_truthy();
         return nat_rust_respond_to(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), include_all, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+Rust::Status KernelModule::respond_to_missing_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        args.ensure_argc_is(env, 2);
+        return nat_llvm_pack(Value::False());
     },
         native_exception, payload);
 }

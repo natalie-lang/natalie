@@ -608,6 +608,10 @@ boundary.
 - `Kernel.Integer` uses the same Rust digit scanner as `String#to_i`.
   Negative radices have a fallback base for unprefixed input. Rust
   handles Float truncation and checked `to_int` and `to_i` callbacks.
+- `Kernel.Array`, `Kernel.Hash`, and `Kernel.String` select and validate
+  conversion methods in Rust. Their optional dispatch honors private
+  converters, `respond_to?`, and custom `method_missing`, and carries its
+  Ruby exits through the checked call path.
 - Integer string conversion and inspection render tagged values and bignum
   magnitudes in Rust. Power-of-two radices group bits directly. Other
   radices divide a scratch copy into multi-digit chunks, preserving zeros
