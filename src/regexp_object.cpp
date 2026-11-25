@@ -6,6 +6,75 @@
 
 namespace Natalie {
 
+extern "C" void nat_rust_init_regexp(void *) noexcept;
+extern "C" void nat_rust_commit_regexp(void *, regex_t *, const StringObject *, int) noexcept;
+extern "C" void nat_rust_drop_regexp(void *) noexcept;
+extern "C" regex_t *nat_rust_regexp_compiled(const void *) noexcept;
+extern "C" const StringObject *nat_rust_regexp_pattern(const void *) noexcept;
+extern "C" int nat_rust_regexp_options(const void *) noexcept;
+extern "C" Rust::Status nat_rust_trace_regexp(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
+
+RegexpObject::RegexpObject()
+    : RegexpObject(GlobalEnv::the()->Regexp()) { }
+
+RegexpObject::RegexpObject(ClassObject *klass)
+    : Object { Object::Type::Regexp, klass } {
+    nat_rust_init_regexp(m_data);
+}
+
+RegexpObject::RegexpObject(Env *env, const RegexpObject &other)
+    : RegexpObject() {
+    other.assert_initialized(env);
+    initialize_internal(env, other.pattern(), other.options());
+}
+
+RegexpObject::RegexpObject(Env *env, const StringObject *pattern, int options, EncodingObject *encoding)
+    : RegexpObject() {
+    initialize_internal(env, pattern, options, encoding);
+}
+
+RegexpObject::RegexpObject(Env *env, const String pattern, int options, EncodingObject *encoding)
+    : RegexpObject() {
+    auto *snapshot = StringObject::create(pattern);
+    snapshot->freeze();
+    initialize_internal(env, snapshot, options, encoding);
+}
+
+RegexpObject::~RegexpObject() {
+    nat_rust_drop_regexp(m_data);
+}
+
+regex_t *RegexpObject::compiled() const {
+    return nat_rust_regexp_compiled(m_data);
+}
+
+const StringObject *RegexpObject::pattern() const {
+    return nat_rust_regexp_pattern(m_data);
+}
+
+int RegexpObject::options() const {
+    return nat_rust_regexp_options(m_data);
+}
+
+EncodingObject *RegexpObject::encoding() const {
+    auto *regex = compiled();
+    if (!regex)
+        return EncodingObject::get(Encoding::ASCII_8BIT);
+
+    auto *encoding = onig_encoding_to_ruby_encoding(onig_get_encoding(regex));
+    if (encoding->num() == Encoding::US_ASCII && is_fixed_encoding() && pattern()->encoding()->num() == Encoding::ASCII_8BIT)
+        return EncodingObject::get(Encoding::ASCII_8BIT);
+    return encoding;
+}
+
+void RegexpObject::visit_children(Visitor &visitor) const {
+    Object::visit_children(visitor);
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_trace_regexp(m_data, &visitor, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
+}
+
 namespace {
     struct named_captures_data {
         Env *env;
@@ -216,7 +285,8 @@ Value RegexpObject::initialize(Env *env, Value pattern, Optional<Value> opts_arg
         auto other = pattern.as_regexp();
         if (opts_arg && !opts_arg->is_nil())
             env->warn("flags ignored");
-        initialize_internal(env, other->m_pattern, other->options());
+        other->assert_initialized(env);
+        initialize_internal(env, other->pattern(), other->options());
         return this;
     }
 
@@ -389,6 +459,14 @@ static String prepare_pattern_for_onigmo(Env *env, const StringObject *pattern, 
 }
 
 void RegexpObject::initialize_internal(Env *env, const StringObject *pattern, int options, EncodingObject *encoding) {
+    if (is_initialized())
+        env->raise("TypeError", "already initialized regexp");
+
+    if (!pattern->is_frozen()) {
+        auto *snapshot = StringObject::create(*pattern);
+        snapshot->freeze();
+        pattern = snapshot;
+    }
     regex_t *regex;
     OnigErrorInfo einfo;
 
@@ -398,8 +476,7 @@ void RegexpObject::initialize_internal(Env *env, const StringObject *pattern, in
 
     if (fixed_encoding)
         options |= RegexOpts::FixedEncoding;
-    m_options = options;
-    m_pattern = pattern;
+    const auto ruby_options = options;
 
     // FixedEncoding and NoEncoding are not options that Onigmo understands.
     options &= ~RegexOpts::FixedEncoding;
@@ -424,7 +501,7 @@ void RegexpObject::initialize_internal(Env *env, const StringObject *pattern, in
         onig_error_code_to_str(s, result, &einfo);
         env->raise("RegexpError", "{}: /{}/", reinterpret_cast<const char *>(s), pattern->string());
     }
-    m_regex = regex;
+    nat_rust_commit_regexp(m_data, regex, pattern, ruby_options);
 }
 
 Value RegexpObject::inspect(Env *env) {
@@ -522,13 +599,13 @@ bool RegexpObject::has_match(Env *env, Value other, Optional<Value> start) {
 }
 
 Value RegexpObject::named_captures(Env *env) const {
-    if (!m_regex)
+    if (!compiled())
         return HashObject::create();
 
     auto named_captures = HashObject::create();
     named_captures_data data { env, named_captures };
     onig_foreach_name(
-        m_regex,
+        compiled(),
         [](const UChar *name, const UChar *name_end, int groups_size, int *groups, regex_t *regex, void *data) -> int {
             auto env = (static_cast<named_captures_data *>(data))->env;
             auto named_captures = (static_cast<named_captures_data *>(data))->named_captures;
@@ -545,12 +622,12 @@ Value RegexpObject::named_captures(Env *env) const {
 }
 
 Value RegexpObject::names() const {
-    if (!m_regex)
+    if (!compiled())
         return ArrayObject::create();
 
-    auto names = ArrayObject::create(static_cast<size_t>(onig_number_of_names(m_regex)));
+    auto names = ArrayObject::create(static_cast<size_t>(onig_number_of_names(compiled())));
     onig_foreach_name(
-        m_regex,
+        compiled(),
         [](const UChar *name, const UChar *name_end, int, int *, regex_t *regex, void *data) -> int {
             auto names = static_cast<ArrayObject *>(data);
             const size_t length = name_end - name;
@@ -563,10 +640,10 @@ Value RegexpObject::names() const {
 
 bool RegexpObject::operator==(const RegexpObject &other) const {
     // /n encoding option is ignored when doing == in ruby MRI
-    int our_options = m_options | RegexOpts::NoEncoding;
-    int their_options = other.m_options | RegexOpts::NoEncoding;
+    int our_options = options() | RegexOpts::NoEncoding;
+    int their_options = other.options() | RegexOpts::NoEncoding;
 
-    return m_pattern->string() == other.m_pattern->string() && our_options == their_options;
+    return pattern()->string() == other.pattern()->string() && our_options == their_options;
 }
 
 long RegexpObject::search(Env *env, const StringObject *string_obj, long start, OnigRegion *region, OnigOptionType options, bool reverse) {
@@ -578,17 +655,17 @@ long RegexpObject::search(Env *env, const StringObject *string_obj, long start, 
 
     if (!is_fixed_encoding() && string_obj->encoding() != encoding()) {
         RegexpObject temp_regexp;
-        temp_regexp.initialize_internal(env, m_pattern, m_options | RegexOpts::FixedEncoding);
-        return onig_search(temp_regexp.m_regex, unsigned_str, char_end, char_start, char_range, region, options);
+        temp_regexp.initialize_internal(env, pattern(), this->options() | RegexOpts::FixedEncoding);
+        return onig_search(temp_regexp.compiled(), unsigned_str, char_end, char_start, char_range, region, options);
     }
 
-    return onig_search(m_regex, unsigned_str, char_end, char_start, char_range, region, options);
+    return onig_search(compiled(), unsigned_str, char_end, char_start, char_range, region, options);
 }
 
 Value RegexpObject::source(Env *env) const {
     assert_initialized(env);
-    assert(m_pattern);
-    return StringObject::create(*m_pattern);
+    assert(pattern());
+    return StringObject::create(*pattern());
 }
 
 Value RegexpObject::to_s(Env *env) const {
@@ -599,7 +676,7 @@ Value RegexpObject::to_s(Env *env) const {
     auto is_i = options() & RegexOpts::IgnoreCase;
     auto is_x = options() & RegexOpts::Extended;
 
-    auto str = m_pattern->string();
+    auto str = pattern()->string();
     size_t len = str.length();
     size_t start = 0;
 
@@ -677,7 +754,7 @@ Value RegexpObject::to_s(Env *env) const {
 }
 
 String RegexpObject::dbg_inspect(int indent) const {
-    return String::format("<RegexpObject {h} regex=/{}/>", this, m_pattern->string());
+    return String::format("<RegexpObject {h} regex=/{}/>", this, pattern() ? pattern()->string() : String {});
 }
 
 }

@@ -242,7 +242,7 @@ Value MatchDataObject::capture_labels() const {
         Rust::Status status { Rust::Status::Ok };
     } enumeration { labels };
     onig_foreach_name(
-        regexp_object()->m_regex,
+        regexp_object()->compiled(),
         [](const UChar *name, const UChar *end, int count, int *groups, regex_t *regex, void *context) -> int {
             auto &enumeration = *static_cast<Enumeration *>(context);
             enumeration.status = Rust::capture_status([&] {
@@ -313,7 +313,7 @@ Value MatchDataObject::named_captures(Env *env, Optional<Value> symbolize_names)
 }
 
 size_t MatchDataObject::named_capture_count() const {
-    return regexp_object() ? onig_number_of_names(regexp_object()->m_regex) : 0;
+    return regexp_object() ? onig_number_of_names(regexp_object()->compiled()) : 0;
 }
 
 extern "C" size_t nat_rust_match_named_count(const MatchDataObject *match) noexcept {
@@ -428,7 +428,7 @@ ssize_t MatchDataObject::lookup_capture_name(Env *env, Value name, bool missing_
 
     const auto &bytes = name.is_string() ? name.as_string()->string() : name.as_symbol()->string();
     const auto *begin = reinterpret_cast<const UChar *>(bytes.c_str());
-    auto index = onig_name_to_backref_number(regexp_object()->m_regex, begin, begin + bytes.size(), region());
+    auto index = onig_name_to_backref_number(regexp_object()->compiled(), begin, begin + bytes.size(), region());
     if (index < 0) {
         if (!missing_ok)
             env->raise("IndexError", "undefined group name reference: {}", bytes);

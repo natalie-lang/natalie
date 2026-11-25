@@ -395,6 +395,9 @@ boundary.
   matching. It orders coercion and validation, publishes match state, and
   yields MatchData through the checked block path. The native bridge runs
   Onigmo and owns the region until a MatchData object takes it.
+- Regexp keeps its compiled Onigmo engine, frozen pattern snapshot, and
+  options in inline Rust storage. Its state is installed after compilation
+  succeeds. Rust traces the pattern and releases the compiled engine.
 - Rust selects MatchData groups and builds capture arrays, including slices
   with unmatched groups. `values_at` shares capture lookup and range
   normalization with `[]` and pads ranges in the result array. The native

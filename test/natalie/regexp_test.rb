@@ -1,6 +1,41 @@
 require_relative '../spec_helper'
 
 describe 'regexp' do
+  describe 'compiled regexp storage' do
+    it 'retains the original pattern after the input and returned source are changed' do
+      source = +'aé'
+      regexp = Regexp.new(source)
+      digest = regexp.hash
+      source.replace('changed')
+      regexp.source.replace('also changed')
+      GC.start
+      regexp.source.should == 'aé'
+      regexp.hash.should == digest
+      regexp.match('aé')[0].should == 'aé'
+      regexp.match('changed').should be_nil
+    end
+
+    it 'leaves a failed regexp uninitialized so it can be retried' do
+      regexp = Regexp.allocate
+      -> { regexp.send(:initialize, '(') }.should raise_error(RegexpError)
+      -> { regexp.match('x') }.should raise_error(TypeError, 'uninitialized Regexp')
+      regexp.send(:initialize, 'x')
+      regexp.source.should == 'x'
+      -> { Regexp.new(Regexp.allocate) }.should raise_error(TypeError, 'uninitialized Regexp')
+    end
+
+    it 'preserves an initialization completed during pattern coercion' do
+      regexp = Regexp.allocate
+      argument = Object.new
+      argument.define_singleton_method(:to_str) do
+        regexp.send(:initialize, 'x')
+        'y'
+      end
+      -> { regexp.send(:initialize, argument) }.should raise_error(TypeError, 'already initialized regexp')
+      regexp.source.should == 'x'
+    end
+  end
+
   describe 'match inspection' do
     it 'labels each capture when a name is repeated or a capture is unmatched' do
       matched = /(?<word>x)(?<word>y)?(?<tail>z)?/.match('x')

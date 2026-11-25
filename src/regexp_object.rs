@@ -1,12 +1,86 @@
 use crate::{
-    env::nat_rust_env_set_last_match, read_outcome, read_value_outcome,
-    string_object::{coerce_string_index, regexp_start_byte}, write_value_outcome,
+    env::nat_rust_env_set_last_match, nat_rust_visit_cell, read_outcome, read_value_outcome,
+    string_object::{coerce_string_index, regexp_start_byte}, write_outcome, write_value_outcome,
     Block, RubyResult, Status, Value,
 };
-use core::ffi::c_void;
+use core::ffi::{c_int, c_void};
 use core::ptr::null_mut;
 
+// Keep the size and alignment in sync with RegexpObject::m_data.
+#[repr(C)]
+struct RegexpState {
+    compiled: *mut c_void,
+    pattern: *const c_void,
+    options: c_int,
+}
+
+const _: () = assert!(core::mem::size_of::<RegexpState>() == 24);
+const _: () = assert!(core::mem::align_of::<RegexpState>() == 8);
+
+impl Drop for RegexpState {
+    fn drop(&mut self) {
+        if !self.compiled.is_null() {
+            unsafe { onig_free(self.compiled) };
+        }
+    }
+}
+
+#[no_mangle]
+unsafe extern "C" fn nat_rust_init_regexp(state: *mut RegexpState) {
+    unsafe { state.write(RegexpState { compiled: null_mut(), pattern: core::ptr::null(), options: -1 }) };
+}
+
+/// # Safety
+///
+/// The caller supplies empty inline storage, transfers the compiled Onigmo
+/// engine, and keeps the pattern live through the call.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_commit_regexp(
+    state: *mut RegexpState, compiled: *mut c_void, pattern: *const c_void, options: c_int,
+) {
+    unsafe { state.write(RegexpState { compiled, pattern, options }) };
+}
+
+#[no_mangle]
+unsafe extern "C" fn nat_rust_drop_regexp(state: *mut RegexpState) {
+    unsafe { state.drop_in_place() };
+}
+
+#[no_mangle]
+unsafe extern "C" fn nat_rust_regexp_compiled(state: *const RegexpState) -> *mut c_void {
+    unsafe { (*state).compiled }
+}
+
+#[no_mangle]
+unsafe extern "C" fn nat_rust_regexp_pattern(state: *const RegexpState) -> *const c_void {
+    unsafe { (*state).pattern }
+}
+
+#[no_mangle]
+unsafe extern "C" fn nat_rust_regexp_options(state: *const RegexpState) -> c_int {
+    unsafe { (*state).options }
+}
+
+/// # Safety
+///
+/// The visitor may trace the pattern in the live state and write the outcome.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_trace_regexp(
+    state: *const RegexpState, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let pattern = unsafe { (*state).pattern };
+    let outcome = if pattern.is_null() {
+        Ok(0)
+    } else {
+        let mut detail = 0;
+        let status = unsafe { nat_rust_visit_cell(visitor, pattern, native_exception, &mut detail) };
+        read_outcome(status, detail)
+    };
+    unsafe { write_outcome(outcome, payload) }
+}
+
 extern "C" {
+    fn onig_free(compiled: *mut c_void);
     fn nat_rust_regexp_check_initialized(
         env: *mut c_void, pattern: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;

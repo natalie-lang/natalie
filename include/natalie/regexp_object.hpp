@@ -1,6 +1,6 @@
 #pragma once
 
-#include <assert.h>
+#include <cstddef>
 
 #include "natalie/class_object.hpp"
 #include "natalie/forward.hpp"
@@ -53,9 +53,7 @@ public:
         return new RegexpObject(env, pattern, options, encoding);
     }
 
-    virtual ~RegexpObject() {
-        onig_free(m_regex);
-    }
+    virtual ~RegexpObject();
 
     static Value compile(Env *env, ClassObject *klass, Value pattern, Optional<Value> flags = {}) {
         if (!klass)
@@ -87,71 +85,33 @@ public:
 
     Value hash(Env *env) {
         assert_initialized(env);
-        auto hash = (m_options & ~RegexOpts::NoEncoding & ~RegexOpts::FixedEncoding) + HashKeyHandler<String>::hash(m_pattern->string());
+        auto hash = (options() & ~RegexOpts::NoEncoding & ~RegexOpts::FixedEncoding) + HashKeyHandler<String>::hash(pattern()->string());
         return Value::integer(hash);
     }
 
     void initialize_internal(Env *, const StringObject *, int = 0, EncodingObject * = nullptr);
 
-    bool is_initialized() const { return m_options > -1; }
+    bool is_initialized() const { return compiled() != nullptr; }
 
     void assert_initialized(Env *env) const {
         if (!is_initialized())
             env->raise("TypeError", "uninitialized Regexp");
     }
 
-    const StringObject *pattern() const { return m_pattern; }
-
-    EncodingObject *encoding() const {
-        if (!is_initialized())
-            return EncodingObject::get(Encoding::ASCII_8BIT);
-
-        auto enc = onig_encoding_to_ruby_encoding(onig_get_encoding(m_regex));
-        // ONIG_ENCODING_ASCII maps to US-ASCII, but if the pattern was BINARY
-        // with non-ASCII content, we should return BINARY
-        if (enc->num() == Encoding::US_ASCII && (m_options & RegexOpts::FixedEncoding) && m_pattern && m_pattern->encoding()->num() == Encoding::ASCII_8BIT)
-            return EncodingObject::get(Encoding::ASCII_8BIT);
-        return enc;
-    }
-
-    int options() const { return m_options; }
+    const StringObject *pattern() const;
+    EncodingObject *encoding() const;
+    int options() const;
 
     int options(Env *env) const {
         assert_initialized(env);
-        return m_options;
-    }
-
-    void set_options(String &options) {
-        parse_options(options, &m_options);
-    }
-
-    void set_options(int options) {
-        m_options = options;
-    }
-
-    static void parse_options(String &options_string, int *options) {
-        for (char *c = const_cast<char *>(options_string.c_str()); *c != '\0'; ++c) {
-            switch (*c) {
-            case 'i':
-                *options |= RegexOpts::IgnoreCase;
-                break;
-            case 'x':
-                *options |= RegexOpts::Extended;
-                break;
-            case 'm':
-                *options |= RegexOpts::MultiLine;
-                break;
-            default:
-                break;
-            }
-        }
+        return options();
     }
 
     bool operator==(const RegexpObject &other) const;
 
     bool casefold(Env *env) const {
         assert_initialized(env);
-        return m_options & RegexOpts::IgnoreCase;
+        return options() & RegexOpts::IgnoreCase;
     }
 
     long search(Env *env, const StringObject *string_obj, long start, OnigRegion *region, OnigOptionType options, bool reverse = false);
@@ -179,7 +139,7 @@ public:
     }
 
     bool is_fixed_encoding() const {
-        return m_options & RegexOpts::FixedEncoding;
+        return options() & RegexOpts::FixedEncoding;
     }
 
     bool has_match(Env *env, Value, Optional<Value>);
@@ -195,39 +155,21 @@ public:
 
     virtual String dbg_inspect(int indent = 0) const override;
 
-    virtual void visit_children(Visitor &visitor) const override {
-        Object::visit_children(visitor);
-        if (m_pattern)
-            visitor.visit(m_pattern);
-    }
+    virtual void visit_children(Visitor &visitor) const override;
 
 private:
-    RegexpObject()
-        : Object { Object::Type::Regexp, GlobalEnv::the()->Regexp() } { }
-
-    RegexpObject(ClassObject *klass)
-        : Object { Object::Type::Regexp, klass } { }
-
-    RegexpObject(Env *env, const RegexpObject &other)
-        : Object { Object::Type::Regexp, GlobalEnv::the()->Regexp() } {
-        initialize_internal(env, other.m_pattern, other.m_options);
-    }
-
-    RegexpObject(Env *env, const StringObject *pattern, int options = 0, EncodingObject *encoding = nullptr)
-        : Object { Object::Type::Regexp, GlobalEnv::the()->Regexp() } {
-        initialize_internal(env, pattern, options, encoding);
-    }
-
-    RegexpObject(Env *env, const String pattern, int options = 0, EncodingObject *encoding = nullptr)
-        : Object { Object::Type::Regexp, GlobalEnv::the()->Regexp() } {
-        initialize_internal(env, StringObject::create(pattern), options, encoding);
-    }
+    RegexpObject();
+    RegexpObject(ClassObject *klass);
+    RegexpObject(Env *, const RegexpObject &);
+    RegexpObject(Env *, const StringObject *, int = 0, EncodingObject * = nullptr);
+    RegexpObject(Env *, const String, int = 0, EncodingObject * = nullptr);
 
     friend MatchDataObject;
 
-    regex_t *m_regex { nullptr };
-    int m_options { -1 };
-    const StringObject *m_pattern { nullptr };
+    regex_t *compiled() const;
+
+    // Inline Rust RegexpState.
+    alignas(8) std::byte m_data[24];
 };
 
 }
