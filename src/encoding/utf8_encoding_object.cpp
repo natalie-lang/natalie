@@ -232,27 +232,16 @@ nat_int_t Utf8EncodingObject::from_unicode_codepoint(nat_int_t codepoint) const 
 
 // public domain
 // https://gist.github.com/Miouyouyou/864130e8734afe3f806512b14022226f
+extern "C" size_t nat_rust_write_utf8_codepoint(uint32_t, char *) noexcept;
+
 String Utf8EncodingObject::encode_codepoint(nat_int_t codepoint) const {
-    String buf;
-    if (codepoint < 0x80) {
-        buf.append_char(codepoint);
-    } else if (codepoint < 0x800) { // 00000yyy yyxxxxxx
-        buf.append_char(0b11000000 | (codepoint >> 6));
-        buf.append_char(0b10000000 | (codepoint & 0x3f));
-    } else if (codepoint < 0x10000) { // zzzzyyyy yyxxxxxx
-        buf.append_char(0b11100000 | (codepoint >> 12));
-        buf.append_char(0b10000000 | ((codepoint >> 6) & 0x3f));
-        buf.append_char(0b10000000 | (codepoint & 0x3f));
-    } else if (codepoint < 0x200000) { // 000uuuuu zzzzyyyy yyxxxxxx
-        buf.append_char(0b11110000 | (codepoint >> 18));
-        buf.append_char(0b10000000 | ((codepoint >> 12) & 0x3f));
-        buf.append_char(0b10000000 | ((codepoint >> 6) & 0x3f));
-        buf.append_char(0b10000000 | (codepoint & 0x3f));
-    } else {
-        buf.append_char(0xFF);
-        buf.append_char(0xFD);
-    }
-    return buf;
+    if (codepoint < 0)
+        return String(static_cast<char>(codepoint));
+    if (codepoint >= 0x200000)
+        return String("\xFF\xFD", 2);
+    char bytes[4];
+    auto length = nat_rust_write_utf8_codepoint(static_cast<uint32_t>(codepoint), bytes);
+    return String(static_cast<const char *>(bytes), length);
 }
 
 nat_int_t Utf8EncodingObject::decode_codepoint(StringView &str) const {

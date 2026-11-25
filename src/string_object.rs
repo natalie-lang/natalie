@@ -2052,7 +2052,7 @@ extern "C" {
     ) -> Status;
 }
 
-fn resolve_string_encoding(env: *mut c_void, encoding: Value, native_exception: *mut c_void) -> RubyResult<*mut c_void> {
+pub(crate) fn resolve_string_encoding(env: *mut c_void, encoding: Value, native_exception: *mut c_void) -> RubyResult<*mut c_void> {
     let mut detail = 0;
     let status = unsafe { nat_rust_resolve_string_encoding(env, encoding, native_exception, &mut detail) };
     Ok(read_outcome(status, detail)? as *mut c_void)
@@ -3340,10 +3340,6 @@ unsafe extern "C" fn nat_rust_pad_string(
 }
 
 extern "C" {
-    fn nat_rust_concat_codepoint(
-        env: *mut c_void, integer: Value, encoding: *mut c_void,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_value_is_string(value: Value) -> bool;
     fn nat_rust_append_byte_type_error(
         env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64,
@@ -3401,10 +3397,9 @@ fn concat_operand(
     native_exception: *mut c_void,
 ) -> RubyResult<*mut c_void> {
     if allow_codepoint && (argument.as_fixnum().is_some() || unsafe { nat_rust_value_is_integer(argument) }) {
-        let mut detail = 0;
         let encoding = unsafe { nat_rust_string_encoding(receiver) };
-        let status = unsafe { nat_rust_concat_codepoint(env, argument, encoding, native_exception, &mut detail) };
-        Ok(read_value_outcome(status, detail)?.to_bits() as *mut c_void)
+        let character = crate::integer_methods::chr_for_concat(env, argument, encoding, native_exception)?;
+        Ok(character.to_bits() as *mut c_void)
     } else {
         coerce_string(env, argument, native_exception)
     }
@@ -4288,7 +4283,7 @@ const QUOTE_UTF8: u8 = 8;
 
 extern "C" {
     fn nat_rust_inspect_encoding() -> *mut c_void;
-    fn nat_rust_binary_encoding() -> *mut c_void;
+    pub(crate) fn nat_rust_binary_encoding() -> *mut c_void;
     fn nat_rust_quote_encoding_name(encoding: *mut c_void, length: *mut usize) -> *const u8;
     fn nat_rust_quote_encoding_flags(encoding: *mut c_void) -> u8;
     fn nat_rust_quote_character(string: *mut c_void, offset: *mut usize) -> i64;
@@ -4653,7 +4648,7 @@ extern "C" {
     fn nat_rust_string_upto_successor(
         env: *mut c_void, current: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_string_upto_ascii_encoding() -> *mut c_void;
+    pub(crate) fn nat_rust_ascii_encoding() -> *mut c_void;
 }
 
 fn is_decimal_string(string: *mut c_void, length: usize) -> bool {
@@ -4708,7 +4703,7 @@ fn iterate_decimal_strings(
     visit: &mut impl FnMut(Value) -> RubyResult<Option<Value>>,
 ) -> RubyResult<Option<Value>> {
     let length = unsafe { nat_rust_string_length(begin) };
-    let encoding = unsafe { nat_rust_string_upto_ascii_encoding() };
+    let encoding = unsafe { nat_rust_ascii_encoding() };
     let (digits, bytes) = allocate_sized_string(length, encoding, native_exception)?;
     unsafe { memcpy(bytes.cast(), nat_rust_string_bytes(begin).cast(), length) };
     let mut current = digits.to_bits() as *mut c_void;
@@ -4873,7 +4868,15 @@ pub(crate) fn hex_digit(byte: u8) -> Option<u32> {
 // The caller has room for the encoded character. Keeping this encoder here
 // avoids bringing the panic path of char::encode_utf8 into the object-only build.
 pub(crate) unsafe fn write_utf8_character(character: char, output: *mut u8) -> usize {
-    let codepoint = character as u32;
+    unsafe { nat_rust_write_utf8_codepoint(character as u32, output) }
+}
+
+/// # Safety
+///
+/// The caller supplies room for four bytes and a codepoint below 0x200000.
+/// Callers that require Unicode scalar values validate before encoding.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_write_utf8_codepoint(codepoint: u32, output: *mut u8) -> usize {
     let continuation = |bits| 0x80 | (bits as u8 & 0x3f);
     unsafe {
         if codepoint < 0x80 {

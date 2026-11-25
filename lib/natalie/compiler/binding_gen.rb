@@ -917,7 +917,7 @@ gen.static_binding_as_instance_method('Integer', '===', 'IntegerMethods', 'eq_ch
 gen.static_binding_as_instance_method('Integer', '^', 'IntegerMethods', 'bitwise_xor_checked', argc: 1, pass_env: true, pass_block: false, return_type: :checked)
 gen.static_binding_as_instance_method('Integer', 'abs', 'IntegerMethods', 'abs_checked', argc: 0, pass_env: true, pass_block: false, aliases: ['magnitude'], return_type: :checked)
 gen.static_binding_as_instance_method('Integer', 'bit_length', 'IntegerMethods', 'bit_length_checked', argc: 0, pass_env: true, pass_block: false, return_type: :checked)
-gen.static_binding_as_instance_method('Integer', 'chr', 'IntegerMethods', 'chr', argc: 0..1, pass_env: true, cast_self: true, pass_block: false, return_type: :Value)
+gen.static_binding_as_instance_method('Integer', 'chr', 'IntegerMethods', 'chr_checked', argc: 0..1, pass_env: true, pass_block: false, return_type: :checked)
 gen.static_binding_as_instance_method('Integer', 'ceil', 'IntegerMethods', 'ceil_checked', argc: 0..1, pass_env: true, pass_block: false, return_type: :checked)
 gen.static_binding_as_instance_method('Integer', 'coerce', 'IntegerMethods', 'coerce', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
 gen.static_binding_as_instance_method('Integer', 'denominator', 'IntegerMethods', 'denominator', argc: 0, pass_env: false, pass_self: false, pass_block: false, return_type: :Value)

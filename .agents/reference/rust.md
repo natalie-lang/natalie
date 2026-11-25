@@ -574,6 +574,10 @@ boundary.
 - Integer `gcd`, `lcm`, and `gcdlcm` share Euclid's algorithm in Rust,
   including the divisor used to normalize a Rational. Integer square root
   uses integer Newton iteration for fixnums and bignums.
+- Integer character conversion and String's integer append select and
+  validate codepoints in Rust. ASCII and binary use one byte, and UTF-8
+  shares the Rust encoder used by native encoding callbacks. Other
+  encoding objects supply their codepoint rules and bytes at the boundary.
 - String character counts, regexp starting positions, and MatchData
   character spans share the Rust traversal of encoding boundaries. The
   native encoding objects still decode each character.

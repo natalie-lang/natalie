@@ -682,16 +682,6 @@ bool StringObject::eql(Value other) const {
     return nat_rust_string_eql(this, nat_llvm_pack(other));
 }
 
-extern "C" Rust::Status nat_rust_concat_codepoint(Env *env, uint64_t argument, EncodingObject *encoding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto integer = nat_llvm_unpack(argument).integer();
-        if (encoding->num() == Encoding::US_ASCII && integer.is_fixnum() && integer >= 128 && integer <= 255)
-            encoding = EncodingObject::get(Encoding::ASCII_8BIT);
-        return nat_llvm_pack(IntegerMethods::chr(env, integer, Value(encoding)));
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_append_compatible_string(StringObject *receiver, StringObject *operand, EncodingObject *encoding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         receiver->append(operand->string());
@@ -2153,7 +2143,7 @@ extern "C" Rust::Status nat_rust_string_upto_successor(Env *env, StringObject *c
         native_exception, payload);
 }
 
-extern "C" EncodingObject *nat_rust_string_upto_ascii_encoding() noexcept {
+extern "C" EncodingObject *nat_rust_ascii_encoding() noexcept {
     return EncodingObject::get(Encoding::US_ASCII);
 }
 

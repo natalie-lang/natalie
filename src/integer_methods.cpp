@@ -592,43 +592,79 @@ Value IntegerMethods::gcd(Env *env, Integer self, Value divisor) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Value IntegerMethods::chr(Env *env, Integer self, Optional<Value> encoding_arg) {
-    if (self.is_bignum())
-        env->raise("RangeError", "bignum out of char range");
-    else if (self < 0 || self > (nat_int_t)UINT_MAX)
-        env->raise("RangeError", "{} out of char range", self.to_string());
+// Keep these tags in sync with integer_methods.rs.
+enum class CharacterEncoding : uint8_t {
+    Ascii,
+    Binary,
+    Utf8,
+    Other,
+};
 
-    Value encoding;
-    if (encoding_arg) {
-        encoding = encoding_arg.value();
-        if (!encoding.is_encoding()) {
-            encoding.assert_type(env, Object::Type::String, "String");
-            encoding = EncodingObject::find(env, encoding);
-        }
-    } else if (self <= 127) {
-        encoding = EncodingObject::get(Encoding::US_ASCII);
-    } else if (self < 256) {
-        encoding = EncodingObject::get(Encoding::ASCII_8BIT);
-    } else if (EncodingObject::default_internal()) {
-        encoding = EncodingObject::default_internal();
-    } else {
-        env->raise("RangeError", "{} out of char range", self.to_string());
+extern "C" Rust::Status nat_rust_integer_chr(Env *, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" EncodingObject *nat_rust_default_internal_encoding() noexcept {
+    return EncodingObject::default_internal();
+}
+
+extern "C" CharacterEncoding nat_rust_chr_encoding_kind(const EncodingObject *encoding) noexcept {
+    switch (encoding->num()) {
+    case Encoding::US_ASCII:
+        return CharacterEncoding::Ascii;
+    case Encoding::ASCII_8BIT:
+        return CharacterEncoding::Binary;
+    case Encoding::UTF_8:
+        return CharacterEncoding::Utf8;
+    default:
+        return CharacterEncoding::Other;
     }
+}
 
-    auto encoding_obj = encoding.as_encoding();
-    if (!encoding_obj->in_encoding_codepoint_range(self.to_nat_int_t()))
-        env->raise("RangeError", "{} out of char range", self.to_string());
+extern "C" bool nat_rust_chr_codepoint_in_range(const EncodingObject *encoding, uint32_t codepoint) noexcept {
+    return encoding->in_encoding_codepoint_range(codepoint);
+}
 
-    if (!encoding_obj->valid_codepoint(self.to_nat_int_t())) {
-        auto hex = String();
-        hex.append_sprintf("0x%X", self.to_nat_int_t());
+extern "C" bool nat_rust_chr_valid_codepoint(const EncodingObject *encoding, uint32_t codepoint) noexcept {
+    return encoding->valid_codepoint(codepoint);
+}
 
-        auto encoding_name = encoding_obj->name()->string();
-        env->raise("RangeError", "invalid codepoint {} in {}", hex, encoding_name);
-    }
+extern "C" Rust::Status nat_rust_chr_error(Env *env, int64_t codepoint, const EncodingObject *encoding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        if (!encoding)
+            env->raise("RangeError", "{} out of char range", codepoint);
+        String hex;
+        hex.append_sprintf("0x%X", static_cast<unsigned int>(codepoint));
+        env->raise("RangeError", "invalid codepoint {} in {}", hex, encoding->name_string());
+    },
+        native_exception, payload);
+}
 
-    auto encoded = encoding_obj->encode_codepoint(self.to_nat_int_t());
-    return StringObject::create(encoded, encoding_obj);
+extern "C" Rust::Status nat_rust_chr_from_bytes(const char *bytes, size_t length, EncodingObject *encoding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(StringObject::create(String(bytes, length), encoding));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_encode_chr(EncodingObject *encoding, uint32_t codepoint, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(StringObject::create(encoding->encode_codepoint(codepoint), encoding));
+    },
+        native_exception, payload);
+}
+
+Rust::Status IntegerMethods::chr_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_between(env, 0, 1);
+        return nat_rust_integer_chr(env, nat_llvm_pack(self), nat_llvm_pack(args.at(0, Value::nil())), args.size() == 1, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+Value IntegerMethods::chr(Env *env, Integer self, Optional<Value> encoding) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_integer_chr(env, nat_llvm_pack(self), nat_llvm_pack(encoding.value_or(Value::nil())), encoding.has_value(), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 extern "C" Rust::Status nat_rust_integer_sqrt(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;

@@ -1,6 +1,7 @@
 use crate::{
     arithmetic_sequence_object::finite_float_count, array_object::array_pair, box_rational, coerce_operands, send_operation,
     float_object::{box_float, compare_float_and_integer, float_divmod_numbers, float_domain_error, float_operand, float_power_numbers, float_to_integer},
+    string_object::{nat_rust_ascii_encoding, nat_rust_binary_encoding, resolve_string_encoding, write_utf8_character},
     range_object::range_endpoints, read_outcome, read_value_outcome, write_value_outcome, zero_division, Block, NumericComparison, RubyResult, Status, Value,
 };
 use core::cmp::Ordering;
@@ -1597,4 +1598,136 @@ unsafe extern "C" fn nat_rust_integer_sqrt(
     env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     unsafe { write_value_outcome(integer_sqrt(env, argument, native_exception), payload) }
+}
+
+// Keep these tags in sync with integer_methods.cpp.
+#[repr(u8)]
+#[derive(Clone, Copy)]
+#[allow(dead_code)]
+enum CharacterEncoding {
+    Ascii,
+    Binary,
+    Utf8,
+    Other,
+}
+
+extern "C" {
+    fn nat_rust_default_internal_encoding() -> *mut c_void;
+    fn nat_rust_chr_encoding_kind(encoding: *mut c_void) -> CharacterEncoding;
+    fn nat_rust_chr_codepoint_in_range(encoding: *mut c_void, codepoint: u32) -> bool;
+    fn nat_rust_chr_valid_codepoint(encoding: *mut c_void, codepoint: u32) -> bool;
+    fn nat_rust_chr_error(
+        env: *mut c_void, codepoint: i64, encoding: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_chr_from_bytes(
+        bytes: *const u8, length: usize, encoding: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_encode_chr(
+        encoding: *mut c_void, codepoint: u32, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+fn chr_error<T>(
+    env: *mut c_void, codepoint: i64, encoding: *mut c_void, native_exception: *mut c_void,
+) -> RubyResult<T> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_chr_error(env, codepoint, encoding, native_exception, &mut detail) };
+    read_outcome(status, detail)?;
+    unsafe { abort() }
+}
+
+fn integer_codepoint(env: *mut c_void, number: Value, native_exception: *mut c_void) -> RubyResult<u32> {
+    let Some(number) = number.as_fixnum() else {
+        return integer_error(env, c"RangeError", c"bignum out of char range", native_exception);
+    };
+    match u32::try_from(number) {
+        Ok(codepoint) => Ok(codepoint),
+        Err(_) => chr_error(env, number, null_mut(), native_exception),
+    }
+}
+
+fn chr_from_bytes(
+    bytes: *const u8, length: usize, encoding: *mut c_void, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_chr_from_bytes(bytes, length, encoding, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+fn chr_in_encoding(
+    env: *mut c_void, codepoint: u32, encoding: *mut c_void, kind: CharacterEncoding, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let in_range = match kind {
+        CharacterEncoding::Ascii | CharacterEncoding::Binary => codepoint <= 0xff,
+        CharacterEncoding::Utf8 => codepoint <= 0x10ffff,
+        CharacterEncoding::Other => unsafe { nat_rust_chr_codepoint_in_range(encoding, codepoint) },
+    };
+    if !in_range {
+        return chr_error(env, i64::from(codepoint), null_mut(), native_exception);
+    }
+
+    match kind {
+        CharacterEncoding::Ascii if codepoint > 0x7f => chr_error(env, i64::from(codepoint), encoding, native_exception),
+        CharacterEncoding::Ascii | CharacterEncoding::Binary => {
+            let byte = codepoint as u8;
+            chr_from_bytes(&byte, 1, encoding, native_exception)
+        }
+        CharacterEncoding::Utf8 => {
+            let Some(character) = char::from_u32(codepoint) else {
+                return chr_error(env, i64::from(codepoint), encoding, native_exception);
+            };
+            let mut bytes = [0u8; 4];
+            let length = unsafe { write_utf8_character(character, bytes.as_mut_ptr()) };
+            chr_from_bytes(bytes.as_ptr(), length, encoding, native_exception)
+        }
+        CharacterEncoding::Other => {
+            if !unsafe { nat_rust_chr_valid_codepoint(encoding, codepoint) } {
+                return chr_error(env, i64::from(codepoint), encoding, native_exception);
+            }
+            let mut detail = 0;
+            let status = unsafe { nat_rust_encode_chr(encoding, codepoint, native_exception, &mut detail) };
+            read_value_outcome(status, detail)
+        }
+    }
+}
+
+pub(crate) fn chr_for_concat(
+    env: *mut c_void, number: Value, encoding: *mut c_void, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let codepoint = integer_codepoint(env, number, native_exception)?;
+    let kind = unsafe { nat_rust_chr_encoding_kind(encoding) };
+    if matches!(kind, CharacterEncoding::Ascii) && (0x80..=0xff).contains(&codepoint) {
+        return chr_in_encoding(env, codepoint, unsafe { nat_rust_binary_encoding() }, CharacterEncoding::Binary, native_exception);
+    }
+    chr_in_encoding(env, codepoint, encoding, kind, native_exception)
+}
+
+/// # Safety
+///
+/// The receiver must be a live Integer. The environment, optional encoding,
+/// and both writable outcome slots must remain live through coercion.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_integer_chr(
+    env: *mut c_void, number: Value, encoding: Value, has_encoding: bool,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let result = (|| {
+        let codepoint = integer_codepoint(env, number, native_exception)?;
+        let (encoding, kind) = if has_encoding {
+            let encoding = resolve_string_encoding(env, encoding, native_exception)?;
+            (encoding, unsafe { nat_rust_chr_encoding_kind(encoding) })
+        } else if codepoint <= 0x7f {
+            (unsafe { nat_rust_ascii_encoding() }, CharacterEncoding::Ascii)
+        } else if codepoint <= 0xff {
+            (unsafe { nat_rust_binary_encoding() }, CharacterEncoding::Binary)
+        } else {
+            let encoding = unsafe { nat_rust_default_internal_encoding() };
+            if encoding.is_null() {
+                return chr_error(env, i64::from(codepoint), null_mut(), native_exception);
+            }
+            (encoding, unsafe { nat_rust_chr_encoding_kind(encoding) })
+        };
+        chr_in_encoding(env, codepoint, encoding, kind, native_exception)
+    })();
+    unsafe { write_value_outcome(result, payload) }
 }

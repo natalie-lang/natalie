@@ -1,6 +1,31 @@
 require_relative '../spec_helper'
 
 describe 'integer' do
+  describe '#chr' do
+    it 'coerces encoding names and creates UTF-8 bytes including NUL' do
+      name = Object.new
+      name.define_singleton_method(:to_str) { 'UTF-8' }
+      0.chr(name).bytes.should == [0]
+      0x1f600.chr(name).bytes.should == [0xf0, 0x9f, 0x98, 0x80]
+      0x1f600.chr(name).encoding.should == Encoding::UTF_8
+      -> { 0xd800.chr(name) }.should raise_error(RangeError, 'invalid codepoint 0xD800 in UTF-8')
+      -> { 0x80.chr(Encoding::US_ASCII) }.should raise_error(RangeError, 'invalid codepoint 0x80 in US-ASCII')
+    end
+
+    it 'keeps byte defaults independent of the default internal encoding' do
+      old_internal = Encoding.default_internal
+      Encoding.default_internal = Encoding::UTF_8
+      0x7f.chr.encoding.should == Encoding::US_ASCII
+      0x80.chr.encoding.should == Encoding::BINARY
+      0x100.chr.encoding.should == Encoding::UTF_8
+      Encoding.default_internal = nil
+      0x80.chr('internal').encoding.should == Encoding::BINARY
+      -> { 0x100.chr }.should raise_error(RangeError, '256 out of char range')
+    ensure
+      Encoding.default_internal = old_internal
+    end
+  end
+
   describe 'greatest common divisor and least common multiple' do
     it 'normalizes signs and handles zero without dividing by zero' do
       0.gcdlcm(0).should == [0, 0]
