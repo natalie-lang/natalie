@@ -1,4 +1,5 @@
 use crate::{nat_rust_string_create, read_outcome, read_value_outcome, write_value_outcome, RubyResult, Status, Value};
+use core::cmp::Ordering;
 use core::ffi::{c_char, c_int, c_void, CStr};
 use core::ptr::null_mut;
 
@@ -225,13 +226,21 @@ fn float_operand(value: Value) -> Option<f64> {
 }
 
 fn send_operation(
-    env: *mut c_void, left: Value, operation: &FloatOperation, right: Value, native_exception: *mut c_void,
+    env: *mut c_void, left: Value, method: &CStr, right: Value, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
     let mut detail = 0;
     let status = unsafe {
-        nat_rust_send_float_operation(env, left, operation.method().as_ptr(), right, native_exception, &mut detail)
+        nat_rust_send_float_operation(env, left, method.as_ptr(), right, native_exception, &mut detail)
     };
     read_value_outcome(status, detail)
+}
+
+fn coerce_operands(
+    env: *mut c_void, left: &mut Value, right: &mut Value, native_exception: *mut c_void,
+) -> RubyResult<()> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_coerce_float_operands(env, left, right, native_exception, &mut detail) };
+    read_outcome(status, detail).map(|_| ())
 }
 
 fn float_arithmetic(
@@ -240,16 +249,14 @@ fn float_arithmetic(
     let mut right_number = float_operand(right);
     if right_number.is_none() {
         if matches!(operation, FloatOperation::Add) && unsafe { nat_rust_value_is_complex(right) } {
-            return send_operation(env, right, &operation, left, native_exception);
+            return send_operation(env, right, operation.method(), left, native_exception);
         }
-        let mut detail = 0;
-        let status = unsafe { nat_rust_coerce_float_operands(env, &mut left, &mut right, native_exception, &mut detail) };
-        read_outcome(status, detail)?;
+        coerce_operands(env, &mut left, &mut right, native_exception)?;
         right_number = float_operand(right);
     }
 
     let Some(left_number) = float_operand(left) else {
-        return send_operation(env, left, &operation, right, native_exception);
+        return send_operation(env, left, operation.method(), right, native_exception);
     };
     let Some(right_number) = right_number else {
         let mut detail = 0;
@@ -270,4 +277,150 @@ unsafe extern "C" fn nat_rust_float_arithmetic(
     native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     unsafe { write_value_outcome(float_arithmetic(env, left, right, operation, native_exception), payload) }
+}
+
+// Keep the ABI tags in sync with float_object.cpp.
+#[repr(u8)]
+#[derive(Clone, Copy)]
+#[allow(dead_code)]
+enum FloatComparison {
+    Equal,
+    Eql,
+    Order,
+    Less,
+    LessOrEqual,
+    Greater,
+    GreaterOrEqual,
+}
+
+impl FloatComparison {
+    fn method(self) -> &'static CStr {
+        match self {
+            Self::Equal => c"==",
+            Self::Eql => c"eql?",
+            Self::Order => c"<=>",
+            Self::Less => c"<",
+            Self::LessOrEqual => c"<=",
+            Self::Greater => c">",
+            Self::GreaterOrEqual => c">=",
+        }
+    }
+
+    fn result(self, order: Option<Ordering>) -> Value {
+        match self {
+            Self::Order => order.map_or(Value::NIL, |order| Value::from_fixnum(order as i64)),
+            Self::Equal | Self::Eql => Value::from_bool(order == Some(Ordering::Equal)),
+            Self::Less => Value::from_bool(order == Some(Ordering::Less)),
+            Self::Greater => Value::from_bool(order == Some(Ordering::Greater)),
+            Self::LessOrEqual => Value::from_bool(matches!(order, Some(Ordering::Less | Ordering::Equal))),
+            Self::GreaterOrEqual => Value::from_bool(matches!(order, Some(Ordering::Greater | Ordering::Equal))),
+        }
+    }
+}
+
+extern "C" {
+    fn nat_rust_value_is_integer(value: Value) -> bool;
+    fn nat_rust_compare_float_bignum(
+        number: f64, integer: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_call_infinite_predicate(
+        env: *mut c_void, receiver: Value, found: *mut bool, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_float_comparison_error(
+        env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+enum NumericOrder {
+    Ordered(Option<Ordering>),
+    Other,
+}
+
+fn numeric_order(left: f64, right: Value, native_exception: *mut c_void) -> RubyResult<NumericOrder> {
+    if let Some(number) = float_operand(right) {
+        return Ok(NumericOrder::Ordered(left.partial_cmp(&number)));
+    }
+    if let Some(integer) = right.as_fixnum() {
+        // A saturating cast is sufficient because the fixnum range lies
+        // strictly inside i64. If the truncated numbers match, only a
+        // fractional part can distinguish them.
+        let integral = left as i64;
+        let order = match integral.cmp(&integer) {
+            Ordering::Equal => left.partial_cmp(&(integral as f64)),
+            order if !left.is_nan() => Some(order),
+            _ => None,
+        };
+        return Ok(NumericOrder::Ordered(order));
+    }
+    if !unsafe { nat_rust_value_is_integer(right) } {
+        return Ok(NumericOrder::Other);
+    }
+
+    if !left.is_finite() {
+        return Ok(NumericOrder::Ordered(left.partial_cmp(&0.0)));
+    }
+    let mut detail = 0;
+    let status = unsafe { nat_rust_compare_float_bignum(left, right, native_exception, &mut detail) };
+    let order = (read_outcome(status, detail)? as i64).cmp(&0);
+    Ok(NumericOrder::Ordered(Some(order)))
+}
+
+fn compare_float(
+    env: *mut c_void, mut left: Value, mut right: Value, comparison: FloatComparison, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    // Native callers and the Ruby binding supply a Float receiver.
+    let Some(number) = float_operand(left) else { unsafe { abort() } };
+    if matches!(comparison, FloatComparison::Eql) {
+        let order = float_operand(right).and_then(|other| number.partial_cmp(&other));
+        return Ok(comparison.result(order));
+    }
+    if matches!(comparison, FloatComparison::Order) && number.is_nan() {
+        return Ok(Value::NIL);
+    }
+    if let NumericOrder::Ordered(order) = numeric_order(number, right, native_exception)? {
+        return Ok(comparison.result(order));
+    }
+
+    if matches!(comparison, FloatComparison::Equal) {
+        let result = send_operation(env, right, comparison.method(), left, native_exception)?;
+        return Ok(Value::from_bool(result.is_truthy()));
+    }
+    if matches!(comparison, FloatComparison::Order) && number.is_infinite() {
+        let mut found = false;
+        let mut detail = 0;
+        let status = unsafe { nat_rust_call_infinite_predicate(env, right, &mut found, native_exception, &mut detail) };
+        let result = read_value_outcome(status, detail)?;
+        if found {
+            let sign = if number.is_sign_negative() { -1 } else { 1 };
+            let equal = send_operation(env, result, c"==", Value::from_fixnum(sign), native_exception)?;
+            return Ok(Value::from_fixnum(if equal.is_truthy() { 0 } else { sign }));
+        }
+    }
+
+    coerce_operands(env, &mut left, &mut right, native_exception)?;
+    let Some(number) = float_operand(left) else {
+        return send_operation(env, left, comparison.method(), right, native_exception);
+    };
+    if let NumericOrder::Ordered(order) = numeric_order(number, right, native_exception)? {
+        return Ok(comparison.result(order));
+    }
+    if matches!(comparison, FloatComparison::Order) {
+        return Ok(Value::NIL);
+    }
+
+    let mut detail = 0;
+    let status = unsafe { nat_rust_float_comparison_error(env, right, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+/// # Safety
+///
+/// The receiver must be a live Float. The environment and right operand must
+/// stay live through dispatch. The tag must be valid and the slots writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_compare_float(
+    env: *mut c_void, left: Value, right: Value, comparison: FloatComparison,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(compare_float(env, left, right, comparison, native_exception), payload) }
 }

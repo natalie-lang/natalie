@@ -22,24 +22,6 @@ Value FloatObject::is_infinite(Env *env) const {
     }
 }
 
-bool FloatObject::eq(Env *env, Value other) {
-    if (is_nan())
-        return false;
-    if (other.is_integer())
-        return other.integer() == m_double;
-    if (other.is_float()) {
-        auto *f = other.as_float();
-        return f->m_double == m_double;
-    }
-    return other.send(env, "=="_s, { this }).is_truthy();
-}
-
-bool FloatObject::eql(Value other) const {
-    if (!other.is_float()) return false;
-    auto *f = other.as_float();
-    return f->m_double == m_double;
-}
-
 #define ROUNDING_OPERATION(name, libm_name)                              \
     Value FloatObject::name(Env *env, Optional<Value> precision_arg) {   \
         nat_int_t precision = 0;                                         \
@@ -99,54 +81,6 @@ Value FloatObject::to_s() const {
 
 Value FloatObject::to_marshal_string() const {
     return format_float(m_double, FloatFormat::Marshal);
-}
-
-Value FloatObject::cmp(Env *env, Value rhs) {
-    Value lhs = this;
-
-    auto infinite_sym = "infinite?"_s;
-
-    auto call_is_infinite = [&](Value value) -> Value {
-        if (value.respond_to(env, infinite_sym))
-            return value.send(env, infinite_sym);
-        return Value::nil();
-    };
-
-    if (is_positive_infinity()) {
-        if (call_is_infinite(rhs) == Value::integer(1))
-            return Value::integer(0);
-        else
-            return Value::integer(1);
-    } else if (is_negative_infinity()) {
-        if (call_is_infinite(rhs) == Value::integer(-1))
-            return Value::integer(0);
-        else
-            return Value::integer(-1);
-    }
-
-    if (!rhs.is_float()) {
-        auto coerced = Natalie::coerce(env, rhs, lhs);
-        lhs = coerced.first;
-        rhs = coerced.second;
-    }
-
-    if (!lhs.is_float()) return lhs.send(env, "<=>"_s, { rhs });
-    if (!rhs.is_float()) return Value::nil();
-
-    if (lhs.as_float()->is_nan() || rhs.as_float()->is_nan()) {
-        return Value::nil();
-    }
-
-    double lhs_d = lhs.as_float()->to_double();
-    double rhs_d = rhs.as_float()->to_double();
-
-    if (lhs_d < rhs_d) {
-        return Value::integer(-1);
-    } else if (lhs_d == rhs_d) {
-        return Value::integer(0);
-    } else {
-        return Value::integer(1);
-    }
 }
 
 Value FloatObject::coerce(Env *env, Value arg) {
@@ -356,33 +290,82 @@ Value FloatObject::arg(Env *env) {
     }
 }
 
-#define NAT_DEFINE_FLOAT_COMPARISON_METHOD(name, op)                                                          \
-    bool FloatObject::name(Env *env, Value rhs) {                                                             \
-        Value lhs = this;                                                                                     \
-                                                                                                              \
-        if (!rhs.is_float()) {                                                                                \
-            auto coerced = Natalie::coerce(env, rhs, lhs);                                                    \
-            lhs = coerced.first;                                                                              \
-            rhs = coerced.second;                                                                             \
-        }                                                                                                     \
-                                                                                                              \
-        if (!lhs.is_float()) return lhs.send(env, SymbolObject::intern(NAT_QUOTE(op)), { rhs }).is_truthy();  \
-        if (!rhs.is_float()) {                                                                                \
-            env->raise("ArgumentError", "comparison of Float with {} failed", rhs.klass()->inspect_module()); \
-        }                                                                                                     \
-                                                                                                              \
-        if (lhs.as_float()->is_nan() || rhs.as_float()->is_nan()) {                                           \
-            return false;                                                                                     \
-        }                                                                                                     \
-                                                                                                              \
-        double lhs_d = lhs.as_float()->to_double();                                                           \
-        double rhs_d = rhs.as_float()->to_double();                                                           \
-                                                                                                              \
-        return lhs_d op rhs_d;                                                                                \
+// Keep these tags in sync with float_object.rs.
+enum class FloatComparison : uint8_t {
+    Equal,
+    Eql,
+    Order,
+    Less,
+    LessOrEqual,
+    Greater,
+    GreaterOrEqual,
+};
+
+extern "C" Rust::Status nat_rust_compare_float(Env *, uint64_t, uint64_t, FloatComparison, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_compare_float_bignum(double number, uint64_t integer, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&]() -> int64_t {
+        auto whole = std::trunc(number);
+        BigInt integral { whole };
+        auto other = nat_llvm_unpack(integer).integer().to_bigint();
+        if (integral < other)
+            return -1;
+        if (integral > other)
+            return 1;
+        return (number > whole) - (number < whole);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_call_infinite_predicate(Env *env, uint64_t receiver, bool *found, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto value = nat_llvm_unpack(receiver);
+        auto name = "infinite?"_s;
+        *found = value.respond_to(env, name);
+        return nat_llvm_pack(*found ? value.send(env, name) : Value::nil());
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_float_comparison_error(Env *env, uint64_t right, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        env->raise("ArgumentError", "comparison of Float with {} failed", nat_llvm_unpack(right).klass()->inspect_module());
+    },
+        native_exception, payload);
+}
+
+static Value compare_float(Env *env, Value left, Value right, FloatComparison comparison) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_compare_float(env, nat_llvm_pack(left), nat_llvm_pack(right), comparison, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
+bool FloatObject::eq(Env *env, Value other) {
+    return compare_float(env, this, other, FloatComparison::Equal).is_truthy();
+}
+
+Value FloatObject::cmp(Env *env, Value other) {
+    return compare_float(env, this, other, FloatComparison::Order);
+}
+
+#define NAT_DEFINE_FLOAT_COMPARISON_METHOD(name, comparison)                                                                                                 \
+    Rust::Status FloatObject::name##_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept { \
+        return Rust::capture_status([&] {                                                                                                                    \
+            args.ensure_argc_is(env, 1);                                                                                                                     \
+            return nat_rust_compare_float(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), FloatComparison::comparison, native_exception, payload);         \
+        },                                                                                                                                                   \
+            native_exception, payload);                                                                                                                      \
     }
 
-NAT_DEFINE_FLOAT_COMPARISON_METHOD(lt, <)
-NAT_DEFINE_FLOAT_COMPARISON_METHOD(lte, <=)
-NAT_DEFINE_FLOAT_COMPARISON_METHOD(gt, >)
-NAT_DEFINE_FLOAT_COMPARISON_METHOD(gte, >=)
+NAT_DEFINE_FLOAT_COMPARISON_METHOD(eq, Equal)
+NAT_DEFINE_FLOAT_COMPARISON_METHOD(eql, Eql)
+NAT_DEFINE_FLOAT_COMPARISON_METHOD(cmp, Order)
+NAT_DEFINE_FLOAT_COMPARISON_METHOD(lt, Less)
+NAT_DEFINE_FLOAT_COMPARISON_METHOD(lte, LessOrEqual)
+NAT_DEFINE_FLOAT_COMPARISON_METHOD(gt, Greater)
+NAT_DEFINE_FLOAT_COMPARISON_METHOD(gte, GreaterOrEqual)
+
+#undef NAT_DEFINE_FLOAT_COMPARISON_METHOD
+
 }

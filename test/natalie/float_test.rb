@@ -12,6 +12,38 @@ describe 'float' do
     end
   end
 
+  describe 'ordering' do
+    it 'compares Integers without rounding them to Float' do
+      [53, 100].each do |exponent|
+        integer = 2**exponent
+        number = integer.to_f
+        (number == integer).should == true
+        (number == integer + 1).should == false
+        (number <=> integer + 1).should == -1
+        (number < integer + 1).should == true
+        (-number > -integer - 1).should == true
+      end
+      (-0.75 <=> 0).should == -1
+    end
+
+    it 'leaves incomparable values unordered' do
+      (Float::INFINITY <=> Float::NAN).should == nil
+      (Float::INFINITY <=> Object.new).should == nil
+      (Float::INFINITY <=> 2**1024).should == 1
+      (Float::NAN <= 2**1024).should == false
+    end
+
+    it 'compares a replacement Float and Integer supplied by coerce' do
+      operand = Object.new
+      def operand.coerce(_)
+        [1.0, 2]
+      end
+
+      (10.0 <=> operand).should == -1
+      (10.0 < operand).should == true
+    end
+  end
+
   describe '#**' do
     it 'raises to a power' do
       (2.2**3).should be_close(10.648, TOLERANCE)

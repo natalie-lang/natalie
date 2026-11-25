@@ -116,8 +116,13 @@ public:
     }
 
     bool eq(Env *, Value);
-
-    bool eql(Value) const;
+    static Rust::Status eq_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status eql_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status cmp_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status lt_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status lte_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status gt_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status gte_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     Value abs(Env *) const;
     Value add(Env *, Value);
@@ -147,11 +152,6 @@ public:
     Value to_s() const;
     Value to_marshal_string() const;
     Value truncate(Env *, Optional<Value>);
-
-    bool lt(Env *, Value);
-    bool lte(Env *, Value);
-    bool gt(Env *, Value);
-    bool gte(Env *, Value);
 
     Value uminus() const {
         return FloatObject::create(-m_double);

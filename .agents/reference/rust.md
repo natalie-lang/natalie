@@ -509,6 +509,9 @@ boundary.
   replacement operands after Ruby coercion. The checked bindings preserve
   Ruby exits through coercion and operator sends. Range bsearch shares the
   Float allocation bridge.
+- Float comparisons share the checked coercion and operator-send paths.
+  Rust compares Float and fixnum operands directly, and the native bignum
+  backend compares the exact integral part of a Float against a bignum.
 - String character counts, regexp starting positions, and MatchData
   character spans share the Rust traversal of encoding boundaries. The
   native encoding objects still decode each character.
