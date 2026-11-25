@@ -31,113 +31,65 @@ Value RangeObject::initialize(Env *env, Value begin, Value end, Optional<Value> 
     return this;
 }
 
+using RangeVisitor = Rust::Status (*)(void *, uint64_t, std::exception_ptr *, uint64_t *, bool *) noexcept;
+extern "C" Rust::Status nat_rust_iterate_range(Env *, uint64_t, uint64_t, bool, void *, RangeVisitor, std::exception_ptr *, uint64_t *, bool *) noexcept;
+
+extern "C" Rust::Status nat_rust_range_integer_order(uint64_t left, uint64_t right, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&]() -> int64_t {
+        auto lhs = nat_llvm_unpack(left).integer();
+        auto rhs = nat_llvm_unpack(right).integer();
+        return lhs < rhs ? -1 : (lhs == rhs ? 0 : 1);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_range_next_integer(uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(nat_llvm_unpack(value).integer() + Integer(1));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_range_check_successor(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto item = nat_llvm_unpack(value);
+        if (!item.respond_to(env, "succ"_s))
+            env->raise("TypeError", "can't iterate from {}", item.klass()->inspect_module());
+        return 0;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_range_successor(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(nat_llvm_unpack(value).send(env, "succ"_s));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_range_symbol_to_string(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(nat_llvm_unpack(value).as_symbol()->to_s(env));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_range_string_to_symbol(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(nat_llvm_unpack(value).as_string()->to_symbol(env));
+    },
+        native_exception, payload);
+}
+
 template <typename Function>
 Optional<Value> RangeObject::iterate_over_range(Env *env, Function &&func) {
-    if (m_begin.is_integer())
-        return iterate_over_integer_range(env, func);
-
-    auto succ = "succ"_s;
-    if (!m_begin.respond_to(env, succ))
-        env->raise("TypeError", "can't iterate from {}", m_begin.klass()->inspect_module());
-
-    if ((m_begin.is_string() && m_end.is_string())
-        || (m_begin.is_symbol() && m_end.is_symbol())
-        || (m_end.is_nil() && (m_begin.is_string() || m_begin.is_symbol())))
-        return iterate_over_string_range(env, func);
-
-    Value item = m_begin;
-
-    auto cmp = "<=>"_s;
-    // If we exclude the end, the loop should not be entered if m_begin (item) == m_end.
-    bool done = m_exclude_end ? item.send(env, "=="_s, { m_end }).is_truthy() : false;
-    while (!done) {
-        if (!m_end.is_nil()) {
-            auto compare_result = item.send(env, cmp, { m_end }).to_int(env);
-            // We are done if we reached the end element.
-            done = compare_result == 0;
-            // If we exclude the end we break instantly, otherwise we yield the item once again. We also break if item is bigger than end.
-            if ((done && m_exclude_end) || compare_result == 1)
-                break;
-        }
-
-        if constexpr (std::is_void_v<std::invoke_result_t<Function, Value>>) {
-            func(item);
-        } else {
-            Optional<Value> result = func(item);
-            if (result)
-                return result;
-        }
-
-        if (!done) {
-            if (!item.respond_to(env, "succ"_s))
-                break;
-            item = item.send(env, succ);
-        }
-    }
-
-    return {};
-}
-
-template <typename Function>
-Optional<Value> RangeObject::iterate_over_integer_range(Env *env, Function &&func) {
-    auto end = m_end;
-    if (end.is_float()) {
-        if (end.as_float()->is_infinity())
-            end = Value::nil();
-        else
-            end = end.to_int(env);
-    }
-
-    if (!end.is_nil()) {
-        assert(end.is_integer());
-        if (!m_exclude_end)
-            end = end.integer() + Integer(1);
-        for (auto i = m_begin.integer(); i < end.integer(); ++i) {
-            if constexpr (std::is_void_v<std::invoke_result_t<Function, Value>>) {
-                func(i);
-            } else {
-                Optional<Value> result = func(i);
-                if (result)
-                    return result;
-            }
-        }
-    } else {
-        for (auto i = m_begin.integer();; ++i) {
-            if constexpr (std::is_void_v<std::invoke_result_t<Function, Value>>) {
-                func(i);
-            } else {
-                Optional<Value> result = func(i);
-                if (result)
-                    return result;
-            }
-        }
-    }
-    return {};
-}
-
-using StringRangeVisitor = Rust::Status (*)(void *, uint64_t, std::exception_ptr *, uint64_t *, bool *) noexcept;
-extern "C" Rust::Status nat_rust_iterate_string_range(Env *, StringObject *, StringObject *, bool, void *, StringRangeVisitor, std::exception_ptr *, uint64_t *, bool *) noexcept;
-
-template <typename Function>
-Optional<Value> RangeObject::iterate_over_string_range(Env *env, Function &&func) {
-    bool symbol = m_begin.is_symbol();
-    auto *begin = symbol ? m_begin.as_symbol()->to_s(env) : m_begin.as_string();
-    auto *end = m_end.is_nil() ? nullptr : (symbol ? m_end.as_symbol()->to_s(env) : m_end.as_string());
-
-    struct Context {
-        Env *env;
-        std::remove_reference_t<Function> *func;
-        bool symbol;
-    } context { env, &func, symbol };
     auto visit = +[](void *opaque, uint64_t raw, std::exception_ptr *native_exception, uint64_t *payload, bool *stopped) noexcept {
         return Rust::capture([&]() -> uint64_t {
-            auto &context = *static_cast<Context *>(opaque);
+            auto &func = *static_cast<std::remove_reference_t<Function> *>(opaque);
             auto value = nat_llvm_unpack(raw);
-            if (context.symbol)
-                value = value.as_string()->to_symbol(context.env);
             if constexpr (std::is_void_v<std::invoke_result_t<Function, Value>>) {
-                (*context.func)(value);
-            } else if (auto result = (*context.func)(value)) {
+                func(value);
+            } else if (auto result = func(value)) {
                 *stopped = true;
                 return nat_llvm_pack(*result);
             }
@@ -149,7 +101,7 @@ Optional<Value> RangeObject::iterate_over_string_range(Env *env, Function &&func
     std::exception_ptr native_exception;
     uint64_t payload = 0;
     bool stopped = false;
-    auto status = nat_rust_iterate_string_range(env, begin, end, m_exclude_end, &context, visit, &native_exception, &payload, &stopped);
+    auto status = nat_rust_iterate_range(env, nat_llvm_pack(m_begin), nat_llvm_pack(m_end), m_exclude_end, &func, visit, &native_exception, &payload, &stopped);
     auto result = Rust::unwrap(status, payload, native_exception);
     if (stopped)
         return nat_llvm_unpack(result);

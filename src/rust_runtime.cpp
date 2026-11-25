@@ -64,6 +64,24 @@ extern "C" Status nat_rust_compare_values(Env *env, uint64_t left, uint64_t righ
         native_exception, payload);
 }
 
+extern "C" Status nat_rust_comparison_sign(Env *env, uint64_t result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return capture([&]() -> int64_t {
+        auto value = nat_llvm_unpack(result);
+        if (value.is_integer()) {
+            auto integer = value.integer();
+            if (integer == 0)
+                return 0;
+            return integer < 0 ? -1 : 1;
+        }
+        if (value.send(env, ">"_s, { Value::integer(0) }).is_truthy())
+            return 1;
+        if (value.send(env, "<"_s, { Value::integer(0) }).is_truthy())
+            return -1;
+        return 0;
+    },
+        native_exception, payload);
+}
+
 extern "C" Status nat_rust_visit_cell(Cell::Visitor *visitor, const Cell *child, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return capture_status([&] {
         visitor->visit(child);

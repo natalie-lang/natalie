@@ -34,12 +34,12 @@ const CLASS: c_int = 4;
 const FLOAT: c_int = 17;
 const HASH: c_int = 18;
 const MODULE: c_int = 24;
-const INTEGER: c_int = 19;
+pub(crate) const INTEGER: c_int = 19;
 const NIL: c_int = 25;
 const FALSE: c_int = 13;
 const TRUE: c_int = 39;
-const STRING: c_int = 32;
-const SYMBOL: c_int = 33;
+pub(crate) const STRING: c_int = 32;
+pub(crate) const SYMBOL: c_int = 33;
 
 impl ObjectData {
     fn new(klass: *mut c_void, object_type: c_int) -> Self {

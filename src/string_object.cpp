@@ -647,24 +647,6 @@ extern "C" Rust::Status nat_rust_check_string_comparison_method(Env *env, uint64
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_reverse_comparison_sign(Env *env, uint64_t result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&]() -> uint64_t {
-        auto value = nat_llvm_unpack(result);
-        if (value.is_integer()) {
-            auto integer = value.integer();
-            if (integer == 0)
-                return nat_llvm_pack(Value::integer(0));
-            return nat_llvm_pack(Value::integer(integer < 0 ? 1 : -1));
-        }
-        if (value.send(env, ">"_s, { Value::integer(0) }).is_truthy())
-            return nat_llvm_pack(Value::integer(-1));
-        if (value.send(env, "<"_s, { Value::integer(0) }).is_truthy())
-            return nat_llvm_pack(Value::integer(1));
-        return nat_llvm_pack(Value::integer(0));
-    },
-        native_exception, payload);
-}
-
 static Value compare_strings(Env *env, StringObject *string, Value other, StringComparison operation) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;

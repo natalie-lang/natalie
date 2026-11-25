@@ -2452,9 +2452,6 @@ extern "C" {
     fn nat_rust_check_string_comparison_method(
         env: *mut c_void, argument: Value, order: bool, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_reverse_comparison_sign(
-        env: *mut c_void, result: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 fn byte_order(left: *const u8, left_len: usize, right: *const u8, right_len: usize) -> Ordering {
@@ -2584,11 +2581,8 @@ fn reverse_string_comparison(
     if result.is_nil() {
         return Ok(result);
     }
-    if let Some(integer) = result.as_fixnum() {
-        return Ok(ordering_value(0.cmp(&integer)));
-    }
-    let status = unsafe { nat_rust_reverse_comparison_sign(env, result, native_exception, &mut detail) };
-    read_value_outcome(status, detail)
+    let sign = crate::comparison_sign(env, result, native_exception)?;
+    Ok(ordering_value(0.cmp(&sign)))
 }
 
 /// # Safety
@@ -3723,7 +3717,7 @@ fn upto_successor(env: *mut c_void, string: *mut c_void, native_exception: *mut 
     read_value_outcome(status, detail)
 }
 
-fn iterate_string_range(
+pub(crate) fn iterate_string_range(
     env: *mut c_void, begin: *mut c_void, end: *mut c_void, exclusive: bool, native_exception: *mut c_void,
     mut visit: impl FnMut(Value) -> RubyResult<Option<Value>>,
 ) -> RubyResult<Option<Value>> {
@@ -3780,29 +3774,6 @@ fn iterate_string_range(
         }
     }
     Ok(None)
-}
-
-type StringRangeVisitor = unsafe extern "C" fn(*mut c_void, Value, *mut c_void, *mut u64, *mut bool) -> Status;
-
-/// # Safety
-///
-/// The range endpoints, environment, visitor, and context must stay live
-/// across callbacks. A null end denotes an endless range.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_iterate_string_range(
-    env: *mut c_void, begin: *mut c_void, end: *mut c_void, exclusive: bool,
-    context: *mut c_void, visit: StringRangeVisitor, native_exception: *mut c_void, payload: *mut u64, stopped: *mut bool,
-) -> Status {
-    let outcome = iterate_string_range(env, begin, end, exclusive, native_exception, |value| {
-        let mut stop = false;
-        let mut detail = 0;
-        let status = unsafe { visit(context, value, native_exception, &mut detail, &mut stop) };
-        read_value_outcome(status, detail).map(|value| stop.then_some(value))
-    }).map(|result| {
-        unsafe { stopped.write(result.is_some()) };
-        result.unwrap_or(Value::NIL)
-    });
-    unsafe { write_value_outcome(outcome, payload) }
 }
 
 /// # Safety

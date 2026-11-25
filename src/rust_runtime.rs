@@ -29,6 +29,7 @@ mod module_object;
 mod object;
 mod once_cache;
 mod proc_object;
+mod range_object;
 mod regexp_object;
 mod string_object;
 mod symbol_object;
@@ -362,6 +363,18 @@ fn compare_elements(
         nat_rust_compare_values(env, left, right, comparison, native_exception, &mut payload)
     };
     read_value_outcome(status, payload)
+}
+
+fn comparison_sign(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<i64> {
+    extern "C" {
+        fn nat_rust_comparison_sign(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    }
+    if let Some(number) = value.as_fixnum() {
+        return Ok(number.signum());
+    }
+    let mut detail = 0;
+    let status = unsafe { nat_rust_comparison_sign(env, value, native_exception, &mut detail) };
+    Ok(read_outcome(status, detail)? as i64)
 }
 
 fn elements_equal(

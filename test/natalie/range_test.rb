@@ -58,6 +58,45 @@ describe 'range' do
     end
   end
 
+  describe 'iteration' do
+    it 'stops without calling succ after a block breaks' do
+      item = Object.new
+      def item.succ
+        raise 'unexpected successor'
+      end
+      result = (item..).each { |seen| break seen }
+      result.should equal(item)
+    end
+
+    it 'advances across the immediate Integer boundary' do
+      start = 2**62 - 2
+      expected = [start, start + 1, start + 2, start + 3]
+      (start...(start + 4)).to_a.should == expected
+      (start..).first(4).should == expected
+    end
+
+    it 'applies the upper bound to each integer in a mixed numeric range' do
+      (1...2.5).to_a.should == [1, 2]
+      (1..-Float::INFINITY).to_a.should == []
+      (1...Rational(5, 2)).to_a.should == [1, 2]
+    end
+
+    it 'uses the sign of a comparison and stops if a successor is incomparable' do
+      item_class =
+        Struct.new(:number) do
+          def <=>(other)
+            number == 5 ? nil : 7 * (number <=> other.number)
+          end
+
+          def succ
+            self.class.new(number + 2)
+          end
+        end
+      (item_class.new(1)..item_class.new(2)).to_a.map(&:number).should == [1]
+      (item_class.new(1)..item_class.new(6)).to_a.map(&:number).should == [1, 3]
+    end
+  end
+
   describe '#end' do
     it 'returns the ending' do
       r = 1..10
