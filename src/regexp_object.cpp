@@ -6,6 +6,7 @@ namespace Natalie {
 
 extern "C" void nat_rust_init_regexp(void *) noexcept;
 extern "C" Rust::Status nat_rust_compile_regexp(void *, Env *, const StringObject *, int, EncodingObject *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_copy_regexp(void *, Env *, const RegexpObject *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" void nat_rust_drop_regexp(void *) noexcept;
 extern "C" regex_t *nat_rust_regexp_compiled(const void *) noexcept;
 extern "C" const StringObject *nat_rust_regexp_pattern(const void *) noexcept;
@@ -22,8 +23,10 @@ RegexpObject::RegexpObject(ClassObject *klass)
 
 RegexpObject::RegexpObject(Env *env, const RegexpObject &other)
     : RegexpObject() {
-    other.assert_initialized(env);
-    initialize_internal(env, other.pattern(), other.options());
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    const auto status = nat_rust_copy_regexp(m_data, env, &other, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
 }
 
 RegexpObject::RegexpObject(Env *env, const StringObject *pattern, int options, EncodingObject *encoding)
@@ -237,48 +240,63 @@ Value RegexpObject::regexp_union(Env *env, Args &&args) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Value RegexpObject::initialize(Env *env, Value pattern, Optional<Value> opts_arg) {
-    assert_not_frozen(env);
+// Keep these tags in sync with regexp_object.rs.
+enum class OptionError : uint8_t {
+    Unknown,
+    NullByte,
+    IntegerRange,
+};
 
-    if (is_initialized())
-        env->raise("TypeError", "already initialized regexp");
-
-    if (pattern.is_regexp()) {
-        auto other = pattern.as_regexp();
-        if (opts_arg && !opts_arg->is_nil())
-            env->warn("flags ignored");
-        other->assert_initialized(env);
-        initialize_internal(env, other->pattern(), other->options());
-        return this;
-    }
-
-    nat_int_t options = 0;
-    if (opts_arg) {
-        auto opts = opts_arg.value();
-        if (opts.is_integer()) {
-            options = opts.integer().to_nat_int_t();
-        } else if (opts.is_string()) {
-            for (auto c : *opts.as_string()) {
-                if (c == "i") {
-                    options |= RegexOpts::IgnoreCase;
-                } else if (c == "m") {
-                    options |= RegexOpts::MultiLine;
-                } else if (c == "x") {
-                    options |= RegexOpts::Extended;
-                } else {
-                    env->raise("ArgumentError", "unknown regexp option: {}", opts.as_string()->string());
-                }
-            }
-        } else {
-            env->verbose_warn("expected true or false as ignorecase: {}", opts.inspected(env));
-            if (opts.is_truthy())
-                options = RegexOpts::IgnoreCase;
+extern "C" Rust::Status nat_rust_regexp_option_error(Env *env, uint64_t option, OptionError error, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        switch (error) {
+        case OptionError::Unknown:
+            env->raise("ArgumentError", "unknown regexp option: {}", nat_llvm_unpack(option).as_string()->string());
+        case OptionError::NullByte:
+            env->raise("ArgumentError", "string contains null byte");
+        case OptionError::IntegerRange: {
+            auto number = nat_llvm_unpack(option).integer().to_nat_int_t();
+            env->raise("RangeError", "integer {} too {} to convert to 'int'", number, number < 0 ? "small" : "big");
         }
-    }
+        }
+        TM_UNREACHABLE();
+    },
+        native_exception, payload);
+}
 
-    initialize_internal(env, pattern.to_str(env), static_cast<int>(options));
+extern "C" Rust::Status nat_rust_regexp_option_warning(Env *env, uint64_t option, bool ignored, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        if (ignored)
+            env->warn("flags ignored");
+        else if (GlobalEnv::the()->is_verbose())
+            env->warn("expected true or false as ignorecase: {}", nat_llvm_unpack(option).inspected(env));
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
 
-    return this;
+extern "C" Rust::Status nat_rust_regexp_assert_mutable(Env *env, uint64_t regexp, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        nat_llvm_unpack(regexp).as_regexp()->assert_not_frozen(env);
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_regexp_initialize_string(Env *env, uint64_t source, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(nat_llvm_unpack(source).to_str(env));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_regexp_initialize(void *, Env *, uint64_t, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
+Value RegexpObject::initialize(Env *env, Value source, Optional<Value> option) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    const auto status = nat_rust_regexp_initialize(m_data, env, nat_llvm_pack(this), nat_llvm_pack(source), nat_llvm_pack(option.value_or(Value::nil())), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 // Keep these tags in sync with regexp_object.rs.

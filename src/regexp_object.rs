@@ -4,6 +4,7 @@ use crate::{
     env::nat_rust_env_set_last_match, nat_rust_visit_cell, read_outcome, read_value_outcome,
     hash_object::{create_hash, store_pair},
     match_data_object::first_capture_begin,
+    object::nat_rust_value_is_frozen,
     string_object::{coerce_string_index, regexp_start_byte}, write_outcome, write_value_outcome,
     Block, RubyResult, Status, Value,
 };
@@ -238,6 +239,7 @@ const MULTILINE: c_int = 4;
 const FIXED_ENCODING: c_int = 16;
 const NO_ENCODING: c_int = 32;
 const DISPLAYED_OPTIONS: c_int = IGNORE_CASE | EXTENDED | MULTILINE;
+const RUBY_OPTIONS: c_int = DISPLAYED_OPTIONS | FIXED_ENCODING | NO_ENCODING;
 const OPTION_LETTERS: [(c_int, u8); 3] = [(MULTILINE, b'm'), (IGNORE_CASE, b'i'), (EXTENDED, b'x')];
 
 // Keep the size and alignment in sync with RegexpObject::m_data.
@@ -268,6 +270,136 @@ impl Drop for RegexpState {
 #[no_mangle]
 unsafe extern "C" fn nat_rust_init_regexp(state: *mut RegexpState) {
     unsafe { state.write(RegexpState::empty()) };
+}
+
+// Keep these tags in sync with regexp_object.cpp.
+#[repr(u8)]
+enum OptionError {
+    Unknown,
+    NullByte,
+    IntegerRange,
+}
+
+fn option_error<T>(
+    env: *mut c_void, option: Value, error: OptionError, native_exception: *mut c_void,
+) -> RubyResult<T> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_regexp_option_error(env, option, error, native_exception, &mut detail) };
+    read_outcome(status, detail)?;
+    unsafe { abort() }
+}
+
+fn warn_on_options(
+    env: *mut c_void, option: Value, ignored: bool, native_exception: *mut c_void,
+) -> RubyResult<()> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_regexp_option_warning(env, option, ignored, native_exception, &mut detail) };
+    read_outcome(status, detail).map(|_| ())
+}
+
+fn initialization_options(env: *mut c_void, option: Value, native_exception: *mut c_void) -> RubyResult<c_int> {
+    if let Some(number) = option.as_fixnum() {
+        return match c_int::try_from(number) {
+            Ok(flags) => Ok(flags & RUBY_OPTIONS),
+            Err(_) => option_error(env, option, OptionError::IntegerRange, native_exception),
+        };
+    }
+    if unsafe { nat_rust_value_is_string(option) } {
+        let string = option.to_bits() as *mut c_void;
+        let length = unsafe { nat_rust_string_length(string) };
+        let bytes = unsafe { &*core::ptr::slice_from_raw_parts(nat_rust_string_bytes(string), length) };
+        if bytes.iter().any(|&byte| byte == 0) {
+            return option_error(env, option, OptionError::NullByte, native_exception);
+        }
+        let mut flags = 0;
+        for &byte in bytes {
+            flags |= match byte {
+                b'i' => IGNORE_CASE,
+                b'm' => MULTILINE,
+                b'x' => EXTENDED,
+                _ => return option_error(env, option, OptionError::Unknown, native_exception),
+            };
+        }
+        return Ok(flags);
+    }
+    if !option.is_truthy() {
+        return Ok(0);
+    }
+    if !option.is_true() {
+        warn_on_options(env, option, false, native_exception)?;
+    }
+    Ok(IGNORE_CASE)
+}
+
+fn check_mutable(env: *mut c_void, regexp: Value, native_exception: *mut c_void) -> RubyResult<()> {
+    if !unsafe { nat_rust_value_is_frozen(regexp) } {
+        return Ok(());
+    }
+    let mut detail = 0;
+    let status = unsafe { nat_rust_regexp_assert_mutable(env, regexp, native_exception, &mut detail) };
+    read_outcome(status, detail).map(|_| ())
+}
+
+fn copy_inputs(
+    env: *mut c_void, regexp: Value, native_exception: *mut c_void,
+) -> RubyResult<(*mut c_void, c_int, *mut c_void)> {
+    check_initialized(env, regexp, native_exception)?;
+    let owner = regexp.to_bits() as *const c_void;
+    let state = unsafe { nat_rust_regexp_state(owner) };
+    let (pattern, flags) = unsafe { ((*state).pattern.cast_mut(), (*state).options) };
+    let encoding = unsafe { nat_rust_regexp_encoding(owner) };
+    // Retain the original preparation encoding for searches that recompile
+    // an unfixed pattern against a different subject encoding.
+    Ok((pattern, flags, encoding))
+}
+
+/// # Safety
+///
+/// The destination has empty inline storage and the source stays live.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_copy_regexp(
+    state: *mut RegexpState, env: *mut c_void, source: *const c_void,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let (pattern, options, encoding) = match copy_inputs(env, Value::from_bits(source as u64), native_exception) {
+        Ok(inputs) => inputs,
+        Err(error) => return unsafe { write_outcome(Err(error), payload) },
+    };
+    unsafe { nat_rust_compile_regexp(state, env, pattern, options, encoding, native_exception, payload) }
+}
+
+/// # Safety
+///
+/// The destination, source, options, and environment stay live during
+/// coercion. The destination supplies initialized inline storage.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_regexp_initialize(
+    state: *mut RegexpState, env: *mut c_void, regexp: Value, source: Value, option: Value,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        check_mutable(env, regexp, native_exception)?;
+        if !unsafe { (*state).compiled }.is_null() {
+            return pattern_error(env, null_mut(), PatternError::AlreadyInitialized, native_exception);
+        }
+        let mut detail = 0;
+        let (pattern, options, encoding) = if unsafe { nat_rust_value_is_regexp(source) } {
+            if !option.is_nil() {
+                warn_on_options(env, option, true, native_exception)?;
+            }
+            copy_inputs(env, source, native_exception)?
+        } else {
+            let options = initialization_options(env, option, native_exception)?;
+            let status = unsafe { nat_rust_regexp_initialize_string(env, source, native_exception, &mut detail) };
+            (read_outcome(status, detail)? as *mut c_void, options, null_mut())
+        };
+        // Option warnings and coercion can freeze or initialize the receiver.
+        check_mutable(env, regexp, native_exception)?;
+        let status = unsafe { nat_rust_compile_regexp(state, env, pattern, options, encoding, native_exception, &mut detail) };
+        read_outcome(status, detail)?;
+        Ok(regexp)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 /// # Safety
@@ -1042,6 +1174,19 @@ extern "C" {
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_value_is_regexp(value: Value) -> bool;
+    fn nat_rust_value_is_string(value: Value) -> bool;
+    fn nat_rust_regexp_option_error(
+        env: *mut c_void, option: Value, error: OptionError, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_regexp_option_warning(
+        env: *mut c_void, option: Value, ignored: bool, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_regexp_assert_mutable(
+        env: *mut c_void, pattern: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_regexp_initialize_string(
+        env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
     fn nat_rust_regexp_conversion(
         env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;

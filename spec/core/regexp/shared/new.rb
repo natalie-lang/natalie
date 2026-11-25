@@ -305,9 +305,7 @@ describe :regexp_new_regexp, shared: true do
     end
 
     it "sets the encoding to EUC-JP if the Regexp literal has the 'e' option" do
-      NATFIXME "sets the encoding to EUC-JP if the Regexp literal has the 'e' option", exception: SpecFailedException do
-        Regexp.send(@method, /Hi/e).encoding.should == Encoding::EUC_JP
-      end
+      Regexp.send(@method, /Hi/e).encoding.should == Encoding::EUC_JP
     end
 
     it "sets the encoding to Windows-31J if the Regexp literal has the 's' option" do

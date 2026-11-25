@@ -404,6 +404,9 @@ boundary.
   native bridge snapshots the source and calls Onigmo. Rust distinguishes
   ASCII escapes from high bytes in `/n` patterns, so the self-hosted compiler
   receives the expected source encoding.
+- Rust parses Regexp constructor flags and rechecks the receiver after
+  coercion. Both Ruby initialization and native copying preserve the source
+  regexp's compiled encoding.
 - Rust walks the Onigmo name table and builds the ordered results for
   `Regexp#names` and `Regexp#named_captures`. MatchData shares the names
   path, and checked callbacks carry errors back out of Onigmo.

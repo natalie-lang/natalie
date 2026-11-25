@@ -1,6 +1,40 @@
 require_relative '../spec_helper'
 
 describe 'regexp' do
+  describe 'regexp initialization' do
+    it 'copies the compiled encoding and flags' do
+      original = /abc/e
+      copied = Regexp.new(original)
+      copied.should == original
+      copied.encoding.should == Encoding::EUC_JP
+      copied.options.should == original.options
+      original.dup.encoding.should == Encoding::EUC_JP
+    end
+
+    it 'keeps multibyte matches intact after copying an unfixed regexp' do
+      original = /./
+      Regexp.new(original).match('é')[0].should == 'é'
+      original.dup.match('é')[0].should == 'é'
+    end
+
+    it 'ignores unknown integer bits and rejects overflowing or NUL-containing flags' do
+      Regexp.new('a', 256 | Regexp::IGNORECASE).options.should == Regexp::IGNORECASE
+      -> { Regexp.new('a', 1 << 31) }.should raise_error(RangeError, /too big/)
+      -> { Regexp.new('a', "i\0x") }.should raise_error(ArgumentError, 'string contains null byte')
+    end
+
+    it 'checks the receiver again after coercion freezes it' do
+      regexp = Regexp.allocate
+      source = Object.new
+      source.define_singleton_method(:to_str) do
+        regexp.freeze
+        'abc'
+      end
+      -> { regexp.send(:initialize, source) }.should raise_error(FrozenError)
+      -> { regexp.source }.should raise_error(TypeError, 'uninitialized Regexp')
+    end
+  end
+
   describe 'regexp union and conversion' do
     it 'preserves empty alternatives at the start and end' do
       union = Regexp.union('', 'a', '')
