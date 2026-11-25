@@ -1247,162 +1247,53 @@ Rust::Status StringObject::force_encoding_checked(Env *env, Value self, Args &&a
         native_exception, payload);
 }
 
-/**
- * Shared helper for hex(), oct(), and to_i().
- *
- * base=0 means auto-detect from prefix (0x, 0b, 0d, 0o), falling back
- * to default_base when no prefix is found.
- * base>0 means a fixed base; a matching prefix (e.g. 0x for base 16) is
- * skipped if present.
- */
-Value StringObject::convert_integer(int base, int default_base) const {
-    const char *str = c_str();
-    size_t len = length();
-    size_t index = 0;
+extern "C" Rust::Status nat_rust_parse_string_integer(Env *, const StringObject *, int, int, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-    while (index < len && is_ascii_space(str[index])) {
-        index++;
-    }
-
-    bool negative = false;
-    if (index < len && str[index] == '-') {
-        negative = true;
-        index++;
-    } else if (index < len && str[index] == '+') {
-        index++;
-    }
-
-    if (index < len && str[index] == '_') {
-        return Value::integer(0);
-    }
-
-    if (index < len && str[index] == '0' && index + 1 < len) {
-        char prefix = str[index + 1];
-        if (base == 0) {
-            switch (prefix) {
-            case 'x':
-            case 'X':
-                base = 16;
-                index += 2;
-                break;
-            case 'b':
-            case 'B':
-                base = 2;
-                index += 2;
-                break;
-            case 'd':
-            case 'D':
-                base = 10;
-                index += 2;
-                break;
-            case 'o':
-            case 'O':
-                base = 8;
-                index += 2;
-                break;
-            default:
-                if (is_ascii_digit(prefix)) {
-                    base = 8;
-                }
-                break;
-            }
-        } else {
-            if (
-                (base == 16 && (prefix == 'x' || prefix == 'X')) || (base == 2 && (prefix == 'b' || prefix == 'B')) || (base == 10 && (prefix == 'd' || prefix == 'D')) || (base == 8 && (prefix == 'o' || prefix == 'O'))) {
-                index += 2;
-            }
-        }
-    }
-
-    if (base == 0) {
-        base = default_base;
-    }
-
-    constexpr size_t buffer_size = 32;
-    size_t buffer_len = 0;
-    bool buffer_overflow = false;
-
-    char buffer[buffer_size];
-    String big_digits;
-
-    if (negative) {
-        buffer[buffer_len++] = '-';
-    }
-
-    bool found_digit = false;
-    bool prev_underscore = false;
-
-    for (; index < len; index++) {
-        char c = str[index];
-
-        if (c == '_') {
-            if (!found_digit || prev_underscore) {
-                break;
-            }
-            prev_underscore = true;
-            continue;
-        }
-
-        prev_underscore = false;
-
-        int digit;
-        if (c >= '0' && c <= '9') {
-            digit = c - '0';
-        } else if (c >= 'a' && c <= 'z') {
-            digit = c - 'a' + 10;
-        } else if (c >= 'A' && c <= 'Z') {
-            digit = c - 'A' + 10;
-        } else {
-            break;
-        }
-
-        if (digit >= base) {
-            break;
-        }
-
-        found_digit = true;
-
-        if (!buffer_overflow) {
-            if (buffer_len < buffer_size - 1) {
-                buffer[buffer_len++] = c;
-            } else {
-                buffer_overflow = true;
-                big_digits.append(buffer, buffer_len);
-                big_digits.append_char(c);
-            }
-        } else {
-            big_digits.append_char(c);
-        }
-    }
-
-    if (!found_digit) {
-        return Value::integer(0);
-    }
-
-    if (buffer_overflow) {
-        return Integer(BigInt(big_digits, base));
-    }
-
-    buffer[buffer_len] = '\0';
-
-    errno = 0;
-    nat_int_t number = strtoll(buffer, nullptr, base);
-
-    if (errno == ERANGE) {
-        return Integer(BigInt(buffer, base));
-    }
-
-    return Value::integer(number);
+extern "C" Rust::Status nat_rust_require_ascii_integer_encoding(Env *env, const StringObject *string, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        string->assert_ascii_compatible_encoding(env);
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
 }
 
-Value StringObject::hex(Env *env) const {
-    assert_ascii_compatible_encoding(env);
-    return convert_integer(16, 16);
+extern "C" Rust::Status nat_rust_string_integer_int(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return static_cast<int64_t>(IntegerMethods::convert_to_native_type<int>(env, nat_llvm_unpack(value)));
+    },
+        native_exception, payload);
 }
 
-Value StringObject::oct(Env *env) const {
-    assert_ascii_compatible_encoding(env);
-    return convert_integer(0, 8);
+extern "C" Rust::Status nat_rust_invalid_string_radix(Env *env, int radix, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        env->raise("ArgumentError", "invalid radix {}", radix);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_box_string_bigint(const StringObject *digits, int base, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(Integer(BigInt(digits->c_str(), base))); }, native_exception, payload);
+}
+
+static Rust::Status parse_string_integer(Env *env, Value self, Args &&args, int base, int fallback, size_t max_args, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_between(env, 0, max_args);
+        auto radix = args.maybe_at(0);
+        return nat_rust_parse_string_integer(env, self.as_string(), base, fallback, nat_llvm_pack(radix.value_or(Value::nil())), radix.has_value(), native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+Rust::Status StringObject::hex_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return parse_string_integer(env, self, std::move(args), 16, 16, 0, native_exception, payload);
+}
+
+Rust::Status StringObject::oct_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return parse_string_integer(env, self, std::move(args), 0, 8, 0, native_exception, payload);
+}
+
+Rust::Status StringObject::to_i_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return parse_string_integer(env, self, std::move(args), 10, 10, 1, native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_slice_string(Env *, StringObject *, uint64_t, uint64_t, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
@@ -1652,18 +1543,6 @@ Value StringObject::to_c(Env *env) {
 Value StringObject::to_f(Env *env) const {
     assert_ascii_compatible_encoding(env);
     return NumberParser::string_to_f(this);
-}
-
-Value StringObject::to_i(Env *env, Optional<Value> base_obj) const {
-    assert_ascii_compatible_encoding(env);
-    int base = 10;
-    if (base_obj) {
-        base = base_obj->to_int(env).to_nat_int_t();
-        if (base < 0 || base == 1 || base > 36) {
-            env->raise("ArgumentError", "invalid radix {}", base);
-        }
-    }
-    return convert_integer(base, 10);
 }
 
 Value StringObject::to_r(Env *env) const {
@@ -2464,106 +2343,13 @@ void StringObject::append(Value val) {
     }
 }
 
+extern "C" Rust::Status nat_rust_parse_strict_string_integer(Env *, const StringObject *, int64_t, std::exception_ptr *, uint64_t *) noexcept;
+
 Value StringObject::strict_convert_integer(Env *env, nat_int_t base) {
-    // Only input bases 0, 2..36 allowed.
-    // base default of 0 is for automatic base determination.
-    if (base < 0 || base == 1 || base > 36) return Value::nil();
-    if (m_string.length() < 1) return Value::nil();
-    // start/end w/ null byte case
-    if (m_string[0] == '\0' || m_string.last_char() == '\0') return Value::nil();
-    if (m_string[0] == '_' || m_string.last_char() == '_') return Value::nil();
-
-    auto str = this->strip(env).as_string()->m_string;
-
-    // remove the optional sign character
-    auto signchar = str[0];
-    auto sign = (signchar == '-') ? -1 : 1;
-    if (signchar == '-' || signchar == '+') {
-        if (m_string.length() < 2) return Value::nil();
-        str = str.substring(1);
-    }
-
-    // decode the optional base (0x/0o/0d/0b)
-    nat_int_t prefix_base = 0;
-    if (str[0] == '0' && str.length() > 1) {
-        bool next_underscore_valid = false;
-        switch (str[1]) {
-        case 'x':
-        case 'X':
-            if (base == 0 || base == 16) {
-                prefix_base = 16;
-                str = str.substring(2);
-            }
-            break;
-        case 'd':
-        case 'D':
-            if (base == 0 || base == 10) {
-                prefix_base = 10;
-                str = str.substring(2);
-            }
-            break;
-        case 'b':
-        case 'B':
-            if (base == 0 || base == 2) {
-                prefix_base = 2;
-                str = str.substring(2);
-            }
-            break;
-        case 'o':
-        case 'O':
-            if (base == 0 || base == 8) {
-                prefix_base = 8;
-                str = str.substring(2);
-            }
-            break;
-        default:
-            if ((base == 0 || base == 8) && is_ascii_digit(str[1])) {
-                // "implicit" octal with leading zero
-                prefix_base = 8;
-                str = str.substring(1);
-            } else if ((base == 0 || base == 8) && str.length() > 2 && str[1] == '_' && is_ascii_digit(str[2])) {
-                prefix_base = 8;
-                str = str.substring(2);
-            }
-        }
-        // Error if the given input numeric base is not consistent with
-        // what is represented in the string.
-        if ((base > 0) && (prefix_base > 0) && (base != prefix_base)) {
-            return Value::nil();
-        }
-    } else if (str[0] == '+' || str[0] == '-' || str[0] == '_' || is_strippable_whitespace(str[0])) {
-        return Value::nil();
-    } else if (str.length() > 0 && str.last_char() == '_') {
-        return Value::nil();
-    }
-
-    // use the externally given base or the one from the string.
-    if (base == 0) {
-        base = (prefix_base == 0) ? 10 : prefix_base;
-    }
-    assert(base >= 2 && base <= 36);
-
-    // invalid for multiple underscores in a row.
-    for (size_t i = 0; i < str.length() - 1; ++i) {
-        if ((str[i] == '_') && (str[i + 1] == '_')) return Value::nil();
-    }
-
-    // remove underscores.
-    str.remove('_');
-
-    char *end;
-    errno = 0;
-    auto convint = strtoll(str.c_str(), &end, base);
-    if (errno == ERANGE) {
-        if (signchar == '-') str.prepend_char(signchar);
-        return Integer(BigInt(str, base));
-    }
-
-    if (end == NULL || end[0] == '\0') {
-        return Integer(convint * sign);
-    }
-
-    return Value::nil();
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_parse_strict_string_integer(env, this, base, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value StringObject::strict_convert_float() {
@@ -2691,23 +2477,19 @@ Value StringObject::rpartition(Env *env, Value separator) {
     return partition_string(env, this, separator, true);
 }
 
-Value StringObject::sum(Env *env, Optional<Value> val) {
-    int base = 16;
-    int sum = 0;
+extern "C" Rust::Status nat_rust_sum_string_bytes(Env *, const StringObject *, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-    if (val)
-        base = val->to_int(env).to_nat_int_t();
+extern "C" Rust::Status nat_rust_box_string_checksum(uint64_t high, uint64_t low, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(Integer((BigInt(high) << 64) + BigInt(low))); }, native_exception, payload);
+}
 
-    for (size_t i = 0; i < length(); ++i) {
-        sum += m_string[i];
-    }
-
-    if (base > 0 && base < 17) {
-        int power = ::pow(2, base);
-        return Value::integer(sum % power);
-    }
-
-    return Value::integer(sum);
+Rust::Status StringObject::sum_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_between(env, 0, 1);
+        auto bits = args.maybe_at(0);
+        return nat_rust_sum_string_bytes(env, self.as_string(), nat_llvm_pack(bits.value_or(Value::nil())), bits.has_value(), native_exception, payload);
+    },
+        native_exception, payload);
 }
 
 Value StringObject::try_convert(Env *env, Value value) {

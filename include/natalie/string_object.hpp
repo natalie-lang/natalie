@@ -355,7 +355,7 @@ public:
     static Rust::Status eqtilde_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status force_encoding_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status has_match_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    Value hex(Env *) const;
+    static Rust::Status hex_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     bool include(Env *, Value);
     bool include(const char *) const;
     bool include(Env *, nat_int_t) const;
@@ -365,7 +365,7 @@ public:
     Value lstrip_in_place(Env *);
     static Rust::Status match_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value mul(Env *, Value) const;
-    Value oct(Env *) const;
+    static Rust::Status oct_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value ord(Env *) const;
     Value partition(Env *, Value);
     Value rpartition(Env *, Value);
@@ -389,12 +389,12 @@ public:
     Value squeeze_in_place(Env *env, Args &&selectors);
     Value strip(Env *) const;
     Value strip_in_place(Env *);
-    Value sum(Env *, Optional<Value> = {});
+    static Rust::Status sum_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     StringObject *swapcase(Env *, Optional<Value>, Optional<Value>);
     Value swapcase_in_place(Env *, Optional<Value>, Optional<Value>);
     Value to_c(Env *);
     Value to_f(Env *) const;
-    Value to_i(Env *, Optional<Value> = {}) const;
+    static Rust::Status to_i_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value to_r(Env *) const;
     Value tr(Env *, Value, Value) const;
     Value tr_in_place(Env *, Value, Value);
@@ -512,8 +512,6 @@ public:
 
 private:
     friend Rust::Status nat_rust_next_string_element(Env *, StringObject *, Rust::StringIteration, size_t *, std::exception_ptr *, uint64_t *) noexcept;
-
-    Value convert_integer(int base, int default_base) const;
 
     StringObject(ClassObject *klass)
         : Object { Object::Type::String, klass }

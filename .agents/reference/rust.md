@@ -490,6 +490,10 @@ boundary.
   copy. It also drives binary copies, encoding changes, ASCII byte checks,
   and the encoding validity cache. The encoding objects still validate
   individual encodings.
+- Rust scans integer text for `String#to_i`, `#hex`, `#oct`, and the
+  String path of `Kernel.Integer`. Small results use tagged integers and
+  large results use the native bignum backend. `String#sum` accumulates
+  unsigned bytes and applies the requested checksum width in Rust.
 - String character counts, regexp starting positions, and MatchData
   character spans share the Rust traversal of encoding boundaries. The
   native encoding objects still decode each character.

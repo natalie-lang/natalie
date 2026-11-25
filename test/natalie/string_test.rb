@@ -1306,6 +1306,35 @@ describe 'string' do
     end
   end
 
+  describe 'integer text and checksums' do
+    it 'uses the octal base for an underscored leading zero' do
+      '0_77'.to_i(0).should == 63
+      '0_99'.to_i(0).should == 0
+      Integer('0_99', exception: false).should be_nil
+    end
+
+    it 'uses the same digits in strict and prefix parsing for large integers' do
+      digits = '-0x8000_0000_0000_0000_0000'
+      expected = -(2**79)
+      digits.hex.should == expected
+      digits.oct.should == expected
+      "#{digits} trailing".to_i(0).should == expected
+      Integer(" \v#{digits} ").should == expected
+      Integer("#{digits} trailing", exception: false).should be_nil
+      Integer(' ', exception: false).should be_nil
+      Integer("12\0junk", exception: false).should be_nil
+    end
+
+    it 'sums unsigned bytes and applies the requested bit width' do
+      string = "\xFF".b * 300
+      string.sum(0).should == 76_500
+      string.sum.should == 10_964
+      string.sum(8).should == 212
+      -> { string.sum(2**32) }.should raise_error(RangeError)
+      -> { '12'.to_i(2**32 + 10) }.should raise_error(RangeError)
+    end
+  end
+
   describe '#to_i' do
     it 'returns an Integer by recognizing digits in the string' do
       '12345'.to_i.should == 12_345

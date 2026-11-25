@@ -2239,6 +2239,227 @@ unsafe extern "C" fn nat_rust_unary_string(
     unsafe { write_value_outcome(outcome, payload) }
 }
 
+extern "C" {
+    fn nat_rust_require_ascii_integer_encoding(env: *mut c_void, string: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_string_integer_int(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_invalid_string_radix(env: *mut c_void, radix: c_int, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_box_string_bigint(digits: Value, base: c_int, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_box_string_checksum(high: u64, low: u64, native_exception: *mut c_void, payload: *mut u64) -> Status;
+}
+
+fn check_integer_encoding(env: *mut c_void, string: *mut c_void, native_exception: *mut c_void) -> RubyResult<()> {
+    if unsafe { nat_rust_regexp_ascii_compatible(nat_rust_string_encoding(string)) } {
+        return Ok(());
+    }
+    let mut detail = 0;
+    let status = unsafe { nat_rust_require_ascii_integer_encoding(env, string, native_exception, &mut detail) };
+    read_outcome(status, detail).map(|_| ())
+}
+
+fn integer_option(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<c_int> {
+    if let Some(number) = value.as_fixnum().and_then(|number| c_int::try_from(number).ok()) {
+        return Ok(number);
+    }
+    let mut detail = 0;
+    let status = unsafe { nat_rust_string_integer_int(env, value, native_exception, &mut detail) };
+    Ok(read_outcome(status, detail)? as c_int)
+}
+
+fn integer_space(byte: u8) -> bool {
+    matches!(byte, 9..=13 | b' ')
+}
+
+fn digit_value(byte: u8) -> Option<u32> {
+    match byte {
+        b'0'..=b'9' => Some(u32::from(byte.wrapping_sub(b'0'))),
+        b'a'..=b'z' => Some(u32::from(byte.wrapping_sub(b'a')).wrapping_add(10)),
+        b'A'..=b'Z' => Some(u32::from(byte.wrapping_sub(b'A')).wrapping_add(10)),
+        _ => None,
+    }
+}
+
+fn integer_base(first: u8, next: u8, base: u32, fallback: u32) -> (u32, usize) {
+    if first == b'0' {
+        let prefix = match next.to_ascii_lowercase() {
+            b'x' => 16,
+            b'o' => 8,
+            b'b' => 2,
+            b'd' => 10,
+            _ => 0,
+        };
+        if prefix != 0 && (base == 0 || base == prefix) {
+            return (prefix, 2);
+        }
+        if base == 0 {
+            return (8, 0);
+        }
+    }
+    (if base == 0 { fallback } else { base }, 0)
+}
+
+fn parse_integer_bytes(
+    string: *mut c_void, base: u32, fallback: u32, strict: bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let length = unsafe { nat_rust_string_length(string) };
+    let bytes = unsafe { nat_rust_string_bytes(string) };
+    // NUL acts as a non-digit, with a distinct end check for strict parsing.
+    let byte = |offset: usize| if offset < length { unsafe { bytes.add(offset).read() } } else { 0 };
+    let invalid = if strict { Value::NIL } else { Value::from_fixnum(0) };
+    let mut offset = 0;
+    while integer_space(byte(offset)) {
+        offset = offset.wrapping_add(1);
+    }
+
+    let negative = byte(offset) == b'-';
+    if negative || byte(offset) == b'+' {
+        offset = offset.wrapping_add(1);
+    }
+    let (base, skip) = integer_base(byte(offset), byte(offset.wrapping_add(1)), base, fallback);
+    offset = offset.wrapping_add(skip);
+    let start = offset;
+    let limit = (i64::MAX as u64 >> 1).wrapping_add(u64::from(negative));
+    let mut magnitude = Some(0u64);
+    let mut digits = 0usize;
+    let mut last_was_digit = false;
+    loop {
+        let current = byte(offset);
+        if current == b'_' && last_was_digit {
+            last_was_digit = false;
+        } else if let Some(digit) = digit_value(current).filter(|&digit| digit < base) {
+            last_was_digit = true;
+            digits = digits.wrapping_add(1);
+            magnitude = magnitude.and_then(|number| number.checked_mul(u64::from(base)))
+                .and_then(|number| number.checked_add(u64::from(digit))).filter(|&number| number <= limit);
+        } else {
+            break;
+        }
+        offset = offset.wrapping_add(1);
+    }
+
+    if digits == 0 {
+        return Ok(invalid);
+    }
+    let end = offset;
+    if strict {
+        if !last_was_digit {
+            return Ok(invalid);
+        }
+        while integer_space(byte(offset)) {
+            offset = offset.wrapping_add(1);
+        }
+        if offset != length {
+            return Ok(invalid);
+        }
+    }
+
+    if let Some(number) = magnitude {
+        let number = number as i64;
+        return Ok(Value::from_fixnum(if negative { number.wrapping_neg() } else { number }));
+    }
+
+    let encoding = unsafe { nat_rust_binary_encoding() };
+    let (buffer, mut output) = allocate_sized_string(digits.wrapping_add(usize::from(negative)), encoding, native_exception)?;
+    if negative {
+        unsafe {
+            output.write(b'-');
+            output = output.add(1);
+        }
+    }
+    // Reacquire the string buffer after allocation. Only digits and their
+    // separators remain in this span.
+    let bytes = unsafe { nat_rust_string_bytes(string) };
+    offset = start;
+    while offset < end {
+        let digit = unsafe { bytes.add(offset).read() };
+        if digit != b'_' {
+            unsafe {
+                output.write(digit);
+                output = output.add(1);
+            }
+        }
+        offset = offset.wrapping_add(1);
+    }
+    let mut detail = 0;
+    let status = unsafe { nat_rust_box_string_bigint(buffer, base as c_int, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+/// # Safety
+///
+/// The environment, String, optional radix and outcome slots must be live.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_parse_string_integer(
+    env: *mut c_void, string: *mut c_void, base: c_int, fallback: c_int, radix: Value, supplied: bool,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        check_integer_encoding(env, string, native_exception)?;
+        let base = if supplied { integer_option(env, radix, native_exception)? } else { base };
+        if base != 0 && !(2..=36).contains(&base) {
+            let mut detail = 0;
+            let status = unsafe { nat_rust_invalid_string_radix(env, base, native_exception, &mut detail) };
+            return read_value_outcome(status, detail);
+        }
+        check_integer_encoding(env, string, native_exception)?;
+        parse_integer_bytes(string, base as u32, fallback as u32, false, native_exception)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// The environment, String and both outcome slots must be live.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_parse_strict_string_integer(
+    env: *mut c_void, string: *mut c_void, base: i64, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        check_integer_encoding(env, string, native_exception)?;
+        if base != 0 && !(2..=36).contains(&base) {
+            return Ok(Value::NIL);
+        }
+        parse_integer_bytes(string, base as u32, 10, true, native_exception)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// The environment, String, optional width and outcome slots must be live.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_sum_string_bytes(
+    env: *mut c_void, string: *mut c_void, bits: Value, supplied: bool,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let bits = if supplied { integer_option(env, bits, native_exception)? } else { 16 };
+        let length = unsafe { nat_rust_string_length(string) };
+        let bytes = unsafe { nat_rust_string_bytes(string) };
+        let mut sum = 0u128;
+        let mut offset = 0;
+        while offset < length {
+            sum = sum.wrapping_add(u128::from(unsafe { bytes.add(offset).read() }));
+            offset = offset.wrapping_add(1);
+        }
+        if (1..128).contains(&bits) {
+            let mut mask = 0u128;
+            let mut remaining = bits;
+            while remaining != 0 {
+                mask = mask.wrapping_mul(2) | 1;
+                remaining = remaining.wrapping_sub(1);
+            }
+            sum &= mask;
+        }
+        if sum <= (i64::MAX as u128 >> 1) {
+            return Ok(Value::from_fixnum(sum as i64));
+        }
+        let mut detail = 0;
+        let status = unsafe { nat_rust_box_string_checksum((sum >> 64) as u64, sum as u64, native_exception, &mut detail) };
+        read_value_outcome(status, detail)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
 enum AssignmentTarget {
     Characters { start: i64, width: usize },
     Bytes { start: usize, width: usize },
