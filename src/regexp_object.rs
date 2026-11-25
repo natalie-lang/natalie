@@ -9,7 +9,8 @@ use core::ptr::null_mut;
 // Keep these tags in sync with regexp_object.cpp.
 #[repr(u8)]
 enum PatternError {
-    None,
+    AlreadyInitialized,
+    OutOfMemory,
     UnicodeList,
     UnicodeRange,
     UnicodeEscape,
@@ -165,24 +166,38 @@ fn prepare_pattern(
     Ok(())
 }
 
-/// # Safety
-///
-/// The input is readable for `length` bytes, the disjoint output is writable
-/// for at least `2 * length + 1` bytes, and both result pointers are writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_prepare_regexp_pattern(
-    input: *const u8, length: usize, output: *mut u8, output_length: *mut usize, fixed_encoding: *mut bool,
-) -> PatternError {
-    let input = unsafe { &*core::ptr::slice_from_raw_parts(input, length) };
-    let mut prepared = PatternOutput(output);
-    match prepare_pattern(input, &mut prepared, unsafe { &mut *fixed_encoding }) {
-        Ok(()) => {
-            unsafe { output_length.write((prepared.0 as usize).wrapping_sub(output as usize)) };
-            PatternError::None
+struct PatternBuffer {
+    start: *mut u8,
+    end: *const u8,
+}
+
+impl PatternBuffer {
+    fn prepare(input: &[u8], fixed_encoding: &mut bool) -> Result<Self, PatternError> {
+        // A one-digit codepoint and its delimiter can expand to a four-byte
+        // hex escape. Reserve one more byte for an unclosed property.
+        let capacity = input.len().checked_mul(2).and_then(|size| size.checked_add(1))
+            .ok_or(PatternError::OutOfMemory)?;
+        let bytes = unsafe { malloc(capacity) }.cast::<u8>();
+        if bytes.is_null() {
+            return Err(PatternError::OutOfMemory);
         }
-        Err(error) => error,
+        let mut buffer = Self { start: bytes, end: bytes };
+        let mut output = PatternOutput(bytes);
+        prepare_pattern(input, &mut output, fixed_encoding)?;
+        buffer.end = output.0;
+        Ok(buffer)
     }
 }
+
+impl Drop for PatternBuffer {
+    fn drop(&mut self) {
+        unsafe { free(self.start.cast()) };
+    }
+}
+
+// Keep these bits in sync with RegexOpts in regexp_object.hpp.
+const FIXED_ENCODING: c_int = 16;
+const NO_ENCODING: c_int = 32;
 
 // Keep the size and alignment in sync with RegexpObject::m_data.
 #[repr(C)]
@@ -210,13 +225,60 @@ unsafe extern "C" fn nat_rust_init_regexp(state: *mut RegexpState) {
 
 /// # Safety
 ///
-/// The caller supplies empty inline storage, transfers the compiled Onigmo
-/// engine, and keeps the pattern live through the call.
+/// The caller provides initialized inline storage and keeps the source and
+/// environment live. Any failure leaves the original state intact.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_commit_regexp(
-    state: *mut RegexpState, compiled: *mut c_void, pattern: *const c_void, options: c_int,
-) {
-    unsafe { state.write(RegexpState { compiled, pattern, options }) };
+unsafe extern "C" fn nat_rust_compile_regexp(
+    state: *mut RegexpState, env: *mut c_void, pattern: *mut c_void, mut options: c_int,
+    explicit_encoding: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        if !unsafe { (*state).compiled }.is_null() {
+            return pattern_error(env, pattern, PatternError::AlreadyInitialized, native_exception);
+        }
+        let mut detail = 0;
+        let status = unsafe { nat_rust_regexp_snapshot(pattern, native_exception, &mut detail) };
+        let pattern = read_outcome(status, detail)? as *mut c_void;
+        let length = unsafe { nat_rust_string_length(pattern) };
+        let mut fixed_encoding = options & FIXED_ENCODING != 0;
+        let prepared = {
+            let input = unsafe { &*core::ptr::slice_from_raw_parts(nat_rust_string_bytes(pattern), length) };
+            PatternBuffer::prepare(input, &mut fixed_encoding)
+        }.or_else(|error| pattern_error(env, pattern, error, native_exception))?;
+
+        if fixed_encoding {
+            options |= FIXED_ENCODING;
+        }
+        let mut engine_options = options & !(FIXED_ENCODING | NO_ENCODING);
+        let encoding = if !explicit_encoding.is_null() {
+            explicit_encoding
+        } else if fixed_encoding && options & NO_ENCODING == 0 {
+            unsafe { nat_rust_string_encoding(pattern) }
+        } else if !unsafe { nat_rust_regexp_pattern_is_ascii(pattern) } {
+            engine_options |= FIXED_ENCODING;
+            unsafe { nat_rust_string_encoding(pattern) }
+        } else {
+            null_mut()
+        };
+
+        let status = unsafe {
+            nat_rust_onig_compile_regexp(env, pattern, prepared.start, prepared.end, engine_options, encoding, native_exception, &mut detail)
+        };
+        let compiled = read_outcome(status, detail)? as *mut c_void;
+        unsafe { state.write(RegexpState { compiled, pattern, options }) };
+        Ok(0)
+    })();
+    unsafe { write_outcome(outcome, payload) }
+}
+
+fn pattern_error<T>(
+    env: *mut c_void, pattern: *mut c_void, error: PatternError, native_exception: *mut c_void,
+) -> RubyResult<T> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_regexp_pattern_error(env, pattern, error, native_exception, &mut detail) };
+    read_outcome(status, detail)?;
+    // The native error adapter always raises.
+    unsafe { abort() }
 }
 
 #[no_mangle]
@@ -258,7 +320,24 @@ unsafe extern "C" fn nat_rust_trace_regexp(
 }
 
 extern "C" {
+    fn abort() -> !;
+    fn malloc(size: usize) -> *mut c_void;
+    fn free(address: *mut c_void);
     fn onig_free(compiled: *mut c_void);
+    fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
+    fn nat_rust_string_length(string: *mut c_void) -> usize;
+    fn nat_rust_string_encoding(string: *mut c_void) -> *mut c_void;
+    fn nat_rust_regexp_snapshot(
+        pattern: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_regexp_pattern_is_ascii(pattern: *mut c_void) -> bool;
+    fn nat_rust_regexp_pattern_error(
+        env: *mut c_void, pattern: *mut c_void, error: PatternError, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_onig_compile_regexp(
+        env: *mut c_void, pattern: *mut c_void, start: *const u8, end: *const u8, options: c_int,
+        encoding: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
     fn nat_rust_regexp_check_initialized(
         env: *mut c_void, pattern: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;

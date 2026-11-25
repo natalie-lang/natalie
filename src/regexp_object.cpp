@@ -7,7 +7,7 @@
 namespace Natalie {
 
 extern "C" void nat_rust_init_regexp(void *) noexcept;
-extern "C" void nat_rust_commit_regexp(void *, regex_t *, const StringObject *, int) noexcept;
+extern "C" Rust::Status nat_rust_compile_regexp(void *, Env *, const StringObject *, int, EncodingObject *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" void nat_rust_drop_regexp(void *) noexcept;
 extern "C" regex_t *nat_rust_regexp_compiled(const void *) noexcept;
 extern "C" const StringObject *nat_rust_regexp_pattern(const void *) noexcept;
@@ -321,7 +321,8 @@ Value RegexpObject::initialize(Env *env, Value pattern, Optional<Value> opts_arg
 
 // Keep these tags in sync with regexp_object.rs.
 enum class PatternError : uint8_t {
-    None,
+    AlreadyInitialized,
+    OutOfMemory,
     UnicodeList,
     UnicodeRange,
     UnicodeEscape,
@@ -329,12 +330,8 @@ enum class PatternError : uint8_t {
     ShortEscape,
 };
 
-extern "C" PatternError nat_rust_prepare_regexp_pattern(const char *, size_t, OnigUChar *, size_t *, bool *) noexcept;
-
 static const char *pattern_error_message(PatternError error) {
     switch (error) {
-    case PatternError::None:
-        return nullptr;
     case PatternError::UnicodeList:
         return "invalid Unicode list";
     case PatternError::UnicodeRange:
@@ -345,60 +342,58 @@ static const char *pattern_error_message(PatternError error) {
         return "invalid hex escape";
     case PatternError::ShortEscape:
         return "too short escape sequence";
+    default:
+        TM_UNREACHABLE();
     }
-    TM_UNREACHABLE();
+}
+
+extern "C" Rust::Status nat_rust_regexp_pattern_error(Env *env, const StringObject *pattern, PatternError error, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        if (error == PatternError::AlreadyInitialized)
+            env->raise("TypeError", "already initialized regexp");
+        if (error == PatternError::OutOfMemory)
+            throw std::bad_alloc {};
+        env->raise("RegexpError", "{}: /{}/", pattern_error_message(error), pattern->string());
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_regexp_snapshot(const StringObject *pattern, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        if (pattern->is_frozen())
+            return reinterpret_cast<uintptr_t>(pattern);
+        auto *snapshot = StringObject::create(*pattern);
+        snapshot->freeze();
+        return reinterpret_cast<uintptr_t>(snapshot);
+    },
+        native_exception, payload);
+}
+
+extern "C" bool nat_rust_regexp_pattern_is_ascii(const StringObject *pattern) noexcept {
+    return pattern->is_ascii_only();
+}
+
+extern "C" Rust::Status nat_rust_onig_compile_regexp(Env *env, const StringObject *pattern, const OnigUChar *start, const OnigUChar *end, int options, EncodingObject *encoding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        regex_t *regex;
+        OnigErrorInfo error;
+        const auto onig_encoding = encoding ? RegexpObject::ruby_encoding_to_onig_encoding(encoding) : ONIG_ENCODING_ASCII;
+        const auto result = onig_new(&regex, start, end, options, onig_encoding, ONIG_SYNTAX_DEFAULT, &error);
+        if (result != ONIG_NORMAL) {
+            OnigUChar message[ONIG_MAX_ERROR_MESSAGE_LEN];
+            onig_error_code_to_str(message, result, &error);
+            env->raise("RegexpError", "{}: /{}/", reinterpret_cast<const char *>(message), pattern->string());
+        }
+        return reinterpret_cast<uintptr_t>(regex);
+    },
+        native_exception, payload);
 }
 
 void RegexpObject::initialize_internal(Env *env, const StringObject *pattern, int options, EncodingObject *encoding) {
-    if (is_initialized())
-        env->raise("TypeError", "already initialized regexp");
-
-    if (!pattern->is_frozen()) {
-        auto *snapshot = StringObject::create(*pattern);
-        snapshot->freeze();
-        pattern = snapshot;
-    }
-    regex_t *regex;
-    OnigErrorInfo einfo;
-
-    bool no_encoding = options & RegexOpts::NoEncoding;
-    bool fixed_encoding = options & RegexOpts::FixedEncoding;
-    auto length = pattern->bytesize();
-    // A one-digit codepoint and its delimiter can expand to a four-byte
-    // hex escape. Reserve one more byte for an unclosed property.
-    std::unique_ptr<OnigUChar[]> prepared { new OnigUChar[length * 2 + 1] };
-    size_t prepared_length;
-    auto error = nat_rust_prepare_regexp_pattern(pattern->c_str(), length, prepared.get(), &prepared_length, &fixed_encoding);
-    if (const auto *message = pattern_error_message(error))
-        env->raise("RegexpError", "{}: /{}/", message, pattern->string());
-
-    if (fixed_encoding)
-        options |= RegexOpts::FixedEncoding;
-    const auto ruby_options = options;
-
-    // FixedEncoding and NoEncoding are not options that Onigmo understands.
-    options &= ~RegexOpts::FixedEncoding;
-    options &= ~RegexOpts::NoEncoding;
-
-    OnigEncoding enc;
-    if (encoding) {
-        enc = ruby_encoding_to_onig_encoding(encoding);
-    } else if (fixed_encoding && !no_encoding) {
-        enc = ruby_encoding_to_onig_encoding(pattern->encoding());
-    } else if (!pattern->is_ascii_only()) {
-        enc = ruby_encoding_to_onig_encoding(pattern->encoding());
-        options |= RegexOpts::FixedEncoding;
-    } else {
-        enc = ONIG_ENCODING_ASCII;
-    }
-    int result = onig_new(&regex, prepared.get(), prepared.get() + prepared_length, options, enc, ONIG_SYNTAX_DEFAULT, &einfo);
-
-    if (result != ONIG_NORMAL) {
-        OnigUChar s[ONIG_MAX_ERROR_MESSAGE_LEN];
-        onig_error_code_to_str(s, result, &einfo);
-        env->raise("RegexpError", "{}: /{}/", reinterpret_cast<const char *>(s), pattern->string());
-    }
-    nat_rust_commit_regexp(m_data, regex, pattern, ruby_options);
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    const auto status = nat_rust_compile_regexp(m_data, env, pattern, options, encoding, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
 }
 
 Value RegexpObject::inspect(Env *env) {
