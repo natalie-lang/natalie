@@ -68,6 +68,8 @@ public:
 
     String original_name() const;
     Method *original_method() const;
+    void mark_alias();
+    bool is_alias() const;
 
     int arity() const { return m_arity; }
 
@@ -87,7 +89,7 @@ public:
 private:
     String m_name {};
     // Capacity and alignment are checked by MethodReferences in Rust.
-    alignas(8) std::byte m_references[48];
+    alignas(8) std::byte m_references[56];
     MethodFnPtr m_fn;
     Block::CheckedFn m_checked_fn { nullptr };
     int m_arity { 0 };

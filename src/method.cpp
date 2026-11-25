@@ -85,6 +85,25 @@ Method *Method::original_method() const {
     return nat_rust_method_original(m_references);
 }
 
+extern "C" void nat_rust_set_method_alias(void *) noexcept;
+extern "C" bool nat_rust_method_references_alias(const void *) noexcept;
+
+void Method::mark_alias() {
+    nat_rust_set_method_alias(m_references);
+}
+
+bool Method::is_alias() const {
+    return nat_rust_method_references_alias(m_references);
+}
+
+extern "C" void nat_rust_mark_method_alias(Method *method) noexcept {
+    method->mark_alias();
+}
+
+extern "C" bool nat_rust_method_is_alias(const Method *method) noexcept {
+    return method->is_alias();
+}
+
 void Method::visit_children(Visitor &visitor) const {
     std::exception_ptr native_exception;
     uint64_t payload = 0;

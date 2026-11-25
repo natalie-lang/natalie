@@ -160,8 +160,10 @@ boundary.
   cache and traces its method cells. Lookups read each table directly in
   Rust, including cache hits. The bridge supplies the lookup lock, ancestor
   links, and the current runtime-wide cache version.
-- Rust resolves aliases to their original body. A copied method can retry
-  `super` from its installed definition when the original anchor is absent.
+- Rust resolves aliases to their original body. As in MRI, `super` from a
+  copied method continues after its installed definition, using the original
+  method's name. It falls back to the original definition when the installed
+  one is not among the receiver's ancestors.
 - Rust checks method visibility and walks ancestor membership for protected
   calls. A missing send carries its denial reason into the handler. Rust
   scopes that reason to the active fiber until the handler returns or exits.

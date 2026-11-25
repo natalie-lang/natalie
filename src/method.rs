@@ -221,9 +221,11 @@ pub(crate) struct MethodReferences {
     env: *mut c_void,
     original: *mut c_void,
     bound_self: Option<Value>,
+    // An alias keeps its original definition's place for super lookup.
+    alias: bool,
 }
 
-const _: () = assert!(core::mem::size_of::<MethodReferences>() <= 48);
+const _: () = assert!(core::mem::size_of::<MethodReferences>() <= 56);
 const _: () = assert!(core::mem::align_of::<MethodReferences>() <= 8);
 
 #[repr(C)]
@@ -252,6 +254,7 @@ pub(crate) unsafe extern "C" fn nat_rust_init_method_references(
             env,
             original: core::ptr::null_mut(),
             bound_self,
+            alias: false,
         })
     };
 }
@@ -262,6 +265,16 @@ pub(crate) unsafe extern "C" fn nat_rust_set_method_env(
     env: *mut c_void,
 ) {
     unsafe { (*references).env = env };
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_set_method_alias(references: *mut MethodReferences) {
+    unsafe { (*references).alias = true };
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_method_references_alias(references: *const MethodReferences) -> bool {
+    unsafe { (*references).alias }
 }
 
 #[no_mangle]
@@ -430,6 +443,7 @@ pub(crate) unsafe extern "C" fn nat_rust_method_arity_matches(
 
 extern "C" {
     fn nat_rust_original_method(method: *const c_void) -> *const c_void;
+    fn nat_rust_method_is_alias(method: *const c_void) -> bool;
     fn nat_rust_lookup_super(
         lookup: *mut c_void,
         original: *const c_void,
@@ -490,24 +504,19 @@ pub(crate) unsafe extern "C" fn nat_rust_resolve_super(
 ) -> Status {
     let original = unsafe { nat_rust_root_method(current) };
     let mut anchor_found = false;
+    // As in MRI, super from an alias continues after the original
+    // definition, and super from a copied method continues after the
+    // installed copy. Both use the original method's name.
+    let alias = unsafe { nat_rust_method_is_alias(current) };
+    let (first, second) = if alias { (original, current) } else { (current, original) };
     let status = unsafe {
-        nat_rust_lookup_super(
-            lookup,
-            original,
-            original,
-            &mut anchor_found,
-            method,
-            native_exception,
-            payload,
-        )
+        nat_rust_lookup_super(lookup, original, first, &mut anchor_found, method, native_exception, payload)
     };
-    // A copied module body can be absent from the receiver's ancestor chain.
-    // Only in that case restart after the installed method.
+    // The preferred anchor can be absent from the receiver's ancestors, as
+    // with a body copied onto another object. Then try the other one.
     if matches!(status, Status::Ok) && !anchor_found && original != current {
         return unsafe {
-            nat_rust_lookup_super(
-                lookup, original, current, &mut anchor_found, method, native_exception, payload,
-            )
+            nat_rust_lookup_super(lookup, original, second, &mut anchor_found, method, native_exception, payload)
         };
     }
     status
