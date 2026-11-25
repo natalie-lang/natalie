@@ -75,31 +75,6 @@ void RegexpObject::visit_children(Visitor &visitor) const {
     Rust::unwrap(status, payload, native_exception);
 }
 
-static StringObject *regexp_stringify(const TM::String &str, const size_t start, const size_t len, StringObject *out) {
-    for (size_t i = start; i < len; i++) {
-        char c = str[i];
-        switch (c) {
-        case '/':
-            out->append("\\/");
-            break;
-        case '\\':
-            if (str[i + 1] == '/') {
-                break;
-            }
-            out->append("\\");
-            if (str[i + 1] == '\\') {
-                out->append("\\");
-                i++;
-            }
-            break;
-        default:
-            out->append_char(c);
-        }
-    }
-
-    return out;
-}
-
 static const auto ruby_encoding_lookup = []() {
     // No constructor with std::initializer_list, use a lambda to make a const value
     auto map = Hashmap<OnigEncoding, Encoding>();
@@ -179,54 +154,13 @@ Value RegexpObject::last_match(Env *env, Optional<Value> ref) {
     return match;
 }
 
+extern "C" Rust::Status nat_rust_regexp_quote(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
 Value RegexpObject::quote(Env *env, Value string) {
-    if (string.is_symbol())
-        string = string.to_s(env);
-    auto str = string.as_string_or_raise(env);
-
-    String out;
-    for (size_t i = 0; i < str->length(); i++) {
-        const char c = str->c_str()[i];
-        switch (c) {
-        case '\\':
-        case '*':
-        case '?':
-        case '{':
-        case '}':
-        case '.':
-        case '+':
-        case '^':
-        case '$':
-        case '[':
-        case ']':
-        case '(':
-        case ')':
-        case '-':
-        case ' ':
-            out.append_char('\\');
-            out.append_char(c);
-            break;
-        case '\n':
-            out.append("\\n");
-            break;
-        case '\r':
-            out.append("\\r");
-            break;
-        case '\f':
-            out.append("\\f");
-            break;
-        case '\t':
-            out.append("\\t");
-            break;
-        default:
-            out.append_char(c);
-        }
-    }
-
-    auto encoding = str->is_ascii_only()
-        ? EncodingObject::get(Encoding::US_ASCII)
-        : str->encoding();
-    return StringObject::create(std::move(out), encoding);
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    const auto status = nat_rust_regexp_quote(env, nat_llvm_pack(string), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value RegexpObject::try_convert(Env *env, Value value) {
@@ -403,19 +337,67 @@ void RegexpObject::initialize_internal(Env *env, const StringObject *pattern, in
     Rust::unwrap(status, payload, native_exception);
 }
 
+extern "C" bool nat_rust_regexp_ascii_compatible(const EncodingObject *encoding) noexcept {
+    return encoding->is_ascii_compatible();
+}
+
+extern "C" bool nat_rust_regexp_quote_uses_ascii_bytes(const EncodingObject *encoding) noexcept {
+    // Dummy encodings expose raw bytes without a character conversion.
+    return encoding->is_ascii_compatible() || encoding->is_dummy();
+}
+
+extern "C" int nat_rust_regexp_quote_character(const StringObject *string, size_t *offset) noexcept {
+    const auto encoding = string->encoding();
+    auto [valid, view] = encoding->next_char(string->string(), offset);
+    if (view.is_empty()) {
+        ++*offset;
+        return -1;
+    }
+    if (!valid)
+        return -1;
+    const auto codepoint = encoding->decode_codepoint(view);
+    const auto ascii = nat_rust_regexp_quote_uses_ascii_bytes(encoding) ? codepoint : encoding->to_unicode_codepoint(codepoint);
+    return ascii >= 0 && ascii < 128 ? ascii : -1;
+}
+
+extern "C" Rust::Status nat_rust_regexp_encode_ascii(const unsigned char *bytes, size_t length, const EncodingObject *encoding, char *out, size_t capacity, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        size_t offset = 0;
+        for (size_t i = 0; i < length; ++i) {
+            const auto encoded = encoding->encode_codepoint(encoding->from_unicode_codepoint(bytes[i]));
+            if (encoded.length() > capacity - offset)
+                throw std::bad_alloc {};
+            memcpy(out + offset, encoded.c_str(), encoded.length());
+            offset += encoded.length();
+        }
+        return offset;
+    },
+        native_exception, payload);
+}
+
+extern "C" bool nat_rust_regexp_valid_group(const regex_t *regexp, const OnigUChar *start, const OnigUChar *end, int options) noexcept {
+    regex_t *inner;
+    OnigErrorInfo error;
+    const auto status = onig_new(&inner, start, end, options, onig_get_encoding(regexp), ONIG_SYNTAX_DEFAULT, &error);
+    if (status != ONIG_NORMAL)
+        return false;
+    onig_free(inner);
+    return true;
+}
+
+extern "C" Rust::Status nat_rust_render_regexp(Env *, const void *, EncodingObject *, bool, std::exception_ptr *, uint64_t *) noexcept;
+
+static Value render_regexp(Env *env, const void *state, EncodingObject *encoding, bool inspect) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    const auto status = nat_rust_render_regexp(env, state, encoding, inspect, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
 Value RegexpObject::inspect(Env *env) {
     if (!is_initialized())
         return KernelModule::inspect(env, this);
-    StringObject *out = StringObject::create("/");
-    auto str = pattern();
-    size_t len = str->length();
-    regexp_stringify(str->string(), 0, len, out);
-    out->append_char('/');
-    if (options() & RegexOpts::MultiLine) out->append_char('m');
-    if (options() & RegexOpts::IgnoreCase) out->append_char('i');
-    if (options() & RegexOpts::Extended) out->append_char('x');
-    if (options() & RegexOpts::NoEncoding) out->append_char('n');
-    return out;
+    return render_regexp(env, m_data, encoding(), true);
 }
 
 Value RegexpObject::eqtilde(Env *env, Value other) {
@@ -501,7 +483,7 @@ extern "C" EncodingObject *nat_rust_regexp_capture_encoding(const RegexpObject *
     return regexp->encoding();
 }
 
-extern "C" Rust::Status nat_rust_regexp_capture_name(const char *bytes, size_t length, EncodingObject *encoding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_regexp_text(const char *bytes, size_t length, EncodingObject *encoding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         return nat_llvm_pack(StringObject::create(bytes, length, encoding));
     },
@@ -557,87 +539,7 @@ Value RegexpObject::source(Env *env) const {
 
 Value RegexpObject::to_s(Env *env) const {
     assert_initialized(env);
-    StringObject *out = StringObject::create("(");
-
-    auto is_m = options() & RegexOpts::MultiLine;
-    auto is_i = options() & RegexOpts::IgnoreCase;
-    auto is_x = options() & RegexOpts::Extended;
-
-    auto str = pattern()->string();
-    size_t len = str.length();
-    size_t start = 0;
-
-    auto maybe_parse_opts = [&]() {
-        if (str[start] == '(' && (start + 1) < len && str[start + 1] == '?' && str[len - 1]) {
-            /*
-            if there is only a single group fully-enclosing the regex, then
-            we won't need to wrap it all in another group to specify the options
-            */
-            bool active = true;
-            size_t i;
-            bool will_be_m = is_m;
-            bool will_be_i = is_i;
-            bool will_be_x = is_x;
-            for (i = start + 2; i < len && str[i] != ':'; i++) {
-                auto c = str[i];
-                switch (c) {
-                case 'm':
-                    will_be_m = active;
-                    break;
-                case 'i':
-                    will_be_i = active;
-                    break;
-                case 'x':
-                    will_be_x = active;
-                    break;
-                case '-':
-                    if (!active) // this means we've already encountered a '-' which is illegal, so we just to append_options;
-                        return;
-                    active = false;
-                    break;
-                default:
-                    return;
-                }
-            }
-            {
-                size_t open_parentheses = 1;
-                // check that the first group is the only top-level group
-                for (size_t j = i; j < len; ++j) {
-                    if (str[j] == ')')
-                        open_parentheses--;
-                    if (str[j] == '(')
-                        open_parentheses++;
-                    if (open_parentheses == 0 && j != (len - 1))
-                        return;
-                }
-            }
-            is_i = will_be_i;
-            is_m = will_be_m;
-            is_x = will_be_x;
-            len--;
-            start = i + 1;
-        }
-    };
-
-    maybe_parse_opts();
-
-    out->append_char('?');
-
-    if (is_m) out->append_char('m');
-    if (is_i) out->append_char('i');
-    if (is_x) out->append_char('x');
-
-    if (!(is_m && is_i && is_x)) out->append_char('-');
-
-    if (!is_m) out->append_char('m');
-    if (!is_i) out->append_char('i');
-    if (!is_x) out->append_char('x');
-
-    out->append_char(':');
-    regexp_stringify(str, start, len, out);
-    out->append_char(')');
-
-    return out;
+    return render_regexp(env, m_data, encoding(), false);
 }
 
 String RegexpObject::dbg_inspect(int indent) const {

@@ -406,6 +406,9 @@ boundary.
 - Rust walks the Onigmo name table and builds the ordered results for
   `Regexp#names` and `Regexp#named_captures`. MatchData shares the names
   path, and checked callbacks carry errors back out of Onigmo.
+- Rust renders `Regexp#inspect`, `Regexp#to_s`, and `Regexp.quote`. The
+  native bridge reads and writes encoded characters and checks scoped
+  option groups with Onigmo when their boundary is ambiguous.
 - Rust selects MatchData groups and builds capture arrays, including slices
   with unmatched groups. `values_at` shares capture lookup and range
   normalization with `[]` and pads ranges in the result array. The native

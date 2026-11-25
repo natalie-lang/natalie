@@ -27,10 +27,16 @@ struct PatternOutput(*mut u8);
 
 impl PatternOutput {
     fn push(&mut self, byte: u8) {
-        // The caller reserves two output bytes per input byte plus one.
+        // The caller reserves room for the largest encoding of its output.
         unsafe {
             self.0.write(byte);
             self.0 = self.0.add(1);
+        }
+    }
+
+    fn append(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.push(byte);
         }
     }
 
@@ -196,17 +202,21 @@ struct PatternBuffer {
 }
 
 impl PatternBuffer {
-    fn prepare(input: &[u8], encoding: &mut PatternEncoding) -> Result<Self, PatternError> {
-        // A one-digit codepoint and its delimiter can expand to a four-byte
-        // hex escape. Reserve one more byte for an unclosed property.
-        let capacity = input.len().checked_mul(2).and_then(|size| size.checked_add(1))
+    fn new(length: usize, factor: usize, extra: usize) -> Result<Self, PatternError> {
+        let capacity = length.checked_mul(factor).and_then(|size| size.checked_add(extra))
             .ok_or(PatternError::OutOfMemory)?;
         let bytes = unsafe { malloc(capacity) }.cast::<u8>();
         if bytes.is_null() {
             return Err(PatternError::OutOfMemory);
         }
-        let mut buffer = Self { start: bytes, end: bytes };
-        let mut output = PatternOutput(bytes);
+        Ok(Self { start: bytes, end: bytes })
+    }
+
+    fn prepare(input: &[u8], encoding: &mut PatternEncoding) -> Result<Self, PatternError> {
+        // A one-digit codepoint and its delimiter can expand to a four-byte
+        // hex escape. Reserve one more byte for an unclosed property.
+        let mut buffer = Self::new(input.len(), 2, 1)?;
+        let mut output = PatternOutput(buffer.start);
         prepare_pattern(input, &mut output, encoding)?;
         buffer.end = output.0;
         Ok(buffer)
@@ -220,8 +230,13 @@ impl Drop for PatternBuffer {
 }
 
 // Keep these bits in sync with RegexOpts in regexp_object.hpp.
+const IGNORE_CASE: c_int = 1;
+const EXTENDED: c_int = 2;
+const MULTILINE: c_int = 4;
 const FIXED_ENCODING: c_int = 16;
 const NO_ENCODING: c_int = 32;
+const DISPLAYED_OPTIONS: c_int = IGNORE_CASE | EXTENDED | MULTILINE;
+const OPTION_LETTERS: [(c_int, u8); 3] = [(MULTILINE, b'm'), (IGNORE_CASE, b'i'), (EXTENDED, b'x')];
 
 // Keep the size and alignment in sync with RegexpObject::m_data.
 #[repr(C)]
@@ -388,7 +403,7 @@ unsafe extern "C" fn collect_capture_name(
         let mut detail = 0;
         let length = (end as usize).wrapping_sub(name as usize);
         let status = unsafe {
-            nat_rust_regexp_capture_name(name, length, table.encoding, table.native_exception, &mut detail)
+            nat_rust_regexp_text(name, length, table.encoding, table.native_exception, &mut detail)
         };
         let name = read_value_outcome(status, detail)?;
         if table.grouped {
@@ -437,6 +452,233 @@ unsafe extern "C" fn nat_rust_regexp_captures(
     unsafe { write_value_outcome(outcome, payload) }
 }
 
+fn finish_text(output: &PatternBuffer, end: *const u8, encoding: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
+    let mut detail = 0;
+    let length = (end as usize).wrapping_sub(output.start as usize);
+    let status = unsafe { nat_rust_regexp_text(output.start, length, encoding, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+fn append_encoded_ascii(
+    output: &mut PatternOutput, bytes: &[u8], encoding: *mut c_void, capacity: usize, native_exception: *mut c_void,
+) -> RubyResult<()> {
+    let mut detail = 0;
+    let status = unsafe {
+        nat_rust_regexp_encode_ascii(bytes.as_ptr(), bytes.len(), encoding, output.0, capacity, native_exception, &mut detail)
+    };
+    let written = read_outcome(status, detail)? as usize;
+    output.0 = unsafe { output.0.add(written) };
+    Ok(())
+}
+
+fn quote_escape(byte: u8) -> Option<u8> {
+    match byte {
+        b'\\' | b'*' | b'?' | b'{' | b'}' | b'.' | b'+' | b'^' | b'$' | b'[' | b']' |
+        b'(' | b')' | b'-' | b' ' | b'#' | b'|' => Some(byte),
+        b'\n' => Some(b'n'),
+        b'\r' => Some(b'r'),
+        b'\x0c' => Some(b'f'),
+        b'\t' => Some(b't'),
+        b'\x0b' => Some(b'v'),
+        _ => None,
+    }
+}
+
+/// # Safety
+///
+/// The caller keeps the argument and environment live and supplies writable outcomes.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_regexp_quote(
+    env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut detail = 0;
+        let status = unsafe { nat_rust_regexp_match_input(env, argument, native_exception, &mut detail) };
+        let string = read_outcome(status, detail)? as *mut c_void;
+        let length = unsafe { nat_rust_string_length(string) };
+        let buffer = PatternBuffer::new(length, 2, 1)
+            .or_else(|error| pattern_error(env, string, error, native_exception))?;
+        let mut output = PatternOutput(buffer.start);
+        let encoding = unsafe { nat_rust_string_encoding(string) };
+        let ascii_bytes = unsafe { nat_rust_regexp_quote_uses_ascii_bytes(encoding) };
+        let mut offset = 0;
+        while offset < length {
+            let start = offset;
+            let bytes = unsafe { nat_rust_string_bytes(string).add(start) };
+            let first = unsafe { bytes.read() };
+            let character = if ascii_bytes && first.is_ascii() {
+                offset = offset.wrapping_add(1);
+                c_int::from(first)
+            } else {
+                unsafe { nat_rust_regexp_quote_character(string, &mut offset) }
+            };
+            let width = offset.wrapping_sub(start);
+            if let Some(escaped) = u8::try_from(character).ok().and_then(quote_escape) {
+                let pair = [b'\\', escaped];
+                if ascii_bytes {
+                    output.append(&pair);
+                } else {
+                    append_encoded_ascii(&mut output, &pair, encoding, width.wrapping_mul(2), native_exception)?;
+                }
+            } else {
+                output.append(unsafe { &*core::ptr::slice_from_raw_parts(bytes, width) });
+            }
+        }
+        let encoding = if unsafe { nat_rust_regexp_pattern_is_ascii(string) } {
+            unsafe { nat_rust_regexp_ascii_encoding(false) }
+        } else {
+            encoding
+        };
+        finish_text(&buffer, output.0, encoding, native_exception)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+fn option_prefix(bytes: &[u8], mut options: c_int) -> Option<(c_int, &[u8], bool)> {
+    let [b'(', b'?', rest @ ..] = bytes else { return None };
+    let mut remaining = rest;
+    let mut enabled = true;
+    let mut seen = false;
+    while let [letter, rest @ ..] = remaining {
+        remaining = rest;
+        let flag = match letter {
+            b'm' => MULTILINE,
+            b'i' => IGNORE_CASE,
+            b'x' => EXTENDED,
+            b'-' if enabled => {
+                enabled = false;
+                continue;
+            }
+            b')' if seen => return Some((options, remaining, false)),
+            b':' => return Some((options, remaining, true)),
+            _ => return None,
+        };
+        seen = true;
+        if enabled {
+            options |= flag;
+        } else {
+            options &= !flag;
+        }
+    }
+    None
+}
+
+fn normalized_options(mut pattern: &[u8], compiled: *mut c_void, mut options: c_int) -> (c_int, &[u8]) {
+    while let Some((candidate, rest, scoped)) = option_prefix(pattern, options) {
+        if scoped {
+            if let [inner @ .., b')'] = rest {
+                // A group cannot end before the last byte unless another
+                // closing parenthesis occurs in the candidate body.
+                if !inner.iter().any(|&byte| byte == b')') {
+                    return (candidate, inner);
+                }
+                let mut encoding = PatternEncoding { fixed: false, non_ascii_unicode: false };
+                if let Ok(prepared) = PatternBuffer::prepare(inner, &mut encoding) {
+                    // Onigmo checks that the inner expression stands on its own,
+                    // including escaped delimiters, classes, and comments.
+                    if unsafe { nat_rust_regexp_valid_group(compiled, prepared.start, prepared.end, candidate & DISPLAYED_OPTIONS) } {
+                        return (candidate, inner);
+                    }
+                }
+            }
+            break;
+        }
+        options = candidate;
+        pattern = rest;
+    }
+    (options, pattern)
+}
+
+fn append_pattern(output: &mut PatternOutput, mut bytes: &[u8], escape_high_bytes: bool) {
+    while let [byte, rest @ ..] = bytes {
+        bytes = rest;
+        match *byte {
+            b'\\' => {
+                output.push(b'\\');
+                if let [escaped, rest @ ..] = bytes {
+                    output.push(*escaped);
+                    bytes = rest;
+                }
+            }
+            b'/' => output.append(b"\\/"),
+            byte if (byte < 0x20 && !matches!(byte, b'\t' | b'\n' | b'\r' | b'\x0b' | b'\x0c'))
+                || byte == 0x7f || (escape_high_bytes && !byte.is_ascii()) => {
+                let digit = |value: u8| {
+                    if value < 10 { b'0'.wrapping_add(value) } else { b'A'.wrapping_add(value.wrapping_sub(10)) }
+                };
+                output.append(&[b'\\', b'x', digit(byte >> 4), digit(byte & 15)]);
+            }
+            byte => output.push(byte),
+        }
+    }
+}
+
+fn append_options(output: &mut PatternOutput, options: c_int, enabled: bool) {
+    for &(flag, letter) in &OPTION_LETTERS {
+        if (options & flag != 0) == enabled {
+            output.push(letter);
+        }
+    }
+}
+
+/// # Safety
+///
+/// The caller supplies an initialized regexp that owns its frozen pattern
+/// and keeps it live while rendering. Both outcome slots are writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_render_regexp(
+    env: *mut c_void, state: *const RegexpState, encoding: *mut c_void, inspect: bool,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let (pattern, compiled, options) = unsafe { ((*state).pattern, (*state).compiled, (*state).options) };
+        let pattern = pattern.cast_mut();
+        let length = unsafe { nat_rust_string_length(pattern) };
+        let buffer = PatternBuffer::new(length, 4, 32)
+            .or_else(|error| pattern_error(env, pattern, error, native_exception))?;
+        let bytes = unsafe { &*core::ptr::slice_from_raw_parts(nat_rust_string_bytes(pattern), length) };
+        let ascii_compatible = unsafe { nat_rust_regexp_ascii_compatible(encoding) };
+        let mut output = PatternOutput(buffer.start);
+        if inspect {
+            output.push(b'/');
+            if ascii_compatible {
+                let binary = unsafe { nat_rust_regexp_ascii_encoding(true) };
+                append_pattern(&mut output, bytes, encoding == binary);
+            } else {
+                output.append(bytes);
+            }
+            output.push(b'/');
+            append_options(&mut output, options, true);
+            if options & NO_ENCODING != 0 { output.push(b'n'); }
+        } else {
+            let (options, pattern) = if ascii_compatible { normalized_options(bytes, compiled, options) } else { (options, bytes) };
+            let mut prefix_bytes = [0; 7];
+            let mut prefix = PatternOutput(prefix_bytes.as_mut_ptr());
+            prefix.append(b"(?");
+            append_options(&mut prefix, options, true);
+            if options & DISPLAYED_OPTIONS != DISPLAYED_OPTIONS {
+                prefix.push(b'-');
+                append_options(&mut prefix, options, false);
+            }
+            prefix.push(b':');
+            let prefix_length = (prefix.0 as usize).wrapping_sub(prefix_bytes.as_ptr() as usize);
+            let prefix = unsafe { &*core::ptr::slice_from_raw_parts(prefix_bytes.as_ptr(), prefix_length) };
+            if ascii_compatible {
+                output.append(prefix);
+                append_pattern(&mut output, pattern, false);
+                output.push(b')');
+            } else {
+                append_encoded_ascii(&mut output, prefix, encoding, 28, native_exception)?;
+                output.append(pattern);
+                append_encoded_ascii(&mut output, b")", encoding, 4, native_exception)?;
+            }
+        }
+        let encoding = if inspect && !ascii_compatible { unsafe { nat_rust_regexp_ascii_encoding(false) } } else { encoding };
+        finish_text(&buffer, output.0, encoding, native_exception)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
 extern "C" {
     fn abort() -> !;
     fn malloc(size: usize) -> *mut c_void;
@@ -449,10 +691,20 @@ extern "C" {
         data: *mut c_void,
     ) -> c_int;
     fn nat_rust_regexp_capture_encoding(owner: *const c_void) -> *mut c_void;
-    fn nat_rust_regexp_capture_name(
+    fn nat_rust_regexp_text(
         bytes: *const u8, length: usize, encoding: *mut c_void,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
+    fn nat_rust_regexp_ascii_compatible(encoding: *mut c_void) -> bool;
+    fn nat_rust_regexp_quote_uses_ascii_bytes(encoding: *mut c_void) -> bool;
+    fn nat_rust_regexp_quote_character(string: *mut c_void, offset: *mut usize) -> c_int;
+    fn nat_rust_regexp_encode_ascii(
+        bytes: *const u8, length: usize, encoding: *mut c_void, output: *mut u8, capacity: usize,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_regexp_valid_group(
+        regexp: *mut c_void, start: *const u8, end: *const u8, options: c_int,
+    ) -> bool;
     fn nat_rust_collect_array_element(
         array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;

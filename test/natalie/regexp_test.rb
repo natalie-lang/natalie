@@ -1,6 +1,41 @@
 require_relative '../spec_helper'
 
 describe 'regexp' do
+  describe 'regexp string rendering' do
+    it 'quotes extended-mode metacharacters and converts objects to strings' do
+      source = Object.new
+      def source.to_str = "a|b#c\v"
+
+      quoted = Regexp.quote(source)
+      quoted.should == 'a\|b\#c\v'
+      Regexp.new("\\A#{quoted}\\z", Regexp::EXTENDED).match?(source.to_str).should == true
+      Regexp.quote('a.b'.encode('UTF-16LE')).should == 'a\.b'.encode('UTF-16LE')
+    end
+
+    it 'quotes raw bytes and retains the encoding for dummy encodings' do
+      input = 'a.bK'.dup.force_encoding('IBM037')
+      quoted = Regexp.quote(input)
+      quoted.bytes.should == 'a\.bK'.bytes
+      quoted.encoding.should == input.encoding
+    end
+
+    it 'normalizes options without mistaking escaped or commented parentheses for a group boundary' do
+      Regexp.new('(?i)(?x)a').to_s.should == '(?ix-m:a)'
+      Regexp.new('(?i:\))').to_s.should == '(?i-mx:\))'
+      Regexp.new("(?x:a # )\nb)").to_s.should == "(?x-mi:a # )\nb)"
+      Regexp.new('(?i:a)|(?m:b)').to_s.should == '(?-mix:(?i:a)|(?m:b))'
+    end
+
+    it 'escapes control bytes and uses the regexp encoding' do
+      regexp = Regexp.new("a\0b")
+      regexp.inspect.should == '/a\x00b/'
+      regexp.to_s.should == '(?-mix:a\x00b)'
+      regexp.inspect.encoding.should == Encoding::US_ASCII
+      regexp.to_s.encoding.should == Encoding::US_ASCII
+      /é/.inspect.encoding.should == Encoding::UTF_8
+    end
+  end
+
   describe 'named capture metadata' do
     it 'returns names and group indices in capture order with their expected encodings' do
       regexp = /(?<é>a)(?<z>b)(?<é>c)(?<a>d)/
