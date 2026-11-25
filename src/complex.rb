@@ -16,11 +16,7 @@ class Complex
   end
 
   def to_f
-    imaginary = self.imaginary
-
-    if (imaginary.is_a?(Float) && imaginary == 0.0) || (imaginary.respond_to?(:to_f) && imaginary.to_f != 0.0)
-      raise RangeError, "can't convert #{self.inspect} to Float"
-    end
+    raise RangeError, "can't convert #{self} into Float" unless _exact_zero?(self.imaginary)
 
     self.real.to_f
   end
@@ -346,6 +342,6 @@ class Complex
   end
 
   def _exact_zero?(obj)
-    not imaginary.is_a?(Float) and _zero?(imaginary)
+    not obj.is_a?(Float) and _zero?(obj)
   end
 end

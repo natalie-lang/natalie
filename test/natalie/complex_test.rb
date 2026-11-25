@@ -38,6 +38,12 @@ describe 'complex' do
     (Complex(3, 2) / Complex(4, 1)).should eql(Complex(14 / 17r, 5 / 17r))
   end
 
+  it 'requires an exact zero imaginary component for Float conversion' do
+    value = Complex(2, Rational(1, 1 << 1500))
+    -> { value.to_f }.should raise_error(RangeError)
+    Complex(2, Rational(0)).to_f.should eql(2.0)
+  end
+
   it 'does not have Comparable mixin more than once' do
     Complex.ancestors.count(Comparable).should == 1
   end
