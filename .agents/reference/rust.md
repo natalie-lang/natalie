@@ -348,6 +348,10 @@ boundary.
   and enumerates symbols for Ruby and the collector. Rust classifies names
   when inserting a symbol. The native bridge allocates symbol cells and
   serializes interning with the GC lock.
+- Rust compares Symbol names by byte and formats bare and quoted names.
+  `Symbol#name` caches the frozen String on its original symbol under the
+  GC lock, preserving the symbol's encoding. The bridge allocates and
+  traces the String.
 - Rust owns the symbol-keyed global variable table and handles lookup,
   assignment, aliasing, listing, and tracing. Aliases share a Rust payload
   inside a GC cell. Rust stores its value and read-only state, selects

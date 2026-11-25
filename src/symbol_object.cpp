@@ -59,27 +59,53 @@ void SymbolObject::visit_all_symbols(Visitor &visitor) {
     Rust::unwrap(status, payload, native_exception);
 }
 
-StringObject *SymbolObject::to_s(Env *env) {
-    StringObject *result = nullptr;
-    if (m_encoding == nullptr) {
-        result = StringObject::create(m_name);
-    } else {
-        result = StringObject::create(m_name, m_encoding);
-    }
-    result->set_chilled(StringObject::Chilled::Symbol);
-    return result;
+// Keep this C ABI enum in sync with SymbolString in symbol_object.rs.
+enum class SymbolString : uint8_t {
+    Chilled,
+    Frozen,
+    QuoteSource,
+};
+
+extern "C" const char *nat_rust_symbol_bytes(const SymbolObject *symbol, size_t *length) noexcept {
+    *length = symbol->string().size();
+    return symbol->string().c_str();
+}
+
+extern "C" bool nat_rust_symbol_needs_quotes(const SymbolObject *symbol) noexcept {
+    return symbol->is_invalid_name();
+}
+
+extern "C" Rust::Status nat_rust_create_symbol_string(const SymbolObject *symbol, SymbolString kind, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto *encoding = kind == SymbolString::QuoteSource ? nullptr : symbol->encoding(nullptr);
+        auto *string = encoding ? StringObject::create(symbol->string(), encoding) : StringObject::create(symbol->string());
+        if (kind == SymbolString::Chilled)
+            string->set_chilled(StringObject::Chilled::Symbol);
+        else if (kind == SymbolString::Frozen)
+            string->freeze();
+        return nat_llvm_pack(string);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_symbol_to_s(const SymbolObject *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_symbol_inspect(Env *, const SymbolObject *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_symbol_name(const SymbolObject *, StringObject **, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" uint64_t nat_rust_compare_symbols(const SymbolObject *, uint64_t) noexcept;
+extern "C" bool nat_rust_symbol_is_empty(const SymbolObject *) noexcept;
+
+StringObject *SymbolObject::to_s(Env *) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_symbol_to_s(this, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_string();
 }
 
 StringObject *SymbolObject::inspect(Env *env) {
-    StringObject *string = StringObject::create(":");
-
-    if (is_invalid_name()) {
-        auto quoted = StringObject::create(m_name)->inspect(env);
-        string->append(quoted);
-    } else {
-        string->append(m_name);
-    }
-    return string;
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_symbol_inspect(env, this, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_string();
 }
 
 String SymbolObject::dbg_inspect(int indent) const {
@@ -150,10 +176,12 @@ Value SymbolObject::to_proc_block_fn(Env *env, Value self_value, Args &&args, Bl
     return receiver.public_send(env, name_obj, std::move(args));
 }
 
-Value SymbolObject::cmp(Env *env, Value other_value) {
-    if (!other_value.is_symbol()) return Value::nil();
-    SymbolObject *other = other_value.as_symbol();
-    return Value::integer(m_name.cmp(other->m_name));
+Value SymbolObject::cmp(Env *, Value other) {
+    return nat_llvm_unpack(nat_rust_compare_symbols(this, nat_llvm_pack(other)));
+}
+
+bool SymbolObject::is_empty() {
+    return nat_rust_symbol_is_empty(this);
 }
 
 bool SymbolObject::start_with(Env *env, Args &&args) {
@@ -178,14 +206,14 @@ bool SymbolObject::has_match(Env *env, Value other, Optional<Value> start) const
     return other.as_regexp()->has_match(env, name(env), start);
 }
 
-Value SymbolObject::name(Env *env) const {
-    SymbolObject *symbol = intern(m_name);
-    if (!symbol->m_string) {
-        symbol->m_string = symbol->to_s(env);
-        symbol->m_string->freeze();
-    }
-    return symbol->m_string;
+Value SymbolObject::name(Env *) const {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_symbol_name(this, &m_string, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
+
 Value SymbolObject::ref(Env *env, Value index_obj, Optional<Value> length_obj) {
     // The next line worked in nearly every case, except it did not set `$~`
     // return to_s(env).send(env, intern("[]"), { index_obj, length_obj });

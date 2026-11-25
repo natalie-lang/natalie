@@ -2454,7 +2454,7 @@ extern "C" {
     ) -> Status;
 }
 
-fn byte_order(left: *const u8, left_len: usize, right: *const u8, right_len: usize) -> Ordering {
+pub(crate) fn byte_order(left: *const u8, left_len: usize, right: *const u8, right_len: usize) -> Ordering {
     let length = left_len.min(right_len);
     if length != 0 {
         let difference = unsafe { memcmp(left.cast(), right.cast(), length) };
@@ -2472,7 +2472,7 @@ fn string_byte_order(left: *mut c_void, right: *mut c_void) -> Ordering {
     }
 }
 
-fn ordering_value(order: Ordering) -> Value {
+pub(crate) fn ordering_value(order: Ordering) -> Value {
     match order {
         Ordering::Less => Value::NEGATIVE_ONE,
         Ordering::Equal => Value::from_fixnum(0),
@@ -4112,75 +4112,79 @@ fn quote_next(source: *mut c_void, offset: &mut usize, length: usize, decode: bo
 unsafe extern "C" fn nat_rust_quote_string(
     env: *mut c_void, source: *mut c_void, dump: bool, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
-    let outcome = (|| {
-        let length = unsafe { nat_rust_string_length(source) };
-        let encoding = unsafe { nat_rust_string_encoding(source) };
-        let flags = unsafe { nat_rust_quote_encoding_flags(encoding) };
-        let suffix = dump && flags & QUOTE_ASCII_COMPATIBLE == 0;
-        let target_encoding = if !dump {
-            unsafe { nat_rust_inspect_encoding() }
-        } else if suffix {
-            unsafe { nat_rust_dump_binary_encoding() }
-        } else {
-            encoding
-        };
-        let (result, _) = allocate_sized_string(0, target_encoding, native_exception)?;
-        let output = QuotedOutput { env, string: result.to_bits() as *mut c_void, native_exception };
-        output.append(b"\"")?;
-        let dummy = !dump && flags & QUOTE_DUMMY != 0;
-        let decode = !dump || flags & QUOTE_UTF8 != 0;
-        let ascii_compatible = flags & QUOTE_ASCII_COMPATIBLE != 0;
-        let mut offset = 0;
-        let mut run_start = 0;
-        while offset < length {
-            let begin = offset;
-            let codepoint = quote_next(source, &mut offset, length, decode, ascii_compatible);
-            let Some(codepoint) = codepoint else {
-                output.span(source, run_start, begin)?;
-                let mut invalid = begin;
-                while invalid < offset {
-                    let byte = unsafe { nat_rust_string_bytes(source).add(invalid).read() };
-                    output.hex_escape(u32::from(byte), false)?;
-                    invalid = invalid.wrapping_add(1);
-                }
-                run_start = offset;
-                continue;
-            };
-            let mut next = offset;
-            let interpolation = codepoint == u32::from(b'#') && !dummy
-                && matches!(quote_next(source, &mut next, length, decode, ascii_compatible), Some(36 | 64 | 123));
-            let escaped = escape_control(codepoint).or_else(|| {
-                (!dummy && (matches!(codepoint, 34 | 92) || interpolation)).then_some(codepoint as u8)
-            });
-            let ascii_literal = !dummy && (32..127).contains(&codepoint);
-            let same_encoding_literal = !ascii_literal && !dump && !dummy && encoding == target_encoding
-                && unsafe { nat_rust_quote_printable(encoding, codepoint) };
-            if escaped.is_none() && ((ascii_literal && offset.wrapping_sub(begin) == 1) || same_encoding_literal) {
-                continue;
-            }
+    let outcome = quote_string(env, source, dump, native_exception);
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+pub(crate) fn quote_string(
+    env: *mut c_void, source: *mut c_void, dump: bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let length = unsafe { nat_rust_string_length(source) };
+    let encoding = unsafe { nat_rust_string_encoding(source) };
+    let flags = unsafe { nat_rust_quote_encoding_flags(encoding) };
+    let suffix = dump && flags & QUOTE_ASCII_COMPATIBLE == 0;
+    let target_encoding = if !dump {
+        unsafe { nat_rust_inspect_encoding() }
+    } else if suffix {
+        unsafe { nat_rust_dump_binary_encoding() }
+    } else {
+        encoding
+    };
+    let (result, _) = allocate_sized_string(0, target_encoding, native_exception)?;
+    let output = QuotedOutput { env, string: result.to_bits() as *mut c_void, native_exception };
+    output.append(b"\"")?;
+    let dummy = !dump && flags & QUOTE_DUMMY != 0;
+    let decode = !dump || flags & QUOTE_UTF8 != 0;
+    let ascii_compatible = flags & QUOTE_ASCII_COMPATIBLE != 0;
+    let mut offset = 0;
+    let mut run_start = 0;
+    while offset < length {
+        let begin = offset;
+        let codepoint = quote_next(source, &mut offset, length, decode, ascii_compatible);
+        let Some(codepoint) = codepoint else {
             output.span(source, run_start, begin)?;
-            if let Some(escape) = escaped {
-                output.append(&[b'\\', escape])?;
-            } else if ascii_literal {
-                output.append(&[codepoint as u8])?;
-            } else {
-                let unicode = flags & QUOTE_UNICODE != 0 && (!dump || flags & QUOTE_UTF8 != 0 && codepoint >= 128);
-                output.hex_escape(codepoint, unicode)?;
+            let mut invalid = begin;
+            while invalid < offset {
+                let byte = unsafe { nat_rust_string_bytes(source).add(invalid).read() };
+                output.hex_escape(u32::from(byte), false)?;
+                invalid = invalid.wrapping_add(1);
             }
             run_start = offset;
+            continue;
+        };
+        let mut next = offset;
+        let interpolation = codepoint == u32::from(b'#') && !dummy
+            && matches!(quote_next(source, &mut next, length, decode, ascii_compatible), Some(36 | 64 | 123));
+        let escaped = escape_control(codepoint).or_else(|| {
+            (!dummy && (matches!(codepoint, 34 | 92) || interpolation)).then_some(codepoint as u8)
+        });
+        let ascii_literal = !dummy && (32..127).contains(&codepoint);
+        let same_encoding_literal = !ascii_literal && !dump && !dummy && encoding == target_encoding
+            && unsafe { nat_rust_quote_printable(encoding, codepoint) };
+        if escaped.is_none() && ((ascii_literal && offset.wrapping_sub(begin) == 1) || same_encoding_literal) {
+            continue;
         }
-        output.span(source, run_start, length)?;
-        output.append(b"\"")?;
-        if suffix {
-            let mut size = 0;
-            let name = unsafe { nat_rust_quote_encoding_name(encoding, &mut size) };
-            output.append(b".dup.force_encoding(\"")?;
-            output.append_bytes(name, size)?;
-            output.append(b"\")")?;
+        output.span(source, run_start, begin)?;
+        if let Some(escape) = escaped {
+            output.append(&[b'\\', escape])?;
+        } else if ascii_literal {
+            output.append(&[codepoint as u8])?;
+        } else {
+            let unicode = flags & QUOTE_UNICODE != 0 && (!dump || flags & QUOTE_UTF8 != 0 && codepoint >= 128);
+            output.hex_escape(codepoint, unicode)?;
         }
-        Ok(result)
-    })();
-    unsafe { write_value_outcome(outcome, payload) }
+        run_start = offset;
+    }
+    output.span(source, run_start, length)?;
+    output.append(b"\"")?;
+    if suffix {
+        let mut size = 0;
+        let name = unsafe { nat_rust_quote_encoding_name(encoding, &mut size) };
+        output.append(b".dup.force_encoding(\"")?;
+        output.append_bytes(name, size)?;
+        output.append(b"\")")?;
+    }
+    Ok(result)
 }
 
 /// # Safety

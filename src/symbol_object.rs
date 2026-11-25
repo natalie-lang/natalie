@@ -1,5 +1,7 @@
 use crate::{
-    array_object::ArrayHandle, nat_rust_append_symbol, nat_rust_visit_cell, read_outcome,
+    array_object::ArrayHandle, format_append, format_start, nat_rust_append_symbol, nat_rust_visit_cell,
+    object::{nat_rust_value_type, SYMBOL}, read_outcome, read_value_outcome,
+    string_object::{byte_order, ordering_value, quote_string},
     value::identity_hash, write_value_outcome, RubyResult, Status, Value,
 };
 use core::ffi::{c_int, c_void};
@@ -278,4 +280,112 @@ pub(crate) unsafe extern "C" fn nat_rust_visit_symbols(
         index = index.wrapping_add(1);
     }
     Status::Ok
+}
+
+// Keep this in sync with SymbolString in symbol_object.cpp.
+#[repr(u8)]
+enum SymbolString {
+    Chilled,
+    Frozen,
+    QuoteSource,
+}
+
+extern "C" {
+    fn nat_rust_symbol_bytes(symbol: *const c_void, length: *mut usize) -> *const u8;
+    fn nat_rust_symbol_needs_quotes(symbol: *const c_void) -> bool;
+    fn nat_rust_create_symbol_string(
+        symbol: *const c_void, kind: SymbolString, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_append_string_bytes(
+        output: *mut c_void, bytes: *const u8, length: usize, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+fn create_string(symbol: *const c_void, kind: SymbolString, native_exception: *mut c_void) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_create_symbol_string(symbol, kind, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+/// # Safety
+///
+/// The symbol must be live and both outcome slots must be writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_symbol_to_s(
+    symbol: *const c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(create_string(symbol, SymbolString::Chilled, native_exception), payload) }
+}
+
+/// # Safety
+///
+/// The symbol and its cache slot must be live, both outcome slots must be
+/// writable, and the caller must hold the GC lock.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_symbol_name(
+    symbol: *const c_void, cache: *mut *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let current = unsafe { cache.read() };
+        if !current.is_null() {
+            return Ok(Value::from_bits(current as u64));
+        }
+
+        let name = create_string(symbol, SymbolString::Frozen, native_exception)?;
+        unsafe { cache.write(name.to_bits() as *mut c_void) };
+        Ok(name)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// The environment and symbol must be live and both outcome slots writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_symbol_inspect(
+    env: *mut c_void, symbol: *const c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let result = format_start(c":", native_exception)?;
+        if unsafe { nat_rust_symbol_needs_quotes(symbol) } {
+            let source = create_string(symbol, SymbolString::QuoteSource, native_exception)?;
+            let quoted = quote_string(env, source.to_bits() as *mut c_void, false, native_exception)?;
+            format_append(result, quoted, c"", native_exception)?;
+        } else {
+            let mut length = 0;
+            let bytes = unsafe { nat_rust_symbol_bytes(symbol, &mut length) };
+            let mut detail = 0;
+            let status = unsafe {
+                nat_rust_append_string_bytes(result.to_bits() as *mut c_void, bytes, length, native_exception, &mut detail)
+            };
+            read_outcome(status, detail)?;
+        }
+        Ok(result)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// The symbol and any heap object referenced by the argument must be live.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_compare_symbols(symbol: *const c_void, other: Value) -> Value {
+    if unsafe { nat_rust_value_type(other) } != SYMBOL {
+        return Value::NIL;
+    }
+    let mut left_len = 0;
+    let mut right_len = 0;
+    let left = unsafe { nat_rust_symbol_bytes(symbol, &mut left_len) };
+    let right = unsafe { nat_rust_symbol_bytes(other.to_bits() as *const c_void, &mut right_len) };
+    ordering_value(byte_order(left, left_len, right, right_len))
+}
+
+/// # Safety
+///
+/// The symbol must be live.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_symbol_is_empty(symbol: *const c_void) -> bool {
+    let mut length = 0;
+    unsafe { nat_rust_symbol_bytes(symbol, &mut length) };
+    length == 0
 }

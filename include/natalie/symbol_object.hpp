@@ -61,9 +61,7 @@ public:
     bool is_cvar_name() const { return m_type == NameType::CVar; }
     bool is_invalid_name() const { return m_type == NameType::Invalid; }
 
-    bool is_empty() {
-        return m_name.is_empty();
-    }
+    bool is_empty();
 
     bool end_with(Env *, Args &&);
     bool start_with(Env *, Args &&);
@@ -108,7 +106,7 @@ private:
 
     const TM::String m_name {};
 
-    StringObject *m_string = nullptr;
+    mutable StringObject *m_string = nullptr;
     EncodingObject *m_encoding = nullptr;
     const NameType m_type;
 };

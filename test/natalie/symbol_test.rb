@@ -59,6 +59,25 @@ describe 'symbol' do
     end
   end
 
+  describe '#name' do
+    it 'preserves the encoding of each symbol when the name bytes match' do
+      bytes = "\xE9".b
+      binary = bytes.to_sym
+      latin1 = bytes.dup.force_encoding(Encoding::ISO_8859_1).to_sym
+      binary.name.encoding.should == Encoding::BINARY
+      latin1.name.encoding.should == Encoding::ISO_8859_1
+    end
+
+    it 'retains the frozen name across collection' do
+      symbol = :retained_symbol_name_for_gc
+      name_id = symbol.name.object_id
+      GC.start
+      symbol.name.object_id.should == name_id
+      symbol.name.should.frozen?
+      symbol.to_s.should_not.frozen?
+    end
+  end
+
   describe '#to_s' do
     it 'returns the symbol as a string' do
       :foo.to_s.should == 'foo'
