@@ -89,17 +89,6 @@ extern "C" Status nat_rust_box_complex(uint64_t real, uint64_t imaginary, std::e
         native_exception, payload);
 }
 
-extern "C" bool nat_rust_read_complex(uint64_t value, uint64_t *real, uint64_t *imaginary) noexcept {
-    auto object = nat_llvm_unpack(value);
-    if (!object.is_complex())
-        return false;
-
-    auto *complex = object.as_complex();
-    *real = nat_llvm_pack(complex->real());
-    *imaginary = nat_llvm_pack(complex->imaginary());
-    return true;
-}
-
 extern "C" bool nat_rust_value_is_string(uint64_t value) noexcept {
     return nat_llvm_unpack(value).is_string();
 }

@@ -26,6 +26,14 @@ describe 'complex' do
     r.imaginary.should == 3
   end
 
+  it 'retains both components across garbage collection' do
+    value = Fiber.new { Complex(Rational(1, (1 << 140) + 1), -(1 << 150)) }.resume
+    3.times { GC.start }
+    value.real.should eql(Rational(1, (1 << 140) + 1))
+    value.imaginary.should eql(-(1 << 150))
+    value.imag.should eql(value.imaginary)
+  end
+
   it 'does not have Comparable mixin more than once' do
     Complex.ancestors.count(Comparable).should == 1
   end

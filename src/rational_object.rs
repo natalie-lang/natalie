@@ -1,5 +1,5 @@
 use crate::{
-    array_object::array_pair, box_complex, box_rational, complex_parts,
+    array_object::array_pair, box_complex, box_rational, complex_object::complex_parts,
     float_object::{box_float, float_operand, float_power_numbers, FloatOperation},
     integer_methods::{
         compare_integers, fixnum_if_in_range, greatest_common_divisor, has_terminating_decimal, integer_error, integer_ratio_to_float, integral_power, is_integer,

@@ -462,6 +462,7 @@ file 'build/rust_runtime.rs.o' => %w[
        src/bsearch.rs
        src/class_object.rs
        src/class_variables.rs
+       src/complex_object.rs
        src/constant.rs
        src/env.rs
        src/enumerator/arithmetic_sequence_object.rs

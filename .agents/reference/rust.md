@@ -585,6 +585,9 @@ boundary.
 - A Rational cell holds an inline Rust payload for the immutable
   numerator and denominator. Rust initializes, copies, and traces both
   values, and rounding reads them directly from the receiver.
+- Complex cells use inline Rust storage for their real and imaginary
+  components. Rust initializes, copies, and traces the fields, and both
+  the checked accessors and Rational coercion read the same payload.
 - Integer string conversion and inspection render tagged values and bignum
   magnitudes in Rust. Power-of-two radices group bits directly. Other
   radices divide a scratch copy into multi-digit chunks, preserving zeros
