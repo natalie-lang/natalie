@@ -715,10 +715,7 @@ Value KernelModule::Rational(Env *env, Value x, Optional<Value> y_arg, bool exce
 }
 
 RationalObject *KernelModule::Rational(Env *env, class Integer x, class Integer y) {
-    auto gcd = IntegerMethods::gcd(env, x, y).integer();
-    class Integer numerator = x / gcd;
-    class Integer denominator = y / gcd;
-    return RationalObject::create(env, numerator, denominator);
+    return RationalObject::create(env, x, y);
 }
 
 Value KernelModule::sleep(Env *env, Optional<Value> length_arg) {
