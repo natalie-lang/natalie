@@ -1,10 +1,10 @@
 use crate::{
-    args::Args, array_object::{singleton_array, ArrayHandle}, box_complex, box_rational,
+    args::{nat_rust_argument_value, Args, ArgsSource}, array_object::{singleton_array, ArrayHandle}, box_complex, box_rational,
     complex_object::complex_parts,
     float_object::{box_float, float_operand, float_to_integer, float_to_rational},
     integer_methods::{integer_float, integer_ratio_to_float, is_integer},
     rational_object::{divide_rational_parts, integer_or_rational_parts, rational_parts},
-    read_global, responds_to, send_operation, send_with_arguments, send_without_arguments, top_level_constant,
+    read_global, responds_to, send_frame, send_operation, send_with_arguments, send_without_arguments, top_level_constant,
     string_object::{parse_complex, parse_float, parse_integer, parse_rational},
     env::{caller_environment, current_exception, has_catch, raise_prepared},
     module_object::{define_copied_method, define_method_name, nat_rust_read_method_body, MethodBodyKind},
@@ -1007,6 +1007,83 @@ pub(crate) unsafe extern "C" fn nat_rust_kernel_exit(
             .and_then(|handlers| send_without_arguments(env, handlers, c"clear", native_exception))
             .and_then(|_| kernel_exit(env, argument, native_exception)),
         KernelExit::Abort => kernel_abort(env, argument, native_exception),
+    };
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+extern "C" {
+    fn nat_rust_collect_array_element(array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+}
+
+fn push_element(array: Value, value: Value, native_exception: *mut c_void) -> RubyResult<()> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_collect_array_element(array, value, native_exception, &mut detail) };
+    read_outcome(status, detail).map(|_| ())
+}
+
+unsafe fn kernel_p(env: *mut c_void, args: *const c_void, native_exception: *mut c_void) -> RubyResult<Value> {
+    let count = unsafe { Args::count(args) };
+    if count == 0 {
+        return Ok(Value::NIL);
+    }
+    let stdout = read_global(env, c"$stdout", native_exception)?;
+    if count == 1 {
+        let value = unsafe { nat_rust_argument_value(args, 0) };
+        let inspected = send_without_arguments(env, value, c"inspect", native_exception)?;
+        send_with_arguments(env, stdout, c"puts", &[inspected], native_exception)?;
+        return Ok(value);
+    }
+    let (_, result) = ArrayHandle::create(count, native_exception)?;
+    let (_, lines) = ArrayHandle::create(count, native_exception)?;
+    let mut index = 0;
+    while index < count {
+        let value = unsafe { nat_rust_argument_value(args, index) };
+        push_element(result, value, native_exception)?;
+        let inspected = send_without_arguments(env, value, c"inspect", native_exception)?;
+        push_element(lines, inspected, native_exception)?;
+        index = index.wrapping_add(1);
+    }
+    let frame = unsafe { Args::push(&ArgsSource::array(lines), count, false, native_exception) }?;
+    send_frame(env, stdout, c"puts", &frame, native_exception)?;
+    Ok(result)
+}
+
+unsafe fn kernel_write(env: *mut c_void, args: *const c_void, puts: bool, native_exception: *mut c_void) -> RubyResult<Value> {
+    let stdout = read_global(env, c"$stdout", native_exception)?;
+    if puts {
+        let frame = unsafe { Args::copy_window(args, None, native_exception) }?;
+        return send_frame(env, stdout, c"puts", &frame, native_exception);
+    }
+    if unsafe { Args::count(args) } == 0 {
+        let line = read_global(env, c"$_", native_exception)?;
+        return send_with_arguments(env, stdout, c"write", &[line], native_exception);
+    }
+    // NATFIXME: Kernel#print should call IO#print once that no longer crashes.
+    let frame = unsafe { Args::copy_window(args, None, native_exception) }?;
+    send_frame(env, stdout, c"write", &frame, native_exception)
+}
+
+// Keep these tags in sync with kernel_module.cpp.
+#[repr(u8)]
+#[allow(dead_code)] // The native binding selects the operation.
+pub(crate) enum KernelOutput {
+    P,
+    Print,
+    Puts,
+}
+
+/// # Safety
+///
+/// The environment and native argument frame stay live across Ruby calls.
+/// Both outcome slots must be writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_kernel_output(
+    env: *mut c_void, operation: KernelOutput, args: *const c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = match operation {
+        KernelOutput::P => unsafe { kernel_p(env, args, native_exception) },
+        KernelOutput::Print => unsafe { kernel_write(env, args, false, native_exception) },
+        KernelOutput::Puts => unsafe { kernel_write(env, args, true, native_exception) },
     };
     unsafe { write_value_outcome(outcome, payload) }
 }

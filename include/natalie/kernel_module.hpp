@@ -39,10 +39,10 @@ public:
     static Value global_variables(Env *env);
     static Rust::Status Hash_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value lambda(Env *env, Block *block);
-    static Value p(Env *env, Args &&args);
-    static Value print(Env *env, Args &&args);
+    static Rust::Status p_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status print_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value proc(Env *env, Block *block);
-    static Value puts(Env *env, Args &&args);
+    static Rust::Status puts_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status raise_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status Rational_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value sleep(Env *env, Optional<Value> length);

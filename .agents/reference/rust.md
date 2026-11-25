@@ -927,6 +927,9 @@ boundary.
   `Process` module functions. It converts the status with `to_int`, clears
   the at-exit handlers for `exit!`, and writes the abort message to
   `$stderr` before raising.
+- `Kernel#p`, `print`, and `puts` send to `$stdout` from Rust. Rust forwards
+  the native argument window, including a keyword hash, and stages inspected
+  values for `p` in a Ruby array before pushing them as one frame.
 - Use `RubyResult` for Rust operations that can raise or exit non-locally. Use
   `?` to propagate an exit and match it when the Ruby operation should handle
   it. The shared C++ capture helper turns exceptions into a status and payload

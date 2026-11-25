@@ -330,6 +330,10 @@ pub(crate) struct ArgsSource {
 }
 
 impl ArgsSource {
+    pub(crate) fn array(array: Value) -> Self {
+        Self { kind: ArgsSourceKind::Array, data: array.to_bits() as *const c_void, offset: 0 }
+    }
+
     pub(crate) fn tagged(values: &[Value]) -> Self {
         Self {
             kind: ArgsSourceKind::Tagged,
@@ -414,6 +418,15 @@ impl Args {
             Self::copy_stack_window(offset.wrapping_add(1), len.wrapping_sub(1), has_keywords && len > 1, None, native_exception)
         }?;
         Ok(Some((first, tail)))
+    }
+
+    /// # Safety
+    ///
+    /// The native frame must be live.
+    pub(crate) unsafe fn count(args: *const c_void) -> usize {
+        let mut offset = 0;
+        let mut has_keywords = false;
+        unsafe { nat_rust_argument_window(args, &mut offset, &mut has_keywords) }
     }
 
     unsafe fn copy_stack_window(

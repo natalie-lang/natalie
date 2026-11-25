@@ -322,6 +322,17 @@ pub(crate) fn send_with_arguments(
     }
 }
 
+pub(crate) fn send_frame(
+    env: *mut c_void, receiver: Value, method: &CStr, frame: &Args, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let name = value::intern_method_name(method, native_exception)?;
+    unsafe {
+        value::forward_send(
+            env, receiver, name.to_bits() as *mut c_void, frame, core::ptr::null_mut(), false, native_exception,
+        )
+    }
+}
+
 pub(crate) fn top_level_constant(env: *mut c_void, name: &CStr, native_exception: *mut c_void) -> RubyResult<Value> {
     let mut detail = 0;
     let status = unsafe { nat_rust_top_level_constant(env, name.as_ptr(), native_exception, &mut detail) };

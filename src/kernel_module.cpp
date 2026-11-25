@@ -416,33 +416,25 @@ Value KernelModule::lambda(Env *env, Block *block) {
     }
 }
 
-Value KernelModule::p(Env *env, Args &&args) {
-    if (args.size() == 0) {
-        return Value::nil();
-    } else if (args.size() == 1) {
-        Value arg = args[0].send(env, "inspect"_s);
-        puts(env, { arg });
-        return args[0];
-    } else {
-        ArrayObject *result = ArrayObject::create(args.size());
-        Vector<Value> puts_args(args.size());
-        for (size_t i = 0; i < args.size(); i++) {
-            result->push(args[i]);
-            puts_args.push(args[i].send(env, "inspect"_s));
-        }
-        puts(env, std::move(puts_args));
-        return result;
-    }
+// Keep these tags in sync with KernelOutput in kernel_module.rs.
+enum class KernelOutput : uint8_t {
+    P,
+    Print,
+    Puts,
+};
+
+extern "C" Rust::Status nat_rust_kernel_output(Env *, KernelOutput, const Args *, std::exception_ptr *, uint64_t *) noexcept;
+
+Rust::Status KernelModule::p_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return nat_rust_kernel_output(env, KernelOutput::P, &args, native_exception, payload);
 }
 
-Value KernelModule::print(Env *env, Args &&args) {
-    auto _stdout = env->global_get("$stdout"_s);
-    if (args.size() == 0)
-        return _stdout.send(env, "write"_s, Args { env->global_get("$_"_s) });
-    // NATFIXME: Kernel.print should actually call IO.print and not
-    // IO.write, but for now using IO.print causes crashes.
-    // return _stdout.send(env, "print"_s, args);
-    return _stdout.send(env, "write"_s, std::move(args));
+Rust::Status KernelModule::print_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return nat_rust_kernel_output(env, KernelOutput::Print, &args, native_exception, payload);
+}
+
+Rust::Status KernelModule::puts_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return nat_rust_kernel_output(env, KernelOutput::Puts, &args, native_exception, payload);
 }
 
 Value KernelModule::proc(Env *env, Block *block) {
@@ -450,11 +442,6 @@ Value KernelModule::proc(Env *env, Block *block) {
         return ProcObject::create(block);
     else
         env->raise("ArgumentError", "tried to create Proc object without a block");
-}
-
-Value KernelModule::puts(Env *env, Args &&args) {
-    auto _stdout = env->global_get("$stdout"_s);
-    return _stdout.send(env, "puts"_s, std::move(args));
 }
 
 extern "C" Rust::Status nat_rust_kernel_raise(Env *, Args *, std::exception_ptr *, uint64_t *) noexcept;
