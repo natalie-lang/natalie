@@ -345,6 +345,7 @@ pub(crate) enum ConversionError<'a> {
     Implicit,
     ImplicitLiteral,
     Stringify,
+    WrongType,
 }
 
 // Keep these tags in sync with value.cpp.
@@ -355,6 +356,7 @@ enum ConversionErrorKind {
     Implicit,
     ImplicitLiteral,
     Stringify,
+    WrongType,
 }
 
 extern "C" {
@@ -373,6 +375,7 @@ pub(crate) fn conversion_error(
         ConversionError::Implicit => (ConversionErrorKind::Implicit, ptr::null(), Value::NIL),
         ConversionError::ImplicitLiteral => (ConversionErrorKind::ImplicitLiteral, ptr::null(), Value::NIL),
         ConversionError::Stringify => (ConversionErrorKind::Stringify, ptr::null(), Value::NIL),
+        ConversionError::WrongType => (ConversionErrorKind::WrongType, ptr::null(), Value::NIL),
     };
     let mut detail = 0;
     let status = unsafe {

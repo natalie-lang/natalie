@@ -114,6 +114,14 @@ extern "C" Status nat_rust_string_create(const char *text, bool ascii, std::exce
     return capture([&] { return nat_llvm_pack(ascii ? StringObject::create(text, Encoding::US_ASCII) : StringObject::create(text)); }, native_exception, payload);
 }
 
+extern "C" Status nat_rust_assert_not_frozen(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return capture_status([&] {
+        nat_llvm_unpack(value).assert_not_frozen(env);
+        return Status::Ok;
+    },
+        native_exception, payload);
+}
+
 extern "C" Status nat_rust_top_level_constant(Env *env, const char *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return capture([&] { return nat_llvm_pack(find_top_level_const(env, SymbolObject::intern(name))); }, native_exception, payload);
 }

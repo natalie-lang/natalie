@@ -58,7 +58,7 @@ public:
         return other == self;
     }
 
-    static Value klass_obj(Env *env, Value self);
+    static Rust::Status klass_obj_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     static Value freeze_obj(Env *env, Value self) {
         if (self.is_frozen())
@@ -72,9 +72,9 @@ public:
     static Rust::Status define_singleton_method_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value dup(Env *env, Value self);
     static Rust::Status dup_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Value extend(Env *, Value, Args &&);
+    static Rust::Status extend_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value hash(Env *env, Value self);
-    static Value initialize_copy(Env *env, Value self, Value object);
+    static Rust::Status initialize_copy_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value inspect(Env *env, Value self);
     static Rust::Status instance_variable_defined_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status instance_variable_get_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;

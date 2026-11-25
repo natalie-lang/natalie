@@ -306,3 +306,17 @@ describe 'Kernel#exit and #abort' do
     -> { exit('x') }.should raise_error(TypeError, 'no implicit conversion of String into Integer')
   end
 end
+
+describe 'Kernel#extend' do
+  it 'checks every argument before extending in reverse order' do
+    order = []
+    a = Module.new { define_singleton_method(:extended) { |_| order << :a } }
+    b = Module.new { define_singleton_method(:extended) { |_| order << :b } }
+    obj = Object.new
+    -> { obj.extend(a, Object) }.should raise_error(TypeError, 'wrong argument type Class (expected Module)')
+    order.should == []
+    obj.extend(a, b)
+    order.should == %i[b a]
+    obj.singleton_class.ancestors.take(3).should == [obj.singleton_class, a, b]
+  end
+end

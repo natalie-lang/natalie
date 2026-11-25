@@ -683,11 +683,47 @@ Rust::Status KernelModule::throw_checked(Env *env, Value, Args &&args, Block *, 
         native_exception, payload);
 }
 
-Value KernelModule::klass_obj(Env *env, Value self) {
-    if (self.klass())
-        return self.klass();
-    else
-        return Value::nil();
+// Keep these tags in sync with KernelObjectOperation in kernel_module.rs.
+enum class KernelObjectOperation : uint8_t {
+    Class,
+    Extend,
+    InitializeCopy,
+};
+
+extern "C" Rust::Status nat_rust_kernel_object_operation(Env *, KernelObjectOperation, uint64_t, const Args *, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_initialize_copy_class_error(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status { env->raise("TypeError", "initialize_copy should take same class object"); }, native_exception, payload);
+}
+
+static Rust::Status kernel_object_checked(Env *env, Value self, Args &args, KernelObjectOperation operation, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        switch (operation) {
+        case KernelObjectOperation::Class:
+            args.ensure_argc_is(env, 0);
+            break;
+        case KernelObjectOperation::Extend:
+            args.ensure_argc_at_least(env, 1);
+            break;
+        case KernelObjectOperation::InitializeCopy:
+            args.ensure_argc_is(env, 1);
+            break;
+        }
+        return nat_rust_kernel_object_operation(env, operation, nat_llvm_pack(self), &args, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+Rust::Status KernelModule::klass_obj_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return kernel_object_checked(env, self, args, KernelObjectOperation::Class, native_exception, payload);
+}
+
+Rust::Status KernelModule::extend_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return kernel_object_checked(env, self, args, KernelObjectOperation::Extend, native_exception, payload);
+}
+
+Rust::Status KernelModule::initialize_copy_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return kernel_object_checked(env, self, args, KernelObjectOperation::InitializeCopy, native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_singleton_method_body_error(Env *env, uint64_t source, bool supplied, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -740,19 +776,6 @@ Value KernelModule::dup(Env *env, Value self) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Value KernelModule::extend(Env *env, Value self, Args &&args) {
-    for (size_t i = 0; i < args.size(); i++) {
-        if (args[i].type() == Object::Type::Module) {
-            args[i].as_module()->send(env, "extend_object"_s, { self });
-            if (args[i].as_module()->respond_to(env, "extended"_s))
-                args[i].as_module()->send(env, "extended"_s, { self });
-        } else {
-            env->raise("TypeError", "wrong argument type {} (expected Module)", args[i].klass()->inspect_module());
-        }
-    }
-    return self;
-}
-
 Value KernelModule::hash(Env *env, Value self) {
     switch (self.type()) {
     case Object::Type::Integer:
@@ -769,17 +792,6 @@ Value KernelModule::hash(Env *env, Value self) {
         return Value::integer(hash_value);
     }
     }
-}
-
-Value KernelModule::initialize_copy(Env *env, Value self, Value object) {
-    if (object == self)
-        return self;
-
-    self.assert_not_frozen(env);
-    if (self.klass() != object.klass())
-        env->raise("TypeError", "initialize_copy should take same class object");
-
-    return self;
 }
 
 Value KernelModule::inspect(Env *env, Value value) {

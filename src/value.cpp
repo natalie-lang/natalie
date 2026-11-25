@@ -568,7 +568,8 @@ enum class ConversionErrorKind : uint8_t { Missing,
     BadResult,
     Implicit,
     ImplicitLiteral,
-    Stringify };
+    Stringify,
+    WrongType };
 
 extern "C" Rust::Status nat_rust_conversion_error(Env *env, ConversionErrorKind kind, uint64_t input, const char *target, const char *method, uint64_t output, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status {
@@ -586,6 +587,8 @@ extern "C" Rust::Status nat_rust_conversion_error(Env *env, ConversionErrorKind 
             env->raise_type_error2(value, target);
         case ConversionErrorKind::Stringify:
             env->raise("TypeError", "no implicit conversion of {} into String", value.klass()->name());
+        case ConversionErrorKind::WrongType:
+            env->raise("TypeError", "wrong argument type {} (expected {})", value.klass()->inspect_module(), target);
         }
         NAT_UNREACHABLE();
     },

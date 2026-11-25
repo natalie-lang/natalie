@@ -4,12 +4,12 @@ use crate::{
     float_object::{box_float, float_operand, float_to_integer, float_to_rational},
     integer_methods::{integer_float, integer_ratio_to_float, is_integer},
     rational_object::{divide_rational_parts, integer_or_rational_parts, rational_parts},
-    read_global, responds_to, send_frame, send_operation, send_with_arguments, send_without_arguments, top_level_constant,
+    assert_not_frozen, read_global, responds_to, send_frame, send_operation, send_with_arguments, send_without_arguments, top_level_constant,
     string_object::{parse_complex, parse_float, parse_integer, parse_rational},
     env::{caller_environment, current_exception, has_catch, raise_prepared},
     module_object::{define_copied_method, define_method_name, nat_rust_read_method_body, MethodBodyKind},
     hash_object::create_hash,
-    object::{dispatch_class, nat_rust_value_type, singleton_class, ARRAY, HASH, STRING},
+    object::{dispatch_class, nat_rust_value_class, nat_rust_value_type, singleton_class, ARRAY, HASH, MODULE, STRING},
     value::{call_optional_conversion, call_respond_hook, coerce_value, conversion_error, ValueConversion, forward_send, intern_method_name, probe_method, ConversionError},
     read_outcome, read_value_outcome, throw_catch_exception, write_value_outcome, Block, RubyExit,
     RubyResult, Status, Value,
@@ -1084,6 +1084,75 @@ pub(crate) unsafe extern "C" fn nat_rust_kernel_output(
         KernelOutput::P => unsafe { kernel_p(env, args, native_exception) },
         KernelOutput::Print => unsafe { kernel_write(env, args, false, native_exception) },
         KernelOutput::Puts => unsafe { kernel_write(env, args, true, native_exception) },
+    };
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+unsafe fn kernel_extend(env: *mut c_void, receiver: Value, args: *const c_void, native_exception: *mut c_void) -> RubyResult<Value> {
+    let count = unsafe { Args::count(args) };
+    let mut index = 0;
+    while index < count {
+        let module = unsafe { nat_rust_argument_value(args, index) };
+        if unsafe { nat_rust_value_type(module) } != MODULE {
+            return conversion_error(env, module, c"Module", ConversionError::WrongType, native_exception);
+        }
+        index = index.wrapping_add(1);
+    }
+    while index > 0 {
+        index = index.wrapping_sub(1);
+        let module = unsafe { nat_rust_argument_value(args, index) };
+        send_with_arguments(env, module, c"extend_object", &[receiver], native_exception)?;
+        if responds_to(env, module, c"extended", native_exception)? {
+            send_with_arguments(env, module, c"extended", &[receiver], native_exception)?;
+        }
+    }
+    Ok(receiver)
+}
+
+extern "C" {
+    fn nat_rust_initialize_copy_class_error(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
+}
+
+fn kernel_initialize_copy(env: *mut c_void, receiver: Value, source: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    if receiver.to_bits() == source.to_bits() {
+        return Ok(receiver);
+    }
+    assert_not_frozen(env, receiver, native_exception)?;
+    if unsafe { nat_rust_value_class(receiver) != nat_rust_value_class(source) } {
+        let mut detail = 0;
+        let status = unsafe { nat_rust_initialize_copy_class_error(env, native_exception, &mut detail) };
+        return read_value_outcome(status, detail);
+    }
+    Ok(receiver)
+}
+
+// Keep these tags in sync with kernel_module.cpp.
+#[repr(u8)]
+#[allow(dead_code)] // The native binding selects the operation.
+pub(crate) enum KernelObjectOperation {
+    Class,
+    Extend,
+    InitializeCopy,
+}
+
+/// # Safety
+///
+/// The environment, receiver, and native argument frame stay live across
+/// Ruby calls. Both outcome slots must be writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_kernel_object_operation(
+    env: *mut c_void, operation: KernelObjectOperation, receiver: Value, args: *const c_void,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = match operation {
+        KernelObjectOperation::Class => {
+            let class = unsafe { nat_rust_value_class(receiver) };
+            Ok(if class.is_null() { Value::NIL } else { Value::from_bits(class as u64) })
+        }
+        KernelObjectOperation::Extend => unsafe { kernel_extend(env, receiver, args, native_exception) },
+        KernelObjectOperation::InitializeCopy => {
+            kernel_initialize_copy(env, receiver, unsafe { nat_rust_argument_value(args, 0) }, native_exception)
+        }
     };
     unsafe { write_value_outcome(outcome, payload) }
 }

@@ -930,6 +930,10 @@ boundary.
 - `Kernel#p`, `print`, and `puts` send to `$stdout` from Rust. Rust forwards
   the native argument window, including a keyword hash, and stages inspected
   values for `p` in a Ruby array before pushing them as one frame.
+- `Kernel#class`, `extend`, and `initialize_copy` run in Rust. `extend`
+  checks every argument before extending in reverse argument order, as MRI
+  does. `assert_not_frozen` and `ConversionError::WrongType` give Rust ports
+  the shared frozen and "wrong argument type" errors.
 - Use `RubyResult` for Rust operations that can raise or exit non-locally. Use
   `?` to propagate an exit and match it when the Ruby operation should handle
   it. The shared C++ capture helper turns exceptions into a status and payload

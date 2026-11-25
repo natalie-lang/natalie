@@ -87,6 +87,9 @@ extern "C" {
         env: *mut c_void, left: Value, method: *const c_char, right: Value,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
+    fn nat_rust_assert_not_frozen(
+        env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
     fn nat_rust_top_level_constant(
         env: *mut c_void, name: *const c_char, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -331,6 +334,15 @@ pub(crate) fn send_frame(
             env, receiver, name.to_bits() as *mut c_void, frame, core::ptr::null_mut(), false, native_exception,
         )
     }
+}
+
+pub(crate) fn assert_not_frozen(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<()> {
+    if unsafe { object::nat_rust_value_is_frozen(value) } {
+        let mut detail = 0;
+        let status = unsafe { nat_rust_assert_not_frozen(env, value, native_exception, &mut detail) };
+        read_outcome(status, detail)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn top_level_constant(env: *mut c_void, name: &CStr, native_exception: *mut c_void) -> RubyResult<Value> {
