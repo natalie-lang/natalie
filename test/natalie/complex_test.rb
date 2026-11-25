@@ -34,6 +34,10 @@ describe 'complex' do
     value.imag.should eql(value.imaginary)
   end
 
+  it 'uses exact quotients when dividing integer components' do
+    (Complex(3, 2) / Complex(4, 1)).should eql(Complex(14 / 17r, 5 / 17r))
+  end
+
   it 'does not have Comparable mixin more than once' do
     Complex.ancestors.count(Comparable).should == 1
   end

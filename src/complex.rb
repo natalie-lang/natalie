@@ -103,7 +103,7 @@ class Complex
       ad = self.real * other.imaginary
       c2d2 = (other.real**2) + (other.imaginary**2)
 
-      return Complex((ac + bd) / c2d2, (bc - ad) / c2d2)
+      return Complex((ac + bd).quo(c2d2), (bc - ad).quo(c2d2))
     end
 
     if other.is_a?(Numeric) && other.real?
