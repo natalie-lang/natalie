@@ -776,6 +776,13 @@ extern "C" Rust::Status nat_rust_hash_coerce_pair(Env *env, uint64_t pair, uint6
         native_exception, payload);
 }
 
+extern "C" Rust::Status nat_rust_create_hash(std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(HashObject::create());
+    },
+        native_exception, payload);
+}
+
 extern "C" Rust::Status nat_rust_hash_store_pair(Env *env, HashObject *destination, uint64_t key, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         destination->put(env, nat_llvm_unpack(key), nat_llvm_unpack(value));

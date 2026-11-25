@@ -1,6 +1,7 @@
 use crate::{
     args::nat_rust_argument_value, array_object::ArrayHandle,
     array_storage::{range_width, resolve_index, MAX_CAPACITY},
+    hash_object::{create_hash, store_pair},
     append_hash, box_hash, nat_rust_visit_cell, read_outcome, read_value_outcome,
     nat_rust_string_append_parts, nat_rust_string_create,
     string_object::{byte_character_index, byte_character_span, byte_span_character_count, coerce_string_index, copy_string_span, range_endpoints},
@@ -115,7 +116,7 @@ extern "C" {
     ) -> Status;
     fn nat_rust_match_named_count(matched: *const c_void) -> usize;
     fn nat_rust_match_list_names(
-        matched: *const c_void, native_exception: *mut c_void, payload: *mut u64,
+        env: *mut c_void, matched: *const c_void, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_match_key_at(keys: Value, index: usize, value: *mut Value) -> bool;
     fn nat_rust_match_key_is_symbol(key: Value) -> bool;
@@ -124,10 +125,6 @@ extern "C" {
     ) -> Status;
     fn nat_rust_match_symbolize_key(
         env: *mut c_void, key: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_match_create_hash(native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_match_hash_put(
-        env: *mut c_void, hash: Value, key: Value, value: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_match_capture_index_error(
         env: *mut c_void, index: i64, native_exception: *mut c_void, payload: *mut u64,
@@ -384,15 +381,14 @@ unsafe extern "C" fn nat_rust_match_named_hash(
         } else {
             named_count
         };
-        let status = unsafe { nat_rust_match_create_hash(native_exception, &mut detail) };
-        let hash = read_value_outcome(status, detail)?;
+        let hash = create_hash(native_exception)?;
         if count == 0 || count > named_count {
             return Ok(hash);
         }
         let keys = if requested {
             keys
         } else {
-            let status = unsafe { nat_rust_match_list_names(matched, native_exception, &mut detail) };
+            let status = unsafe { nat_rust_match_list_names(env, matched, native_exception, &mut detail) };
             read_value_outcome(status, detail)?
         };
         let mut index = 0;
@@ -414,8 +410,7 @@ unsafe extern "C" fn nat_rust_match_named_hash(
                 name
             };
             let value = capture(matched, capture_index as usize, native_exception)?;
-            let status = unsafe { nat_rust_match_hash_put(env, hash, key, value, native_exception, &mut detail) };
-            read_outcome(status, detail)?;
+            store_pair(env, hash, key, value, native_exception)?;
             index = index.wrapping_add(1);
         }
         Ok(hash)

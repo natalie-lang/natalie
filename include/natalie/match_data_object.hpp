@@ -61,7 +61,7 @@ public:
     Value match(Env *, Value);
     Value match_length(Env *, Value);
     Value named_captures(Env *, Optional<Value>) const;
-    Value names() const;
+    Value names(Env *) const;
     Value post_match(Env *);
     Value pre_match(Env *);
     Value regexp() const;

@@ -1,6 +1,31 @@
 require_relative '../spec_helper'
 
 describe 'regexp' do
+  describe 'named capture metadata' do
+    it 'returns names and group indices in capture order with their expected encodings' do
+      regexp = /(?<é>a)(?<z>b)(?<é>c)(?<a>d)/
+      names = regexp.names
+      names.should == %w[é z a]
+      names.map(&:encoding).should == [Encoding::UTF_8] * 3
+      names.first.replace('changed')
+
+      groups = regexp.named_captures
+      groups.keys.should == ['é'.b, 'z'.b, 'a'.b]
+      groups.keys.map(&:encoding).should == [Encoding::BINARY] * 3
+      groups.values.should == [[1, 3], [2], [4]]
+      groups.values.first.clear
+      GC.start
+      regexp.names.should == %w[é z a]
+      regexp.named_captures.values.should == [[1, 3], [2], [4]]
+    end
+
+    it 'rejects capture metadata requests on an uninitialized regexp' do
+      regexp = Regexp.allocate
+      -> { regexp.names }.should raise_error(TypeError, 'uninitialized Regexp')
+      -> { regexp.named_captures }.should raise_error(TypeError, 'uninitialized Regexp')
+    end
+  end
+
   describe 'compiled regexp storage' do
     it 'retains the original pattern after the input and returned source are changed' do
       source = +'aé'

@@ -75,13 +75,6 @@ void RegexpObject::visit_children(Visitor &visitor) const {
     Rust::unwrap(status, payload, native_exception);
 }
 
-namespace {
-    struct named_captures_data {
-        Env *env;
-        HashObject *named_captures;
-    };
-};
-
 static StringObject *regexp_stringify(const TM::String &str, const size_t start, const size_t len, StringObject *out) {
     for (size_t i = start; i < len; i++) {
         char c = str[i];
@@ -322,6 +315,7 @@ Value RegexpObject::initialize(Env *env, Value pattern, Optional<Value> opts_arg
 // Keep these tags in sync with regexp_object.rs.
 enum class PatternError : uint8_t {
     AlreadyInitialized,
+    Uninitialized,
     OutOfMemory,
     UnicodeList,
     UnicodeRange,
@@ -357,6 +351,8 @@ extern "C" Rust::Status nat_rust_regexp_pattern_error(Env *env, const StringObje
     return Rust::capture_status([&]() -> Rust::Status {
         if (error == PatternError::AlreadyInitialized)
             env->raise("TypeError", "already initialized regexp");
+        if (error == PatternError::Uninitialized)
+            env->raise("TypeError", "uninitialized Regexp");
         if (error == PatternError::OutOfMemory)
             throw std::bad_alloc {};
         env->raise("RegexpError", "{}: /{}/", pattern_error_message(error), pattern->string());
@@ -501,44 +497,32 @@ bool RegexpObject::has_match(Env *env, Value other, Optional<Value> start) {
     return regexp_match(env, this, other, start, nullptr, true).is_truthy();
 }
 
-Value RegexpObject::named_captures(Env *env) const {
-    if (!compiled())
-        return HashObject::create();
-
-    auto named_captures = HashObject::create();
-    named_captures_data data { env, named_captures };
-    onig_foreach_name(
-        compiled(),
-        [](const UChar *name, const UChar *name_end, int groups_size, int *groups, regex_t *regex, void *data) -> int {
-            auto env = (static_cast<named_captures_data *>(data))->env;
-            auto named_captures = (static_cast<named_captures_data *>(data))->named_captures;
-            const size_t length = name_end - name;
-            auto key = StringObject::create(reinterpret_cast<const char *>(name), length, onig_encoding_to_ruby_encoding(regex->enc));
-            auto values = ArrayObject::create(static_cast<size_t>(groups_size));
-            for (size_t i = 0; i < static_cast<size_t>(groups_size); i++)
-                values->push(Value::integer(groups[i]));
-            named_captures->put(env, key, values);
-            return 0;
-        },
-        &data);
-    return named_captures;
+extern "C" EncodingObject *nat_rust_regexp_capture_encoding(const RegexpObject *regexp) noexcept {
+    return regexp->encoding();
 }
 
-Value RegexpObject::names() const {
-    if (!compiled())
-        return ArrayObject::create();
+extern "C" Rust::Status nat_rust_regexp_capture_name(const char *bytes, size_t length, EncodingObject *encoding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(StringObject::create(bytes, length, encoding));
+    },
+        native_exception, payload);
+}
 
-    auto names = ArrayObject::create(static_cast<size_t>(onig_number_of_names(compiled())));
-    onig_foreach_name(
-        compiled(),
-        [](const UChar *name, const UChar *name_end, int, int *, regex_t *regex, void *data) -> int {
-            auto names = static_cast<ArrayObject *>(data);
-            const size_t length = name_end - name;
-            names->push(StringObject::create(reinterpret_cast<const char *>(name), length, onig_encoding_to_ruby_encoding(regex->enc)));
-            return 0;
-        },
-        names);
-    return names;
+extern "C" Rust::Status nat_rust_regexp_captures(Env *, const RegexpObject *, const void *, bool, std::exception_ptr *, uint64_t *) noexcept;
+
+static Value collect_captures(Env *env, const RegexpObject *regexp, const void *state, bool grouped) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    const auto status = nat_rust_regexp_captures(env, regexp, state, grouped, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
+Value RegexpObject::named_captures(Env *env) const {
+    return collect_captures(env, this, m_data, true);
+}
+
+Value RegexpObject::names(Env *env) const {
+    return collect_captures(env, this, m_data, false);
 }
 
 bool RegexpObject::operator==(const RegexpObject &other) const {

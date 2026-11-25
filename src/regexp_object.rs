@@ -1,5 +1,7 @@
 use crate::{
+    array_object::ArrayHandle,
     env::nat_rust_env_set_last_match, nat_rust_visit_cell, read_outcome, read_value_outcome,
+    hash_object::{create_hash, store_pair},
     string_object::{coerce_string_index, regexp_start_byte}, write_outcome, write_value_outcome,
     Block, RubyResult, Status, Value,
 };
@@ -10,6 +12,7 @@ use core::ptr::null_mut;
 #[repr(u8)]
 enum PatternError {
     AlreadyInitialized,
+    Uninitialized,
     OutOfMemory,
     UnicodeList,
     UnicodeRange,
@@ -362,11 +365,97 @@ unsafe extern "C" fn nat_rust_trace_regexp(
     unsafe { write_outcome(outcome, payload) }
 }
 
+struct CaptureTable {
+    env: *mut c_void,
+    destination: Value,
+    encoding: *mut c_void,
+    grouped: bool,
+    native_exception: *mut c_void,
+    outcome: RubyResult<u64>,
+}
+
+fn push_capture(array: Value, value: Value, native_exception: *mut c_void) -> RubyResult<()> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_collect_array_element(array, value, native_exception, &mut detail) };
+    read_outcome(status, detail).map(|_| ())
+}
+
+unsafe extern "C" fn collect_capture_name(
+    name: *const u8, end: *const u8, count: c_int, groups: *const c_int, _regexp: *mut c_void, data: *mut c_void,
+) -> c_int {
+    let table = unsafe { &mut *data.cast::<CaptureTable>() };
+    table.outcome = (|| {
+        let mut detail = 0;
+        let length = (end as usize).wrapping_sub(name as usize);
+        let status = unsafe {
+            nat_rust_regexp_capture_name(name, length, table.encoding, table.native_exception, &mut detail)
+        };
+        let name = read_value_outcome(status, detail)?;
+        if table.grouped {
+            let (_, indices) = ArrayHandle::create(count as usize, table.native_exception)?;
+            let groups = unsafe { &*core::ptr::slice_from_raw_parts(groups, count as usize) };
+            for &group in groups {
+                push_capture(indices, Value::from_fixnum(i64::from(group)), table.native_exception)?;
+            }
+            store_pair(table.env, table.destination, name, indices, table.native_exception)?;
+        } else {
+            push_capture(table.destination, name, table.native_exception)?;
+        }
+        Ok(0)
+    })();
+    if table.outcome.is_ok() { 0 } else { 1 }
+}
+
+/// # Safety
+///
+/// The state belongs to the live regexp owner, the environment is valid,
+/// and both outcome slots are writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_regexp_captures(
+    env: *mut c_void, owner: *const c_void, state: *const RegexpState, grouped: bool,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let compiled = unsafe { (*state).compiled };
+        if compiled.is_null() {
+            return pattern_error(env, null_mut(), PatternError::Uninitialized, native_exception);
+        }
+        let (destination, encoding) = if grouped {
+            (create_hash(native_exception)?, unsafe { nat_rust_regexp_ascii_encoding(true) })
+        } else {
+            let count = unsafe { onig_number_of_names(compiled) } as usize;
+            let (_, names) = ArrayHandle::create(count, native_exception)?;
+            (names, unsafe { nat_rust_regexp_capture_encoding(owner) })
+        };
+        let mut table = CaptureTable { env, destination, encoding, grouped, native_exception, outcome: Ok(0) };
+        unsafe { onig_foreach_name(compiled, collect_capture_name, (&mut table as *mut CaptureTable).cast()) };
+        table.outcome?;
+        Ok(destination)
+    })();
+    // Onigmo lends pointers into the compiled object while callbacks allocate.
+    core::hint::black_box(owner);
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
 extern "C" {
     fn abort() -> !;
     fn malloc(size: usize) -> *mut c_void;
     fn free(address: *mut c_void);
     fn onig_free(compiled: *mut c_void);
+    fn onig_number_of_names(compiled: *const c_void) -> c_int;
+    fn onig_foreach_name(
+        compiled: *mut c_void,
+        visitor: unsafe extern "C" fn(*const u8, *const u8, c_int, *const c_int, *mut c_void, *mut c_void) -> c_int,
+        data: *mut c_void,
+    ) -> c_int;
+    fn nat_rust_regexp_capture_encoding(owner: *const c_void) -> *mut c_void;
+    fn nat_rust_regexp_capture_name(
+        bytes: *const u8, length: usize, encoding: *mut c_void,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_collect_array_element(
+        array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
     fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
     fn nat_rust_string_length(string: *mut c_void) -> usize;
     fn nat_rust_string_encoding(string: *mut c_void) -> *mut c_void;

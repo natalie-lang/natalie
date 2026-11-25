@@ -320,9 +320,9 @@ extern "C" size_t nat_rust_match_named_count(const MatchDataObject *match) noexc
     return match->named_capture_count();
 }
 
-extern "C" Rust::Status nat_rust_match_list_names(const MatchDataObject *match, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_match_list_names(Env *env, const MatchDataObject *match, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
-        return nat_llvm_pack(match->names());
+        return nat_llvm_pack(match->names(env));
     },
         native_exception, payload);
 }
@@ -353,25 +353,10 @@ extern "C" Rust::Status nat_rust_match_symbolize_key(Env *env, uint64_t name, st
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_match_create_hash(std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(HashObject::create());
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_match_hash_put(Env *env, uint64_t hash, uint64_t key, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        nat_llvm_unpack(hash).as_hash()->put(env, nat_llvm_unpack(key), nat_llvm_unpack(value));
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
-Value MatchDataObject::names() const {
+Value MatchDataObject::names(Env *env) const {
     if (!regexp_object())
         return ArrayObject::create();
-    return regexp_object()->names();
+    return regexp_object()->names(env);
 }
 
 extern "C" Rust::Status nat_rust_match_surrounding(const MatchDataObject *, bool, std::exception_ptr *, uint64_t *) noexcept;

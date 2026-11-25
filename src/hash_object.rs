@@ -560,6 +560,7 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+    fn nat_rust_create_hash(native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_hash_invalid_pair_type(
         env: *mut c_void,
         pair: Value,
@@ -580,6 +581,22 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
+}
+
+pub(crate) fn create_hash(native_exception: *mut c_void) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_create_hash(native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+pub(crate) fn store_pair(
+    env: *mut c_void, hash: Value, key: Value, value: Value, native_exception: *mut c_void,
+) -> RubyResult<()> {
+    let mut detail = 0;
+    let status = unsafe {
+        nat_rust_hash_store_pair(env, hash.to_bits() as *mut c_void, key, value, native_exception, &mut detail)
+    };
+    read_outcome(status, detail).map(|_| ())
 }
 
 /// # Safety
