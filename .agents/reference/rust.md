@@ -368,6 +368,9 @@ boundary.
 - Rust reads and fills the cache slots for frozen string literals and traces
   registered string slots, including arrays registered by native units.
   The native bridge allocates strings and applies their chilled or frozen state.
+- The generated interpolation append delegates conversion outcomes and
+  encoding-aware appends to Rust. Interpolated regexp compilation can use
+  the assembled string's encoding as its pattern encoding.
 - Rust drives byte, character, codepoint, and grapheme iteration. It keeps
   a byte offset across block calls and reads each element from the current
   string. The native bridge supplies encoding-specific decoding, sizes

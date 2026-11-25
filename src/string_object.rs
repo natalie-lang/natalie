@@ -1986,6 +1986,38 @@ extern "C" {
         receiver: *mut c_void, operand: *mut c_void, encoding: *mut c_void,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
+    fn nat_rust_interpolation_to_s(
+        env: *mut c_void, part: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_interpolation_default_string(
+        env: *mut c_void, part: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+/// # Safety
+///
+/// The native caller keeps its interpolation buffer, operand, and frame alive
+/// across Ruby calls and supplies writable outcome slots.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_interpolate_string(
+    env: *mut c_void, receiver: *mut c_void, part: Value,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut fragment = part;
+        if !unsafe { nat_rust_value_is_string(fragment) } {
+            let mut detail = 0;
+            let status = unsafe { nat_rust_interpolation_to_s(env, part, native_exception, &mut detail) };
+            fragment = read_value_outcome(status, detail)?;
+            if !unsafe { nat_rust_value_is_string(fragment) } {
+                let status = unsafe { nat_rust_interpolation_default_string(env, part, native_exception, &mut detail) };
+                fragment = read_value_outcome(status, detail)?;
+            }
+        }
+        append_string(env, receiver, fragment.to_bits() as *mut c_void, native_exception)?;
+        Ok(0)
+    })();
+    unsafe { write_outcome(outcome, payload) }
 }
 
 fn joined_string_size(

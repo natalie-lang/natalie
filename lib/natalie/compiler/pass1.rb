@@ -2897,6 +2897,8 @@ module Natalie
       def encoding_for_regexp_node(node)
         if node.euc_jp?
           { encoding: Encoding::EUC_JP }
+        elsif node.utf_8?
+          { encoding: Encoding::UTF_8 }
         else
           {}
         end

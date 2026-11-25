@@ -64,10 +64,8 @@ describe "Regexps with encoding modifiers" do
     /.#{/./}/n.encoding.should == Encoding::US_ASCII
   end
 
-  it 'preserves BINARY as /n encoding through interpolation if all chars are 7-bit' do
-    NATFIXME 'it preserves BINARY as /n encoding through interpolation if all chars are 7-bit', exception: SpecFailedException do
-      /\xFF#{/./}/n.encoding.should == Encoding::BINARY
-    end
+  it 'preserves BINARY as /n encoding through interpolation with an escaped high byte' do
+    /\xFF#{/./}/n.encoding.should == Encoding::BINARY
   end
 
   it "supports /s (Windows_31J encoding)" do

@@ -3,6 +3,49 @@
 
 require_relative '../spec_helper'
 
+describe 'String interpolation runtime behavior' do
+  it 'uses a String fragment directly even if it overrides to_s' do
+    fragment = +'fragment'
+    def fragment.to_s
+      raise 'unexpected conversion'
+    end
+
+    "a#{fragment}b".should == 'afragmentb'
+  end
+
+  it 'adopts a binary fragment encoding and passes it to an interpolated regexp' do
+    fragment = "\xFF".b
+    "a#{fragment}b".encoding.should == Encoding::BINARY
+    regexp = /#{fragment}/
+    regexp.encoding.should == Encoding::BINARY
+    regexp.match?(fragment).should == true
+  end
+
+  it 'propagates a throw from to_s and retries once-only interpolation' do
+    fragment = Object.new
+    calls = 0
+    events = []
+    fragment.define_singleton_method(:to_s) do
+      calls += 1
+      throw :stop, :interrupted if calls == 1
+      'a'
+    end
+    interpolate = -> do
+      begin
+        /#{fragment}/o
+      ensure
+        events << :ensure
+      end
+    end
+
+    catch(:stop) { interpolate.call }.should == :interrupted
+    interpolate.call.match?('a').should == true
+    interpolate.call.match?('a').should == true
+    calls.should == 2
+    events.should == %i[ensure ensure ensure]
+  end
+end
+
 describe 'String replacement expansion' do
   it 'preserves null bytes before and after a reference' do
     'abc'.sub(/b/, "x\0z").should == "ax\0zc"

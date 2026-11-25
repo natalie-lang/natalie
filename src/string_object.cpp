@@ -835,6 +835,20 @@ extern "C" Rust::Status nat_rust_append_compatible_string(StringObject *receiver
         native_exception, payload);
 }
 
+extern "C" Rust::Status nat_rust_interpolation_to_s(Env *env, uint64_t part, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(nat_llvm_unpack(part).send(env, "to_s"_s));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_interpolation_default_string(Env *env, uint64_t part, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(KernelModule::inspect(env, nat_llvm_unpack(part)));
+    },
+        native_exception, payload);
+}
+
 extern "C" Rust::Status nat_rust_concat_strings(Env *, StringObject *, Args *, size_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
 static Value concat_strings(Env *env, StringObject *receiver, Args &args, bool prepend) {

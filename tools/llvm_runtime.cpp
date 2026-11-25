@@ -534,15 +534,27 @@ extern "C" uint64_t nat_llvm_regexp(Env *env, const char *bytes, uint64_t size, 
     return Rust::unwrap(status, payload, native_exception);
 }
 
-extern "C" uint64_t nat_llvm_string_regexp(Env *env, uint64_t pattern, int options, int euc_jp) {
-    auto encoding = euc_jp ? EncodingObject::get(Encoding::EUC_JP) : nullptr;
-    auto regex = RegexpObject::create(env, nat_llvm_unpack(pattern).as_string()->string(), options, encoding);
+extern "C" uint64_t nat_llvm_string_regexp(Env *env, uint64_t source, int options, int encoding_flag) {
+    auto *pattern = nat_llvm_unpack(source).as_string();
+    EncodingObject *encoding = nullptr;
+    if (pattern->is_ascii_only()) {
+        if (encoding_flag == 1)
+            encoding = EncodingObject::get(Encoding::EUC_JP);
+        else if (encoding_flag == 2)
+            encoding = EncodingObject::get(Encoding::UTF_8);
+    }
+    auto regex = RegexpObject::create(env, pattern, options, encoding);
     regex->freeze();
     return nat_llvm_pack(regex);
 }
 
+extern "C" Rust::Status nat_rust_interpolate_string(Env *, StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
 extern "C" void nat_llvm_string_append(Env *env, uint64_t string, uint64_t part) {
-    nat_llvm_unpack(string).as_string()->append(nat_llvm_unpack(part).send(env, "to_s"_s));
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_interpolate_string(env, nat_llvm_unpack(string).as_string(), part, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
 }
 
 extern "C" uint64_t nat_llvm_case_equal(Env *env, uint64_t value, uint64_t pattern, int splat) {

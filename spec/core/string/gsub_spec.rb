@@ -444,9 +444,7 @@ describe "String#gsub with pattern and block" do
 
     s.gsub(/l/) { |bar| 195.chr }.encoding.should == Encoding::BINARY
 
-    NATFIXME 'Interpolation labels binary bytes as UTF-8', exception: ArgumentError do
-      s2.gsub("#{192.chr}") { |bar| "hello" }.encoding.should == Encoding::BINARY
-    end
+    s2.gsub("#{192.chr}") { |bar| "hello" }.encoding.should == Encoding::BINARY
   end
 
   it "raises an Encoding::CompatibilityError if the encodings are not compatible" do
@@ -577,9 +575,7 @@ describe "String#gsub! with pattern and block" do
 
     s.gsub!(/l/) { |bar| 195.chr }.encoding.should == Encoding::BINARY
 
-    NATFIXME 'Interpolation labels binary bytes as UTF-8', exception: ArgumentError do
-      s2.gsub!("#{192.chr}") { |bar| "hello" }.encoding.should == Encoding::BINARY
-    end
+    s2.gsub!("#{192.chr}") { |bar| "hello" }.encoding.should == Encoding::BINARY
   end
 
   it "raises an Encoding::CompatibilityError if the encodings are not compatible" do

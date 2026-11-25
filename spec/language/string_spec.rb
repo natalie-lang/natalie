@@ -285,9 +285,7 @@ describe "Ruby String interpolation" do
     a = "\u3042"
     b = "\xff".dup.force_encoding "binary"
 
-    NATFIXME 'Raise Encoding::CompatibilityError', exception: SpecFailedException do
-      -> { "#{a} #{b}" }.should raise_error(Encoding::CompatibilityError)
-    end
+    -> { "#{a} #{b}" }.should raise_error(Encoding::CompatibilityError)
   end
 
   it "creates a non-frozen String" do
