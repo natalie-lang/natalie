@@ -505,6 +505,7 @@ file 'build/rust_runtime.rs.o' => %w[
        src/string_unpacker.rs
        src/symbol_object.rs
        src/throw_catch_exception.rs
+       src/time_object.rs
        src/thread/backtrace/location_object.rs
        src/value.rs
        .build

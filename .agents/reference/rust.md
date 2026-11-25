@@ -721,6 +721,15 @@ boundary.
 - `src/signal_module.rs` holds the signal names and numbers for
   `Signal.list` and `Signal.signame`, with tables for macOS and for Linux on
   x86-64 and AArch64.
+- `src/time_object.rs` normalizes `Time` construction arguments: UTC offset
+  strings and military zone letters, timezone objects through
+  `utc_to_local` and `local_to_utc`, month names and numbers, and bounded
+  date and time fields. A timezone object's offset comes from the `to_i` of
+  its `local_to_utc` result, or from the wall clock fields of its
+  `utc_to_local` result, as in MRI. The C++ Time cell still owns `struct tm`
+  and the C library time functions. A time with a fixed offset keeps the
+  real instant and shows the wall clock at that offset; only `"UTC"`, `"Z"`,
+  and `"-00:00"` make it a UTC time.
 - `src/byte_buffer.rs` is a growable byte buffer outside the Ruby heap for
   Rust code that builds output before allocating a Ruby string.
 - `src/random_object.rs` implements `Random` with MRI's Mersenne Twister,

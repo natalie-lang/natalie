@@ -19,59 +19,37 @@ describe "Time#utc?" do
 
   it "does treat time with 'UTC' offset as UTC" do
     Time.new(2022, 1, 1, 0, 0, 0, "UTC").utc?.should == true
-    NATFIXME 'Implement Time#localtime', exception: NoMethodError, message: "undefined method 'localtime' for an instance of Time" do
-      Time.now.localtime("UTC").utc?.should == true
-    end
-    NATFIXME "it does treat time with 'UTC' offset as UTC", exception: SpecFailedException do
-      Time.at(Time.now, in: 'UTC').utc?.should == true
-    end
+    Time.now.localtime("UTC").utc?.should == true
+    Time.at(Time.now, in: 'UTC').utc?.should == true
 
     Time.new(2022, 1, 1, 0, 0, 0, in: "UTC").utc?.should == true
-    NATFIXME "it does treat time with 'UTC' offset as UTC", exception: SpecFailedException do
-      Time.now(in: "UTC").utc?.should == true
-    end
+    Time.now(in: "UTC").utc?.should == true
   end
 
   it "does treat time with Z offset as UTC" do
     Time.new(2022, 1, 1, 0, 0, 0, "Z").utc?.should == true
-    NATFIXME 'Implement Time#localtime', exception: NoMethodError, message: "undefined method 'localtime' for an instance of Time" do
-      Time.now.localtime("Z").utc?.should == true
-    end
-    NATFIXME 'it does treat time with Z offset as UTC', exception: SpecFailedException do
-      Time.at(Time.now, in: 'Z').utc?.should == true
-    end
+    Time.now.localtime("Z").utc?.should == true
+    Time.at(Time.now, in: 'Z').utc?.should == true
 
     Time.new(2022, 1, 1, 0, 0, 0, in: "Z").utc?.should == true
-    NATFIXME 'it does treat time with Z offset as UTC', exception: SpecFailedException do
-      Time.now(in: "Z").utc?.should == true
-    end
+    Time.now(in: "Z").utc?.should == true
   end
 
   it "does treat time with -00:00 offset as UTC" do
     Time.new(2022, 1, 1, 0, 0, 0, "-00:00").utc?.should == true
-    NATFIXME 'Implement Time#localtime', exception: NoMethodError, message: "undefined method 'localtime' for an instance of Time" do
-      Time.now.localtime("-00:00").utc?.should == true
-      Time.at(Time.now, in: '-00:00').utc?.should == true
-    end
+    Time.now.localtime("-00:00").utc?.should == true
+    Time.at(Time.now, in: '-00:00').utc?.should == true
   end
 
   it "does not treat time with +00:00 offset as UTC" do
-    NATFIXME 'it does not treat time with +00:00 offset as UTC', exception: SpecFailedException do
-      Time.new(2022, 1, 1, 0, 0, 0, "+00:00").utc?.should == false
-    end
-    NATFIXME 'Implement Time#localtime', exception: NoMethodError, message: "undefined method 'localtime' for an instance of Time" do
-      Time.now.localtime("+00:00").utc?.should == false
-    end
+    Time.new(2022, 1, 1, 0, 0, 0, "+00:00").utc?.should == false
+    Time.now.localtime("+00:00").utc?.should == false
     Time.at(Time.now, in: "+00:00").utc?.should == false
   end
 
   it "does not treat time with 0 offset as UTC" do
-    NATFIXME 'it does not treat time with 0 offset as UTC', exception: SpecFailedException do
-      Time.new(2022, 1, 1, 0, 0, 0, 0).utc?.should == false
-    end
-    NATFIXME 'Implement Time#localtime', exception: NoMethodError, message: "undefined method 'localtime' for an instance of Time" do
-      Time.now.localtime(0).utc?.should == false
-    end
+    Time.new(2022, 1, 1, 0, 0, 0, 0).utc?.should == false
+    Time.now.localtime(0).utc?.should == false
     Time.at(Time.now, in: 0).utc?.should == false
   end
 end

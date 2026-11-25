@@ -1,7 +1,18 @@
 #include "natalie.hpp"
 #include "natalie/integer_methods.hpp"
+#include "natalie/llvm_runtime.hpp"
+#include "natalie/rust_runtime.hpp"
 
 namespace Natalie {
+
+// "UTC", "Z", and "-00:00" make a UTC time. Other zones, including "+00:00"
+// and 0, make a time with a fixed offset.
+static bool zone_means_utc(Value zone) {
+    if (!zone.is_string())
+        return false;
+    auto &name = zone.as_string()->string();
+    return name == "UTC" || name == "Z" || name == "-00:00";
+}
 
 TimeObject *TimeObject::at(Env *env, ClassObject *klass, Value time, Optional<Value> subsec, Optional<Value> unit) {
     if (time.is_a(env, GlobalEnv::the()->Time()))
@@ -20,7 +31,7 @@ TimeObject *TimeObject::at(Env *env, ClassObject *klass, Value time, Optional<Va
     auto result = at(env, klass, time, subsec, unit);
     if (in) {
         static const auto utc_to_local = "utc_to_local"_s;
-        result->m_time.tm_gmtoff = normalize_timezone(env, in.value(), utc_to_local);
+        result->set_fixed_offset(normalize_timezone(env, in.value(), utc_to_local, result->instant_as_utc(env)), zone_means_utc(in.value()));
         result->m_zone = strdup("UTC");
         result->m_time.tm_zone = result->m_zone;
     }
@@ -54,19 +65,17 @@ TimeObject *TimeObject::initialize(Env *env, Optional<Value> year, Optional<Valu
     } else {
         auto result = now(env, nullptr);
         result->build_time(env, year.value(), month, mday, hour, min, sec);
-        int seconds = mktime(&result->m_time);
-        result->m_integer = seconds;
         result->m_subsec = Optional<Value>();
         static const auto local_to_utc = "local_to_utc"_s;
-        if (tmzone && in && !tmzone->is_nil() && !in->is_nil()) {
+        if (tmzone && in && !tmzone->is_nil() && !in->is_nil())
             env->raise("ArgumentError", "timezone argument given as positional and keyword arguments");
-        } else if (tmzone && !tmzone->is_nil()) {
-            result->m_time.tm_gmtoff = normalize_timezone(env, tmzone.value(), local_to_utc);
-            result->m_mode = Mode::UTC;
-        } else if (in && !in->is_nil()) {
-            result->m_time.tm_gmtoff = normalize_timezone(env, in.value(), local_to_utc);
-            result->m_mode = Mode::UTC;
+        auto zone = tmzone && !tmzone->is_nil() ? tmzone : in;
+        if (zone && !zone->is_nil()) {
+            auto offset = normalize_timezone(env, zone.value(), local_to_utc, result->wall_clock_as_utc(env));
+            result->m_integer = Integer(timegm(&result->m_time)) - offset;
+            result->set_fixed_offset(offset, zone_means_utc(zone.value()));
         } else {
+            result->m_integer = mktime(&result->m_time);
             result->m_mode = Mode::Localtime;
         }
 
@@ -77,7 +86,7 @@ TimeObject *TimeObject::initialize(Env *env, Optional<Value> year, Optional<Valu
 TimeObject *TimeObject::now(Env *env, ClassObject *klass, Optional<Value> in) {
     struct timespec ts;
     timespec_get(&ts, TIME_UTC);
-    struct tm time = *localtime(&ts.tv_sec);
+    struct tm time = *::localtime(&ts.tv_sec);
     TimeObject *result;
     if (klass)
         result = TimeObject::create(klass);
@@ -89,7 +98,7 @@ TimeObject *TimeObject::now(Env *env, ClassObject *klass, Optional<Value> in) {
     result->set_subsec(env, ts.tv_nsec);
     if (in) {
         static const auto utc_to_local = "utc_to_local"_s;
-        result->m_time.tm_gmtoff = normalize_timezone(env, in.value(), utc_to_local);
+        result->set_fixed_offset(normalize_timezone(env, in.value(), utc_to_local, result->instant_as_utc(env)), zone_means_utc(in.value()));
     }
     return result;
 }
@@ -126,9 +135,8 @@ Value TimeObject::add(Env *env, Value other) {
     RationalObject *rational = to_r(env).as_rational();
     rational = rational->add(env, other.send(env, "to_r"_s).as_rational()).as_rational();
     auto result = TimeObject::create(env, GlobalEnv::the()->Time(), rational, m_mode);
-    if (is_utc(env)) { // preserve utc-offset for result if a utc-time
-        result->m_time.tm_gmtoff = utc_offset(env).integer().to_nat_int_t();
-    }
+    if (m_mode != Mode::Localtime)
+        result->set_fixed_offset(m_time.tm_gmtoff, m_mode == Mode::UTC);
     return result;
 }
 
@@ -176,11 +184,23 @@ bool TimeObject::eql(Env *env, Value other) {
     return false;
 }
 
+Value TimeObject::localtime(Env *env, Optional<Value> zone) {
+    assert_not_frozen(env);
+    if (zone && !zone->is_nil()) {
+        static const auto utc_to_local = "utc_to_local"_s;
+        set_fixed_offset(normalize_timezone(env, zone.value(), utc_to_local, instant_as_utc(env)), zone_means_utc(zone.value()));
+        return this;
+    }
+    auto seconds = static_cast<time_t>(m_integer.to_nat_int_t());
+    m_time = *::localtime(&seconds);
+    m_mode = Mode::Localtime;
+    return this;
+}
+
 Value TimeObject::gmtime(Env *env) {
     if (is_utc(env))
         return this;
-    if (is_frozen())
-        env->raise("FrozenError", "blaap");
+    assert_not_frozen(env);
     auto next_obj = to_utc(env).as_time();
     m_integer = next_obj->m_integer;
     m_mode = next_obj->m_mode;
@@ -212,9 +232,12 @@ Value TimeObject::inspect(Env *env) {
         result->append(strip_zeroes(string));
     }
     if (m_time.tm_gmtoff) {
-        char buffer[7];
-        ::strftime(buffer, 7, " %z", &m_time);
-        result->append(buffer);
+        auto offset = m_time.tm_gmtoff;
+        auto sign = offset < 0 ? '-' : '+';
+        if (offset < 0)
+            offset = -offset;
+        result->append(String::format(" {}{}{}", sign, offset / 36000, (offset / 3600) % 10));
+        result->append(String::format("{}{}", (offset % 3600) / 600, (offset % 600) / 60));
     } else {
         result->append(" UTC");
     }
@@ -238,9 +261,8 @@ Value TimeObject::minus(Env *env, Value other) {
     }
     RationalObject *rational = to_r(env).as_rational()->sub(env, other.send(env, "to_r"_s)).as_rational();
     auto result = TimeObject::create(env, GlobalEnv::the()->Time(), rational, m_mode);
-    if (is_utc(env)) { // preserve utc-offset for result if a utc-time
-        result->m_time.tm_gmtoff = utc_offset(env).integer().to_nat_int_t();
-    }
+    if (m_mode != Mode::Localtime)
+        result->set_fixed_offset(m_time.tm_gmtoff, m_mode == Mode::UTC);
     return result;
 }
 
@@ -330,129 +352,72 @@ Value TimeObject::year(Env *) const {
 }
 
 // utc-offset and military timezone decoding
-nat_int_t TimeObject::normalize_timezone(Env *env, Value val, NonNullPtr<SymbolObject> tzobj) {
-    nat_int_t minsec = 60; // seconds in an minute
-    nat_int_t hoursec = 3600; // seconds in an hour
+// Keep these tags in sync with src/time_object.rs.
+enum class TimeField : uint8_t {
+    Plain,
+    Bounded,
+    Month,
+    Timezone,
+};
 
-    static const auto to_str = "to_str"_s;
-    if (val.is_string() || val.respond_to(env, to_str)) {
-        auto str = val.to_str(env)->string();
-        auto ssize = str.size();
-        if (str == "UTC") {
-            return 0;
-        } else if (ssize == 1) {
-            char mil_tz = str.at(0);
-            // https://en.wikipedia.org/wiki/List_of_military_time_zones
-            if (mil_tz >= 'A' && mil_tz <= 'I') {
-                return (mil_tz - 'A' + 1) * hoursec;
-            } else if (mil_tz >= 'K' && mil_tz <= 'M') {
-                return (mil_tz - 'K' + 10) * hoursec;
-            } else if (mil_tz >= 'N' && mil_tz <= 'Y') {
-                return (mil_tz - 'N' + 1) * -1 * hoursec;
-            } else if (mil_tz == 'Z') {
-                return 0;
-            }
-            // other single characters are illegal
-        } else if (ssize == 6 || ssize == 9) {
-            char sign = str.at(0);
-            if ((sign == '+' || sign == '-') && is_ascii_digit(str[1]) && is_ascii_digit(str[2]) && str[3] == ':' && is_ascii_digit(str[4]) && is_ascii_digit(str[5]) && (ssize == 6 || (str[6] == ':' && is_ascii_digit(str[7]) && is_ascii_digit(str[8])))) {
+enum class ZoneConversion : uint8_t {
+    None,
+    UtcToLocal,
+    LocalToUtc,
+};
 
-                nat_int_t isign = (sign == '+') ? 1 : -1;
-                auto hour = atoi(str.substring(1, 2).c_str());
-                auto min = atoi(str.substring(4, 2).c_str());
-                nat_int_t sec = 0;
-                if (ssize == 9) {
-                    sec = atoi(str.substring(7, 2).c_str());
-                }
-                if (hour < 24 && min < 60 && sec < 60) {
-                    return isign * ((hour * hoursec) + (min * minsec) + sec);
-                } else {
-                    env->raise("ArgumentError", "utc_offset out of range");
-                }
-            }
-        }
-        // any fall-through of the above ugly logic
-        env->raise("ArgumentError", "\"+HH:MM\", \"-HH:MM\", \"UTC\" or \"A\"..\"I\",\"K\"..\"Z\" expected for utc_offset: {}", str);
-    }
-    if (tzobj && val.respond_to(env, tzobj.ptr())) {
-        val = val.send(env, tzobj.ptr(), { Value::integer(0) });
-        static const auto local_to_utc = "local_to_utc"_s;
-        if (tzobj == local_to_utc)
-            val = IntegerMethods::sub(env, 0, val);
-    }
-    static const auto to_int = "to_int"_s;
-    if (val.is_integer() || val.respond_to(env, to_int)) {
-        auto seconds = val.to_int(env).to_nat_int_t();
-        if (seconds > hoursec * -24 && seconds < hoursec * 24) {
-            return seconds;
-        }
-        env->raise("ArgumentError", "utc_offset out of range");
-    }
-    env->raise("TypeError", "can't convert {} into an exact number", val.klass()->inspected(env));
+extern "C" Rust::Status nat_rust_normalize_time_field(Env *, TimeField, uint64_t, int64_t, int64_t, ZoneConversion, uint64_t, int64_t *, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_time_exact_number_error(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        env->raise("TypeError", "can't convert {} into an exact number", nat_llvm_unpack(value).klass()->inspected(env));
+    },
+        native_exception, payload);
+}
+
+static nat_int_t normalize_time_field(Env *env, TimeField field, Value value, nat_int_t minimum = 0, nat_int_t maximum = 0, ZoneConversion conversion = ZoneConversion::None, Value time = Value::nil()) {
+    int64_t result = 0;
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_normalize_time_field(env, field, nat_llvm_pack(value), minimum, maximum, conversion, nat_llvm_pack(time), &result, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
+    return result;
+}
+
+nat_int_t TimeObject::normalize_timezone(Env *env, Value val, NonNullPtr<SymbolObject> tzobj, Value time) {
+    auto conversion = tzobj.ptr() == "local_to_utc"_s ? ZoneConversion::LocalToUtc : ZoneConversion::UtcToLocal;
+    return normalize_time_field(env, TimeField::Timezone, val, 0, 0, conversion, time);
+}
+
+// Keep the instant and show its wall clock at a fixed offset from UTC.
+void TimeObject::set_fixed_offset(nat_int_t offset, bool utc) {
+    auto shifted = static_cast<time_t>(m_integer.to_nat_int_t() + offset);
+    m_time = *::gmtime(&shifted);
+    m_time.tm_gmtoff = offset;
+    m_mode = utc ? Mode::UTC : Mode::FixedOffset;
+}
+
+Value TimeObject::instant_as_utc(Env *env) const {
+    return create(env, nullptr, RationalObject::create(env, m_integer, Integer(1)), Mode::UTC);
+}
+
+// The wall clock fields of this time, read as UTC.
+Value TimeObject::wall_clock_as_utc(Env *env) const {
+    auto fields = m_time;
+    auto seconds = timegm(&fields);
+    return create(env, nullptr, RationalObject::create(env, Integer(seconds), Integer(1)), Mode::UTC);
 }
 
 nat_int_t TimeObject::normalize_field(Env *env, Value val) {
-    if (!val.is_integer() && val.respond_to(env, "to_i"_s))
-        val = val.send(env, "to_i"_s);
-    return val.to_int(env).to_nat_int_t();
+    return normalize_time_field(env, TimeField::Plain, val);
 }
 
 nat_int_t TimeObject::normalize_field(Env *env, Value val, nat_int_t minval, nat_int_t maxval) {
-    if (val.is_nil()) return minval;
-    auto ival = normalize_field(env, val);
-    if (ival < minval || ival > maxval) {
-        env->raise("ArgumentError", "argument out of range");
-    }
-    return ival;
+    return normalize_time_field(env, TimeField::Bounded, val, minval, maxval);
 }
 
 nat_int_t TimeObject::normalize_month(Env *env, Value val) {
-    if (val.is_nil()) return 0;
-    if (!val.is_integer()) {
-        if (val.is_string() || val.respond_to(env, "to_str"_s)) {
-            val = val.to_str(env);
-            auto monstr = val.as_string()->downcase(env)->string();
-            if (monstr == "jan") {
-                return 0;
-            } else if (monstr == "feb") {
-                return 1;
-            } else if (monstr == "mar") {
-                return 2;
-            } else if (monstr == "apr") {
-                return 3;
-            } else if (monstr == "may") {
-                return 4;
-            } else if (monstr == "jun") {
-                return 5;
-            } else if (monstr == "jul") {
-                return 6;
-            } else if (monstr == "aug") {
-                return 7;
-            } else if (monstr == "sep") {
-                return 8;
-            } else if (monstr == "oct") {
-                return 9;
-            } else if (monstr == "nov") {
-                return 10;
-            } else if (monstr == "dec") {
-                return 11;
-            }
-            auto monint = KernelModule::Integer(env, val, 10, true).integer().to_nat_int_t();
-            if (monint >= 1 && monint <= 12) {
-                return monint - 1;
-            }
-            env->raise("ArgumentError", "mon out of range");
-        }
-        if (val.respond_to(env, "to_int"_s)) {
-            val = val.to_int(env);
-        }
-    }
-    val.assert_integer(env);
-    auto month_i = val.integer() - 1;
-    if (month_i < 0 || month_i > 11) {
-        env->raise("ArgumentError", "mon out of range");
-    }
-    return month_i.to_nat_int_t();
+    return normalize_time_field(env, TimeField::Month, val);
 }
 
 RationalObject *TimeObject::convert_rational(Env *env, Value value) {
@@ -501,7 +466,7 @@ TimeObject *TimeObject::create(Env *env, ClassObject *klass, RationalObject *rat
     if (mode == Mode::UTC) {
         result->m_time = *::gmtime(&seconds);
     } else {
-        result->m_time = *localtime(&seconds);
+        result->m_time = *::localtime(&seconds);
     }
     result->m_mode = mode;
     result->m_integer = integer;
@@ -614,12 +579,10 @@ Value TimeObject::strip_zeroes(StringObject *string) {
 
 // NATFIXME: unclear conditions to return nil, logic may be off here.
 Value TimeObject::zone(Env *env) const {
-    if (m_time.tm_gmtoff != 0 || !m_zone) {
-        return Value::nil();
-    }
-    if (is_utc(env)) {
+    if (is_utc(env))
         return StringObject::create("UTC", Encoding::US_ASCII);
-    }
+    if (m_mode == Mode::FixedOffset || m_time.tm_gmtoff != 0 || !m_zone)
+        return Value::nil();
     return StringObject::create(m_zone, Encoding::US_ASCII);
 }
 

@@ -47,6 +47,7 @@ mod string_object;
 mod string_unpacker;
 mod symbol_object;
 mod throw_catch_exception;
+mod time_object;
 mod value;
 
 use args::{Args, ArgsSource};

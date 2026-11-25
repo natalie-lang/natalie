@@ -14,7 +14,8 @@ class TimeObject : public Object {
 public:
     enum class Mode {
         Localtime,
-        UTC
+        UTC,
+        FixedOffset,
     };
 
     static TimeObject *create() {
@@ -49,6 +50,7 @@ public:
     Value cmp(Env *, Value);
     bool eql(Env *, Value);
     Value gmtime(Env *);
+    Value localtime(Env *, Optional<Value>);
     Value hour(Env *) const;
     Value inspect(Env *);
     bool isdst(Env *) const { return m_time.tm_isdst > 0; }
@@ -114,7 +116,10 @@ private:
     static nat_int_t normalize_month(Env *, Value val);
     static nat_int_t normalize_field(Env *, Value val);
     static nat_int_t normalize_field(Env *, Value val, nat_int_t minval, nat_int_t maxval);
-    static nat_int_t normalize_timezone(Env *, Value val, NonNullPtr<SymbolObject>);
+    static nat_int_t normalize_timezone(Env *, Value val, NonNullPtr<SymbolObject>, Value time);
+    Value wall_clock_as_utc(Env *) const;
+    Value instant_as_utc(Env *) const;
+    void set_fixed_offset(nat_int_t, bool utc);
 
     void build_time(Env *, Value, Optional<Value>, Optional<Value>, Optional<Value>, Optional<Value>, Optional<Value>);
     void set_subsec(Env *, long);

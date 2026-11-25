@@ -841,7 +841,7 @@ fn convert_to_integer(env: *mut c_void, input: Value, raise: bool, native_except
     }
 }
 
-fn kernel_integer(
+pub(crate) fn kernel_integer(
     env: *mut c_void, input: Value, base: Option<Value>, raise: bool, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
     let radix = match base {

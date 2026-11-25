@@ -61,29 +61,23 @@ describe "Time#<=>" do
       time_utc = Time.new(2000, 1, 1, 0, 0, 0, 0)
       time_cet = Time.new(2000, 1, 1, 1, 0, 0, '+01:00')
       time_brt = Time.new(1999, 12, 31, 21, 0, 0, '-03:00')
-      NATFIXME 'Time#<=> should account for different timezones', exception: SpecFailedException do
-        (time_utc <=> time_cet).should == 0
-        (time_utc <=> time_brt).should == 0
-        (time_cet <=> time_brt).should == 0
-      end
+      (time_utc <=> time_cet).should == 0
+      (time_utc <=> time_brt).should == 0
+      (time_cet <=> time_brt).should == 0
     end
 
     it "returns -1 if the first argument is before the second argument" do
       # time_brt is later, even though the date is earlier
       time_utc = Time.new(2000, 1, 1, 0, 0, 0, 0)
       time_brt = Time.new(1999, 12, 31, 23, 0, 0, '-03:00')
-      NATFIXME 'Time#<=> should account for different timezones', exception: SpecFailedException do
-        (time_utc <=> time_brt).should == -1
-      end
+      (time_utc <=> time_brt).should == -1
     end
 
     it "returns 1 if the first argument is before the second argument" do
       # time_brt is later, even though the date is earlier
       time_utc = Time.new(2000, 1, 1, 0, 0, 0, 0)
       time_brt = Time.new(1999, 12, 31, 23, 0, 0, '-03:00')
-      NATFIXME 'Time#<=> should account for different timezones', exception: SpecFailedException do
-        (time_brt <=> time_utc).should == 1
-      end
+      (time_brt <=> time_utc).should == 1
     end
   end
 
