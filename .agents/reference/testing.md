@@ -8,10 +8,12 @@ imported spec files. Existing `NATFIXME` markers may be removed when their
 upstream examples pass.
 
 Put self-contained runtime regressions in `test/natalie`, where Natalie runs
-the test code. Use the MRI-hosted `test/ruby/runtime_*_test.rb` files when a
-runtime regression needs separate compilation, generated source fixtures, or a
-native ABI probe. Use `test/ruby/compiler_test.rb` for compiler behavior and
-generated code, including tests that also run the generated program.
+the test code. The MRI-hosted `test/ruby/natalie_test.rb` harness also runs each
+file under MRI and compares output, unless the file has a `# skip-ruby` marker.
+Use `test/ruby/runtime_*_test.rb` when a runtime regression needs separate
+compilation, generated source fixtures, or a native ABI probe. Use
+`test/ruby/compiler_test.rb` for compiler behavior and generated code, including
+tests that also run the generated program.
 
 Use MRI as the semantic reference. Fix runtime or compiler bugs exposed by
 comparisons rather than matching incorrect behavior. Remove resolved
