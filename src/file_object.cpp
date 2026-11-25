@@ -651,39 +651,6 @@ Value FileObject::stat(Env *env, Value path) {
     return FileStatObject::create(sb);
 }
 
-// class methods
-Value FileObject::atime(Env *env, Value path) {
-    FileStatObject *statobj;
-    if (path.is_io()) { // using file-descriptor
-        statobj = path.as_io()->stat(env).as_file_stat();
-    } else {
-        path = ioutil::convert_using_to_path(env, path);
-        statobj = stat(env, path).as_file_stat();
-    }
-    return statobj->atime(env);
-}
-Value FileObject::ctime(Env *env, Value path) {
-    FileStatObject *statobj;
-    if (path.is_io()) { // using file-descriptor
-        statobj = path.as_io()->stat(env).as_file_stat();
-    } else {
-        path = ioutil::convert_using_to_path(env, path);
-        statobj = stat(env, path).as_file_stat();
-    }
-    return statobj->ctime(env);
-}
-
-Value FileObject::mtime(Env *env, Value path) {
-    FileStatObject *statobj;
-    if (path.is_io()) { // using file-descriptor
-        statobj = path.as_io()->stat(env).as_file_stat();
-    } else {
-        path = ioutil::convert_using_to_path(env, path);
-        statobj = stat(env, path).as_file_stat();
-    }
-    return statobj->mtime(env);
-}
-
 Value FileObject::utime(Env *env, Args &&args) {
     args.ensure_argc_at_least(env, 2);
 
@@ -719,23 +686,6 @@ Value FileObject::utime(Env *env, Args &&args) {
         }
     }
     return Value::integer((nat_int_t)(args.size() - 2));
-}
-
-Value FileObject::atime(Env *env) { // inst method
-    if (is_closed()) env->raise("IOError", "closed stream");
-    return as_io()->stat(env).as_file_stat()->atime(env);
-}
-Value FileObject::ctime(Env *env) { // inst method
-    if (is_closed()) env->raise("IOError", "closed stream");
-    return as_io()->stat(env).as_file_stat()->ctime(env);
-}
-Value FileObject::mtime(Env *env) { // inst method
-    if (is_closed()) env->raise("IOError", "closed stream");
-    return as_io()->stat(env).as_file_stat()->mtime(env);
-}
-Value FileObject::size(Env *env) { // inst method
-    if (is_closed()) env->raise("IOError", "closed stream");
-    return as_io()->stat(env).as_file_stat()->size();
 }
 
 }

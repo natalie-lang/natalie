@@ -178,4 +178,91 @@ class File
   class << self
     alias fnmatch? fnmatch
   end
+  def self.atime(path) = __stat_for(path).atime
+  def self.ctime(path) = __stat_for(path).ctime
+  def self.mtime(path) = __stat_for(path).mtime
+
+  def self.__stat_for(path)
+    path.is_a?(IO) ? path.stat : File.stat(path)
+  end
+  private_class_method :__stat_for
+
+  def atime = __open_stat.atime
+  def ctime = __open_stat.ctime
+  def mtime = __open_stat.mtime
+  def size = __open_stat.size
+
+  private
+
+  def __open_stat
+    raise IOError, 'closed stream' if closed?
+    stat
+  end
+
+  class Stat
+    def mode = __field(0)
+    def uid = __field(1)
+    def gid = __field(2)
+    def size = __field(3)
+    def dev = __field(4)
+    def dev_major = __field(5)
+    def dev_minor = __field(6)
+    def rdev = __field(7)
+    def rdev_major = __field(8)
+    def rdev_minor = __field(9)
+    def ino = __field(10)
+    def nlink = __field(11)
+    def blksize = __field(12)
+    def blocks = __field(13)
+    def atime = Time.at(__field(14), __field(15), :nanosecond)
+    def mtime = Time.at(__field(16), __field(17), :nanosecond)
+    def ctime = Time.at(__field(18), __field(19), :nanosecond)
+
+    def birthtime
+      seconds = __field(20)
+      raise NotImplementedError, 'birthtime() function is unimplemented' if seconds.nil?
+      Time.at(seconds, __field(21), :nanosecond)
+    end
+
+    def ftype
+      case mode & 0o170000
+      when 0o100000
+        'file'
+      when 0o040000
+        'directory'
+      when 0o120000
+        'link'
+      when 0o010000
+        'fifo'
+      when 0o060000
+        'blockSpecial'
+      when 0o020000
+        'characterSpecial'
+      when 0o140000
+        'socket'
+      else
+        'unknown'
+      end
+    end
+
+    def blockdev? = mode & 0o170000 == 0o060000
+    def chardev? = mode & 0o170000 == 0o020000
+    def directory? = mode & 0o170000 == 0o040000
+    def pipe? = mode & 0o170000 == 0o010000
+    def file? = mode & 0o170000 == 0o100000
+    def socket? = mode & 0o170000 == 0o140000
+    def symlink? = mode & 0o170000 == 0o120000
+    def setuid? = mode & 0o4000 != 0
+    def setgid? = mode & 0o2000 != 0
+    def sticky? = mode & 0o1000 != 0
+    def owned? = uid == Process.euid
+    def zero? = size.zero?
+    def size? = size.zero? ? nil : size
+    def world_readable? = mode & 0o004 != 0 ? mode & 0o777 : nil
+    def world_writable? = mode & 0o002 != 0 ? mode & 0o777 : nil
+
+    def <=>(other)
+      mtime <=> other.mtime if other.is_a?(File::Stat)
+    end
+  end
 end

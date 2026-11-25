@@ -737,6 +737,9 @@ boundary.
 - `src/ioutil.rs` parses IO mode strings such as `"r+b:UTF-8:EUC-JP"` into
   open flags, binary or text mode, and the byte ranges of the encoding
   names. The bridge looks up the encodings and raises for invalid modes.
+- `File::Stat` keeps `struct stat` in the C++ `FileStatObject`, which only
+  exposes raw fields through the private `__field(index)`. Every method,
+  plus `File.atime`/`ctime`/`mtime` and `File#size`, is Ruby in `src/file.rb`.
 - `Process` is Ruby in `src/process.rb` over one private primitive,
   `Process.__process(operation, a, b)`, implemented in `src/process_module.rs`
   (ids, process groups, rlimits, clocks, kill, times, waitpid, fork). The

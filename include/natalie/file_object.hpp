@@ -58,19 +58,11 @@ public:
 
     static bool is_identical(Env *env, Value file1, Value file2);
 
-    static Value atime(Env *env, Value path);
-    static Value ctime(Env *env, Value path);
-    static Value mtime(Env *env, Value path);
     static Value utime(Env *env, Args &&args);
-
-    Value atime(Env *env);
-    Value ctime(Env *env);
-    Value mtime(Env *env);
 
     static Value umask(Env *env, Optional<Value> mask);
     static Value ftype(Env *env, Value path);
     static Value size(Env *env, Value path);
-    Value size(Env *env);
     static Value readlink(Env *, Value);
     static Value realpath(Env *, Value, Optional<Value>);
     static Value world_readable(Env *env, Value path);
