@@ -62,6 +62,7 @@ enum RubyExit {
 type RubyResult<T> = Result<T, RubyExit>;
 
 extern "C" {
+    fn nat_rust_zero_division(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_coerce_operands(
         env: *mut c_void, left: *mut Value, right: *mut Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -285,6 +286,12 @@ pub(crate) fn coerce_operands(
     let mut detail = 0;
     let status = unsafe { nat_rust_coerce_operands(env, left, right, native_exception, &mut detail) };
     read_outcome(status, detail).map(|_| ())
+}
+
+fn zero_division(env: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_zero_division(env, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
 }
 
 fn numeric_double(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<f64> {

@@ -310,7 +310,7 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    pub(crate) fn nat_rust_array_pair(
+    fn nat_rust_array_pair(
         first: Value,
         second: Value,
         native_exception: *mut c_void,
@@ -1802,6 +1802,12 @@ pub(crate) unsafe extern "C" fn nat_rust_array_bsearch(
     unsafe { write_value_outcome(result, payload) }
 }
 
+pub(crate) fn array_pair(first: Value, second: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_array_pair(first, second, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
 /// # Safety
 ///
 /// The environment, ArrayHandle, and any non-null block must stay live.
@@ -2305,9 +2311,7 @@ fn minmax(array: &ArrayHandle, block: &mut Block) -> RubyResult<Value> {
         (Value::NIL, Value::NIL)
     };
 
-    let mut payload = 0;
-    let status = unsafe { nat_rust_array_pair(min, max, block.native_exception, &mut payload) };
-    read_value_outcome(status, payload)
+    array_pair(min, max, block.native_exception)
 }
 
 /// # Safety

@@ -1,5 +1,5 @@
 use crate::args::nat_rust_argument_value;
-use crate::array_object::{fetch_values, nat_rust_array_pair, store_value, ArrayHandle};
+use crate::array_object::{array_pair, fetch_values, store_value, ArrayHandle};
 use crate::value::identity_hash;
 use crate::{
     append_hash, box_hash, elements_equal, hash_as_i64, nat_rust_string_append_parts, nat_rust_string_create, nat_rust_visit_cell, nat_rust_visit_value,
@@ -1078,8 +1078,7 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_iterate(
             unsafe {
                 iterate(handle, |key, value| {
                     if pair_as_array {
-                        let status = nat_rust_array_pair(key, value, native_exception, &mut scratch);
-                        let pair = read_value_outcome(status, scratch)?;
+                        let pair = array_pair(key, value, native_exception)?;
                         block.run(&[pair])?;
                     } else if block.run(&[key, value])?.is_truthy() == delete_truthy {
                         let status = nat_rust_hash_delete_key(

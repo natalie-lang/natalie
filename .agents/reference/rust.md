@@ -547,6 +547,10 @@ boundary.
 - Integer equality and ordering share exact mixed-numeric comparison with
   Float. For other operands, equality reverses the call and ordering
   dispatches on both values returned by `coerce`.
+- Integer division, modulo, and `divmod` use the same floor adjustment.
+  The native bignum backend provides the truncated quotient and remainder
+  in one pass. Integer `divmod` shares Float's quotient recovery for a
+  Float divisor and calls `coerce` once for the pair.
 - String character counts, regexp starting positions, and MatchData
   character spans share the Rust traversal of encoding boundaries. The
   native encoding objects still decode each character.

@@ -256,13 +256,6 @@ extern "C" Rust::Status nat_rust_float_bignum_as_double(uint64_t value, std::exc
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_float_zero_division(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("ZeroDivisionError", "divided by 0");
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_float_cannot_coerce(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status {
         auto other = nat_llvm_unpack(value);

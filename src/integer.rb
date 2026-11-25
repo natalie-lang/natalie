@@ -45,10 +45,6 @@ class Integer
     end
   end
 
-  def divmod(other)
-    [div(other), self % other]
-  end
-
   def fdiv(n)
     if !n.is_a?(Numeric) && n.respond_to?(:coerce)
       a, b = n.coerce(self)

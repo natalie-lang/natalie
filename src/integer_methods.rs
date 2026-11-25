@@ -1,10 +1,11 @@
 use crate::{
-    arithmetic_sequence_object::finite_float_count, coerce_operands, send_operation,
-    float_object::{box_float, compare_float_and_integer, float_domain_error, float_operand, float_to_integer, numeric_float},
-    read_outcome, read_value_outcome, write_value_outcome, Block, NumericComparison, RubyResult, Status, Value,
+    arithmetic_sequence_object::finite_float_count, array_object::array_pair, coerce_operands, send_operation,
+    float_object::{box_float, compare_float_and_integer, float_divmod_numbers, float_domain_error, float_operand, float_to_integer, numeric_float},
+    read_outcome, read_value_outcome, write_value_outcome, zero_division, Block, NumericComparison, RubyResult, Status, Value,
 };
 use core::cmp::Ordering;
 use core::ffi::{c_char, c_void, CStr};
+use core::ptr::null_mut;
 
 #[repr(u8)]
 #[derive(Clone, Copy)]
@@ -439,11 +440,17 @@ enum IntegerArithmetic {
     Absolute,
     Successor,
     Predecessor,
+    Divide,
+    Modulo,
+    Divmod,
 }
 
 extern "C" {
     fn nat_rust_integer_arithmetic_native(
         left: Value, right: Value, operation: IntegerArithmetic, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_integer_truncated_divmod(
+        left: Value, right: Value, quotient: *mut Value, remainder: *mut Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
 }
 
@@ -453,6 +460,9 @@ impl IntegerArithmetic {
             Self::Add => c"+",
             Self::Subtract => c"-",
             Self::Multiply => c"*",
+            Self::Divide => c"/",
+            Self::Modulo => c"%",
+            Self::Divmod => c"divmod",
             _ => unsafe { abort() },
         }
     }
@@ -480,33 +490,98 @@ impl IntegerArithmetic {
         read_value_outcome(status, detail)
     }
 
-    fn float_result(self, left: Value, right: f64, native_exception: *mut c_void) -> RubyResult<Value> {
+    fn float_result(self, env: *mut c_void, left: Value, right: f64, native_exception: *mut c_void) -> RubyResult<Value> {
         let Some(left) = numeric_float(left, native_exception)? else { unsafe { abort() } };
         let result = match self {
             Self::Add => left + right,
             Self::Subtract => left - right,
             Self::Multiply => left * right,
+            Self::Divide => left / right,
+            Self::Modulo | Self::Divmod => {
+                return float_divmod_numbers(env, left, right, matches!(self, Self::Divmod), native_exception);
+            }
             _ => unsafe { abort() },
         };
         box_float(result, native_exception)
     }
 
+    fn division_result(self, quotient: Value, remainder: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+        match self {
+            Self::Divide => Ok(quotient),
+            Self::Modulo => Ok(remainder),
+            Self::Divmod => array_pair(quotient, remainder, native_exception),
+            _ => unsafe { abort() },
+        }
+    }
+
+    fn divide_integers(self, env: *mut c_void, left: Value, right: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+        let zero = Value::from_fixnum(0);
+        let divisor_order = compare_integers(right, zero);
+        if divisor_order == Ordering::Equal {
+            return zero_division(env, native_exception);
+        }
+
+        if let (Some(dividend), Some(divisor)) = (left.as_fixnum(), right.as_fixnum()) {
+            let Some(quotient) = dividend.checked_div(divisor) else { unsafe { abort() } };
+            let Some(remainder) = dividend.checked_rem(divisor) else { unsafe { abort() } };
+            let adjust = remainder != 0 && (dividend < 0) != (divisor < 0);
+            let quotient = quotient.wrapping_sub(i64::from(adjust));
+            let remainder = if adjust { remainder.wrapping_add(divisor) } else { remainder };
+            if let Some(quotient) = fixnum_if_in_range(i128::from(quotient)) {
+                return self.division_result(quotient, Value::from_fixnum(remainder), native_exception);
+            }
+        }
+
+        let want_quotient = !matches!(self, Self::Modulo);
+        let want_remainder = !matches!(self, Self::Divide);
+        let mut quotient = Value::NIL;
+        let mut remainder = Value::NIL;
+        let mut detail = 0;
+        let status = unsafe {
+            nat_rust_integer_truncated_divmod(
+                left, right,
+                if want_quotient { &mut quotient } else { null_mut() },
+                if want_remainder { &mut remainder } else { null_mut() },
+                native_exception, &mut detail,
+            )
+        };
+        let remainder_nonzero = read_outcome(status, detail)? != 0;
+        if remainder_nonzero && (compare_integers(left, zero) == Ordering::Less) != (divisor_order == Ordering::Less) {
+            if want_quotient {
+                quotient = Self::Subtract.integral(quotient, Value::from_fixnum(1), native_exception)?;
+            }
+            if want_remainder {
+                remainder = Self::Add.integral(remainder, right, native_exception)?;
+            }
+        }
+        self.division_result(quotient, remainder, native_exception)
+    }
+
+    fn integer_result(
+        self, env: *mut c_void, left: Value, right: Value, native_exception: *mut c_void,
+    ) -> RubyResult<Value> {
+        match self {
+            Self::Divide | Self::Modulo | Self::Divmod => self.divide_integers(env, left, right, native_exception),
+            _ => self.integral(left, right, native_exception),
+        }
+    }
+
     fn binary(self, env: *mut c_void, mut left: Value, mut right: Value, native_exception: *mut c_void) -> RubyResult<Value> {
         if is_integer(right) {
-            return self.integral(left, right, native_exception);
+            return self.integer_result(env, left, right, native_exception);
         }
         if let Some(right) = float_operand(right) {
-            return self.float_result(left, right, native_exception);
+            return self.float_result(env, left, right, native_exception);
         }
         coerce_operands(env, &mut left, &mut right, native_exception)?;
         if !is_integer(left) {
             return send_operation(env, left, self.method(), right, native_exception);
         }
         if is_integer(right) {
-            return self.integral(left, right, native_exception);
+            return self.integer_result(env, left, right, native_exception);
         }
         if let Some(right) = float_operand(right) {
-            return self.float_result(left, right, native_exception);
+            return self.float_result(env, left, right, native_exception);
         }
         integer_coercion_error(env, right, native_exception)
     }
@@ -518,7 +593,7 @@ fn integer_arithmetic(
     use IntegerArithmetic::*;
     let zero = Value::from_fixnum(0);
     match operation {
-        Add | Subtract | Multiply => operation.binary(env, left, right, native_exception),
+        Add | Subtract | Multiply | Divide | Modulo | Divmod => operation.binary(env, left, right, native_exception),
         Successor => step_integer(left, 1, native_exception),
         Predecessor => step_integer(left, -1, native_exception),
         Absolute if compare_integers(left, zero) != Ordering::Less => Ok(left),

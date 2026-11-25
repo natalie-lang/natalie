@@ -894,7 +894,7 @@ gen.binding('Hash', 'values', 'HashObject', 'values', argc: 0, pass_env: true, p
 
 gen.undefine_singleton_method('Integer', 'new')
 gen.static_binding_as_class_method('Integer', 'sqrt', 'IntegerMethods', 'sqrt', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_instance_method('Integer', '%', 'IntegerMethods', 'mod', argc: 1, pass_env: true, cast_self: true, pass_block: false, aliases: ['modulo'], return_type: :Value)
+gen.static_binding_as_instance_method('Integer', '%', 'IntegerMethods', 'mod_checked', argc: 1, pass_env: true, pass_block: false, aliases: ['modulo'], return_type: :checked)
 gen.static_binding_as_instance_method('Integer', '&', 'IntegerMethods', 'bitwise_and_checked', argc: 1, pass_env: true, pass_block: false, return_type: :checked)
 gen.static_binding_as_instance_method('Integer', '*', 'IntegerMethods', 'mul_checked', argc: 1, pass_env: true, pass_block: false, return_type: :checked)
 gen.static_binding_as_instance_method('Integer', '**', 'IntegerMethods', 'pow', argc: 1, pass_env: true, cast_self: true, pass_block: false, return_type: :Value)
@@ -902,7 +902,8 @@ gen.static_binding_as_instance_method('Integer', '+', 'IntegerMethods', 'add_che
 gen.static_binding_as_instance_method('Integer', '-', 'IntegerMethods', 'sub_checked', argc: 1, pass_env: true, pass_block: false, return_type: :checked)
 gen.static_binding_as_instance_method('Integer', '-@', 'IntegerMethods', 'negate_checked', argc: 0, pass_env: true, pass_block: false, return_type: :checked)
 gen.static_binding_as_instance_method('Integer', '~', 'IntegerMethods', 'complement_checked', argc: 0, pass_env: true, pass_block: false, return_type: :checked)
-gen.static_binding_as_instance_method('Integer', '/', 'IntegerMethods', 'div', argc: 1, pass_env: true, cast_self: true, pass_block: false, return_type: :Value)
+gen.static_binding_as_instance_method('Integer', '/', 'IntegerMethods', 'div_checked', argc: 1, pass_env: true, pass_block: false, return_type: :checked)
+gen.static_binding_as_instance_method('Integer', 'divmod', 'IntegerMethods', 'divmod_checked', argc: 1, pass_env: true, pass_block: false, return_type: :checked)
 gen.static_binding_as_instance_method('Integer', '<=>', 'IntegerMethods', 'cmp_checked', argc: 1, pass_env: true, pass_block: false, return_type: :checked)
 gen.static_binding_as_instance_method('Integer', '!=', 'IntegerMethods', 'neq', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
 gen.static_binding_as_instance_method('Integer', '<', 'IntegerMethods', 'lt_checked', argc: 1, pass_env: true, pass_block: false, return_type: :checked)

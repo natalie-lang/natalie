@@ -34,6 +34,13 @@ extern "C" Status nat_rust_send_binary_operation(Env *env, uint64_t left, const 
         native_exception, payload);
 }
 
+extern "C" Status nat_rust_zero_division(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return capture_status([&]() -> Status {
+        env->raise("ZeroDivisionError", "divided by 0");
+    },
+        native_exception, payload);
+}
+
 extern "C" Status nat_rust_box_float(double number, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return capture([&] { return nat_llvm_pack(FloatObject::create(number)); }, native_exception, payload);
 }

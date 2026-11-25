@@ -334,6 +334,47 @@ describe 'integer' do
     end
   end
 
+  describe '#divmod' do
+    it 'preserves the floor quotient and divisor-signed remainder through promotion' do
+      boundary = 1 << 62
+      (-boundary).divmod(-1).should == [boundary, 0]
+      (-boundary / -1).should == boundary
+      (boundary % -3).should == -2
+      boundary.divmod(-3).should == [-1_537_228_672_809_129_302, -2]
+
+      divisor = 1 << 100
+      (-divisor - 1).divmod(divisor).should == [-2, divisor - 1]
+      (divisor + 1).divmod(-divisor).should == [-2, 1 - divisor]
+      (-divisor - 1).divmod(-divisor).should == [1, -1]
+    end
+
+    it 'recovers the quotient from the Float remainder when division rounds up' do
+      quotient, remainder = 1.divmod(0.1)
+      quotient.should == 9
+      remainder.should eql(1 % 0.1)
+      -> { 1.divmod(-0.0) }.should raise_error(ZeroDivisionError)
+      -> { 1.divmod(Float::NAN) }.should raise_error(FloatDomainError)
+    end
+
+    it 'uses both replacement operands and calls coerce once for the quotient and remainder' do
+      calls = []
+      other = Object.new
+      other.define_singleton_method(:coerce) do |integer|
+        calls << integer
+        [7, 2.0]
+      end
+      1.divmod(other).should == [3, 1.0]
+      calls.should == [1]
+      (1 / other).should eql(3.5)
+      (1 % other).should eql(1.0)
+
+      left = Object.new
+      left.define_singleton_method(:divmod) { |right| throw :division, right }
+      other.define_singleton_method(:coerce) { |_integer| [left, :delegated] }
+      catch(:division) { 1.divmod(other) }.should == :delegated
+    end
+  end
+
   describe '==' do
     it 'works for integers' do
       (2 == 2).should == true

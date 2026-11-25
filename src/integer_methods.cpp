@@ -57,6 +57,9 @@ enum class IntegerArithmetic : uint8_t {
     Absolute,
     Successor,
     Predecessor,
+    Divide,
+    Modulo,
+    Divmod,
 };
 
 extern "C" Rust::Status nat_rust_integer_arithmetic(Env *, uint64_t, uint64_t, IntegerArithmetic, std::exception_ptr *, uint64_t *) noexcept;
@@ -79,6 +82,23 @@ extern "C" Rust::Status nat_rust_integer_arithmetic_native(uint64_t left, uint64
         native_exception, payload);
 }
 
+extern "C" Rust::Status nat_rust_integer_truncated_divmod(uint64_t left, uint64_t right, uint64_t *quotient, uint64_t *remainder, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto lhs = nat_llvm_unpack(left).integer();
+        auto rhs = nat_llvm_unpack(right).integer();
+        BigInt raw_quotient;
+        BigInt raw_remainder;
+        BigInt::div_mod(raw_quotient, raw_remainder, lhs.to_bigint(), rhs.to_bigint());
+        bool remainder_nonzero = raw_remainder != 0ll;
+        if (quotient)
+            *quotient = nat_llvm_pack(Integer(std::move(raw_quotient)));
+        if (remainder)
+            *remainder = nat_llvm_pack(Integer(std::move(raw_remainder)));
+        return remainder_nonzero;
+    },
+        native_exception, payload);
+}
+
 static Rust::Status integer_arithmetic_checked(Env *env, Value self, const Args &args, size_t argc, IntegerArithmetic operation, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         args.ensure_argc_is(env, argc);
@@ -95,6 +115,9 @@ static Rust::Status integer_arithmetic_checked(Env *env, Value self, const Args 
 NAT_DEFINE_INTEGER_ARITHMETIC(add, 1, Add)
 NAT_DEFINE_INTEGER_ARITHMETIC(sub, 1, Subtract)
 NAT_DEFINE_INTEGER_ARITHMETIC(mul, 1, Multiply)
+NAT_DEFINE_INTEGER_ARITHMETIC(div, 1, Divide)
+NAT_DEFINE_INTEGER_ARITHMETIC(mod, 1, Modulo)
+NAT_DEFINE_INTEGER_ARITHMETIC(divmod, 1, Divmod)
 NAT_DEFINE_INTEGER_ARITHMETIC(negate, 0, Negate)
 NAT_DEFINE_INTEGER_ARITHMETIC(abs, 0, Absolute)
 NAT_DEFINE_INTEGER_ARITHMETIC(succ, 0, Successor)
@@ -109,46 +132,11 @@ Value IntegerMethods::sub(Env *env, Integer self, Value other) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Value IntegerMethods::div(Env *env, Integer self, Value arg) {
-    if (arg.is_float()) {
-        double result = self / arg.as_float()->to_double();
-        if (isnan(result))
-            return FloatObject::nan();
-        return FloatObject::create(result);
-    } else if (!arg.is_integer()) {
-        auto [lhs, rhs] = Natalie::coerce(env, arg, self);
-        if (!lhs.is_integer())
-            return lhs.send(env, "/"_s, { rhs });
-        arg = rhs;
-    }
-    arg.assert_integer(env);
-
-    auto other = arg.integer();
-    if (other == 0)
-        env->raise("ZeroDivisionError", "divided by 0");
-
-    return self / other;
-}
-
-Value IntegerMethods::mod(Env *env, Integer self, Value arg) {
-    Integer argument;
-    if (arg.is_float()) {
-        auto f = FloatObject::create(self.to_double());
-        return f->mod(env, arg);
-    } else if (!arg.is_integer()) {
-        auto [lhs, rhs] = Natalie::coerce(env, arg, self);
-        if (!lhs.is_integer())
-            return lhs.send(env, "%"_s, { rhs });
-        arg = rhs;
-    }
-
-    arg.assert_integer(env);
-    argument = arg.integer();
-
-    if (argument == 0)
-        env->raise("ZeroDivisionError", "divided by 0");
-
-    return self % argument;
+Value IntegerMethods::div(Env *env, Integer self, Value other) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_integer_arithmetic(env, nat_llvm_pack(self), nat_llvm_pack(other), IntegerArithmetic::Divide, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value IntegerMethods::pow(Env *env, Integer self, Integer arg) {

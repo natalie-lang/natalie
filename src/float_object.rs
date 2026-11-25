@@ -1,4 +1,4 @@
-use crate::{coerce_operands, integer_methods::BINARY_SCALES, send_operation, array_object::nat_rust_array_pair, nat_rust_string_create, read_outcome, read_value_outcome, write_value_outcome, NumericComparison, RubyResult, Status, Value};
+use crate::{coerce_operands, integer_methods::BINARY_SCALES, send_operation, array_object::array_pair, nat_rust_string_create, read_outcome, read_value_outcome, write_value_outcome, zero_division, NumericComparison, RubyResult, Status, Value};
 use core::cmp::Ordering;
 use core::ffi::{c_char, c_int, c_void, CStr};
 use core::ptr::null_mut;
@@ -576,7 +576,6 @@ unsafe extern "C" fn nat_rust_float_to_rational(
 extern "C" {
     fn round(number: f64) -> f64;
     fn nat_rust_float_bignum_as_double(value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_float_zero_division(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_float_cannot_coerce(
         env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -618,10 +617,14 @@ fn float_modulo(
         let status = unsafe { nat_rust_float_cannot_coerce(env, right, native_exception, &mut detail) };
         return read_value_outcome(status, detail);
     };
+    float_divmod_numbers(env, dividend, divisor, with_quotient, native_exception)
+}
+
+pub(crate) fn float_divmod_numbers(
+    env: *mut c_void, dividend: f64, divisor: f64, with_quotient: bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
     if divisor == 0.0 {
-        let mut detail = 0;
-        let status = unsafe { nat_rust_float_zero_division(env, native_exception, &mut detail) };
-        return read_value_outcome(status, detail);
+        return zero_division(env, native_exception);
     }
 
     let raw_remainder = dividend % divisor;
@@ -641,7 +644,7 @@ fn float_modulo(
     let quotient = if adjust { quotient - 1.0 } else { quotient };
     let integral = float_to_integer(env, unsafe { round(quotient) }, native_exception)?;
     let remainder = box_float(remainder, native_exception)?;
-    float_pair(integral, remainder, native_exception)
+    array_pair(integral, remainder, native_exception)
 }
 
 /// # Safety
@@ -665,12 +668,6 @@ extern "C" {
     fn nat_rust_float_coerce_conversion(
         env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-}
-
-fn float_pair(first: Value, second: Value, native_exception: *mut c_void) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_array_pair(first, second, native_exception, &mut detail) };
-    read_value_outcome(status, detail)
 }
 
 fn complex_power(base: f64, exponent: f64) -> (f64, f64) {
@@ -759,7 +756,7 @@ fn float_coerce(
         let status = unsafe { nat_rust_float_coerce_conversion(env, argument, native_exception, &mut detail) };
         read_value_outcome(status, detail)?
     };
-    float_pair(other, receiver, native_exception)
+    array_pair(other, receiver, native_exception)
 }
 
 /// # Safety
