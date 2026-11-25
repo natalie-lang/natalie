@@ -1,6 +1,49 @@
 require_relative '../spec_helper'
 
 describe 'integer' do
+  describe 'exponentiation' do
+    it 'retains exact powers across the fixnum boundaries' do
+      ((-2)**61).should eql(-(1 << 61))
+      ((-2)**63).should eql(-(1 << 63))
+      (2**62).should eql(1 << 62)
+      ((-1)**-(1 << 100)).should eql(1)
+      ((-1)**-((1 << 100) + 1)).should eql(-1)
+      (1**-(1 << 100)).should eql(1)
+    end
+
+    it 'normalizes negative Integer powers and selects the mixed result type' do
+      reciprocal = (-2)**-3
+      reciprocal.should eql(Rational(-1, 8))
+      reciprocal.denominator.should == 8
+      ((-4)**2.0).should eql(16.0)
+      ((-4)**0.5).should eql(Complex(0.0, 2.0))
+      ((-4)**Rational(2, 1)).should eql(Rational(16, 1))
+      -> { 0**-2 }.should raise_error(ZeroDivisionError)
+      -> { 2**-(1 << 100) }.should raise_error(ArgumentError, 'exponent is too large')
+    end
+
+    it 'reduces intermediate powers with bignum exponents and either modulus sign' do
+      exponent = (1 << 180) + 123
+      base = -((1 << 129) + 3)
+      modulus = (1 << 97) + 19
+      7.pow(exponent, 101).should == 29
+      base.pow(exponent, modulus).should == 13_228_629_847_680_472_510_633_440_130
+      base.pow(exponent, -modulus).should == -145_227_695_180_848_202_676_454_460_561
+      2.pow(0, -7).should == -6
+      2.pow(0, -1).should == 0
+    end
+
+    it 'validates modular arguments before any coercion or exponentiation' do
+      exponent = Object.new
+      exponent.define_singleton_method(:coerce) { |_base| raise 'unexpected coercion' }
+      -> { 2.pow(exponent, 3) }.should raise_error(TypeError)
+      -> { 2.pow(-2, nil) }.should raise_error(RangeError)
+      -> { 2.pow(1 << 180, 0) }.should raise_error(ZeroDivisionError)
+      -> { 0.pow(0, 0) }.should raise_error(ZeroDivisionError)
+      0.pow(1 << 180, 0).should == 0
+    end
+  end
+
   describe 'comparison' do
     it 'orders integers and floats exactly across both precision boundaries' do
       [1 << 53, 1 << 62, 1 << 100].each do |whole|

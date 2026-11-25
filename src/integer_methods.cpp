@@ -139,91 +139,66 @@ Value IntegerMethods::div(Env *env, Integer self, Value other) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Value IntegerMethods::pow(Env *env, Integer self, Integer arg) {
-    if (self == 0 && arg < 0)
-        env->raise("ZeroDivisionError", "divided by 0");
+extern "C" Rust::Status nat_rust_integer_power(Env *, uint64_t, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-    // NATFIXME: If a negative number is passed we want to return a Rational
-    if (arg < 0) {
-        auto denominator = Natalie::pow(self, -arg);
-        return RationalObject::create(Value::integer(1), denominator);
-    }
-
-    if (arg == 0)
-        return Value::integer(1);
-    else if (arg == 1)
-        return self;
-
-    if (self == 0)
-        return Value::integer(0);
-    else if (self == 1)
-        return Value::integer(1);
-    else if (self == -1)
-        return Value::integer(arg % 2 ? 1 : -1);
-
-    // NATFIXME: Ruby has a really weird max bignum value that is calculated by the words needed to store a bignum
-    // The calculation that we do is pretty much guessed to be in the direction of ruby. However, we should do more research about this limit...
-    size_t length = self.to_string().length();
-    constexpr const size_t BIGINT_LIMIT = 8 * 1024 * 1024;
-    if (length > BIGINT_LIMIT || length * arg > (nat_int_t)BIGINT_LIMIT)
-        env->raise("ArgumentError", "exponent is too large");
-
-    return Natalie::pow(self, arg);
+extern "C" bool nat_rust_bignum_magnitude_bit(uint64_t exponent, uint32_t index) noexcept {
+    return nat_llvm_unpack(exponent).integer().bigint_pointer()->get_bit(index);
 }
 
-Value IntegerMethods::pow(Env *env, Integer self, Value arg) {
-    if (arg.is_integer())
-        return pow(env, self, arg.integer());
-
-    if ((arg.is_float() || arg.is_rational()) && self < 0) {
-        auto comp = ComplexObject::create(self);
-        return comp->send(env, "**"_s, { arg });
-    }
-
-    if (arg.is_float()) {
-        auto f = FloatObject::create(self.to_double());
-        return f->pow(env, arg);
-    }
-
-    if (!arg.is_integer()) {
-        auto [lhs, rhs] = Natalie::coerce(env, arg, self);
-        if (!lhs.is_integer())
-            return lhs.send(env, "**"_s, { rhs });
-        arg = rhs;
-    }
-
-    arg.assert_integer(env);
-
-    return pow(env, self, arg.integer());
+extern "C" Rust::Status nat_rust_bignum_decimal_width(uint64_t base, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_unpack(base).integer().to_string().length(); }, native_exception, payload);
 }
 
-Value IntegerMethods::powmod(Env *env, Integer self, Value exponent, Optional<Value> mod) {
-    if (exponent.is_integer() && exponent.integer().is_negative() && mod)
-        env->raise("RangeError", "2nd argument not allowed when first argument is negative");
+extern "C" Rust::Status nat_rust_complex_power_base(Env *env, uint64_t base, uint64_t exponent, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto value = nat_llvm_unpack(exponent);
+        if (value.is_rational() && value.as_rational()->denominator(env).integer() != 1)
+            return nat_llvm_pack(ComplexObject::create(nat_llvm_unpack(base)));
+        return nat_llvm_pack(Value::nil());
+    },
+        native_exception, payload);
+}
 
-    auto powd = pow(env, self, exponent);
+extern "C" Rust::Status nat_rust_integer_power_error(Env *env, const char *type, const char *message, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        env->raise(type, "{}", message);
+    },
+        native_exception, payload);
+}
 
-    if (!mod)
-        return powd;
+Value IntegerMethods::pow(Env *env, Integer self, Integer exponent) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_integer_power(env, nat_llvm_pack(self), nat_llvm_pack(exponent), nat_llvm_pack(Value::nil()), false, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
 
-    if (!mod->is_integer())
-        env->raise("TypeError", "2nd argument not allowed unless all arguments are integers");
+Rust::Status IntegerMethods::pow_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 1);
+        return nat_rust_integer_power(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), nat_llvm_pack(Value::nil()), false, native_exception, payload);
+    },
+        native_exception, payload);
+}
 
-    auto modi = mod->integer();
-    if (modi.is_zero())
-        env->raise("ZeroDivisionError", "cannot divide by zero");
-
-    return powd.integer() % modi;
+Rust::Status IntegerMethods::powmod_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_between(env, 1, 2);
+        return nat_rust_integer_power(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), nat_llvm_pack(args.at(1, Value::nil())), args.size() == 2, native_exception, payload);
+    },
+        native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_compare_integer(Env *, uint64_t, uint64_t, Rust::NumericComparison, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_coerce_integer_comparison(Env *env, uint64_t *left, uint64_t *right, bool *coerced, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_try_coerce_integer_operands(Env *env, uint64_t *left, uint64_t *right, bool allow_nil, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         auto other = nat_llvm_unpack(*right);
         auto name = "coerce"_s;
-        if (!other.respond_to(env, name))
+        if (!other.respond_to(env, name)) {
+            *payload = 0;
             return Rust::Status::Ok;
+        }
 
         Rust::CheckedExit exit;
         auto pair = other.send(env, name, Args { nat_llvm_unpack(*left) }, nullptr, &exit);
@@ -231,14 +206,16 @@ extern "C" Rust::Status nat_rust_coerce_integer_comparison(Env *env, uint64_t *l
             *payload = exit.payload;
             return exit.status;
         }
-        if (pair.is_nil())
+        if (allow_nil && pair.is_nil()) {
+            *payload = 0;
             return Rust::Status::Ok;
+        }
         if (!pair.is_array() || pair.as_array()->size() != 2)
             env->raise("TypeError", "coerce must return [x, y]");
 
         *left = nat_llvm_pack((*pair.as_array())[0]);
         *right = nat_llvm_pack((*pair.as_array())[1]);
-        *coerced = true;
+        *payload = 1;
         return Rust::Status::Ok;
     },
         native_exception, payload);

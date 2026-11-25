@@ -45,6 +45,13 @@ extern "C" Status nat_rust_box_float(double number, std::exception_ptr *native_e
     return capture([&] { return nat_llvm_pack(FloatObject::create(number)); }, native_exception, payload);
 }
 
+extern "C" Status nat_rust_box_rational(uint64_t numerator, uint64_t denominator, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return capture([&] {
+        return nat_llvm_pack(RationalObject::create(nat_llvm_unpack(numerator), nat_llvm_unpack(denominator)));
+    },
+        native_exception, payload);
+}
+
 extern "C" bool nat_rust_value_is_string(uint64_t value) noexcept {
     return nat_llvm_unpack(value).is_string();
 }

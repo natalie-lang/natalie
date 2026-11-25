@@ -551,6 +551,11 @@ boundary.
   The native bignum backend provides the truncated quotient and remainder
   in one pass. Integer `divmod` shares Float's quotient recovery for a
   Float divisor and calls `coerce` once for the pair.
+- Integer exponentiation uses Rust exponentiation by squaring and shares
+  Float's mixed-power path. Modular powers reduce after every
+  multiplication and read bignum exponent bits from the native backend.
+  Exact reciprocals use the existing power size limit and a normalized
+  Rational result.
 - String character counts, regexp starting positions, and MatchData
   character spans share the Rust traversal of encoding boundaries. The
   native encoding objects still decode each character.

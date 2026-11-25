@@ -1,4 +1,4 @@
-use crate::{coerce_operands, integer_methods::BINARY_SCALES, send_operation, array_object::array_pair, nat_rust_string_create, read_outcome, read_value_outcome, write_value_outcome, zero_division, NumericComparison, RubyResult, Status, Value};
+use crate::{box_rational, coerce_operands, integer_methods::BINARY_SCALES, send_operation, array_object::array_pair, nat_rust_string_create, read_outcome, read_value_outcome, write_value_outcome, zero_division, NumericComparison, RubyResult, Status, Value};
 use core::cmp::Ordering;
 use core::ffi::{c_char, c_int, c_void, CStr};
 use core::ptr::null_mut;
@@ -488,9 +488,6 @@ extern "C" {
     fn nat_rust_box_shifted_float_integer(
         significand: i64, shift: u32, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_box_float_rational(
-        numerator: Value, denominator: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 // The exact value is significand * 2^exponent. When the exponent is
@@ -558,9 +555,7 @@ fn float_to_rational(env: *mut c_void, number: f64, native_exception: *mut c_voi
     };
     let denominator = fraction.denominator(native_exception)?;
     let numerator = fraction.numerator(native_exception)?;
-    let mut detail = 0;
-    let status = unsafe { nat_rust_box_float_rational(numerator, denominator, native_exception, &mut detail) };
-    read_value_outcome(status, detail)
+    box_rational(numerator, denominator, native_exception)
 }
 
 /// # Safety
@@ -722,6 +717,10 @@ fn float_power(
         return read_value_outcome(status, detail);
     };
 
+    float_power_numbers(base, exponent, native_exception)
+}
+
+pub(crate) fn float_power_numbers(base: f64, exponent: f64, native_exception: *mut c_void) -> RubyResult<Value> {
     if base < 0.0 && (exponent.is_nan() || (exponent.is_finite() && exponent % 1.0 != 0.0)) {
         let (real, imaginary) = complex_power(base, exponent);
         let real = box_float(real, native_exception)?;

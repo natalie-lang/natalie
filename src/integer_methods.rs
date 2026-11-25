@@ -1,6 +1,6 @@
 use crate::{
-    arithmetic_sequence_object::finite_float_count, array_object::array_pair, coerce_operands, send_operation,
-    float_object::{box_float, compare_float_and_integer, float_divmod_numbers, float_domain_error, float_operand, float_to_integer, numeric_float},
+    arithmetic_sequence_object::finite_float_count, array_object::array_pair, box_rational, coerce_operands, send_operation,
+    float_object::{box_float, compare_float_and_integer, float_divmod_numbers, float_domain_error, float_operand, float_power_numbers, float_to_integer, numeric_float},
     read_outcome, read_value_outcome, write_value_outcome, zero_division, Block, NumericComparison, RubyResult, Status, Value,
 };
 use core::cmp::Ordering;
@@ -613,12 +613,20 @@ unsafe extern "C" fn nat_rust_integer_arithmetic(
 }
 
 extern "C" {
-    fn nat_rust_coerce_integer_comparison(
-        env: *mut c_void, left: *mut Value, right: *mut Value, coerced: *mut bool, native_exception: *mut c_void, payload: *mut u64,
+    fn nat_rust_try_coerce_integer_operands(
+        env: *mut c_void, left: *mut Value, right: *mut Value, allow_nil: bool, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_integer_comparison_error(
         env: *mut c_void, right: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
+}
+
+fn try_coerce_integer_operands(
+    env: *mut c_void, left: &mut Value, right: &mut Value, allow_nil: bool, native_exception: *mut c_void,
+) -> RubyResult<bool> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_try_coerce_integer_operands(env, left, right, allow_nil, native_exception, &mut detail) };
+    Ok(read_outcome(status, detail)? != 0)
 }
 
 fn compare_integer(
@@ -636,17 +644,14 @@ fn compare_integer(
         return Ok(Value::from_bool(equal.is_truthy()));
     }
 
-    let mut coerced = false;
-    let mut detail = 0;
-    let status = unsafe { nat_rust_coerce_integer_comparison(env, &mut left, &mut right, &mut coerced, native_exception, &mut detail) };
-    read_outcome(status, detail)?;
-    if coerced {
+    if try_coerce_integer_operands(env, &mut left, &mut right, true, native_exception)? {
         return send_operation(env, left, comparison.method(), right, native_exception);
     }
     if matches!(comparison, NumericComparison::Order) {
         return Ok(Value::NIL);
     }
 
+    let mut detail = 0;
     let status = unsafe { nat_rust_integer_comparison_error(env, right, native_exception, &mut detail) };
     read_value_outcome(status, detail)
 }
@@ -660,4 +665,204 @@ unsafe extern "C" fn nat_rust_compare_integer(
     env: *mut c_void, left: Value, right: Value, comparison: NumericComparison, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     unsafe { write_value_outcome(compare_integer(env, left, right, comparison, native_exception), payload) }
+}
+
+extern "C" {
+    fn nat_rust_bignum_magnitude_bit(exponent: Value, index: u32) -> bool;
+    fn nat_rust_bignum_decimal_width(base: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_complex_power_base(
+        env: *mut c_void, base: Value, exponent: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_integer_power_error(
+        env: *mut c_void, error: *const c_char, message: *const c_char, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+fn power_error(
+    env: *mut c_void, error: &CStr, message: &CStr, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_integer_power_error(env, error.as_ptr(), message.as_ptr(), native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+fn exponent_bit(exponent: Value, index: u32) -> bool {
+    if let Some(number) = exponent.as_fixnum() {
+        return BINARY_SCALES.get(index as usize).is_some_and(|mask| number as u64 & mask != 0);
+    }
+    unsafe { nat_rust_bignum_magnitude_bit(exponent, index) }
+}
+
+fn power_decimal_width(base: Value, native_exception: *mut c_void) -> RubyResult<u64> {
+    if let Some(number) = base.as_fixnum() {
+        let mut width: u64 = if number < 0 { 2 } else { 1 };
+        let mut magnitude = number.unsigned_abs();
+        while magnitude >= 10 {
+            magnitude /= 10;
+            width = width.wrapping_add(1);
+        }
+        return Ok(width);
+    }
+
+    let mut detail = 0;
+    let status = unsafe { nat_rust_bignum_decimal_width(base, native_exception, &mut detail) };
+    read_outcome(status, detail)
+}
+
+fn integral_power(env: *mut c_void, mut base: Value, exponent: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    let zero = Value::from_fixnum(0);
+    let one = Value::from_fixnum(1);
+    if exponent.as_fixnum() == Some(0) {
+        return Ok(one);
+    }
+    if exponent.as_fixnum() == Some(1) {
+        return Ok(base);
+    }
+
+    let reciprocal = compare_integers(exponent, zero) == Ordering::Less;
+    match base.as_fixnum() {
+        Some(0) if reciprocal => return zero_division(env, native_exception),
+        Some(0 | 1) => return Ok(base),
+        Some(-1) => return Ok(if exponent_bit(exponent, 0) { base } else { one }),
+        _ => {}
+    }
+
+    // Keep Natalie's decimal-width limit for exact powers and apply it to
+    // the denominator of a reciprocal as well.
+    const LIMIT: u64 = 8 * 1024 * 1024;
+    let magnitude = exponent.as_fixnum().map(i64::unsigned_abs);
+    let magnitude = match magnitude {
+        Some(magnitude) if magnitude <= LIMIT => magnitude,
+        _ => return power_error(env, c"ArgumentError", c"exponent is too large", native_exception),
+    };
+    let width = power_decimal_width(base, native_exception)?;
+    if !matches!(width.checked_mul(magnitude), Some(size) if size <= LIMIT) {
+        return power_error(env, c"ArgumentError", c"exponent is too large", native_exception);
+    }
+
+    let mut numerator = one;
+    if reciprocal && compare_integers(base, zero) == Ordering::Less {
+        base = IntegerArithmetic::Subtract.integral(zero, base, native_exception)?;
+        if magnitude & 1 != 0 {
+            numerator = Value::NEGATIVE_ONE;
+        }
+    }
+
+    let mut remaining = magnitude;
+    let mut result = one;
+    while remaining != 0 {
+        if remaining & 1 != 0 {
+            result = IntegerArithmetic::Multiply.integral(result, base, native_exception)?;
+        }
+        remaining >>= 1;
+        if remaining != 0 {
+            base = IntegerArithmetic::Multiply.integral(base, base, native_exception)?;
+        }
+    }
+    if reciprocal { box_rational(numerator, result, native_exception) } else { Ok(result) }
+}
+
+fn modular_power(
+    env: *mut c_void, base: Value, exponent: Value, modulus: Value, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let zero = Value::from_fixnum(0);
+    let one = Value::from_fixnum(1);
+    if !is_integer(exponent) {
+        return power_error(env, c"TypeError", c"Integer#pow() 2nd argument not allowed unless a 1st argument is integer", native_exception);
+    }
+    if compare_integers(exponent, zero) == Ordering::Less {
+        return power_error(env, c"RangeError", c"Integer#pow() 1st argument cannot be negative when 2nd argument specified", native_exception);
+    }
+    if !is_integer(modulus) {
+        return power_error(env, c"TypeError", c"Integer#pow() 2nd argument not allowed unless all arguments are integers", native_exception);
+    }
+
+    // Ruby returns immediately for a zero base and a positive exponent.
+    if base.as_fixnum() == Some(0) && exponent.as_fixnum() != Some(0) {
+        return Ok(zero);
+    }
+    if modulus.as_fixnum() == Some(0) {
+        return zero_division(env, native_exception);
+    }
+    if matches!(modulus.as_fixnum(), Some(-1 | 1)) {
+        return Ok(zero);
+    }
+
+    let negative_modulus = compare_integers(modulus, zero) == Ordering::Less;
+    let modulus = if negative_modulus {
+        IntegerArithmetic::Subtract.integral(zero, modulus, native_exception)?
+    } else {
+        modulus
+    };
+    // Keep intermediate powers in [0, |modulus|) and give the final
+    // remainder the divisor's sign.
+    let reduce = |value| IntegerArithmetic::Modulo.divide_integers(env, value, modulus, native_exception);
+    let mut result = one;
+    let mut factor = if exponent.as_fixnum() == Some(0) { one } else { reduce(base)? };
+    if factor.as_fixnum() == Some(0) {
+        return Ok(factor);
+    }
+    let bit_count = if let Some(number) = exponent.as_fixnum() {
+        64u32.wrapping_sub((number as u64).leading_zeros())
+    } else {
+        unsafe { nat_rust_integer_magnitude_bits(exponent, null_mut()) }
+    };
+    let multiply_reduced = |left, right| {
+        reduce(IntegerArithmetic::Multiply.integral(left, right, native_exception)?)
+    };
+    let mut index = 0u32;
+    while index < bit_count {
+        if exponent_bit(exponent, index) {
+            result = multiply_reduced(result, factor)?;
+        }
+        index = index.wrapping_add(1);
+        if index < bit_count {
+            factor = multiply_reduced(factor, factor)?;
+        }
+    }
+    if negative_modulus && result.as_fixnum() != Some(0) {
+        IntegerArithmetic::Subtract.integral(result, modulus, native_exception)
+    } else {
+        Ok(result)
+    }
+}
+
+fn integer_power(
+    env: *mut c_void, mut base: Value, mut exponent: Value, modulus: Option<Value>, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    if let Some(modulus) = modulus {
+        return modular_power(env, base, exponent, modulus, native_exception);
+    }
+    if is_integer(exponent) {
+        return integral_power(env, base, exponent, native_exception);
+    }
+    if let Some(exponent) = float_operand(exponent) {
+        let Some(base) = numeric_float(base, native_exception)? else { unsafe { abort() } };
+        return float_power_numbers(base, exponent, native_exception);
+    }
+    if compare_integers(base, Value::from_fixnum(0)) == Ordering::Less {
+        let mut detail = 0;
+        let status = unsafe { nat_rust_complex_power_base(env, base, exponent, native_exception, &mut detail) };
+        let complex = read_value_outcome(status, detail)?;
+        if !complex.is_nil() {
+            return send_operation(env, complex, c"**", exponent, native_exception);
+        }
+    }
+    if try_coerce_integer_operands(env, &mut base, &mut exponent, false, native_exception)? {
+        return send_operation(env, base, c"**", exponent, native_exception);
+    }
+    integer_coercion_error(env, exponent, native_exception)
+}
+
+/// # Safety
+///
+/// The base must be a live Integer, the environment and operands must remain
+/// live through Ruby dispatch, and both outcome slots must be writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_integer_power(
+    env: *mut c_void, base: Value, exponent: Value, modulus: Value, has_modulus: bool,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let modulus = has_modulus.then_some(modulus);
+    unsafe { write_value_outcome(integer_power(env, base, exponent, modulus, native_exception), payload) }
 }

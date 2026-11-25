@@ -168,13 +168,6 @@ extern "C" Rust::Status nat_rust_box_shifted_float_integer(int64_t significand, 
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_box_float_rational(uint64_t numerator, uint64_t denominator, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(RationalObject::create(nat_llvm_unpack(numerator), nat_llvm_unpack(denominator)));
-    },
-        native_exception, payload);
-}
-
 Value FloatObject::rational_from_double(Env *env, double number) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
