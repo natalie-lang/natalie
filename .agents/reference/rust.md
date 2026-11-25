@@ -309,6 +309,10 @@ boundary.
 - Rust caches exception backtrace strings and locations separately and
   validates overrides from `Exception#set_backtrace`. The bridge constructs
   the Ruby arrays and raises the existing type error for invalid overrides.
+- `Exception#to_s`, `message`, `inspect`, `detailed_message`, and `==`
+  return checked outcomes from Rust. Equality requires the same class and
+  compares the raw message and backtrace. The bridge supplies the class name
+  and pops the `highlight:` keyword.
 - Rust selects the exception for `Kernel#raise` and `Thread#raise`, including
   re-raising the active exception and applying cause and backtrace arguments.
   The bridge reads the native argument frame, calls Ruby conversion and

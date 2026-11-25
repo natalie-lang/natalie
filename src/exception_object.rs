@@ -1,9 +1,12 @@
 use crate::{
     args::nat_rust_argument_value, array_object::ArrayHandle, env::current_exception,
-    nat_rust_string_create, nat_rust_visit_cell, nat_rust_visit_value, read_outcome,
-    read_value_outcome, write_value_outcome, RubyResult, Status, Value,
+    format_append, format_start, nat_rust_string_create, nat_rust_visit_cell, nat_rust_visit_value,
+    object::{nat_rust_value_class, nat_rust_value_type, EXCEPTION},
+    read_outcome, read_value_outcome, send_operation, send_without_arguments,
+    value::{conversion_error, ConversionError},
+    write_value_outcome, RubyResult, Status, Value,
 };
-use core::ffi::{c_int, c_void};
+use core::ffi::{c_int, c_void, CStr};
 use core::ptr::null_mut;
 
 const RETURN_JUMP: c_int = 1;
@@ -543,4 +546,165 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_exception_data(
         children = rest;
     }
     Status::Ok
+}
+
+#[repr(C)]
+struct ExceptionClassName {
+    named: bool,
+    runtime_error: bool,
+}
+
+extern "C" {
+    fn nat_rust_exception_class_name(
+        exception: Value,
+        info: *mut ExceptionClassName,
+        native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_string_length(string: *mut c_void) -> usize;
+    fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
+}
+
+fn class_name(exception: Value, native_exception: *mut c_void) -> RubyResult<(Value, ExceptionClassName)> {
+    let mut info = ExceptionClassName { named: false, runtime_error: false };
+    let mut result = 0;
+    let status = unsafe { nat_rust_exception_class_name(exception, &mut info, native_exception, &mut result) };
+    Ok((read_value_outcome(status, result)?, info))
+}
+
+fn expect_string(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    if unsafe { nat_rust_value_is_string(value) } {
+        return Ok(value);
+    }
+    conversion_error(env, value, c"String", ConversionError::Implicit, native_exception)
+}
+
+// Returns the byte length and whether the string contains a newline.
+fn scan_string(string: Value) -> (usize, bool) {
+    let pointer = string.to_bits() as *mut c_void;
+    let (bytes, length) = unsafe { (nat_rust_string_bytes(pointer), nat_rust_string_length(pointer)) };
+    let mut index = 0;
+    while index < length {
+        if unsafe { bytes.wrapping_add(index).read() } == b'\n' {
+            return (length, true);
+        }
+        index = index.wrapping_add(1);
+    }
+    (length, false)
+}
+
+fn exception_to_s(env: *mut c_void, exception: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    let message = unsafe { (*nat_rust_exception_data(exception.to_bits() as *const c_void)).message };
+    if message.is_nil() {
+        return class_name(exception, native_exception).map(|(name, _)| name);
+    }
+    if unsafe { nat_rust_value_is_string(message) } {
+        return Ok(message);
+    }
+    let converted = send_without_arguments(env, message, c"to_s", native_exception)?;
+    if unsafe { nat_rust_value_is_string(converted) } {
+        return Ok(converted);
+    }
+    conversion_error(env, message, c"String", ConversionError::BadResult(c"to_s", converted), native_exception)
+}
+
+fn exception_inspect(env: *mut c_void, exception: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    let (name, _) = class_name(exception, native_exception)?;
+    let message = send_without_arguments(env, exception, c"to_s", native_exception)?;
+    let message = expect_string(env, message, native_exception)?;
+    let (length, multiline) = scan_string(message);
+    if length == 0 {
+        return Ok(name);
+    }
+    let shown = if multiline { name } else { message };
+    let output = format_start(c"#<", native_exception)?;
+    format_append(output, name, c": ", native_exception)?;
+    format_append(output, shown, c">", native_exception)?;
+    Ok(output)
+}
+
+fn raw_backtrace(exception: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    let mut result = 0;
+    let status = unsafe {
+        nat_rust_exception_backtrace(exception.to_bits() as *mut c_void, false, native_exception, &mut result)
+    };
+    read_value_outcome(status, result)
+}
+
+fn raw_message(exception: Value) -> Value {
+    unsafe { (*nat_rust_exception_data(exception.to_bits() as *const c_void)).message }
+}
+
+fn exception_eq(env: *mut c_void, exception: Value, other: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    if exception.to_bits() == other.to_bits() {
+        return Ok(Value::from_bool(true));
+    }
+    if unsafe { nat_rust_value_type(other) } != EXCEPTION
+        || unsafe { nat_rust_value_class(exception) != nat_rust_value_class(other) }
+    {
+        return Ok(Value::from_bool(false));
+    }
+    let message = raw_message(other);
+    let backtrace = raw_backtrace(other, native_exception)?;
+    if !send_operation(env, raw_message(exception), c"==", message, native_exception)?.is_truthy() {
+        return Ok(Value::from_bool(false));
+    }
+    let own = raw_backtrace(exception, native_exception)?;
+    Ok(Value::from_bool(send_operation(env, own, c"==", backtrace, native_exception)?.is_truthy()))
+}
+
+fn exception_detailed_message(
+    env: *mut c_void, exception: Value, highlight: bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let message = send_without_arguments(env, exception, c"message", native_exception)?;
+    let message = expect_string(env, message, native_exception)?;
+    let (name, info) = class_name(exception, native_exception)?;
+    if scan_string(message).0 == 0 {
+        let text = if info.runtime_error { format_start(c"unhandled exception", native_exception)? } else { name };
+        if !highlight {
+            return Ok(text);
+        }
+        let output = format_start(c"\x1b[1;4m", native_exception)?;
+        format_append(output, text, c"\x1b[m", native_exception)?;
+        return Ok(output);
+    }
+    if !info.named {
+        return Ok(message);
+    }
+    let (open, close) = if highlight { (c"\x1b[1m", c"\x1b[m\x1b[1m)\x1b[m") } else { (c"", c")") };
+    let output = format_start(open, native_exception)?;
+    format_append(output, message, if highlight { c" (\x1b[1;4m" } else { c" (" }, native_exception)?;
+    format_append(output, name, close, native_exception)?;
+    Ok(output)
+}
+
+#[repr(u8)]
+#[allow(dead_code)] // The native binding selects the operation.
+pub(crate) enum ExceptionMessage {
+    ToS,
+    Message,
+    Inspect,
+    Equal,
+    Detailed,
+    HighlightedDetail,
+}
+
+/// # Safety
+///
+/// The environment, exception and argument stay live across Ruby calls.
+/// Both outcome slots must be writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_exception_message(
+    env: *mut c_void, exception: Value, operation: ExceptionMessage, argument: Value,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = match operation {
+        ExceptionMessage::ToS => exception_to_s(env, exception, native_exception),
+        ExceptionMessage::Message => send_without_arguments(env, exception, c"to_s", native_exception),
+        ExceptionMessage::Inspect => exception_inspect(env, exception, native_exception),
+        ExceptionMessage::Equal => exception_eq(env, exception, argument, native_exception),
+        ExceptionMessage::Detailed => exception_detailed_message(env, exception, false, native_exception),
+        ExceptionMessage::HighlightedDetail => exception_detailed_message(env, exception, true, native_exception),
+    };
+    unsafe { write_value_outcome(outcome, payload) }
 }

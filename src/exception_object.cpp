@@ -167,60 +167,77 @@ Value ExceptionObject::exception(Env *env, Optional<Value> val) {
     return exc;
 }
 
-bool ExceptionObject::eq(Env *env, Value other) {
-    if (!other.is_exception()) return false;
-    auto exc = other.as_exception();
-    return klass() == exc->klass() && message(env).send(env, "=="_s, { exc->message(env) }).is_truthy() && backtrace(env).send(env, "=="_s, { exc->backtrace(env) }).is_truthy();
+struct ExceptionClassName {
+    bool named;
+    bool runtime_error;
+};
+
+extern "C" Rust::Status nat_rust_exception_class_name(uint64_t exception, ExceptionClassName *info, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto *klass = nat_llvm_unpack(exception).as_exception()->klass();
+        info->named = klass->name().has_value();
+        info->runtime_error = Value(klass) == GlobalEnv::the()->Object()->const_fetch("RuntimeError"_s);
+        return nat_llvm_pack(StringObject::create(klass->inspect_module()));
+    },
+        native_exception, payload);
 }
 
-Value ExceptionObject::inspect(Env *env) {
-    auto klassname = klass()->inspect_module();
-    auto msgstr = send(env, "to_s"_s);
-    msgstr.assert_type(env, Object::Type::String, "String");
-    if (msgstr.as_string()->is_empty())
-        return StringObject::create(klassname);
-    if (msgstr.as_string()->include(env, StringObject::create("\n")))
-        return StringObject::format("#<{}: {}>", klassname, klassname);
-    return StringObject::format("#<{}: {}>", klassname, msgstr);
+// Keep these tags in sync with ExceptionMessage in exception_object.rs.
+enum class ExceptionMessage : uint8_t {
+    ToS,
+    Message,
+    Inspect,
+    Equal,
+    Detailed,
+    HighlightedDetail,
+};
+
+extern "C" Rust::Status nat_rust_exception_message(Env *, uint64_t, ExceptionMessage, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
+static Rust::Status exception_message_checked(Env *env, Value self, Args &args, ExceptionMessage operation, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto argument = Value::nil();
+        if (operation == ExceptionMessage::Equal) {
+            args.ensure_argc_is(env, 1);
+            argument = args[0];
+        } else if (operation == ExceptionMessage::Detailed) {
+            auto kwargs = args.pop_keyword_hash();
+            if (kwargs && kwargs->delete_key(env, "highlight"_s, nullptr).is_truthy())
+                operation = ExceptionMessage::HighlightedDetail;
+            args.ensure_argc_is(env, 0);
+        } else {
+            args.ensure_argc_is(env, 0);
+        }
+        return nat_rust_exception_message(env, nat_llvm_pack(self), operation, nat_llvm_pack(argument), native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+Rust::Status ExceptionObject::eq_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return exception_message_checked(env, self, args, ExceptionMessage::Equal, native_exception, payload);
+}
+
+Rust::Status ExceptionObject::inspect_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return exception_message_checked(env, self, args, ExceptionMessage::Inspect, native_exception, payload);
+}
+
+Rust::Status ExceptionObject::to_s_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return exception_message_checked(env, self, args, ExceptionMessage::ToS, native_exception, payload);
+}
+
+Rust::Status ExceptionObject::message_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return exception_message_checked(env, self, args, ExceptionMessage::Message, native_exception, payload);
+}
+
+Rust::Status ExceptionObject::detailed_message_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return exception_message_checked(env, self, args, ExceptionMessage::Detailed, native_exception, payload);
 }
 
 StringObject *ExceptionObject::to_s(Env *env) {
-    if (m_data.message.is_nil()) {
-        return StringObject::create(klass()->inspect_module());
-    } else if (m_data.message.is_string()) {
-        return m_data.message.as_string();
-    }
-    auto msgstr = m_data.message.send(env, "to_s"_s);
-    msgstr.assert_type(env, Object::Type::String, "String");
-    return msgstr.as_string();
-}
-
-Value ExceptionObject::message(Env *env) {
-    return send(env, "to_s"_s);
-}
-
-Value ExceptionObject::detailed_message(Env *env, Args &&args) {
-    auto kwargs = args.pop_keyword_hash();
-    const auto highlight = kwargs ? kwargs->delete_key(env, "highlight"_s, nullptr).is_truthy() : false;
-    args.ensure_argc_is(env, 0);
-
-    auto message = send(env, "message"_s).as_string();
-    if (message->is_empty()) {
-        if (klass() == find_top_level_const(env, "RuntimeError"_s).as_class()) {
-            message->set_str("unhandled exception");
-        } else {
-            message->set_str(klass()->inspect_module().c_str());
-        }
-        if (highlight)
-            message = StringObject::format("\e[1;4m{}\e[m", message);
-        return message;
-    }
-
-    if (!klass()->name())
-        return message;
-
-    const char *fmt = highlight ? "\e[1m{} (\e[1;4m{}\e[m\e[1m)\e[m" : "{} ({})";
-    return StringObject::format(fmt, message, klass()->inspect_module());
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_exception_message(env, nat_llvm_pack(this), ExceptionMessage::ToS, NIL_VALUE, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_string();
 }
 
 extern "C" Rust::Status nat_rust_exception_render_backtrace(Backtrace *backtrace, bool locations, std::exception_ptr *native_exception, uint64_t *payload) noexcept {

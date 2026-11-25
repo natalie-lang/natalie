@@ -51,12 +51,13 @@ public:
     static Value exception(Env *, ClassObject *klass, Optional<Value>);
     Value exception(Env *, Optional<Value>);
     Value initialize(Env *, Optional<Value>);
-    bool eq(Env *, Value);
-    Value inspect(Env *);
+    static Rust::Status eq_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status inspect_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status to_s_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status message_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status detailed_message_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     StringObject *to_s(Env *env);
-    Value message(Env *env);
-    Value detailed_message(Env *, Args &&);
 
     Backtrace *backtrace() { return m_data.backtrace; }
     Value backtrace(Env *);

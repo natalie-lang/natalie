@@ -195,3 +195,25 @@ describe 'Errno' do
                )
   end
 end
+
+describe 'Exception message methods' do
+  it 'compares the raw message of exceptions with the same class' do
+    klass = Class.new(StandardError) { def message = 'same' }
+    klass.new('a').should_not == klass.new('b')
+    klass.new('a').should == klass.new('a')
+  end
+
+  it 'returns a new string for an empty detailed message' do
+    message = +''
+    error = Class.new(StandardError) { define_method(:message) { message } }
+    error.new.detailed_message.should_not.equal?(message)
+    message.should == ''
+    RuntimeError.new('').detailed_message.should == 'unhandled exception'
+    RuntimeError.new('').detailed_message(highlight: true).should == "\e[1;4munhandled exception\e[m"
+  end
+
+  it 'requires to_s to return a String' do
+    error = StandardError.new(Object.new.tap { |o| def o.to_s = :sym })
+    -> { error.to_s }.should raise_error(TypeError, "can't convert Object to String (Object#to_s gives Symbol)")
+  end
+end

@@ -31,6 +31,7 @@ const COLLECTED: c_int = 0;
 pub(crate) const ARRAY: c_int = 1;
 const BIGINT: c_int = 2;
 const CLASS: c_int = 4;
+pub(crate) const EXCEPTION: c_int = 12;
 pub(crate) const ARITHMETIC_SEQUENCE: c_int = 10;
 pub(crate) const FLOAT: c_int = 17;
 pub(crate) const HASH: c_int = 18;
