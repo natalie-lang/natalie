@@ -713,6 +713,11 @@ boundary.
 - MatchData keeps its subject, regexp, and owned Onigmo region in inline
   Rust storage. Rust traces the Ruby references and drops the region.
   A duplicate gets an independent region and shares the frozen subject.
+- `src/encoding.rs` decodes characters for the native encodings. UTF-8
+  codepoint, character, previous-character, grapheme-cluster, and decode
+  operations run there, and the C++ encoding object delegates to them. An
+  invalid sequence advances by the bytes read for codepoints and by one byte
+  for character iteration.
 - Rust computes the retained byte range for both sides of string trimming
   from decoded codepoints and copies or compacts the retained bytes. The
   native bridge validates the encoding, allocates the output for copies, or

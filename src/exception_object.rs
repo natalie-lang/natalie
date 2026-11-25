@@ -6,7 +6,7 @@ use crate::{
     value::{conversion_error, ConversionError},
     write_value_outcome, RubyResult, Status, Value,
 };
-use core::ffi::{c_int, c_void, CStr};
+use core::ffi::{c_int, c_void};
 use core::ptr::null_mut;
 
 const RETURN_JUMP: c_int = 1;

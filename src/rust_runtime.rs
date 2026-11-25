@@ -14,6 +14,7 @@ mod class_object;
 mod class_variables;
 mod complex_object;
 mod constant;
+mod encoding;
 mod env;
 mod float_object;
 mod global_env;
