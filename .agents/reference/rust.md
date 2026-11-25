@@ -408,6 +408,9 @@ boundary.
   and for the Enumerator yielder. Rust computes the exact integer and
   rounded floating-point counts and selects the reported size. The bridge
   supplies Ruby arithmetic and retains the traced count cache.
+- `ArithmeticSequence#last` starts at the requested tail using the shared
+  count. Integer tails use the same indexes as iteration, while float
+  tails use the last value as the rounding anchor.
 - Rust parses and intersects character selectors for `String#count`,
   `String#delete`, and `String#squeeze`. It keeps multibyte ranges as
   intervals and compacts output while traversing encoded characters.

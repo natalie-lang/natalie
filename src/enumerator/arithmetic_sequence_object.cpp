@@ -231,49 +231,37 @@ Value ArithmeticSequenceObject::inspect(Env *env) {
     return Value::nil();
 }
 
-Value ArithmeticSequenceObject::last(Env *env, Optional<Value> n) {
-    auto _end = maybe_to_f(env, m_end);
-    auto steps = step_count(env);
+enum class ProgressionLastError : uint8_t {
+    Endless,
+    NegativeCount,
+    CountTooLarge,
+};
 
-    if (n) {
-        auto n_as_int = n->to_int(env);
-        Integer count = n_as_int;
-
-        if (count < 0)
+extern "C" Rust::Status nat_rust_progression_last_error(Env *env, ProgressionLastError error, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        switch (error) {
+        case ProgressionLastError::Endless:
+            env->raise("RangeError", "cannot get the last element of endless arithmetic sequence");
+        case ProgressionLastError::NegativeCount:
             env->raise("ArgumentError", "negative array size");
-
-        if (n_as_int > steps)
-            count = steps;
-
-        IntegerMethods::assert_fixnum(env, n_as_int);
-
-        auto array = ArrayObject::create((size_t)count.to_nat_int_t());
-
-        auto _begin = maybe_to_f(env, m_begin);
-        auto last = _begin.send(env, "+"_s, { step().send(env, "*"_s, { steps }) });
-        if (last.send(env, ">="_s, { _end }).is_truthy())
-            last = last.send(env, "-"_s, { step() });
-
-        auto begin = last.send(env, "-"_s, { step().send(env, "*"_s, { count }) });
-
-        for (; count > 0; --count) {
-            begin = begin.send(env, "+"_s, { step() });
-            array->push(begin);
+        case ProgressionLastError::CountTooLarge:
+            env->raise("RangeError", "bignum too big to convert into 'long'");
         }
-
-        return array;
-    } else {
-        auto last = m_begin.send(env, "+"_s, { step().send(env, "*"_s, { steps - 1 }) });
-        if (last.send(env, ">"_s, { m_end }).is_truthy())
-            last = last.send(env, "-"_s, { step() });
-        return last;
-    }
+        TM_UNREACHABLE();
+    },
+        native_exception, payload);
 }
 
-Value ArithmeticSequenceObject::maybe_to_f(Env *env, Value v) {
-    if (m_begin.is_float() || m_end.is_float())
-        return v.to_f(env);
-    return v;
+extern "C" Rust::Status nat_rust_arithmetic_sequence_last(Env *, ArithmeticSequenceObject *, uint64_t, uint64_t, uint64_t, bool, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
+
+Rust::Status ArithmeticSequenceObject::last_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_between(env, 0, 1);
+        auto *sequence = self.as_enumerator_arithmetic_sequence();
+        auto requested = args.maybe_at(0);
+        return nat_rust_arithmetic_sequence_last(env, sequence, nat_llvm_pack(sequence->m_begin), nat_llvm_pack(sequence->m_end), nat_llvm_pack(sequence->step()), sequence->m_exclude_end, nat_llvm_pack(requested.value_or(Value::nil())), requested.has_value(), native_exception, payload);
+    },
+        native_exception, payload);
 }
 
 Rust::Status ArithmeticSequenceObject::size_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {

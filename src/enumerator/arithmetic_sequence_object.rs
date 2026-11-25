@@ -1,4 +1,6 @@
 use crate::{
+    array_object::ArrayHandle,
+    array_storage::MAX_CAPACITY,
     compare_elements,
     object::{nat_rust_value_type, FLOAT, INTEGER},
     range_object::{integer_order, next_integer},
@@ -51,8 +53,20 @@ extern "C" {
     fn nat_rust_progression_box(
         env: *mut c_void, value: f64, integer: bool, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
+    fn nat_rust_progression_last_error(
+        env: *mut c_void, error: ProgressionLastError, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_collect_array_element(array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     #[link_name = "floor"]
     fn floor_double(value: f64) -> f64;
+}
+
+// Keep these discriminants in sync with arithmetic_sequence_object.cpp.
+#[repr(u8)]
+enum ProgressionLastError {
+    Endless,
+    NegativeCount,
+    CountTooLarge,
 }
 
 fn progression_operation(
@@ -234,28 +248,167 @@ unsafe extern "C" fn nat_rust_arithmetic_sequence_size(
     unsafe { write_value_outcome(outcome, payload) }
 }
 
+fn converted_progression(
+    env: *mut c_void, mut progression: ArithmeticProgression, bounded: bool, native_exception: *mut c_void,
+) -> RubyResult<ArithmeticProgression> {
+    let float = |value| progression_operation(env, value, Value::NIL, ProgressionOperation::Float, native_exception);
+    let is_float = |value| unsafe { nat_rust_value_type(value) } == FLOAT;
+    if is_float(progression.step) || is_float(progression.begin) || is_float(progression.end) {
+        progression.step = float(progression.step)?;
+        progression.begin = float(progression.begin)?;
+        if bounded {
+            progression.end = float(progression.end)?;
+        }
+    }
+    Ok(progression)
+}
+
+fn progression_value_at(
+    env: *mut c_void, progression: &ArithmeticProgression, index: Value, bounded: bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    use ProgressionOperation::{Add, Greater, Less, Multiply};
+    let op = |receiver, argument, operation| progression_operation(env, receiver, argument, operation, native_exception);
+    let offset = op(progression.step, index, Multiply)?;
+    let value = op(offset, progression.begin, Add)?;
+    let comparison = if progression.ascending { Greater } else { Less };
+    if bounded && op(value, progression.end, comparison)?.is_truthy() {
+        Ok(progression.end)
+    } else {
+        Ok(value)
+    }
+}
+
+fn progression_last_error(
+    env: *mut c_void, error: ProgressionLastError, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_progression_last_error(env, error, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+fn progression_last(
+    env: *mut c_void, sequence: *mut c_void, begin: Value, end: Value, step: Value, exclusive: bool, requested: Option<Value>,
+    native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    use ProgressionOperation::{Add, Greater, Infinite, IntegerDifference, Less, Multiply, Subtract, ToInteger};
+    if end.is_nil() {
+        return progression_last_error(env, ProgressionLastError::Endless, native_exception);
+    }
+    let op = |receiver, argument, operation| progression_operation(env, receiver, argument, operation, native_exception);
+    if op(begin, Value::NIL, Infinite)?.is_truthy() || op(end, Value::NIL, Infinite)?.is_truthy() {
+        let first = progression_double(env, begin, native_exception)?;
+        let last = progression_double(env, end, native_exception)?;
+        let stride = progression_double(env, step, native_exception)?;
+        return progression_box(env, (last - first) / stride, true, native_exception);
+    }
+
+    let count = cached_progression(env, sequence, false, native_exception)?;
+    let ascending = cached_progression(env, sequence, true, native_exception)?.is_truthy();
+    if count.as_fixnum() == Some(0) && requested.is_none() {
+        return Ok(Value::NIL);
+    }
+    let comparison = if ascending { Greater } else { Less };
+    if count.as_fixnum() == Some(0) && op(begin, end, comparison)?.is_truthy() {
+        return ArrayHandle::create(0, native_exception).map(|(_, value)| value);
+    }
+    let limit = if let Some(requested) = requested {
+        let length = op(requested, Value::NIL, ToInteger)?;
+        if integer_order(length, Value::from_fixnum(0), native_exception)? == Ordering::Less {
+            return progression_last_error(env, ProgressionLastError::NegativeCount, native_exception);
+        }
+        Some(if integer_order(length, count, native_exception)? == Ordering::Greater { count } else { length })
+    } else {
+        None
+    };
+    let progression = converted_progression(env, ArithmeticProgression { begin, end, step, count, ascending }, true, native_exception)?;
+    let infinite_stride = op(progression.step, Value::NIL, Infinite)?.is_truthy();
+    let floating_stride = unsafe { nat_rust_value_type(progression.step) } == FLOAT;
+    let value_at = |index| {
+        if infinite_stride {
+            Ok(progression.begin)
+        } else {
+            progression_value_at(env, &progression, index, true, native_exception)
+        }
+    };
+
+    let last_value = || -> RubyResult<Value> {
+        let index = op(count, Value::from_fixnum(1), IntegerDifference)?;
+        if exclusive && floating_stride && !infinite_stride {
+            // When an exclusive endpoint is exactly the next value, anchor
+            // the tail there to avoid rounding every returned value upward.
+            let offset = op(progression.step, count, Multiply)?;
+            let next = op(offset, progression.begin, Add)?;
+            if compare_elements(env, native_exception, next, progression.end, Comparison::Equal)?.is_truthy() {
+                return op(progression.end, progression.step, Subtract);
+            }
+        }
+        value_at(index)
+    };
+    let Some(tail_count) = limit else { return last_value() };
+    let Some(length) = tail_count.as_fixnum() else {
+        return progression_last_error(env, ProgressionLastError::CountTooLarge, native_exception);
+    };
+    let length = length as usize;
+    if length > MAX_CAPACITY {
+        return progression_last_error(env, ProgressionLastError::CountTooLarge, native_exception);
+    }
+    let (_, array) = ArrayHandle::create(length, native_exception)?;
+    let float_tail = if length != 0 && floating_stride && !infinite_stride { Some(last_value()?) } else { None };
+    let mut index = op(count, tail_count, IntegerDifference)?;
+    let includes_start = index.as_fixnum() == Some(0);
+    let mut remaining = length;
+    while remaining != 0 {
+        let value = if let Some(last) = float_tail {
+            if remaining == 1 {
+                last
+            } else if includes_start && remaining == length {
+                progression.begin
+            } else {
+                let distance = Value::from_nonnegative_fixnum(remaining.wrapping_sub(1));
+                let offset = op(progression.step, distance, Multiply)?;
+                op(last, offset, Subtract)?
+            }
+        } else {
+            value_at(index)?
+        };
+        let mut detail = 0;
+        let status = unsafe { nat_rust_collect_array_element(array, value, native_exception, &mut detail) };
+        read_outcome(status, detail)?;
+        remaining = remaining.wrapping_sub(1);
+        if remaining != 0 && float_tail.is_none() {
+            index = next_integer(index, native_exception)?;
+        }
+    }
+    Ok(array)
+}
+
+/// # Safety
+///
+/// The environment, sequence, and arguments must stay live across Ruby
+/// calls. The outcome slots must be writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_arithmetic_sequence_last(
+    env: *mut c_void, sequence: *mut c_void, begin: Value, end: Value, step: Value, exclusive: bool, requested: Value, has_count: bool,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = progression_last(env, sequence, begin, end, step, exclusive, has_count.then_some(requested), native_exception);
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
 fn iterate(
     env: *mut c_void, progression: ArithmeticProgression, native_exception: *mut c_void,
     mut visit: impl FnMut(Value) -> RubyResult<()>,
 ) -> RubyResult<()> {
-    use ProgressionOperation::{Add, Float, Greater, Infinite, Less, Multiply};
-    let ArithmeticProgression { mut begin, mut end, mut step, count, ascending } = progression;
+    use ProgressionOperation::{Greater, Infinite, Less};
     let operation = |receiver, argument, op| progression_operation(env, receiver, argument, op, native_exception);
-    let comparison = if ascending { Greater } else { Less };
+    let comparison = if progression.ascending { Greater } else { Less };
     let beyond = |value, bound| operation(value, bound, comparison).map(Value::is_truthy);
     let infinite = |value| operation(value, Value::NIL, Infinite).map(Value::is_truthy);
-    let float = |value| operation(value, Value::NIL, Float);
-
     let zero = Value::from_fixnum(0);
+    let end = progression.end;
     let mut unbounded = end.is_nil() || (infinite(end)? && beyond(end, zero)?);
-    let is_float = |value| unsafe { nat_rust_value_type(value) } == FLOAT;
-    if is_float(step) || is_float(begin) || is_float(end) {
-        step = float(step)?;
-        begin = float(begin)?;
-        if !unbounded {
-            end = float(end)?;
-        }
-    }
+    let progression = converted_progression(env, progression, !unbounded, native_exception)?;
+    let ArithmeticProgression { begin, end, step, count, .. } = progression;
     if infinite(step)? {
         if end.is_nil() || !beyond(begin, end)? {
             visit(begin)?;
@@ -271,12 +424,7 @@ fn iterate(
 
     let mut index = zero;
     while unbounded || integer_order(index, count, native_exception)? == Ordering::Less {
-        let offset = operation(step, index, Multiply)?;
-        let mut value = operation(offset, begin, Add)?;
-        if !unbounded && beyond(value, end)? {
-            value = end;
-        }
-        visit(value)?;
+        visit(progression_value_at(env, &progression, index, !unbounded, native_exception)?)?;
         index = next_integer(index, native_exception)?;
     }
     Ok(())

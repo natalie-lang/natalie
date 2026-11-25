@@ -35,7 +35,7 @@ public:
     Value hash(Env *);
     bool has_step() { return !m_step.is_nil(); }
     Value inspect(Env *);
-    Value last(Env *, Optional<Value>);
+    static Rust::Status last_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status size_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value step() {
         if (has_step())
@@ -81,7 +81,6 @@ private:
             m_step_count = calculate_step_count(env);
         return m_step_count.value();
     }
-    Value maybe_to_f(Env *, Value);
 
     Origin m_origin;
     TM::String m_range_origin_method {};

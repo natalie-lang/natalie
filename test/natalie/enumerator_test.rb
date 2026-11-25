@@ -20,6 +20,22 @@ class YieldMultiple
 end
 
 describe 'Enumerator::ArithmeticSequence' do
+  it 'indexes the tail of a large descending integer sequence' do
+    first = 2**100
+    sequence = (first...0).step(-3)
+    sequence.last.should == 1
+    sequence.last(3).should == [7, 4, 1]
+    1.step(3).last(2**70).should == [1, 2, 3]
+  end
+
+  it 'handles an empty tail, a descending float tail, and an endless sequence' do
+    (1..0).step.last.should be_nil
+    (1..0).step.last(3).should == []
+    (2..-2).step(-0.75).last(3).should == [-0.25, -1.0, -1.75]
+    -> { (1..).step.last }.should raise_error(RangeError)
+    -> { (1..Float::INFINITY).step.last(0) }.should raise_error(FloatDomainError)
+  end
+
   it 'keeps an exclusive float endpoint out of the size and iteration' do
     inclusive = (0.0..0.3).step(0.1)
     exclusive = (0.0...0.3).step(0.1)
