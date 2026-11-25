@@ -1,6 +1,6 @@
 #pragma once
 
-#include <assert.h>
+#include <cstddef>
 
 #include "natalie/class_object.hpp"
 #include "natalie/forward.hpp"
@@ -30,13 +30,11 @@ public:
         return new MatchDataObject { other };
     }
 
-    virtual ~MatchDataObject() override {
-        onig_region_free(m_region, true);
-    }
+    virtual ~MatchDataObject() override;
 
-    StringObject *string() const { return m_string; }
+    StringObject *string() const;
 
-    size_t size() const { return m_region->num_regs; }
+    size_t size() const;
     size_t bytesize() const;
     bool is_empty() const;
 
@@ -69,46 +67,20 @@ public:
     ArrayObject *values_at(Env *, Args &&);
     Value ref(Env *, Value, Optional<Value> = {});
 
-    virtual void visit_children(Visitor &visitor) const override final {
-        Object::visit_children(visitor);
-        visitor.visit(m_string);
-        visitor.visit(m_regexp);
-    }
+    virtual void visit_children(Visitor &visitor) const override final;
 
     virtual String dbg_inspect(int indent = 0) const override;
 
-    /**
-     * If the underlying string that this MatchDataObject references is going to
-     * be mutated in place, then we need to dup the source string so that we are
-     * not impacted by those changes.
-     */
-    void dup_string(Env *env) {
-        m_string = m_string->duplicate(env).as_string();
-    }
-
 private:
-    MatchDataObject()
-        : Object { Object::Type::MatchData, GlobalEnv::the()->Object()->const_fetch("MatchData"_s).as_class() } { }
+    MatchDataObject();
+    MatchDataObject(ClassObject *);
+    MatchDataObject(OnigRegion *, const StringObject *, RegexpObject *);
+    MatchDataObject(const MatchDataObject &);
 
-    MatchDataObject(ClassObject *klass)
-        : Object { Object::Type::MatchData, klass } { }
+    OnigRegion *region() const;
+    RegexpObject *regexp_object() const;
 
-    MatchDataObject(OnigRegion *region, const StringObject *string, RegexpObject *regexp)
-        : Object { Object::Type::MatchData, GlobalEnv::the()->Object()->const_fetch("MatchData"_s).as_class() }
-        , m_region { region }
-        , m_string { StringObject::create(*string) }
-        , m_regexp { regexp } { }
-
-    MatchDataObject(const MatchDataObject &other)
-        : Object { other }
-        , m_region { other.m_region }
-        , m_string { other.m_string }
-        , m_regexp { other.m_regexp } {
-        onig_region_copy(m_region, other.m_region);
-    }
-
-    OnigRegion *m_region { nullptr };
-    StringObject *m_string { nullptr };
-    RegexpObject *m_regexp { nullptr };
+    // Inline Rust MatchDataState.
+    alignas(8) std::byte m_data[24];
 };
 }

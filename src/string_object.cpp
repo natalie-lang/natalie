@@ -1857,11 +1857,6 @@ Value StringObject::slice_in_place(Env *env, Value index_obj, Optional<Value> le
         Value result = StringObject::create(&m_string[start_byte_index], static_cast<size_t>(matched_length), m_encoding);
 
         if (matched_length != 0) {
-            // Make sure we back up the match data's source string, since we're
-            // going to be modifying the string that its pointing to. This means
-            // that $~ should not be impacted by this mutation.
-            match_result.as_match_data()->dup_string(env);
-
             ssize_t byte_length = static_cast<ssize_t>(length());
             memmove(&m_string[start_byte_index], &m_string[end_byte_index], byte_length - end_byte_index);
             m_string.truncate(byte_length - matched_length);

@@ -1,6 +1,32 @@
 require_relative '../spec_helper'
 
 describe 'regexp' do
+  describe 'match storage' do
+    it 'traces a frozen subject and regexp through an independent duplicate' do
+      subject = +'øéa'
+      original = Regexp.new('(?<hit>é)(?<tail>a)').match(subject)
+      duplicate = original.dup
+      duplicate.string.should equal(original.string)
+      duplicate.string.frozen?.should == true
+      subject.replace('changed')
+      original = nil
+      $~ = nil
+      GC.start
+      duplicate.string.should == 'øéa'
+      duplicate.regexp.source.should == '(?<hit>é)(?<tail>a)'
+      duplicate[:hit].should == 'é'
+      duplicate.byteoffset(:tail).should == [4, 5]
+    end
+
+    it 'preserves the frozen match subject when slice! edits the receiver' do
+      subject = +'øéa'
+      subject.slice!(/é/).should == 'é'
+      subject.should == 'øa'
+      $~.string.should == 'øéa'
+      $~.string.frozen?.should == true
+    end
+  end
+
   describe 'capture offsets' do
     it 'uses the same bounds and name errors for each offset method' do
       matched = /(?<hit>é)/.match('øé')

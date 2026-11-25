@@ -1,13 +1,104 @@
 use crate::{
     args::nat_rust_argument_value, array_object::ArrayHandle,
     array_storage::{range_width, resolve_index, MAX_CAPACITY},
-    read_outcome, string_object::{byte_character_index, byte_character_span, coerce_string_index, copy_string_span, range_endpoints},
-    write_value_outcome, Block, RubyResult, Status, Value,
+    nat_rust_visit_cell, read_outcome,
+    string_object::{byte_character_index, byte_character_span, coerce_string_index, copy_string_span, range_endpoints},
+    write_outcome, write_value_outcome, Block, RubyResult, Status, Value,
 };
-use core::ffi::c_void;
+use core::ffi::{c_int, c_void};
 use core::ptr::null_mut;
 
+// Keep the size and alignment in sync with MatchDataObject::m_data.
+#[repr(C)]
+struct MatchDataState {
+    region: *mut c_void,
+    subject: *mut c_void,
+    regexp: *mut c_void,
+}
+
+const _: () = assert!(core::mem::size_of::<MatchDataState>() == 24);
+const _: () = assert!(core::mem::align_of::<MatchDataState>() == 8);
+
+impl Drop for MatchDataState {
+    fn drop(&mut self) {
+        if !self.region.is_null() {
+            unsafe { onig_region_free(self.region, 1) };
+        }
+    }
+}
+
+/// # Safety
+///
+/// The caller supplies fresh or empty inline storage and transfers ownership
+/// of a non-null region. The subject and regexp are traced as Ruby cells.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_init_match_data(
+    state: *mut MatchDataState, region: *mut c_void, subject: *mut c_void, regexp: *mut c_void,
+) {
+    unsafe { state.write(MatchDataState { region, subject, regexp }) };
+}
+
+/// # Safety
+///
+/// The destination is fresh storage and the source remains live.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_clone_match_data(destination: *mut MatchDataState, source: *const MatchDataState) -> bool {
+    let source = unsafe { &*source };
+    let mut region = null_mut();
+    if !source.region.is_null() {
+        region = unsafe { nat_rust_copy_match_region(source.region) };
+        if region.is_null() {
+            return false;
+        }
+    }
+    unsafe { nat_rust_init_match_data(destination, region, source.subject, source.regexp) };
+    true
+}
+
+#[no_mangle]
+unsafe extern "C" fn nat_rust_drop_match_data(state: *mut MatchDataState) {
+    unsafe { state.drop_in_place() };
+}
+
+#[no_mangle]
+unsafe extern "C" fn nat_rust_match_data_region(state: *const MatchDataState) -> *mut c_void {
+    unsafe { (*state).region }
+}
+
+#[no_mangle]
+unsafe extern "C" fn nat_rust_match_data_subject(state: *const MatchDataState) -> *mut c_void {
+    unsafe { (*state).subject }
+}
+
+#[no_mangle]
+unsafe extern "C" fn nat_rust_match_data_regexp(state: *const MatchDataState) -> *mut c_void {
+    unsafe { (*state).regexp }
+}
+
+/// # Safety
+///
+/// The visitor may trace the cells in the live state and write the outcome.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_trace_match_data(
+    state: *const MatchDataState, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let state = unsafe { &*state };
+    let outcome = (|| {
+        for child in &[state.subject, state.regexp] {
+            if !child.is_null() {
+                let mut detail = 0;
+                let status = unsafe { nat_rust_visit_cell(visitor, *child, native_exception, &mut detail) };
+                read_outcome(status, detail)?;
+            }
+        }
+        Ok(0)
+    })();
+    unsafe { write_outcome(outcome, payload) }
+}
+
 extern "C" {
+    fn onig_region_free(region: *mut c_void, free_self: c_int);
+    fn nat_rust_copy_match_region(region: *const c_void) -> *mut c_void;
     fn nat_rust_match_capture_count(matched: *const c_void) -> usize;
     fn nat_rust_match_subject(matched: *const c_void) -> *mut c_void;
     fn nat_rust_match_capture_span(matched: *const c_void, index: usize, end: *mut isize) -> isize;

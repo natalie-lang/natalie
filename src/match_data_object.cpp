@@ -2,6 +2,8 @@
 #include "natalie/llvm_runtime.hpp"
 #include "natalie/rust_runtime.hpp"
 
+#include <new>
+
 namespace Natalie {
 
 namespace {
@@ -12,6 +14,81 @@ namespace {
         bool symbolize_names;
     };
 };
+
+extern "C" void nat_rust_init_match_data(void *, OnigRegion *, StringObject *, RegexpObject *) noexcept;
+extern "C" bool nat_rust_clone_match_data(void *, const void *) noexcept;
+extern "C" void nat_rust_drop_match_data(void *) noexcept;
+extern "C" OnigRegion *nat_rust_match_data_region(const void *) noexcept;
+extern "C" StringObject *nat_rust_match_data_subject(const void *) noexcept;
+extern "C" RegexpObject *nat_rust_match_data_regexp(const void *) noexcept;
+extern "C" Rust::Status nat_rust_trace_match_data(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
+
+MatchDataObject::MatchDataObject()
+    : MatchDataObject(GlobalEnv::the()->Object()->const_fetch("MatchData"_s).as_class()) { }
+
+MatchDataObject::MatchDataObject(ClassObject *klass)
+    : Object { Object::Type::MatchData, klass } {
+    nat_rust_init_match_data(m_data, nullptr, nullptr, nullptr);
+}
+
+MatchDataObject::MatchDataObject(OnigRegion *region, const StringObject *subject, RegexpObject *regexp)
+    : MatchDataObject() {
+    auto *snapshot = const_cast<StringObject *>(subject);
+    if (!snapshot->is_frozen()) {
+        snapshot = StringObject::create(subject->klass());
+        snapshot->set_str(subject->c_str(), subject->bytesize());
+        snapshot->set_encoding(subject->encoding());
+        snapshot->freeze();
+    }
+    nat_rust_init_match_data(m_data, region, snapshot, regexp);
+}
+
+MatchDataObject::MatchDataObject(const MatchDataObject &other)
+    : Object { other } {
+    if (!nat_rust_clone_match_data(m_data, other.m_data))
+        throw std::bad_alloc {};
+}
+
+MatchDataObject::~MatchDataObject() {
+    nat_rust_drop_match_data(m_data);
+}
+
+extern "C" OnigRegion *nat_rust_copy_match_region(const OnigRegion *source) noexcept {
+    auto *copy = onig_region_new();
+    if (!copy)
+        return nullptr;
+    onig_region_copy(copy, source);
+    if (copy->num_regs != source->num_regs) {
+        onig_region_free(copy, true);
+        return nullptr;
+    }
+    return copy;
+}
+
+OnigRegion *MatchDataObject::region() const {
+    return nat_rust_match_data_region(m_data);
+}
+
+StringObject *MatchDataObject::string() const {
+    return nat_rust_match_data_subject(m_data);
+}
+
+RegexpObject *MatchDataObject::regexp_object() const {
+    return nat_rust_match_data_regexp(m_data);
+}
+
+size_t MatchDataObject::size() const {
+    auto *captures = region();
+    return captures ? captures->num_regs : 0;
+}
+
+void MatchDataObject::visit_children(Visitor &visitor) const {
+    Object::visit_children(visitor);
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_trace_match_data(m_data, &visitor, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
+}
 
 extern "C" Rust::Status nat_rust_match_capture_array(const MatchDataObject *, size_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_match_capture(const MatchDataObject *, int64_t, std::exception_ptr *, uint64_t *) noexcept;
@@ -38,10 +115,10 @@ Value MatchDataObject::array(int start) {
 }
 
 size_t MatchDataObject::bytesize() const {
-    if (m_region->num_regs == 0)
+    if (region()->num_regs == 0)
         return 0;
 
-    return m_region->end[0] - m_region->beg[0];
+    return region()->end[0] - region()->beg[0];
 }
 
 // Keep this in sync with CaptureOffsets in match_data_object.rs.
@@ -74,22 +151,22 @@ Value MatchDataObject::byteoffset(Env *env, Value key) {
 
 ssize_t MatchDataObject::beg_byte_index(size_t index) const {
     if (index >= size()) return -1;
-    return m_region->beg[index];
+    return region()->beg[index];
 }
 
 extern "C" ssize_t nat_rust_string_capture_char_index(const StringObject *, ssize_t) noexcept;
 
 ssize_t MatchDataObject::beg_char_index(Env *, size_t index) const {
-    return nat_rust_string_capture_char_index(m_string, beg_byte_index(index));
+    return nat_rust_string_capture_char_index(string(), beg_byte_index(index));
 }
 
 ssize_t MatchDataObject::end_byte_index(size_t index) const {
     if (index >= size()) return -1;
-    return m_region->end[index];
+    return region()->end[index];
 }
 
 bool MatchDataObject::is_empty() const {
-    return m_region->beg[0] == m_region->end[0];
+    return region()->beg[0] == region()->end[0];
 }
 
 Value MatchDataObject::group(int index) const {
@@ -129,14 +206,14 @@ Value MatchDataObject::deconstruct_keys(Env *env, Value keys) {
         env->raise("TypeError", "wrong argument type {} (expected Array)", keys.klass()->inspect_module());
 
     auto result = HashObject::create();
-    if (keys.as_array()->size() > static_cast<size_t>(onig_number_of_names(m_regexp->m_regex)))
+    if (keys.as_array()->size() > static_cast<size_t>(onig_number_of_names(regexp_object()->m_regex)))
         return result;
 
     for (auto name : *keys.as_array()) {
         if (!name.is_symbol())
             env->raise("TypeError", "wrong argument type {} (expected Symbol)", name.klass()->inspect_module());
         const auto &str = name.as_symbol()->string();
-        auto index = onig_name_to_backref_number(m_regexp->m_regex, reinterpret_cast<const UChar *>(str.c_str()), reinterpret_cast<const UChar *>(str.c_str() + str.size()), m_region);
+        auto index = onig_name_to_backref_number(regexp_object()->m_regex, reinterpret_cast<const UChar *>(str.c_str()), reinterpret_cast<const UChar *>(str.c_str() + str.size()), region());
         if (index < 0)
             break;
         result->put(env, name, group(index));
@@ -147,16 +224,16 @@ Value MatchDataObject::deconstruct_keys(Env *env, Value keys) {
 bool MatchDataObject::eq(Env *env, Value other) const {
     if (!other.is_match_data()) return false;
     const auto other_md = other.as_match_data();
-    return m_string->eq(env, other_md->m_string) && m_regexp->eq(env, other_md->m_regexp);
+    return string()->eq(env, other_md->string()) && regexp_object()->eq(env, other_md->regexp_object());
 }
 
 Value MatchDataObject::inspect(Env *env) {
     StringObject *out = StringObject::create("#<MatchData");
-    const auto names_size = static_cast<size_t>(onig_number_of_names(m_regexp->m_regex));
+    const auto names_size = static_cast<size_t>(onig_number_of_names(regexp_object()->m_regex));
     // NATFIXME: TM::StringView would work too, but we need a constructor from char *
     auto names = TM::Vector<TM::Optional<TM::String>> { names_size };
     onig_foreach_name(
-        m_regexp->m_regex,
+        regexp_object()->m_regex,
         [](const UChar *name, const UChar *name_end, int group_size, int *group, regex_t *, void *data) -> int {
             auto names = static_cast<TM::Vector<TM::Optional<TM::String>> *>(data);
             for (int i = 0; i < group_size; i++) {
@@ -167,7 +244,7 @@ Value MatchDataObject::inspect(Env *env) {
         },
         &names);
 
-    for (int i = 0; i < m_region->num_regs; i++) {
+    for (int i = 0; i < region()->num_regs; i++) {
         out->append_char(' ');
         if (i > 0) {
             if (static_cast<size_t>(i) <= names_size && names[i - 1]) {
@@ -189,7 +266,7 @@ Value MatchDataObject::match(Env *env, Value index) {
             index = index.to_s(env);
 
         auto name = reinterpret_cast<const UChar *>(index.to_str(env)->c_str());
-        const auto backref_number = onig_name_to_backref_number(m_regexp->m_regex, name, name + index.as_string()->bytesize(), m_region);
+        const auto backref_number = onig_name_to_backref_number(regexp_object()->m_regex, name, name + index.as_string()->bytesize(), region());
 
         return group(backref_number);
     }
@@ -209,13 +286,13 @@ Value MatchDataObject::match_length(Env *env, Value index) {
 }
 
 Value MatchDataObject::named_captures(Env *env, Optional<Value> symbolize_names_kwarg) const {
-    if (!m_regexp)
+    if (!regexp_object())
         return HashObject::create();
 
     auto named_captures = HashObject::create();
     named_captures_data data { this, env, named_captures, symbolize_names_kwarg && symbolize_names_kwarg->is_truthy() };
     onig_foreach_name(
-        m_regexp->m_regex,
+        regexp_object()->m_regex,
         [](const UChar *name, const UChar *name_end, int groups_size, int *groups, regex_t *regex, void *data) -> int {
             auto match_data_object = (static_cast<named_captures_data *>(data))->match_data_object;
             auto env = (static_cast<named_captures_data *>(data))->env;
@@ -243,37 +320,37 @@ Value MatchDataObject::named_captures(Env *env, Optional<Value> symbolize_names_
 }
 
 Value MatchDataObject::names() const {
-    if (!m_regexp)
+    if (!regexp_object())
         return ArrayObject::create();
-    return m_regexp->names();
+    return regexp_object()->names();
 }
 
 Value MatchDataObject::post_match(Env *env) {
-    if (m_region->beg[0] == -1)
+    if (region()->beg[0] == -1)
         return Value::nil();
 
-    auto length = m_string->bytesize() - m_region->end[0];
+    auto length = string()->bytesize() - region()->end[0];
     if (length == 0)
-        return StringObject::create("", m_string->encoding());
+        return StringObject::create("", string()->encoding());
 
-    return StringObject::create(m_string->string().substring(m_region->end[0], length), m_string->encoding());
+    return StringObject::create(string()->string().substring(region()->end[0], length), string()->encoding());
 }
 
 Value MatchDataObject::pre_match(Env *env) {
-    if (m_region->beg[0] == -1)
+    if (region()->beg[0] == -1)
         return Value::nil();
 
-    auto length = m_region->beg[0];
+    auto length = region()->beg[0];
     if (length == 0)
-        return StringObject::create("", m_string->encoding());
+        return StringObject::create("", string()->encoding());
 
-    return StringObject::create(m_string->string().substring(0, length), m_string->encoding());
+    return StringObject::create(string()->string().substring(0, length), string()->encoding());
 }
 
 Value MatchDataObject::regexp() const {
-    if (!m_regexp) return Value::nil();
+    if (!regexp_object()) return Value::nil();
 
-    return m_regexp;
+    return regexp_object();
 }
 
 Value MatchDataObject::to_a(Env *env) {
@@ -307,7 +384,7 @@ ssize_t MatchDataObject::lookup_capture_name(Env *env, Value name) const {
 
     const auto &bytes = name.is_string() ? name.as_string()->string() : name.as_symbol()->string();
     const auto *begin = reinterpret_cast<const UChar *>(bytes.c_str());
-    auto index = onig_name_to_backref_number(m_regexp->m_regex, begin, begin + bytes.size(), m_region);
+    auto index = onig_name_to_backref_number(regexp_object()->m_regex, begin, begin + bytes.size(), region());
     if (index < 0)
         env->raise("IndexError", "undefined group name reference: {}", bytes);
     return index;
@@ -336,14 +413,14 @@ Value MatchDataObject::ref(Env *env, Value index, Optional<Value> count) {
 
 String MatchDataObject::dbg_inspect(int indent) const {
     auto str = String::format("<MatchDataObject string={} regexp={} indices=[",
-        m_string ? m_string->dbg_inspect() : "null",
-        m_regexp ? m_regexp->dbg_inspect() : "null",
-        m_region ? m_region->num_regs : -1);
-    if (m_region) {
-        for (int i = 0; i < m_region->num_regs; i++) {
+        string() ? string()->dbg_inspect() : "null",
+        regexp_object() ? regexp_object()->dbg_inspect() : "null",
+        region() ? region()->num_regs : -1);
+    if (region()) {
+        for (int i = 0; i < region()->num_regs; i++) {
             if (i > 0)
                 str.append(", ");
-            str.append(String::format("{}..{}", m_region->beg[i], m_region->end[i]));
+            str.append(String::format("{}..{}", region()->beg[i], region()->end[i]));
         }
     }
     str.append("]>");
