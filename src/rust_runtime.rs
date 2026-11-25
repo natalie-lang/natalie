@@ -70,6 +70,9 @@ extern "C" {
     fn nat_rust_coerce_operands(
         env: *mut c_void, left: *mut Value, right: *mut Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
+    fn nat_rust_try_coerce_operands(
+        env: *mut c_void, left: *mut Value, right: *mut Value, allow_nil: bool, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
     fn nat_rust_send_binary_operation(
         env: *mut c_void, left: Value, method: *const c_char, right: Value,
         native_exception: *mut c_void, payload: *mut u64,
@@ -290,6 +293,14 @@ pub(crate) fn coerce_operands(
     let mut detail = 0;
     let status = unsafe { nat_rust_coerce_operands(env, left, right, native_exception, &mut detail) };
     read_outcome(status, detail).map(|_| ())
+}
+
+pub(crate) fn try_coerce_operands(
+    env: *mut c_void, left: &mut Value, right: &mut Value, allow_nil: bool, native_exception: *mut c_void,
+) -> RubyResult<bool> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_try_coerce_operands(env, left, right, allow_nil, native_exception, &mut detail) };
+    Ok(read_outcome(status, detail)? != 0)
 }
 
 // The caller supplies a reduced fraction with a positive denominator.

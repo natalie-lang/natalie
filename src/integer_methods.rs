@@ -1,5 +1,5 @@
 use crate::{
-    arithmetic_sequence_object::finite_float_count, array_object::array_pair, box_rational, coerce_operands, numeric_double, send_operation,
+    arithmetic_sequence_object::finite_float_count, array_object::array_pair, box_rational, coerce_operands, numeric_double, send_operation, try_coerce_operands,
     float_object::{box_float, compare_float_and_integer, float_divmod_numbers, float_domain_error, float_operand, float_power_numbers, float_to_integer, BinaryFraction},
     string_object::{nat_rust_ascii_encoding, nat_rust_binary_encoding, resolve_string_encoding, write_utf8_character},
     range_object::range_endpoints, read_outcome, read_value_outcome, write_value_outcome, zero_division, Block, NumericComparison, RubyResult, Status, Value,
@@ -913,20 +913,9 @@ unsafe extern "C" fn nat_rust_integer_arithmetic(
 }
 
 extern "C" {
-    fn nat_rust_try_coerce_integer_operands(
-        env: *mut c_void, left: *mut Value, right: *mut Value, allow_nil: bool, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_integer_comparison_error(
         env: *mut c_void, right: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-}
-
-fn try_coerce_integer_operands(
-    env: *mut c_void, left: &mut Value, right: &mut Value, allow_nil: bool, native_exception: *mut c_void,
-) -> RubyResult<bool> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_try_coerce_integer_operands(env, left, right, allow_nil, native_exception, &mut detail) };
-    Ok(read_outcome(status, detail)? != 0)
 }
 
 fn compare_integer(
@@ -944,7 +933,7 @@ fn compare_integer(
         return Ok(Value::from_bool(equal.is_truthy()));
     }
 
-    if try_coerce_integer_operands(env, &mut left, &mut right, true, native_exception)? {
+    if try_coerce_operands(env, &mut left, &mut right, true, native_exception)? {
         return send_operation(env, left, comparison.method(), right, native_exception);
     }
     if matches!(comparison, NumericComparison::Order) {
@@ -1149,7 +1138,7 @@ fn integer_power(
             return send_operation(env, complex, c"**", exponent, native_exception);
         }
     }
-    if try_coerce_integer_operands(env, &mut base, &mut exponent, false, native_exception)? {
+    if try_coerce_operands(env, &mut base, &mut exponent, false, native_exception)? {
         return send_operation(env, base, c"**", exponent, native_exception);
     }
     integer_coercion_error(env, exponent, native_exception)
@@ -2023,7 +2012,7 @@ fn scale_ratio(
 
 // Convert numerator / denominator * 2^scale with just one rounding step.
 // Both arguments are integers and the denominator is nonzero.
-fn integer_ratio_to_float(
+pub(crate) fn integer_ratio_to_float(
     env: *mut c_void, numerator: Value, denominator: Value, scale: i64, native_exception: *mut c_void,
 ) -> RubyResult<f64> {
     const LEADING_BIT: u64 = 1 << 52;
@@ -2114,7 +2103,7 @@ fn integer_fdiv(
         return box_float(result, native_exception);
     }
 
-    if !try_coerce_integer_operands(env, &mut left, &mut right, false, native_exception)? {
+    if !try_coerce_operands(env, &mut left, &mut right, false, native_exception)? {
         return integer_coercion_error(env, right, native_exception);
     }
     let result = send_operation(env, left, c"fdiv", right, native_exception)?;

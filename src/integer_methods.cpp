@@ -215,36 +215,6 @@ Rust::Status IntegerMethods::powmod_checked(Env *env, Value self, Args &&args, B
 
 extern "C" Rust::Status nat_rust_compare_integer(Env *, uint64_t, uint64_t, Rust::NumericComparison, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_try_coerce_integer_operands(Env *env, uint64_t *left, uint64_t *right, bool allow_nil, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        auto other = nat_llvm_unpack(*right);
-        auto name = "coerce"_s;
-        if (!other.respond_to(env, name)) {
-            *payload = 0;
-            return Rust::Status::Ok;
-        }
-
-        Rust::CheckedExit exit;
-        auto pair = other.send(env, name, Args { nat_llvm_unpack(*left) }, nullptr, &exit);
-        if (exit.status != Rust::Status::Ok) {
-            *payload = exit.payload;
-            return exit.status;
-        }
-        if (allow_nil && pair.is_nil()) {
-            *payload = 0;
-            return Rust::Status::Ok;
-        }
-        if (!pair.is_array() || pair.as_array()->size() != 2)
-            env->raise("TypeError", "coerce must return [x, y]");
-
-        *left = nat_llvm_pack((*pair.as_array())[0]);
-        *right = nat_llvm_pack((*pair.as_array())[1]);
-        *payload = 1;
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_integer_comparison_error(Env *env, uint64_t right, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status {
         auto value = nat_llvm_unpack(right);

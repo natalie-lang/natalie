@@ -38,4 +38,34 @@ describe 'rational' do
     value = Rational(1, (1 << 90) * 125)
     value.round(2_097_171).should eql(value)
   end
+
+  it 'keeps large arithmetic results reduced with a positive denominator' do
+    scale = 1 << 100
+    left = Rational(1, scale)
+    right = Rational(-3, scale)
+    (left + right).should eql(Rational(-1, scale / 2))
+    (left - right).should eql(Rational(1, scale / 4))
+    (left * right).should eql(Rational(-3, scale**2))
+    left.quo(right).should eql(Rational(-1, 3))
+    -> { left / Rational(0) }.should raise_error(ZeroDivisionError, 'divided by 0')
+  end
+
+  it 'preserves Rational powers for exact exponents and identity bases' do
+    (Rational(-2, 3)**Rational(-3)).should eql(Rational(-27, 8))
+    (Rational(0)**Rational(1, 2)).should eql(Rational(0))
+    (Rational(1)**Rational(-1, 2)).should eql(Rational(1))
+  end
+
+  it 'propagates a throw from the arithmetic coercion callback' do
+    operand = Object.new
+    calls = []
+    operand.define_singleton_method(:coerce) do |receiver|
+      throw :coercion_exit, receiver
+    ensure
+      calls << :ensure
+    end
+    value = Rational(3, 4)
+    catch(:coercion_exit) { value * operand }.should eql(value)
+    calls.should == [:ensure]
+  end
 end

@@ -569,6 +569,10 @@ boundary.
   return directly once the precision covers all its decimal places.
   Rust also normalizes numerator and denominator signs and reduces
   fractions before calling the native Rational allocator.
+- Rational arithmetic computes exact Integer products and powers in
+  Rust. Mixed Float arguments reuse the Float arithmetic and power
+  implementations. Unsupported operand types use the checked numeric
+  coercion bridge, which also preserves exits from Ruby callbacks.
 - Integer string conversion and inspection render tagged values and bignum
   magnitudes in Rust. Power-of-two radices group bits directly. Other
   radices divide a scratch copy into multi-digit chunks, preserving zeros

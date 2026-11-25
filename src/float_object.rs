@@ -171,7 +171,7 @@ unsafe extern "C" fn nat_rust_format_float(
 // Keep the ABI tags in sync with float_object.cpp.
 #[repr(u8)]
 #[allow(dead_code)]
-enum FloatOperation {
+pub(crate) enum FloatOperation {
     Add,
     Subtract,
     Multiply,
@@ -188,7 +188,7 @@ impl FloatOperation {
         }
     }
 
-    fn calculate(&self, left: f64, right: f64) -> f64 {
+    pub(crate) fn calculate(&self, left: f64, right: f64) -> f64 {
         match self {
             Self::Add => left + right,
             Self::Subtract => left - right,

@@ -16,26 +16,77 @@ RationalObject *RationalObject::create(Env *env, Integer numerator, Integer deno
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_rational();
 }
 
-Value RationalObject::add(Env *env, Value other) {
-    if (other.is_integer()) {
-        auto numerator = m_numerator + (m_denominator * other.integer());
-        return RationalObject::create(numerator, m_denominator);
-    } else if (other.is_float()) {
-        return this->to_f(env).as_float()->add(env, other);
-    } else if (other.is_rational()) {
-        auto num1 = other.as_rational()->numerator(env).integer();
-        auto den1 = other.as_rational()->denominator(env).integer();
-        auto a = den1 * m_numerator;
-        auto b = num1 * m_denominator;
-        auto c = a + b;
-        auto den2 = den1 * m_denominator;
-        return create(env, c, den2);
-    } else if (other.respond_to(env, "coerce"_s)) {
-        auto result = Natalie::coerce(env, other, this);
-        return result.first.send(env, "+"_s, { result.second });
-    } else {
-        env->raise("TypeError", "{} can't be coerced into Rational", other.klass()->inspect_module());
+// Keep these tags in sync with rational_object.rs.
+enum class RationalOperation : uint8_t {
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+    Power,
+};
+
+extern "C" Rust::Status nat_rust_rational_arithmetic(Env *, uint64_t, uint64_t, RationalOperation, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" bool nat_rust_read_rational(uint64_t value, uint64_t *numerator, uint64_t *denominator) noexcept {
+    auto object = nat_llvm_unpack(value);
+    if (!object.is_rational())
+        return false;
+
+    auto *rational = object.as_rational();
+    *numerator = nat_llvm_pack(rational->numerator(nullptr));
+    *denominator = nat_llvm_pack(rational->denominator(nullptr));
+    return true;
+}
+
+extern "C" Rust::Status nat_rust_rational_coercion_error(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        auto other = nat_llvm_unpack(value);
+        auto description = other.is_nil() || other.is_true() || other.is_false() || other.is_symbol()
+            ? other.inspected(env)
+            : other.klass()->inspect_module();
+        env->raise("TypeError", "{} can't be coerced into Rational", description);
+    },
+        native_exception, payload);
+}
+
+static Value rational_arithmetic(Env *env, Value self, Value other, RationalOperation operation) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_rational_arithmetic(env, nat_llvm_pack(self), nat_llvm_pack(other), operation, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
+#define NAT_DEFINE_RATIONAL_ARITHMETIC(name, operation)                                                                                                         \
+    Rust::Status RationalObject::name##_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept { \
+        return Rust::capture_status([&] {                                                                                                                       \
+            args.ensure_argc_is(env, 1);                                                                                                                        \
+            return nat_rust_rational_arithmetic(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), RationalOperation::operation, native_exception, payload);     \
+        },                                                                                                                                                      \
+            native_exception, payload);                                                                                                                         \
     }
+
+NAT_DEFINE_RATIONAL_ARITHMETIC(add, Add)
+NAT_DEFINE_RATIONAL_ARITHMETIC(sub, Subtract)
+NAT_DEFINE_RATIONAL_ARITHMETIC(mul, Multiply)
+NAT_DEFINE_RATIONAL_ARITHMETIC(div, Divide)
+NAT_DEFINE_RATIONAL_ARITHMETIC(pow, Power)
+
+#undef NAT_DEFINE_RATIONAL_ARITHMETIC
+
+Value RationalObject::add(Env *env, Value other) {
+    return rational_arithmetic(env, this, other, RationalOperation::Add);
+}
+
+Value RationalObject::sub(Env *env, Value other) {
+    return rational_arithmetic(env, this, other, RationalOperation::Subtract);
+}
+
+Value RationalObject::mul(Env *env, Value other) {
+    return rational_arithmetic(env, this, other, RationalOperation::Multiply);
+}
+
+Value RationalObject::div(Env *env, Value other) {
+    return rational_arithmetic(env, this, other, RationalOperation::Divide);
 }
 
 Value RationalObject::cmp(Env *env, Value other) {
@@ -84,31 +135,6 @@ Value RationalObject::coerce(Env *env, Value other) {
 
 Value RationalObject::denominator(Env *env) {
     return m_denominator;
-}
-
-Value RationalObject::div(Env *env, Value other) {
-    if (other.is_integer() || other.is_rational()) {
-        RationalObject *arg;
-        if (other.is_integer()) {
-            arg = create(env, Integer(1), other.integer());
-        } else {
-            auto numerator = other.as_rational()->numerator(env).integer();
-            auto denominator = other.as_rational()->denominator(env).integer();
-            arg = create(env, denominator, numerator);
-        }
-
-        if (arg->m_denominator.is_zero())
-            env->raise("ZeroDivisionError", "divided by 0");
-
-        return mul(env, arg);
-    } else if (other.is_float()) {
-        return this->to_f(env).as_float()->div(env, other);
-    } else if (other.respond_to(env, "coerce"_s)) {
-        auto result = Natalie::coerce(env, other, this);
-        return result.first.send(env, "/"_s, { result.second });
-    } else {
-        env->raise("TypeError", "{} can't be coerced into Rational", other.klass()->inspect_module());
-    }
 }
 
 bool RationalObject::eq(Env *env, Value other) {
@@ -189,96 +215,8 @@ Value RationalObject::marshal_dump(Env *env) {
     return ArrayObject::create({ m_numerator, m_denominator });
 }
 
-Value RationalObject::mul(Env *env, Value other) {
-    if (other.is_integer())
-        other = RationalObject::create(other.integer(), Value::integer(1));
-
-    if (other.is_rational()) {
-        auto num1 = other.as_rational()->numerator(env).integer();
-        auto den1 = other.as_rational()->denominator(env).integer();
-        auto num2 = m_numerator * num1;
-        auto den2 = m_denominator * den1;
-        return create(env, num2, den2);
-    } else if (other.is_float()) {
-        return this->to_f(env).as_float()->mul(env, other);
-    } else if (other.respond_to(env, "coerce"_s)) {
-        auto result = Natalie::coerce(env, other, this);
-        return result.first.send(env, "*"_s, { result.second });
-    } else {
-        env->raise("TypeError", "{} can't be coerced into Rational", other.klass()->inspect_module());
-    }
-}
-
 Value RationalObject::numerator(Env *env) {
     return m_numerator;
-}
-
-Value RationalObject::pow(Env *env, Value other) {
-    Integer numerator, denominator;
-
-    if (other.is_integer()) {
-        numerator = other.integer();
-        denominator = 1;
-    } else if (other.is_rational()) {
-        numerator = other.as_rational()->numerator(env).integer();
-        denominator = other.as_rational()->denominator(env).integer();
-    } else if (other.is_float()) {
-        return this->to_f(env).as_float()->pow(env, other);
-    } else {
-        if (other.respond_to(env, "coerce"_s)) {
-            auto result = Natalie::coerce(env, other, this);
-            return result.first.send(env, "**"_s, { result.second });
-        } else {
-            env->raise("TypeError", "{} can't be coerced into Rational", other.klass()->inspect_module());
-        }
-    }
-
-    if (numerator.is_zero())
-        return create(env, Integer(1), Integer(1));
-
-    if (m_numerator.is_zero() && numerator.is_negative())
-        env->raise("ZeroDivisionError", "divided by 0");
-
-    if (denominator == 1) {
-        Value new_numerator, new_denominator;
-        if (numerator.is_negative()) {
-            if (m_numerator.is_zero())
-                env->raise("ZeroDivisionError", "divided by 0");
-            auto negated = -numerator;
-            new_numerator = IntegerMethods::pow(env, m_denominator, negated);
-            new_denominator = IntegerMethods::pow(env, m_numerator, negated);
-        } else {
-            new_numerator = IntegerMethods::pow(env, m_numerator, numerator);
-            new_denominator = IntegerMethods::pow(env, m_denominator, numerator);
-        }
-
-        if (new_numerator.is_integer() && new_denominator.is_integer())
-            return create(env, new_numerator.integer(), new_denominator.integer());
-    }
-
-    return this->to_f(env).as_float()->pow(env, other);
-}
-
-Value RationalObject::sub(Env *env, Value other) {
-    if (other.is_integer()) {
-        auto numerator = m_numerator - m_denominator * other.integer();
-        return RationalObject::create(numerator, m_denominator);
-    } else if (other.is_float()) {
-        return this->to_f(env).as_float()->sub(env, other);
-    } else if (other.is_rational()) {
-        auto num1 = other.as_rational()->numerator(env).integer();
-        auto den1 = other.as_rational()->denominator(env).integer();
-        auto a = den1 * m_numerator;
-        auto b = m_denominator * num1;
-        auto c = a - b;
-        auto den2 = den1 * m_denominator;
-        return create(env, c, den2);
-    } else if (other.respond_to(env, "coerce"_s)) {
-        auto result = Natalie::coerce(env, other, this);
-        return result.first.send(env, "-"_s, { result.second });
-    } else {
-        env->raise("TypeError", "{} can't be coerced into Rational", other.klass()->inspect_module());
-    }
 }
 
 Value RationalObject::to_f(Env *env) {

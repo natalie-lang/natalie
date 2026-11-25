@@ -1,13 +1,14 @@
 use crate::{
     box_rational,
+    float_object::{box_float, float_operand, float_power_numbers, FloatOperation},
     integer_methods::{
-        compare_integers, fixnum_if_in_range, greatest_common_divisor, has_terminating_decimal, integer_error, integral_power, is_integer,
+        compare_integers, fixnum_if_in_range, greatest_common_divisor, has_terminating_decimal, integer_error, integer_ratio_to_float, integral_power, is_integer,
         magnitude_bits, round_scaled_fraction, truncated_division, DecimalRounding, IntegerArithmetic,
     },
-    write_value_outcome, zero_division, RubyResult, Status, Value,
+    read_value_outcome, send_operation, try_coerce_operands, write_value_outcome, zero_division, RubyResult, Status, Value,
 };
 use core::cmp::Ordering;
-use core::ffi::c_void;
+use core::ffi::{c_void, CStr};
 
 fn reduce_rational(
     env: *mut c_void, mut numerator: Value, mut denominator: Value, native_exception: *mut c_void,
@@ -89,4 +90,154 @@ unsafe extern "C" fn nat_rust_rational_rounding(
     mode: DecimalRounding, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     unsafe { write_value_outcome(rational_rounding(env, receiver, numerator, denominator, precision, mode, native_exception), payload) }
+}
+
+// Keep these tags in sync with rational_object.cpp.
+#[repr(u8)]
+#[derive(Clone, Copy)]
+#[allow(dead_code)]
+enum RationalOperation {
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+    Power,
+}
+
+impl RationalOperation {
+    fn method(self) -> &'static CStr {
+        match self {
+            Self::Add => c"+",
+            Self::Subtract => c"-",
+            Self::Multiply => c"*",
+            Self::Divide => c"/",
+            Self::Power => c"**",
+        }
+    }
+
+    fn floats(self, left: f64, right: f64, native_exception: *mut c_void) -> RubyResult<Value> {
+        let operation = match self {
+            Self::Add => FloatOperation::Add,
+            Self::Subtract => FloatOperation::Subtract,
+            Self::Multiply => FloatOperation::Multiply,
+            Self::Divide => FloatOperation::Divide,
+            Self::Power => return float_power_numbers(left, right, native_exception),
+        };
+        box_float(operation.calculate(left, right), native_exception)
+    }
+}
+
+extern "C" {
+    fn abort() -> !;
+    fn nat_rust_read_rational(value: Value, numerator: *mut Value, denominator: *mut Value) -> bool;
+    fn nat_rust_rational_coercion_error(
+        env: *mut c_void, other: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+fn rational_parts(value: Value) -> Option<(Value, Value)> {
+    let mut numerator = Value::NIL;
+    let mut denominator = Value::NIL;
+    let is_rational = unsafe { nat_rust_read_rational(value, &mut numerator, &mut denominator) };
+    is_rational.then_some((numerator, denominator))
+}
+
+fn rational_power(
+    env: *mut c_void, receiver: Value, base: (Value, Value), exponent: (Value, Value), native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let (numerator, denominator) = base;
+    let (exponent, divisor) = exponent;
+    let zero = Value::from_fixnum(0);
+    let one = Value::from_fixnum(1);
+    if exponent.as_fixnum() == Some(0) {
+        return box_rational(one, one, native_exception);
+    }
+    let negative = compare_integers(exponent, zero) == Ordering::Less;
+    if numerator.as_fixnum() == Some(0) {
+        return if negative { zero_division(env, native_exception) } else { Ok(receiver) };
+    }
+    if numerator.as_fixnum() == Some(1) && denominator.as_fixnum() == Some(1) {
+        return Ok(receiver);
+    }
+    if divisor.as_fixnum() != Some(1) {
+        let base = integer_ratio_to_float(env, numerator, denominator, 0, native_exception)?;
+        let exponent = integer_ratio_to_float(env, exponent, divisor, 0, native_exception)?;
+        return float_power_numbers(base, exponent, native_exception);
+    }
+
+    let (numerator, denominator, exponent) = if negative {
+        let positive = IntegerArithmetic::Subtract.integral(zero, exponent, native_exception)?;
+        (denominator, numerator, positive)
+    } else {
+        (numerator, denominator, exponent)
+    };
+    let numerator = integral_power(env, numerator, exponent, native_exception)?;
+    let denominator = integral_power(env, denominator, exponent, native_exception)?;
+    reduce_rational(env, numerator, denominator, native_exception)
+}
+
+fn rational_arithmetic(
+    env: *mut c_void, mut receiver: Value, mut other: Value, operation: RationalOperation, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let Some((numerator, denominator)) = rational_parts(receiver) else { unsafe { abort() } };
+    if let Some(other) = float_operand(other) {
+        let number = integer_ratio_to_float(env, numerator, denominator, 0, native_exception)?;
+        return operation.floats(number, other, native_exception);
+    }
+
+    let other_fraction = if is_integer(other) {
+        Some((other, Value::from_fixnum(1)))
+    } else {
+        rational_parts(other)
+    };
+    let Some((other_numerator, other_denominator)) = other_fraction else {
+        if try_coerce_operands(env, &mut receiver, &mut other, false, native_exception)? {
+            return send_operation(env, receiver, operation.method(), other, native_exception);
+        }
+        let mut detail = 0;
+        let status = unsafe { nat_rust_rational_coercion_error(env, other, native_exception, &mut detail) };
+        return read_value_outcome(status, detail);
+    };
+
+    let multiply = |left, right| IntegerArithmetic::Multiply.integral(left, right, native_exception);
+    let (result_numerator, result_denominator) = match operation {
+        RationalOperation::Add | RationalOperation::Subtract => {
+            let combine = if matches!(operation, RationalOperation::Add) {
+                IntegerArithmetic::Add
+            } else {
+                IntegerArithmetic::Subtract
+            };
+            let right = multiply(other_numerator, denominator)?;
+            if other_denominator.as_fixnum() == Some(1) {
+                let numerator = combine.integral(numerator, right, native_exception)?;
+                // Adding or subtracting an integer preserves the reduced denominator.
+                return box_rational(numerator, denominator, native_exception);
+            }
+            let left = multiply(numerator, other_denominator)?;
+            (combine.integral(left, right, native_exception)?, multiply(denominator, other_denominator)?)
+        }
+        RationalOperation::Multiply =>
+            (multiply(numerator, other_numerator)?, multiply(denominator, other_denominator)?),
+        RationalOperation::Divide => {
+            if other_numerator.as_fixnum() == Some(0) {
+                return zero_division(env, native_exception);
+            }
+            (multiply(numerator, other_denominator)?, multiply(denominator, other_numerator)?)
+        }
+        RationalOperation::Power => {
+            return rational_power(env, receiver, (numerator, denominator), (other_numerator, other_denominator), native_exception);
+        }
+    };
+    reduce_rational(env, result_numerator, result_denominator, native_exception)
+}
+
+/// # Safety
+/// The receiver must be a live Rational, the environment and both values must remain live
+/// through dispatch, and the operation and both writable outcome slots must be valid.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_rational_arithmetic(
+    env: *mut c_void, receiver: Value, other: Value, operation: RationalOperation,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(rational_arithmetic(env, receiver, other, operation, native_exception), payload) }
 }
