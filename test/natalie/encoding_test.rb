@@ -869,7 +869,21 @@ describe 'Shift_JIS, EUC-JP, and Big5 characters' do
       text.chars.size.should == text.encode('UTF-8').chars.size
       text.reverse.encode('UTF-8').should == text.encode('UTF-8').reverse
       text.chop.encode('UTF-8').should == text.encode('UTF-8').chop
-      "a\x81b".b.force_encoding(encoding).valid_encoding?.should == false
+      "a\xFF".b.force_encoding(encoding).valid_encoding?.should == false
     end
+  end
+end
+
+describe 'multibyte character heads' do
+  it 'does not treat an ASCII byte after a lead byte as a trail when stepping back' do
+    'a中文b'.encode('Big5').chop.encode('UTF-8').should == 'a中文'
+    "ab\xE5".b.force_encoding('Shift_JIS').chop.bytes.should == [97, 98]
+    "ab\xE5".b.force_encoding('EUC-JP').chop.bytes.should == [97, 98]
+  end
+
+  it 'matches MRI when chopping broken EUC-JP strings' do
+    "a\x80".b.force_encoding('EUC-JP').chop.bytes.should == []
+    "\x8E\xA1\x80".b.force_encoding('EUC-JP').chop.bytes.should == [142]
+    "\x8F\xA1\xA1x\xA1".b.force_encoding('EUC-JP').chop.bytes.should == [143, 161, 161, 120]
   end
 end

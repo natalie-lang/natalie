@@ -724,7 +724,9 @@ boundary.
 - Shift_JIS, EUC-JP, and Big5 share one C++ `MultiByteEncodingObject`.
   `src/encoding/multibyte.rs` decodes their bytes and converts codepoints
   using the WHATWG index tables in `src/encoding/cjk_tables.rs`, with CRuby's
-  exceptions. Codepoints pack multibyte sequences big-endian.
+  exceptions. Codepoints pack multibyte sequences big-endian. Stepping back
+  a character follows Onigmo's `left_adjust_char_head`, since a trail byte
+  can also be a lead or an ASCII byte.
 - `src/encoding/single_byte.rs` holds the Unicode tables for single-byte
   encodings, keyed by the native `Encoding` number. One C++
   `SingleByteEncodingObject` class serves every single-byte encoding,

@@ -179,6 +179,58 @@ unsafe fn next_char(encoding: usize, bytes: *const u8, length: usize, index: &mu
     }
 }
 
+/// Onigmo's EUC-JP character length: the byte count, -1 for an invalid
+/// sequence, or -1 - n when n more bytes are needed.
+///
+/// # Safety
+///
+/// The buffer holds `end` readable bytes and `start` is within it.
+unsafe fn euc_sequence_length(bytes: *const u8, start: usize, end: usize) -> i64 {
+    let first = unsafe { byte(bytes, start) } as i64;
+    let size: usize = if first < 0x80 {
+        return 1;
+    } else if first == 0x8F {
+        3
+    } else if first == 0x8E || euc_byte(first) {
+        2
+    } else {
+        return -1;
+    };
+    let mut position: usize = 1;
+    while position < size {
+        let offset = start.wrapping_add(position);
+        if offset >= end {
+            return (-1i64).wrapping_sub(size.wrapping_sub(position) as i64);
+        }
+        if !euc_byte(unsafe { byte(bytes, offset) } as i64) {
+            return -1;
+        }
+        position = position.wrapping_add(1);
+    }
+    size as i64
+}
+
+/// Find the start of the character containing the byte at `target`, as
+/// Onigmo's EUC-JP `left_adjust_char_head` does for MRI.
+///
+/// # Safety
+///
+/// The buffer holds `end` readable bytes and `target` is within it.
+unsafe fn euc_left_adjust(bytes: *const u8, end: usize, target: usize) -> usize {
+    let mut head = target;
+    while head > 0 && euc_byte(unsafe { byte(bytes, head) } as i64) {
+        head = head.wrapping_sub(1);
+    }
+    let size = unsafe { euc_sequence_length(bytes, head, end) };
+    let head = head as i64;
+    let target = target as i64;
+    if head.wrapping_add(size) > target {
+        return head as usize;
+    }
+    let after = head.wrapping_add(size);
+    after.wrapping_add(target.wrapping_sub(after) & !1) as usize
+}
+
 /// # Safety
 ///
 /// The buffer holds at least `*index` readable bytes.
@@ -188,33 +240,39 @@ unsafe fn prev_char(encoding: usize, bytes: *const u8, index: &mut usize) -> (bo
     }
     *index = index.wrapping_sub(1);
     let last = unsafe { byte(bytes, *index) } as i64;
+    let end = index.wrapping_add(1);
+    let mut start = *index;
     if encoding == EUC_JP {
         if last <= 0x7F {
             return (true, 1);
         }
-        if *index == 0 {
-            return (false, 1);
-        }
-        *index = index.wrapping_sub(1);
-        if !euc_byte(unsafe { byte(bytes, *index) } as i64) {
-            return (false, 2);
-        }
-        if *index > 0 && unsafe { byte(bytes, index.wrapping_sub(1)) } == 0x8F {
-            *index = index.wrapping_sub(1);
-            return (true, 3);
-        }
-        return (true, 2);
+        start = unsafe { euc_left_adjust(bytes, end, *index) };
+        let mut next = start;
+        let (valid, size) = unsafe { next_char(encoding, bytes, end, &mut next) };
+        *index = start;
+        let length = end.wrapping_sub(start);
+        return (valid && size == length, length);
     }
-    let (lead, trail, single): (fn(i64) -> bool, fn(i64) -> bool, fn(i64) -> bool) = if encoding == SHIFT_JIS {
-        (sjis_lead, sjis_trail, sjis_single)
-    } else {
-        (big5_lead, big5_trail, |value| within(value, 0, 0x7F))
-    };
-    if trail(last) && *index > 0 && lead(unsafe { byte(bytes, index.wrapping_sub(1)) } as i64) {
-        *index = index.wrapping_sub(1);
-        return (true, 2);
+    // A trail byte can also be a lead or an ASCII byte, so the byte before
+    // it does not decide where the character starts. Back up over bytes that
+    // could be leads to reach a known boundary, then parse forward, as
+    // Onigmo does.
+    let lead: fn(i64) -> bool = if encoding == SHIFT_JIS { sjis_lead } else { big5_lead };
+    let trail: fn(i64) -> bool = if encoding == SHIFT_JIS { sjis_trail } else { big5_trail };
+    if encoding != EUC_JP && trail(last) {
+        while start > 0 && lead(unsafe { byte(bytes, start.wrapping_sub(1)) } as i64) {
+            start = start.wrapping_sub(1);
+        }
     }
-    (single(last), 1)
+    loop {
+        let mut next = start;
+        let (valid, size) = unsafe { next_char(encoding, bytes, end, &mut next) };
+        if next >= end {
+            *index = start;
+            return (valid, size);
+        }
+        start = next;
+    }
 }
 
 fn sjis_to_unicode(codepoint: i64) -> i64 {
