@@ -466,9 +466,11 @@ boundary.
 - Rust drives `String#split` for whitespace, characters, literal separators,
   and regexps. It owns the search region across yields and checks the receiver
   and literal separator before using further offsets after a callback.
-- Rust prepares patterns for `String#match` and `String#match?`.
-  `String#match` dispatches to the regexp's Ruby method, while
-  `String#match?` uses the shared Rust regexp predicate.
+- Rust drives `String.try_convert` through `respond_to?` and `to_str`.
+  String and Symbol share pattern coercion and dispatch for `match` and
+  `=~`. They yield the result of `Regexp#match` through checked outcomes
+  after updating the caller's match state. Their `match?` methods use the
+  shared regexp predicate.
 - Rust drives `String#sub`, `String#gsub`, and their mutating variants.
   It shares regexp search, assembles output using compatible encodings,
   and checks the receiver after a replacement callback before reusing

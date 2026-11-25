@@ -806,22 +806,40 @@ bool StringObject::eq(Env *env, Value other) {
     return compare_strings(env, this, other, StringComparison::Equal).is_truthy();
 }
 
-Value StringObject::eqtilde(Env *env, Value other) {
-    if (other.is_string())
-        env->raise("TypeError", "type mismatch: String given");
+extern "C" Rust::Status nat_rust_string_match_index(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_match_string(Env *, uint64_t, uint64_t, uint64_t, bool, Block *, bool, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_string_try_convert(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
-    if (!other.is_regexp() && other.respond_to(env, "=~"_s))
-        return other.send(env, "=~"_s, { this });
-
-    other.assert_type(env, Object::Type::Regexp, "Regexp");
-    return other.as_regexp()->eqtilde(env, this);
+Rust::Status StringObject::eqtilde_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 1);
+        return nat_rust_string_match_index(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), native_exception, payload);
+    },
+        native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_match_string(Env *, uint64_t, uint64_t, uint64_t, bool, Block *, bool, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_to_str_symbol(std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([] { return nat_llvm_pack("to_str"_s); }, native_exception, payload);
+}
 
-extern "C" Rust::Status nat_rust_string_try_convert(Env *env, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_string_conversion_error(Env *env, uint64_t source, uint64_t result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        auto from = nat_llvm_unpack(source).klass()->inspect_module();
+        env->raise("TypeError", "can't convert {} to String ({}#to_str gives {})", from, from, nat_llvm_unpack(result).klass()->inspect_module());
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_reverse_string_match(Env *env, uint64_t pattern, uint64_t subject, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
-        return nat_llvm_pack(StringObject::try_convert(env, nat_llvm_unpack(argument)));
+        return nat_llvm_pack(nat_llvm_unpack(pattern).send(env, "=~"_s, { nat_llvm_unpack(subject) }));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_match_string_type_error(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        env->raise("TypeError", "type mismatch: String given");
     },
         native_exception, payload);
 }
@@ -841,24 +859,30 @@ extern "C" Rust::Status nat_rust_string_match_pattern_type_error(Env *env, uint6
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_string_send_regexp_match(Env *env, uint64_t pattern, uint64_t subject, uint64_t position, bool supplied, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_string_send_regexp_match(Env *env, uint64_t pattern, uint64_t subject, uint64_t position, bool supplied, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         auto regexp = nat_llvm_unpack(pattern);
         auto string = nat_llvm_unpack(subject);
-        return nat_llvm_pack(supplied ? regexp.send(env, "match"_s, { string, nat_llvm_unpack(position) }, block) : regexp.send(env, "match"_s, { string }, block));
+        return nat_llvm_pack(supplied ? regexp.send(env, "match"_s, { string, nat_llvm_unpack(position) }) : regexp.send(env, "match"_s, { string }));
     },
         native_exception, payload);
 }
 
-static Value match_string(Env *env, StringObject *string, Value pattern, Optional<Value> position, Block *block, bool predicate) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_match_string(env, nat_llvm_pack(string), nat_llvm_pack(pattern), nat_llvm_pack(position.value_or(Value::nil())), position.has_value(), block, predicate, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+static Rust::Status match_string(Env *env, Value self, Args &&args, Block *block, bool predicate, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_between(env, 1, 2);
+        auto position = args.maybe_at(1);
+        return nat_rust_match_string(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), nat_llvm_pack(position.value_or(Value::nil())), position.has_value(), block, predicate, native_exception, payload);
+    },
+        native_exception, payload);
 }
 
-Value StringObject::match(Env *env, Value other, Optional<Value> index_arg, Block *block) {
-    return match_string(env, this, other, index_arg, block, false);
+Rust::Status StringObject::match_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return match_string(env, self, std::move(args), block, false, native_exception, payload);
+}
+
+Rust::Status StringObject::has_match_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return match_string(env, self, std::move(args), nullptr, true, native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_string_ord(Env *, const StringObject *, std::exception_ptr *, uint64_t *) noexcept;
@@ -1221,10 +1245,6 @@ Rust::Status StringObject::force_encoding_checked(Env *env, Value self, Args &&a
         return nat_rust_force_string_encoding(env, self.as_string(), nat_llvm_pack(args[0]), native_exception, payload);
     },
         native_exception, payload);
-}
-
-bool StringObject::has_match(Env *env, Value other, Optional<Value> start) {
-    return match_string(env, this, other, start, nullptr, true).is_truthy();
 }
 
 /**
@@ -2690,26 +2710,19 @@ Value StringObject::sum(Env *env, Optional<Value> val) {
     return Value::integer(sum);
 }
 
-Value StringObject::try_convert(Env *env, Value val) {
-    auto to_str = "to_str"_s;
-
-    if (val.is_string()) {
-        return val;
-    }
-
-    if (!val.respond_to(env, to_str)) {
-        return Value::nil();
-    }
-
-    auto result = val.send(env, to_str);
-
-    if (result.is_string() || result.is_nil())
-        return result;
-
-    env->raise(
-        "TypeError", "can't convert {} to String ({}#to_str gives {})",
-        val.klass()->inspect_module(),
-        val.klass()->inspect_module(),
-        result.klass()->inspect_module());
+Value StringObject::try_convert(Env *env, Value value) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_string_try_convert(env, nat_llvm_pack(value), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
+
+Rust::Status StringObject::try_convert_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 1);
+        return nat_rust_string_try_convert(env, nat_llvm_pack(args[0]), native_exception, payload);
+    },
+        native_exception, payload);
+}
+
 }

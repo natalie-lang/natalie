@@ -1,9 +1,9 @@
 use crate::{
-    args::Args, array_object::ArrayHandle, env::caller_environment, format_append, format_start, nat_rust_append_symbol, nat_rust_visit_cell,
-    method::ParamDescriptor, object::{nat_rust_value_type, STRING, SYMBOL}, read_outcome, read_value_outcome,
+    args::Args, array_object::ArrayHandle, format_append, format_start, nat_rust_append_symbol, nat_rust_visit_cell,
+    method::ParamDescriptor, object::{nat_rust_value_type, SYMBOL}, read_outcome, read_value_outcome,
     regexp_object::{regexp_match, MatchOperation},
-    string_object::{byte_order, nat_rust_value_is_regexp, ordering_value, quote_string, send_regexp_match, slice_string, string_match_pattern},
-    value::{forward_send, identity_hash}, write_value_outcome, Block, RubyResult, Status, Value,
+    string_object::{byte_order, dispatch_regexp_match, ordering_value, quote_string, slice_string, string_match_index, string_match_pattern},
+    value::{forward_send, identity_hash}, write_value_outcome, RubyResult, Status, Value,
 };
 use core::ffi::{c_int, c_void};
 use core::mem::size_of;
@@ -446,10 +446,6 @@ extern "C" {
     fn nat_rust_get_symbol_name(
         env: *mut c_void, symbol: *const c_void, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_symbol_match_reverse(
-        env: *mut c_void, pattern: Value, subject: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_symbol_match_string_error(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
 
 /// # Safety
@@ -464,10 +460,6 @@ unsafe extern "C" fn nat_rust_match_symbol(
     let outcome = (|| {
         let mut detail = 0;
         let pattern = if matches!(operation, SymbolMatch::Index) {
-            if unsafe { nat_rust_value_type(argument) } == STRING {
-                let status = unsafe { nat_rust_symbol_match_string_error(env, native_exception, &mut detail) };
-                return read_value_outcome(status, detail);
-            }
             argument
         } else {
             string_match_pattern(env, argument, false, native_exception)?
@@ -477,26 +469,11 @@ unsafe extern "C" fn nat_rust_match_symbol(
         let subject = read_value_outcome(status, detail)?;
         let position = supplied.then_some(position);
         match operation {
-            SymbolMatch::Match => {
-                // Regexp#match publishes directly to the Ruby caller's match scope.
-                let caller = unsafe { caller_environment(env) };
-                let result = send_regexp_match(caller, pattern, subject, position, null_mut(), native_exception)?;
-                if result.is_nil() || block.is_null() {
-                    return Ok(result);
-                }
-                unsafe { Block::new(env, block, native_exception) }.run(&[result])
-            }
+            SymbolMatch::Match => dispatch_regexp_match(env, pattern, subject, position, block, native_exception),
             SymbolMatch::Predicate => regexp_match(
                 env, null_mut(), pattern, subject, position, MatchOperation::Predicate, null_mut(), native_exception,
             ),
-            SymbolMatch::Index if unsafe { nat_rust_value_is_regexp(argument) } => {
-                let caller = unsafe { caller_environment(env) };
-                regexp_match(env, caller, pattern, subject, None, MatchOperation::Index, null_mut(), native_exception)
-            }
-            SymbolMatch::Index => {
-                let status = unsafe { nat_rust_symbol_match_reverse(env, pattern, subject, native_exception, &mut detail) };
-                read_value_outcome(status, detail)
-            }
+            SymbolMatch::Index => string_match_index(env, subject, pattern, native_exception),
         }
     })();
     unsafe { write_value_outcome(outcome, payload) }

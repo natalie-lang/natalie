@@ -116,7 +116,7 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_value_responds_to(
+    pub(crate) fn nat_rust_value_responds_to(
         env: *mut c_void,
         receiver: Value,
         name: *mut c_void,

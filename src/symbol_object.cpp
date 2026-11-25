@@ -252,20 +252,6 @@ extern "C" Rust::Status nat_rust_get_symbol_name(Env *env, const SymbolObject *s
     return Rust::capture([&] { return nat_llvm_pack(symbol->name(env)); }, native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_symbol_match_reverse(Env *env, uint64_t pattern, uint64_t subject, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(nat_llvm_unpack(pattern).send(env, "=~"_s, { nat_llvm_unpack(subject) }));
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_symbol_match_string_error(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("TypeError", "type mismatch: String given");
-    },
-        native_exception, payload);
-}
-
 Value SymbolObject::name(Env *) const {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     std::exception_ptr native_exception;

@@ -352,9 +352,9 @@ public:
     Value encode(Env *, Optional<Value> = {}, Optional<Value> = {}, HashObject * = nullptr);
     Value encode_in_place(Env *, Optional<Value> = {}, Optional<Value> = {}, HashObject * = nullptr);
     bool eq(Env *, Value arg);
-    Value eqtilde(Env *, Value);
+    static Rust::Status eqtilde_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status force_encoding_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    bool has_match(Env *, Value, Optional<Value> = {});
+    static Rust::Status has_match_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value hex(Env *) const;
     bool include(Env *, Value);
     bool include(const char *) const;
@@ -363,7 +363,7 @@ public:
     Value ljust(Env *, Value, Optional<Value>) const;
     Value lstrip(Env *) const;
     Value lstrip_in_place(Env *);
-    Value match(Env *, Value, Optional<Value> = {}, Block * = nullptr);
+    static Rust::Status match_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value mul(Env *, Value) const;
     Value oct(Env *) const;
     Value ord(Env *) const;
@@ -401,6 +401,7 @@ public:
     Value tr_s(Env *, Value, Value) const;
     Value tr_s_in_place(Env *, Value, Value);
     static Value try_convert(Env *, Value);
+    static Rust::Status try_convert_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status uminus_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value undump(Env *) const;
     Value unpack(Env *, Value, Optional<Value> = {}) const;

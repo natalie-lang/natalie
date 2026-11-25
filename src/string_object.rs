@@ -1,10 +1,11 @@
 use crate::{
-    args::nat_rust_argument_value, array_object::ArrayHandle, array_storage::{range_width, resolve_index},
-    env::{caller_environment, nat_rust_env_propagate_last_match, nat_rust_env_set_last_match},
+    args::{nat_rust_argument_value, Args, ArgsSource}, array_object::ArrayHandle, array_storage::{range_width, resolve_index},
+    env::{caller_environment, nat_rust_env_set_last_match},
     hash_object::nat_rust_hash_ref,
     match_data_object::{capture, last_capture, lookup_capture, lookup_capture_span, nat_rust_match_named_count, nat_rust_match_subject, surrounding_capture, CaptureSpan},
     regexp_object::{is_empty_pattern, match_at_byte_offset, match_at_start, nat_rust_regexp_ascii_compatible, nat_rust_regexp_quote, nat_rust_regexp_quote_character,
         nat_rust_regexp_quote_uses_ascii_bytes, regexp_match, MatchOperation, SearchRegion},
+    value::{forward_send, nat_rust_value_responds_to},
     compare_elements, instance_variables::allocate, nat_rust_visit_cell, object::{duplicate_value, nat_rust_freeze_value, nat_rust_value_is_frozen},
     read_outcome, with_comparison, Comparison, RecursionFrame,
     read_value_outcome, write_outcome, write_value_outcome, Block, RubyResult, Status, Value,
@@ -210,11 +211,14 @@ unsafe extern "C" fn nat_rust_iterate_string(
 }
 
 extern "C" {
-    fn nat_rust_string_try_convert(env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_to_str_symbol(native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_string_conversion_error(env: *mut c_void, source: Value, result: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_reverse_string_match(env: *mut c_void, pattern: Value, subject: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_match_string_type_error(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_string_compile_match_pattern(env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_string_match_pattern_type_error(env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_string_send_regexp_match(
-        env: *mut c_void, pattern: Value, string: Value, position: Value, supplied: bool, block: *mut c_void,
+        env: *mut c_void, pattern: Value, string: Value, position: Value, supplied: bool,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_invalid_replacement_name(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
@@ -225,13 +229,42 @@ extern "C" {
     fn nat_rust_string_modified_error(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
 
+fn try_convert_string(env: *mut c_void, argument: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    if unsafe { nat_rust_value_is_string(argument) } {
+        return Ok(argument);
+    }
+    let mut detail = 0;
+    let status = unsafe { nat_rust_to_str_symbol(native_exception, &mut detail) };
+    let name = read_outcome(status, detail)? as *mut c_void;
+    let status = unsafe { nat_rust_value_responds_to(env, argument, name, true, native_exception, &mut detail) };
+    if !read_value_outcome(status, detail)?.is_truthy() {
+        return Ok(Value::NIL);
+    }
+    let frame = unsafe { Args::push(&ArgsSource::tagged(&[]), 0, false, native_exception) }?;
+    let result = unsafe { forward_send(env, argument, name, &frame, null_mut(), false, native_exception) }?;
+    if result.is_nil() || unsafe { nat_rust_value_is_string(result) } {
+        return Ok(result);
+    }
+    let status = unsafe { nat_rust_string_conversion_error(env, argument, result, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+/// # Safety
+///
+/// The caller keeps the argument and environment live through Ruby calls.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_string_try_convert(
+    env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(try_convert_string(env, argument, native_exception), payload) }
+}
+
 pub(crate) fn string_match_pattern(env: *mut c_void, argument: Value, literal: bool, native_exception: *mut c_void) -> RubyResult<Value> {
     if unsafe { nat_rust_value_is_regexp(argument) } {
         return Ok(argument);
     }
     let mut detail = 0;
-    let status = unsafe { nat_rust_string_try_convert(env, argument, native_exception, &mut detail) };
-    let source = read_value_outcome(status, detail)?;
+    let source = try_convert_string(env, argument, native_exception)?;
     if source.is_nil() {
         let status = unsafe { nat_rust_string_match_pattern_type_error(env, argument, native_exception, &mut detail) };
         return read_value_outcome(status, detail);
@@ -246,16 +279,47 @@ pub(crate) fn string_match_pattern(env: *mut c_void, argument: Value, literal: b
     read_value_outcome(status, detail)
 }
 
-pub(crate) fn send_regexp_match(
+pub(crate) fn string_match_index(
+    env: *mut c_void, subject: Value, pattern: Value, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    if unsafe { nat_rust_value_is_regexp(pattern) } {
+        let caller = unsafe { caller_environment(env) };
+        return regexp_match(env, caller, pattern, subject, None, MatchOperation::Index, null_mut(), native_exception);
+    }
+    let mut detail = 0;
+    let status = if unsafe { nat_rust_value_is_string(pattern) } {
+        unsafe { nat_rust_match_string_type_error(env, native_exception, &mut detail) }
+    } else {
+        unsafe { nat_rust_reverse_string_match(env, pattern, subject, native_exception, &mut detail) }
+    };
+    read_value_outcome(status, detail)
+}
+
+/// # Safety
+///
+/// The caller keeps the environment and arguments live through dispatch.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_string_match_index(
+    env: *mut c_void, subject: Value, pattern: Value, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(string_match_index(env, subject, pattern, native_exception), payload) }
+}
+
+pub(crate) fn dispatch_regexp_match(
     env: *mut c_void, pattern: Value, subject: Value, position: Option<Value>, block: *mut c_void, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
+    let caller = unsafe { caller_environment(env) };
     let mut detail = 0;
     let status = unsafe {
         nat_rust_string_send_regexp_match(
-            env, pattern, subject, position.unwrap_or(Value::NIL), position.is_some(), block, native_exception, &mut detail,
+            caller, pattern, subject, position.unwrap_or(Value::NIL), position.is_some(), native_exception, &mut detail,
         )
     };
-    read_value_outcome(status, detail)
+    let result = read_value_outcome(status, detail)?;
+    if result.is_nil() || block.is_null() {
+        return Ok(result);
+    }
+    unsafe { Block::new(env, block, native_exception) }.run(&[result])
 }
 
 /// # Safety
@@ -273,9 +337,7 @@ unsafe extern "C" fn nat_rust_match_string(
             return regexp_match(env, null_mut(), pattern, string, supplied.then_some(position),
                 MatchOperation::Predicate, null_mut(), native_exception);
         }
-        let result = send_regexp_match(env, pattern, string, supplied.then_some(position), block, native_exception)?;
-        unsafe { nat_rust_env_propagate_last_match(env) };
-        Ok(result)
+        dispatch_regexp_match(env, pattern, string, supplied.then_some(position), block, native_exception)
     })();
     unsafe { write_value_outcome(outcome, payload) }
 }
@@ -3068,7 +3130,6 @@ unsafe extern "C" fn nat_rust_compare_strings(
         if equality && direct_string {
             return Ok(Value::from_bool(unsafe { nat_rust_string_eql(left, other) }));
         }
-        let mut detail = 0;
         if (order || equality) && !direct_string {
             return unsafe {
                 with_comparison(slot, left, other.to_bits() as *mut c_void, if order { Comparison::Order } else { Comparison::Equal },
@@ -3077,8 +3138,7 @@ unsafe extern "C" fn nat_rust_compare_strings(
                             return Ok(if order { Value::NIL } else { Value::from_bool(false) });
                         }
                         if order {
-                            let status = nat_rust_string_try_convert(env, other, native_exception, &mut detail);
-                            let converted = read_value_outcome(status, detail)?;
+                            let converted = try_convert_string(env, other, native_exception)?;
                             if !converted.is_nil() {
                                 return Ok(ordered_strings(left, converted.to_bits() as *mut c_void));
                             }
@@ -3090,8 +3150,7 @@ unsafe extern "C" fn nat_rust_compare_strings(
         let right = if direct_string {
             other
         } else {
-            let status = unsafe { nat_rust_string_try_convert(env, other, native_exception, &mut detail) };
-            read_value_outcome(status, detail)?
+            try_convert_string(env, other, native_exception)?
         };
         if right.is_nil() {
             return Ok(Value::NIL);

@@ -768,6 +768,51 @@ describe 'string' do
     end
   end
 
+  describe 'regexp dispatch and string conversion' do
+    it 'yields the result of an overridden Regexp#match' do
+      regexp_class =
+        Class.new(Regexp) do
+          def match(subject, &block)
+            [subject, block]
+          end
+        end
+      'abc'.match(regexp_class.new('b')) { |result| result }.should == ['abc', nil]
+    end
+
+    it 'publishes the match before a block exits' do
+      result = catch(:matched) { 'abc'.match(/(b)/) { |match| throw :matched, [$1, match[0]] } }
+      result.should == %w[b b]
+      $1.should == 'b'
+    end
+
+    it 'sends the reverse match even to a private method' do
+      matcher =
+        Class
+          .new do
+            private
+
+            def =~(string)
+              string
+            end
+          end
+          .new
+      string = String.new('abc')
+      (string =~ matcher).should.equal?(string)
+      (string =~ nil).should be_nil
+    end
+
+    it 'respects a custom respond_to? when attempting to_str' do
+      object = Object.new
+      def object.to_str
+        raise 'unexpected conversion'
+      end
+      def object.respond_to?(*)
+        false
+      end
+      String.try_convert(object).should be_nil
+    end
+  end
+
   describe '#force_encoding' do
     it 'recomputes cached validity when the encoding changes' do
       string = "\xFF".dup
