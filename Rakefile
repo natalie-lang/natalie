@@ -465,6 +465,7 @@ file 'build/rust_runtime.rs.o' => %w[
        src/complex_object.rs
        src/constant.rs
        src/encoding.rs
+       src/encoding/single_byte.rs
        src/env.rs
        src/enumerator/arithmetic_sequence_object.rs
        src/float_object.rs

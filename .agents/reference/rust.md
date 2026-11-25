@@ -718,6 +718,12 @@ boundary.
   operations run there, and the C++ encoding object delegates to them. An
   invalid sequence advances by the bytes read for codepoints and by one byte
   for character iteration.
+- `src/encoding/single_byte.rs` holds the Unicode tables for single-byte
+  encodings, keyed by the native `Encoding` number. One C++
+  `SingleByteEncodingObject` class serves every single-byte encoding except
+  US-ASCII and ASCII-8BIT and asks Rust for its mappings. Rust reports
+  unimplemented mappings with markers the bridge turns into
+  `NotImplementedError`.
 - Rust computes the retained byte range for both sides of string trimming
   from decoded codepoints and copies or compacts the retained bytes. The
   native bridge validates the encoding, allocates the output for copies, or
