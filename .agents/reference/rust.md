@@ -481,6 +481,9 @@ boundary.
 - `String#[]=` resolves character ranges and regexp captures in Rust and
   shares encoding-aware byte splicing with `String#bytesplice`. It checks
   the live receiver after replacement coercion before committing the edit.
+- Rust validates String initialization options, copies replacement bytes,
+  and controls when the receiver is updated. The bridge provides keyword
+  access, encoding lookup, and allocation of the backing buffer.
 - String character counts, regexp starting positions, and MatchData
   character spans share the Rust traversal of encoding boundaries. The
   native encoding objects still decode each character.

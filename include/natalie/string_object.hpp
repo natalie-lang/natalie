@@ -304,8 +304,8 @@ public:
         m_string.truncate(length);
     }
 
-    Value initialize(Env *, Optional<Value>, Optional<Value>, Optional<Value>);
-    Value initialize_copy(Env *, Value);
+    static Rust::Status initialize_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status initialize_copy_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value ltlt(Env *, Value);
 
     bool eql(Value) const;
@@ -340,6 +340,7 @@ public:
     Value chop(Env *) const;
     Value chop_in_place(Env *);
     Value clear(Env *);
+    static Rust::Status clear_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value cmp(Env *, Value);
     Value concat(Env *env, Args &&args);
     Value count(Env *env, Args &&args);

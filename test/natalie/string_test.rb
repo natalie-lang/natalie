@@ -848,6 +848,44 @@ describe 'string' do
     end
   end
 
+  describe 'initialization and replacement' do
+    it 'leaves the receiver intact when initialization options are invalid' do
+      string = String.new('original')
+      -> { string.send(:initialize, 'replacement', encoding: 'not-an-encoding') }.should raise_error(ArgumentError)
+      -> { string.send(:initialize, 'replacement', capacity: false) }.should raise_error(TypeError)
+      string.should == 'original'
+    end
+
+    it 'clears existing content when only a non-nil capacity is supplied' do
+      string = String.new('é')
+      encoding = string.encoding
+      string.send(:initialize, capacity: nil).should.equal?(string)
+      string.should == 'é'
+      string.send(:initialize, capacity: -1).should.equal?(string)
+      string.should == ''
+      string.encoding.should == encoding
+    end
+
+    it 'rechecks frozen state after converting the replacement' do
+      string = String.new('original')
+      replacement = Object.new
+      replacement.define_singleton_method(:to_str) do
+        string.freeze
+        'replacement'
+      end
+      -> { string.replace(replacement) }.should raise_error(FrozenError)
+      string.should == 'original'
+    end
+
+    it 'clears a string with cached invalid encoding without changing its encoding' do
+      string = "\xFF".dup
+      string.should_not.valid_encoding?
+      string.clear.should.equal?(string)
+      string.encoding.should == Encoding::UTF_8
+      string.should.valid_encoding?
+    end
+  end
+
   describe '#slice!' do
     it 'removes the entire multibyte character' do
       string = String.new('éあb')

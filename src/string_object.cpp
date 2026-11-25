@@ -552,25 +552,37 @@ Value StringObject::rindex(Env *env, Value needle, Optional<Value> offset) const
     return index_string(env, this, needle, offset, true, true);
 }
 
-Value StringObject::initialize(Env *env, Optional<Value> arg, Optional<Value> encoding, Optional<Value> capacity) {
-    if (arg)
-        initialize_copy(env, arg->to_str(env));
-    if (encoding)
-        force_encoding(env, encoding.value());
-    if (capacity) {
-        const auto cap = IntegerMethods::convert_to_native_type<size_t>(env, capacity.value());
-        m_string.set_capacity(cap);
-    }
-    return this;
+extern "C" Rust::Status nat_rust_initialize_string(Env *, StringObject *, uint64_t, bool, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_replace_string(Env *, StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_resolve_string_encoding(Env *env, uint64_t encoding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return reinterpret_cast<uintptr_t>(EncodingObject::find_encoding(env, nat_llvm_unpack(encoding)));
+    },
+        native_exception, payload);
 }
 
-Value StringObject::initialize_copy(Env *env, Value arg) {
-    assert_not_frozen(env);
-    auto string_obj = arg.to_str(env);
-    m_string = string_obj->string();
-    m_encoding = string_obj->encoding();
-    m_validity = string_obj->m_validity;
-    return this;
+Rust::Status StringObject::initialize_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_between(env, 0, 1, true);
+        auto *encoding_key = "encoding"_s;
+        auto *capacity_key = "capacity"_s;
+        args.check_keyword_args(env, {}, { encoding_key, capacity_key }, Args::KeywordRestType::None);
+        auto encoding = args.keyword_arg(env, encoding_key);
+        auto capacity = args.keyword_arg(env, capacity_key);
+        bool has_source = args.size(false) == 1;
+        auto source = has_source ? args[0] : Value::nil();
+        return nat_rust_initialize_string(env, self.as_string(), nat_llvm_pack(source), has_source, nat_llvm_pack(encoding), nat_llvm_pack(capacity), native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+Rust::Status StringObject::initialize_copy_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 1);
+        return nat_rust_replace_string(env, self.as_string(), nat_llvm_pack(args[0]), native_exception, payload);
+    },
+        native_exception, payload);
 }
 
 Value StringObject::ltlt(Env *env, Value arg) {
@@ -612,12 +624,21 @@ Value StringObject::mul(Env *env, Value count) const {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
+extern "C" Rust::Status nat_rust_clear_string(Env *, StringObject *, std::exception_ptr *, uint64_t *) noexcept;
+
 Value StringObject::clear(Env *env) {
-    assert_not_frozen(env);
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_clear_string(env, this, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
 
-    m_string.clear();
-
-    return this;
+Rust::Status StringObject::clear_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 0);
+        return nat_rust_clear_string(env, self.as_string(), native_exception, payload);
+    },
+        native_exception, payload);
 }
 
 // Keep these tags in sync with string_object.rs.
@@ -1467,9 +1488,10 @@ extern "C" Rust::Status nat_rust_string_byte_edit_error(Env *env, ByteEditError 
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_write_string_buffer(StringObject *string, EncodingObject *encoding, size_t size, const void *context, void (*write)(const void *, char *), std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_write_string_buffer(StringObject *string, EncodingObject *encoding, size_t size, size_t capacity, const void *context, void (*write)(const void *, char *), std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         String updated(size, '\0');
+        updated.set_capacity(capacity);
         auto *bytes = const_cast<char *>(updated.c_str());
         write(context, bytes);
         bytes[size] = '\0';

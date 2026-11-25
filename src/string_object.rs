@@ -1919,7 +1919,7 @@ extern "C" {
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_write_string_buffer(
-        string: *mut c_void, encoding: *mut c_void, size: usize, context: *const c_void,
+        string: *mut c_void, encoding: *mut c_void, size: usize, capacity: usize, context: *const c_void,
         write: unsafe extern "C" fn(*const c_void, *mut u8),
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -1930,8 +1930,8 @@ struct ByteSpan {
     length: usize,
 }
 
-unsafe extern "C" fn write_byte_splice(context: *const c_void, mut output: *mut u8) {
-    for part in unsafe { &*context.cast::<[ByteSpan; 3]>() } {
+unsafe extern "C" fn write_string_parts<const N: usize>(context: *const c_void, mut output: *mut u8) {
+    for part in unsafe { &*context.cast::<[ByteSpan; N]>() } {
         if part.length != 0 {
             unsafe {
                 memcpy(output.cast(), part.bytes.cast(), part.length);
@@ -1946,11 +1946,9 @@ fn splice_string_bytes(
     env: *mut c_void, string: *mut c_void, target: (usize, usize),
     replacement: *mut c_void, source: (usize, usize), native_exception: *mut c_void,
 ) -> RubyResult<Value> {
-    let mut detail = 0;
     // Argument coercion may have frozen the receiver since the first check.
     if unsafe { nat_rust_value_is_frozen(Value::from_bits(string as u64)) } {
-        let status = unsafe { nat_rust_prepare_string_trim(env, string, false, true, native_exception, &mut detail) };
-        read_outcome(status, detail)?;
+        assert_string_editable(env, string, native_exception)?;
     }
     let encoding = compatible_string_encoding(env, string, replacement, native_exception)?;
     let (start, count) = target;
@@ -1966,13 +1964,110 @@ fn splice_string_bytes(
         ByteSpan { bytes: unsafe { nat_rust_string_bytes(replacement).add(source_start) }, length: source_count },
         ByteSpan { bytes: unsafe { bytes.add(tail) }, length: length.wrapping_sub(tail) },
     ];
+    install_string_parts(string, encoding, size, 0, &parts, native_exception)
+}
+
+fn install_string_parts<const N: usize>(
+    string: *mut c_void, encoding: *mut c_void, size: usize, capacity: usize,
+    parts: &[ByteSpan; N], native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let mut detail = 0;
     let status = unsafe {
         nat_rust_write_string_buffer(
-            string, encoding, size, (&parts as *const [ByteSpan; 3]).cast(), write_byte_splice,
+            string, encoding, size, capacity, (parts as *const [ByteSpan; N]).cast(), write_string_parts::<N>,
             native_exception, &mut detail,
         )
     };
     read_value_outcome(status, detail)
+}
+
+extern "C" {
+    fn nat_rust_resolve_string_encoding(
+        env: *mut c_void, encoding: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+/// # Safety
+///
+/// The caller keeps the environment, receiver and arguments live through
+/// coercion and supplies both writable outcome slots.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_initialize_string(
+    env: *mut c_void, receiver: *mut c_void, source: Value, has_source: bool,
+    encoding: Value, capacity: Value, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let result = Value::from_bits(receiver as u64);
+        if !has_source && encoding.is_nil() && capacity.is_nil() {
+            return Ok(result);
+        }
+
+        assert_string_editable(env, receiver, native_exception)?;
+        let source = if has_source { coerce_string(env, source, native_exception)? } else { receiver };
+        let reserve = !capacity.is_nil();
+        let capacity = if reserve { coerce_string_index(env, capacity, native_exception)?.max(0) as usize } else { 0 };
+        if capacity > MAX_STRING_BYTES {
+            return string_build_error(env, StringBuildError::TooLarge, native_exception);
+        }
+
+        let encoding = if encoding.is_nil() {
+            unsafe { nat_rust_string_encoding(source) }
+        } else {
+            let mut detail = 0;
+            let status = unsafe { nat_rust_resolve_string_encoding(env, encoding, native_exception, &mut detail) };
+            read_outcome(status, detail)? as *mut c_void
+        };
+        if unsafe { nat_rust_value_is_frozen(result) } {
+            assert_string_editable(env, receiver, native_exception)?;
+        }
+
+        let length = if has_source || !reserve { unsafe { nat_rust_string_length(source) } } else { 0 };
+        let part = ByteSpan { bytes: unsafe { nat_rust_string_bytes(source) }, length };
+        install_string_parts(receiver, encoding, length, capacity, &[part], native_exception)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// The caller keeps the environment, receiver and argument live through
+/// coercion and supplies both writable outcome slots.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_replace_string(
+    env: *mut c_void, receiver: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        assert_string_editable(env, receiver, native_exception)?;
+        let source = coerce_string(env, source, native_exception)?;
+        let result = Value::from_bits(receiver as u64);
+        if unsafe { nat_rust_value_is_frozen(result) } {
+            assert_string_editable(env, receiver, native_exception)?;
+        }
+        if receiver == source {
+            return Ok(result);
+        }
+
+        let encoding = unsafe { nat_rust_string_encoding(source) };
+        let length = unsafe { nat_rust_string_length(source) };
+        let part = ByteSpan { bytes: unsafe { nat_rust_string_bytes(source) }, length };
+        install_string_parts(receiver, encoding, length, 0, &[part], native_exception)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// The environment and receiver must be live and both outcome slots writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_clear_string(
+    env: *mut c_void, receiver: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        assert_string_editable(env, receiver, native_exception)?;
+        unsafe { nat_rust_truncate_string(receiver, 0) };
+        Ok(Value::from_bits(receiver as u64))
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 enum AssignmentTarget {
@@ -2453,7 +2548,7 @@ unsafe extern "C" fn nat_rust_reverse_string(
                 return Ok(Value::from_bits(string as u64));
             }
             let status = unsafe {
-                nat_rust_write_string_buffer(string, encoding, length, string, write_reversed_string, native_exception, &mut detail)
+                nat_rust_write_string_buffer(string, encoding, length, 0, string, write_reversed_string, native_exception, &mut detail)
             };
             return read_value_outcome(status, detail);
         }
