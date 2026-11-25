@@ -649,6 +649,28 @@ Value KernelModule::Rational(Env *env, Value x, Optional<Value> y_arg, bool exce
         if (x.is_integer() && y.is_integer())
             return Rational(env, x.integer(), y.integer());
 
+        auto native_rational_operand = [](Value value) {
+            return value.is_string() || value.is_integer() || value.is_rational() || value.is_float();
+        };
+        if ((x.is_string() || y.is_string()) && native_rational_operand(x) && native_rational_operand(y)) {
+            auto convert = [&](Value value) -> Value {
+                if (value.is_string())
+                    return value.as_string()->strict_convert_rational(env, exception);
+                if (value.is_float())
+                    return value.as_float()->to_r(env);
+                return value;
+            };
+            x = convert(x);
+            if (x.is_nil())
+                return Value::nil();
+            y = convert(y);
+            if (y.is_nil())
+                return Value::nil();
+            if (x.is_integer())
+                x = RationalObject::create(x.integer(), Value::integer(1));
+            return x.as_rational()->div(env, y);
+        }
+
         x = Float(env, x, exception);
         if (x.is_nil())
             return Value::nil();
@@ -665,6 +687,9 @@ Value KernelModule::Rational(Env *env, Value x, Optional<Value> y_arg, bool exce
         if (x.is_integer()) {
             return RationalObject::create(x.integer(), Value::integer(1));
         }
+
+        if (x.is_string())
+            return x.as_string()->strict_convert_rational(env, exception);
 
         if (!exception)
             return Value::nil();

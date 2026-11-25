@@ -1553,61 +1553,46 @@ Rust::Status StringObject::to_f_checked(Env *env, Value self, Args &&args, Block
         native_exception, payload);
 }
 
-Value StringObject::to_r(Env *env) const {
-    assert_ascii_compatible_encoding(env);
-    size_t idx = 0;
-    String numerator_digits;
-    String denominator_digits;
-    nat_int_t denominator = 1;
+extern "C" Rust::Status nat_rust_parse_string_rational(Env *, const StringObject *, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-    // ignore leading whitespace
-    while (idx < m_string.size() && is_ascii_space(m_string.at(idx)))
-        idx++;
+extern "C" Rust::Status nat_rust_build_string_rational(Env *env, uint64_t numerator_bits, uint64_t denominator_bits, int64_t scale, bool quiet, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto numerator = nat_llvm_unpack(numerator_bits).integer();
+        auto denominator = nat_llvm_unpack(denominator_bits).integer();
+        if (denominator.is_zero() && quiet)
+            return nat_llvm_pack(Value::nil());
 
-    // optional hyphen
-    if (idx < m_string.size() && m_string.at(idx) == '-') {
-        numerator_digits.append_char('-');
-        idx++;
-    } else if (idx < m_string.size() && m_string.at(idx) == '+') {
-        idx++;
-    }
+        if (denominator.is_zero() || scale == 0)
+            return nat_llvm_pack(RationalObject::create(env, numerator, denominator));
 
-    // numerator digits
-    for (; idx < m_string.size(); ++idx) {
-        auto c = m_string[idx];
-        if (is_ascii_digit(c)) {
-            numerator_digits.append_char(c);
-        } else if (c == '_') {
-            // ignore underscores between digits
-        } else {
-            break;
-        }
-    }
+        // Integer exponentiation handles the runtime's bignum size limit.
+        auto exponent = scale < 0 ? -static_cast<uint64_t>(scale) : static_cast<uint64_t>(scale);
+        auto power = IntegerMethods::pow(env, Integer(10), Integer(static_cast<nat_int_t>(std::min(exponent, static_cast<uint64_t>(NAT_MAX_FIXNUM))))).integer();
+        if (scale > 0)
+            numerator *= power;
+        else
+            denominator *= power;
+        return nat_llvm_pack(RationalObject::create(env, numerator, denominator));
+    },
+        native_exception, payload);
+}
 
-    // optional decimal point and fractional digits
-    if (idx < m_string.size() && m_string.at(idx) == '.') {
-        idx++;
-        while (idx < m_string.size() && is_ascii_digit(m_string.at(idx))) {
-            numerator_digits.append_char(m_string.at(idx));
-            denominator = denominator * 10;
-            idx++;
-        }
-    }
+Rust::Status StringObject::to_r_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 0);
+        return nat_rust_parse_string_rational(env, self.as_string(), false, false, native_exception, payload);
+    },
+        native_exception, payload);
+}
 
-    // optional slash and denominator digits
-    if (idx < m_string.size() && m_string.at(idx) == '/') {
-        idx++;
-        while (idx < m_string.size() && is_ascii_digit(m_string.at(idx))) {
-            denominator_digits.append_char(m_string.at(idx));
-            idx++;
-        }
-    }
-
-    nat_int_t numerator = strtoll(numerator_digits.c_str(), nullptr, 10);
-    if (!denominator_digits.is_empty()) {
-        denominator = denominator * strtoll(denominator_digits.c_str(), nullptr, 10);
-    }
-    return RationalObject::create(env, numerator, denominator);
+Value StringObject::strict_convert_rational(Env *env, bool exception) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_parse_string_rational(env, this, true, !exception, &native_exception, &payload);
+    auto result = nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+    if (result.is_nil() && exception)
+        env->raise("ArgumentError", "invalid value for convert(): {}", inspected(env));
+    return result;
 }
 
 // Keep these tags in sync with string_object.rs.

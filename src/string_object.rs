@@ -2357,6 +2357,13 @@ fn parse_integer_bytes(
         return Ok(Value::from_fixnum(if negative { number.wrapping_neg() } else { number }));
     }
 
+    box_normalized_integer(string, (start, end), digits, negative, base, native_exception)
+}
+
+fn box_normalized_integer(
+    string: *mut c_void, (start, end): (usize, usize), digits: usize, negative: bool, base: u32,
+    native_exception: *mut c_void,
+) -> RubyResult<Value> {
     let encoding = unsafe { nat_rust_binary_encoding() };
     let (buffer, mut output) = allocate_sized_string(digits.wrapping_add(usize::from(negative)), encoding, native_exception)?;
     if negative {
@@ -2365,13 +2372,12 @@ fn parse_integer_bytes(
             output = output.add(1);
         }
     }
-    // Reacquire the string buffer after allocation. Only digits and their
-    // separators remain in this span.
+    // Reacquire the string buffer after allocation.
     let bytes = unsafe { nat_rust_string_bytes(string) };
-    offset = start;
+    let mut offset = start;
     while offset < end {
         let digit = unsafe { bytes.add(offset).read() };
-        if digit != b'_' {
+        if !matches!(digit, b'_' | b'.') {
             unsafe {
                 output.write(digit);
                 output = output.add(1);
@@ -2464,14 +2470,14 @@ extern "C" {
     fn nat_rust_box_string_float(text: *const u8, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
 
-struct FloatText {
+struct NumericText {
     bytes: *const u8,
     length: usize,
     offset: usize,
     separates_digits: bool,
 }
 
-impl FloatText {
+impl NumericText {
     fn byte_at(&self, offset: usize) -> u8 {
         if offset < self.length { unsafe { self.bytes.add(offset).read() } } else { 0 }
     }
@@ -2494,20 +2500,21 @@ impl FloatText {
         false
     }
 
-    fn scan_digits(&mut self, base: u32) -> bool {
-        let start = self.offset;
+    fn scan_digits(&mut self, base: u32) -> usize {
+        let mut digits = 0usize;
         let is_digit = |byte| digit_value(byte).is_some_and(|digit| digit < base);
         while is_digit(self.current()) {
+            digits = digits.wrapping_add(1);
             self.offset = self.offset.wrapping_add(1);
             if self.current() == b'_' && is_digit(self.byte_at(self.offset.wrapping_add(1))) {
                 self.separates_digits = true;
                 self.offset = self.offset.wrapping_add(1);
             }
         }
-        self.offset != start
+        digits
     }
 
-    fn scan_number(&mut self, strict: bool) -> Option<(usize, usize)> {
+    fn scan_float(&mut self, strict: bool) -> Option<(usize, usize)> {
         self.skip_space();
         let start = self.offset;
         let signed = self.skip_sign();
@@ -2521,10 +2528,10 @@ impl FloatText {
             10
         };
 
-        let whole = self.scan_digits(base);
+        let whole = self.scan_digits(base) != 0;
         let fraction = if self.current() == b'.' {
             self.offset = self.offset.wrapping_add(1);
-            self.scan_digits(base)
+            self.scan_digits(base) != 0
         } else {
             false
         };
@@ -2537,7 +2544,7 @@ impl FloatText {
             let before_exponent = self.offset;
             self.offset = self.offset.wrapping_add(1);
             self.skip_sign();
-            if !self.scan_digits(10) {
+            if self.scan_digits(10) == 0 {
                 if hex || strict {
                     return None;
                 }
@@ -2586,13 +2593,13 @@ unsafe extern "C" fn nat_rust_parse_string_float(
 ) -> Status {
     let outcome = (|| {
         check_numeric_encoding(env, string, native_exception)?;
-        let mut text = FloatText {
+        let mut text = NumericText {
             bytes: unsafe { nat_rust_string_bytes(string) },
             length: unsafe { nat_rust_string_length(string) },
             offset: 0,
             separates_digits: false,
         };
-        let Some((start, end)) = text.scan_number(strict) else {
+        let Some((start, end)) = text.scan_float(strict) else {
             return if strict { Ok(Value::NIL) } else { box_float_text(c"0".as_ptr().cast(), native_exception) };
         };
 
@@ -2616,6 +2623,152 @@ unsafe extern "C" fn nat_rust_parse_string_float(
         unsafe { free(output) };
         result
     })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+extern "C" {
+    fn nat_rust_build_string_rational(
+        env: *mut c_void, numerator: Value, denominator: Value, scale: i64, quiet: bool,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+struct RationalDecimal {
+    start: usize,
+    end: usize,
+    digits: usize,
+    scale: Option<i64>,
+}
+
+impl NumericText {
+    fn scan_rational_decimal(&mut self) -> Option<RationalDecimal> {
+        let start = self.offset;
+        let whole = self.scan_digits(10);
+        let point = self.current() == b'.';
+        let fraction = if point {
+            self.offset = self.offset.wrapping_add(1);
+            self.scan_digits(10)
+        } else {
+            0
+        };
+        if whole == 0 && !point {
+            return None;
+        }
+        let end = self.offset;
+
+        let mut exponent = Some(0i64);
+        if (!point || fraction != 0) && matches!(self.current(), b'e' | b'E') {
+            let next = self.byte_at(self.offset.wrapping_add(1));
+            if next.is_ascii_digit() || matches!(next, b'+' | b'-' | b'/') || numeric_space(next) {
+                self.offset = self.offset.wrapping_add(1);
+                self.skip_sign();
+                let start = self.offset;
+                self.scan_digits(10);
+                let negative = next == b'-';
+                let mut offset = start;
+                while offset < self.offset {
+                    let byte = self.byte_at(offset);
+                    if byte != b'_' {
+                        let digit = i64::from(byte.wrapping_sub(b'0'));
+                        let digit = if negative { digit.wrapping_neg() } else { digit };
+                        exponent = exponent.and_then(|value| value.checked_mul(10)?.checked_add(digit));
+                    }
+                    offset = offset.wrapping_add(1);
+                }
+            }
+        }
+
+        let scale = exponent.and_then(|exponent| exponent.checked_sub(fraction as i64));
+        Some(RationalDecimal { start, end, digits: whole.wrapping_add(fraction), scale })
+    }
+}
+
+impl RationalDecimal {
+    fn coefficient(&self, string: *mut c_void, negative: bool, native_exception: *mut c_void) -> RubyResult<Value> {
+        let bytes = unsafe { nat_rust_string_bytes(string) };
+        let limit = (i64::MAX as u64 >> 1).wrapping_add(u64::from(negative));
+        let mut number = 0u64;
+        let mut offset = self.start;
+        while offset < self.end {
+            let byte = unsafe { bytes.add(offset).read() };
+            if byte.is_ascii_digit() {
+                let digit = u64::from(byte.wrapping_sub(b'0'));
+                let Some(next) = number.checked_mul(10).and_then(|value| value.checked_add(digit)).filter(|&value| value <= limit) else {
+                    return box_normalized_integer(string, (self.start, self.end), self.digits, negative, 10, native_exception);
+                };
+                number = next;
+            }
+            offset = offset.wrapping_add(1);
+        }
+        let number = number as i64;
+        Ok(Value::from_fixnum(if negative { number.wrapping_neg() } else { number }))
+    }
+}
+
+fn box_rational_text(
+    env: *mut c_void, string: *mut c_void, strict: bool, quiet: bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    check_numeric_encoding(env, string, native_exception)?;
+    let mut text = NumericText {
+        bytes: unsafe { nat_rust_string_bytes(string) },
+        length: unsafe { nat_rust_string_length(string) },
+        offset: 0,
+        separates_digits: false,
+    };
+    text.skip_space();
+    let negative = text.current() == b'-';
+    text.skip_sign();
+    let numerator = text.scan_rational_decimal();
+
+    let mut denominator = None;
+    if numerator.is_some() && text.current() == b'/' {
+        let slash = text.offset;
+        text.offset = text.offset.wrapping_add(1);
+        denominator = text.scan_rational_decimal();
+        if denominator.is_none() {
+            text.offset = slash;
+        }
+    }
+    if strict {
+        text.skip_space();
+        if numerator.is_none() || text.offset != text.length {
+            return Ok(Value::NIL);
+        }
+    }
+
+    let mut scale = Some(0);
+    let numerator = if let Some(value) = numerator {
+        scale = value.scale;
+        value.coefficient(string, negative, native_exception)?
+    } else {
+        Value::from_fixnum(0)
+    };
+    let denominator = if let Some(value) = denominator {
+        scale = scale.zip(value.scale).and_then(|(numerator, denominator)| numerator.checked_sub(denominator));
+        value.coefficient(string, false, native_exception)?
+    } else {
+        Value::from_fixnum(1)
+    };
+
+    let scale = match scale {
+        Some(scale) => scale,
+        None if quiet => return Ok(Value::NIL),
+        // Let the Integer backend report an exponent outside its size limit.
+        None => i64::MAX,
+    };
+    let mut detail = 0;
+    let status = unsafe { nat_rust_build_string_rational(env, numerator, denominator, scale, quiet, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+/// # Safety
+///
+/// The environment, receiver and both writable outcome slots must remain live.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_parse_string_rational(
+    env: *mut c_void, string: *mut c_void, strict: bool, quiet: bool, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = box_rational_text(env, string, strict, quiet, native_exception);
     unsafe { write_value_outcome(outcome, payload) }
 }
 

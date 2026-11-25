@@ -53,10 +53,8 @@ describe "Kernel.Rational" do
     end
 
     it "scales the Rational value of the first argument by the Rational value of the second" do
-      NATFIXME 'Scale String arguments', exception: SpecFailedException do
-        Rational(".52", ".6").should == Rational(13, 15)
-        Rational(".52", "1.6").should == Rational(13, 40)
-      end
+      Rational(".52", ".6").should == Rational(13, 15)
+      Rational(".52", "1.6").should == Rational(13, 40)
     end
 
     it "does not use the same method as Float#to_r" do

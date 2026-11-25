@@ -1384,6 +1384,29 @@ describe 'string' do
     end
   end
 
+  describe '#to_r' do
+    it 'converts decimal coefficients and exponents exactly' do
+      '1_234.5_6e-2/0.2'.to_r.should == Rational(15_432, 250)
+      '-123456789012345678901234567890.12'.to_r.should == Rational(-12_345_678_901_234_567_890_123_456_789_012, 100)
+      '2.5e-30'.to_r.should == Rational(1, 4 * 10**29)
+    end
+
+    it 'uses a valid numeric prefix and handles a zero denominator' do
+      '  .5/2.5 tail'.to_r.should == Rational(1, 5)
+      '1_/2'.to_r.should == Rational(1)
+      -> { '1/0'.to_r }.should raise_error(ZeroDivisionError)
+    end
+
+    it 'shares exact decimal parsing with Kernel.Rational' do
+      Rational('1.2', '0.03').should == Rational(40)
+      Rational(1, '0.3').should == Rational(10, 3)
+      Rational('0.3', Rational(1, 7)).should == Rational(21, 10)
+      Rational('1/0', exception: false).should == nil
+      Rational("1\0", exception: false).should == nil
+      -> { Rational('1.2xyz') }.should raise_error(ArgumentError)
+    end
+  end
+
   describe '#to_c' do
     it 'ignores whitespace' do
       "\t1".to_c.should == 1

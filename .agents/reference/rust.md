@@ -497,6 +497,10 @@ boundary.
 - Rust scans floating-point text for `String#to_f` and the String path of
   `Kernel.Float`. The native bridge rounds the normalized text with
   `strtod` before allocating the Float.
+- `String#to_r` and the String conversion in `Kernel.Rational` share the
+  Rust decimal scanner. Rust reads the coefficients and computes the decimal
+  scale. The native Integer and Rational backends apply the scale and reduce
+  the result.
 - String character counts, regexp starting positions, and MatchData
   character spans share the Rust traversal of encoding boundaries. The
   native encoding objects still decode each character.
