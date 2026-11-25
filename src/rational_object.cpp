@@ -122,13 +122,6 @@ Value RationalObject::div(Env *env, Value other) {
 extern "C" Rust::Status nat_rust_compare_rational(Env *, uint64_t, uint64_t, Rust::NumericComparison, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_coerce_rational(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_convert_complex_real_to_rational(Env *env, uint64_t real, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(KernelModule::Rational(env, nat_llvm_unpack(real), {}, true));
-    },
-        native_exception, payload);
-}
-
 static Value rational_compare(Env *env, Value self, Value other, Rust::NumericComparison comparison) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;

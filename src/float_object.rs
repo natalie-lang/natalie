@@ -549,7 +549,7 @@ fn box_shifted_integer(significand: i64, shift: u32, native_exception: *mut c_vo
     read_value_outcome(status, detail)
 }
 
-fn float_to_rational(env: *mut c_void, number: f64, native_exception: *mut c_void) -> RubyResult<Value> {
+pub(crate) fn float_to_rational(env: *mut c_void, number: f64, native_exception: *mut c_void) -> RubyResult<Value> {
     let Some(fraction) = BinaryFraction::from_float(number) else {
         return float_domain_error(env, number, native_exception);
     };

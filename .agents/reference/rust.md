@@ -594,6 +594,10 @@ boundary.
   the whole string, and the prefix path retains the last complete
   expression. Both use the existing Integer, Float, and Rational
   conversion machinery for components.
+- `Kernel.Rational` converts strings, Floats, Integers, and custom
+  conversion methods in Rust. Two exact operands use the same quotient
+  helper as `Rational#/`. Other Numeric operands can supply their own
+  division.
 - Integer string conversion and inspection render tagged values and bignum
   magnitudes in Rust. Power-of-two radices group bits directly. Other
   radices divide a scratch copy into multi-digit chunks, preserving zeros

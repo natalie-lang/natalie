@@ -190,9 +190,6 @@ extern "C" {
     fn nat_rust_rational_coercion_error(
         env: *mut c_void, other: Value, inspect_literals: bool, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_convert_complex_real_to_rational(
-        env: *mut c_void, real: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 pub(crate) fn rational_parts(value: Value) -> Option<(Value, Value)> {
@@ -200,7 +197,7 @@ pub(crate) fn rational_parts(value: Value) -> Option<(Value, Value)> {
     Some((data.numerator, data.denominator))
 }
 
-fn integer_or_rational_parts(value: Value) -> Option<(Value, Value)> {
+pub(crate) fn integer_or_rational_parts(value: Value) -> Option<(Value, Value)> {
     if is_integer(value) {
         Some((value, Value::from_fixnum(1)))
     } else {
@@ -250,6 +247,17 @@ fn rational_power(
     reduce_rational(env, numerator, denominator, native_exception)
 }
 
+pub(crate) fn divide_rational_parts(
+    env: *mut c_void, left: (Value, Value), right: (Value, Value), native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    if right.0.as_fixnum() == Some(0) {
+        return zero_division(env, native_exception);
+    }
+    let numerator = IntegerArithmetic::Multiply.integral(left.0, right.1, native_exception)?;
+    let denominator = IntegerArithmetic::Multiply.integral(left.1, right.0, native_exception)?;
+    reduce_rational(env, numerator, denominator, native_exception)
+}
+
 fn rational_arithmetic(
     env: *mut c_void, mut receiver: Value, mut other: Value, operation: RationalOperation, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
@@ -286,10 +294,7 @@ fn rational_arithmetic(
         RationalOperation::Multiply =>
             (multiply(numerator, other_numerator)?, multiply(denominator, other_denominator)?),
         RationalOperation::Divide => {
-            if other_numerator.as_fixnum() == Some(0) {
-                return zero_division(env, native_exception);
-            }
-            (multiply(numerator, other_denominator)?, multiply(denominator, other_numerator)?)
+            return divide_rational_parts(env, (numerator, denominator), (other_numerator, other_denominator), native_exception);
         }
         RationalOperation::Power => {
             return rational_power(env, receiver, (numerator, denominator), (other_numerator, other_denominator), native_exception);
@@ -367,9 +372,7 @@ fn coerce_rational(
             } else if rational_parts(real).is_some() {
                 real
             } else {
-                let mut detail = 0;
-                let status = unsafe { nat_rust_convert_complex_real_to_rational(env, real, native_exception, &mut detail) };
-                read_value_outcome(status, detail)?
+                crate::kernel_module::kernel_rational(env, real, None, true, native_exception)?
             };
             return array_pair(rational, receiver, native_exception);
         }

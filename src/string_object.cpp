@@ -1534,7 +1534,7 @@ Rust::Status StringObject::to_c_checked(Env *env, Value self, Args &&args, Block
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_complex_parse_error(Env *env, uint64_t input, bool null_byte, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_numeric_parse_error(Env *env, uint64_t input, bool null_byte, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status {
         if (null_byte)
             env->raise("ArgumentError", "string contains null byte");
@@ -1598,16 +1598,6 @@ Rust::Status StringObject::to_r_checked(Env *env, Value self, Args &&args, Block
         return nat_rust_parse_string_rational(env, self.as_string(), false, false, native_exception, payload);
     },
         native_exception, payload);
-}
-
-Value StringObject::strict_convert_rational(Env *env, bool exception) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_parse_string_rational(env, this, true, !exception, &native_exception, &payload);
-    auto result = nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-    if (result.is_nil() && exception)
-        env->raise("ArgumentError", "invalid value for convert(): {}", inspected(env));
-    return result;
 }
 
 // Keep these tags in sync with string_object.rs.

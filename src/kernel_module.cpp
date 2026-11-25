@@ -116,7 +116,11 @@ Rust::Status KernelModule::catch_checked(Env *env, Value, Args &&args, Block *bl
 
 extern "C" Rust::Status nat_rust_kernel_complex(Env *, uint64_t, uint64_t, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-Rust::Status KernelModule::Complex_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_kernel_rational(Env *, uint64_t, uint64_t, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
+
+using NumericPairConversion = decltype(&nat_rust_kernel_complex);
+
+static Rust::Status numeric_pair_checked(Env *env, const Args &args, NumericPairConversion convert, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         args.ensure_argc_between(env, 1, 2, true);
         auto *exception_key = "exception"_s;
@@ -125,9 +129,17 @@ Rust::Status KernelModule::Complex_checked(Env *env, Value, Args &&args, Block *
         auto raise = exception_argument_to_bool(env, keywords ? keywords->get(env, exception_key) : Optional<Value> {});
         auto has_imaginary = args.size(false) == 2;
         auto imaginary = has_imaginary ? args[1] : Value::nil();
-        return nat_rust_kernel_complex(env, nat_llvm_pack(args[0]), nat_llvm_pack(imaginary), has_imaginary, raise, native_exception, payload);
+        return convert(env, nat_llvm_pack(args[0]), nat_llvm_pack(imaginary), has_imaginary, raise, native_exception, payload);
     },
         native_exception, payload);
+}
+
+Rust::Status KernelModule::Complex_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return numeric_pair_checked(env, args, nat_rust_kernel_complex, native_exception, payload);
+}
+
+Rust::Status KernelModule::Rational_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return numeric_pair_checked(env, args, nat_rust_kernel_rational, native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_is_numeric_instance(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -426,83 +438,35 @@ Rust::Status KernelModule::raise_checked(Env *env, Value, Args &&args, Block *, 
     return nat_rust_kernel_raise(env, &args, native_exception, payload);
 }
 
-Value KernelModule::Rational(Env *env, Value x, Optional<Value> y, Optional<Value> exception) {
-    return Rational(env, x, y, exception ? exception->is_true() : true);
-}
+// Keep these tags in sync with kernel_module.rs.
+enum class RationalConversionError : uint8_t {
+    NilArgument,
+    NotInteger,
+    NoConversion,
+    InvalidConversion,
+};
 
-Value KernelModule::Rational(Env *env, Value x, Optional<Value> y_arg, bool exception) {
-    if (y_arg) {
-        auto y = y_arg.value();
-        if (x.is_integer() && y.is_integer())
-            return Rational(env, x.integer(), y.integer());
-
-        auto native_rational_operand = [](Value value) {
-            return value.is_string() || value.is_integer() || value.is_rational() || value.is_float();
-        };
-        if ((x.is_string() || y.is_string() || x.is_float() || y.is_float()) && native_rational_operand(x) && native_rational_operand(y)) {
-            auto convert = [&](Value value) -> Value {
-                if (value.is_string())
-                    return value.as_string()->strict_convert_rational(env, exception);
-                if (value.is_float())
-                    return value.as_float()->to_r(env);
-                return value;
-            };
-            x = convert(x);
-            if (x.is_nil())
-                return Value::nil();
-            y = convert(y);
-            if (y.is_nil())
-                return Value::nil();
-            if (x.is_integer())
-                x = RationalObject::create(x.integer(), Value::integer(1));
-            return x.as_rational()->div(env, y);
+extern "C" Rust::Status nat_rust_rational_conversion_error(Env *env, RationalConversionError error, uint64_t input, uint64_t converted, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        switch (error) {
+        case RationalConversionError::NilArgument:
+            env->raise("TypeError", "can't convert nil into Rational");
+        case RationalConversionError::NotInteger:
+            env->raise("TypeError", "not an integer");
+        case RationalConversionError::NoConversion: {
+            auto value = nat_llvm_unpack(input);
+            auto description = value.is_true() || value.is_false() ? value.inspected(env) : value.klass()->inspect_module();
+            env->raise("TypeError", "can't convert {} into Rational", description);
         }
-
-        x = Float(env, x, exception);
-        if (x.is_nil())
-            return Value::nil();
-
-        y = Float(env, y, exception);
-        if (y.is_nil())
-            return Value::nil();
-
-        if (y.as_float()->is_zero())
-            env->raise("ZeroDivisionError", "divided by 0");
-
-        return FloatObject::rational_from_double(env, x.as_float()->to_double() / y.as_float()->to_double());
-    } else {
-        if (x.is_integer()) {
-            return RationalObject::create(x.integer(), Value::integer(1));
+        case RationalConversionError::InvalidConversion: {
+            auto type = nat_llvm_unpack(input).klass()->inspect_module();
+            auto result_type = nat_llvm_unpack(converted).klass()->inspect_module();
+            env->raise("TypeError", "can't convert {} to Rational ({}#to_r gives {})", type, type, result_type);
         }
-
-        if (x.is_string())
-            return x.as_string()->strict_convert_rational(env, exception);
-
-        if (x.is_float())
-            return x.as_float()->to_r(env);
-
-        if (!exception)
-            return Value::nil();
-
-        if (x.is_nil())
-            env->raise("TypeError", "can't convert {} into Rational", x.klass()->inspect_module());
-
-        if (x.respond_to(env, "to_r"_s)) {
-            auto result = x->public_send(env, "to_r"_s);
-            result.assert_type(env, Object::Type::Rational, "Rational");
-            return result;
         }
-
-        x = Float(env, x, exception);
-        if (x.is_nil())
-            return Value::nil();
-
-        return x.as_float()->to_r(env);
-    }
-}
-
-RationalObject *KernelModule::Rational(Env *env, class Integer x, class Integer y) {
-    return RationalObject::create(env, x, y);
+        NAT_UNREACHABLE();
+    },
+        native_exception, payload);
 }
 
 Value KernelModule::sleep(Env *env, Optional<Value> length_arg) {

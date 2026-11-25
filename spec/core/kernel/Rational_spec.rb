@@ -92,9 +92,7 @@ describe "Kernel.Rational" do
       end
 
       it "divides a numerator by the Complex denominator if the imaginary part is not 0" do
-        NATFIXME 'it divides a numerator by the Complex denominator if the imaginary part is not 0', exception: RangeError, message: "can't convert (2+1i) to Float" do
-          Rational(1, Complex(2, 1)).should == Complex(2/5r, -1/5r)
-        end
+        Rational(1, Complex(2, 1)).should == Complex(2/5r, -1/5r)
       end
     end
   end
@@ -111,17 +109,13 @@ describe "Kernel.Rational" do
       obj = Object.new
       def obj.to_int; 1; end
 
-      NATFIXME 'it tries to convert to Integer with #to_int method if it does not respond to #to_r', exception: TypeError, message: "can't convert Object into Float" do
-        Rational(obj).should == 1r
-      end
+      Rational(obj).should == 1r
     end
 
     it "raises TypeError if it neither responds to #to_r nor #to_int method" do
-      NATFIXME 'it raises TypeError if it neither responds to #to_r nor #to_int method', exception: SpecFailedException do
-        -> { Rational([]) }.should raise_error(TypeError, "can't convert Array into Rational")
-        -> { Rational({}) }.should raise_error(TypeError, "can't convert Hash into Rational")
-        -> { Rational(nil) }.should raise_error(TypeError, "can't convert nil into Rational")
-      end
+      -> { Rational([]) }.should raise_error(TypeError, "can't convert Array into Rational")
+      -> { Rational({}) }.should raise_error(TypeError, "can't convert Hash into Rational")
+      -> { Rational(nil) }.should raise_error(TypeError, "can't convert nil into Rational")
     end
 
     it "swallows exception raised in #to_int method" do
@@ -134,12 +128,10 @@ describe "Kernel.Rational" do
     end
 
     it "raises TypeError if #to_r does not return Rational" do
-      NATFIXME 'it raises TypeError if #to_r does not return Rational', exception: SpecFailedException do
-        obj = Object.new
-        def obj.to_r; []; end
+      obj = Object.new
+      def obj.to_r; []; end
 
-        -> { Rational(obj) }.should raise_consistent_error(TypeError, "can't convert Object to Rational (Object#to_r gives Array)")
-      end
+      -> { Rational(obj) }.should raise_consistent_error(TypeError, "can't convert Object to Rational (Object#to_r gives Array)")
     end
   end
 
@@ -149,15 +141,11 @@ describe "Kernel.Rational" do
   end
 
   it "raises a TypeError if the first argument is nil" do
-    NATFIXME 'Fix error message', exception: SpecFailedException, message: /but the message was/ do
-      -> { Rational(nil) }.should raise_error(TypeError, "can't convert nil into Rational")
-    end
+    -> { Rational(nil) }.should raise_error(TypeError, "can't convert nil into Rational")
   end
 
   it "raises a TypeError if the second argument is nil" do
-    NATFIXME 'Fix error message', exception: SpecFailedException, message: /but the message was/ do
-      -> { Rational(1, nil) }.should raise_error(TypeError, "can't convert nil into Rational")
-    end
+    -> { Rational(1, nil) }.should raise_error(TypeError, "can't convert nil into Rational")
   end
 
   it "raises a TypeError if the first argument is a Symbol" do

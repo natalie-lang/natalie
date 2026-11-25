@@ -127,4 +127,23 @@ describe 'rational' do
     value.numerator.should eql(-(1 << 150))
     value.denominator.should eql((1 << 140) + 1)
   end
+
+  it 'divides two Rational arguments without rounding through Float' do
+    denominator = (1 << 100) + 1
+    Rational(Rational(1, denominator), Rational(2, denominator)).should eql(1 / 2r)
+    Rational(Complex(3, 2), Complex(4, 1)).should eql(Complex(14 / 17r, 5 / 17r))
+  end
+
+  it 'uses custom Rational and Integer conversions with exception: false' do
+    rational = Object.new
+    rational.define_singleton_method(:to_r) { 2 / 3r }
+    integer = Object.new
+    integer.define_singleton_method(:to_int) { 2 }
+    Rational(rational, integer, exception: false).should eql(1 / 3r)
+
+    rational.define_singleton_method(:to_r) { raise 'could not convert' }
+    -> { Rational(rational) }.should raise_error(RuntimeError, 'could not convert')
+    Rational(rational, exception: false).should be_nil
+    -> { Rational(1, exception: nil) }.should raise_error(ArgumentError, 'expected true or false as exception: nil')
+  end
 end

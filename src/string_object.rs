@@ -2954,7 +2954,7 @@ impl ComplexPart {
 
 extern "C" {
     fn memchr(bytes: *const c_void, byte: c_int, length: usize) -> *const c_void;
-    fn nat_rust_complex_parse_error(
+    fn nat_rust_numeric_parse_error(
         env: *mut c_void, input: Value, null_byte: bool, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_complex_polar(
@@ -2962,15 +2962,25 @@ extern "C" {
     ) -> Status;
 }
 
-fn complex_parse_error(
+fn numeric_parse_error(
     env: *mut c_void, input: Value, null_byte: bool, raise: bool, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
     if !raise {
         return Ok(Value::NIL);
     }
     let mut detail = 0;
-    let status = unsafe { nat_rust_complex_parse_error(env, input, null_byte, native_exception, &mut detail) };
+    let status = unsafe { nat_rust_numeric_parse_error(env, input, null_byte, native_exception, &mut detail) };
     read_value_outcome(status, detail)
+}
+
+pub(crate) fn parse_rational(
+    env: *mut c_void, input: Value, raise: bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let result = box_rational_text(env, input.to_bits() as *mut c_void, true, !raise, native_exception)?;
+    if result.is_nil() {
+        return numeric_parse_error(env, input, false, raise, native_exception);
+    }
+    Ok(result)
 }
 
 fn zero_polar_argument(value: Value) -> bool {
@@ -2990,33 +3000,33 @@ pub(crate) fn parse_complex(
         separates_digits: false,
     };
     if strict && !unsafe { memchr(text.bytes.cast(), 0, text.length) }.is_null() {
-        return complex_parse_error(env, input, true, raise, native_exception);
+        return numeric_parse_error(env, input, true, raise, native_exception);
     }
 
     let zero = Value::from_fixnum(0);
     let Some((first, second, form)) = text.scan_complex() else {
         return if strict {
-            complex_parse_error(env, input, false, raise, native_exception)
+            numeric_parse_error(env, input, false, raise, native_exception)
         } else {
             box_complex(zero, zero, native_exception)
         };
     };
     text.skip_space();
     if strict && first.followed_by_double_underscore(&text) {
-        return complex_parse_error(env, input, false, raise, native_exception);
+        return numeric_parse_error(env, input, false, raise, native_exception);
     }
     let first = first.value(env, string, &text, native_exception)?;
     text.bytes = unsafe { nat_rust_string_bytes(string) };
     let second = if let Some(second) = second {
         if strict && second.followed_by_double_underscore(&text) {
-            return complex_parse_error(env, input, false, raise, native_exception);
+            return numeric_parse_error(env, input, false, raise, native_exception);
         }
         second.value(env, string, &text, native_exception)?
     } else {
         zero
     };
     if strict && text.offset != text.length {
-        return complex_parse_error(env, input, false, raise, native_exception);
+        return numeric_parse_error(env, input, false, raise, native_exception);
     }
 
     match form {

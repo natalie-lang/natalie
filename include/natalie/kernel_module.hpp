@@ -43,9 +43,7 @@ public:
     static Value proc(Env *env, Block *block);
     static Value puts(Env *env, Args &&args);
     static Rust::Status raise_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Value Rational(Env *env, Value x, Optional<Value> y, Optional<Value> exception);
-    static Value Rational(Env *env, Value x, Optional<Value> y = {}, bool exception = true);
-    static RationalObject *Rational(Env *env, class Integer x, class Integer y);
+    static Rust::Status Rational_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value sleep(Env *env, Optional<Value> length);
     static Value spawn(Env *, Args &&);
     static Value String(Env *env, Value value);

@@ -1,10 +1,10 @@
 use crate::{
-    args::Args, box_complex,
+    args::Args, box_complex, box_rational,
     complex_object::complex_parts,
-    float_object::float_operand,
+    float_object::{float_operand, float_to_rational},
     integer_methods::is_integer,
-    rational_object::rational_parts,
-    responds_to, send_operation, send_without_arguments, string_object::parse_complex,
+    rational_object::{divide_rational_parts, integer_or_rational_parts, rational_parts},
+    responds_to, send_operation, send_without_arguments, string_object::{parse_complex, parse_rational},
     env::{caller_environment, current_exception, has_catch, raise_prepared},
     module_object::{define_copied_method, define_method_name, nat_rust_read_method_body, MethodBodyKind},
     object::{dispatch_class, singleton_class},
@@ -555,4 +555,146 @@ unsafe extern "C" fn nat_rust_kernel_complex(
 ) -> Status {
     let imaginary = has_imaginary.then_some(imaginary);
     unsafe { write_value_outcome(kernel_complex(env, real, imaginary, raise, native_exception), payload) }
+}
+
+// Keep these tags in sync with kernel_module.cpp.
+#[repr(u8)]
+enum RationalConversionError {
+    NilArgument,
+    NotInteger,
+    NoConversion,
+    InvalidConversion,
+}
+
+extern "C" {
+    fn nat_rust_rational_conversion_error(
+        env: *mut c_void, error: RationalConversionError, input: Value, converted: Value,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+fn rational_conversion_error(
+    env: *mut c_void, error: RationalConversionError, input: Value, converted: Value,
+    raise: bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    if !raise {
+        return Ok(Value::NIL);
+    }
+    let mut detail = 0;
+    let status = unsafe { nat_rust_rational_conversion_error(env, error, input, converted, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+#[derive(Clone, Copy)]
+enum RationalArgument {
+    Single,
+    Numerator,
+    Denominator,
+}
+
+fn rational_operand(
+    env: *mut c_void, input: Value, argument: RationalArgument, raise: bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let input = unwrap_exact_real(env, input, native_exception)?;
+    if integer_or_rational_parts(input).is_some() {
+        return Ok(input);
+    }
+    if let Some(number) = float_operand(input) {
+        return float_to_rational(env, number, native_exception);
+    }
+    if unsafe { nat_rust_value_is_string(input) } {
+        return parse_rational(env, input, raise, native_exception);
+    }
+    if matches!(argument, RationalArgument::Denominator) && numeric_argument(env, input, native_exception)? {
+        return Ok(input);
+    }
+    if matches!(argument, RationalArgument::Numerator) {
+        if let Some((_, imaginary)) = complex_parts(input) {
+            if !numeric_zero(env, imaginary, native_exception)? {
+                return Ok(input);
+            }
+        }
+    }
+
+    let failure = if matches!(argument, RationalArgument::Single) {
+        RationalConversionError::NoConversion
+    } else {
+        RationalConversionError::NotInteger
+    };
+    if responds_to(env, input, c"to_r", native_exception)? {
+        return match send_without_arguments(env, input, c"to_r", native_exception) {
+            Ok(number) if rational_parts(number).is_some() => Ok(number),
+            Ok(number) => {
+                let error = if number.is_nil() && !matches!(argument, RationalArgument::Single) {
+                    failure
+                } else {
+                    RationalConversionError::InvalidConversion
+                };
+                rational_conversion_error(env, error, input, number, raise, native_exception)
+            }
+            Err(error) if raise || matches!(error, RubyExit::NativeException) => Err(error),
+            Err(_) => Ok(Value::NIL),
+        };
+    }
+    if !matches!(argument, RationalArgument::Single) && numeric_argument(env, input, native_exception)? {
+        return Ok(input);
+    }
+    if responds_to(env, input, c"to_int", native_exception)? {
+        match send_without_arguments(env, input, c"to_int", native_exception) {
+            Ok(number) if is_integer(number) => return Ok(number),
+            Err(RubyExit::NativeException) => return Err(RubyExit::NativeException),
+            _ => {}
+        }
+    }
+    rational_conversion_error(env, failure, input, Value::NIL, raise, native_exception)
+}
+
+pub(crate) fn kernel_rational(
+    env: *mut c_void, numerator: Value, denominator: Option<Value>, raise: bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    if numerator.is_nil() || denominator.is_some_and(Value::is_nil) {
+        return rational_conversion_error(env, RationalConversionError::NilArgument, Value::NIL, Value::NIL, raise, native_exception);
+    }
+    let argument = if denominator.is_some() { RationalArgument::Numerator } else { RationalArgument::Single };
+    let numerator = rational_operand(env, numerator, argument, raise, native_exception)?;
+    if numerator.is_nil() {
+        return Ok(numerator);
+    }
+    let one = Value::from_fixnum(1);
+    let Some(denominator) = denominator else {
+        return if is_integer(numerator) {
+            box_rational(numerator, one, native_exception)
+        } else {
+            Ok(numerator)
+        };
+    };
+    let denominator = rational_operand(env, denominator, RationalArgument::Denominator, raise, native_exception)?;
+    if denominator.is_nil() {
+        return Ok(denominator);
+    }
+
+    if let (Some(left), Some(right)) = (integer_or_rational_parts(numerator), integer_or_rational_parts(denominator)) {
+        if !is_integer(numerator) && right.0.as_fixnum() == Some(1) && right.1.as_fixnum() == Some(1) {
+            return Ok(numerator);
+        }
+        return divide_rational_parts(env, left, right, native_exception);
+    }
+    let numerator = if is_integer(numerator) {
+        box_rational(numerator, one, native_exception)?
+    } else {
+        numerator
+    };
+    send_operation(env, numerator, c"/", denominator, native_exception)
+}
+
+/// # Safety
+/// The environment and supplied values must stay live through Ruby calls,
+/// and both writable outcome slots must be valid.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_kernel_rational(
+    env: *mut c_void, numerator: Value, denominator: Value, has_denominator: bool, raise: bool,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let denominator = has_denominator.then_some(denominator);
+    unsafe { write_value_outcome(kernel_rational(env, numerator, denominator, raise, native_exception), payload) }
 }
