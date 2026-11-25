@@ -398,6 +398,8 @@ boundary.
 - Regexp keeps its compiled Onigmo engine, frozen pattern snapshot, and
   options in inline Rust storage. Its state is installed after compilation
   succeeds. Rust traces the pattern and releases the compiled engine.
+- Rust validates pattern escapes and normalizes braced Unicode escapes for
+  Onigmo. The native bridge supplies the temporary buffer and calls Onigmo.
 - Rust selects MatchData groups and builds capture arrays, including slices
   with unmatched groups. `values_at` shares capture lookup and range
   normalization with `[]` and pads ranges in the result array. The native

@@ -386,6 +386,22 @@ describe 'regexp' do
       Regexp.new("\\p{ Arabic }").should be_an_instance_of(Regexp)
     end
 
+    it 'matches braced Unicode escapes as literal codepoints' do
+      regexp = Regexp.new('\A\u{ 20 23 2e }\z', Regexp::EXTENDED)
+      regexp.match?(' #.').should == true
+      regexp.match?(' #a').should == false
+      Regexp.new('[\u{5d 2d}]').match?(']').should == true
+      Regexp.new('\u{0}').match?("\0").should == true
+      Regexp.new("\\u{41\t10348}").match?("A\u{10348}").should == true
+    end
+
+    it 'rejects invalid codepoints in braced Unicode escapes' do
+      ['\u{d800}', '\u{110000}', '\u{0000001}'].each do |pattern|
+        -> { Regexp.new(pattern) }.should raise_error(RegexpError, /invalid Unicode range/)
+      end
+      -> { Regexp.new('\u{ }') }.should raise_error(RegexpError, /invalid Unicode list/)
+    end
+
     it 'raises a RegexpError for bad character properties' do
       -> { Regexp.new('\p{}') }.should raise_error(RegexpError)
       -> { Regexp.new('\p{zzz}') }.should raise_error(RegexpError)

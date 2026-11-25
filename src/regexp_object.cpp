@@ -319,143 +319,34 @@ Value RegexpObject::initialize(Env *env, Value pattern, Optional<Value> opts_arg
     return this;
 }
 
-static String prepare_pattern_for_onigmo(Env *env, const StringObject *pattern, bool *fixed_encoding) {
-    String new_pattern;
-    auto length = pattern->bytesize();
-    size_t index = 0;
+// Keep these tags in sync with regexp_object.rs.
+enum class PatternError : uint8_t {
+    None,
+    UnicodeList,
+    UnicodeRange,
+    UnicodeEscape,
+    HexEscape,
+    ShortEscape,
+};
 
-    auto next_char = [&length, &index, &pattern]() -> unsigned char {
-        if (index >= length)
-            return '\0';
-        return pattern->string()[index++];
-    };
+extern "C" PatternError nat_rust_prepare_regexp_pattern(const char *, size_t, OnigUChar *, size_t *, bool *) noexcept;
 
-    EncodingObject *utf8 = nullptr;
-
-    while (index < length) {
-        auto c = next_char();
-
-        switch (c) {
-
-        case '\\': {
-            c = next_char();
-            switch (c) {
-
-            case 'p': {
-                *fixed_encoding = true;
-                new_pattern.append_char('\\');
-                new_pattern.append_char('p');
-                c = next_char();
-                new_pattern.append_char(c);
-                if (c == '{') {
-                    // This is weird, but we have to close any open \p{ sequence,
-                    // or Onigmo won't produce an error about the bad character property.
-                    bool closed = false;
-                    while ((c = next_char()) != '\0') {
-                        new_pattern.append_char(c);
-                        if (c == '}') {
-                            closed = true;
-                            break;
-                        }
-                    }
-                    if (!closed)
-                        new_pattern.append_char('}');
-                }
-                break;
-            }
-
-            case 'u': {
-                c = next_char();
-
-                if (!utf8)
-                    utf8 = EncodingObject::get(Encoding::UTF_8);
-
-                switch (c) {
-
-                // Convert \u{dd} to \udddd
-                case '{': {
-                    c = next_char();
-                    do {
-                        long codepoint = 0;
-                        while (is_ascii_xdigit(c)) {
-                            codepoint *= 16;
-                            if (is_ascii_digit(c))
-                                codepoint += c - '0';
-                            else if (c >= 'a' && c <= 'f')
-                                codepoint += c - 'a' + 10;
-                            else if (c >= 'A' && c <= 'F')
-                                codepoint += c - 'A' + 10;
-                            else
-                                break;
-                            c = next_char();
-                        }
-                        if ((c == '}' || c == ' ') && codepoint != 0) {
-                            if (utf8->in_encoding_codepoint_range(codepoint)) {
-                                new_pattern.append(utf8->encode_codepoint(codepoint));
-                            } else {
-                                env->raise("RegexpError", "invalid Unicode range: /{}/", pattern->string());
-                            }
-                        } else {
-                            env->raise("RegexpError", "invalid Unicode list: /{}/", pattern->string());
-                        }
-                        while (c == ' ')
-                            c = next_char();
-                    } while (c != '}');
-                    break;
-                }
-
-                default:
-                    new_pattern.append_char('\\');
-                    new_pattern.append_char('u');
-                    if (!is_ascii_xdigit(c))
-                        env->raise("RegexpError", "invalid Unicode escape: /{}/", pattern->string());
-                    new_pattern.append_char(c);
-                    for (int i = 1; i < 4; i++) {
-                        c = next_char();
-                        if (!is_ascii_xdigit(c))
-                            env->raise("RegexpError", "invalid Unicode escape: /{}/", pattern->string());
-                        new_pattern.append_char(c);
-                    }
-                }
-
-                *fixed_encoding = true;
-
-                break;
-            }
-
-            case 'x': {
-                c = next_char();
-                if (!is_ascii_xdigit(c))
-                    env->raise("RegexpError", "invalid hex escape: /{}/", pattern->string());
-
-                *fixed_encoding = true;
-                new_pattern.append_char('\\');
-                new_pattern.append_char('x');
-                new_pattern.append_char(c);
-
-                break;
-            }
-
-            case '\0':
-                env->raise("RegexpError", "too short escape sequence: /{}/", pattern->string());
-                break;
-
-            default:
-                new_pattern.append_char('\\');
-                new_pattern.append_char(c);
-            }
-
-            break;
-        }
-
-        default:
-            if (c > 127)
-                *fixed_encoding = true;
-            new_pattern.append_char(c);
-        }
+static const char *pattern_error_message(PatternError error) {
+    switch (error) {
+    case PatternError::None:
+        return nullptr;
+    case PatternError::UnicodeList:
+        return "invalid Unicode list";
+    case PatternError::UnicodeRange:
+        return "invalid Unicode range";
+    case PatternError::UnicodeEscape:
+        return "invalid Unicode escape";
+    case PatternError::HexEscape:
+        return "invalid hex escape";
+    case PatternError::ShortEscape:
+        return "too short escape sequence";
     }
-
-    return new_pattern;
+    TM_UNREACHABLE();
 }
 
 void RegexpObject::initialize_internal(Env *env, const StringObject *pattern, int options, EncodingObject *encoding) {
@@ -472,7 +363,14 @@ void RegexpObject::initialize_internal(Env *env, const StringObject *pattern, in
 
     bool no_encoding = options & RegexOpts::NoEncoding;
     bool fixed_encoding = options & RegexOpts::FixedEncoding;
-    auto tweaked_pattern = prepare_pattern_for_onigmo(env, pattern, &fixed_encoding);
+    auto length = pattern->bytesize();
+    // A one-digit codepoint and its delimiter can expand to a four-byte
+    // hex escape. Reserve one more byte for an unclosed property.
+    std::unique_ptr<OnigUChar[]> prepared { new OnigUChar[length * 2 + 1] };
+    size_t prepared_length;
+    auto error = nat_rust_prepare_regexp_pattern(pattern->c_str(), length, prepared.get(), &prepared_length, &fixed_encoding);
+    if (const auto *message = pattern_error_message(error))
+        env->raise("RegexpError", "{}: /{}/", message, pattern->string());
 
     if (fixed_encoding)
         options |= RegexOpts::FixedEncoding;
@@ -482,7 +380,6 @@ void RegexpObject::initialize_internal(Env *env, const StringObject *pattern, in
     options &= ~RegexOpts::FixedEncoding;
     options &= ~RegexOpts::NoEncoding;
 
-    UChar *pat = (UChar *)tweaked_pattern.c_str();
     OnigEncoding enc;
     if (encoding) {
         enc = ruby_encoding_to_onig_encoding(encoding);
@@ -494,7 +391,7 @@ void RegexpObject::initialize_internal(Env *env, const StringObject *pattern, in
     } else {
         enc = ONIG_ENCODING_ASCII;
     }
-    int result = onig_new(&regex, pat, pat + tweaked_pattern.length(), options, enc, ONIG_SYNTAX_DEFAULT, &einfo);
+    int result = onig_new(&regex, prepared.get(), prepared.get() + prepared_length, options, enc, ONIG_SYNTAX_DEFAULT, &einfo);
 
     if (result != ONIG_NORMAL) {
         OnigUChar s[ONIG_MAX_ERROR_MESSAGE_LEN];

@@ -6,6 +6,184 @@ use crate::{
 use core::ffi::{c_int, c_void};
 use core::ptr::null_mut;
 
+// Keep these tags in sync with regexp_object.cpp.
+#[repr(u8)]
+enum PatternError {
+    None,
+    UnicodeList,
+    UnicodeRange,
+    UnicodeEscape,
+    HexEscape,
+    ShortEscape,
+}
+
+struct PatternOutput(*mut u8);
+
+impl PatternOutput {
+    fn push(&mut self, byte: u8) {
+        // The caller reserves two output bytes per input byte plus one.
+        unsafe {
+            self.0.write(byte);
+            self.0 = self.0.add(1);
+        }
+    }
+
+    fn push_codepoint(&mut self, character: char) {
+        if character.is_ascii() {
+            // Let Onigmo decode the byte as a literal, even inside a character
+            // class or an extended-mode pattern.
+            let digit = |value: u8| {
+                if value < 10 { b'0'.wrapping_add(value) } else { b'a'.wrapping_add(value.wrapping_sub(10)) }
+            };
+            let byte = character as u8;
+            self.push(b'\\');
+            self.push(b'x');
+            self.push(digit(byte >> 4));
+            self.push(digit(byte & 15));
+            return;
+        }
+
+        // The object-only build does not link the failure path of encode_utf8.
+        let codepoint = character as u32;
+        let continuation = |bits| 0x80 | (bits as u8 & 0x3f);
+        if codepoint < 0x800 {
+            self.push(0xc0 | (codepoint >> 6) as u8);
+        } else if codepoint < 0x10000 {
+            self.push(0xe0 | (codepoint >> 12) as u8);
+            self.push(continuation(codepoint >> 6));
+        } else {
+            self.push(0xf0 | (codepoint >> 18) as u8);
+            self.push(continuation(codepoint >> 12));
+            self.push(continuation(codepoint >> 6));
+        }
+        self.push(continuation(codepoint));
+    }
+}
+
+fn hex_digit(byte: u8) -> Option<u32> {
+    match byte.to_ascii_lowercase() {
+        b'0'..=b'9' => Some(u32::from(byte.wrapping_sub(b'0'))),
+        byte @ b'a'..=b'f' => Some(u32::from(byte.wrapping_sub(b'a').wrapping_add(10))),
+        _ => None,
+    }
+}
+
+fn prepare_unicode_list(
+    input: &mut impl Iterator<Item = u8>, output: &mut PatternOutput, fixed_encoding: &mut bool,
+) -> Result<(), PatternError> {
+    let mut next = input.next();
+    loop {
+        while matches!(next, Some(byte) if byte.is_ascii_whitespace() || byte == b'\x0b') {
+            next = input.next();
+        }
+
+        let mut codepoint = 0;
+        let mut digits = 0u8;
+        while let Some(digit) = next.and_then(hex_digit) {
+            if digits == 6 {
+                return Err(PatternError::UnicodeRange);
+            }
+            digits = digits.wrapping_add(1);
+            codepoint = (codepoint << 4) | digit;
+            next = input.next();
+        }
+        if digits == 0 {
+            return Err(PatternError::UnicodeList);
+        }
+        let character = char::from_u32(codepoint).ok_or(PatternError::UnicodeRange)?;
+        *fixed_encoding |= !character.is_ascii();
+        output.push_codepoint(character);
+
+        while matches!(next, Some(byte) if byte.is_ascii_whitespace() || byte == b'\x0b') {
+            next = input.next();
+        }
+        match next {
+            Some(b'}') => return Ok(()),
+            Some(byte) if byte.is_ascii_hexdigit() => {}
+            _ => return Err(PatternError::UnicodeList),
+        }
+    }
+}
+
+fn prepare_pattern(
+    bytes: &[u8], output: &mut PatternOutput, fixed_encoding: &mut bool,
+) -> Result<(), PatternError> {
+    let mut input = bytes.iter().copied();
+    while let Some(byte) = input.next() {
+        if byte != b'\\' {
+            *fixed_encoding |= !byte.is_ascii();
+            output.push(byte);
+            continue;
+        }
+        let escape = input.next().ok_or(PatternError::ShortEscape)?;
+        if escape == b'u' {
+            let first = input.next().ok_or(PatternError::UnicodeEscape)?;
+            if first == b'{' {
+                prepare_unicode_list(&mut input, output, fixed_encoding)?;
+                continue;
+            }
+            if !first.is_ascii_hexdigit() {
+                return Err(PatternError::UnicodeEscape);
+            }
+            output.push(b'\\');
+            output.push(b'u');
+            output.push(first);
+            let mut remaining = 3u8;
+            while remaining != 0 {
+                let digit = input.next().filter(u8::is_ascii_hexdigit).ok_or(PatternError::UnicodeEscape)?;
+                output.push(digit);
+                remaining = remaining.wrapping_sub(1);
+            }
+            *fixed_encoding = true;
+            continue;
+        }
+
+        output.push(b'\\');
+        output.push(escape);
+        match escape {
+            b'p' => {
+                *fixed_encoding = true;
+                if let Some(byte) = input.next() {
+                    output.push(byte);
+                    if byte == b'{' {
+                        // Onigmo needs a closing brace to report a bad property.
+                        for byte in input.by_ref().take_while(|byte| !matches!(*byte, b'}' | 0)) {
+                            output.push(byte);
+                        }
+                        output.push(b'}');
+                    }
+                }
+            }
+            b'x' => {
+                let digit = input.next().filter(u8::is_ascii_hexdigit).ok_or(PatternError::HexEscape)?;
+                output.push(digit);
+                *fixed_encoding = true;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// # Safety
+///
+/// The input is readable for `length` bytes, the disjoint output is writable
+/// for at least `2 * length + 1` bytes, and both result pointers are writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_prepare_regexp_pattern(
+    input: *const u8, length: usize, output: *mut u8, output_length: *mut usize, fixed_encoding: *mut bool,
+) -> PatternError {
+    let input = unsafe { &*core::ptr::slice_from_raw_parts(input, length) };
+    let mut prepared = PatternOutput(output);
+    match prepare_pattern(input, &mut prepared, unsafe { &mut *fixed_encoding }) {
+        Ok(()) => {
+            unsafe { output_length.write((prepared.0 as usize).wrapping_sub(output as usize)) };
+            PatternError::None
+        }
+        Err(error) => error,
+    }
+}
+
 // Keep the size and alignment in sync with RegexpObject::m_data.
 #[repr(C)]
 struct RegexpState {
