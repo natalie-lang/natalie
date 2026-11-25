@@ -2,6 +2,7 @@
 
 use crate::{
     array_object::ArrayHandle,
+    byte_buffer::Bytes,
     float_object::float_operand,
     integer_methods::{integer_float, integer_ratio_to_float},
     rational_object::rational_parts,
@@ -158,8 +159,6 @@ fn next_token(directives: &mut Directives) -> Option<PackToken> {
 
 
 extern "C" {
-    fn realloc(address: *mut c_void, size: usize) -> *mut c_void;
-    fn free(address: *mut c_void);
     fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
     fn nat_rust_string_length(string: *mut c_void) -> usize;
     fn nat_rust_value_is_string(value: Value) -> bool;
@@ -220,93 +219,6 @@ enum PackEncoding {
     Unchanged,
     Utf8,
     Ascii,
-}
-
-// A growable byte buffer outside the Ruby heap.
-struct Bytes {
-    data: *mut u8,
-    length: usize,
-    capacity: usize,
-    failed: bool,
-}
-
-impl Bytes {
-    fn new() -> Self {
-        Self { data: core::ptr::null_mut(), length: 0, capacity: 0, failed: false }
-    }
-
-    fn push(&mut self, byte: u8) {
-        if self.length == self.capacity {
-            let capacity = if self.capacity == 0 { 64 } else { self.capacity.wrapping_mul(2) };
-            let data = unsafe { realloc(self.data.cast(), capacity) }.cast::<u8>();
-            if data.is_null() {
-                self.failed = true;
-                return;
-            }
-            self.data = data;
-            self.capacity = capacity;
-        }
-        unsafe { self.data.wrapping_add(self.length).write(byte) };
-        self.length = self.length.wrapping_add(1);
-    }
-
-    fn extend(&mut self, bytes: &[u8]) {
-        let mut index = 0;
-        while let Some(&byte) = bytes.get(index) {
-            self.push(byte);
-            index = index.wrapping_add(1);
-        }
-    }
-
-    fn last(&self) -> Option<u8> {
-        if self.length == 0 { None } else { Some(unsafe { self.data.wrapping_add(self.length.wrapping_sub(1)).read() }) }
-    }
-
-    fn pop(&mut self) -> u8 {
-        let byte = self.last().unwrap_or(0);
-        self.length = self.length.saturating_sub(1);
-        byte
-    }
-
-    fn insert(&mut self, at: usize, byte: u8) {
-        self.push(0);
-        let mut index = self.length.wrapping_sub(1);
-        while index > at {
-            let previous = unsafe { self.data.wrapping_add(index.wrapping_sub(1)).read() };
-            unsafe { self.data.wrapping_add(index).write(previous) };
-            index = index.wrapping_sub(1);
-        }
-        if at < self.length {
-            unsafe { self.data.wrapping_add(at).write(byte) };
-        }
-    }
-
-    fn reverse_from(&mut self, start: usize) {
-        let mut low = start;
-        let mut high = self.length;
-        while low.wrapping_add(1) < high {
-            high = high.wrapping_sub(1);
-            let (left, right) = (self.data.wrapping_add(low), self.data.wrapping_add(high));
-            unsafe {
-                let byte = left.read();
-                left.write(right.read());
-                right.write(byte);
-            }
-            low = low.wrapping_add(1);
-        }
-    }
-
-    fn truncate(&mut self, length: usize) {
-        if length < self.length {
-            self.length = length;
-        }
-    }
-}
-
-impl Drop for Bytes {
-    fn drop(&mut self) {
-        unsafe { free(self.data.cast()) };
-    }
 }
 
 fn hex_nibble(byte: u8) -> u8 {

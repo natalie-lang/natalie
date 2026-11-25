@@ -10,6 +10,7 @@ mod backtrace;
 #[path = "thread/backtrace/location_object.rs"]
 mod backtrace_location;
 mod block;
+mod byte_buffer;
 mod bsearch;
 mod class_object;
 mod class_variables;
