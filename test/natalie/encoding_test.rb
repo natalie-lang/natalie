@@ -861,3 +861,15 @@ describe 'UTF-16 and UTF-32 character boundaries' do
     end
   end
 end
+
+describe 'Shift_JIS, EUC-JP, and Big5 characters' do
+  it 'iterates, reverses, and round-trips multibyte characters' do
+    %w[Shift_JIS EUC-JP Big5].each do |encoding|
+      text = (encoding == 'Big5' ? 'a中文b' : 'aｱ日本b').encode(encoding)
+      text.chars.size.should == text.encode('UTF-8').chars.size
+      text.reverse.encode('UTF-8').should == text.encode('UTF-8').reverse
+      text.chop.encode('UTF-8').should == text.encode('UTF-8').chop
+      "a\x81b".b.force_encoding(encoding).valid_encoding?.should == false
+    end
+  end
+end

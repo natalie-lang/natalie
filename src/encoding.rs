@@ -3,6 +3,8 @@
 // Each operation reads from a byte buffer and a starting index supplied by
 // the native string. Lengths and indices are in bytes.
 
+mod cjk_tables;
+mod multibyte;
 mod single_byte;
 
 /// # Safety

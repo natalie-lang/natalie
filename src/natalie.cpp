@@ -287,15 +287,15 @@ Env *build_top_env() {
     Encoding->const_set("IBM869"_s, EncodingIBM869);
     Encoding->const_set("CP869"_s, EncodingIBM869);
 
-    Value EncodingShiftJis = new ShiftJisEncodingObject {};
+    Value EncodingShiftJis = new MultiByteEncodingObject { Encoding::SHIFT_JIS, { "Shift_JIS", "SJIS" } };
     Encoding->const_set("Shift_JIS"_s, EncodingShiftJis);
     Encoding->const_set("SHIFT_JIS"_s, EncodingShiftJis);
 
-    Value EncodingEucJp = new EucJpEncodingObject {};
+    Value EncodingEucJp = new MultiByteEncodingObject { Encoding::EUC_JP, { "EUC-JP", "eucJP" } };
     Encoding->const_set("EUC_JP"_s, EncodingEucJp);
     Encoding->const_set("EUCJP"_s, EncodingEucJp);
 
-    Value EncodingBig5 = new Big5EncodingObject {};
+    Value EncodingBig5 = new MultiByteEncodingObject { Encoding::BIG5, { "Big5", "CP950" } };
     Encoding->const_set("Big5"_s, EncodingBig5);
     Encoding->const_set("BIG5"_s, EncodingBig5);
     Encoding->const_set("CP950"_s, EncodingBig5);

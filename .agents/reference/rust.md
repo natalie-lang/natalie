@@ -721,6 +721,10 @@ boundary.
 - UTF-16 and UTF-32 in both byte orders share one C++
   `WideUnicodeEncodingObject` that passes its unit size and byte order to the
   Rust codec in `src/encoding.rs`. A lone surrogate is one invalid code unit.
+- Shift_JIS, EUC-JP, and Big5 share one C++ `MultiByteEncodingObject`.
+  `src/encoding/multibyte.rs` decodes their bytes and converts codepoints
+  using the WHATWG index tables in `src/encoding/cjk_tables.rs`, with CRuby's
+  exceptions. Codepoints pack multibyte sequences big-endian.
 - `src/encoding/single_byte.rs` holds the Unicode tables for single-byte
   encodings, keyed by the native `Encoding` number. One C++
   `SingleByteEncodingObject` class serves every single-byte encoding,
