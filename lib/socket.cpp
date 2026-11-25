@@ -322,7 +322,8 @@ Value Addrinfo_initialize(Env *env, Value self, Args &&args, Block *block) {
         if (socktype_hack && hints.ai_socktype == 0)
             hints.ai_socktype = SOCK_DGRAM;
 
-        const char *service_str = IntegerMethods::to_s(env, port.value().integer()).as_string()->c_str();
+        auto service = IntegerMethods::to_s(port.value().integer());
+        const char *service_str = service.c_str();
 
         switch (hints.ai_socktype) {
         case SOCK_RAW:
