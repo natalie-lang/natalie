@@ -564,6 +564,11 @@ boundary.
   avoids building a decimal scale when Integer rounding can return zero.
   The bridge converts the scaled decimal coefficient to Float for positive
   Float precision.
+- Rational rounding uses the same exact quotient adjustment. Positive
+  precision returns a reduced Rational, and a terminating fraction can
+  return directly once the precision covers all its decimal places.
+  Rust also normalizes numerator and denominator signs and reduces
+  fractions before calling the native Rational allocator.
 - Integer string conversion and inspection render tagged values and bignum
   magnitudes in Rust. Power-of-two radices group bits directly. Other
   radices divide a scratch copy into multi-digit chunks, preserving zeros

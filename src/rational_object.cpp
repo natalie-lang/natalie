@@ -1,22 +1,19 @@
 #include "natalie.hpp"
 #include "natalie/integer_methods.hpp"
+#include "natalie/llvm_runtime.hpp"
+#include "natalie/rounding_mode.hpp"
+#include "natalie/rust_runtime.hpp"
 
 namespace Natalie {
 
+extern "C" Rust::Status nat_rust_reduce_rational(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_rational_rounding(Env *, uint64_t, uint64_t, uint64_t, uint64_t, Rust::DecimalRounding, std::exception_ptr *, uint64_t *) noexcept;
+
 RationalObject *RationalObject::create(Env *env, Integer numerator, Integer denominator) {
-    if (denominator.is_zero())
-        env->raise("ZeroDivisionError", "divided by 0");
-
-    if (denominator.is_negative()) {
-        numerator = -numerator;
-        denominator = -denominator;
-    }
-
-    auto gcd = IntegerMethods::gcd(env, numerator, denominator).integer();
-    numerator = numerator / gcd;
-    denominator = denominator / gcd;
-
-    return RationalObject::create(numerator, denominator);
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_reduce_rational(env, nat_llvm_pack(numerator), nat_llvm_pack(denominator), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_rational();
 }
 
 Value RationalObject::add(Env *env, Value other) {
@@ -133,26 +130,55 @@ bool RationalObject::eq(Env *env, Value other) {
     return true;
 }
 
-Value RationalObject::floor(Env *env, Optional<Value> precision_arg) {
-    if (m_denominator == 1)
-        return IntegerMethods::floor(env, m_numerator, precision_arg);
+Rust::Status RationalObject::round_with_precision(Env *env, Value precision, Rust::DecimalRounding mode, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return nat_rust_rational_rounding(env, nat_llvm_pack(this), nat_llvm_pack(m_numerator), nat_llvm_pack(m_denominator), nat_llvm_pack(precision), mode, native_exception, payload);
+}
 
-    nat_int_t precision = 0;
-    if (precision_arg)
-        precision = IntegerMethods::convert_to_nat_int_t(env, precision_arg.value());
+Value RationalObject::round_to_integer(Env *env, Rust::DecimalRounding mode) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = round_with_precision(env, Value::integer(0), mode, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
 
-    if (precision < 0) {
-        auto i = to_i(env).integer();
-        return IntegerMethods::floor(env, i, precision_arg.value());
+Value RationalObject::floor(Env *env) {
+    return round_to_integer(env, Rust::DecimalRounding::Floor);
+}
+
+#define NAT_DEFINE_RATIONAL_ROUNDING(name, mode)                                                                                                                \
+    Rust::Status RationalObject::name##_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept { \
+        return Rust::capture_status([&] {                                                                                                                       \
+            args.ensure_argc_between(env, 0, 1);                                                                                                                \
+            auto precision = args.maybe_at(0).value_or(Value::integer(0));                                                                                      \
+            return self.as_rational()->round_with_precision(env, precision, Rust::DecimalRounding::mode, native_exception, payload);                            \
+        },                                                                                                                                                      \
+            native_exception, payload);                                                                                                                         \
     }
 
-    if (precision == 0)
-        return to_f(env).as_float()->floor(env, precision_arg);
+NAT_DEFINE_RATIONAL_ROUNDING(floor, Floor)
+NAT_DEFINE_RATIONAL_ROUNDING(ceil, Ceil)
+NAT_DEFINE_RATIONAL_ROUNDING(truncate, Truncate)
 
-    auto powered = Natalie::pow(10, precision);
-    auto numerator = mul(env, powered).as_rational()->floor(env).integer();
+#undef NAT_DEFINE_RATIONAL_ROUNDING
 
-    return create(env, numerator, powered);
+Rust::Status RationalObject::round_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_between(env, 0, 1, true);
+        auto *half_key = "half"_s;
+        args.check_keyword_args(env, {}, { half_key }, Args::KeywordRestType::None);
+        auto precision = args.size(false) == 1 ? args[0] : Value::integer(0);
+        auto mode = rounding_mode_from_value(env, args.keyword_arg(env, half_key));
+        return self.as_rational()->round_with_precision(env, precision, mode, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+Rust::Status RationalObject::to_i_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 0);
+        return self.as_rational()->round_with_precision(env, Value::integer(0), Rust::DecimalRounding::Truncate, native_exception, payload);
+    },
+        native_exception, payload);
 }
 
 Value RationalObject::inspect(Env *env) {
@@ -260,12 +286,7 @@ Value RationalObject::to_f(Env *env) {
 }
 
 Value RationalObject::to_i(Env *env) {
-    if (m_numerator.is_negative()) {
-        auto a = -m_numerator;
-        auto b = a / m_denominator;
-        return -b;
-    }
-    return IntegerMethods::div(env, m_numerator, m_denominator);
+    return round_to_integer(env, Rust::DecimalRounding::Truncate);
 }
 
 Value RationalObject::to_s(Env *env) {
@@ -274,29 +295,6 @@ Value RationalObject::to_s(Env *env) {
 
 Value RationalObject::rationalize(Env *env) {
     return this;
-}
-
-Value RationalObject::truncate(Env *env, Optional<Value> ndigits_arg) {
-    auto numerator = m_numerator.to_nat_int_t();
-    auto denominator = m_denominator.to_nat_int_t();
-    nat_int_t digits = 0;
-
-    if (ndigits_arg) {
-        if (!ndigits_arg->is_integer())
-            env->raise("TypeError", "not an integer");
-        digits = ndigits_arg->integer().to_nat_int_t();
-    }
-
-    if (digits == 0)
-        return Value::integer(numerator / denominator);
-
-    if (digits < 0) {
-        auto quotient = Value::integer(numerator / denominator);
-        return IntegerMethods::truncate(env, quotient.integer(), ndigits_arg);
-    }
-
-    const auto power = static_cast<nat_int_t>(std::pow(10, digits));
-    return RationalObject::create(env, numerator * power / denominator, power);
 }
 
 }

@@ -5,6 +5,10 @@
 
 namespace Natalie {
 
+namespace Rust {
+    enum class DecimalRounding : uint8_t;
+}
+
 class RationalObject : public Object {
 public:
     static RationalObject *create(Value numerator, Value denominator) {
@@ -29,7 +33,7 @@ public:
     Value denominator(Env *);
     Value div(Env *, Value);
     bool eq(Env *, Value);
-    Value floor(Env *, Optional<Value> = {});
+    Value floor(Env *);
     Value inspect(Env *);
     Value marshal_dump(Env *);
     Value mul(Env *, Value);
@@ -41,7 +45,11 @@ public:
     Value to_i(Env *);
     Value to_r() { return this; }
     Value to_s(Env *);
-    Value truncate(Env *, Optional<Value>);
+    static Rust::Status ceil_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status floor_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status round_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status to_i_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status truncate_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     virtual void visit_children(Visitor &visitor) const override {
         Object::visit_children(visitor);
@@ -54,6 +62,9 @@ public:
     }
 
 private:
+    Rust::Status round_with_precision(Env *, Value precision, Rust::DecimalRounding, std::exception_ptr *, uint64_t *) noexcept;
+    Value round_to_integer(Env *, Rust::DecimalRounding);
+
     RationalObject(Value numerator, Value denominator)
         : Object { Object::Type::Rational, GlobalEnv::the()->Object()->const_fetch("Rational"_s).as_class() }
         , m_numerator { numerator.integer() }

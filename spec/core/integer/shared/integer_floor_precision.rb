@@ -9,15 +9,11 @@ describe :integer_floor_precision, shared: true do
 
   context "precision is positive" do
     it "returns self" do
-      # Rational#floor(positive) currently returns an Integer, not a Rational,
-      # so eql? (type-strict) fails.
-      NATFIXME 'Rational#floor(precision) should return a Rational', condition: @method == :Rational, exception: SpecFailedException do
-        send(@method, 0).floor(1).should.eql?(send(@method, 0))
-        send(@method, 0).floor(10).should.eql?(send(@method, 0))
+      send(@method, 0).floor(1).should.eql?(send(@method, 0))
+      send(@method, 0).floor(10).should.eql?(send(@method, 0))
 
-        send(@method, 123).floor(10).should.eql?(send(@method, 123))
-        send(@method, -123).floor(10).should.eql?(send(@method, -123))
-      end
+      send(@method, 123).floor(10).should.eql?(send(@method, 123))
+      send(@method, -123).floor(10).should.eql?(send(@method, -123))
     end
   end
 

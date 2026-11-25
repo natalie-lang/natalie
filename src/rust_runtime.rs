@@ -34,6 +34,7 @@ mod object;
 mod once_cache;
 mod proc_object;
 mod range_object;
+mod rational_object;
 mod regexp_object;
 mod string_object;
 mod symbol_object;

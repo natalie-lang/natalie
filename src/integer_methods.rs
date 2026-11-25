@@ -96,7 +96,7 @@ impl IntegerIteration {
     }
 }
 
-fn compare_integers(left: Value, right: Value) -> Ordering {
+pub(crate) fn compare_integers(left: Value, right: Value) -> Ordering {
     if let (Some(left), Some(right)) = (left.as_fixnum(), right.as_fixnum()) {
         return left.cmp(&right);
     }
@@ -289,7 +289,7 @@ extern "C" {
     fn nat_rust_integer_magnitude_bits(number: Value, negative_power_of_two: *mut bool) -> u32;
 }
 
-fn is_integer(value: Value) -> bool {
+pub(crate) fn is_integer(value: Value) -> bool {
     value.as_fixnum().is_some() || unsafe { nat_rust_value_is_integer(value) }
 }
 
@@ -347,6 +347,32 @@ impl BitWords {
             }
         }
     }
+}
+
+// The input is a positive denominator and the decimal precision is
+// at least its bit length, so only the prime factors matter.
+pub(crate) fn has_terminating_decimal(
+    env: *mut c_void, denominator: Value, native_exception: *mut c_void,
+) -> RubyResult<bool> {
+    let mut words = BitWords::new(denominator);
+    let mut index = 0usize;
+    let trailing = loop {
+        let word = words.next_word(index);
+        if word != 0 {
+            break (index as i64).wrapping_mul(32).wrapping_add(i64::from(word.trailing_zeros()));
+        }
+        index = index.wrapping_add(1);
+    };
+    let mut odd = integer_shift(env, denominator, Value::from_fixnum(trailing), false, native_exception)?;
+    let five = Value::from_fixnum(5);
+    while odd.as_fixnum() != Some(1) {
+        let (quotient, _, inexact) = truncated_division(odd, five, true, false, native_exception)?;
+        if inexact {
+            return Ok(false);
+        }
+        odd = quotient;
+    }
+    Ok(true)
 }
 
 impl IntegerBits {
@@ -675,7 +701,7 @@ unsafe extern "C" fn nat_rust_integer_bits(
     unsafe { write_value_outcome(integer_bits(env, value, operand, operation, native_exception), payload) }
 }
 
-fn fixnum_if_in_range(value: i128) -> Option<Value> {
+pub(crate) fn fixnum_if_in_range(value: i128) -> Option<Value> {
     (-(1i128 << 62)..(1i128 << 62)).contains(&value).then(|| Value::from_fixnum(value as i64))
 }
 
@@ -689,7 +715,7 @@ fn integer_coercion_error(env: *mut c_void, value: Value, native_exception: *mut
 #[repr(u8)]
 #[derive(Clone, Copy)]
 #[allow(dead_code)]
-enum IntegerArithmetic {
+pub(crate) enum IntegerArithmetic {
     Add,
     Subtract,
     Multiply,
@@ -711,7 +737,7 @@ extern "C" {
     ) -> Status;
 }
 
-fn truncated_division(
+pub(crate) fn truncated_division(
     left: Value, right: Value, want_quotient: bool, want_remainder: bool, native_exception: *mut c_void,
 ) -> RubyResult<(Value, Value, bool)> {
     if let (Some(dividend), Some(divisor)) = (left.as_fixnum(), right.as_fixnum()) {
@@ -753,7 +779,7 @@ impl IntegerArithmetic {
         }
     }
 
-    fn integral(self, left: Value, right: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    pub(crate) fn integral(self, left: Value, right: Value, native_exception: *mut c_void) -> RubyResult<Value> {
         if let (Some(left), Some(right)) = (left.as_fixnum(), right.as_fixnum()) {
             let left = i128::from(left);
             let right = i128::from(right);
@@ -951,7 +977,7 @@ extern "C" {
     ) -> Status;
 }
 
-fn integer_error<T>(
+pub(crate) fn integer_error<T>(
     env: *mut c_void, error: &CStr, message: &CStr, native_exception: *mut c_void,
 ) -> RubyResult<T> {
     let mut detail = 0;
@@ -960,7 +986,7 @@ fn integer_error<T>(
     unsafe { abort() }
 }
 
-fn magnitude_bits(value: Value) -> u32 {
+pub(crate) fn magnitude_bits(value: Value) -> u32 {
     if let Some(number) = value.as_fixnum() {
         return 64u32.wrapping_sub(number.unsigned_abs().leading_zeros());
     }
@@ -988,7 +1014,7 @@ fn power_decimal_width(env: *mut c_void, base: Value, native_exception: *mut c_v
     with_integer_text(env, base, 10, native_exception, |_, length| Ok(length as u64))
 }
 
-fn integral_power(env: *mut c_void, mut base: Value, exponent: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+pub(crate) fn integral_power(env: *mut c_void, mut base: Value, exponent: Value, native_exception: *mut c_void) -> RubyResult<Value> {
     let zero = Value::from_fixnum(0);
     let one = Value::from_fixnum(1);
     if exponent.as_fixnum() == Some(0) {
@@ -1160,7 +1186,7 @@ impl DecimalRounding {
         matches!(self, Self::HalfUp | Self::HalfDown | Self::HalfEven)
     }
 
-    fn rounds_toward_zero(self, negative: bool) -> bool {
+    pub(crate) fn rounds_toward_zero(self, negative: bool) -> bool {
         match self {
             Self::Floor => !negative,
             Self::Ceil => negative,
@@ -1169,8 +1195,8 @@ impl DecimalRounding {
         }
     }
 
-    fn round_quotient(self, numerator: Value, denominator: Value, native_exception: *mut c_void) -> RubyResult<Value> {
-        let (quotient, remainder, nonzero) = truncated_division(numerator, denominator, true, true, native_exception)?;
+    pub(crate) fn round_quotient(self, numerator: Value, denominator: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+        let (quotient, remainder, nonzero) = truncated_division(numerator, denominator, true, self.nearest(), native_exception)?;
         if !nonzero {
             return Ok(quotient);
         }
@@ -1206,8 +1232,14 @@ pub(crate) fn round_decimal_fraction(
 ) -> RubyResult<Value> {
     let digits = Value::from_fixnum(i64::from(precision.unsigned_abs()));
     let scale = integral_power(env, Value::from_fixnum(10), digits, native_exception)?;
+    round_scaled_fraction(numerator, denominator, scale, precision < 0, mode, native_exception)
+}
+
+pub(crate) fn round_scaled_fraction(
+    numerator: Value, denominator: Value, scale: Value, negative_precision: bool, mode: DecimalRounding, native_exception: *mut c_void,
+) -> RubyResult<Value> {
     let multiply = |left, right| IntegerArithmetic::Multiply.integral(left, right, native_exception);
-    if precision < 0 {
+    if negative_precision {
         let divisor = if denominator.as_fixnum() == Some(1) { scale } else { multiply(denominator, scale)? };
         let quotient = mode.round_quotient(numerator, divisor, native_exception)?;
         return multiply(quotient, scale);
@@ -1736,7 +1768,7 @@ enum IntegerGcdOperation {
     GcdLcm,
 }
 
-fn greatest_common_divisor(mut left: Value, mut right: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+pub(crate) fn greatest_common_divisor(mut left: Value, mut right: Value, native_exception: *mut c_void) -> RubyResult<Value> {
     if left.as_fixnum() == Some(0) {
         return integer_absolute(right, native_exception);
     }
