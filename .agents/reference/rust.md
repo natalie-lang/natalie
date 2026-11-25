@@ -405,6 +405,8 @@ boundary.
   Rust also copies the prefix and suffix of the frozen match subject.
   `named_captures` and `deconstruct_keys` build their hashes in Rust using
   Onigmo's name order and lookup of the last participating capture.
+  MatchData equality and hashing include every capture span, including
+  unmatched groups, alongside the subject and regexp.
 - MatchData keeps its subject, regexp, and owned Onigmo region in inline
   Rust storage. Rust traces the Ruby references and drops the region.
   A duplicate gets an independent region and shares the frozen subject.

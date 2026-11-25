@@ -1,7 +1,7 @@
 use crate::{
     args::nat_rust_argument_value, array_object::ArrayHandle,
     array_storage::{range_width, resolve_index, MAX_CAPACITY},
-    nat_rust_visit_cell, read_outcome, read_value_outcome,
+    append_hash, box_hash, nat_rust_visit_cell, read_outcome, read_value_outcome,
     string_object::{byte_character_index, byte_character_span, byte_span_character_count, coerce_string_index, copy_string_span, range_endpoints},
     write_outcome, write_value_outcome, Block, RubyResult, Status, Value,
 };
@@ -103,6 +103,11 @@ extern "C" {
     fn nat_rust_match_subject(matched: *const c_void) -> *mut c_void;
     fn nat_rust_string_length(string: *mut c_void) -> usize;
     fn nat_rust_match_capture_span(matched: *const c_void, index: usize, end: *mut isize) -> isize;
+    fn nat_rust_match_inputs_equal(left: *const c_void, right: *const c_void) -> bool;
+    fn nat_rust_match_hash_inputs(
+        env: *mut c_void, matched: *const c_void, regexp_digest: *mut i64,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
     fn nat_rust_lookup_capture_name(
         env: *mut c_void, matched: *const c_void, name: Value, missing_ok: bool,
         native_exception: *mut c_void, payload: *mut u64,
@@ -138,6 +143,57 @@ extern "C" {
     fn nat_rust_match_values_size_error(
         env: *mut c_void, size: usize, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
+}
+
+/// # Safety
+///
+/// Both pointers refer to live MatchData objects.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_match_equal(left: *const c_void, right: *const c_void) -> bool {
+    if left == right {
+        return true;
+    }
+    let count = unsafe { nat_rust_match_capture_count(left) };
+    if count != unsafe { nat_rust_match_capture_count(right) } || !unsafe { nat_rust_match_inputs_equal(left, right) } {
+        return false;
+    }
+    let mut index = 0;
+    while index < count {
+        let (mut left_end, mut right_end) = (0, 0);
+        let left_begin = unsafe { nat_rust_match_capture_span(left, index, &mut left_end) };
+        let right_begin = unsafe { nat_rust_match_capture_span(right, index, &mut right_end) };
+        if left_begin != right_begin || left_end != right_end {
+            return false;
+        }
+        index = index.wrapping_add(1);
+    }
+    true
+}
+
+/// # Safety
+///
+/// The caller supplies a live MatchData object, environment and outcome slots.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_match_hash(
+    env: *mut c_void, matched: *const c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut regexp_digest = 0;
+        let mut detail = 0;
+        let status = unsafe { nat_rust_match_hash_inputs(env, matched, &mut regexp_digest, native_exception, &mut detail) };
+        let subject_digest = read_outcome(status, detail)? as i64;
+        let count = unsafe { nat_rust_match_capture_count(matched) };
+        let mut digest = append_hash(append_hash(subject_digest, regexp_digest), count as i64);
+        let mut index = 0;
+        while index < count {
+            let mut end = 0;
+            let begin = unsafe { nat_rust_match_capture_span(matched, index, &mut end) };
+            digest = append_hash(append_hash(digest, begin as i64), end as i64);
+            index = index.wrapping_add(1);
+        }
+        box_hash(digest, native_exception)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 fn capture(matched: *const c_void, index: usize, native_exception: *mut c_void) -> RubyResult<Value> {

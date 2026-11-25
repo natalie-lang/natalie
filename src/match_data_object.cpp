@@ -196,10 +196,38 @@ Value MatchDataObject::deconstruct_keys(Env *env, Value keys) {
     return match_named_hash(env, this, keys, true);
 }
 
-bool MatchDataObject::eq(Env *env, Value other) const {
-    if (!other.is_match_data()) return false;
-    const auto other_md = other.as_match_data();
-    return string()->eq(env, other_md->string()) && regexp_object()->eq(env, other_md->regexp_object());
+extern "C" bool nat_rust_match_equal(const MatchDataObject *, const MatchDataObject *) noexcept;
+extern "C" Rust::Status nat_rust_match_hash(Env *, const MatchDataObject *, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" bool nat_rust_match_inputs_equal(const MatchDataObject *left, const MatchDataObject *right) noexcept {
+    auto *left_subject = left->string();
+    auto *right_subject = right->string();
+    auto left_regexp = left->regexp();
+    auto right_regexp = right->regexp();
+    return left_subject && right_subject && left_subject->eql(right_subject)
+        && !left_regexp.is_nil() && !right_regexp.is_nil()
+        && *left_regexp.as_regexp() == *right_regexp.as_regexp();
+}
+
+extern "C" Rust::Status nat_rust_match_hash_inputs(Env *env, const MatchDataObject *match, int64_t *regexp_digest, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto regexp = match->regexp();
+        *regexp_digest = regexp.is_nil() ? 0 : regexp.as_regexp()->hash(env).integer().to_nat_int_t();
+        auto *subject = match->string();
+        return subject ? HashKeyHandler<TM::String>::hash(subject->string()) : 0;
+    },
+        native_exception, payload);
+}
+
+bool MatchDataObject::eq(Env *, Value other) const {
+    return other.is_match_data() && nat_rust_match_equal(this, other.as_match_data());
+}
+
+Value MatchDataObject::hash(Env *env) const {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_match_hash(env, this, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value MatchDataObject::inspect(Env *env) {

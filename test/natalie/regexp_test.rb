@@ -1,6 +1,36 @@
 require_relative '../spec_helper'
 
 describe 'regexp' do
+  describe 'match equality and hashing' do
+    it 'distinguishes match positions and uses equal matches as the same hash key' do
+      first = /x/.match('xx')
+      last = /x/.match('xx', 1)
+      first.should_not == last
+      first.eql?(last).should == false
+
+      duplicate = first.dup
+      duplicate.hash.should == first.hash
+      equivalent = /x/n.match('xx'.b)
+      equivalent.eql?(first).should == true
+      equivalent.hash.should == first.hash
+      entries = { first => :first, last => :last }
+      entries[duplicate].should == :first
+      entries[equivalent].should == :first
+      entries[last].should == :last
+      entries.size.should == 2
+    end
+
+    it 'compares capture participation even when the full match spans agree' do
+      regexp = /\G(?<at_cursor>x)|(?<later>x)/
+      first = regexp.match('ax')
+      last = regexp.match('ax', 1)
+      first.offset(0).should == last.offset(0)
+      first.captures.should == [nil, 'x']
+      last.captures.should == ['x', nil]
+      first.should_not == last
+    end
+  end
+
   describe 'named capture hashes' do
     it 'keeps the last participating capture and nil entries with either key type' do
       matched = /(?<é>first)(?<é>second)?(?<missing>x)?/.match('first')
