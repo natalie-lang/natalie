@@ -382,26 +382,19 @@ enum class IntegerBits : uint8_t {
     Right,
     Length,
     Size,
+    All,
+    Any,
+    None,
+    Even,
+    Odd,
+    Zero,
 };
 
 extern "C" Rust::Status nat_rust_integer_bits(Env *, uint64_t, uint64_t, IntegerBits, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_integer_bitwise_native(uint64_t left, uint64_t right, IntegerBits operation, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_integer_from_words(const uint32_t *words, int count, bool negative, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
-        auto lhs = nat_llvm_unpack(left).integer();
-        if (operation == IntegerBits::Complement)
-            return nat_llvm_pack(~lhs);
-        auto rhs = nat_llvm_unpack(right).integer();
-        switch (operation) {
-        case IntegerBits::And:
-            return nat_llvm_pack(lhs & rhs);
-        case IntegerBits::Or:
-            return nat_llvm_pack(lhs | rhs);
-        case IntegerBits::Xor:
-            return nat_llvm_pack(lhs ^ rhs);
-        default:
-            NAT_UNREACHABLE();
-        }
+        return nat_llvm_pack(Integer(BigInt(words, count, negative)));
     },
         native_exception, payload);
 }
@@ -482,6 +475,12 @@ NAT_DEFINE_INTEGER_BITS(left_shift, 1, Left)
 NAT_DEFINE_INTEGER_BITS(right_shift, 1, Right)
 NAT_DEFINE_INTEGER_BITS(bit_length, 0, Length)
 NAT_DEFINE_INTEGER_BITS(size, 0, Size)
+NAT_DEFINE_INTEGER_BITS(allbits, 1, All)
+NAT_DEFINE_INTEGER_BITS(anybits, 1, Any)
+NAT_DEFINE_INTEGER_BITS(nobits, 1, None)
+NAT_DEFINE_INTEGER_BITS(even, 0, Even)
+NAT_DEFINE_INTEGER_BITS(odd, 0, Odd)
+NAT_DEFINE_INTEGER_BITS(zero, 0, Zero)
 
 #undef NAT_DEFINE_INTEGER_BITS
 

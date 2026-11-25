@@ -571,6 +571,9 @@ boundary.
 - Integer bit indexing reads limbs with two's-complement sign extension.
   Slicing uses the Rust shift and mask paths, clips negative offsets before
   shifting, and checks beginless ranges without constructing a mask.
+- Integer bit operations and mask predicates read signed words in Rust.
+  Predicates stop as soon as a word determines the answer. The bit
+  operations pass the resulting magnitude to the native Integer allocator.
 - Integer `gcd`, `lcm`, and `gcdlcm` share Euclid's algorithm in Rust,
   including the divisor used to normalize a Rational. Integer square root
   uses integer Newton iteration for fixnums and bignums.

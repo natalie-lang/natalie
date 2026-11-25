@@ -23,6 +23,17 @@ public:
         bigint_init(m_data);
     }
 
+    BigInt(const bigint_word *words, int count, bool negative)
+        : BigInt() {
+        count = bigint_raw_truncate(words, count);
+        if (!count)
+            return;
+        bigint_reserve(m_data, count);
+        memcpy(m_data->words, words, static_cast<size_t>(count) * sizeof(bigint_word));
+        m_data->size = count;
+        m_data->neg = negative;
+    }
+
     BigInt(int b)
         : Object { ObjectType::BigInt } {
         bigint_init(m_data);

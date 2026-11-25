@@ -259,12 +259,18 @@ enum IntegerBits {
     Right,
     Length,
     Size,
+    All,
+    Any,
+    None,
+    Even,
+    Odd,
+    Zero,
 }
 
 
 extern "C" {
-    fn nat_rust_integer_bitwise_native(
-        left: Value, right: Value, operation: IntegerBits, native_exception: *mut c_void, payload: *mut u64,
+    fn nat_rust_integer_from_words(
+        words: *const u32, count: c_int, negative: bool, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_integer_coercion_error(
         env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
@@ -287,6 +293,62 @@ extern "C" {
 
 fn is_integer(value: Value) -> bool {
     value.as_fixnum().is_some() || unsafe { nat_rust_value_is_integer(value) }
+}
+
+// Borrows an immutable magnitude until the operation finishes reading it.
+// Calls into Ruby and allocations that can run the collector happen outside that read.
+enum BitWords {
+    Fixnum(i64),
+    Magnitude { words: *const u32, count: usize, negative: bool, borrow: bool },
+}
+
+impl BitWords {
+    fn new(number: Value) -> Self {
+        if let Some(number) = number.as_fixnum() {
+            return Self::Fixnum(number);
+        }
+        let mut count = 0;
+        let mut negative = false;
+        let words = unsafe { nat_rust_bignum_words(number, &mut count, &mut negative) };
+        Self::Magnitude { words, count, negative, borrow: negative }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::Fixnum(_) => 2,
+            Self::Magnitude { count, .. } => *count,
+        }
+    }
+
+    fn extension(&self) -> u32 {
+        let negative = match self {
+            Self::Fixnum(number) => *number < 0,
+            Self::Magnitude { negative, .. } => *negative,
+        };
+        if negative { u32::MAX } else { 0 }
+    }
+
+    // Read in order from the least significant word so the borrow from
+    // magnitude minus one passes through lower zero words.
+    fn next_word(&mut self, index: usize) -> u32 {
+        match self {
+            Self::Fixnum(number) => {
+                if index == 0 { *number as u32 } else if index == 1 { (*number >> 32) as u32 } else { self.extension() }
+            }
+            Self::Magnitude { words, count, negative, borrow } => {
+                if index >= *count {
+                    return self.extension();
+                }
+                let word = unsafe { words.add(index).read() };
+                if !*negative {
+                    return word;
+                }
+                let (word, remaining_borrow) = word.overflowing_sub(u32::from(*borrow));
+                *borrow = remaining_borrow;
+                !word
+            }
+        }
+    }
 }
 
 impl IntegerBits {
@@ -315,17 +377,83 @@ impl IntegerBits {
             }
         }
 
-        if let (Some(left), Some(right)) = (left.as_fixnum(), right.as_fixnum()) {
-            let value = match self {
-                Self::And => left & right,
-                Self::Or => left | right,
-                Self::Xor => left ^ right,
-                _ => unsafe { abort() },
-            };
-            return Ok(Value::from_fixnum(value));
+        self.combine(env, left, right, native_exception)
+    }
+
+    fn apply(self, left: u64, right: u64) -> u64 {
+        match self {
+            Self::And => left & right,
+            Self::Or => left | right,
+            Self::Xor => left ^ right,
+            Self::Complement => !left,
+            _ => unsafe { abort() },
         }
-        let status = unsafe { nat_rust_integer_bitwise_native(left, right, self, native_exception, &mut detail) };
+    }
+
+    fn combine(self, env: *mut c_void, left: Value, right: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+        if let (Some(left), Some(right)) = (left.as_fixnum(), right.as_fixnum()) {
+            return Ok(Value::from_fixnum(self.apply(left as u64, right as u64) as i64));
+        }
+
+        let mut left_words = BitWords::new(left);
+        let mut right_words = BitWords::new(right);
+        let count = left_words.len().max(right_words.len());
+        // A negative result with all zero words needs one more magnitude word.
+        let capacity = count.wrapping_add(1);
+        if capacity > c_int::MAX as usize {
+            return integer_error(env, c"RangeError", c"integer bit width too big", native_exception);
+        }
+        let allocation = IntegerScratch(unsafe { malloc(capacity.wrapping_mul(size_of::<u32>())) }.cast());
+        if allocation.0.is_null() {
+            return integer_error(env, c"NoMemoryError", c"unable to allocate Integer words", native_exception);
+        }
+
+        let output = allocation.0.cast::<u32>();
+        let negative = self.apply(u64::from(left_words.extension()), u64::from(right_words.extension())) as u32 != 0;
+        let mut carry = negative;
+        let mut index = 0;
+        while index < count {
+            let mut word = self.apply(u64::from(left_words.next_word(index)), u64::from(right_words.next_word(index))) as u32;
+            if negative {
+                (word, carry) = (!word).overflowing_add(u32::from(carry));
+            }
+            unsafe { output.add(index).write(word) };
+            index = index.wrapping_add(1);
+        }
+        if carry {
+            unsafe { output.add(index).write(1) };
+            index = index.wrapping_add(1);
+        }
+        // Keep the tagged operands live through the raw word reads.
+        core::hint::black_box((left, right));
+        let mut detail = 0;
+        let status = unsafe { nat_rust_integer_from_words(output, index as c_int, negative, native_exception, &mut detail) };
         read_value_outcome(status, detail)
+    }
+
+    fn mask_test(self, value: Value, mask: Value) -> Value {
+        let needs_all_bits = matches!(self, Self::All);
+        let decisive = |word, mask| {
+            let intersection = word & mask;
+            if needs_all_bits { intersection != mask } else { intersection != 0 }
+        };
+        let found = match (value.as_fixnum(), mask.as_fixnum()) {
+            (Some(value), Some(mask)) => decisive(value as u64, mask as u64),
+            _ => {
+                let mut value_words = BitWords::new(value);
+                let mut mask_words = BitWords::new(mask);
+                let count = value_words.len().max(mask_words.len());
+                let mut index = 0;
+                let mut found = decisive(u64::from(value_words.extension()), u64::from(mask_words.extension()));
+                while !found && index < count {
+                    found = decisive(u64::from(value_words.next_word(index)), u64::from(mask_words.next_word(index)));
+                    index = index.wrapping_add(1);
+                }
+                core::hint::black_box((value, mask));
+                found
+            }
+        };
+        Value::from_bool(found == matches!(self, Self::Any))
     }
 
     fn width(self, value: Value) -> Value {
@@ -407,14 +535,13 @@ fn integer_bits(
         IntegerBits::And | IntegerBits::Or | IntegerBits::Xor => operation.binary(env, value, operand, native_exception),
         IntegerBits::Length | IntegerBits::Size => Ok(operation.width(value)),
         IntegerBits::Left | IntegerBits::Right => integer_shift(env, value, operand, matches!(operation, IntegerBits::Left), native_exception),
-        IntegerBits::Complement => {
-            if let Some(number) = value.as_fixnum() {
-                return Ok(Value::from_fixnum(!number));
-            }
-            let mut detail = 0;
-            let status = unsafe { nat_rust_integer_bitwise_native(value, Value::NIL, operation, native_exception, &mut detail) };
-            read_value_outcome(status, detail)
-        },
+        IntegerBits::Complement => operation.combine(env, value, Value::from_fixnum(0), native_exception),
+        IntegerBits::All | IntegerBits::Any | IntegerBits::None => {
+            let mask = integer_index(env, operand, native_exception)?;
+            Ok(operation.mask_test(value, mask))
+        }
+        IntegerBits::Even | IntegerBits::Odd => Ok(Value::from_bool(exponent_bit(value, 0) == matches!(operation, IntegerBits::Odd))),
+        IntegerBits::Zero => Ok(Value::from_bool(value.as_fixnum() == Some(0))),
     }
 }
 
@@ -1012,9 +1139,9 @@ extern "C" {
     ) -> Status;
 }
 
-struct IntegerTextAllocation(*mut u8);
+struct IntegerScratch(*mut u8);
 
-impl Drop for IntegerTextAllocation {
+impl Drop for IntegerScratch {
     fn drop(&mut self) {
         unsafe { free(self.0.cast()) };
     }
@@ -1141,7 +1268,7 @@ fn with_integer_text<T>(
     let Some(capacity) = text_capacity.checked_add(scratch_bytes) else {
         return integer_error(env, c"NoMemoryError", c"Integer string is too large", native_exception);
     };
-    let allocation = IntegerTextAllocation(unsafe { malloc(capacity) }.cast());
+    let allocation = IntegerScratch(unsafe { malloc(capacity) }.cast());
     if allocation.0.is_null() {
         return integer_error(env, c"NoMemoryError", c"unable to allocate Integer string", native_exception);
     }

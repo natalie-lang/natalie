@@ -22,9 +22,6 @@ public:
     IntegerMethods() = delete;
 
     static bool is_negative(const Integer self) { return self.is_negative(); }
-    static bool is_zero(const Integer self) { return self.is_zero(); }
-    static bool is_odd(const Integer self) { return self % 2 != 0; }
-    static bool is_even(const Integer self) { return !is_odd(self); }
 
     static Value from_size_t(Env *env, size_t number) {
         assert(number <= NAT_INT_MAX);
@@ -80,6 +77,12 @@ public:
     static Rust::Status times_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status upto_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status downto_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status allbits_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status anybits_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status nobits_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status even_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status odd_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status zero_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status bitwise_and_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status bitwise_or_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status bitwise_xor_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;

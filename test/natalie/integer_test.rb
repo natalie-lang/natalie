@@ -1,6 +1,33 @@
 require_relative '../spec_helper'
 
 describe 'integer' do
+  describe 'bit masks' do
+    it 'extends signs across words for bit operations and mask predicates' do
+      bit = 1 << 96
+      low_bits = bit - 1
+      (~low_bits).should == -bit
+      (-bit & low_bits).should == 0
+      (-bit | low_bits).should == -1
+      (-bit ^ low_bits).should == -1
+      (-bit).allbits?(-(bit << 1)).should == true
+      (-bit).allbits?(-(bit >> 1)).should == false
+      low_bits.nobits?(-bit).should == true
+      low_bits.anybits?(-bit).should == false
+    end
+
+    it 'coerces a private to_int once per mask test' do
+      calls = []
+      mask = Object.new
+      mask.define_singleton_method(:to_int) do
+        calls << :converted
+        1 << 95
+      end
+      mask.singleton_class.send(:private, :to_int)
+      (1 << 95).allbits?(mask).should == true
+      calls.should == [:converted]
+    end
+  end
+
   describe '#chr' do
     it 'coerces encoding names and creates UTF-8 bytes including NUL' do
       name = Object.new
