@@ -259,3 +259,274 @@ pub(crate) unsafe extern "C" fn nat_rust_utf8_next_grapheme_cluster(
 pub(crate) unsafe extern "C" fn nat_rust_utf8_decode(bytes: *const u8, length: usize) -> i64 {
     unsafe { utf8_decode(bytes, length) }
 }
+
+/// # Safety
+///
+/// Two bytes at `offset` are readable.
+unsafe fn utf16_unit(bytes: *const u8, offset: usize, big_endian: bool) -> u32 {
+    let first = unsafe { byte(bytes, offset) } as u32;
+    let second = unsafe { byte(bytes, offset.wrapping_add(1)) } as u32;
+    if big_endian { first << 8 | second } else { second << 8 | first }
+}
+
+fn is_high_surrogate(unit: u32) -> bool {
+    unit >= 0xD800 && unit <= 0xDBFF
+}
+
+fn is_low_surrogate(unit: u32) -> bool {
+    unit >= 0xDC00 && unit <= 0xDFFF
+}
+
+fn is_surrogate(unit: u32) -> bool {
+    unit >= 0xD800 && unit <= 0xDFFF
+}
+
+/// # Safety
+///
+/// The buffer holds `length` readable bytes.
+unsafe fn utf16_next_char(bytes: *const u8, length: usize, index: &mut usize, big_endian: bool) -> (bool, usize) {
+    let start = *index;
+    if start >= length {
+        return (true, 0);
+    }
+    if start.wrapping_add(1) >= length {
+        *index = start.wrapping_add(1);
+        return (false, 1);
+    }
+    let first = unsafe { utf16_unit(bytes, start, big_endian) };
+    *index = start.wrapping_add(2);
+    if !is_surrogate(first) {
+        return (true, 2);
+    }
+    if start.wrapping_add(3) >= length {
+        return (false, 2);
+    }
+    let second = unsafe { utf16_unit(bytes, start.wrapping_add(2), big_endian) };
+    if is_high_surrogate(first) && is_low_surrogate(second) {
+        *index = start.wrapping_add(4);
+        return (true, 4);
+    }
+    (false, 2)
+}
+
+/// # Safety
+///
+/// The buffer holds at least `*index` readable bytes.
+unsafe fn utf16_prev_char(bytes: *const u8, index: &mut usize, big_endian: bool) -> (bool, usize) {
+    let end = *index;
+    if end == 0 {
+        return (true, 0);
+    }
+    if end % 2 == 1 {
+        *index = end.wrapping_sub(1);
+        return (false, 1);
+    }
+    let last = unsafe { utf16_unit(bytes, end.wrapping_sub(2), big_endian) };
+    if !is_surrogate(last) {
+        *index = end.wrapping_sub(2);
+        return (true, 2);
+    }
+    if end < 4 {
+        *index = end.wrapping_sub(2);
+        return (false, 2);
+    }
+    let first = unsafe { utf16_unit(bytes, end.wrapping_sub(4), big_endian) };
+    if is_high_surrogate(first) && is_low_surrogate(last) {
+        *index = end.wrapping_sub(4);
+        return (true, 4);
+    }
+    *index = end.wrapping_sub(2);
+    (false, 2)
+}
+
+/// # Safety
+///
+/// The buffer holds `length` readable bytes.
+unsafe fn utf16_decode(bytes: *const u8, length: usize, big_endian: bool) -> i64 {
+    match length {
+        2 => (unsafe { utf16_unit(bytes, 0, big_endian) }) as i64,
+        4 => {
+            let high = unsafe { utf16_unit(bytes, 0, big_endian) } as i64;
+            let low = unsafe { utf16_unit(bytes, 2, big_endian) } as i64;
+            (high.wrapping_sub(0xD800) << 10).wrapping_add(low.wrapping_sub(0xDC00)).wrapping_add(0x10000)
+        }
+        _ => -1,
+    }
+}
+
+/// # Safety
+///
+/// Four bytes are readable.
+unsafe fn utf32_decode(bytes: *const u8, big_endian: bool) -> i64 {
+    let at = |offset| (unsafe { byte(bytes, offset) }) as u32;
+    let value = if big_endian {
+        at(0) << 24 | at(1) << 16 | at(2) << 8 | at(3)
+    } else {
+        at(3) << 24 | at(2) << 16 | at(1) << 8 | at(0)
+    };
+    // A value above i32::MAX reads as negative, which marks it invalid.
+    value as i32 as i64
+}
+
+fn valid_unicode(codepoint: i64) -> bool {
+    codepoint >= 0 && codepoint <= 0x10FFFF && !(codepoint >= 0xD800 && codepoint <= 0xDFFF)
+}
+
+/// # Safety
+///
+/// The buffer holds `length` readable bytes.
+unsafe fn utf32_next_char(bytes: *const u8, length: usize, index: &mut usize, big_endian: bool) -> (bool, usize) {
+    let start = *index;
+    if start >= length {
+        return (true, 0);
+    }
+    if start.wrapping_add(4) > length {
+        *index = length;
+        return (false, length.wrapping_sub(start));
+    }
+    *index = start.wrapping_add(4);
+    (valid_unicode(unsafe { utf32_decode(bytes.wrapping_add(start), big_endian) }), 4)
+}
+
+/// # Safety
+///
+/// The buffer holds at least `*index` readable bytes.
+unsafe fn utf32_prev_char(bytes: *const u8, index: &mut usize, big_endian: bool) -> (bool, usize) {
+    let end = *index;
+    if end == 0 {
+        return (true, 0);
+    }
+    if end < 4 {
+        *index = 0;
+        return (false, end);
+    }
+    *index = end.wrapping_sub(4);
+    (valid_unicode(unsafe { utf32_decode(bytes.wrapping_add(*index), big_endian) }), 4)
+}
+
+/// Write a codepoint as UTF-16 or UTF-32 and return the byte count. Zero
+/// means UTF-16 cannot represent the codepoint.
+///
+/// # Safety
+///
+/// The output has room for four bytes.
+unsafe fn wide_encode(codepoint: i64, unit: u8, big_endian: bool, output: *mut u8) -> usize {
+    let write_unit = |offset: usize, value: i64, width: usize| {
+        let mut position = 0;
+        while position < width {
+            let shift = if big_endian { width.wrapping_sub(1).wrapping_sub(position) } else { position };
+            let part = match shift {
+                0 => value,
+                1 => value >> 8,
+                2 => value >> 16,
+                _ => value >> 24,
+            };
+            unsafe { output.wrapping_add(offset.wrapping_add(position)).write(part as u8) };
+            position = position.wrapping_add(1);
+        }
+    };
+    if unit == 4 {
+        // The high byte is always zero for codepoints Ruby can encode.
+        write_unit(0, codepoint & 0xFF_FFFF, 4);
+        return 4;
+    }
+    if codepoint <= 0xFFFF {
+        write_unit(0, codepoint, 2);
+        return 2;
+    }
+    if codepoint > 0x10FFFF {
+        return 0;
+    }
+    let offset = codepoint.wrapping_sub(0x10000);
+    write_unit(0, (offset >> 10).wrapping_add(0xD800), 2);
+    write_unit(2, (offset & 0x3FF).wrapping_add(0xDC00), 2);
+    4
+}
+
+/// # Safety
+///
+/// The buffer holds `length` readable bytes. The outputs are writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_wide_next_char(
+    bytes: *const u8, length: usize, index: *mut usize, unit: u8, big_endian: bool, size: *mut usize,
+) -> bool {
+    let index = unsafe { &mut *index };
+    let (valid, count) = if unit == 4 {
+        unsafe { utf32_next_char(bytes, length, index, big_endian) }
+    } else {
+        unsafe { utf16_next_char(bytes, length, index, big_endian) }
+    };
+    unsafe { size.write(count) };
+    valid
+}
+
+/// # Safety
+///
+/// The buffer holds at least `*index` readable bytes. The outputs are writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_wide_prev_char(
+    bytes: *const u8, index: *mut usize, unit: u8, big_endian: bool, size: *mut usize,
+) -> bool {
+    let index = unsafe { &mut *index };
+    let (valid, count) = if unit == 4 {
+        unsafe { utf32_prev_char(bytes, index, big_endian) }
+    } else {
+        unsafe { utf16_prev_char(bytes, index, big_endian) }
+    };
+    unsafe { size.write(count) };
+    valid
+}
+
+/// # Safety
+///
+/// The buffer holds `length` readable bytes.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_wide_decode(bytes: *const u8, length: usize, unit: u8, big_endian: bool) -> i64 {
+    if unit == 4 {
+        return if length == 4 { unsafe { utf32_decode(bytes, big_endian) } } else { -1 };
+    }
+    unsafe { utf16_decode(bytes, length, big_endian) }
+}
+
+/// # Safety
+///
+/// The output has room for four bytes.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_wide_encode(codepoint: i64, unit: u8, big_endian: bool, output: *mut u8) -> usize {
+    unsafe { wide_encode(codepoint, unit, big_endian, output) }
+}
+
+/// # Safety
+///
+/// The buffer holds `length` readable bytes.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_wide_expected_byte_count(
+    bytes: *const u8, length: usize, index: usize, unit: u8, big_endian: bool,
+) -> i32 {
+    if unit == 4 {
+        return 4;
+    }
+    if index.wrapping_add(1) >= length {
+        return 2;
+    }
+    if is_high_surrogate(unsafe { utf16_unit(bytes, index, big_endian) }) { 4 } else { 2 }
+}
+
+/// # Safety
+///
+/// The buffer holds `length` readable bytes.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_wide_is_char_boundary(
+    bytes: *const u8, length: usize, offset: usize, unit: u8, big_endian: bool,
+) -> bool {
+    if unit == 4 {
+        return offset % 4 == 0;
+    }
+    if offset == 0 || offset >= length {
+        return true;
+    }
+    if offset % 2 != 0 || offset.wrapping_add(2) > length {
+        return false;
+    }
+    !is_low_surrogate(unsafe { utf16_unit(bytes, offset, big_endian) })
+}

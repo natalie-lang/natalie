@@ -846,3 +846,18 @@ describe 'encodings' do
     end
   end
 end
+
+describe 'UTF-16 and UTF-32 character boundaries' do
+  it 'treats a lone surrogate as one invalid code unit in either byte order' do
+    "\x00\xD8".b.force_encoding('UTF-16LE').chop.bytes.should == []
+    "\xD8\x00".b.force_encoding('UTF-16BE').chop.bytes.should == []
+    "A\x00\x00\xD8".b.force_encoding('UTF-16LE').chop.bytes.should == [65, 0]
+    "\x00A\xD8\x00".b.force_encoding('UTF-16BE').chop.bytes.should == [0, 65]
+  end
+
+  it 'reverses surrogate pairs and four-byte units as single characters' do
+    %w[UTF-16LE UTF-16BE UTF-32LE UTF-32BE].each do |encoding|
+      'a😀b'.encode(encoding).reverse.encode('UTF-8').should == 'b😀a'
+    end
+  end
+end

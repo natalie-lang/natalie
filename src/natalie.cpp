@@ -210,20 +210,20 @@ Env *build_top_env() {
     Encoding->const_set("UTF_8"_s, EncodingUTF8);
     Encoding->const_set("CP65001"_s, EncodingUTF8);
 
-    Value EncodingUTF16LE = new Utf16LeEncodingObject {};
+    Value EncodingUTF16LE = new WideUnicodeEncodingObject { Encoding::UTF_16LE, { "UTF-16LE" }, 2, false };
     Encoding->const_set("UTF_16LE"_s, EncodingUTF16LE);
 
-    Value EncodingUTF16BE = new Utf16BeEncodingObject {};
+    Value EncodingUTF16BE = new WideUnicodeEncodingObject { Encoding::UTF_16BE, { "UTF-16BE" }, 2, true };
     Encoding->const_set("UTF_16BE"_s, EncodingUTF16BE);
 
     Value EncodingUTF16 = new Utf16EncodingObject {};
     Encoding->const_set("UTF_16"_s, EncodingUTF16);
 
-    Value EncodingUTF32LE = new Utf32LeEncodingObject {};
+    Value EncodingUTF32LE = new WideUnicodeEncodingObject { Encoding::UTF_32LE, { "UTF-32LE", "UCS-4LE" }, 4, false };
     Encoding->const_set("UTF_32LE"_s, EncodingUTF32LE);
     Encoding->const_set("UCS_4LE"_s, EncodingUTF32LE);
 
-    Value EncodingUTF32BE = new Utf32BeEncodingObject {};
+    Value EncodingUTF32BE = new WideUnicodeEncodingObject { Encoding::UTF_32BE, { "UTF-32BE", "UCS-4BE" }, 4, true };
     Encoding->const_set("UTF_32BE"_s, EncodingUTF32BE);
     Encoding->const_set("UCS_4BE"_s, EncodingUTF32BE);
 

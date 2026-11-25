@@ -718,6 +718,9 @@ boundary.
   operations run there, and the C++ encoding object delegates to them. An
   invalid sequence advances by the bytes read for codepoints and by one byte
   for character iteration.
+- UTF-16 and UTF-32 in both byte orders share one C++
+  `WideUnicodeEncodingObject` that passes its unit size and byte order to the
+  Rust codec in `src/encoding.rs`. A lone surrogate is one invalid code unit.
 - `src/encoding/single_byte.rs` holds the Unicode tables for single-byte
   encodings, keyed by the native `Encoding` number. One C++
   `SingleByteEncodingObject` class serves every single-byte encoding except
