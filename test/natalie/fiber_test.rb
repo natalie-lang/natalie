@@ -47,6 +47,30 @@ describe 'Fiber' do
     f.resume.should == 'hi from f2'
   end
 
+  it 'forwards a large argument frame after collection while suspended' do
+    receiver =
+      Class
+        .new do
+          def relay(...)
+            Fiber.yield :paused
+            receive(...)
+          end
+
+          def receive(*values, **keywords)
+            [values, keywords]
+          end
+        end
+        .new
+
+    fiber = Fiber.new { receiver.relay(*Array.new(256) { |index| "value #{index}" }, marker: +'kept') }
+
+    fiber.resume.should == :paused
+    GC.start
+    values, keywords = fiber.resume
+    values.should == Array.new(256) { |index| "value #{index}" }
+    keywords.should == { marker: 'kept' }
+  end
+
   it 'raises an error when attempting to yield from the main fiber' do
     -> { Fiber.yield 'foo' }.should raise_error(
                  FiberError,

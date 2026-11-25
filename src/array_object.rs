@@ -1288,6 +1288,11 @@ impl ArrayHandle {
         unsafe { (*self.storage).len() }
     }
 
+    /// The destination is an exclusively borrowed argument stack.
+    pub(crate) unsafe fn copy_arguments_to(&self, destination: *mut ArrayStorage, count: usize) {
+        unsafe { crate::array_storage::nat_rust_array_storage_append(destination, self.storage, 0, count) };
+    }
+
     pub(crate) fn get(&self, index: usize) -> Option<Value> {
         unsafe { (*self.storage).get(index) }
     }

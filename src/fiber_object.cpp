@@ -38,7 +38,7 @@ namespace Natalie {
 #define FINISH_SWITCH_FIBER(from_fiber, to_fiber)
 #endif
 
-thread_local TM::Vector<Value> *tl_current_arg_stack = nullptr;
+thread_local ArrayStorage *tl_current_arg_stack = nullptr;
 
 FiberObject *FiberObject::initialize(Env *env, Optional<Value> blocking_kwarg, Optional<Value> storage_kwarg, Block *block) {
     assert(this != FiberObject::main()); // can never be main fiber
@@ -298,12 +298,11 @@ void FiberObject::swap_to_previous(Env *env, size_t arg_size, Value *arg_data) {
 }
 
 extern "C" Rust::Status nat_rust_trace_fiber_match_scopes(const Rust::FiberMatchScopes *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_trace_array_storage(const ArrayStorage *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
 void FiberObject::visit_children(Visitor &visitor) const {
     Object::visit_children(visitor);
     for (auto arg : m_args)
-        visitor.visit(arg);
-    for (auto arg : m_args_stack)
         visitor.visit(arg);
     visitor.visit(m_previous_fiber);
     visitor.visit(m_error);
@@ -313,6 +312,8 @@ void FiberObject::visit_children(Visitor &visitor) const {
     visitor.visit(m_thread_storage);
     std::exception_ptr exception;
     uint64_t payload = 0;
+    const auto args_status = nat_rust_trace_array_storage(&m_args_stack, &visitor, &exception, &payload);
+    Rust::unwrap(args_status, payload, exception);
     const auto status = nat_rust_trace_fiber_match_scopes(&m_match_scopes, &visitor, &exception, &payload);
     Rust::unwrap(status, payload, exception);
     visit_children_from_stack(visitor);

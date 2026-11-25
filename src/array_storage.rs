@@ -816,6 +816,27 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_append(
     storage.size = new_size;
 }
 
+/// The source is a contiguous range of live values. When it points inside
+/// the destination, retain its offset across any allocation.
+pub(crate) unsafe fn append_values(storage: *mut ArrayStorage, source: *const Value, count: usize) {
+    if count == 0 {
+        return;
+    }
+    let offset = source.addr().wrapping_sub(unsafe { (*storage).data.addr() });
+    let size = unsafe { (*storage).size };
+    if offset < byte_len(size) {
+        const VALUE_SHIFT: u32 = size_of::<Value>().trailing_zeros();
+        unsafe { nat_rust_array_storage_append(storage, storage, offset >> VALUE_SHIFT, count) };
+        return;
+    }
+
+    let storage = unsafe { &mut *storage };
+    let new_size = size.wrapping_add(count);
+    storage.grow(new_size);
+    unsafe { memcpy(storage.data.add(size).cast(), source.cast(), byte_len(count)) };
+    storage.size = new_size;
+}
+
 /// # Safety
 /// The buffers must be live and distinct. The destination must be exclusively
 /// accessible, and the source must not change during the copy.

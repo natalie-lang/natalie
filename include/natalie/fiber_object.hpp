@@ -40,7 +40,6 @@ namespace Rust {
 
 extern "C" void nat_rust_drop_fiber_match_scopes(Rust::FiberMatchScopes *) noexcept;
 
-extern thread_local Vector<Value> *tl_current_arg_stack;
 struct RecursionFrame;
 
 class FiberObject : public Object {
@@ -177,7 +176,7 @@ private:
     friend Args;
     friend ThreadObject;
 
-    TM::Vector<Value> m_args_stack { 100 };
+    ArrayStorage m_args_stack { 100 };
     Block *m_block { nullptr };
     bool m_blocking { false };
     HashObject *m_storage { nullptr };

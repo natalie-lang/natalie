@@ -45,35 +45,55 @@ static Rust::ArgsCursor make_cursor(size_t start, size_t size, bool has_keyword_
     return { start, size, keyword_index };
 }
 
+extern "C" void nat_rust_append_arguments(ArrayStorage *, const Rust::ArgsSource *, size_t) noexcept;
+
+extern "C" Rust::Status nat_rust_push_args(size_t count, const Rust::ArgsSource *source, size_t *start, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    *start = tl_current_arg_stack->size();
+    return Rust::capture_status([&] {
+        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+        nat_rust_append_arguments(tl_current_arg_stack, source, count);
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+extern "C" void nat_rust_pop_args(size_t start) noexcept {
+    tl_current_arg_stack->set_size(start);
+}
+
+Args::Args()
+    : m_cursor { make_cursor(tl_current_arg_stack->size(), 0, false) } { }
+
+Args::~Args() {
+    if (m_owns_stack_frame)
+        nat_rust_pop_args(m_args_original_start_index);
+}
+
 Args::Args(size_t size, const Value *data, bool has_keyword_hash)
     : m_cursor { make_cursor(tl_current_arg_stack->size(), size, has_keyword_hash) } {
-    for (size_t i = 0; i < size; i++)
-        tl_current_arg_stack->push(data[i]);
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    const Rust::ArgsSource source { Rust::ArgsSource::Kind::Tagged, data };
+    nat_rust_append_arguments(tl_current_arg_stack, &source, size);
 }
 
 Args::Args(const TM::Vector<Value> &vec, bool has_keyword_hash)
-    : m_cursor { make_cursor(tl_current_arg_stack->size(), vec.size(), has_keyword_hash) } {
-    for (auto arg : vec)
-        tl_current_arg_stack->push(arg);
-}
+    : Args { vec.size(), vec.data(), has_keyword_hash } { }
 
 Args::Args(ArrayObject *array, bool has_keyword_hash)
-    : m_cursor { make_cursor(tl_current_arg_stack->size(), array->size(), has_keyword_hash) } {
-    for (Value arg : *array)
-        tl_current_arg_stack->push(arg);
+    : Args {} {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    const Rust::ArgsSource source { Rust::ArgsSource::Kind::Array, array };
+    const auto size = array->size();
+    nat_rust_append_arguments(tl_current_arg_stack, &source, size);
+    m_cursor = make_cursor(m_cursor.start, size, has_keyword_hash);
+    m_args_original_size = size;
 }
 
 Args::Args(std::initializer_list<Value> args, bool has_keyword_hash)
-    : m_cursor { make_cursor(tl_current_arg_stack->size(), args.size(), has_keyword_hash) } {
-    for (auto arg : args)
-        tl_current_arg_stack->push(arg);
-}
+    : Args { args.size(), args.begin(), has_keyword_hash } { }
 
 Args::Args(Args &other)
-    : m_cursor { tl_current_arg_stack->size(), other.m_cursor.len, other.m_cursor.keyword_index } {
-    for (size_t i = 0; i < other.size(); i++)
-        tl_current_arg_stack->push(other[i]);
-}
+    : Args { other.size(), other.data(), other.has_keyword_hash() } { }
 
 Args::Args(BorrowedStackFrame, size_t start, size_t size, bool has_keyword_hash)
     : m_cursor { make_cursor(start, size, has_keyword_hash) }

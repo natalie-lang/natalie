@@ -121,16 +121,19 @@ boundary.
 - Keep raw pointer operations in small ABI adapters and document the caller's
   responsibility for handle lifetimes and writable output storage. Reuse the
   Rust block wrapper to pass positional arguments as a slice. Rust owns the
-  argument frame and restores its starting offset with `Drop`. The bridge
-  copies values onto the current fiber's traced argument stack and gives the
-  C++ invocation a borrowed view. LLVM sends, yields, and `super` use the same
-  frame for fixed, splatted, and forwarded arguments. Forwarding reads from
-  stack offsets so copying stays valid when appending grows the buffer.
+  argument frame and restores its starting offset with `Drop`. Each fiber's
+  argument stack uses Rust's tagged value buffer, including growth, bulk
+  copying, and tracing. The bridge supplies the active fiber and locks
+  append operations against collection. LLVM sends, yields, and `super` use
+  the same frame for fixed, splatted, and forwarded arguments. Forwarding
+  reads from stack offsets so copying stays valid when appending grows the
+  buffer.
   Rust advances the live argument cursor for positional and keyword removal.
   Rust also validates optional lookup against the live range and stack length.
   The original range remains available for implicit `super`.
 - Rust decides how block arguments are unpacked, truncated, and padded.
-  The bridge performs Ruby array conversion and storage operations.
+  It converts destructured arguments with `to_ary`. The bridge supplies
+  stack values and applies the final resize to the private argument array.
 - The Ruby compiler emits the block `redo` destination after parameter
   binding. Rust recognizes the checked jump after protected regions run
   their handlers. The bridge supplies the invocation environment and fiber

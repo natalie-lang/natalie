@@ -214,45 +214,6 @@ extern "C" Status nat_rust_append_symbol(ArrayObject *result, SymbolObject *name
         native_exception, payload);
 }
 
-extern "C" Status nat_rust_push_args(size_t count, const ArgsSource *source, size_t *start, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    auto &stack = *tl_current_arg_stack;
-    *start = stack.size();
-    return capture_status([&] {
-        switch (source->kind) {
-        case ArgsSource::Kind::Tagged: {
-            auto values = static_cast<const uint64_t *>(source->data);
-            for (size_t i = 0; i < count; ++i)
-                stack.push(nat_llvm_unpack(values[i]));
-            break;
-        }
-        case ArgsSource::Kind::Array: {
-            auto array = static_cast<const ArrayObject *>(source->data);
-            for (size_t i = 0; i < count; ++i)
-                stack.push(array->at(i));
-            break;
-        }
-        case ArgsSource::Kind::Stack:
-        case ArgsSource::Kind::PrefixedStack:
-            if (source->kind == ArgsSource::Kind::PrefixedStack) {
-                stack.push(nat_llvm_unpack(*static_cast<const uint64_t *>(source->data)));
-                --count;
-            }
-            for (size_t i = 0; i < count; ++i) {
-                // Appending may relocate the backing buffer.
-                auto value = stack[source->offset + i];
-                stack.push(value);
-            }
-            break;
-        }
-        return Status::Ok;
-    },
-        native_exception, payload);
-}
-
-extern "C" void nat_rust_pop_args(size_t start) noexcept {
-    tl_current_arg_stack->set_size(start);
-}
-
 extern "C" Status nat_rust_yield(Env *env, Block *block, size_t start, size_t count, uint64_t receiver, bool has_receiver, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return capture_status([&] {
         auto args = Args::borrow_stack_frame(start, count);

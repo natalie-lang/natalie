@@ -13,12 +13,13 @@ namespace Natalie {
 using namespace TM;
 
 class ArrayObject;
+class ArrayStorage;
 class Env;
 class HashObject;
 class SymbolObject;
 class Value;
 
-extern thread_local Vector<Value> *tl_current_arg_stack;
+extern thread_local ArrayStorage *tl_current_arg_stack;
 
 namespace Rust {
     // Keep this layout in sync with ArgsCursor in src/args.rs.
@@ -31,7 +32,7 @@ namespace Rust {
 
 class Args {
 public:
-    Args() { }
+    Args();
     Args(size_t size, const Value *data, bool has_keyword_hash = false);
     Args(const TM::Vector<Value> &vec, bool has_keyword_hash = false);
     Args(ArrayObject *array, bool has_keyword_hash = false);
@@ -49,10 +50,7 @@ public:
         other.m_cursor.keyword_index = -1;
     }
 
-    ~Args() {
-        if (m_owns_stack_frame)
-            tl_current_arg_stack->set_size(m_args_original_start_index);
-    }
+    ~Args();
 
     Args &operator=(const Args &other) = delete;
 
@@ -129,7 +127,7 @@ private:
 
     String argc_error_suffix(const Vector<String> &keywords) const;
 
-    Rust::ArgsCursor m_cursor { tl_current_arg_stack->size(), 0, -1 };
+    Rust::ArgsCursor m_cursor;
     size_t m_args_original_start_index { m_cursor.start };
     size_t m_args_original_size { m_cursor.len };
     bool m_owns_stack_frame { true };

@@ -1,4 +1,8 @@
-use crate::{array_object::destructure_array, read_outcome, write_outcome, write_value_outcome, RubyResult, Status, Value};
+use crate::{
+    array_object::{destructure_array, ArrayHandle},
+    array_storage::{append_values, nat_rust_array_storage_append, ArrayStorage},
+    read_outcome, write_outcome, write_value_outcome, RubyResult, Status, Value,
+};
 use core::{ffi::c_void, marker::PhantomData};
 
 extern "C" {
@@ -307,10 +311,20 @@ type FrameCallback = unsafe extern "C" fn(
     *mut u64,
 ) -> Status;
 
-// The native bridge reads these sources while appending to the fiber stack.
+#[repr(u32)]
+#[derive(Clone, Copy)]
+#[allow(dead_code)] // The LLVM bridge supplies Array sources.
+enum ArgsSourceKind {
+    Tagged,
+    Array,
+    Stack,
+    PrefixedStack,
+}
+
+// Keep the source layout and tags in sync with rust_runtime.hpp.
 #[repr(C)]
 pub(crate) struct ArgsSource {
-    kind: u32,
+    kind: ArgsSourceKind,
     data: *const c_void,
     offset: usize,
 }
@@ -318,10 +332,35 @@ pub(crate) struct ArgsSource {
 impl ArgsSource {
     pub(crate) fn tagged(values: &[Value]) -> Self {
         Self {
-            kind: 0,
+            kind: ArgsSourceKind::Tagged,
             data: values.as_ptr().cast(),
             offset: 0,
         }
+    }
+}
+
+/// # Safety
+///
+/// The bridge holds the GC lock. The stack and source stay live for the
+/// entire copy and describe initialized values.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_append_arguments(stack: *mut ArrayStorage, source: &ArgsSource, count: usize) {
+    match source.kind {
+        ArgsSourceKind::Tagged => unsafe { append_values(stack, source.data.cast(), count) },
+        ArgsSourceKind::Array => {
+            let array = Value::from_bits(source.data as u64);
+            if let Some(array) = ArrayHandle::from_value(array) {
+                unsafe { array.copy_arguments_to(stack, count) };
+            }
+        }
+        ArgsSourceKind::Stack => unsafe {
+            nat_rust_array_storage_append(stack, stack, source.offset, count);
+        },
+        ArgsSourceKind::PrefixedStack => unsafe {
+            let prefix = source.data.cast::<Value>().read();
+            (*stack).push(prefix);
+            nat_rust_array_storage_append(stack, stack, source.offset, count.wrapping_sub(1));
+        },
     }
 }
 
@@ -381,9 +420,9 @@ impl Args {
         offset: usize, len: usize, has_keywords: bool, prefix: Option<Value>, native_exception: *mut c_void,
     ) -> RubyResult<Self> {
         let source = if let Some(first) = prefix.as_ref() {
-            ArgsSource { kind: 3, data: (first as *const Value).cast(), offset }
+            ArgsSource { kind: ArgsSourceKind::PrefixedStack, data: (first as *const Value).cast(), offset }
         } else {
-            ArgsSource { kind: 2, data: core::ptr::null(), offset }
+            ArgsSource { kind: ArgsSourceKind::Stack, data: core::ptr::null(), offset }
         };
         unsafe { Self::push(&source, len.wrapping_add(usize::from(prefix.is_some())), has_keywords, native_exception) }
     }
