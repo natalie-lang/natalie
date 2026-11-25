@@ -3,7 +3,7 @@ use crate::{
     env::{nat_rust_env_propagate_last_match, nat_rust_env_set_last_match},
     hash_object::nat_rust_hash_ref,
     match_data_object::{capture, last_capture, lookup_capture, nat_rust_match_named_count, nat_rust_match_subject, surrounding_capture},
-    regexp_object::{is_empty_pattern, match_at_byte_offset, match_at_start, nat_rust_regexp_quote, nat_rust_regexp_quote_character,
+    regexp_object::{is_empty_pattern, match_at_byte_offset, match_at_start, nat_rust_regexp_ascii_compatible, nat_rust_regexp_quote, nat_rust_regexp_quote_character,
         nat_rust_regexp_quote_uses_ascii_bytes, regexp_match, MatchOperation, SearchRegion},
     instance_variables::allocate, nat_rust_visit_cell, object::nat_rust_value_is_frozen, read_outcome,
     read_value_outcome, write_outcome, write_value_outcome, Block, RubyResult, Status, Value,
@@ -599,6 +599,218 @@ fn find_bytes(bytes: *const u8, length: usize, needle: *const u8, width: usize, 
     (!found.is_null()).then(|| (found as usize).wrapping_sub(bytes as usize))
 }
 
+extern "C" {
+    fn nat_rust_string_line_enumerator(
+        env: *mut c_void, string: *mut c_void, separator: Value, supplied: bool, chomp: Value,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_encode_line_separator(
+        env: *mut c_void, separator: Value, encoding: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_line_break_character(
+        encoding: *mut c_void, carriage_return: bool, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+fn find_line_break(
+    string: *mut c_void, length: usize, separator: *mut c_void, width: usize, mut start: usize,
+) -> Option<usize> {
+    let bytes = unsafe { nat_rust_string_bytes(string) };
+    let needle = unsafe { nat_rust_string_bytes(separator) };
+    while start < length {
+        let found = find_bytes(bytes, length, needle, width, start)?;
+        if unsafe { nat_rust_string_char_boundary(string, found) } {
+            return Some(found);
+        }
+        start = found.wrapping_add(1);
+    }
+    None
+}
+
+struct LineBreak {
+    string: *mut c_void,
+    width: usize,
+}
+
+impl LineBreak {
+    fn encoded(encoding: *mut c_void, cr: bool, native_exception: *mut c_void) -> RubyResult<Self> {
+        let mut detail = 0;
+        let status = unsafe { nat_rust_line_break_character(encoding, cr, native_exception, &mut detail) };
+        let string = read_value_outcome(status, detail)?.to_bits() as *mut c_void;
+        Ok(Self { string, width: unsafe { nat_rust_string_length(string) } })
+    }
+
+    fn at(&self, string: *mut c_void, length: usize, start: usize) -> bool {
+        start <= length && self.width <= length.wrapping_sub(start) && unsafe {
+            memcmp(nat_rust_string_bytes(string).add(start).cast(), nat_rust_string_bytes(self.string).cast(), self.width) == 0
+        }
+    }
+}
+
+fn line_break_end(
+    string: *mut c_void, length: usize, mut start: usize, lf: &LineBreak, cr: &LineBreak,
+) -> Option<usize> {
+    if cr.at(string, length, start) {
+        start = start.wrapping_add(cr.width);
+    }
+    lf.at(string, length, start).then(|| start.wrapping_add(lf.width))
+}
+
+fn emit_line(destination: &mut IterationDestination, piece: Value, native_exception: *mut c_void) -> RubyResult<()> {
+    match destination {
+        IterationDestination::Block(block) => {
+            block.run(&[piece])?;
+        }
+        IterationDestination::Array(array) => {
+            let mut detail = 0;
+            let status = unsafe { nat_rust_collect_array_element(*array, piece, native_exception, &mut detail) };
+            read_outcome(status, detail)?;
+        }
+    }
+    Ok(())
+}
+
+fn paragraph_lines(
+    destination: &mut IterationDestination, string: *mut c_void, length: usize, chomp: bool,
+    native_exception: *mut c_void,
+) -> RubyResult<()> {
+    let encoding = unsafe { nat_rust_string_encoding(string) };
+    let lf = LineBreak::encoded(encoding, false, native_exception)?;
+    let cr = LineBreak::encoded(encoding, true, native_exception)?;
+    let mut start = 0;
+    let mut search = 0;
+    while let Some(first_lf) = find_line_break(string, length, lf.string, lf.width, search) {
+        let next = first_lf.wrapping_add(lf.width);
+        let Some(second_end) = line_break_end(string, length, next, &lf, &cr) else {
+            search = next;
+            continue;
+        };
+        let end = if chomp {
+            // Paragraph scanning consumes consecutive carriage returns in
+            // pairs. Only an unpaired CR joins the next LF.
+            let mut before = first_lf;
+            let mut unpaired = false;
+            while before.wrapping_sub(start) >= cr.width
+                && cr.at(string, length, before.wrapping_sub(cr.width)) {
+                before = before.wrapping_sub(cr.width);
+                unpaired = !unpaired;
+            }
+            if unpaired { first_lf.wrapping_sub(cr.width) } else { first_lf }
+        } else {
+            second_end
+        };
+        let piece = copy_string_span(string, start, end.wrapping_sub(start), native_exception)?;
+        emit_line(destination, piece, native_exception)?;
+        start = second_end;
+        while let Some(end) = line_break_end(string, length, start, &lf, &cr) {
+            start = end;
+        }
+        search = start;
+    }
+    if start < length {
+        let piece = copy_string_span(string, start, length.wrapping_sub(start), native_exception)?;
+        emit_line(destination, piece, native_exception)?;
+    }
+    Ok(())
+}
+
+fn literal_lines(
+    destination: &mut IterationDestination, string: *mut c_void, length: usize, separator: *mut c_void,
+    width: usize, chomp: bool, cr: Option<LineBreak>, native_exception: *mut c_void,
+) -> RubyResult<()> {
+    let mut start = 0;
+    while width != 0 && start < length && unsafe { nat_rust_string_length(separator) } >= width {
+        // Ruby retains the width of the separator, but callbacks can replace
+        // its contents. Read its live buffer for each search.
+        let Some(found) = find_line_break(string, length, separator, width, start) else { break };
+        let next = found.wrapping_add(width);
+        let mut end = if chomp { found } else { next };
+        if let Some(cr) = &cr {
+            let mut offset = found;
+            let ends_in_lf = unsafe { nat_rust_regexp_quote_character(string, &mut offset) == LF as c_int } && offset == next;
+            if !ends_in_lf {
+                end = next;
+            } else if found.wrapping_sub(start) >= cr.width && cr.at(string, length, found.wrapping_sub(cr.width)) {
+                end = found.wrapping_sub(cr.width);
+            }
+        }
+        let piece = copy_string_span(string, start, end.wrapping_sub(start), native_exception)?;
+        emit_line(destination, piece, native_exception)?;
+        start = next;
+    }
+    if start < length {
+        let piece = copy_string_span(string, start, length.wrapping_sub(start), native_exception)?;
+        emit_line(destination, piece, native_exception)?;
+    }
+    Ok(())
+}
+
+/// # Safety
+///
+/// The native caller keeps the receiver, arguments, optional block, and
+/// environment live across Ruby calls. Both outcome slots must be writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_string_lines(
+    env: *mut c_void, receiver: *mut c_void, argument: Value, supplied: bool, chomp: Value,
+    block: *mut c_void, collect: bool, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut detail = 0;
+        if block.is_null() && !collect {
+            let status = unsafe {
+                nat_rust_string_line_enumerator(env, receiver, argument, supplied, chomp, native_exception, &mut detail)
+            };
+            return read_value_outcome(status, detail);
+        }
+        let status = unsafe { nat_rust_chomp_separator(env, argument, supplied, native_exception, &mut detail) };
+        let separator = read_value_outcome(status, detail)?;
+        let receiver_value = Value::from_bits(receiver as u64);
+        let (result, mut destination) = if block.is_null() {
+            let (_, array) = ArrayHandle::create(0, native_exception)?;
+            (array, IterationDestination::Array(array))
+        } else {
+            (receiver_value, IterationDestination::Block(unsafe { Block::new(env, block, native_exception) }))
+        };
+        if separator.is_nil() {
+            emit_line(&mut destination, receiver_value, native_exception)?;
+            return Ok(result);
+        }
+        let length = unsafe { nat_rust_string_length(receiver) };
+        if length == 0 {
+            return Ok(result);
+        }
+        let snapshot = copy_string_span(receiver, 0, length, native_exception)?;
+        let string = snapshot.to_bits() as *mut c_void;
+        let separator_string = separator.to_bits() as *mut c_void;
+        let width = unsafe { nat_rust_string_length(separator_string) };
+        let chomp = chomp.is_truthy();
+        if width == 0 {
+            paragraph_lines(&mut destination, string, length, chomp, native_exception)?;
+        } else {
+            let mut offset = 0;
+            let newline = unsafe { nat_rust_regexp_quote_character(separator_string, &mut offset) == LF as c_int } && offset == width;
+            let encoding = unsafe { nat_rust_string_encoding(string) };
+            let encode = !supplied && newline && !unsafe { nat_rust_regexp_ascii_compatible(encoding) };
+            let separator_string = if encode {
+                let status = unsafe { nat_rust_encode_line_separator(env, separator, encoding, native_exception, &mut detail) };
+                read_value_outcome(status, detail)?.to_bits() as *mut c_void
+            } else {
+                separator_string
+            };
+            compatible_string_encoding(env, string, separator_string, native_exception)?;
+            let width = unsafe { nat_rust_string_length(separator_string) };
+            let cr = if chomp && newline && (!encode || width == 1) {
+                Some(LineBreak::encoded(encoding, true, native_exception)?)
+            } else {
+                None
+            };
+            literal_lines(&mut destination, string, length, separator_string, width, chomp, cr, native_exception)?;
+        }
+        Ok(result)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
 fn literal_search_offset(
     string: *mut c_void, length: usize, separator: *mut c_void, width: usize, mut offset: usize, reverse: bool,
 ) -> Option<usize> {
@@ -911,32 +1123,6 @@ unsafe extern "C" fn nat_rust_split_string(
         }
     })();
     unsafe { write_value_outcome(outcome, payload) }
-}
-
-/// # Safety
-///
-/// Both operands must be live strings and the caller supplies writable outcomes.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_find_string_literal(
-    env: *mut c_void, string: *mut c_void, separator: *mut c_void, start: usize,
-    native_exception: *mut c_void, payload: *mut u64,
-) -> Status {
-    let result = (|| {
-        compatible_string_encoding(env, string, separator, native_exception)?;
-        let length = unsafe { nat_rust_string_length(string) };
-        let width = unsafe { nat_rust_string_length(separator) };
-        if width == 0 {
-            return Ok(start as u64);
-        }
-        if start >= length || width > length.wrapping_sub(start) {
-            return Ok(u64::MAX);
-        }
-        // Internal callers apply their own rules for malformed byte sequences.
-        let bytes = unsafe { nat_rust_string_bytes(string) };
-        let needle = unsafe { nat_rust_string_bytes(separator) };
-        Ok(find_bytes(bytes, length, needle, width, start).map_or(u64::MAX, |offset| offset as u64))
-    })();
-    unsafe { write_outcome(result, payload) }
 }
 
 fn character_byte_offset(string: *mut c_void, index: usize, clamp: bool) -> Option<usize> {

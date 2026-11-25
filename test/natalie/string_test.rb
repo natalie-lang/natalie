@@ -3,6 +3,57 @@
 
 require_relative '../spec_helper'
 
+describe 'String line splitting' do
+  it 'keeps reading the original bytes and encoding after the receiver changes' do
+    input = +"first\nsecond\nlast"
+    lines = []
+    input.each_line do |line|
+      lines << line
+      input.replace('x'.encode('UTF-16LE'))
+    end
+    lines.should == ["first\n", "second\n", 'last']
+    lines.map(&:encoding).should == [Encoding::UTF_8] * 3
+  end
+
+  it 'reads the current separator contents without following a shortened buffer' do
+    separator = +','
+    lines = []
+    'a,b,c'.each_line(separator) do |line|
+      lines << line
+      separator.replace(lines.size == 1 ? 'b,' : '')
+    end
+    lines.should == %w[a, b ,c]
+  end
+
+  it 'groups CRLF paragraph separators in an ASCII-incompatible encoding' do
+    input = "a\r\n\r\n\r\nb".encode('UTF-16LE')
+    input.lines('').map { |line| line.encode('UTF-8') }.should == ["a\r\n\r\n", 'b']
+    input.lines('', chomp: true).map { |line| line.encode('UTF-8') }.should == %w[a b]
+    "a\r\r\n\nb".lines('', chomp: true).should == ["a\r\r", 'b']
+  end
+
+  it 'yields the receiver itself when the separator is nil' do
+    input = +"a\nb"
+    input.lines(nil, chomp: true).first.should equal(input)
+    ''.lines(nil).should == ['']
+  end
+
+  it 'honors a break and runs ensure in a line block' do
+    events = []
+    result =
+      "a\nb".each_line(chomp: true) do |line|
+        begin
+          events << line
+          break :stopped
+        ensure
+          events << :ensure
+        end
+      end
+    result.should == :stopped
+    events.should == ['a', :ensure]
+  end
+end
+
 describe 'String character boundaries' do
   it 'reads and reverses complete UTF-16LE characters' do
     input = '😀z'.encode('UTF-16LE')

@@ -1401,7 +1401,7 @@ extern "C" {
     fn nat_rust_regexp_union_encoding_error(
         env: *mut c_void, left: *mut c_void, right: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_regexp_ascii_compatible(encoding: *mut c_void) -> bool;
+    pub(crate) fn nat_rust_regexp_ascii_compatible(encoding: *mut c_void) -> bool;
     pub(crate) fn nat_rust_regexp_quote_uses_ascii_bytes(encoding: *mut c_void) -> bool;
     pub(crate) fn nat_rust_regexp_quote_character(string: *mut c_void, offset: *mut usize) -> c_int;
     fn nat_rust_regexp_encode_ascii(

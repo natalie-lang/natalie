@@ -1,7 +1,6 @@
 #pragma once
 
 #include <assert.h>
-#include <functional>
 #include <stdarg.h>
 #include <stdint.h>
 #include <string.h>
@@ -239,7 +238,6 @@ public:
     Value each_grapheme_cluster(Env *, Block *);
     Value grapheme_clusters(Env *, Block *);
 
-    void each_line(Env *, Optional<Value>, Optional<Value>, std::function<Value(StringObject *)>) const;
     Value each_line(Env *, Optional<Value> = {}, Optional<Value> = {}, Block * = nullptr);
     Value lines(Env *, Optional<Value> = {}, Optional<Value> = {}, Block * = nullptr);
 
@@ -537,7 +535,6 @@ public:
 private:
     friend Rust::Status nat_rust_next_string_element(Env *, StringObject *, Rust::StringIteration, size_t *, std::exception_ptr *, uint64_t *) noexcept;
 
-    ssize_t find_literal(Env *, const StringObject *, size_t start) const;
     Value convert_integer(int base, int default_base) const;
 
     StringObject(ClassObject *klass)

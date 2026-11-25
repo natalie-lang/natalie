@@ -399,8 +399,10 @@ boundary.
   boundaries, and reads the current bytes after needle coercion.
 - `String#index` and `String#rindex` use the same search, converting between
   character positions and byte offsets in Rust. `String#include?` shares
-  the boundary-aware literal search. The native line splitter still uses
-  the raw byte search.
+  the boundary-aware literal search.
+- Rust splits `String#lines` and `String#each_line` from a snapshot of
+  the receiver. It handles encoded delimiters and paragraph runs, and
+  reads the current literal separator after each yield.
 - Rust checks literal prefixes and suffixes for `String#start_with?` and
   `String#end_with?`. Regexp prefixes use an anchored Onigmo match with
   the original pattern and publish the caller's match state.

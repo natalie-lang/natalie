@@ -509,15 +509,6 @@ Value StringObject::rindex(Env *env, Value needle, Optional<Value> offset) const
     return index_string(env, this, needle, offset, true, true);
 }
 
-extern "C" Rust::Status nat_rust_find_string_literal(Env *, const StringObject *, const StringObject *, size_t, std::exception_ptr *, uint64_t *) noexcept;
-
-ssize_t StringObject::find_literal(Env *env, const StringObject *needle, size_t start) const {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_find_string_literal(env, this, needle, start, &native_exception, &payload);
-    return static_cast<ssize_t>(Rust::unwrap(status, payload, native_exception));
-}
-
 Value StringObject::initialize(Env *env, Optional<Value> arg, Optional<Value> encoding, Optional<Value> capacity) {
     if (arg)
         initialize_copy(env, arg->to_str(env));
@@ -2504,111 +2495,51 @@ Value StringObject::insert(Env *env, Value index, Value other) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-void StringObject::each_line(Env *env, Optional<Value> separator_arg, Optional<Value> chomp_arg, std::function<Value(StringObject *)> callback) const {
-    auto separator = Value::nil();
-    if (separator_arg) {
-        separator = separator_arg.value();
-        if (!separator.is_nil())
-            separator = separator.to_str(env);
-    } else {
-        auto dollar_slash = env->global_get("$/"_s);
-        if (!dollar_slash.is_nil())
-            separator = dollar_slash.to_str(env);
-    }
+extern "C" Rust::Status nat_rust_string_lines(Env *, StringObject *, uint64_t, bool, uint64_t, Block *, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-    auto self_dup = duplicate(env).as_string();
-
-    if (is_empty()) {
-        if (separator.is_nil())
-            callback(self_dup);
-        return;
-    }
-
-    if (separator.is_nil())
-        separator = StringObject::create("");
-
-    bool paragraph_mode = false;
-    if (separator.as_string()->is_empty()) {
-        paragraph_mode = true;
-        separator = StringObject::create("\n\n");
-    }
-
-    if (!separator_arg && !m_encoding->is_ascii_compatible()) {
-        separator = separator.as_string()->encode(env, Value(EncodingObject::get(m_encoding->num())));
-    }
-
-    const auto chomp = chomp_arg ? chomp_arg->is_truthy() : false;
-    auto separator_length = separator.as_string()->length();
-
-    size_t last_index = 0;
-    for (;;) {
-        auto index = self_dup->find_literal(env, separator.as_string(), last_index);
-        auto ptr = &self_dup->c_str()[last_index];
-
-        if (index == -1) {
-            auto length = bytesize() - last_index;
-            if (length == 0)
-                break;
-            auto out = StringObject::create(ptr, bytesize() - last_index, encoding());
-            callback(out);
-            break;
-        }
-
-        auto u_index = static_cast<size_t>(index);
-        auto length = u_index - last_index + separator_length;
-
-        if (paragraph_mode) {
-            for (size_t i = u_index + separator_length; i < bytesize(); i++) {
-                if (self_dup->c_str()[i] == '\n')
-                    u_index++;
-                else
-                    break;
-            }
-        }
-
-        auto out = StringObject::create(ptr, length, encoding());
-
-        if (chomp)
-            out->chomp_in_place(env, separator);
-
-        callback(out);
-
-        last_index = u_index + separator_length;
-    }
-}
-
-Value StringObject::each_line(Env *env, Optional<Value> separator_arg, Optional<Value> chomp, Block *block) {
-    if (!block) {
+extern "C" Rust::Status nat_rust_string_line_enumerator(Env *env, StringObject *string, uint64_t separator, bool supplied, uint64_t chomp, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
         Vector<Value> args(1);
-        if (separator_arg)
-            args.push(separator_arg.value());
-        auto do_chomp = chomp ? chomp->is_truthy() : false;
+        if (supplied)
+            args.push(nat_llvm_unpack(separator));
+        auto do_chomp = nat_llvm_unpack(chomp).is_truthy();
         if (do_chomp) {
             auto hash = HashObject::create();
-            hash->put(env, "chomp"_s, chomp.value_or(Value::False()));
+            hash->put(env, "chomp"_s, nat_llvm_unpack(chomp));
             args.push(hash);
         }
-        return enum_for(env, "each_line", Args(args, do_chomp));
-    }
+        return nat_llvm_pack(string->enum_for(env, "each_line", Args(args, do_chomp)));
+    },
+        native_exception, payload);
+}
 
-    each_line(env, separator_arg, chomp, [&](StringObject *part) -> Value {
-        Value args[] = { part };
-        block->run(env, Args(1, args), nullptr);
-        return this;
-    });
-    return this;
+extern "C" Rust::Status nat_rust_encode_line_separator(Env *env, uint64_t separator, EncodingObject *encoding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(nat_llvm_unpack(separator).as_string()->encode(env, Value(encoding)));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_line_break_character(EncodingObject *encoding, bool carriage_return, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(StringObject::create(encoding->encode_codepoint(carriage_return ? '\r' : '\n'), encoding));
+    },
+        native_exception, payload);
+}
+
+static Value string_lines(Env *env, StringObject *string, Optional<Value> separator, Optional<Value> chomp, Block *block, bool collect) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_string_lines(env, string, nat_llvm_pack(separator.value_or(Value::nil())), separator.has_value(), nat_llvm_pack(chomp.value_or(Value::nil())), block, collect, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
+Value StringObject::each_line(Env *env, Optional<Value> separator, Optional<Value> chomp, Block *block) {
+    return string_lines(env, this, separator, chomp, block, false);
 }
 
 Value StringObject::lines(Env *env, Optional<Value> separator, Optional<Value> chomp, Block *block) {
-    if (block)
-        return each_line(env, separator, chomp, block);
-
-    ArrayObject *ary = ArrayObject::create();
-    each_line(env, separator, chomp, [&](StringObject *part) -> Value {
-        ary->push(part);
-        return this;
-    });
-    return ary;
+    return string_lines(env, this, separator, chomp, block, true);
 }
 
 Value StringObject::ljust(Env *env, Value width, Optional<Value> padding) const {
