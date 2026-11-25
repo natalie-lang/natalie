@@ -3,6 +3,41 @@
 
 require_relative '../spec_helper'
 
+describe 'String quoting' do
+  it 'uses the default inspect encoding and escapes incompatible characters' do
+    external = Encoding.default_external
+    internal = Encoding.default_internal
+    input = 'é'.encode('ISO-8859-1')
+    begin
+      Encoding.default_external = Encoding::UTF_8
+      Encoding.default_internal = nil
+      input.inspect.should == '"\xE9"'
+      input.inspect.encoding.should == Encoding::UTF_8
+
+      Encoding.default_internal = input.encoding
+      input.inspect.bytes.should == [34, 0xE9, 34]
+      input.inspect.encoding.should == input.encoding
+    ensure
+      Encoding.default_internal = internal
+      Encoding.default_external = external
+    end
+  end
+
+  it 'escapes encoded interpolation markers and supplementary characters' do
+    input = '#{word} 😀'.encode('UTF-16LE')
+    input.inspect.should == '"\#{word} \u{1F600}"'
+    dumped = input.dump
+    dumped.encoding.should == Encoding::BINARY
+    dumped.undump.should == input
+  end
+
+  it 'emits each byte of an invalid UTF-8 sequence' do
+    input = "a\xF0\x9F".dup.force_encoding('UTF-8')
+    input.inspect.should == '"a\xF0\x9F"'
+    input.dump.should == '"a\xF0\x9F"'
+  end
+end
+
 describe 'String comparisons' do
   it 'uses the sign of the reverse comparison when to_str returns nil' do
     other = Object.new

@@ -360,63 +360,65 @@ Value StringObject::tr_s_in_place(Env *env, Value from, Value to) {
     return translate_string(env, this, from, to, true, true);
 }
 
-StringObject *StringObject::inspect(Env *env) const {
-    String out { "\"" };
-    auto encoding = m_encoding.ptr();
+extern "C" Rust::Status nat_rust_quote_string(Env *, const StringObject *, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-    auto utf8_encoding = EncodingObject::get(Encoding::UTF_8);
+extern "C" EncodingObject *nat_rust_inspect_encoding() noexcept {
+    auto *encoding = EncodingObject::default_internal();
+    if (!encoding)
+        encoding = EncodingObject::default_external();
+    if (!encoding)
+        return EncodingObject::get(Encoding::UTF_8);
+    return encoding->is_ascii_compatible() ? encoding : EncodingObject::get(Encoding::US_ASCII);
+}
 
-    size_t index = 0;
-    auto [valid, ch] = next_char_result(&index);
-    while (!ch.is_empty()) {
-        if (!valid) {
-            for (size_t i = 0; i < ch.size(); i++)
-                out.append_sprintf("\\x%02X", static_cast<uint8_t>(ch[i]));
-            auto pair = next_char_result(&index);
-            valid = pair.first;
-            ch = pair.second;
-            continue;
-        }
-        const auto c = encoding->decode_codepoint(ch);
-        auto pair = next_char_result(&index);
-        valid = pair.first;
-        const auto c2 = !valid || ch.is_empty() ? 0 : encoding->decode_codepoint(pair.second);
+extern "C" EncodingObject *nat_rust_dump_binary_encoding() noexcept {
+    return EncodingObject::get(Encoding::ASCII_8BIT);
+}
 
-        if (c == '\a') {
-            out.append("\\a");
-        } else if (c == '\b') {
-            out.append("\\b");
-        } else if (c == 27) {
-            out.append("\\e");
-        } else if (c == '\f') {
-            out.append("\\f");
-        } else if (c == '\n') {
-            out.append("\\n");
-        } else if (c == '\r') {
-            out.append("\\r");
-        } else if (c == '\t') {
-            out.append("\\t");
-        } else if (c == '\v') {
-            out.append("\\v");
-        } else if (encoding->is_dummy()) {
-            encoding->append_escaped_char(out, c);
-        } else if (c == '"' || c == '\\' || (c == '#' && (c2 == '{' || c2 == '$' || c2 == '@'))) {
-            out.append_char('\\');
-            out.append_char(c);
-        } else if (encoding->is_printable_char(c)) {
-            if (encoding == utf8_encoding || c <= 255)
-                out.append(utf8_encoding->encode_codepoint(c));
-            else
-                encoding->append_escaped_char(out, c);
-        } else {
-            encoding->append_escaped_char(out, c);
-        }
-        ch = pair.second;
+extern "C" const char *nat_rust_quote_encoding_name(const EncodingObject *encoding, size_t *length) noexcept {
+    const auto &name = encoding->name_string();
+    *length = name.length();
+    return name.c_str();
+}
+
+// Keep these bits in sync with string_object.rs.
+extern "C" uint8_t nat_rust_quote_encoding_flags(const EncodingObject *encoding) noexcept {
+    uint8_t flags = (encoding->is_ascii_compatible() ? 1 : 0) | (encoding->is_dummy() ? 2 : 0);
+    switch (encoding->num()) {
+    case Encoding::UTF_8:
+        return flags | 4 | 8;
+    case Encoding::UTF_16BE:
+    case Encoding::UTF_16LE:
+    case Encoding::UTF_32BE:
+    case Encoding::UTF_32LE:
+        return flags | 4;
+    default:
+        return flags;
     }
+}
 
-    out.append_char('"');
+extern "C" int64_t nat_rust_quote_character(const StringObject *string, size_t *offset) noexcept {
+    auto [valid, view] = string->next_char_result(offset);
+    if (view.is_empty())
+        return -1;
+    *offset = view.offset() + view.size();
+    return valid ? string->encoding()->decode_codepoint(view) : -1;
+}
 
-    return StringObject::create(std::move(out));
+extern "C" bool nat_rust_quote_printable(const EncodingObject *encoding, uint32_t codepoint) noexcept {
+    const auto onig_encoding = RegexpObject::ruby_encoding_to_onig_encoding(encoding);
+    return ONIGENC_IS_CODE_PRINT(onig_encoding, codepoint);
+}
+
+static Value quote_string(Env *env, const StringObject *string, bool dump) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_quote_string(env, string, dump, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
+StringObject *StringObject::inspect(Env *env) const {
+    return quote_string(env, this, false).as_string();
 }
 
 String StringObject::dbg_inspect(int indent) const {
@@ -2799,69 +2801,7 @@ Value StringObject::downcase_in_place(Env *env, Optional<Value> first, Optional<
 }
 
 Value StringObject::dump(Env *env) {
-    String out { "\"" };
-    auto encoding = m_encoding.ptr();
-    auto utf8_encoding = EncodingObject::get(Encoding::UTF_8);
-    bool is_utf8 = (encoding == utf8_encoding);
-
-    for (size_t i = 0; i < bytesize(); i++) {
-        unsigned char c = c_str()[i];
-
-        if (c == '"' || c == '\\') {
-            out.append_char('\\');
-            out.append_char(c);
-        } else if (c == '#') {
-            if (i + 1 < bytesize()) {
-                unsigned char c2 = c_str()[i + 1];
-                if (c2 == '{' || c2 == '$' || c2 == '@')
-                    out.append_char('\\');
-            }
-            out.append_char('#');
-        } else if (c == '\n') {
-            out.append("\\n");
-        } else if (c == '\r') {
-            out.append("\\r");
-        } else if (c == '\t') {
-            out.append("\\t");
-        } else if (c == '\f') {
-            out.append("\\f");
-        } else if (c == '\v') {
-            out.append("\\v");
-        } else if (c == '\b') {
-            out.append("\\b");
-        } else if (c == '\a') {
-            out.append("\\a");
-        } else if (c == 27) {
-            out.append("\\e");
-        } else if (c >= 0x20 && c < 0x7F) {
-            out.append_char(c);
-        } else {
-            if (is_utf8 && c > 0x7F) {
-                size_t char_index = i;
-                auto [valid, ch] = encoding->next_char(m_string, &char_index);
-                if (valid && ch.size() > 1) {
-                    auto cp = encoding->decode_codepoint(ch);
-                    if (cp <= 0xFFFF)
-                        out.append_sprintf("\\u%04X", cp);
-                    else
-                        out.append_sprintf("\\u{%X}", cp);
-                    i = char_index - 1;
-                    continue;
-                }
-            }
-            out.append_sprintf("\\x%02X", c);
-        }
-    }
-
-    out.append_char('"');
-
-    EncodingObject *result_encoding = m_encoding.ptr();
-    if (!m_encoding->is_ascii_compatible()) {
-        out.append_sprintf(".dup.force_encoding(\"%s\")", m_encoding->name()->c_str());
-        result_encoding = EncodingObject::get(Encoding::ASCII_8BIT);
-    }
-
-    return StringObject::create(std::move(out), result_encoding);
+    return quote_string(env, this, true);
 }
 
 StringObject *StringObject::upcase(Env *env, Optional<Value> first, Optional<Value> second) {
