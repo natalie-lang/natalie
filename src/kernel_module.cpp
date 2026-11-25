@@ -380,27 +380,13 @@ Value KernelModule::gets(Env *env) {
     return StringObject::create(buf);
 }
 
-Value KernelModule::get_usage(Env *env) {
-    struct rusage usage;
-    if (getrusage(RUSAGE_SELF, &usage) != 0)
-        return Value::nil();
+extern "C" Rust::Status nat_rust_kernel_get_usage(Env *, std::exception_ptr *, uint64_t *) noexcept;
 
-    HashObject *hash = HashObject::create();
-    hash->put(env, StringObject::create("maxrss"), Value::integer(usage.ru_maxrss));
-    hash->put(env, StringObject::create("ixrss"), Value::integer(usage.ru_ixrss));
-    hash->put(env, StringObject::create("idrss"), Value::integer(usage.ru_idrss));
-    hash->put(env, StringObject::create("isrss"), Value::integer(usage.ru_isrss));
-    hash->put(env, StringObject::create("minflt"), Value::integer(usage.ru_minflt));
-    hash->put(env, StringObject::create("majflt"), Value::integer(usage.ru_majflt));
-    hash->put(env, StringObject::create("nswap"), Value::integer(usage.ru_nswap));
-    hash->put(env, StringObject::create("inblock"), Value::integer(usage.ru_inblock));
-    hash->put(env, StringObject::create("oublock"), Value::integer(usage.ru_oublock));
-    hash->put(env, StringObject::create("msgsnd"), Value::integer(usage.ru_msgsnd));
-    hash->put(env, StringObject::create("msgrcv"), Value::integer(usage.ru_msgrcv));
-    hash->put(env, StringObject::create("nsignals"), Value::integer(usage.ru_nsignals));
-    hash->put(env, StringObject::create("nvcsw"), Value::integer(usage.ru_nvcsw));
-    hash->put(env, StringObject::create("nivcsw"), Value::integer(usage.ru_nivcsw));
-    return hash;
+Value KernelModule::get_usage(Env *env) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_kernel_get_usage(env, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value KernelModule::global_variables(Env *env) {

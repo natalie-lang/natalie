@@ -1156,3 +1156,53 @@ pub(crate) unsafe extern "C" fn nat_rust_kernel_object_operation(
     };
     unsafe { write_value_outcome(outcome, payload) }
 }
+
+#[repr(C)]
+struct TimeValue {
+    seconds: core::ffi::c_long,
+    microseconds: core::ffi::c_long,
+}
+
+#[repr(C)]
+struct ResourceUsage {
+    user_time: TimeValue,
+    system_time: TimeValue,
+    counters: [core::ffi::c_long; 14],
+}
+
+extern "C" {
+    fn getrusage(who: c_int, usage: *mut ResourceUsage) -> c_int;
+}
+
+const RESOURCE_COUNTERS: [&CStr; 14] = [
+    c"maxrss", c"ixrss", c"idrss", c"isrss", c"minflt", c"majflt", c"nswap",
+    c"inblock", c"oublock", c"msgsnd", c"msgrcv", c"nsignals", c"nvcsw", c"nivcsw",
+];
+
+// Natalie's process resource counters as a Hash, or nil if unavailable.
+fn resource_usage(env: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
+    let mut usage = ResourceUsage {
+        user_time: TimeValue { seconds: 0, microseconds: 0 },
+        system_time: TimeValue { seconds: 0, microseconds: 0 },
+        counters: [0; 14],
+    };
+    if unsafe { getrusage(0, &mut usage) } != 0 {
+        return Ok(Value::NIL);
+    }
+    let hash = create_hash(native_exception)?;
+    let mut index: usize = 0;
+    while let (Some(name), Some(&count)) = (RESOURCE_COUNTERS.get(index), usage.counters.get(index)) {
+        let key = crate::format_start(name, native_exception)?;
+        crate::hash_object::store_pair(env, hash, key, Value::from_fixnum(count as i64), native_exception)?;
+        index = index.wrapping_add(1);
+    }
+    Ok(hash)
+}
+
+/// # Safety
+///
+/// The environment is live and both outcome slots are writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_kernel_get_usage(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { write_value_outcome(resource_usage(env, native_exception), payload) }
+}
