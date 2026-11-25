@@ -173,13 +173,6 @@ extern "C" Rust::Status nat_rust_raise_integer_error(Env *env, const char *type,
         native_exception, payload);
 }
 
-Value IntegerMethods::pow(Env *env, Integer self, Integer exponent) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_integer_power(env, nat_llvm_pack(self), nat_llvm_pack(exponent), nat_llvm_pack(Value::nil()), false, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 Rust::Status IntegerMethods::pow_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         args.ensure_argc_is(env, 1);
@@ -226,13 +219,6 @@ NAT_DEFINE_INTEGER_COMPARISON(gt, Greater)
 NAT_DEFINE_INTEGER_COMPARISON(gte, GreaterOrEqual)
 
 #undef NAT_DEFINE_INTEGER_COMPARISON
-
-Value IntegerMethods::cmp(Env *env, Integer self, Value other) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_compare_integer(env, nat_llvm_pack(self), nat_llvm_pack(other), Rust::NumericComparison::Order, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
 
 // Keep the ABI tags in sync with integer_methods.rs.
 enum class IntegerIteration : uint8_t {
@@ -486,22 +472,6 @@ Rust::Status IntegerMethods::round_checked(Env *env, Value self, Args &&args, Bl
         native_exception, payload);
 }
 
-static Value round_integer(Env *env, Integer self, Optional<Value> argument, Rust::DecimalRounding mode) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto precision = rounding_precision(env, argument);
-    auto status = nat_rust_integer_rounding(env, nat_llvm_pack(self), precision, mode, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value IntegerMethods::floor(Env *env, Integer self, Optional<Value> argument) {
-    return round_integer(env, self, argument, Rust::DecimalRounding::Floor);
-}
-
-Value IntegerMethods::truncate(Env *env, Integer self, Optional<Value> argument) {
-    return round_integer(env, self, argument, Rust::DecimalRounding::Truncate);
-}
-
 // Keep the ABI tags in sync with integer_methods.rs.
 enum class IntegerGcdOperation : uint8_t {
     Gcd,
@@ -525,13 +495,6 @@ NAT_DEFINE_INTEGER_GCD(lcm, Lcm)
 NAT_DEFINE_INTEGER_GCD(gcdlcm, GcdLcm)
 
 #undef NAT_DEFINE_INTEGER_GCD
-
-Value IntegerMethods::gcd(Env *env, Integer self, Value divisor) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_integer_gcd(env, nat_llvm_pack(self), nat_llvm_pack(divisor), IntegerGcdOperation::Gcd, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
 
 // Keep these tags in sync with integer_methods.rs.
 enum class CharacterEncoding : uint8_t {
