@@ -1,9 +1,7 @@
 #pragma once
 
 #include "natalie/ctype.hpp"
-#include "tm/optional.hpp"
 #include "tm/string.hpp"
-#include "tm/vector.hpp"
 
 namespace Natalie {
 
@@ -67,59 +65,6 @@ namespace ArrayPacker {
         }
         return out;
     }
-
-    enum class Endianness : uint8_t {
-        Native,
-        Little,
-        Big,
-    };
-
-    struct Token {
-        signed char directive { 0 };
-        int count { -1 };
-        bool star { false };
-        bool native_size { false };
-        bool unknown { false };
-        Endianness endianness { Endianness::Native };
-        Optional<String> error {};
-    };
-
-    // Keep this layout in sync with PackToken in src/array_packer.rs.
-    struct RawToken {
-        signed char directive;
-        int count;
-        bool star;
-        bool native_size;
-        bool unknown;
-        Endianness endianness;
-        signed char misplaced_modifier;
-    };
-
-    extern "C" bool nat_rust_next_pack_token(const char *, size_t, size_t *, RawToken *) noexcept;
-
-    class Tokenizer {
-    public:
-        Tokenizer(String directives)
-            : m_directives { directives } { }
-
-        Vector<Token> *tokenize() {
-            auto tokens = new Vector<Token> {};
-            size_t index = 0;
-            RawToken raw;
-            while (nat_rust_next_pack_token(m_directives.c_str(), m_directives.size(), &index, &raw)) {
-                Token token { raw.directive, raw.count, raw.star, raw.native_size, raw.unknown, raw.endianness };
-                if (raw.misplaced_modifier)
-                    token.error = String::format("'{}' allowed only after types sSiIlLqQjJ", raw.misplaced_modifier);
-                tokens->push(token);
-                if (token.error)
-                    break;
-            }
-            return tokens;
-        }
-
-    private:
-        String m_directives;
-    };
 
 }
 

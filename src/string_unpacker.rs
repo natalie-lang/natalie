@@ -2,7 +2,7 @@
 
 use crate::{
     array_object::ArrayHandle,
-    array_packer::{Directives, Endianness, PackToken},
+    array_packer::{misplaced_modifier_error, nat_rust_unknown_pack_directive, pack_argument_error, Directives, Endianness, PackToken},
     encoding::{utf8_decode, utf8_next_char},
     float_object::box_float,
     integer_methods::box_integer_magnitude,
@@ -10,18 +10,12 @@ use crate::{
     string_object::{allocate_sized_string, nat_rust_ascii_encoding, nat_rust_binary_encoding},
     write_value_outcome, RubyResult, Status, Value,
 };
-use core::ffi::{c_char, c_void};
+use core::ffi::c_void;
 
 extern "C" {
     fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
     fn nat_rust_string_length(string: *mut c_void) -> usize;
     fn nat_rust_collect_array_element(array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_pack_argument_error(
-        env: *mut c_void, message: *const c_char, length: usize, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_unknown_unpack_directive(
-        env: *mut c_void, directives: *mut c_void, directive: i8, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_unpack_pointer(
         env: *mut c_void, source: *mut c_void, pointer: usize, length: i32, limited: bool,
         native_exception: *mut c_void, payload: *mut u64,
@@ -32,11 +26,7 @@ const NATIVE_LITTLE_ENDIAN: bool = cfg!(target_endian = "little");
 const POINTER_SIZE: usize = core::mem::size_of::<usize>();
 
 fn argument_error(env: *mut c_void, message: &[u8], native_exception: *mut c_void) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe {
-        nat_rust_pack_argument_error(env, message.as_ptr().cast(), message.len(), native_exception, &mut detail)
-    };
-    read_value_outcome(status, detail)
+    pack_argument_error(env, message, native_exception)
 }
 
 // Receives the bytes a decoder produces. The first pass counts them so the
@@ -578,11 +568,7 @@ impl Unpacker {
 
     fn unpack_token(&mut self, directives: *mut c_void, token: &PackToken) -> RubyResult<()> {
         if token.misplaced_modifier != 0 {
-            let mut message = *b"'?' allowed only after types sSiIlLqQjJ";
-            if let Some(slot) = message.get_mut(1) {
-                *slot = token.misplaced_modifier as u8;
-            }
-            argument_error(self.env, &message, self.native_exception)?;
+            misplaced_modifier_error(self.env, token.misplaced_modifier, self.native_exception)?;
         }
         let little = token.endianness == Endianness::Little
             || (token.endianness == Endianness::Native && NATIVE_LITTLE_ENDIAN);
@@ -630,7 +616,7 @@ impl Unpacker {
             _ => {
                 let mut detail = 0;
                 let status = unsafe {
-                    nat_rust_unknown_unpack_directive(self.env, directives, token.directive, self.native_exception, &mut detail)
+                    nat_rust_unknown_pack_directive(self.env, directives, token.directive, true, self.native_exception, &mut detail)
                 };
                 read_outcome(status, detail).map(|_| ())
             }

@@ -38,10 +38,8 @@ describe :array_pack_float, shared: true do
   end
 
   it "raises a TypeError when the object is not Numeric" do
-    NATFIXME 'Use the correct error message', exception: SpecFailedException do
-      obj = Object.new
-      -> { [obj].pack(pack_format) }.should raise_error(TypeError, /can't convert Object into Float/)
-    end
+    obj = Object.new
+    -> { [obj].pack(pack_format) }.should raise_error(TypeError, /can't convert Object into Float/)
   end
 
   it "raises a TypeError when the Numeric object does not respond to #to_f" do

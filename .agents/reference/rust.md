@@ -728,9 +728,12 @@ boundary.
   encodings, including US-ASCII and ASCII-8BIT byte validity. It reports
   unimplemented mappings with markers the bridge turns into
   `NotImplementedError`.
-- `src/array_packer.rs` parses `Array#pack` and `String#unpack` directives,
-  including whitespace, comments, counts, `*`, and the endianness and native
-  size modifiers. The native packer formats the modifier error.
+- `src/array_packer.rs` implements `Array#pack` and parses the directives it
+  shares with `String#unpack`, including whitespace, comments, counts, `*`,
+  and the endianness and native size modifiers. Rust coerces each element,
+  packs integers from the low bits of their two's complement form, and
+  builds the output outside the Ruby heap. The bridge installs the bytes,
+  encoding, and associated strings in the buffer and formats errors.
 - `src/string_unpacker.rs` implements `String#unpack` and `unpack1`. String
   directives decode in two passes, counting bytes and then filling a string
   of that size. The bridge resolves `P` and `p` pointers through the

@@ -1,9 +1,10 @@
 #include "natalie.hpp"
 #include "natalie/integer_methods.hpp"
+#include "natalie/llvm_runtime.hpp"
+#include "natalie/rust_runtime.hpp"
 #include <algorithm>
 #include <math.h>
 #include <natalie/array_object.hpp>
-#include <natalie/array_packer/packer.hpp>
 #include <natalie/string_object.hpp>
 #include <natalie/symbol_object.hpp>
 
@@ -90,25 +91,86 @@ Value ArrayObject::any(Env *env, Args &&args, Block *block) {
     return result;
 }
 
+// Keep these tags in sync with src/array_packer.rs.
+enum class PackError : uint8_t {
+    TooFewArguments,
+    NilString,
+    NotString,
+    ShortPointerBuffer,
+    UnicodeRange,
+    NegativeCompression,
+    OutsideString,
+};
+
+enum class PackEncoding : uint8_t {
+    Unchanged,
+    Utf8,
+    Ascii,
+};
+
+extern "C" Rust::Status nat_rust_pack_error(Env *env, PackError error, uint64_t value, int64_t detail, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        auto object = nat_llvm_unpack(value);
+        switch (error) {
+        case PackError::TooFewArguments:
+            env->raise("ArgumentError", "too few arguments");
+        case PackError::NilString:
+            env->raise("TypeError", "no implicit conversion of nil into String");
+        case PackError::NotString:
+            env->raise("TypeError", "no implicit conversion of {} into String", object.klass()->inspect_module());
+        case PackError::ShortPointerBuffer:
+            env->raise("ArgumentError", "too short buffer for P({} for {})", object.integer().to_nat_int_t(), detail);
+        case PackError::UnicodeRange:
+            env->raise("RangeError", "pack(U): value out of range");
+        case PackError::NegativeCompression:
+            env->raise("ArgumentError", "can't compress negative numbers");
+        case PackError::OutsideString:
+            env->raise("ArgumentError", "X outside of string");
+        }
+        NAT_UNREACHABLE();
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_pack_finish(Env *env, StringObject *buffer, const char *bytes, size_t length, PackEncoding encoding, uint64_t associates, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        buffer->set_str(bytes ? bytes : "", length);
+        if (encoding == PackEncoding::Utf8)
+            buffer->set_encoding(EncodingObject::get(Encoding::UTF_8));
+        else if (encoding == PackEncoding::Ascii)
+            buffer->set_encoding(EncodingObject::get(Encoding::US_ASCII));
+        auto associated = nat_llvm_unpack(associates);
+        if (!associated.is_nil())
+            buffer->ivar_set(env, "@__associated__"_s, associated);
+        return nat_llvm_pack(buffer);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_array_pack(Env *, uint64_t, StringObject *, StringObject *, std::exception_ptr *, uint64_t *) noexcept;
+
 Value ArrayObject::pack(Env *env, Value directives, Optional<Value> buffer_arg) {
     if (!directives.is_string())
         directives = directives.to_str(env);
 
-    auto directives_string = directives.as_string()->string();
-    if (directives_string.is_empty())
+    if (directives.as_string()->is_empty())
         return StringObject::create("", Encoding::US_ASCII);
 
+    StringObject *buffer;
     if (buffer_arg) {
-        auto buffer = buffer_arg.value();
-        if (!buffer.is_string())
-            env->raise("TypeError", "buffer must be String, not {}", buffer.klass()->inspect_module());
-        if (buffer.is_frozen())
-            env->raise("FrozenError", "can't modify frozen String: {}", buffer.inspected(env));
-        return ArrayPacker::Packer { this, directives_string }.pack(env, buffer.as_string());
+        auto value = buffer_arg.value();
+        if (!value.is_string())
+            env->raise("TypeError", "buffer must be String, not {}", value.klass()->inspect_module());
+        if (value.is_frozen())
+            env->raise("FrozenError", "can't modify frozen String: {}", value.inspected(env));
+        buffer = value.as_string();
     } else {
-        StringObject *start_buffer = StringObject::create("", Encoding::ASCII_8BIT);
-        return ArrayPacker::Packer { this, directives_string }.pack(env, start_buffer);
+        buffer = StringObject::create("", Encoding::ASCII_8BIT);
     }
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_array_pack(env, nat_llvm_pack(this), directives.as_string(), buffer, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value ArrayObject::cycle(Env *env, Optional<Value> count, Block *block) {

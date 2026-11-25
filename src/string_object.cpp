@@ -1,7 +1,7 @@
 #include "natalie/string_object.hpp"
 #include "ctype.h"
 #include "natalie.hpp"
-#include "natalie/array_packer/tokenizer.hpp"
+#include "natalie/array_packer/quote_unprintable.hpp"
 #include "natalie/crypt.h"
 #include "natalie/integer_methods.hpp"
 #include "natalie/llvm_runtime.hpp"
@@ -1648,16 +1648,16 @@ extern "C" Rust::Status nat_rust_pack_argument_error(Env *env, const char *messa
     return Rust::capture_status([&]() -> Rust::Status { env->raise("ArgumentError", String(message, length)); }, native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_unknown_unpack_directive(Env *env, StringObject *directives, signed char directive, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_unknown_pack_directive(Env *env, StringObject *directives, signed char directive, bool unpack, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status {
         unsigned char byte = static_cast<unsigned char>(directive);
         auto fmt = ArrayPacker::quote_unprintable(directives->string());
         if (is_ascii_printable(byte))
-            env->raise("ArgumentError", "unknown unpack directive '{}' in '{}'", directive, fmt);
+            env->raise("ArgumentError", "unknown {} directive '{}' in '{}'", unpack ? "unpack" : "pack", directive, fmt);
         auto hex = String::hex(byte, String::HexFormat::Lowercase);
         if (hex.length() < 2)
             hex.prepend_char('0');
-        env->raise("ArgumentError", "unknown unpack directive '\\x{}' in '{}'", hex, fmt);
+        env->raise("ArgumentError", "unknown {} directive '\\x{}' in '{}'", unpack ? "unpack" : "pack", hex, fmt);
     },
         native_exception, payload);
 }
