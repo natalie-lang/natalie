@@ -7,6 +7,45 @@ describe 'Kernel.Complex' do
     -> { Complex('1', exception: obj) }.should raise_error(ArgumentError, "expected true or false as exception: #{obj}")
   end
 
+  it 'converts both arguments when either component is a string' do
+    Complex('1+2i', 3).should eql(Complex(1, 5))
+    Complex(1, '4+5i').should eql(Complex(-4, 4))
+    Complex('1.0', '2').should eql(Complex(1.0, 2))
+    Complex('1', :symbol, exception: false).should be_nil
+  end
+
+  it 'preserves an existing Complex with an exact zero second argument' do
+    value = Complex(3, 2)
+    Complex(value, Rational(0)).should equal(value)
+    Complex(value, 0.0).should eql(Complex(3.0, 2.0))
+  end
+
+  it 'uses the conversion policy for Complex arguments with an inexact zero imaginary part' do
+    value = Complex(2, 0.0)
+    Complex(1, value).should eql(Complex(1, 2))
+    Complex(1, value, exception: false).should be_nil
+    Complex(value, value).should eql(Complex(2, 2))
+    Complex(value, value, exception: false).should be_nil
+  end
+
+  it 'requires to_c to return a Complex' do
+    operand = Object.new
+    operand.define_singleton_method(:to_c) { 7 }
+    -> { Complex(operand) }.should raise_error(TypeError, "can't convert Object to Complex (Object#to_c gives Integer)")
+    Complex(operand, exception: false).should be_nil
+  end
+
+  it 'applies exception: false to the to_c callback' do
+    operand = Object.new
+    operand.define_singleton_method(:to_c) { raise 'conversion failed' }
+    -> { Complex(operand) }.should raise_error(RuntimeError, 'conversion failed')
+    Complex(operand, exception: false).should be_nil
+
+    operand.define_singleton_method(:to_c) { throw :conversion, :jump }
+    catch(:conversion) { Complex(operand) }.should == :jump
+    catch(:conversion) { Complex(operand, exception: false) }.should be_nil
+  end
+
   it 'does not accept anything nun-numeric after the real integer part' do
     -> { Complex('1a') }.should raise_error(ArgumentError, 'invalid value for convert(): "1a"')
     -> { Complex('+1a') }.should raise_error(ArgumentError, 'invalid value for convert(): "+1a"')

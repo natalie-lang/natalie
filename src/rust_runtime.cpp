@@ -57,6 +57,23 @@ extern "C" Status nat_rust_try_coerce_operands(Env *env, uint64_t *left, uint64_
         native_exception, payload);
 }
 
+extern "C" Status nat_rust_responds_to_method(Env *env, uint64_t receiver, const char *method, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return capture([&] {
+        return nat_llvm_unpack(receiver).respond_to(env, SymbolObject::intern(method));
+    },
+        native_exception, payload);
+}
+
+extern "C" Status nat_rust_send_without_arguments(Env *env, uint64_t receiver, const char *method, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return capture_status([&] {
+        CheckedExit exit;
+        auto value = nat_llvm_unpack(receiver).send(env, SymbolObject::intern(method), Args {}, nullptr, &exit);
+        *payload = exit.status == Status::Ok ? nat_llvm_pack(value) : exit.payload;
+        return exit.status;
+    },
+        native_exception, payload);
+}
+
 extern "C" Status nat_rust_send_binary_operation(Env *env, uint64_t left, const char *method, uint64_t right, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return capture([&] {
         return nat_llvm_pack(nat_llvm_unpack(left).send(env, SymbolObject::intern(method), { nat_llvm_unpack(right) }));

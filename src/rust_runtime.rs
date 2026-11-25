@@ -77,6 +77,12 @@ extern "C" {
     fn nat_rust_try_coerce_operands(
         env: *mut c_void, left: *mut Value, right: *mut Value, allow_nil: bool, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
+    fn nat_rust_responds_to_method(
+        env: *mut c_void, receiver: Value, method: *const c_char, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_send_without_arguments(
+        env: *mut c_void, receiver: Value, method: *const c_char, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
     fn nat_rust_send_binary_operation(
         env: *mut c_void, left: Value, method: *const c_char, right: Value,
         native_exception: *mut c_void, payload: *mut u64,
@@ -279,6 +285,22 @@ impl NumericComparison {
             Self::GreaterOrEqual => Value::from_bool(matches!(order, Some(Ordering::Greater | Ordering::Equal))),
         }
     }
+}
+
+pub(crate) fn responds_to(
+    env: *mut c_void, receiver: Value, method: &CStr, native_exception: *mut c_void,
+) -> RubyResult<bool> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_responds_to_method(env, receiver, method.as_ptr(), native_exception, &mut detail) };
+    Ok(read_outcome(status, detail)? != 0)
+}
+
+pub(crate) fn send_without_arguments(
+    env: *mut c_void, receiver: Value, method: &CStr, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_send_without_arguments(env, receiver, method.as_ptr(), native_exception, &mut detail) };
+    read_value_outcome(status, detail)
 }
 
 pub(crate) fn send_operation(

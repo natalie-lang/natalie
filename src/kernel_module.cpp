@@ -114,64 +114,66 @@ Rust::Status KernelModule::catch_checked(Env *env, Value, Args &&args, Block *bl
         native_exception, payload);
 }
 
-Value KernelModule::Complex(Env *env, Value real, Optional<Value> imaginary, Optional<Value> exception) {
-    return Complex(env, real, imaginary, exception_argument_to_bool(env, exception));
+extern "C" Rust::Status nat_rust_kernel_complex(Env *, uint64_t, uint64_t, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
+
+Rust::Status KernelModule::Complex_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_between(env, 1, 2, true);
+        auto *exception_key = "exception"_s;
+        args.check_keyword_args(env, {}, { exception_key }, Args::KeywordRestType::None);
+        auto *keywords = args.keyword_hash();
+        auto raise = exception_argument_to_bool(env, keywords ? keywords->get(env, exception_key) : Optional<Value> {});
+        auto has_imaginary = args.size(false) == 2;
+        auto imaginary = has_imaginary ? args[1] : Value::nil();
+        return nat_rust_kernel_complex(env, nat_llvm_pack(args[0]), nat_llvm_pack(imaginary), has_imaginary, raise, native_exception, payload);
+    },
+        native_exception, payload);
 }
 
-Value KernelModule::Complex(Env *env, Value real, Optional<Value> imaginary, bool exception) {
-    if (real.is_nil() || (imaginary && imaginary->is_nil())) {
-        if (exception)
+extern "C" Rust::Status nat_rust_parse_complex_argument(Env *env, uint64_t value, bool raise, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(KernelModule::Complex(env, nat_llvm_unpack(value).as_string(), raise, false));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_is_numeric_instance(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto numeric = GlobalEnv::the()->Object()->const_get(env, "Numeric"_s);
+        return KernelModule::is_a(env, nat_llvm_unpack(value), numeric);
+    },
+        native_exception, payload);
+}
+
+// Keep these tags in sync with kernel_module.rs.
+enum class ComplexConversionError : uint8_t {
+    NilArgument,
+    NonReal,
+    NoConversion,
+    InvalidConversion,
+};
+
+extern "C" Rust::Status nat_rust_complex_conversion_error(Env *env, ComplexConversionError error, uint64_t input, uint64_t converted, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        switch (error) {
+        case ComplexConversionError::NilArgument:
             env->raise("TypeError", "can't convert nil into Complex");
-        return Value::nil();
-    }
-
-    if (real.is_string())
-        return Complex(env, real.as_string(), exception, false);
-
-    if (real.is_complex() && !imaginary)
-        return real;
-
-    auto is_numeric = [&env](Value val) -> bool {
-        if (val.is_numeric() || val.is_rational() || val.is_complex())
-            return true;
-        if (!val.respond_to(env, "real?"_s))
-            return false;
-        auto Numeric = GlobalEnv::the()->Object()->const_get(env, "Numeric"_s);
-        return is_a(env, val, Numeric);
-    };
-
-    auto is_real = [&env](Value val) -> bool {
-        if (val.is_integer() || val.is_float() || val.is_rational())
-            return true;
-        if (val.is_complex())
-            return false;
-        return val.send(env, "real?"_s).is_truthy();
-    };
-
-    if (is_numeric(real)) {
-        if (!imaginary) {
-            if (!is_real(real))
-                return real;
-            return ComplexObject::create(real);
-        } else if (is_numeric(imaginary.value())) {
-            if (!is_real(real) || !is_real(imaginary.value())) {
-                auto i = ComplexObject::create(Value::integer(0), Value::integer(1));
-                return real.send(env, "+"_s, { imaginary->send(env, "*"_s, { i }) });
-            }
-            return ComplexObject::create(real, imaginary.value());
+        case ComplexConversionError::NonReal:
+            env->raise("TypeError", "not a real");
+        case ComplexConversionError::NoConversion: {
+            auto value = nat_llvm_unpack(input);
+            auto description = value.is_true() || value.is_false() ? value.inspected(env) : value.klass()->inspect_module();
+            env->raise("TypeError", "can't convert {} into Complex", description);
         }
-    }
-
-    if (!imaginary && real.respond_to(env, "to_c"_s))
-        return real.send(env, "to_c"_s);
-
-    if (imaginary && is_numeric(imaginary.value()) && !is_numeric(real))
-        env->raise("TypeError", "not a real");
-
-    if (exception)
-        env->raise("TypeError", "can't convert {} into Complex", real.klass()->inspect_module());
-
-    return Value::nil();
+        case ComplexConversionError::InvalidConversion: {
+            auto type = nat_llvm_unpack(input).klass()->inspect_module();
+            auto result_type = nat_llvm_unpack(converted).klass()->inspect_module();
+            env->raise("TypeError", "can't convert {} to Complex ({}#to_c gives {})", type, type, result_type);
+        }
+        }
+        NAT_UNREACHABLE();
+    },
+        native_exception, payload);
 }
 
 Value KernelModule::Complex(Env *env, StringObject *input, bool exception, bool string_to_c) {

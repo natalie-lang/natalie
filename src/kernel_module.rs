@@ -1,5 +1,10 @@
 use crate::{
-    args::Args,
+    args::Args, box_complex,
+    complex_object::complex_parts,
+    float_object::float_operand,
+    integer_methods::is_integer,
+    rational_object::rational_parts,
+    responds_to, send_operation, send_without_arguments,
     env::{caller_environment, current_exception, has_catch, raise_prepared},
     module_object::{define_copied_method, define_method_name, nat_rust_read_method_body, MethodBodyKind},
     object::{dispatch_class, singleton_class},
@@ -357,4 +362,202 @@ pub(crate) unsafe extern "C" fn nat_rust_kernel_tap(
     }
     let mut block = unsafe { Block::new(env, block, native_exception) };
     unsafe { write_value_outcome(tap(&mut block, receiver), payload) }
+}
+
+
+// Keep these tags in sync with kernel_module.cpp.
+#[repr(u8)]
+enum ComplexConversionError {
+    NilArgument,
+    NonReal,
+    NoConversion,
+    InvalidConversion,
+}
+
+extern "C" {
+    fn nat_rust_value_is_string(value: Value) -> bool;
+    fn nat_rust_parse_complex_argument(
+        env: *mut c_void, value: Value, raise: bool, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_is_numeric_instance(
+        env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_complex_conversion_error(
+        env: *mut c_void, error: ComplexConversionError, input: Value, converted: Value,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+fn complex_conversion_error(
+    env: *mut c_void, error: ComplexConversionError, input: Value, converted: Value, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_complex_conversion_error(env, error, input, converted, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+fn builtin_real(value: Value) -> bool {
+    is_integer(value) || float_operand(value).is_some() || rational_parts(value).is_some()
+}
+
+fn numeric_argument(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<bool> {
+    if builtin_real(value) || complex_parts(value).is_some() {
+        return Ok(true);
+    }
+    if !responds_to(env, value, c"real?", native_exception)? {
+        return Ok(false);
+    }
+    let mut detail = 0;
+    let status = unsafe { nat_rust_is_numeric_instance(env, value, native_exception, &mut detail) };
+    Ok(read_outcome(status, detail)? != 0)
+}
+
+fn real_argument(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<bool> {
+    if builtin_real(value) {
+        return Ok(true);
+    }
+    if complex_parts(value).is_some() {
+        return Ok(false);
+    }
+    Ok(send_without_arguments(env, value, c"real?", native_exception)?.is_truthy())
+}
+
+fn parse_complex_argument(env: *mut c_void, value: Value, raise: bool, native_exception: *mut c_void) -> RubyResult<Value> {
+    if !unsafe { nat_rust_value_is_string(value) } {
+        return Ok(value);
+    }
+    let mut detail = 0;
+    let status = unsafe { nat_rust_parse_complex_argument(env, value, raise, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+fn numeric_zero(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<bool> {
+    if is_integer(value) {
+        return Ok(value.as_fixnum() == Some(0));
+    }
+    if let Some(number) = float_operand(value) {
+        return Ok(number == 0.0);
+    }
+    if let Some((numerator, _)) = rational_parts(value) {
+        return Ok(numerator.as_fixnum() == Some(0));
+    }
+    let zero = Value::from_fixnum(0);
+    Ok(send_operation(env, value, c"==", zero, native_exception)?.is_truthy())
+}
+
+fn exact_zero(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<bool> {
+    Ok(float_operand(value).is_none() && numeric_zero(env, value, native_exception)?)
+}
+
+fn unwrap_exact_real(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    if let Some((real, imaginary)) = complex_parts(value) {
+        if exact_zero(env, imaginary, native_exception)? {
+            return Ok(real);
+        }
+    }
+    Ok(value)
+}
+
+fn convert_to_complex(env: *mut c_void, input: Value, raise: bool, native_exception: *mut c_void) -> RubyResult<Value> {
+    if responds_to(env, input, c"to_c", native_exception)? {
+        match send_without_arguments(env, input, c"to_c", native_exception) {
+            Ok(value) if complex_parts(value).is_some() => return Ok(value),
+            Ok(value) if raise => {
+                return complex_conversion_error(env, ComplexConversionError::InvalidConversion, input, value, native_exception);
+            }
+            Err(error) if raise || matches!(error, RubyExit::NativeException) => return Err(error),
+            _ => return Ok(Value::NIL),
+        }
+    }
+    if raise {
+        return complex_conversion_error(env, ComplexConversionError::NoConversion, input, Value::NIL, native_exception);
+    }
+    Ok(Value::NIL)
+}
+
+fn kernel_complex(
+    env: *mut c_void, real: Value, imaginary: Option<Value>, raise: bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    if real.is_nil() || imaginary.is_some_and(Value::is_nil) {
+        return if raise {
+            complex_conversion_error(env, ComplexConversionError::NilArgument, Value::NIL, Value::NIL, native_exception)
+        } else {
+            Ok(Value::NIL)
+        };
+    }
+    let mut real = parse_complex_argument(env, real, raise, native_exception)?;
+    if real.is_nil() {
+        return Ok(Value::NIL);
+    }
+    let Some(imaginary) = imaginary else {
+        if !numeric_argument(env, real, native_exception)? {
+            return convert_to_complex(env, real, raise, native_exception);
+        }
+        if !real_argument(env, real, native_exception)? {
+            return Ok(real);
+        }
+        return box_complex(real, Value::from_fixnum(0), native_exception);
+    };
+    let mut imaginary = parse_complex_argument(env, imaginary, raise, native_exception)?;
+    if imaginary.is_nil() {
+        return Ok(Value::NIL);
+    }
+    real = unwrap_exact_real(env, real, native_exception)?;
+    imaginary = unwrap_exact_real(env, imaginary, native_exception)?;
+    let real_numeric = numeric_argument(env, real, native_exception)?;
+    let imaginary_numeric = numeric_argument(env, imaginary, native_exception)?;
+    if !real_numeric || !imaginary_numeric {
+        return if raise || (!real_numeric && imaginary_numeric && real_argument(env, imaginary, native_exception)?) {
+            complex_conversion_error(env, ComplexConversionError::NonReal, Value::NIL, Value::NIL, native_exception)
+        } else {
+            Ok(Value::NIL)
+        };
+    }
+
+    match (complex_parts(real), complex_parts(imaginary)) {
+        (Some((inner_real, inner_imaginary)), None) => {
+            if exact_zero(env, imaginary, native_exception)? {
+                return Ok(real);
+            }
+            if numeric_zero(env, inner_imaginary, native_exception)? {
+                real = inner_real;
+            }
+        }
+        (None, Some((inner_real, inner_imaginary))) if numeric_zero(env, inner_imaginary, native_exception)? => {
+            if !raise {
+                return Ok(Value::NIL);
+            }
+            imaginary = inner_real;
+        }
+        (Some((first_real, first_imaginary)), Some((second_real, second_imaginary)))
+            if numeric_zero(env, first_imaginary, native_exception)?
+                && numeric_zero(env, second_imaginary, native_exception)? =>
+        {
+            if !raise {
+                return Ok(Value::NIL);
+            }
+            real = first_real;
+            imaginary = second_real;
+        }
+        _ => {}
+    }
+
+    if real_argument(env, real, native_exception)? && real_argument(env, imaginary, native_exception)? {
+        return box_complex(real, imaginary, native_exception);
+    }
+    let i = box_complex(Value::from_fixnum(0), Value::from_fixnum(1), native_exception)?;
+    let rotated = send_operation(env, imaginary, c"*", i, native_exception)?;
+    send_operation(env, real, c"+", rotated, native_exception)
+}
+
+/// # Safety
+/// The environment and supplied values must be live through Ruby calls,
+/// and both outcome slots must be writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_kernel_complex(
+    env: *mut c_void, real: Value, imaginary: Value, has_imaginary: bool, raise: bool,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let imaginary = has_imaginary.then_some(imaginary);
+    unsafe { write_value_outcome(kernel_complex(env, real, imaginary, raise, native_exception), payload) }
 }

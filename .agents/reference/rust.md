@@ -588,6 +588,9 @@ boundary.
 - Complex cells use inline Rust storage for their real and imaginary
   components. Rust initializes, copies, and traces the fields, and both
   the checked accessors and Rational coercion read the same payload.
+- `Kernel.Complex` normalizes both arguments in Rust, validates `to_c`
+  results, and uses checked dispatch for Numeric callbacks. String
+  arguments use the shared native parser before normalization.
 - Integer string conversion and inspection render tagged values and bignum
   magnitudes in Rust. Power-of-two radices group bits directly. Other
   radices divide a scratch copy into multi-digit chunks, preserving zeros
