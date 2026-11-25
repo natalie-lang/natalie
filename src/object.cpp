@@ -913,6 +913,7 @@ static constexpr auto native_cell_copiers = [] {
     add(Type::Module, copy_cell<ModuleObject>);
     add(Type::Object, copy_cell<Object>);
     add(Type::Proc, copy_cell<ProcObject>);
+    add(Type::Random, copy_cell<RandomObject>);
     add(Type::Range, copy_cell<RangeObject>);
     add(Type::Rational, copy_cell<RationalObject>);
     add(Type::Regexp, copy_cell_with_env<RegexpObject>);
