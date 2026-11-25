@@ -230,37 +230,65 @@ Value MatchDataObject::hash(Env *env) const {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Value MatchDataObject::inspect(Env *env) {
-    StringObject *out = StringObject::create("#<MatchData");
-    const auto names_size = static_cast<size_t>(onig_number_of_names(regexp_object()->m_regex));
-    // NATFIXME: TM::StringView would work too, but we need a constructor from char *
-    auto names = TM::Vector<TM::Optional<TM::String>> { names_size };
+Value MatchDataObject::capture_labels() const {
+    if (named_capture_count() == 0)
+        return Value::nil();
+
+    auto *labels = ArrayObject::create(size());
+    struct Enumeration {
+        ArrayObject *labels;
+        std::exception_ptr exception;
+        uint64_t payload { 0 };
+        Rust::Status status { Rust::Status::Ok };
+    } enumeration { labels };
     onig_foreach_name(
         regexp_object()->m_regex,
-        [](const UChar *name, const UChar *name_end, int group_size, int *group, regex_t *, void *data) -> int {
-            auto names = static_cast<TM::Vector<TM::Optional<TM::String>> *>(data);
-            for (int i = 0; i < group_size; i++) {
-                const size_t len = name_end - name;
-                names->insert(group[i] - 1, TM::String(reinterpret_cast<const char *>(name), len));
-            }
-            return 0;
+        [](const UChar *name, const UChar *end, int count, int *groups, regex_t *regex, void *context) -> int {
+            auto &enumeration = *static_cast<Enumeration *>(context);
+            enumeration.status = Rust::capture_status([&] {
+                auto *label = StringObject::create(reinterpret_cast<const char *>(name), end - name, RegexpObject::onig_encoding_to_ruby_encoding(regex->enc));
+                for (int i = 0; i < count; ++i)
+                    enumeration.labels->set(groups[i], label);
+                return Rust::Status::Ok;
+            },
+                &enumeration.exception, &enumeration.payload);
+            return enumeration.status == Rust::Status::Ok ? 0 : 1;
         },
-        &names);
+        &enumeration);
+    Rust::unwrap(enumeration.status, enumeration.payload, enumeration.exception);
+    return labels;
+}
 
-    for (int i = 0; i < region()->num_regs; i++) {
-        out->append_char(' ');
-        if (i > 0) {
-            if (static_cast<size_t>(i) <= names_size && names[i - 1]) {
-                out->append(names[i - 1].value());
-            } else {
-                out->append(i);
-            }
-            out->append_char(':');
-        }
-        out->append(this->group(i).inspected(env));
-    }
-    out->append_char('>');
-    return out;
+extern "C" Rust::Status nat_rust_match_capture_labels(const MatchDataObject *match, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(match->capture_labels());
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_match_append_capture_number(uint64_t output, size_t number, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        nat_llvm_unpack(output).as_string()->append(number);
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_match_append_inspected(Env *env, uint64_t output, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        nat_llvm_unpack(output).as_string()->append(nat_llvm_unpack(value).inspected(env));
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_match_inspect(Env *, const MatchDataObject *, std::exception_ptr *, uint64_t *) noexcept;
+
+Value MatchDataObject::inspect(Env *env) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_match_inspect(env, this, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 extern "C" Rust::Status nat_rust_match_extract(Env *, const MatchDataObject *, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;

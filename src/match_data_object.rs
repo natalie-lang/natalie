@@ -2,10 +2,11 @@ use crate::{
     args::nat_rust_argument_value, array_object::ArrayHandle,
     array_storage::{range_width, resolve_index, MAX_CAPACITY},
     append_hash, box_hash, nat_rust_visit_cell, read_outcome, read_value_outcome,
+    nat_rust_string_append_parts, nat_rust_string_create,
     string_object::{byte_character_index, byte_character_span, byte_span_character_count, coerce_string_index, copy_string_span, range_endpoints},
     write_outcome, write_value_outcome, Block, RubyResult, Status, Value,
 };
-use core::ffi::{c_int, c_void};
+use core::ffi::{c_char, c_int, c_void};
 use core::ptr::null_mut;
 
 // Keep the size and alignment in sync with MatchDataObject::m_data.
@@ -143,6 +144,64 @@ extern "C" {
     fn nat_rust_match_values_size_error(
         env: *mut c_void, size: usize, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
+    fn nat_rust_match_capture_labels(
+        matched: *const c_void, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_match_append_capture_number(
+        output: Value, number: usize, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_match_append_inspected(
+        env: *mut c_void, output: Value, value: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+fn append_inspect_part(
+    output: Value, prefix: *const c_char, label: Value, suffix: *const c_char, native_exception: *mut c_void,
+) -> RubyResult<()> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_string_append_parts(output, prefix, label, suffix, native_exception, &mut detail) };
+    read_outcome(status, detail).map(|_| ())
+}
+
+/// # Safety
+///
+/// The environment and MatchData remain live across callbacks and allocations.
+/// The caller supplies writable outcomes.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_match_inspect(
+    env: *mut c_void, matched: *const c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut detail = 0;
+        let status = unsafe { nat_rust_match_capture_labels(matched, native_exception, &mut detail) };
+        let labels = read_value_outcome(status, detail)?;
+        let status = unsafe { nat_rust_string_create(c"#<MatchData".as_ptr(), false, native_exception, &mut detail) };
+        let output = read_value_outcome(status, detail)?;
+        let count = unsafe { nat_rust_match_capture_count(matched) };
+        let none = core::ptr::null();
+        let mut index = 0;
+        while index < count {
+            append_inspect_part(output, c" ".as_ptr(), Value::NIL, none, native_exception)?;
+            if index > 0 {
+                let mut label = Value::NIL;
+                if !labels.is_nil() {
+                    unsafe { nat_rust_match_key_at(labels, index, &mut label) };
+                }
+                if label.is_nil() {
+                    let status = unsafe { nat_rust_match_append_capture_number(output, index, native_exception, &mut detail) };
+                    read_outcome(status, detail)?;
+                }
+                append_inspect_part(output, none, label, c":".as_ptr(), native_exception)?;
+            }
+            let value = capture(matched, index, native_exception)?;
+            let status = unsafe { nat_rust_match_append_inspected(env, output, value, native_exception, &mut detail) };
+            read_outcome(status, detail)?;
+            index = index.wrapping_add(1);
+        }
+        append_inspect_part(output, c">".as_ptr(), Value::NIL, none, native_exception)?;
+        Ok(output)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 /// # Safety

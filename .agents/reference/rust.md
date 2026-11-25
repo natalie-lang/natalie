@@ -407,6 +407,8 @@ boundary.
   Onigmo's name order and lookup of the last participating capture.
   MatchData equality and hashing include every capture span, including
   unmatched groups, alongside the subject and regexp.
+  Rust formats MatchData inspection in capture order. Onigmo supplies the
+  label for each capture index, including duplicate names.
 - MatchData keeps its subject, regexp, and owned Onigmo region in inline
   Rust storage. Rust traces the Ruby references and drops the region.
   A duplicate gets an independent region and shares the frozen subject.

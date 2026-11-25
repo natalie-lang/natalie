@@ -1,6 +1,15 @@
 require_relative '../spec_helper'
 
 describe 'regexp' do
+  describe 'match inspection' do
+    it 'labels each capture when a name is repeated or a capture is unmatched' do
+      matched = /(?<word>x)(?<word>y)?(?<tail>z)?/.match('x')
+      GC.start
+      matched.inspect.should == '#<MatchData "x" word:"x" word:nil tail:nil>'
+      /(?<é>é)/.match('é').inspect.should == '#<MatchData "é" é:"é">'
+    end
+  end
+
   describe 'match equality and hashing' do
     it 'distinguishes match positions and uses equal matches as the same hash key' do
       first = /x/.match('xx')
