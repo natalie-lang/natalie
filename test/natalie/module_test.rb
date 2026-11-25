@@ -651,7 +651,9 @@ describe 'Module' do
       mod.const_set(:Flagged, :old)
       mod.private_constant(:Flagged)
       mod.deprecate_constant(:Flagged)
+      verbose, $VERBOSE = $VERBOSE, nil
       mod::Flagged = :new
+      $VERBOSE = verbose
 
       -> { mod::Flagged }.should raise_error(NameError)
       removed = nil
