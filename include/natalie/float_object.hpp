@@ -123,20 +123,21 @@ public:
 
     Value add(Env *, Value);
     static Rust::Status add_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    Value ceil(Env *, Optional<Value>);
+    static Rust::Status ceil_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value cmp(Env *, Value);
     static Rust::Status coerce_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value div(Env *, Value);
     static Rust::Status div_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status divmod_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value floor(Env *, Optional<Value>);
+    static Rust::Status floor_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value mod(Env *, Value);
     static Rust::Status mod_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value mul(Env *, Value);
     static Rust::Status mul_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value pow(Env *, Value);
     static Rust::Status pow_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    Value round(Env *, Optional<Value>);
+    static Rust::Status round_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value sub(Env *, Value);
     static Rust::Status sub_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value to_i(Env *) const;
@@ -144,7 +145,7 @@ public:
     static Value rational_from_double(Env *, double);
     Value to_s() const;
     Value to_marshal_string() const;
-    Value truncate(Env *, Optional<Value>);
+    static Rust::Status truncate_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     static Rust::Status to_f_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status uplus_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;

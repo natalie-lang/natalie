@@ -85,73 +85,65 @@ describe "Float#round" do
 
   # redmine #5272
   it "returns rounded values for big values" do
-    NATFIXME 'Support big number precision values', exception: SpecFailedException do
-      +2.4e20.round(-20).should   eql( +2 * 10 ** 20  )
-      -2.4e20.round(-20).should   eql( -2 * 10 ** 20  )
-      +2.5e200.round(-200).should eql( +3 * 10 ** 200 )
-      +2.4e200.round(-200).should eql( +2 * 10 ** 200 )
-      -2.5e200.round(-200).should eql( -3 * 10 ** 200 )
-      -2.4e200.round(-200).should eql( -2 * 10 ** 200 )
-    end
+    +2.4e20.round(-20).should   eql( +2 * 10 ** 20  )
+    -2.4e20.round(-20).should   eql( -2 * 10 ** 20  )
+    +2.5e200.round(-200).should eql( +3 * 10 ** 200 )
+    +2.4e200.round(-200).should eql( +2 * 10 ** 200 )
+    -2.5e200.round(-200).should eql( -3 * 10 ** 200 )
+    -2.4e200.round(-200).should eql( -2 * 10 ** 200 )
   end
 
   it "returns different rounded values depending on the half option" do
-    NATFIXME 'Add keyword to Float#round', exception: TypeError, message: 'no implicit conversion of Hash into Integer' do
-      2.5.round(half: nil).should      eql(3)
-      2.5.round(half: :up).should      eql(3)
-      2.5.round(half: :down).should    eql(2)
-      2.5.round(half: :even).should    eql(2)
-      3.5.round(half: nil).should      eql(4)
-      3.5.round(half: :up).should      eql(4)
-      3.5.round(half: :down).should    eql(3)
-      3.5.round(half: :even).should    eql(4)
-      (-2.5).round(half: nil).should   eql(-3)
-      (-2.5).round(half: :up).should   eql(-3)
-      (-2.5).round(half: :down).should eql(-2)
-      (-2.5).round(half: :even).should eql(-2)
-    end
+    2.5.round(half: nil).should      eql(3)
+    2.5.round(half: :up).should      eql(3)
+    2.5.round(half: :down).should    eql(2)
+    2.5.round(half: :even).should    eql(2)
+    3.5.round(half: nil).should      eql(4)
+    3.5.round(half: :up).should      eql(4)
+    3.5.round(half: :down).should    eql(3)
+    3.5.round(half: :even).should    eql(4)
+    (-2.5).round(half: nil).should   eql(-3)
+    (-2.5).round(half: :up).should   eql(-3)
+    (-2.5).round(half: :down).should eql(-2)
+    (-2.5).round(half: :even).should eql(-2)
   end
 
   it "rounds self to an optionally given precision with a half option" do
-    NATFIXME 'Add keyword to Float#round', exception: ArgumentError, message: 'wrong number of arguments' do
-      5.55.round(1, half: nil).should eql(5.6)
-      5.55.round(1, half: :up).should eql(5.6)
-      5.55.round(1, half: :down).should eql(5.5)
-      5.55.round(1, half: :even).should eql(5.6)
-      -5.55.round(1, half: nil).should eql(-5.6)
-      -5.55.round(1, half: :up).should eql(-5.6)
-      -5.55.round(1, half: :down).should eql(-5.5)
-      -5.55.round(1, half: :even).should eql(-5.6)
-    end
+    5.55.round(1, half: nil).should eql(5.6)
+    5.55.round(1, half: :up).should eql(5.6)
+    5.55.round(1, half: :down).should eql(5.5)
+    5.55.round(1, half: :even).should eql(5.6)
+    -5.55.round(1, half: nil).should eql(-5.6)
+    -5.55.round(1, half: :up).should eql(-5.6)
+    -5.55.round(1, half: :down).should eql(-5.5)
+    -5.55.round(1, half: :even).should eql(-5.6)
   end
 
   it "preserves cases where neighbouring floating pointer number increase the decimal places" do
-    NATFIXME 'Add keyword to Float#round', exception: ArgumentError, message: 'wrong number of arguments' do
-      4.8100000000000005.round(5, half: nil).should eql(4.81)
-      4.8100000000000005.round(5, half: :up).should eql(4.81)
-      4.8100000000000005.round(5, half: :down).should eql(4.81)
-      4.8100000000000005.round(5, half: :even).should eql(4.81)
-      -4.8100000000000005.round(5, half: nil).should eql(-4.81)
-      -4.8100000000000005.round(5, half: :up).should eql(-4.81)
-      -4.8100000000000005.round(5, half: :down).should eql(-4.81)
-      -4.8100000000000005.round(5, half: :even).should eql(-4.81)
-      4.81.round(5, half: nil).should eql(4.81)
-      4.81.round(5, half: :up).should eql(4.81)
-      4.81.round(5, half: :down).should eql(4.81)
-      4.81.round(5, half: :even).should eql(4.81)
-      -4.81.round(5, half: nil).should eql(-4.81)
-      -4.81.round(5, half: :up).should eql(-4.81)
-      -4.81.round(5, half: :down).should eql(-4.81)
-      -4.81.round(5, half: :even).should eql(-4.81)
-      4.809999999999999.round(5, half: nil).should eql(4.81)
-      4.809999999999999.round(5, half: :up).should eql(4.81)
-      4.809999999999999.round(5, half: :down).should eql(4.81)
-      4.809999999999999.round(5, half: :even).should eql(4.81)
-      -4.809999999999999.round(5, half: nil).should eql(-4.81)
-      -4.809999999999999.round(5, half: :up).should eql(-4.81)
-      -4.809999999999999.round(5, half: :down).should eql(-4.81)
-      -4.809999999999999.round(5, half: :even).should eql(-4.81)
-    end
+    4.8100000000000005.round(5, half: nil).should eql(4.81)
+    4.8100000000000005.round(5, half: :up).should eql(4.81)
+    4.8100000000000005.round(5, half: :down).should eql(4.81)
+    4.8100000000000005.round(5, half: :even).should eql(4.81)
+    -4.8100000000000005.round(5, half: nil).should eql(-4.81)
+    -4.8100000000000005.round(5, half: :up).should eql(-4.81)
+    -4.8100000000000005.round(5, half: :down).should eql(-4.81)
+    -4.8100000000000005.round(5, half: :even).should eql(-4.81)
+    4.81.round(5, half: nil).should eql(4.81)
+    4.81.round(5, half: :up).should eql(4.81)
+    4.81.round(5, half: :down).should eql(4.81)
+    4.81.round(5, half: :even).should eql(4.81)
+    -4.81.round(5, half: nil).should eql(-4.81)
+    -4.81.round(5, half: :up).should eql(-4.81)
+    -4.81.round(5, half: :down).should eql(-4.81)
+    -4.81.round(5, half: :even).should eql(-4.81)
+    4.809999999999999.round(5, half: nil).should eql(4.81)
+    4.809999999999999.round(5, half: :up).should eql(4.81)
+    4.809999999999999.round(5, half: :down).should eql(4.81)
+    4.809999999999999.round(5, half: :even).should eql(4.81)
+    -4.809999999999999.round(5, half: nil).should eql(-4.81)
+    -4.809999999999999.round(5, half: :up).should eql(-4.81)
+    -4.809999999999999.round(5, half: :down).should eql(-4.81)
+    -4.809999999999999.round(5, half: :even).should eql(-4.81)
   end
 
   # These numbers are neighbouring floating point numbers round a
@@ -159,46 +151,40 @@ describe "Float#round" do
   # round that value and precision is not lost which might cause
   # incorrect results.
   it "does not lose precision during the rounding process" do
-    NATFIXME 'Add keyword to Float#round', exception: ArgumentError, message: 'wrong number of arguments' do
-      767573.1875850001.round(5, half: nil).should eql(767573.18759)
-      767573.1875850001.round(5, half: :up).should eql(767573.18759)
-      767573.1875850001.round(5, half: :down).should eql(767573.18759)
-      767573.1875850001.round(5, half: :even).should eql(767573.18759)
-      -767573.1875850001.round(5, half: nil).should eql(-767573.18759)
-      -767573.1875850001.round(5, half: :up).should eql(-767573.18759)
-      -767573.1875850001.round(5, half: :down).should eql(-767573.18759)
-      -767573.1875850001.round(5, half: :even).should eql(-767573.18759)
-      767573.187585.round(5, half: nil).should eql(767573.18759)
-      767573.187585.round(5, half: :up).should eql(767573.18759)
-      767573.187585.round(5, half: :down).should eql(767573.18758)
-      767573.187585.round(5, half: :even).should eql(767573.18758)
-      -767573.187585.round(5, half: nil).should eql(-767573.18759)
-      -767573.187585.round(5, half: :up).should eql(-767573.18759)
-      -767573.187585.round(5, half: :down).should eql(-767573.18758)
-      -767573.187585.round(5, half: :even).should eql(-767573.18758)
-      767573.1875849998.round(5, half: nil).should eql(767573.18758)
-      767573.1875849998.round(5, half: :up).should eql(767573.18758)
-      767573.1875849998.round(5, half: :down).should eql(767573.18758)
-      767573.1875849998.round(5, half: :even).should eql(767573.18758)
-      -767573.1875849998.round(5, half: nil).should eql(-767573.18758)
-      -767573.1875849998.round(5, half: :up).should eql(-767573.18758)
-      -767573.1875849998.round(5, half: :down).should eql(-767573.18758)
-      -767573.1875849998.round(5, half: :even).should eql(-767573.18758)
-    end
+    767573.1875850001.round(5, half: nil).should eql(767573.18759)
+    767573.1875850001.round(5, half: :up).should eql(767573.18759)
+    767573.1875850001.round(5, half: :down).should eql(767573.18759)
+    767573.1875850001.round(5, half: :even).should eql(767573.18759)
+    -767573.1875850001.round(5, half: nil).should eql(-767573.18759)
+    -767573.1875850001.round(5, half: :up).should eql(-767573.18759)
+    -767573.1875850001.round(5, half: :down).should eql(-767573.18759)
+    -767573.1875850001.round(5, half: :even).should eql(-767573.18759)
+    767573.187585.round(5, half: nil).should eql(767573.18759)
+    767573.187585.round(5, half: :up).should eql(767573.18759)
+    767573.187585.round(5, half: :down).should eql(767573.18758)
+    767573.187585.round(5, half: :even).should eql(767573.18758)
+    -767573.187585.round(5, half: nil).should eql(-767573.18759)
+    -767573.187585.round(5, half: :up).should eql(-767573.18759)
+    -767573.187585.round(5, half: :down).should eql(-767573.18758)
+    -767573.187585.round(5, half: :even).should eql(-767573.18758)
+    767573.1875849998.round(5, half: nil).should eql(767573.18758)
+    767573.1875849998.round(5, half: :up).should eql(767573.18758)
+    767573.1875849998.round(5, half: :down).should eql(767573.18758)
+    767573.1875849998.round(5, half: :even).should eql(767573.18758)
+    -767573.1875849998.round(5, half: nil).should eql(-767573.18758)
+    -767573.1875849998.round(5, half: :up).should eql(-767573.18758)
+    -767573.1875849998.round(5, half: :down).should eql(-767573.18758)
+    -767573.1875849998.round(5, half: :even).should eql(-767573.18758)
   end
 
   it "raises FloatDomainError for exceptional values with a half option" do
-    NATFIXME 'Add keyword to Float#round', exception: SpecFailedException do
-      -> { (+infinity_value).round(half: :up) }.should raise_error(FloatDomainError)
-      -> { (-infinity_value).round(half: :down) }.should raise_error(FloatDomainError)
-      -> { nan_value.round(half: :even) }.should raise_error(FloatDomainError)
-    end
+    -> { (+infinity_value).round(half: :up) }.should raise_error(FloatDomainError)
+    -> { (-infinity_value).round(half: :down) }.should raise_error(FloatDomainError)
+    -> { nan_value.round(half: :even) }.should raise_error(FloatDomainError)
   end
 
   it "raise for a non-existent round mode" do
-    NATFIXME 'Add keyword to Float#round', exception: SpecFailedException do
-      -> { 14.2.round(half: :nonsense) }.should raise_error(ArgumentError, "invalid rounding mode: nonsense")
-    end
+    -> { 14.2.round(half: :nonsense) }.should raise_error(ArgumentError, "invalid rounding mode: nonsense")
   end
 
   describe "when 0.0 is given" do
@@ -210,17 +196,13 @@ describe "Float#round" do
     it "returns 0 for 0 or undefined ndigits" do
       (0.0).round.should == 0
       (-0.0).round(0).should == 0
-      NATFIXME 'Add keyword to Float#round', exception: TypeError, message: 'no implicit conversion of Hash into Integer' do
-        (0.0).round(half: :up).should == 0
-      end
+      (0.0).round(half: :up).should == 0
     end
 
     it "returns 0 for negative ndigits" do
       (0.0).round(-1).should == 0
       (-0.0).round(-1).should == 0
-      NATFIXME 'Add keyword to Float#round', exception: ArgumentError, message: 'wrong number of arguments (given 2, expected 0..1)' do
-        (0.0).round(-1, half: :up).should == 0
-      end
+      (0.0).round(-1, half: :up).should == 0
     end
   end
 end

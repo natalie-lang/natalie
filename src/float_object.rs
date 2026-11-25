@@ -844,3 +844,155 @@ unsafe extern "C" fn nat_rust_float_coerce(
 ) -> Status {
     unsafe { write_value_outcome(float_coerce(env, receiver, argument, native_exception), payload) }
 }
+
+// Keep the ABI tags in sync with float_object.cpp.
+#[repr(u8)]
+#[derive(Clone, Copy)]
+#[allow(dead_code)]
+enum FloatRounding {
+    Floor,
+    Ceil,
+    Truncate,
+    HalfUp,
+    HalfDown,
+    HalfEven,
+}
+
+extern "C" {
+    fn floor(number: f64) -> f64;
+    fn ceil(number: f64) -> f64;
+    fn frexp(number: f64, exponent: *mut c_int) -> f64;
+    fn nat_rust_round_float_decimal(
+        env: *mut c_void, numerator: Value, denominator: Value, precision: c_int, mode: FloatRounding,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+impl FloatRounding {
+    fn nearest(self) -> bool {
+        matches!(self, Self::HalfUp | Self::HalfDown | Self::HalfEven)
+    }
+
+    fn scaled(self, number: f64, scale: f64) -> f64 {
+        match self {
+            Self::Floor => {
+                let lower = unsafe { floor(number * scale) };
+                let upper = (lower + 1.0) / scale;
+                if upper > number { lower / scale } else { upper }
+            },
+            Self::Ceil => (unsafe { ceil(number * scale) }) / scale,
+            Self::Truncate => unsafe { abort() }, // Converted to Floor or Ceil by the caller.
+            _ => {
+                let magnitude = number.abs();
+                let rounded = match self {
+                    Self::HalfEven => {
+                        let whole = unsafe { floor(magnitude) };
+                        let fraction = (magnitude - whole) * scale;
+                        let base = whole * scale;
+                        let lower = unsafe { floor(fraction) };
+                        let distance = fraction - lower;
+                        let candidate = base + lower;
+                        let increment = if distance > 0.5 {
+                            1.0
+                        } else if distance == 0.5 || (candidate + 0.5) / scale <= magnitude {
+                            candidate % 2.0
+                        } else {
+                            0.0
+                        };
+                        base + (lower + increment)
+                    },
+                    Self::HalfDown => {
+                        let nearest = unsafe { round(magnitude * scale) };
+                        if (nearest - 0.5) / scale >= magnitude { nearest - 1.0 } else { nearest }
+                    },
+                    _ => {
+                        let nearest = unsafe { round(magnitude * scale) };
+                        if scale != 1.0 && (nearest + 0.5) / scale <= magnitude { nearest + 1.0 } else { nearest }
+                    },
+                };
+                (rounded / scale).copysign(number)
+            },
+        }
+    }
+
+    fn decimal(
+        self, env: *mut c_void, numerator: Value, denominator: Value, precision: c_int, native_exception: *mut c_void,
+    ) -> RubyResult<Value> {
+        let mut detail = 0;
+        let status = unsafe {
+            nat_rust_round_float_decimal(env, numerator, denominator, precision, self, native_exception, &mut detail)
+        };
+        read_value_outcome(status, detail)
+    }
+}
+
+fn float_rounding(
+    env: *mut c_void, receiver: Value, precision: c_int, mode: FloatRounding, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let Some(number) = float_operand(receiver) else { unsafe { abort() } };
+    if number == 0.0 {
+        return Ok(if precision > 0 { receiver } else { Value::from_fixnum(0) });
+    }
+    let mode = match mode {
+        FloatRounding::Truncate if number.is_sign_negative() => FloatRounding::Ceil,
+        FloatRounding::Truncate => FloatRounding::Floor,
+        mode => mode,
+    };
+    if !number.is_finite() {
+        if precision == 0 && matches!(mode, FloatRounding::HalfEven) {
+            return float_domain_error(env, f64::NAN, native_exception);
+        }
+        return if precision > 0 && (mode.nearest() || !(15..18).contains(&precision)) {
+            Ok(receiver)
+        } else {
+            float_domain_error(env, number, native_exception)
+        };
+    }
+    if precision <= 0 {
+        let integral = if precision == 0 || !mode.nearest() { mode.scaled(number, 1.0) } else { number };
+        if precision == 0 {
+            return float_to_integer(env, integral, native_exception);
+        }
+        if precision < -309 && (mode.nearest() || matches!(mode, FloatRounding::Floor) == (number > 0.0)) {
+            return Ok(Value::from_fixnum(0));
+        }
+        let numerator = float_to_integer(env, integral, native_exception)?;
+        return mode.decimal(env, numerator, Value::from_fixnum(1), precision, native_exception);
+    }
+
+    let mut binary_exponent = 0;
+    unsafe { frexp(number, &mut binary_exponent) };
+    let exponent_magnitude = binary_exponent.unsigned_abs();
+    let decimal_lower_bound = if binary_exponent > 0 {
+        (exponent_magnitude / 4) as i32
+    } else {
+        ((exponent_magnitude / 3) as i32).wrapping_neg().wrapping_sub(1)
+    };
+    if precision >= 324 || precision >= 17i32.wrapping_sub(decimal_lower_bound) {
+        return Ok(receiver);
+    }
+    if binary_exponent < 0 && (precision as u32) < exponent_magnitude / 4
+        && (mode.nearest() || matches!(mode, FloatRounding::Floor) == (number > 0.0))
+    {
+        return box_float(0.0, native_exception);
+    }
+    if precision < 15 {
+        let scale = unsafe { pow(10.0, f64::from(precision)) };
+        return box_float(mode.scaled(number, scale), native_exception);
+    }
+    let Some(fraction) = BinaryFraction::from_float(number) else { unsafe { abort() } };
+    let denominator = fraction.denominator(native_exception)?;
+    mode.decimal(env, fraction.numerator(native_exception)?, denominator, precision, native_exception)
+}
+
+/// # Safety
+///
+/// The caller keeps the environment and receiver live and supplies a valid
+/// mode and both writable outcome slots.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_float_rounding(
+    env: *mut c_void, receiver: Value, precision: c_int, mode: FloatRounding,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(float_rounding(env, receiver, precision, mode, native_exception), payload) }
+}

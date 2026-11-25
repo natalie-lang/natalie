@@ -203,6 +203,34 @@ describe 'float' do
     end
   end
 
+  describe 'decimal rounding' do
+    it 'keeps a large negative precision result exact' do
+      Float::MAX.round(-308).should == 2 * 10**308
+      (-1.0).floor(-324).should == -(10**324)
+    end
+
+    it 'rounds subnormal values without overflowing the decimal scale' do
+      smallest = 0.0.next_float
+      smallest.ceil(323).should == 1.0e-323
+      smallest.round(324).should == smallest
+    end
+
+    it 'coerces precision and accepts case-insensitive half modes' do
+      precision = Object.new
+      def precision.to_int
+        1
+      end
+
+      5.55.round(precision, half: 'DOWN').should == 5.5
+      (25.1).round(-1, half: :EVEN).should == 20
+      -> { 2.5.round(2**31) }.should raise_error(RangeError)
+    end
+
+    it 'reports the half-even domain error at zero precision' do
+      -> { Float::INFINITY.round(half: :even) }.should raise_error(FloatDomainError, 'NaN')
+    end
+  end
+
   describe 'Float()' do
     ruby_version_is ''...'3.4' do
       it 'cannot parse 10.' do

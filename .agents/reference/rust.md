@@ -528,6 +528,10 @@ boundary.
   coercion. Rust reduces the phase for negative bases with fractional
   exponents and builds the principal complex result. `Float#coerce` shares
   numeric conversion and two-element Array construction with other methods.
+- Float rounding, floor, ceiling, and truncation use Rust to select
+  precision and rounding behavior. Negative precision and high positive
+  precision use the native Integer backend for exact decimal arithmetic.
+  `Float#round` accepts the same `half:` options as Integer rounding.
 - String character counts, regexp starting positions, and MatchData
   character spans share the Rust traversal of encoding boundaries. The
   native encoding objects still decode each character.
