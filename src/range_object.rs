@@ -61,7 +61,7 @@ fn range_operation(operation: RangeOperation, env: *mut c_void, value: Value, na
     read_value_outcome(status, detail)
 }
 
-fn integer_order(left: Value, right: Value, native_exception: *mut c_void) -> RubyResult<Ordering> {
+pub(crate) fn integer_order(left: Value, right: Value, native_exception: *mut c_void) -> RubyResult<Ordering> {
     if let (Some(left), Some(right)) = (left.as_fixnum(), right.as_fixnum()) {
         return Ok(left.cmp(&right));
     }
@@ -71,7 +71,7 @@ fn integer_order(left: Value, right: Value, native_exception: *mut c_void) -> Ru
     Ok((result as i64).cmp(&0))
 }
 
-fn next_integer(value: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+pub(crate) fn next_integer(value: Value, native_exception: *mut c_void) -> RubyResult<Value> {
     if let Some(number) = value.as_fixnum() {
         // One bit of the tagged word identifies an immediate Integer.
         if number < (i64::MAX >> 1) {

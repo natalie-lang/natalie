@@ -464,6 +464,7 @@ file 'build/rust_runtime.rs.o' => %w[
        src/class_variables.rs
        src/constant.rs
        src/env.rs
+       src/enumerator/arithmetic_sequence_object.rs
        src/global_env.rs
        src/global_env/loaded_files.rs
        src/global_variable_info.rs

@@ -1,5 +1,7 @@
 #![no_std]
 
+#[path = "enumerator/arithmetic_sequence_object.rs"]
+mod arithmetic_sequence_object;
 mod args;
 mod array_object;
 mod array_storage;

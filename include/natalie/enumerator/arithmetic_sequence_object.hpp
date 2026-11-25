@@ -24,7 +24,7 @@ public:
     }
 
     Value begin() const { return m_begin; }
-    Value each(Env *, Block *);
+    static Rust::Status each_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value end() const { return m_end; }
     bool eq(Env *, Value);
     bool exclude_end() const { return m_exclude_end; }
@@ -69,7 +69,7 @@ private:
     }
     bool calculate_ascending(Env *);
     Integer calculate_step_count(Env *);
-    Value iterate(Env *, std::function<Value(Value)>);
+    Rust::Status iterate_checked(Env *, Block *, Value yielder, std::exception_ptr *, uint64_t *) noexcept;
     Integer step_count(Env *env) {
         if (!m_step_count.has_value())
             m_step_count = calculate_step_count(env);

@@ -19,6 +19,45 @@ class YieldMultiple
   end
 end
 
+describe 'Enumerator::ArithmeticSequence' do
+  it 'uses an exact count across the immediate Integer boundary' do
+    first = 2**62 - 1
+    last = first + 3
+    first.step(last).size.should == 4
+    first.step(last).to_a.should == [first, first + 1, first + 2, last]
+    (first...last).step.to_a.should == [first, first + 1, first + 2]
+    (last...first).step(-1).to_a.should == [last, last - 1, last - 2]
+    (0..2**100).step(3).size.should == 2**100 / 3 + 1
+  end
+
+  it 'yields one value with an infinite step and no endpoint' do
+    sequences = [1.step(by: Float::INFINITY), (1..).step(Float::INFINITY)]
+    sequences.each do |sequence|
+      sequence.size.should == 1
+      sequence.next.should == 1.0
+      -> { sequence.next }.should raise_error(StopIteration)
+      sequence.to_a.should == [1.0]
+    end
+  end
+
+  it 'propagates block exits through the arithmetic loop' do
+    events = []
+    result =
+      1
+        .step(5, 2)
+        .each do |item|
+          begin
+            break item if item == 3
+            events << item
+          ensure
+            events << :ensure
+          end
+        end
+    result.should == 3
+    events.should == [1, :ensure, :ensure]
+  end
+end
+
 describe 'Enumerator' do
   it 'works for infinite sequences' do
     fib =
