@@ -42,16 +42,12 @@ public:
         return false;
     }
 
-    bool is_marked() const {
-        return m_marked;
-    }
-
 private:
     friend class Heap;
     friend struct Collection;
 
-    static size_t mark_offset();
-    mutable bool m_marked { false };
+    static size_t stack_mark_offset();
+    mutable bool m_stack_marked { false };
 };
 
 }

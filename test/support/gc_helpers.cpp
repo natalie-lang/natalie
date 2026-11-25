@@ -87,7 +87,6 @@ void GC_check_failed_mark() {
         caught = true;
     }
     assert(caught);
-    assert(!probe->is_marked());
     heap.collect();
     assert(probe->visits() > 1);
 }

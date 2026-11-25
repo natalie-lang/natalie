@@ -70,10 +70,10 @@ void Cell::operator delete(void *) {
 
 extern "C" bool nat_rust_push_mark_cell(void *, const Cell *) noexcept;
 
-size_t Cell::mark_offset() {
+size_t Cell::stack_mark_offset() {
     // Cell is polymorphic. Measure its member offset on a live base object.
     Cell cell;
-    return reinterpret_cast<uintptr_t>(&cell.m_marked) - reinterpret_cast<uintptr_t>(&cell);
+    return reinterpret_cast<uintptr_t>(&cell.m_stack_marked) - reinterpret_cast<uintptr_t>(&cell);
 }
 
 void MarkingVisitor::visit(const Value val) {
@@ -124,8 +124,6 @@ NO_SANITIZE_ADDRESS void Heap::visit_roots(Cell::Visitor &visitor) {
     scan_memory(visitor, start, start + sizeof(jump_buf));
 }
 
-extern "C" void nat_rust_clear_heap_marks(const HeapStorage *, size_t) noexcept;
-
 struct Collection {
     Heap &heap;
     MarkingVisitor visitor;
@@ -133,9 +131,6 @@ struct Collection {
     NativeProfilerEvent *mark_profiler_event = nullptr;
 
     void gather_roots(void *worklist);
-    void clear_marks() {
-        nat_rust_clear_heap_marks(heap.m_storage, Cell::mark_offset());
-    }
     void sweep() { heap.sweep(); }
 
     ~Collection() {
@@ -173,7 +168,7 @@ void Collection::gather_roots(void *worklist) {
         mark_profiler_event->end_now();
 }
 
-extern "C" Rust::Status nat_rust_run_gc_cycle(Collection *, size_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_run_gc_cycle(Collection *, const HeapStorage *, size_t, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_gc_pause_threads(std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
@@ -207,10 +202,6 @@ extern "C" Rust::Status nat_rust_visit_marked_cell(Collection *collection, const
         native_exception, payload);
 }
 
-extern "C" void nat_rust_gc_clear_marks(Collection *collection) noexcept {
-    collection->clear_marks();
-}
-
 extern "C" Rust::Status nat_rust_gc_sweep(Collection *collection, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         collection->sweep();
@@ -237,7 +228,7 @@ void Heap::collect() {
     Collection collection { *this, {} };
     std::exception_ptr native_exception;
     uint64_t payload = NIL_VALUE;
-    auto status = nat_rust_run_gc_cycle(&collection, Cell::mark_offset(), &native_exception, &payload);
+    auto status = nat_rust_run_gc_cycle(&collection, m_storage, Cell::stack_mark_offset(), &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
 }
 
@@ -247,7 +238,7 @@ struct SweepStats {
     size_t dead;
 };
 
-extern "C" Rust::Status nat_rust_sweep_heap(HeapStorage *, size_t, SweepStats *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_sweep_heap(HeapStorage *, SweepStats *, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_sweep_cell_collectible(Cell *cell, bool *collectible, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
@@ -280,7 +271,7 @@ void Heap::sweep() {
 
     std::exception_ptr native_exception;
     uint64_t payload = NIL_VALUE;
-    auto status = nat_rust_sweep_heap(m_storage, Cell::mark_offset(), stats, &native_exception, &payload);
+    auto status = nat_rust_sweep_heap(m_storage, stats, &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
 
 #ifdef NAT_GC_PRINT_STATS

@@ -7,10 +7,16 @@ use core::{
 
 // The C++ visitor borrows an opaque handle during collection.
 struct MarkStack {
+    heap: *const HeapStorage,
+    pending: CellList,
+    stack_cells: CellList,
+    stack_mark_offset: usize,
+}
+
+struct CellList {
     cells: *mut *const c_void,
     length: usize,
     capacity: usize,
-    mark_offset: usize,
 }
 
 #[repr(C)]
@@ -229,6 +235,7 @@ pub(crate) unsafe extern "C" fn nat_rust_heap_counts(
 
 const HEAP_BLOCK_SIZE: usize = 32 * 1024;
 const MAX_BLOCK_SLOTS: usize = HEAP_BLOCK_SIZE / 64;
+const MARK_WORDS: usize = MAX_BLOCK_SLOTS / 64;
 
 #[repr(C)]
 struct FreeSlot {
@@ -268,6 +275,7 @@ struct BlockSlots {
     free_count: usize,
     on_free_list: bool,
     occupied: [bool; MAX_BLOCK_SLOTS],
+    marks: [u64; MARK_WORDS],
 }
 
 #[repr(C)]
@@ -485,6 +493,7 @@ unsafe fn init_block_slots(
             free_count: total_count,
             on_free_list: false,
             occupied: [false; MAX_BLOCK_SLOTS],
+            marks: [0; MARK_WORDS],
         });
     }
     let slots = unsafe { &mut *slots };
@@ -558,6 +567,16 @@ unsafe fn finish_release_slot(
 
 impl HeapStorage {
     fn find_root(&self, word: usize) -> Option<*mut c_void> {
+        let (block, slot) = self.find_slot(word)?;
+        let slots = unsafe { &(*block).slots };
+        if unsafe { slots.occupied.as_ptr().add(slot).read() } {
+            let memory = unsafe { HeapBlock::memory(block) };
+            return Some(unsafe { memory.add(slot.wrapping_mul(slots.cell_size)).cast() });
+        }
+        None
+    }
+
+    fn find_slot(&self, word: usize) -> Option<(*mut HeapBlock, usize)> {
         if word == 0 || word & 0b111 != 0 || word < self.lowest_address || word > self.highest_address {
             return None;
         }
@@ -568,10 +587,7 @@ impl HeapStorage {
                 let slots = unsafe { &(*block).slots };
                 let memory = unsafe { HeapBlock::memory(block) };
                 let slot = slots.index_of(memory, word)?;
-                if unsafe { slots.occupied.as_ptr().add(slot).read() } {
-                    return Some(unsafe { memory.add(word.wrapping_sub(memory as usize)).cast() });
-                }
-                return None;
+                return Some((block, slot));
             }
         }
         None
@@ -626,7 +642,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_gc_clear_marks(collection: *mut c_void);
     fn nat_rust_gc_sweep(
         collection: *mut c_void,
         native_exception: *mut c_void,
@@ -673,38 +688,26 @@ pub(crate) unsafe extern "C" fn nat_rust_gc_start(
     unsafe { nat_rust_gc_collect_explicit(native_exception, payload) }
 }
 
-// The offset is supplied by C++ for its mutable mark bit in a live Cell.
-unsafe fn mark_bit(cell: *const c_void, mark_offset: usize) -> *mut bool {
+// Non-heap cells use their temporary C++ mark bit while workers are paused.
+unsafe fn stack_mark_bit(cell: *const c_void, mark_offset: usize) -> *mut bool {
     unsafe { cell.cast::<u8>().add(mark_offset).cast_mut().cast() }
 }
 
-/// # Safety
-///
-/// The caller holds the heap lock and the registry and its cells stay live.
-unsafe fn clear_registry_marks(
-    registry: *const BlockRegistry,
-    mark_offset: usize,
-) {
-    let mut block = unsafe { (*registry).first };
-    while !block.is_null() {
-        let mut cells = OccupiedCells { block, next: 0 };
-        while let Some((_, cell)) = unsafe { cells.next() } {
-            unsafe { mark_bit(cell, mark_offset).write(false) };
-        }
-        block = unsafe { (*block).next_registered };
-    }
+unsafe fn mark_word(block: *mut HeapBlock, slot: usize) -> (*mut u64, u64) {
+    let marks = unsafe { core::ptr::addr_of_mut!((*block).slots.marks).cast::<u64>() };
+    (unsafe { marks.add(slot >> 6) }, 1u64.rotate_left(slot as u32))
 }
 
 /// # Safety
 ///
 /// The caller holds the heap lock and owns the initialized heap.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_clear_heap_marks(
-    heap: *const HeapStorage,
-    mark_offset: usize,
-) {
+unsafe fn clear_heap_marks(heap: *const HeapStorage) {
     for allocator in unsafe { &(*heap).allocators } {
-        unsafe { clear_registry_marks(&allocator.registry, mark_offset) };
+        let mut block = allocator.registry.first;
+        while !block.is_null() {
+            unsafe { core::ptr::addr_of_mut!((*block).slots.marks).write([0; MARK_WORDS]) };
+            block = unsafe { (*block).next_registered };
+        }
     }
 }
 
@@ -831,13 +834,12 @@ pub(crate) unsafe extern "C" fn nat_rust_dump_heap(
 /// # Safety
 ///
 /// The caller holds the heap lock and supplies live registries, allocators,
-/// allocation state, and exception outputs. The mark offset describes the
-/// native cell header. When non-null, stats points to initialized totals.
+/// allocation state, and exception outputs. When non-null, stats points to
+/// initialized totals.
 /// A reclaim callback can add blocks, but must preserve existing block links.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_sweep_heap(
     heap: *mut HeapStorage,
-    mark_offset: usize,
     stats: *mut SweepStats,
     native_exception: *mut c_void,
     payload: *mut u64,
@@ -852,7 +854,6 @@ pub(crate) unsafe extern "C" fn nat_rust_sweep_heap(
                 sweep_block(
                     block,
                     allocator,
-                    mark_offset,
                     heap,
                     stats,
                     native_exception,
@@ -872,7 +873,6 @@ pub(crate) unsafe extern "C" fn nat_rust_sweep_heap(
 unsafe fn sweep_block(
     block: *mut HeapBlock,
     allocator: *mut Allocator,
-    mark_offset: usize,
     heap: *mut HeapStorage,
     stats: *mut SweepStats,
     native_exception: *mut c_void,
@@ -882,9 +882,10 @@ unsafe fn sweep_block(
     let occupied = unsafe { core::ptr::addr_of_mut!((*slots).occupied).cast::<bool>() };
     let mut cells = OccupiedCells { block, next: 0 };
     while let Some((slot, cell)) = unsafe { cells.next() } {
-        let mark = unsafe { mark_bit(cell, mark_offset) };
+        let (marks, mask) = unsafe { mark_word(block, slot) };
+        let marked = unsafe { marks.read() } & mask != 0;
         let mut collectible = false;
-        if !unsafe { mark.read() } {
+        if !marked {
             let status = unsafe {
                 nat_rust_sweep_cell_collectible(cell, &mut collectible, native_exception, payload)
             };
@@ -906,7 +907,7 @@ unsafe fn sweep_block(
                 stats.dead = stats.dead.wrapping_add(1);
             }
         } else {
-            unsafe { mark.write(false) };
+            unsafe { marks.write(marks.read() & !mask) };
             if let Some(stats) = unsafe { stats.as_mut() } {
                 stats.live = stats.live.wrapping_add(1);
             }
@@ -915,13 +916,12 @@ unsafe fn sweep_block(
     Status::Ok
 }
 
-impl MarkStack {
-    fn new(mark_offset: usize) -> Self {
+impl CellList {
+    fn new() -> Self {
         Self {
             cells: core::ptr::null_mut(),
             length: 0,
             capacity: 0,
-            mark_offset,
         }
     }
 
@@ -961,7 +961,7 @@ impl MarkStack {
     }
 }
 
-impl Drop for MarkStack {
+impl Drop for CellList {
     fn drop(&mut self) {
         unsafe { free(self.cells.cast()) };
     }
@@ -977,7 +977,30 @@ pub(crate) unsafe extern "C" fn nat_rust_push_mark_cell(
     cell: *const c_void,
 ) -> bool {
     let stack = unsafe { &mut *stack.cast::<MarkStack>() };
-    (unsafe { mark_bit(cell, stack.mark_offset).read() }) || stack.push(cell)
+    if let Some((block, slot)) = unsafe { (&*stack.heap).find_slot(cell as usize) } {
+        // The worker can finish constructing this slot after it resumes.
+        // Keep the mark outside the native object's memory.
+        let (marks, mask) = unsafe { mark_word(block, slot) };
+        let word = unsafe { marks.read() };
+        if word & mask != 0 {
+            return true;
+        }
+        if !stack.pending.push(cell) {
+            return false;
+        }
+        unsafe { marks.write(word | mask) };
+        return true;
+    }
+
+    let mark = unsafe { stack_mark_bit(cell, stack.stack_mark_offset) };
+    if unsafe { mark.read() } {
+        return true;
+    }
+    if !stack.stack_cells.push(cell) || !stack.pending.push(cell) {
+        return false;
+    }
+    unsafe { mark.write(true) };
+    true
 }
 
 /// # Safety
@@ -993,10 +1016,9 @@ unsafe fn mark_cells(
     loop {
         // Finish borrowing the worklist before visiting children, since the
         // callback can grow it.
-        let Some(cell) = (unsafe { (&mut *stack).pop() }) else {
+        let Some(cell) = (unsafe { (&mut *stack).pending.pop() }) else {
             return Status::Ok;
         };
-        unsafe { mark_bit(cell, (*stack).mark_offset).write(true) };
         let status =
             unsafe { nat_rust_visit_marked_cell(collection, cell, native_exception, payload) };
         if !matches!(status, Status::Ok) {
@@ -1009,12 +1031,13 @@ unsafe fn mark_cells(
 ///
 /// The main thread holds the heap lock. The collection context and outcome
 /// slots stay live throughout the cycle. Successful bridge callbacks leave
-/// the exception and payload slots untouched. The mark offset identifies the
-/// mutable mark bit within a C++ Cell.
+/// the exception and payload slots untouched. The stack mark offset identifies
+/// the temporary mark bit within a C++ Cell outside the managed heap.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_run_gc_cycle(
     collection: *mut c_void,
-    mark_offset: usize,
+    heap: *const HeapStorage,
+    stack_mark_offset: usize,
     native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
@@ -1023,7 +1046,12 @@ pub(crate) unsafe extern "C" fn nat_rust_run_gc_cycle(
         return pause;
     }
 
-    let mut worklist = MarkStack::new(mark_offset);
+    let mut worklist = MarkStack {
+        heap,
+        pending: CellList::new(),
+        stack_cells: CellList::new(),
+        stack_mark_offset,
+    };
     let stack = core::ptr::addr_of_mut!(worklist);
     let roots =
         unsafe { nat_rust_gc_gather_roots(collection, stack.cast(), native_exception, payload) };
@@ -1032,13 +1060,16 @@ pub(crate) unsafe extern "C" fn nat_rust_run_gc_cycle(
     } else {
         roots
     };
+    while let Some(cell) = worklist.stack_cells.pop() {
+        unsafe { stack_mark_bit(cell, stack_mark_offset).write(false) };
+    }
     if !matches!(mark, Status::Ok) {
-        unsafe { nat_rust_gc_clear_marks(collection) };
+        unsafe { clear_heap_marks(heap) };
     }
 
     let resume = unsafe { nat_rust_gc_resume_threads(native_exception, payload) };
     if !matches!(resume, Status::Ok) {
-        unsafe { nat_rust_gc_clear_marks(collection) };
+        unsafe { clear_heap_marks(heap) };
         return resume;
     }
     if !matches!(mark, Status::Ok) {
@@ -1047,7 +1078,7 @@ pub(crate) unsafe extern "C" fn nat_rust_run_gc_cycle(
 
     let sweep = unsafe { nat_rust_gc_sweep(collection, native_exception, payload) };
     if !matches!(sweep, Status::Ok) {
-        unsafe { nat_rust_gc_clear_marks(collection) };
+        unsafe { clear_heap_marks(heap) };
     }
     sweep
 }
