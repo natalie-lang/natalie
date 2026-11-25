@@ -82,7 +82,7 @@ Value FileObject::absolute_path(Env *env, Value path, Optional<Value> dir_arg) {
         return path;
 
     auto File = GlobalEnv::the()->Object()->const_fetch("File"_s);
-    auto dir = dir_arg && !dir_arg->is_nil() ? dir_arg.value() : DirObject::pwd(env);
+    auto dir = dir_arg && !dir_arg->is_nil() ? dir_arg.value() : GlobalEnv::the()->Object()->const_fetch("Dir"_s).send(env, "pwd"_s);
     return File.send(env, "join"_s, { dir, path });
 }
 

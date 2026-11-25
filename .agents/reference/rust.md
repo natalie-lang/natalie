@@ -737,6 +737,11 @@ boundary.
 - `src/ioutil.rs` parses IO mode strings such as `"r+b:UTF-8:EUC-JP"` into
   open flags, binary or text mode, and the byte ranges of the encoding
   names. The bridge looks up the encodings and raises for invalid modes.
+- `Dir` is Ruby in `src/dir.rb` over `Dir.__dir`/`Dir#__dir`, implemented in
+  `src/dir_object.rs` with `opendir`/`readdir` and friends. The C++
+  `DirObject` only stores the `DIR *`, path, and encoding for the collector
+  and closes the handle in its destructor. `dirent.d_name` is at offset 21
+  on macOS and 19 on glibc.
 - `File::Stat` keeps `struct stat` in the C++ `FileStatObject`, which only
   exposes raw fields through the private `__field(index)`. Every method,
   plus `File.atime`/`ctime`/`mtime` and `File#size`, is Ruby in `src/file.rb`.

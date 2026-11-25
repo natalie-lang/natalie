@@ -5781,3 +5781,18 @@ unsafe extern "C" fn nat_rust_concat_strings(
     })();
     unsafe { write_value_outcome(outcome, payload) }
 }
+
+pub(crate) fn utf8_encoding() -> *mut c_void {
+    unsafe { nat_rust_undump_utf8_encoding() }
+}
+
+// Copies raw bytes into a new String with the given encoding.
+pub(crate) fn string_from_bytes(
+    bytes: *const u8, length: usize, encoding: *mut c_void, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let (string, buffer) = allocate_sized_string(length, encoding, native_exception)?;
+    if length != 0 {
+        unsafe { memcpy(buffer.cast(), bytes.cast(), length) };
+    }
+    Ok(string)
+}

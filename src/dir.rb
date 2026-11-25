@@ -1,5 +1,79 @@
 class Dir
   class << self
+    private :__dir
+
+    def open(path, encoding: nil)
+      dir = new(path, encoding:)
+      return dir unless block_given?
+      begin
+        yield dir
+      ensure
+        dir.close
+      end
+    end
+
+    def children(path, encoding: nil) = open(path, encoding:, &:children)
+    def entries(path, encoding: nil) = open(path, encoding:, &:entries)
+
+    def each_child(path, encoding: nil, &block)
+      return new(path, encoding:).each_child unless block
+      open(path, encoding:) { |dir| dir.each_child(&block) }
+      nil
+    end
+
+    def foreach(path, encoding: nil, &block)
+      return new(path, encoding:).each unless block
+      open(path, encoding:) { |dir| dir.each(&block) }
+      nil
+    end
+
+    def chdir(path = (no_path = true))
+      if no_path
+        path = ENV['HOME'] || ENV['LOGDIR'] || raise(ArgumentError, 'HOME/LOGDIR not set')
+      else
+        path = __path(path)
+      end
+      previous = pwd
+      __dir(12, path)
+      return 0 unless block_given?
+      begin
+        yield path
+      ensure
+        __dir(12, previous)
+      end
+    end
+
+    def chroot(path) = __dir(8, __path(path))
+    def mkdir(path, mode = 0o777) = __dir(9, __path(path), mode)
+    def rmdir(path) = __dir(10, __path(path))
+    alias delete rmdir
+    alias unlink rmdir
+    def pwd = __dir(11)
+    alias getwd pwd
+    def exist?(path) = File.directory?(path)
+
+    def home(user = nil)
+      return __dir(13) if user.nil?
+      raise TypeError, "no implicit conversion of #{user.class} into String" unless user.is_a?(String)
+      __dir(13, user) || raise(ArgumentError, "user #{user} doesn't exist")
+    end
+
+    def empty?(path)
+      raise TypeError, "no implicit conversion of #{path.class} into String" unless path.is_a?(String)
+      raise ArgumentError, 'path name contains null byte' if path.include?("\0")
+      return false unless File.lstat(path).directory?
+      children(path).empty?
+    end
+
+    def __path(path)
+      path = path.to_path if !path.is_a?(String) && path.respond_to?(:to_path)
+      path = path.to_str if !path.is_a?(String) && path.respond_to?(:to_str)
+      unless path.is_a?(String)
+        raise TypeError, "no implicit conversion of #{path.nil? ? 'nil' : path.class} into String"
+      end
+      path
+    end
+    private :__path
     # FIXME: we accept multiple patterns, but really this breaks if the patterns aren't very similar
     # e.g. combining "/foo/**/*.rb" with "./*.rb" is going to break.
     # We should run through the recurse process for each pattern I think.
@@ -82,4 +156,54 @@ class Dir
 
     alias [] glob
   end
+
+  def initialize(path, encoding: nil)
+    path = Dir.send(:__path, path)
+    encoding = encoding.nil? ? Encoding.find('filesystem') : Encoding.find(encoding)
+    __dir(0, path.dup, encoding)
+  end
+
+  def read = __dir(1)
+  def tell = __dir(2)
+  alias pos tell
+  def rewind = __dir(3)
+
+  def seek(position)
+    __dir(4, position)
+    self
+  end
+
+  def pos=(position)
+    __dir(4, position)
+  end
+
+  def close = __dir(5)
+  def fileno = __dir(6)
+  def path = __dir(7)
+  alias to_path path
+
+  def inspect = "#<#{self.class}:#{path}>"
+
+  def chdir(&)
+    p = path
+    Dir.chdir(p, &) if p
+  end
+
+  def each
+    return enum_for(:each) { nil } unless block_given?
+    while (name = read)
+      yield name
+    end
+    self
+  end
+
+  def each_child
+    return enum_for(:each_child) { nil } unless block_given?
+    each { |name| yield name unless name == '.' || name == '..' }
+  end
+
+  def entries = each.to_a
+  def children = each_child.to_a
+
+  private :__dir
 end

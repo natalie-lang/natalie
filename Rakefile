@@ -466,6 +466,7 @@ file 'build/rust_runtime.rs.o' => %w[
        src/class_variables.rs
        src/complex_object.rs
        src/constant.rs
+       src/dir_object.rs
        src/encoding.rs
        src/encoding/cjk_tables.rs
        src/encoding/multibyte.rs

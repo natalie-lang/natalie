@@ -51,7 +51,7 @@ Value LocationObject::lineno() const {
 }
 
 Value LocationObject::absolute_path(Env *env) const {
-    return FileObject::expand_path(env, path(), DirObject::pwd(env));
+    return FileObject::expand_path(env, path(), {});
 }
 
 StringObject *LocationObject::inspect(Env *env) const {
