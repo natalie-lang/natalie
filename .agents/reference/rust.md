@@ -375,6 +375,9 @@ boundary.
   a byte offset across block calls and reads each element from the current
   string. The native bridge supplies encoding-specific decoding, sizes
   enumerators, and allocates character and grapheme strings.
+- Rust drives the first-character operations `String#chr` and `String#ord`
+  and writes reversed strings in character order. `String#reverse!` fills
+  the replacement buffer directly before installing it on the receiver.
 - Rust parses and intersects character selectors for `String#count`,
   `String#delete`, and `String#squeeze`. It keeps multibyte ranges as
   intervals and compacts output while traversing encoded characters.

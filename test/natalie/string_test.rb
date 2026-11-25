@@ -3,6 +3,26 @@
 
 require_relative '../spec_helper'
 
+describe 'String character boundaries' do
+  it 'reads and reverses complete UTF-16LE characters' do
+    input = '😀z'.encode('UTF-16LE')
+    input.chr.should == '😀'.encode('UTF-16LE')
+    input.ord.should == 0x1F600
+    input.reverse!.should equal(input)
+    input.should == 'z😀'.encode('UTF-16LE')
+  end
+
+  it 'rechecks validity after reversing malformed UTF-8 bytes' do
+    input = "\xA9\xC3".dup.force_encoding('UTF-8')
+    input.chr.bytes.should == [0xA9]
+    -> { input.ord }.should raise_error(ArgumentError, 'invalid byte sequence in UTF-8')
+    input.valid_encoding?.should == false
+    input.reverse!.should equal(input)
+    input.valid_encoding?.should == true
+    input.ord.should == 0xE9
+  end
+end
+
 describe 'String transliteration' do
   it 'uses the last mapping for a repeated selector and recognizes escapes' do
     'ab'.tr('aba', 'xyz').should == 'zy'

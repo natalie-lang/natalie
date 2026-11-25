@@ -1929,31 +1929,89 @@ unsafe extern "C" fn nat_rust_repeat_string(
     unsafe { write_value_outcome(outcome, payload) }
 }
 
+extern "C" {
+    fn nat_rust_empty_string_ord(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
+}
+
 /// # Safety
 ///
-/// The native caller keeps the string live across allocation and supplies
-/// writable outcomes.
+/// The caller keeps the string live across allocation and supplies writable outcomes.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_reverse_string(
+unsafe extern "C" fn nat_rust_first_string_character(
     string: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
+    let mut end = 0;
+    unsafe { nat_rust_string_next_character(string, &mut end) };
+    let outcome = copy_string_span(string, 0, end, native_exception);
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// The caller supplies a live environment and string and writable outcomes.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_string_ord(
+    env: *mut c_void, string: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
     let outcome = (|| {
+        let mut offset = 0;
+        let mut detail = 0;
+        let status = unsafe { nat_rust_string_trim_codepoint(env, string, &mut offset, false, native_exception, &mut detail) };
+        let codepoint = read_outcome(status, detail)?;
+        if codepoint == u64::MAX {
+            let status = unsafe { nat_rust_empty_string_ord(env, native_exception, &mut detail) };
+            return read_value_outcome(status, detail);
+        }
+        Ok(Value::from_nonnegative_fixnum(codepoint as usize))
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+// Both callers allocate a distinct output buffer with room for the entire
+// string. Decode forward so malformed sequences are split as in String#chars.
+unsafe extern "C" fn write_reversed_string(context: *const c_void, output: *mut u8) {
+    let string = context.cast_mut();
+    let length = unsafe { nat_rust_string_length(string) };
+    let input = unsafe { nat_rust_string_bytes(string) };
+    let mut end = 0;
+    while end < length {
+        let start = end;
+        if !unsafe { nat_rust_string_next_character(string, &mut end) } || end <= start || end > length {
+            unsafe { abort() };
+        }
+        unsafe {
+            memcpy(output.add(length.wrapping_sub(end)).cast(), input.add(start).cast(), end.wrapping_sub(start));
+        }
+    }
+}
+
+/// # Safety
+///
+/// The native caller keeps the string and environment live across allocation
+/// and supplies writable outcomes.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_reverse_string(
+    env: *mut c_void, string: *mut c_void, inplace: bool, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut detail = 0;
+        if inplace {
+            let status = unsafe { nat_rust_prepare_string_trim(env, string, false, true, native_exception, &mut detail) };
+            read_outcome(status, detail)?;
+        }
         let length = unsafe { nat_rust_string_length(string) };
         let encoding = unsafe { nat_rust_string_encoding(string) };
-        let (result, output) = allocate_sized_string(length, encoding, native_exception)?;
-        // Decode forward so malformed sequences are split the same way as in
-        // String#chars. Write each character intact from the end of the output.
-        let input = unsafe { nat_rust_string_bytes(string) };
-        let mut end = 0;
-        while end < length {
-            let start = end;
-            if !unsafe { nat_rust_string_next_character(string, &mut end) } || end <= start || end > length {
-                unsafe { abort() };
+        if inplace {
+            if length <= 1 {
+                return Ok(Value::from_bits(string as u64));
             }
-            unsafe {
-                memcpy(output.add(length.wrapping_sub(end)).cast(), input.add(start).cast(), end.wrapping_sub(start));
-            }
+            let status = unsafe {
+                nat_rust_write_string_buffer(string, encoding, length, string, write_reversed_string, native_exception, &mut detail)
+            };
+            return read_value_outcome(status, detail);
         }
+        let (result, output) = allocate_sized_string(length, encoding, native_exception)?;
+        unsafe { write_reversed_string(string, output) };
         Ok(result)
     })();
     unsafe { write_value_outcome(outcome, payload) }

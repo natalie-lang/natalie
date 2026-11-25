@@ -310,13 +310,13 @@ Value StringObject::chomp_in_place(Env *env, Optional<Value> record_separator) {
     return remove_string_end(env, this, record_separator, false, true);
 }
 
-Value StringObject::chr(Env *env) {
-    if (this->is_empty()) {
-        return StringObject::create("", m_encoding);
-    }
-    size_t index = 0;
-    auto c = next_char(&index);
-    return StringObject::create(c, m_encoding);
+extern "C" Rust::Status nat_rust_first_string_character(const StringObject *, std::exception_ptr *, uint64_t *) noexcept;
+
+Value StringObject::chr(Env *) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_first_string_character(this, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 SymbolObject *StringObject::to_symbol(Env *env) const {
@@ -803,18 +803,20 @@ Value StringObject::match(Env *env, Value other, Optional<Value> index_arg, Bloc
     return match_string(env, this, other, index_arg, block, false);
 }
 
-Value StringObject::ord(Env *env) const {
-    size_t index = 0;
-    auto result = next_char_result(&index);
-    if (!result.first)
-        env->raise_invalid_byte_sequence_error(m_encoding.ptr());
-    auto c = result.second;
-    if (c.is_empty())
+extern "C" Rust::Status nat_rust_string_ord(Env *, const StringObject *, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_empty_string_ord(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
         env->raise("ArgumentError", "empty string");
-    auto code = m_encoding->decode_codepoint(c);
-    if (code == -1)
-        env->raise_invalid_byte_sequence_error(m_encoding.ptr());
-    return Value::integer(code);
+    },
+        native_exception, payload);
+}
+
+Value StringObject::ord(Env *env) const {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_string_ord(env, this, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value StringObject::prepend(Env *env, Args &&args) {
@@ -3021,23 +3023,21 @@ Value StringObject::upto(Env *env, Value other, Optional<Value> exclusive_arg, B
     return this;
 }
 
-extern "C" Rust::Status nat_rust_reverse_string(StringObject *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_reverse_string(Env *, StringObject *, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-Value StringObject::reverse(Env *) {
+static Value reverse_string(Env *env, StringObject *string, bool inplace) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
-    auto status = nat_rust_reverse_string(this, &native_exception, &payload);
+    auto status = nat_rust_reverse_string(env, string, inplace, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
+Value StringObject::reverse(Env *env) {
+    return reverse_string(env, this, false);
+}
+
 Value StringObject::reverse_in_place(Env *env) {
-    assert_not_frozen(env);
-    if (length() > 1) {
-        auto *replacement = reverse(env).as_string();
-        m_string = std::move(replacement->m_string);
-        m_validity = Validity::Unknown;
-    }
-    return this;
+    return reverse_string(env, this, true);
 }
 
 bool StringObject::is_ascii_only() const {
