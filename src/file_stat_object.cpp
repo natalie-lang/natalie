@@ -1,4 +1,5 @@
 #include "natalie.hpp"
+#include "natalie/llvm_runtime.hpp"
 
 namespace Natalie {
 
@@ -65,6 +66,14 @@ Value FileStatObject::field(Env *env, Value index) const {
     default:
         return Value::nil();
     }
+}
+
+extern "C" Rust::Status nat_rust_create_file_stat(std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(FileStatObject::create()); }, native_exception, payload);
+}
+
+extern "C" struct stat *nat_rust_file_stat_buffer(FileStatObject *stat) noexcept {
+    return stat->buffer();
 }
 
 }

@@ -745,6 +745,11 @@ boundary.
 - `File::Stat` keeps `struct stat` in the C++ `FileStatObject`, which only
   exposes raw fields through the private `__field(index)`. Every method,
   plus `File.atime`/`ctime`/`mtime` and `File#size`, is Ruby in `src/file.rb`.
+  `File.__stat(target, descriptor, follow)` in `src/file_object.rs` fills a
+  new `File::Stat` with `stat`, `lstat`, or `fstat` without knowing the struct
+  layout. It returns the errno as an Integer on failure, so `File.stat`,
+  `File.lstat`, and the `File`/`FileTest` predicates in Ruby either raise
+  `SystemCallError.exception(path, errno)` or treat it as missing.
 - `Process` is Ruby in `src/process.rb` over one private primitive,
   `Process.__process(operation, a, b)`, implemented in `src/process_module.rs`
   (ids, process groups, rlimits, clocks, kill, times, waitpid, fork). The

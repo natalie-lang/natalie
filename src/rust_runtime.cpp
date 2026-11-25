@@ -327,4 +327,14 @@ Status io_buffer_checked(Env *env, Value self, Args &&args, Block *, std::except
         native_exception, payload);
 }
 
+extern "C" Status nat_rust_file_stat(uint64_t, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
+
+Status file_stat_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return capture_status([&] {
+        args.ensure_argc_is(env, 3);
+        return nat_rust_file_stat(nat_llvm_pack(args[0]), args[1].is_truthy(), args[2].is_truthy(), native_exception, payload);
+    },
+        native_exception, payload);
+}
+
 }

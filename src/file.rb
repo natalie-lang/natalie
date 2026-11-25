@@ -178,6 +178,93 @@ class File
   class << self
     alias fnmatch? fnmatch
   end
+  def self.stat(path) = __stat_path(path, follow: true, quiet: false)
+  def self.lstat(path) = __stat_path(path, follow: false, quiet: false)
+
+  def self.size(path)
+    io = __io_for(path)
+    return __checked_stat(__stat(io.fileno, true, true), nil).size if io
+    stat(path).size
+  end
+
+  def self.exist?(path) = !__stat_path(path).nil?
+  def self.file?(path) = __stat_path(path)&.file? || false
+  def self.directory?(path) = __object_stat(path)&.directory? || false
+  def self.symlink?(path) = __stat_path(path, follow: false)&.symlink? || false
+  def self.blockdev?(path) = __stat_path(path)&.blockdev? || false
+  def self.chardev?(path) = __stat_path(path)&.chardev? || false
+  def self.setuid?(path) = __stat_path(path)&.setuid? || false
+  def self.setgid?(path) = __stat_path(path)&.setgid? || false
+  def self.sticky?(path) = __stat_path(path)&.sticky? || false
+  def self.owned?(path) = __stat_path(path)&.owned? || false
+  def self.zero?(path) = __stat_path(path)&.zero? || false
+  def self.empty?(path) = zero?(path)
+  def self.size?(path) = __object_stat(path)&.size?
+  def self.world_readable?(path) = __stat_path(path)&.world_readable?
+  def self.world_writable?(path) = __stat_path(path)&.world_writable?
+  def self.ftype(path) = lstat(path).ftype
+
+  def self.pipe?(path)
+    __string_argument(path)
+    __stat_path(path)&.pipe? || false
+  end
+
+  def self.socket?(path)
+    __string_argument(path)
+    __stat_path(path)&.socket? || false
+  end
+
+  def self.grpowned?(path)
+    stat = __stat_path(path)
+    return false unless stat
+    stat.gid == Process.egid || Process.groups.include?(stat.gid)
+  end
+
+  def self.identical?(path1, path2)
+    stat1 = __stat_path(path1)
+    stat2 = __stat_path(path2)
+    !stat1.nil? && !stat2.nil? && stat1.dev == stat2.dev && stat1.ino == stat2.ino
+  end
+
+  def self.__path(path)
+    path = path.to_path if !path.is_a?(String) && path.respond_to?(:to_path)
+    path = path.to_str if !path.is_a?(String) && path.respond_to?(:to_str)
+    __string_argument(path)
+    path
+  end
+
+  def self.__string_argument(path)
+    return if path.is_a?(String)
+    raise TypeError, 'no implicit conversion from nil to string' if path.nil?
+    raise TypeError, "no implicit conversion of #{path.class} into String"
+  end
+
+  def self.__checked_stat(result, path)
+    return result unless result.is_a?(Integer)
+    raise path ? SystemCallError.exception(path, result) : SystemCallError.exception(result)
+  end
+
+  def self.__stat_path(path, follow: true, quiet: true)
+    path = __path(path)
+    result = __stat(path, false, follow)
+    return(result.is_a?(Integer) ? nil : result) if quiet
+    __checked_stat(result, path)
+  end
+
+  def self.__io_for(path)
+    return path if path.is_a?(IO)
+    path.to_io if path.respond_to?(:to_io)
+  end
+
+  def self.__object_stat(path)
+    io = __io_for(path)
+    return __stat_path(path) unless io
+    result = __stat(io.fileno, true, true)
+    result.is_a?(Integer) ? nil : result
+  end
+
+  private_class_method :__stat, :__path, :__string_argument, :__checked_stat, :__stat_path, :__io_for, :__object_stat
+
   def self.atime(path) = __stat_for(path).atime
   def self.ctime(path) = __stat_for(path).ctime
   def self.mtime(path) = __stat_for(path).mtime
@@ -265,4 +352,35 @@ class File
       mtime <=> other.mtime if other.is_a?(File::Stat)
     end
   end
+end
+
+module FileTest
+  %i[
+    blockdev?
+    chardev?
+    directory?
+    empty?
+    executable?
+    executable_real?
+    exist?
+    file?
+    grpowned?
+    identical?
+    owned?
+    pipe?
+    readable?
+    readable_real?
+    setgid?
+    setuid?
+    size
+    size?
+    socket?
+    sticky?
+    symlink?
+    world_readable?
+    world_writable?
+    writable?
+    writable_real?
+    zero?
+  ].each { |name| define_singleton_method(name) { |*args| File.public_send(name, *args) } }
 end

@@ -167,3 +167,55 @@ pub(crate) unsafe extern "C" fn nat_rust_expand_path(
 ) -> Status {
     unsafe { write_value_outcome(expand_path(env, path, directory, native_exception), payload) }
 }
+
+extern "C" {
+    fn stat(path: *const c_char, buffer: *mut c_void) -> core::ffi::c_int;
+    fn lstat(path: *const c_char, buffer: *mut c_void) -> core::ffi::c_int;
+    fn fstat(fd: core::ffi::c_int, buffer: *mut c_void) -> core::ffi::c_int;
+    #[cfg_attr(target_os = "macos", link_name = "__error")]
+    #[cfg_attr(not(target_os = "macos"), link_name = "__errno_location")]
+    fn errno_location() -> *mut core::ffi::c_int;
+    fn nat_rust_create_file_stat(native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_file_stat_buffer(stat: Value) -> *mut c_void;
+}
+
+// Returns a new File::Stat, or the errno as an Integer so Ruby can raise
+// with the path it has.
+fn stat_path(path: Value, follow: bool, native_exception: *mut c_void) -> RubyResult<Value> {
+    let (bytes, length) = bytes_of(path.to_bits() as *mut c_void);
+    let mut copy = Bytes::new();
+    extend_raw(&mut copy, bytes, length);
+    copy.push(0);
+    let mut detail = 0;
+    let status = unsafe { nat_rust_create_file_stat(native_exception, &mut detail) };
+    let object = crate::read_value_outcome(status, detail)?;
+    let buffer = unsafe { nat_rust_file_stat_buffer(object) };
+    let result = unsafe { if follow { stat(copy.data.cast(), buffer) } else { lstat(copy.data.cast(), buffer) } };
+    if result != 0 {
+        return Ok(Value::from_fixnum(unsafe { errno_location().read() } as i64));
+    }
+    Ok(object)
+}
+
+fn stat_descriptor(fd: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_create_file_stat(native_exception, &mut detail) };
+    let object = crate::read_value_outcome(status, detail)?;
+    let buffer = unsafe { nat_rust_file_stat_buffer(object) };
+    if unsafe { fstat(fd.as_fixnum().unwrap_or(-1) as core::ffi::c_int, buffer) } != 0 {
+        return Ok(Value::from_fixnum(unsafe { errno_location().read() } as i64));
+    }
+    Ok(object)
+}
+
+/// # Safety
+///
+/// The path is a live String, or an Integer descriptor when `descriptor` is
+/// set. Both outcome slots are writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_file_stat(
+    target: Value, descriptor: bool, follow: bool, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let result = if descriptor { stat_descriptor(target, native_exception) } else { stat_path(target, follow, native_exception) };
+    unsafe { write_value_outcome(result, payload) }
+}

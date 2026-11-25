@@ -191,110 +191,9 @@ void FileObject::build_constants(Env *env, ModuleObject *fcmodule) {
     fcmodule->const_set("NULL"_s, null_file);
 }
 
-bool FileObject::exist(Env *env, Value path) {
-    struct stat sb;
-    path = ioutil::convert_using_to_path(env, path);
-    return ::stat(path.as_string()->c_str(), &sb) != -1;
-}
-
 bool FileObject::is_absolute_path(Env *env, Value path) {
     path = ioutil::convert_using_to_path(env, path);
     return path.as_string()->string()[0] == '/';
-}
-
-bool FileObject::is_file(Env *env, Value path) {
-    struct stat sb;
-    path = ioutil::convert_using_to_path(env, path);
-    if (::stat(path.as_string()->c_str(), &sb) == -1)
-        return false;
-    return S_ISREG(sb.st_mode);
-}
-
-bool FileObject::is_directory(Env *env, Value path) {
-    struct stat sb;
-    if (ioutil::object_stat(env, path, &sb) == -1)
-        return false;
-    return S_ISDIR(sb.st_mode);
-}
-
-bool FileObject::is_identical(Env *env, Value file1, Value file2) {
-    file1 = ioutil::convert_using_to_path(env, file1);
-    file2 = ioutil::convert_using_to_path(env, file2);
-    struct stat stat1;
-    struct stat stat2;
-    auto result1 = ::stat(file1.as_string()->c_str(), &stat1);
-    auto result2 = ::stat(file2.as_string()->c_str(), &stat2);
-    if (result1 < 0) return false;
-    if (result2 < 0) return false;
-    if (stat1.st_dev != stat2.st_dev) return false;
-    if (stat1.st_ino != stat2.st_ino) return false;
-    return true;
-}
-
-bool FileObject::is_sticky(Env *env, Value path) {
-    path = ioutil::convert_using_to_path(env, path);
-    std::error_code ec;
-    auto st = std::filesystem::status(path.as_string()->c_str(), ec);
-    if (ec)
-        return false;
-    auto perm = st.permissions();
-    return (perm & std::filesystem::perms::sticky_bit) != std::filesystem::perms::none;
-}
-
-bool FileObject::is_setgid(Env *env, Value path) {
-    struct stat sb;
-    path = ioutil::convert_using_to_path(env, path);
-    if (::stat(path.as_string()->c_str(), &sb) == -1)
-        return false;
-    return (sb.st_mode & S_ISGID);
-}
-
-bool FileObject::is_setuid(Env *env, Value path) {
-    struct stat sb;
-    path = ioutil::convert_using_to_path(env, path);
-    if (::stat(path.as_string()->c_str(), &sb) == -1)
-        return false;
-    return (sb.st_mode & S_ISUID);
-}
-
-bool FileObject::is_symlink(Env *env, Value path) {
-    struct stat sb;
-    path = ioutil::convert_using_to_path(env, path);
-    if (::lstat(path.as_string()->c_str(), &sb) == -1)
-        return false;
-    return S_ISLNK(sb.st_mode);
-}
-
-bool FileObject::is_blockdev(Env *env, Value path) {
-    struct stat sb;
-    path = ioutil::convert_using_to_path(env, path);
-    if (::stat(path.as_string()->c_str(), &sb) == -1)
-        return false;
-    return S_ISBLK(sb.st_mode);
-}
-
-bool FileObject::is_chardev(Env *env, Value path) {
-    struct stat sb;
-    path = ioutil::convert_using_to_path(env, path);
-    if (::stat(path.as_string()->c_str(), &sb) == -1)
-        return false;
-    return S_ISCHR(sb.st_mode);
-}
-
-bool FileObject::is_pipe(Env *env, Value path) {
-    struct stat sb;
-    path.assert_type(env, Object::Type::String, "String");
-    if (::stat(path.as_string()->c_str(), &sb) == -1)
-        return false;
-    return S_ISFIFO(sb.st_mode);
-}
-
-bool FileObject::is_socket(Env *env, Value path) {
-    struct stat sb;
-    path.assert_type(env, Object::Type::String, "String");
-    if (::stat(path.as_string()->c_str(), &sb) == -1)
-        return false;
-    return S_ISSOCK(sb.st_mode);
 }
 
 bool FileObject::is_readable(Env *env, Value path) {
@@ -309,30 +208,6 @@ bool FileObject::is_readable_real(Env *env, Value path) {
     if (effective_uid_access(path.as_string()->c_str(), R_OK) == -1)
         return false;
     return true;
-}
-
-Value FileObject::world_readable(Env *env, Value path) {
-    struct stat sb;
-    path = ioutil::convert_using_to_path(env, path);
-    if (::stat(path.as_string()->c_str(), &sb) == -1)
-        return Value::nil();
-    if ((sb.st_mode & (S_IROTH)) == S_IROTH) {
-        auto modenum = sb.st_mode & (S_IRUSR | S_IRGRP | S_IROTH | S_IWUSR | S_IWGRP | S_IWOTH | S_IXUSR | S_IXGRP | S_IXOTH);
-        return Value::integer(modenum);
-    }
-    return Value::nil();
-}
-
-Value FileObject::world_writable(Env *env, Value path) {
-    struct stat sb;
-    path = ioutil::convert_using_to_path(env, path);
-    if (::stat(path.as_string()->c_str(), &sb) == -1)
-        return Value::nil();
-    if ((sb.st_mode & (S_IWOTH)) == S_IWOTH) {
-        auto modenum = sb.st_mode & (S_IRUSR | S_IRGRP | S_IROTH | S_IWUSR | S_IWGRP | S_IWOTH | S_IXUSR | S_IXGRP | S_IXOTH);
-        return Value::integer(modenum);
-    }
-    return Value::nil();
 }
 
 bool FileObject::is_writable(Env *env, Value path) {
@@ -361,62 +236,6 @@ bool FileObject::is_executable_real(Env *env, Value path) {
     if (effective_uid_access(path.as_string()->c_str(), X_OK) == -1)
         return false;
     return true;
-}
-
-bool FileObject::is_grpowned(Env *env, Value path) {
-    struct stat sb;
-    path = ioutil::convert_using_to_path(env, path);
-    if (::stat(path.as_string()->c_str(), &sb) == -1)
-        return false;
-    auto size = getgroups(0, nullptr);
-    if (size < 0)
-        env->raise_errno();
-    // clang-tidy raises an error for `list[size]` with possible `size == 0`
-    if (size == 0)
-        return false;
-    gid_t list[size];
-    size = getgroups(size, list);
-    if (size < 0)
-        env->raise_errno();
-    const auto egid = ::getegid();
-    for (size_t i = 0; i < static_cast<size_t>(size); i++) {
-        if (list[i] == egid)
-            return true;
-    }
-    return false;
-}
-
-bool FileObject::is_owned(Env *env, Value path) {
-    struct stat sb;
-    path = ioutil::convert_using_to_path(env, path);
-    if (::stat(path.as_string()->c_str(), &sb) == -1)
-        return false;
-    return (sb.st_uid == ::geteuid());
-}
-
-bool FileObject::is_zero(Env *env, Value path) {
-    struct stat sb;
-    path = ioutil::convert_using_to_path(env, path);
-    if (::stat(path.as_string()->c_str(), &sb) == -1)
-        return false;
-    return (sb.st_size == 0);
-}
-
-// oddball function that is ends in '?' but is not a boolean return.
-Value FileObject::is_size(Env *env, Value path) {
-    struct stat sb;
-    if (ioutil::object_stat(env, path, &sb) == -1)
-        return Value::nil();
-    if (sb.st_size == 0) // returns nil when file size is zero.
-        return Value::nil();
-    return Value::integer((nat_int_t)(sb.st_size));
-}
-
-Value FileObject::size(Env *env, Value path) {
-    struct stat sb;
-    if (ioutil::object_stat(env, path, &sb) == -1)
-        env->raise_errno();
-    return Value::integer((nat_int_t)(sb.st_size));
 }
 
 nat_int_t FileObject::symlink(Env *env, Value from, Value to) {
@@ -504,33 +323,6 @@ Value FileObject::chown(Env *env, Value uid, Value gid) {
     return Value::integer(0); // always return 0
 }
 
-Value FileObject::ftype(Env *env, Value path) {
-    path = ioutil::convert_using_to_path(env, path);
-    std::error_code ec;
-    // use symlink_status instead of status bc we do not want to follow symlinks
-    auto st = std::filesystem::symlink_status(path.as_string()->c_str(), ec);
-    if (ec)
-        env->raise_errno(ec.value());
-    switch (st.type()) {
-    case std::filesystem::file_type::regular:
-        return StringObject::create("file");
-    case std::filesystem::file_type::directory:
-        return StringObject::create("directory");
-    case std::filesystem::file_type::symlink:
-        return StringObject::create("link");
-    case std::filesystem::file_type::block:
-        return StringObject::create("blockSpecial");
-    case std::filesystem::file_type::character:
-        return StringObject::create("characterSpecial");
-    case std::filesystem::file_type::fifo:
-        return StringObject::create("fifo");
-    case std::filesystem::file_type::socket:
-        return StringObject::create("socket");
-    default:
-        return StringObject::create("unknown");
-    }
-}
-
 Value FileObject::umask(Env *env, Optional<Value> mask) {
     mode_t old_mask = 0;
     if (mask) {
@@ -574,15 +366,6 @@ Value FileObject::realpath(Env *env, Value pathname, Optional<Value> dir_arg) {
     auto outstr = StringObject::create(resolved_filepath);
     free(resolved_filepath);
     return outstr;
-}
-
-// class method
-Value FileObject::lstat(Env *env, Value path) {
-    struct stat sb;
-    path = ioutil::convert_using_to_path(env, path);
-    int result = ::lstat(path.as_string()->c_str(), &sb);
-    if (result < 0) env->raise_errno(path.as_string());
-    return FileStatObject::create(sb);
 }
 
 // instance method
@@ -640,15 +423,6 @@ int FileObject::truncate(Env *env, Value size) const { // instance method
         env->raise_errno();
     }
     return 0;
-}
-
-// class method
-Value FileObject::stat(Env *env, Value path) {
-    struct stat sb;
-    path = ioutil::convert_using_to_path(env, path);
-    int result = ::stat(path.as_string()->c_str(), &sb);
-    if (result < 0) env->raise_errno(path.as_string());
-    return FileStatObject::create(sb);
 }
 
 Value FileObject::utime(Env *env, Args &&args) {

@@ -32,41 +32,19 @@ public:
 
     static void build_constants(Env *env, ModuleObject *);
 
-    static bool exist(Env *env, Value path);
-
     static bool is_absolute_path(Env *env, Value path);
-    static bool is_blockdev(Env *env, Value path);
-    static bool is_chardev(Env *env, Value path);
-    static bool is_directory(Env *env, Value path);
     static bool is_executable(Env *env, Value path);
     static bool is_executable_real(Env *env, Value path);
-    static bool is_file(Env *env, Value path);
-    static bool is_grpowned(Env *env, Value path);
-    static bool is_owned(Env *env, Value path);
-    static bool is_pipe(Env *env, Value path);
     static bool is_readable(Env *env, Value path);
     static bool is_readable_real(Env *env, Value path);
-    static bool is_setgid(Env *env, Value path);
-    static bool is_setuid(Env *env, Value path);
-    static Value is_size(Env *env, Value path);
-    static bool is_socket(Env *env, Value path);
-    static bool is_sticky(Env *env, Value path);
-    static bool is_symlink(Env *env, Value path);
     static bool is_writable(Env *env, Value path);
     static bool is_writable_real(Env *env, Value path);
-    static bool is_zero(Env *env, Value path);
-
-    static bool is_identical(Env *env, Value file1, Value file2);
 
     static Value utime(Env *env, Args &&args);
 
     static Value umask(Env *env, Optional<Value> mask);
-    static Value ftype(Env *env, Value path);
-    static Value size(Env *env, Value path);
     static Value readlink(Env *, Value);
     static Value realpath(Env *, Value, Optional<Value>);
-    static Value world_readable(Env *env, Value path);
-    static Value world_writable(Env *env, Value path);
 
     static nat_int_t link(Env *env, Value from, Value to);
     static nat_int_t rename(Env *env, Value from, Value to);
@@ -77,9 +55,6 @@ public:
     static Value chown(Env *env, Args &&args);
     Value chmod(Env *env, Value mode);
     Value chown(Env *env, Value uid, Value gid);
-
-    static Value lstat(Env *env, Value path);
-    static Value stat(Env *env, Value path);
 
     static Value lutime(Env *, Args &&);
 

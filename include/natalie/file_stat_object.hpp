@@ -41,6 +41,7 @@ public:
 
     Value initialize(Env *, Value);
     Value field(Env *, Value) const;
+    struct stat *buffer() { return &fstatus; }
 
 private:
     FileStatObject()
