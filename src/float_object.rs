@@ -644,9 +644,6 @@ extern "C" {
     fn pow(base: f64, exponent: f64) -> f64;
     fn sin(angle: f64) -> f64;
     fn cos(angle: f64) -> f64;
-    fn nat_rust_float_coerce_conversion(
-        env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 fn complex_power(base: f64, exponent: f64) -> (f64, f64) {
@@ -728,15 +725,7 @@ unsafe extern "C" fn nat_rust_float_power(
 fn float_coerce(
     env: *mut c_void, receiver: Value, argument: Value, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
-    let other = if float_operand(argument).is_some() {
-        argument
-    } else if let Some(number) = numeric_float(argument) {
-        box_float(number, native_exception)?
-    } else {
-        let mut detail = 0;
-        let status = unsafe { nat_rust_float_coerce_conversion(env, argument, native_exception, &mut detail) };
-        read_value_outcome(status, detail)?
-    };
+    let other = crate::kernel_module::kernel_float(env, argument, true, native_exception)?;
     array_pair(other, receiver, native_exception)
 }
 

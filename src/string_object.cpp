@@ -1534,11 +1534,27 @@ Rust::Status StringObject::to_c_checked(Env *env, Value self, Args &&args, Block
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_numeric_parse_error(Env *env, uint64_t input, bool null_byte, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+// Keep these tags in sync with string_object.rs.
+enum class NumericParseError : uint8_t {
+    Invalid,
+    Null,
+    InvalidFloat,
+    FloatNull,
+};
+
+extern "C" Rust::Status nat_rust_numeric_parse_error(Env *env, uint64_t input, NumericParseError error, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status {
-        if (null_byte)
+        switch (error) {
+        case NumericParseError::Invalid:
+            env->raise("ArgumentError", "invalid value for convert(): {}", nat_llvm_unpack(input).inspected(env));
+        case NumericParseError::Null:
             env->raise("ArgumentError", "string contains null byte");
-        env->raise("ArgumentError", "invalid value for convert(): {}", nat_llvm_unpack(input).inspected(env));
+        case NumericParseError::InvalidFloat:
+            env->raise("ArgumentError", "invalid value for Float(): {}", nat_llvm_unpack(input).inspected(env));
+        case NumericParseError::FloatNull:
+            env->raise("ArgumentError", "string for Float contains null byte");
+        }
+        NAT_UNREACHABLE();
     },
         native_exception, payload);
 }
@@ -1554,7 +1570,7 @@ extern "C" Rust::Status nat_rust_complex_polar(Env *env, uint64_t magnitude, uin
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_parse_string_float(Env *, const StringObject *, bool, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_string_to_float(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_box_string_float(const char *text, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] { return nat_llvm_pack(FloatObject::create(strtod(text, nullptr))); }, native_exception, payload);
@@ -1563,7 +1579,7 @@ extern "C" Rust::Status nat_rust_box_string_float(const char *text, std::excepti
 Rust::Status StringObject::to_f_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         args.ensure_argc_is(env, 0);
-        return nat_rust_parse_string_float(env, self.as_string(), false, native_exception, payload);
+        return nat_rust_string_to_float(env, nat_llvm_pack(self), native_exception, payload);
     },
         native_exception, payload);
 }
@@ -2325,13 +2341,6 @@ Value StringObject::strict_convert_integer(Env *env, nat_int_t base) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
     auto status = nat_rust_parse_strict_string_integer(env, this, base, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value StringObject::strict_convert_float(Env *env) const {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_parse_string_float(env, this, true, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 

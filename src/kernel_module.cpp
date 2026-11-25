@@ -26,6 +26,13 @@ static bool exception_argument_to_bool(Env *env, Optional<Value> exception_arg) 
     return exception.is_true();
 }
 
+static bool numeric_exception_option(Env *env, const Args &args) {
+    auto *exception_key = "exception"_s;
+    args.check_keyword_args(env, {}, { exception_key }, Args::KeywordRestType::None);
+    auto *keywords = args.keyword_hash();
+    return exception_argument_to_bool(env, keywords ? keywords->get(env, exception_key) : Optional<Value> {});
+}
+
 Value KernelModule::Array(Env *env, Value value) {
     return Natalie::to_ary(env, value, true);
 }
@@ -123,10 +130,7 @@ using NumericPairConversion = decltype(&nat_rust_kernel_complex);
 static Rust::Status numeric_pair_checked(Env *env, const Args &args, NumericPairConversion convert, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         args.ensure_argc_between(env, 1, 2, true);
-        auto *exception_key = "exception"_s;
-        args.check_keyword_args(env, {}, { exception_key }, Args::KeywordRestType::None);
-        auto *keywords = args.keyword_hash();
-        auto raise = exception_argument_to_bool(env, keywords ? keywords->get(env, exception_key) : Optional<Value> {});
+        auto raise = numeric_exception_option(env, args);
         auto has_imaginary = args.size(false) == 2;
         auto imaginary = has_imaginary ? args[1] : Value::nil();
         return convert(env, nat_llvm_pack(args[0]), nat_llvm_pack(imaginary), has_imaginary, raise, native_exception, payload);
@@ -284,32 +288,36 @@ Value KernelModule::Integer(Env *env, Value value, nat_int_t base, bool exceptio
         return Value::nil();
 }
 
-Value KernelModule::Float(Env *env, Value value, Optional<Value> exception_kwarg) {
-    return Float(env, value, exception_argument_to_bool(env, exception_kwarg));
+extern "C" Rust::Status nat_rust_kernel_float(Env *, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
+
+Rust::Status KernelModule::Float_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 1, true);
+        auto raise = numeric_exception_option(env, args);
+        return nat_rust_kernel_float(env, nat_llvm_pack(args[0]), raise, native_exception, payload);
+    },
+        native_exception, payload);
 }
 
 Value KernelModule::Float(Env *env, Value value, bool exception) {
-    if (value.is_float()) {
-        return value;
-    } else if (value.is_string()) {
-        auto result = value.as_string()->strict_convert_float(env);
-        if (result.is_nil() && exception) {
-            env->raise("ArgumentError", "invalid value for Float(): {}", value.inspected(env));
-        }
-        return result;
-    } else if (!value.is_nil() && value.respond_to(env, "to_f"_s)) {
-        auto result = value.send(env, "to_f"_s);
-        if (result.is_float()) {
-            return result;
-        }
-    }
-    if (exception) {
-        if (value.is_nil() || value.is_true() || value.is_false())
-            env->raise("TypeError", "can't convert {} into Float", value.inspected(env));
-        env->raise("TypeError", "can't convert {} into Float", value.klass()->inspect_module());
-    }
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_kernel_float(env, nat_llvm_pack(value), exception, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
 
-    return Value::nil();
+extern "C" Rust::Status nat_rust_float_conversion_error(Env *env, uint64_t input, uint64_t converted, bool invalid_result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        auto value = nat_llvm_unpack(input);
+        if (invalid_result) {
+            auto type = value.klass()->inspect_module();
+            auto result_type = nat_llvm_unpack(converted).klass()->inspect_module();
+            env->raise("TypeError", "can't convert {} to Float ({}#to_f gives {})", type, type, result_type);
+        }
+        auto description = value.is_nil() || value.is_true() || value.is_false() ? value.inspected(env) : value.klass()->inspect_module();
+        env->raise("TypeError", "can't convert {} into Float", description);
+    },
+        native_exception, payload);
 }
 
 Value KernelModule::fork(Env *env, Block *block) {

@@ -1,10 +1,10 @@
 use crate::{
     args::Args, box_complex, box_rational,
     complex_object::complex_parts,
-    float_object::{float_operand, float_to_rational},
-    integer_methods::is_integer,
+    float_object::{box_float, float_operand, float_to_rational},
+    integer_methods::{integer_float, integer_ratio_to_float, is_integer},
     rational_object::{divide_rational_parts, integer_or_rational_parts, rational_parts},
-    responds_to, send_operation, send_without_arguments, string_object::{parse_complex, parse_rational},
+    responds_to, send_operation, send_without_arguments, string_object::{parse_complex, parse_float, parse_rational},
     env::{caller_environment, current_exception, has_catch, raise_prepared},
     module_object::{define_copied_method, define_method_name, nat_rust_read_method_body, MethodBodyKind},
     object::{dispatch_class, singleton_class},
@@ -697,4 +697,60 @@ unsafe extern "C" fn nat_rust_kernel_rational(
 ) -> Status {
     let denominator = has_denominator.then_some(denominator);
     unsafe { write_value_outcome(kernel_rational(env, numerator, denominator, raise, native_exception), payload) }
+}
+
+extern "C" {
+    fn nat_rust_float_conversion_error(
+        env: *mut c_void, input: Value, converted: Value, invalid_result: bool,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+pub(crate) fn kernel_float(
+    env: *mut c_void, input: Value, raise: bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    if float_operand(input).is_some() {
+        return Ok(input);
+    }
+    if let Some(number) = integer_float(input) {
+        return box_float(number, native_exception);
+    }
+    if let Some((numerator, denominator)) = rational_parts(input) {
+        let number = integer_ratio_to_float(env, numerator, denominator, 0, native_exception)?;
+        return box_float(number, native_exception);
+    }
+    if unsafe { nat_rust_value_is_string(input) } {
+        return parse_float(env, input, true, raise, native_exception);
+    }
+
+    let converted = (|| {
+        if input.is_nil() || !responds_to(env, input, c"to_f", native_exception)? {
+            return Ok(None);
+        }
+        send_without_arguments(env, input, c"to_f", native_exception).map(Some)
+    })();
+    match converted {
+        Ok(Some(value)) if float_operand(value).is_some() => Ok(value),
+        Ok(result) if raise => {
+            let mut detail = 0;
+            let status = unsafe {
+                nat_rust_float_conversion_error(
+                    env, input, result.unwrap_or(Value::NIL), result.is_some(), native_exception, &mut detail,
+                )
+            };
+            read_value_outcome(status, detail)
+        }
+        Err(error) if raise || matches!(error, RubyExit::NativeException) => Err(error),
+        _ => Ok(Value::NIL),
+    }
+}
+
+/// # Safety
+/// The environment and input must stay live through Ruby conversion.
+/// Both outcome slots must be writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_kernel_float(
+    env: *mut c_void, input: Value, raise: bool, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(kernel_float(env, input, raise, native_exception), payload) }
 }

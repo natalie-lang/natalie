@@ -2606,29 +2606,37 @@ fn box_float_span(text: &NumericText, (start, end): (usize, usize), native_excep
     result
 }
 
-/// # Safety
-///
-/// The environment, receiver and both writable outcome slots must be live
-/// through conversion and allocation.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_parse_string_float(
-    env: *mut c_void, string: *mut c_void, strict: bool, native_exception: *mut c_void, payload: *mut u64,
-) -> Status {
-    let outcome = (|| {
-        check_numeric_encoding(env, string, native_exception)?;
-        let mut text = NumericText {
-            bytes: unsafe { nat_rust_string_bytes(string) },
-            length: unsafe { nat_rust_string_length(string) },
-            offset: 0,
-            separates_digits: false,
+pub(crate) fn parse_float(
+    env: *mut c_void, input: Value, strict: bool, raise: bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let string = input.to_bits() as *mut c_void;
+    check_numeric_encoding(env, string, native_exception)?;
+    let mut text = NumericText {
+        bytes: unsafe { nat_rust_string_bytes(string) },
+        length: unsafe { nat_rust_string_length(string) },
+        offset: 0,
+        separates_digits: false,
+    };
+    if strict && !unsafe { memchr(text.bytes.cast(), 0, text.length) }.is_null() {
+        return numeric_parse_error(env, input, NumericParseError::FloatNull, raise, native_exception);
+    }
+    let Some(span) = text.scan_float(strict) else {
+        return if strict {
+            numeric_parse_error(env, input, NumericParseError::InvalidFloat, raise, native_exception)
+        } else {
+            box_float(0.0, native_exception)
         };
-        let Some((start, end)) = text.scan_float(strict) else {
-            return if strict { Ok(Value::NIL) } else { box_float_text(c"0".as_ptr().cast(), native_exception) };
-        };
+    };
+    box_float_span(&text, span, native_exception)
+}
 
-        box_float_span(&text, (start, end), native_exception)
-    })();
-    unsafe { write_value_outcome(outcome, payload) }
+/// # Safety
+/// The environment, receiver and both writable outcome slots must be live.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_string_to_float(
+    env: *mut c_void, input: Value, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(parse_float(env, input, false, false, native_exception), payload) }
 }
 
 struct RationalDecimal {
@@ -2944,10 +2952,19 @@ impl ComplexPart {
     }
 }
 
+// Keep these tags in sync with string_object.cpp.
+#[repr(u8)]
+enum NumericParseError {
+    Invalid,
+    Null,
+    InvalidFloat,
+    FloatNull,
+}
+
 extern "C" {
     fn memchr(bytes: *const c_void, byte: c_int, length: usize) -> *const c_void;
     fn nat_rust_numeric_parse_error(
-        env: *mut c_void, input: Value, null_byte: bool, native_exception: *mut c_void, payload: *mut u64,
+        env: *mut c_void, input: Value, error: NumericParseError, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_complex_polar(
         env: *mut c_void, magnitude: Value, angle: Value, native_exception: *mut c_void, payload: *mut u64,
@@ -2955,13 +2972,13 @@ extern "C" {
 }
 
 fn numeric_parse_error(
-    env: *mut c_void, input: Value, null_byte: bool, raise: bool, native_exception: *mut c_void,
+    env: *mut c_void, input: Value, error: NumericParseError, raise: bool, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
     if !raise {
         return Ok(Value::NIL);
     }
     let mut detail = 0;
-    let status = unsafe { nat_rust_numeric_parse_error(env, input, null_byte, native_exception, &mut detail) };
+    let status = unsafe { nat_rust_numeric_parse_error(env, input, error, native_exception, &mut detail) };
     read_value_outcome(status, detail)
 }
 
@@ -2970,7 +2987,7 @@ pub(crate) fn parse_rational(
 ) -> RubyResult<Value> {
     let result = box_rational_text(env, input.to_bits() as *mut c_void, true, !raise, native_exception)?;
     if result.is_nil() {
-        return numeric_parse_error(env, input, false, raise, native_exception);
+        return numeric_parse_error(env, input, NumericParseError::Invalid, raise, native_exception);
     }
     Ok(result)
 }
@@ -2992,33 +3009,33 @@ pub(crate) fn parse_complex(
         separates_digits: false,
     };
     if strict && !unsafe { memchr(text.bytes.cast(), 0, text.length) }.is_null() {
-        return numeric_parse_error(env, input, true, raise, native_exception);
+        return numeric_parse_error(env, input, NumericParseError::Null, raise, native_exception);
     }
 
     let zero = Value::from_fixnum(0);
     let Some((first, second, form)) = text.scan_complex() else {
         return if strict {
-            numeric_parse_error(env, input, false, raise, native_exception)
+            numeric_parse_error(env, input, NumericParseError::Invalid, raise, native_exception)
         } else {
             box_complex(zero, zero, native_exception)
         };
     };
     text.skip_space();
     if strict && first.followed_by_double_underscore(&text) {
-        return numeric_parse_error(env, input, false, raise, native_exception);
+        return numeric_parse_error(env, input, NumericParseError::Invalid, raise, native_exception);
     }
     let first = first.value(env, string, &text, native_exception)?;
     text.bytes = unsafe { nat_rust_string_bytes(string) };
     let second = if let Some(second) = second {
         if strict && second.followed_by_double_underscore(&text) {
-            return numeric_parse_error(env, input, false, raise, native_exception);
+            return numeric_parse_error(env, input, NumericParseError::Invalid, raise, native_exception);
         }
         second.value(env, string, &text, native_exception)?
     } else {
         zero
     };
     if strict && text.offset != text.length {
-        return numeric_parse_error(env, input, false, raise, native_exception);
+        return numeric_parse_error(env, input, NumericParseError::Invalid, raise, native_exception);
     }
 
     match form {

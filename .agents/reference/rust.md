@@ -601,6 +601,10 @@ boundary.
 - Decimal fraction parsing and numeric rounding share Rust's power of
   ten helper. Parsing validates the denominator before scaling and
   reduces a zero coefficient without allocating a decimal power.
+- `Kernel.Float` and `Float#coerce` share Rust's numeric conversion.
+  Builtin Integers and Rationals use exact Float rounding, and other
+  arguments use checked `to_f` dispatch. String conversion shares
+  `String#to_f`'s scanner with strict syntax and null-byte checking.
 - Integer string conversion and inspection render tagged values and bignum
   magnitudes in Rust. Power-of-two radices group bits directly. Other
   radices divide a scratch copy into multi-digit chunks, preserving zeros

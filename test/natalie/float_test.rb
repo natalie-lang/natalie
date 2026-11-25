@@ -6,6 +6,37 @@ describe 'float' do
     (-1e1020).should == -Float::INFINITY
   end
 
+  describe 'Kernel.Float' do
+    it 'validates custom conversion results and honors private to_f' do
+      operand = Object.new
+      operand.define_singleton_method(:to_f) { 7 }
+      -> { Float(operand) }.should raise_error(TypeError, "can't convert Object to Float (Object#to_f gives Integer)")
+      Float(operand, exception: false).should be_nil
+
+      operand.define_singleton_method(:to_f) { 7.0 }
+      operand.singleton_class.send(:private, :to_f)
+      Float(operand).should eql(7.0)
+    end
+
+    it 'suppresses conversion callback exits with exception: false' do
+      operand = Object.new
+      operand.define_singleton_method(:to_f) { raise 'conversion failed' }
+      -> { Float(operand) }.should raise_error(RuntimeError, 'conversion failed')
+      Float(operand, exception: false).should be_nil
+      Float(Complex(2, Rational(1, 1 << 1500)), exception: false).should be_nil
+
+      operand.define_singleton_method(:to_f) { throw :conversion, :jump }
+      catch(:conversion) { Float(operand) }.should == :jump
+      catch(:conversion) { Float(operand, exception: false) }.should be_nil
+    end
+
+    it 'reports embedded null bytes in strict string conversion' do
+      -> { Float("12\0") }.should raise_error(ArgumentError, 'string for Float contains null byte')
+      Float("12\0", exception: false).should be_nil
+      "12\0".to_f.should eql(12.0)
+    end
+  end
+
   describe '#==' do
     it 'compares with bignums' do
       1124000727777607680000.0.should == 1_124_000_727_777_607_680_000

@@ -411,7 +411,6 @@ public:
     static Rust::Status uplus_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status upto_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
-    Value strict_convert_float(Env *) const;
     Value strict_convert_integer(Env *, nat_int_t base);
 
     unsigned char at(size_t index) const {
