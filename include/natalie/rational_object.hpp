@@ -3,11 +3,15 @@
 #include "natalie/forward.hpp"
 #include "natalie/object.hpp"
 
+#include <cstddef>
+
 namespace Natalie {
 
 namespace Rust {
     enum class DecimalRounding : uint8_t;
 }
+
+extern "C" const void *nat_rust_rational_data(uint64_t value) noexcept;
 
 class RationalObject : public Object {
 public:
@@ -23,9 +27,7 @@ public:
 
     static RationalObject *create(Env *env, Integer numerator, Integer denominator);
 
-    Integer numerator() const { return m_numerator; }
-    Integer denominator() const { return m_denominator; }
-    bool is_zero() const { return m_numerator.is_zero(); }
+    bool is_zero() const;
 
     Value add(Env *, Value);
     Value cmp(Env *, Value);
@@ -59,36 +61,20 @@ public:
     static Rust::Status inspect_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status to_s_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
-    virtual void visit_children(Visitor &visitor) const override {
-        Object::visit_children(visitor);
-        visitor.visit(m_numerator);
-        visitor.visit(m_denominator);
-    }
-
-    virtual TM::String dbg_inspect(int indent = 0) const override {
-        return TM::String::format("<RationalObject {h} {}/{}>", this, m_numerator.to_string(), m_denominator.to_string());
-    }
+    virtual void visit_children(Visitor &visitor) const override;
+    virtual TM::String dbg_inspect(int indent = 0) const override;
 
 private:
     Rust::Status round_with_precision(Env *, Value precision, Rust::DecimalRounding, std::exception_ptr *, uint64_t *) noexcept;
     Value round_to_integer(Env *, Rust::DecimalRounding);
 
-    RationalObject(Value numerator, Value denominator)
-        : Object { Object::Type::Rational, GlobalEnv::the()->Object()->const_fetch("Rational"_s).as_class() }
-        , m_numerator { numerator.integer() }
-        , m_denominator { denominator.integer() } {
-        freeze();
-    }
+    RationalObject(Value numerator, Value denominator);
+    RationalObject(const RationalObject &other);
 
-    RationalObject(const RationalObject &other)
-        : Object { Object::Type::Rational, GlobalEnv::the()->Object()->const_fetch("Rational"_s).as_class() }
-        , m_numerator { other.m_numerator }
-        , m_denominator { other.m_denominator } {
-        freeze();
-    }
+    friend const void *nat_rust_rational_data(uint64_t value) noexcept;
 
-    Integer m_numerator;
-    Integer m_denominator;
+    // Capacity and alignment are checked by RationalData in Rust.
+    alignas(uint64_t) std::byte m_data[2 * sizeof(uint64_t)];
 };
 
 }

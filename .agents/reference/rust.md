@@ -582,6 +582,9 @@ boundary.
   components used by arithmetic. Formatting uses Rust's Integer renderer
   and writes one US-ASCII String. Integer iteration uses exact Rational
   floor and ceiling for its bounds.
+- A Rational cell holds an inline Rust payload for the immutable
+  numerator and denominator. Rust initializes, copies, and traces both
+  values, and rounding reads them directly from the receiver.
 - Integer string conversion and inspection render tagged values and bignum
   magnitudes in Rust. Power-of-two radices group bits directly. Other
   radices divide a scratch copy into multi-digit chunks, preserving zeros

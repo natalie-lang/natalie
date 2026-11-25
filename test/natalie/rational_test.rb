@@ -120,4 +120,11 @@ describe 'rational' do
     0.downto(-bound).to_a.should eql([0, -1, -2])
     -4.upto(-bound).to_a.should eql([-4, -3])
   end
+
+  it 'keeps both bignum components alive through garbage collection' do
+    value = Fiber.new { Rational(-(1 << 150), (1 << 140) + 1) }.resume
+    3.times { GC.start }
+    value.numerator.should eql(-(1 << 150))
+    value.denominator.should eql((1 << 140) + 1)
+  end
 end

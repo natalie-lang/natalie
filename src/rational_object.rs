@@ -6,10 +6,66 @@ use crate::{
         magnitude_bits, round_scaled_fraction, truncated_division, with_integer_text, DecimalRounding, IntegerArithmetic,
     },
     string_object::{allocate_sized_string, joined_string_size, nat_rust_ascii_encoding},
-    read_value_outcome, send_operation, try_coerce_operands, write_value_outcome, zero_division, NumericComparison, RubyResult, Status, Value,
+    nat_rust_visit_value, read_value_outcome, send_operation, try_coerce_operands, write_value_outcome, zero_division, NumericComparison, RubyResult, Status, Value,
 };
 use core::cmp::Ordering;
 use core::ffi::{c_void, CStr};
+
+// RationalObject reserves aligned inline storage for these two tagged values.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct RationalData {
+    numerator: Value,
+    denominator: Value,
+}
+
+const _: () = assert!(core::mem::size_of::<RationalData>() <= 2 * core::mem::size_of::<u64>());
+const _: () = assert!(core::mem::align_of::<RationalData>() <= core::mem::align_of::<u64>());
+
+/// # Safety
+/// The destination must be writable inline storage. Both components are tagged Integers.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_init_rational(data: *mut RationalData, numerator: Value, denominator: Value) {
+    unsafe { data.write(RationalData { numerator, denominator }) };
+}
+
+/// # Safety
+/// The source must be initialized and the destination must be writable inline storage.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_copy_rational(destination: *mut RationalData, source: *const RationalData) {
+    let fraction = unsafe { *source };
+    unsafe { destination.write(fraction) };
+}
+
+/// # Safety
+/// The data must be initialized and the output pointer must be writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_rational_components(data: *const RationalData, denominator: *mut Value) -> Value {
+    let fraction = unsafe { &*data };
+    unsafe { denominator.write(fraction.denominator) };
+    fraction.numerator
+}
+
+/// # Safety
+/// The data must be initialized and live.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_rational_is_zero(data: *const RationalData) -> bool {
+    unsafe { (*data).numerator }.as_fixnum() == Some(0)
+}
+
+/// # Safety
+/// The payload and visitor must be live, and the outcome slots must be writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_trace_rational(
+    data: *const RationalData, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let fraction = unsafe { &*data };
+    let status = unsafe { nat_rust_visit_value(visitor, fraction.numerator, native_exception, payload) };
+    if !matches!(status, Status::Ok) {
+        return status;
+    }
+    unsafe { nat_rust_visit_value(visitor, fraction.denominator, native_exception, payload) }
+}
 
 fn reduce_rational(
     env: *mut c_void, mut numerator: Value, mut denominator: Value, native_exception: *mut c_void,
@@ -34,9 +90,9 @@ fn reduce_rational(
 }
 
 fn rational_rounding(
-    env: *mut c_void, receiver: Value, numerator: Value, denominator: Value, precision: Value,
-    mode: DecimalRounding, native_exception: *mut c_void,
+    env: *mut c_void, receiver: Value, precision: Value, mode: DecimalRounding, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
+    let Some((numerator, denominator)) = rational_parts(receiver) else { unsafe { abort() } };
     if !is_integer(precision) {
         return integer_error(env, c"TypeError", c"not an integer", native_exception);
     }
@@ -83,14 +139,13 @@ unsafe extern "C" fn nat_rust_reduce_rational(
 }
 
 /// # Safety
-/// The receiver must be a live Rational with the supplied components and a positive denominator.
+/// The receiver must be a live Rational with a positive denominator.
 /// The precision, environment, mode, and both outcome slots must be valid.
 #[no_mangle]
 unsafe extern "C" fn nat_rust_rational_rounding(
-    env: *mut c_void, receiver: Value, numerator: Value, denominator: Value, precision: Value,
-    mode: DecimalRounding, native_exception: *mut c_void, payload: *mut u64,
+    env: *mut c_void, receiver: Value, precision: Value, mode: DecimalRounding, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
-    unsafe { write_value_outcome(rational_rounding(env, receiver, numerator, denominator, precision, mode, native_exception), payload) }
+    unsafe { write_value_outcome(rational_rounding(env, receiver, precision, mode, native_exception), payload) }
 }
 
 // Keep these tags in sync with rational_object.cpp.
@@ -131,7 +186,7 @@ impl RationalOperation {
 extern "C" {
     fn abort() -> !;
     fn memcpy(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
-    fn nat_rust_read_rational(value: Value, numerator: *mut Value, denominator: *mut Value) -> bool;
+    fn nat_rust_rational_data(value: Value) -> *const RationalData;
     fn nat_rust_rational_coercion_error(
         env: *mut c_void, other: Value, inspect_literals: bool, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -141,10 +196,8 @@ extern "C" {
 }
 
 pub(crate) fn rational_parts(value: Value) -> Option<(Value, Value)> {
-    let mut numerator = Value::NIL;
-    let mut denominator = Value::NIL;
-    let is_rational = unsafe { nat_rust_read_rational(value, &mut numerator, &mut denominator) };
-    is_rational.then_some((numerator, denominator))
+    let data = unsafe { nat_rust_rational_data(value).as_ref() }?;
+    Some((data.numerator, data.denominator))
 }
 
 fn integer_or_rational_parts(value: Value) -> Option<(Value, Value)> {

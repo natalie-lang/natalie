@@ -6,7 +6,7 @@
 namespace Natalie {
 
 extern "C" Rust::Status nat_rust_reduce_rational(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
-extern "C" Rust::Status nat_rust_rational_rounding(Env *, uint64_t, uint64_t, uint64_t, uint64_t, Rust::DecimalRounding, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_rational_rounding(Env *, uint64_t, uint64_t, Rust::DecimalRounding, std::exception_ptr *, uint64_t *) noexcept;
 
 RationalObject *RationalObject::create(Env *env, Integer numerator, Integer denominator) {
     std::exception_ptr native_exception;
@@ -26,15 +26,46 @@ enum class RationalOperation : uint8_t {
 
 extern "C" Rust::Status nat_rust_rational_arithmetic(Env *, uint64_t, uint64_t, RationalOperation, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" bool nat_rust_read_rational(uint64_t value, uint64_t *numerator, uint64_t *denominator) noexcept {
-    auto object = nat_llvm_unpack(value);
-    if (!object.is_rational())
-        return false;
+extern "C" void nat_rust_init_rational(void *, uint64_t, uint64_t) noexcept;
+extern "C" void nat_rust_copy_rational(void *, const void *) noexcept;
+extern "C" uint64_t nat_rust_rational_components(const void *, uint64_t *) noexcept;
+extern "C" bool nat_rust_rational_is_zero(const void *) noexcept;
+extern "C" Rust::Status nat_rust_trace_rational(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
-    auto *rational = object.as_rational();
-    *numerator = nat_llvm_pack(rational->numerator());
-    *denominator = nat_llvm_pack(rational->denominator());
-    return true;
+extern "C" const void *nat_rust_rational_data(uint64_t value) noexcept {
+    auto object = nat_llvm_unpack(value);
+    return object.is_rational() ? object.as_rational()->m_data : nullptr;
+}
+
+RationalObject::RationalObject(Value numerator, Value denominator)
+    : Object { Object::Type::Rational, GlobalEnv::the()->Object()->const_fetch("Rational"_s).as_class() } {
+    assert(numerator.is_integer() && denominator.is_integer());
+    nat_rust_init_rational(m_data, nat_llvm_pack(numerator), nat_llvm_pack(denominator));
+    freeze();
+}
+
+RationalObject::RationalObject(const RationalObject &other)
+    : Object { Object::Type::Rational, GlobalEnv::the()->Object()->const_fetch("Rational"_s).as_class() } {
+    nat_rust_copy_rational(m_data, other.m_data);
+    freeze();
+}
+
+bool RationalObject::is_zero() const {
+    return nat_rust_rational_is_zero(m_data);
+}
+
+void RationalObject::visit_children(Visitor &visitor) const {
+    Object::visit_children(visitor);
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_trace_rational(m_data, &visitor, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
+}
+
+TM::String RationalObject::dbg_inspect(int) const {
+    uint64_t denominator;
+    auto numerator = nat_rust_rational_components(m_data, &denominator);
+    return TM::String::format("<RationalObject {h} {}/{}>", this, nat_llvm_unpack(numerator).integer().to_string(), nat_llvm_unpack(denominator).integer().to_string());
 }
 
 extern "C" Rust::Status nat_rust_rational_coercion_error(Env *env, uint64_t value, bool inspect_literals, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -138,7 +169,7 @@ Rust::Status RationalObject::coerce_checked(Env *env, Value self, Args &&args, B
 }
 
 Rust::Status RationalObject::round_with_precision(Env *env, Value precision, Rust::DecimalRounding mode, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return nat_rust_rational_rounding(env, nat_llvm_pack(this), nat_llvm_pack(m_numerator), nat_llvm_pack(m_denominator), nat_llvm_pack(precision), mode, native_exception, payload);
+    return nat_rust_rational_rounding(env, nat_llvm_pack(this), nat_llvm_pack(precision), mode, native_exception, payload);
 }
 
 Value RationalObject::round_to_integer(Env *env, Rust::DecimalRounding mode) {
