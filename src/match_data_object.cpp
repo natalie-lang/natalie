@@ -145,12 +145,6 @@ ssize_t MatchDataObject::beg_byte_index(size_t index) const {
     return region()->beg[index];
 }
 
-extern "C" ssize_t nat_rust_string_capture_char_index(const StringObject *, ssize_t) noexcept;
-
-ssize_t MatchDataObject::beg_char_index(Env *, size_t index) const {
-    return nat_rust_string_capture_char_index(string(), beg_byte_index(index));
-}
-
 ssize_t MatchDataObject::end_byte_index(size_t index) const {
     if (index >= size()) return -1;
     return region()->end[index];

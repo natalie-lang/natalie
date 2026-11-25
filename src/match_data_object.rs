@@ -263,6 +263,13 @@ fn capture(matched: *const c_void, index: usize, native_exception: *mut c_void) 
     copy_string_span(subject, begin as usize, length, native_exception)
 }
 
+pub(crate) fn first_capture_begin(matched: *const c_void) -> Value {
+    let mut end = 0;
+    let begin = unsafe { nat_rust_match_capture_span(matched, 0, &mut end) };
+    let subject = unsafe { nat_rust_match_subject(matched) };
+    Value::from_nonnegative_fixnum(byte_character_index(subject, begin as usize))
+}
+
 fn single_capture(
     matched: *const c_void, length: usize, index: i64, native_exception: *mut c_void,
 ) -> RubyResult<Value> {

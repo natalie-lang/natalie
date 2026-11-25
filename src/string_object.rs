@@ -452,17 +452,6 @@ pub(crate) fn byte_character_span(string: *mut c_void, begin: usize, end: usize)
 
 /// # Safety
 ///
-/// The caller supplies a live String and a valid match offset or -1.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_string_capture_char_index(string: *mut c_void, index: isize) -> isize {
-    if index < 0 {
-        return -1;
-    }
-    byte_character_index(string, index as usize) as isize
-}
-
-/// # Safety
-///
 /// The caller keeps the environments, receiver and arguments live across coercion and search.
 #[no_mangle]
 unsafe extern "C" fn nat_rust_index_string(

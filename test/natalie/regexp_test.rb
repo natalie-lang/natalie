@@ -1,6 +1,54 @@
 require_relative '../spec_helper'
 
 describe 'regexp' do
+  describe 'regexp match operators' do
+    it 'clears the caller match when case equality cannot convert the operand' do
+      missing = Object.new
+      def missing.to_str = nil
+      /previous/.match('previous')
+      matches = /x/ === missing
+      previous = Regexp.last_match
+
+      matches.should == false
+      previous.should be_nil
+      (Regexp.allocate === missing).should == false
+    end
+
+    it 'preserves the caller match when case equality conversion raises' do
+      invalid = Object.new
+      def invalid.to_str = raise('conversion')
+      /previous/.match('previous')
+      failure =
+        begin
+          /x/ === invalid
+        rescue RuntimeError => error
+          error
+        end
+      previous = Regexp.last_match
+
+      failure.message.should == 'conversion'
+      previous[0].should == 'previous'
+    end
+
+    it 'uses character offsets for =~ and matches the last line directly for ~' do
+      regexp = Regexp.new('x')
+      index = regexp =~ 'éx'
+      index.should == 1
+      def regexp.=~(_input) = :override
+      $_ = 'éx'
+      last_line_index = ~regexp
+      matched = Regexp.last_match
+      last_line_index.should == 1
+      matched[0].should == 'x'
+
+      $_ = :x
+      last_line_index = ~regexp
+      matched = Regexp.last_match
+      last_line_index.should be_nil
+      matched.should be_nil
+    end
+  end
+
   describe 'regexp equality and hashing' do
     it 'compares fixed encodings and ignores the no-encoding option when the encoding is the same' do
       utf8 = /abc/u

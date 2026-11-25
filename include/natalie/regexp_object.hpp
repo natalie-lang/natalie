@@ -116,19 +116,8 @@ public:
 
     bool eq(Env *env, Value other) const;
 
-    bool eqeqeq(Env *env, Value other) {
-        assert_initialized(env);
-        if (!other.is_string() && !other.is_symbol()) {
-            if (!other.respond_to(env, "to_str"_s))
-                return false;
-            other = other.to_str(env);
-        }
-        return match(env, other).is_truthy();
-    }
-
-    Value tilde(Env *env) {
-        return send(env, "=~"_s, { env->global_get("$_"_s) });
-    }
+    bool eqeqeq(Env *, Value);
+    Value tilde(Env *);
 
     bool is_fixed_encoding() const {
         return options() & RegexOpts::FixedEncoding;

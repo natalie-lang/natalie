@@ -398,24 +398,32 @@ Value RegexpObject::inspect(Env *env) {
     return render_regexp(env, m_data, encoding(), true);
 }
 
-Value RegexpObject::eqtilde(Env *env, Value other) {
-    Value result = match(env, other);
-    if (result.is_nil()) {
-        return result;
-    } else {
-        MatchDataObject *matchdata = result.as_match_data();
-        assert(matchdata->size() > 0);
-        return IntegerMethods::from_ssize_t(env, matchdata->beg_char_index(env, 0));
-    }
-}
+// Keep these tags in sync with regexp_object.rs.
+enum class MatchOperation : uint8_t {
+    Match,
+    Predicate,
+    CaseEqual,
+    Index,
+    LastLine,
+};
 
-extern "C" Rust::Status nat_rust_regexp_match(Env *, Env *, uint64_t, uint64_t, uint64_t, bool, bool, Block *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_regexp_match(Env *, Env *, uint64_t, uint64_t, uint64_t, bool, MatchOperation, Block *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_regexp_match_at_byte_offset(Env *, Env *, uint64_t, StringObject *, size_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_regexp_check_initialized(Env *env, uint64_t pattern, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        nat_llvm_unpack(pattern).as_regexp()->assert_initialized(env);
-        return Rust::Status::Ok;
+extern "C" Rust::Status nat_rust_regexp_case_input(Env *env, uint64_t subject, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto value = nat_llvm_unpack(subject);
+        if (value.is_symbol())
+            return nat_llvm_pack(value.as_symbol()->to_s(env));
+        return nat_llvm_pack(StringObject::try_convert(env, value));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_regexp_last_line(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto value = env->global_get("$_"_s);
+        return nat_llvm_pack(value.is_string() ? value : Value::nil());
     },
         native_exception, payload);
 }
@@ -448,15 +456,27 @@ extern "C" Rust::Status nat_rust_regexp_search_error(Env *env, ssize_t error, st
         native_exception, payload);
 }
 
-static Value regexp_match(Env *env, RegexpObject *pattern, Value subject, Optional<Value> start, Block *block, bool predicate) {
+static Value regexp_match(Env *env, RegexpObject *pattern, Value subject, Optional<Value> start, Block *block, MatchOperation operation) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
-    auto status = nat_rust_regexp_match(env, env->caller(), nat_llvm_pack(pattern), nat_llvm_pack(subject), nat_llvm_pack(start.value_or(Value::nil())), start.has_value(), predicate, block, &native_exception, &payload);
+    auto status = nat_rust_regexp_match(env, env->caller(), nat_llvm_pack(pattern), nat_llvm_pack(subject), nat_llvm_pack(start.value_or(Value::nil())), start.has_value(), operation, block, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value RegexpObject::match(Env *env, Value other, Optional<Value> start, Block *block) {
-    return regexp_match(env, this, other, start, block, false);
+    return regexp_match(env, this, other, start, block, MatchOperation::Match);
+}
+
+bool RegexpObject::eqeqeq(Env *env, Value other) {
+    return regexp_match(env, this, other, {}, nullptr, MatchOperation::CaseEqual).is_truthy();
+}
+
+Value RegexpObject::eqtilde(Env *env, Value other) {
+    return regexp_match(env, this, other, {}, nullptr, MatchOperation::Index);
+}
+
+Value RegexpObject::tilde(Env *env) {
+    return regexp_match(env, this, Value::nil(), {}, nullptr, MatchOperation::LastLine);
 }
 
 Value RegexpObject::match_at_byte_offset(Env *env, StringObject *string, size_t offset, bool reverse) {
@@ -467,7 +487,7 @@ Value RegexpObject::match_at_byte_offset(Env *env, StringObject *string, size_t 
 }
 
 bool RegexpObject::has_match(Env *env, Value other, Optional<Value> start) {
-    return regexp_match(env, this, other, start, nullptr, true).is_truthy();
+    return regexp_match(env, this, other, start, nullptr, MatchOperation::Predicate).is_truthy();
 }
 
 extern "C" EncodingObject *nat_rust_regexp_encoding(const RegexpObject *regexp) noexcept {

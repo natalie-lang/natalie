@@ -391,11 +391,11 @@ boundary.
 - String character counts, regexp starting positions, and MatchData
   character spans share the Rust traversal of encoding boundaries. The
   native encoding objects still decode each character.
-- Rust drives `Regexp#match`, `Regexp#match?`, and shared byte-offset
-  matching. It orders coercion and validation, publishes match state, and
-  yields MatchData through the checked block path. Rust calls Onigmo,
-  manages temporary engines and search regions, and transfers regions to
-  MatchData after successful allocation.
+- Rust drives `Regexp#match`, `Regexp#match?`, the match operators, and
+  shared byte-offset matching. It orders coercion and validation, publishes
+  match state, and yields MatchData through the checked block path. Rust
+  calls Onigmo, manages temporary engines and search regions, and transfers
+  regions to MatchData after successful allocation.
 - Regexp keeps its compiled Onigmo engine, frozen pattern snapshot, and
   options in inline Rust storage. Its state is installed after compilation
   succeeds. Rust traces the pattern and releases the compiled engine.

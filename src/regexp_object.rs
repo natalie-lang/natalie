@@ -2,6 +2,7 @@ use crate::{
     array_object::ArrayHandle,
     env::nat_rust_env_set_last_match, nat_rust_visit_cell, read_outcome, read_value_outcome,
     hash_object::{create_hash, store_pair},
+    match_data_object::first_capture_begin,
     string_object::{coerce_string_index, regexp_start_byte}, write_outcome, write_value_outcome,
     Block, RubyResult, Status, Value,
 };
@@ -924,15 +925,37 @@ extern "C" {
         env: *mut c_void, pattern: *mut c_void, start: *const u8, end: *const u8, options: c_int,
         encoding: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_regexp_check_initialized(
-        env: *mut c_void, pattern: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_regexp_match_input(
         env: *mut c_void, subject: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_regexp_case_input(
+        env: *mut c_void, subject: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_regexp_last_line(
+        env: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_check_string_encoding(
         env: *mut c_void, string: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
+}
+
+// Keep these tags in sync with regexp_object.cpp.
+#[repr(u8)]
+#[allow(dead_code)] // The native wrappers select the operation.
+enum MatchOperation {
+    Match,
+    Predicate,
+    CaseEqual,
+    Index,
+    LastLine,
+}
+
+fn check_initialized(env: *mut c_void, regexp: Value, native_exception: *mut c_void) -> RubyResult<()> {
+    let state = unsafe { nat_rust_regexp_state(regexp.to_bits() as *const c_void) };
+    if unsafe { (*state).compiled.is_null() } {
+        return pattern_error(env, null_mut(), PatternError::Uninitialized, native_exception);
+    }
+    Ok(())
 }
 
 pub(crate) fn match_at_byte_offset(
@@ -968,26 +991,42 @@ unsafe extern "C" fn nat_rust_regexp_match_at_byte_offset(
 #[no_mangle]
 unsafe extern "C" fn nat_rust_regexp_match(
     env: *mut c_void, caller: *mut c_void, pattern: Value, subject: Value, position: Value,
-    supplied: bool, predicate: bool, block: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+    supplied: bool, operation: MatchOperation, block: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
         let mut detail = 0;
-        let status = unsafe { nat_rust_regexp_check_initialized(env, pattern, native_exception, &mut detail) };
-        read_outcome(status, detail)?;
+        let check_first = matches!(operation, MatchOperation::Match | MatchOperation::Predicate);
+        if check_first {
+            check_initialized(env, pattern, native_exception)?;
+        }
         let index = if supplied { coerce_string_index(env, position, native_exception)? } else { 0 };
-        let string = if subject.is_nil() {
-            null_mut()
-        } else {
-            let status = unsafe { nat_rust_regexp_match_input(env, subject, native_exception, &mut detail) };
-            read_value_outcome(status, detail)?.to_bits() as *mut c_void
+        let converted = match operation {
+            MatchOperation::CaseEqual => {
+                let status = unsafe { nat_rust_regexp_case_input(env, subject, native_exception, &mut detail) };
+                read_value_outcome(status, detail)?
+            }
+            MatchOperation::LastLine => {
+                let status = unsafe { nat_rust_regexp_last_line(env, native_exception, &mut detail) };
+                read_value_outcome(status, detail)?
+            }
+            _ if subject.is_nil() => Value::NIL,
+            _ => {
+                let status = unsafe { nat_rust_regexp_match_input(env, subject, native_exception, &mut detail) };
+                read_value_outcome(status, detail)?
+            }
         };
+        if !check_first && !converted.is_nil() {
+            check_initialized(env, pattern, native_exception)?;
+        }
+        let string = if converted.is_nil() { null_mut() } else { converted.to_bits() as *mut c_void };
+        let predicate = matches!(operation, MatchOperation::Predicate);
         let offset = if string.is_null() { None } else { regexp_start_byte(string, index, !predicate) };
         let Some(offset) = offset else {
             if predicate {
                 return Ok(Value::from_bool(false));
             }
             unsafe { nat_rust_env_set_last_match(caller, Value::NIL) };
-            return Ok(Value::NIL);
+            return Ok(if matches!(operation, MatchOperation::CaseEqual) { Value::from_bool(false) } else { Value::NIL });
         };
         let status = unsafe { nat_rust_check_string_encoding(env, string, native_exception, &mut detail) };
         read_outcome(status, detail)?;
@@ -996,10 +1035,16 @@ unsafe extern "C" fn nat_rust_regexp_match(
         }
 
         let result = match_at_byte_offset(env, caller, pattern, string, offset, false, native_exception)?;
-        if !result.is_nil() && !block.is_null() {
-            return unsafe { Block::new(env, block, native_exception) }.run(&[result]);
+        match operation {
+            MatchOperation::CaseEqual => Ok(Value::from_bool(!result.is_nil())),
+            MatchOperation::Index | MatchOperation::LastLine if !result.is_nil() => {
+                Ok(first_capture_begin(result.to_bits() as *const c_void))
+            }
+            _ if !result.is_nil() && !block.is_null() => {
+                unsafe { Block::new(env, block, native_exception) }.run(&[result])
+            }
+            _ => Ok(result),
         }
-        Ok(result)
     })();
     unsafe { write_value_outcome(outcome, payload) }
 }
