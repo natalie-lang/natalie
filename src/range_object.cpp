@@ -181,36 +181,23 @@ Rust::Status RangeObject::include_checked(Env *env, Value self, Args &&args, Blo
         native_exception, payload);
 }
 
-Value RangeObject::inspect(Env *env) {
-    if (m_exclude_end) {
-        if (m_end.is_nil()) {
-            if (m_begin.is_nil()) {
-                return StringObject::create("nil...nil");
-            } else {
-                return StringObject::format("{}...", m_begin.inspected(env));
-            }
-        } else {
-            if (m_begin.is_nil()) {
-                return StringObject::format("...{}", m_end.inspected(env));
-            } else {
-                return StringObject::format("{}...{}", m_begin.inspected(env), m_end.inspected(env));
-            }
-        }
-    } else {
-        if (m_end.is_nil()) {
-            if (m_begin.is_nil()) {
-                return StringObject::create("nil..nil");
-            } else {
-                return StringObject::format("{}..", m_begin.inspected(env));
-            }
-        } else {
-            if (m_begin.is_nil()) {
-                return StringObject::format("..{}", m_end.inspected(env));
-            } else {
-                return StringObject::format("{}..{}", m_begin.inspected(env), m_end.inspected(env));
-            }
-        }
-    }
+extern "C" Rust::Status nat_rust_range_format(Env *, uint64_t, uint64_t, uint64_t, bool, bool, const RecursionFrame **, std::exception_ptr *, uint64_t *) noexcept;
+
+Rust::Status RangeObject::format_checked(Env *env, Value self, Args &&args, bool inspect, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 0);
+        auto *range = self.as_range();
+        return nat_rust_range_format(env, nat_llvm_pack(self), nat_llvm_pack(range->m_begin), nat_llvm_pack(range->m_end), range->m_exclude_end, inspect, FiberObject::current()->recursion_slot(), native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+Rust::Status RangeObject::inspect_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return format_checked(env, self, std::move(args), true, native_exception, payload);
+}
+
+Rust::Status RangeObject::to_s_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return format_checked(env, self, std::move(args), false, native_exception, payload);
 }
 
 Value RangeObject::last(Env *env, Optional<Value> n) {
@@ -226,12 +213,6 @@ Value RangeObject::last(Env *env, Optional<Value> n) {
 String RangeObject::dbg_inspect(int indent) const {
     auto dots = m_exclude_end ? "..." : "..";
     return String::format("<RangeObject {h} {}{}{}>", this, m_begin.dbg_inspect(indent), dots, m_end.dbg_inspect());
-}
-
-Value RangeObject::to_s(Env *env) {
-    auto begin = m_begin.send(env, "to_s"_s).as_string();
-    auto end = m_end.send(env, "to_s"_s).as_string();
-    return StringObject::format(m_exclude_end ? "{}...{}" : "{}..{}", begin, end);
 }
 
 bool RangeObject::eq(Env *env, Value other_value) {

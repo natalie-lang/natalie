@@ -34,7 +34,7 @@ public:
     bool exclude_end() const { return m_exclude_end; }
     static Rust::Status hash_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     bool has_step() { return !m_step.is_nil(); }
-    Value inspect(Env *);
+    static Rust::Status inspect_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status last_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status size_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value step() {

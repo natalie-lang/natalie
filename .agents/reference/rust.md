@@ -414,6 +414,9 @@ boundary.
 - ArithmeticSequence equality compares the endpoints, stride, and
   exclusivity in Rust. Hashing uses the same fields and the shared ordered
   hash accumulator.
+- Rust formats Range and ArithmeticSequence values with a shared range
+  renderer. The formatter uses the fiber's inspection recursion slot
+  while it calls Ruby methods on the endpoints.
 - Rust parses and intersects character selectors for `String#count`,
   `String#delete`, and `String#squeeze`. It keeps multibyte ranges as
   intervals and compacts output while traversing encoded characters.

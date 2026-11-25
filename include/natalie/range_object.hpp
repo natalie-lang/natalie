@@ -36,10 +36,10 @@ public:
     static Rust::Status to_a_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status each_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status first_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    Value inspect(Env *);
+    static Rust::Status inspect_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value last(Env *, Optional<Value>);
     String to_s() const;
-    Value to_s(Env *);
+    static Rust::Status to_s_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     bool eq(Env *, Value);
     bool eql(Env *, Value);
     static Rust::Status include_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
@@ -78,6 +78,7 @@ private:
         , m_exclude_end { exclude_end } { }
 
     static void assert_no_bad_value(Env *, Value, Value);
+    static Rust::Status format_checked(Env *, Value, Args &&, bool, std::exception_ptr *, uint64_t *) noexcept;
 
     Value m_begin { Value::nil() };
     Value m_end { Value::nil() };

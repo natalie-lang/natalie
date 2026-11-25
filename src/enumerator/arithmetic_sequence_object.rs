@@ -1,12 +1,59 @@
 use crate::{
     array_object::ArrayHandle,
     array_storage::MAX_CAPACITY,
-    append_hash, box_hash, compare_elements, elements_equal, hash_as_i64,
+    append_hash, box_hash, compare_elements, elements_equal, format_append, format_fragment, format_start, hash_as_i64,
     object::{nat_rust_value_type, ARITHMETIC_SEQUENCE, FLOAT, INTEGER},
-    range_object::{integer_order, next_integer},
-    read_outcome, read_value_outcome, value_hash, write_value_outcome, Block, Comparison, RubyResult, Status, Value, ORDERED_HASH_SEED,
+    range_object::{integer_order, next_integer, render_range},
+    read_outcome, read_value_outcome, value_hash, with_inspection, write_value_outcome,
+    Block, Comparison, RecursionFrame, RubyResult, Status, Value, ORDERED_HASH_SEED,
 };
 use core::{cmp::Ordering, ffi::c_void, mem::MaybeUninit};
+
+/// # Safety
+///
+/// The receiver, method, endpoints, stride and environment must be live
+/// across Ruby calls. The recursion slot belongs to the current fiber.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_arithmetic_sequence_inspect(
+    env: *mut c_void, receiver: Value, begin: Value, end: Value, step: Value, exclusive: bool, range_method: Value,
+    slot: *mut *const RecursionFrame, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = unsafe {
+        with_inspection(slot, receiver.to_bits() as *mut c_void, |recursive| {
+            if recursive {
+                return format_start(c"(...)", native_exception);
+            }
+            let display = |value| format_fragment(env, value, false, native_exception);
+            if !range_method.is_nil() {
+                let range = render_range(env, begin, end, exclusive, true, native_exception)?;
+                let output = format_start(c"((", native_exception)?;
+                format_append(output, range, c").", native_exception)?;
+                if step.is_nil() {
+                    format_append(output, range_method, c")", native_exception)?;
+                } else {
+                    format_append(output, range_method, c"(", native_exception)?;
+                    format_append(output, display(step)?, c"))", native_exception)?;
+                }
+                return Ok(output);
+            }
+
+            let output = format_start(c"(", native_exception)?;
+            format_append(output, display(begin)?, c".step(", native_exception)?;
+            let ending = if step.is_nil() { c"))" } else { c", " };
+            if end.is_nil() {
+                format_append(output, Value::NIL, c"nil", native_exception)?;
+                format_append(output, Value::NIL, ending, native_exception)?;
+            } else {
+                format_append(output, display(end)?, ending, native_exception)?;
+            }
+            if !step.is_nil() {
+                format_append(output, display(step)?, c"))", native_exception)?;
+            }
+            Ok(output)
+        })
+    };
+    unsafe { write_value_outcome(outcome, payload) }
+}
 
 #[repr(C)]
 struct ProgressionIdentity {

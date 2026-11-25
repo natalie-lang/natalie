@@ -20,6 +20,17 @@ class YieldMultiple
 end
 
 describe 'Enumerator::ArithmeticSequence' do
+  it 'formats a Numeric receiver through its Ruby string conversion' do
+    measure =
+      Class.new(Numeric) do
+        def to_s
+          'meter'
+        end
+      end
+    measure.new.step(5, 2).inspect.should == '(meter.step(5, 2))'
+    ((1...5) % 2).inspect.should == '((1...5).%(2))'
+  end
+
   it 'compares sequence fields even when their hashes collide' do
     measure =
       Class.new(Numeric) do

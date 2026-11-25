@@ -39,7 +39,7 @@ mod throw_catch_exception;
 mod value;
 
 use args::{Args, ArgsSource};
-use core::ffi::{c_char, c_void};
+use core::ffi::{c_char, c_void, CStr};
 use value::Value;
 
 // Keep the C ABI tags in sync with rust_runtime.hpp.
@@ -73,6 +73,9 @@ extern "C" {
         suffix: *const c_char,
         native_exception: *mut c_void,
         payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_format_fragment(
+        env: *mut c_void, value: Value, inspect: bool, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_value_hash(
         env: *mut c_void,
@@ -213,6 +216,26 @@ fn read_outcome(status: Status, payload: u64) -> RubyResult<u64> {
 
 fn read_value_outcome(status: Status, payload: u64) -> RubyResult<Value> {
     read_outcome(status, payload).map(Value::from_bits)
+}
+
+fn format_start(prefix: &CStr, native_exception: *mut c_void) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_string_create(prefix.as_ptr(), false, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+fn format_append(output: Value, fragment: Value, suffix: &CStr, native_exception: *mut c_void) -> RubyResult<()> {
+    let mut detail = 0;
+    let status = unsafe {
+        nat_rust_string_append_parts(output, core::ptr::null(), fragment, suffix.as_ptr(), native_exception, &mut detail)
+    };
+    read_outcome(status, detail).map(|_| ())
+}
+
+fn format_fragment(env: *mut c_void, value: Value, inspect: bool, native_exception: *mut c_void) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_format_fragment(env, value, inspect, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
 }
 
 unsafe fn write_outcome(outcome: RubyResult<u64>, payload: *mut u64) -> Status {

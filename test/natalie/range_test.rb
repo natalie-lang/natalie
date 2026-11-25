@@ -1,6 +1,24 @@
 require_relative '../spec_helper'
 
 describe 'range' do
+  it 'formats a recursive endpoint without reentering the same range' do
+    endpoint_class =
+      Class.new do
+        attr_accessor :range
+
+        def <=>(other)
+          0
+        end
+
+        def inspect
+          range.inspect
+        end
+      end
+    endpoint = endpoint_class.new
+    endpoint.range = endpoint...endpoint
+    endpoint.range.inspect.should == '(... ... ...)...(... ... ...)'
+  end
+
   it 'can be created with .. syntax' do
     r = 1..10
     r.should be_kind_of(Range)

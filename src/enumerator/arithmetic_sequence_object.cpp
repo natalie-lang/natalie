@@ -195,36 +195,18 @@ Rust::Status ArithmeticSequenceObject::hash_checked(Env *env, Value self, Args &
         native_exception, payload);
 }
 
-Value ArithmeticSequenceObject::inspect(Env *env) {
-    switch (m_origin) {
-    case Origin::Range: {
-        auto range_inspect = RangeObject::create(env, m_begin, m_end, m_exclude_end)->inspected(env);
-        auto string = StringObject::format("(({}).{}", range_inspect, m_range_origin_method);
+extern "C" Rust::Status nat_rust_arithmetic_sequence_inspect(Env *, uint64_t, uint64_t, uint64_t, uint64_t, bool, uint64_t range_method, const RecursionFrame **, std::exception_ptr *, uint64_t *) noexcept;
 
-        if (has_step()) {
-            string->append_char('(');
-            string->append(m_step);
-            string->append_char(')');
-        }
-
-        string->append_char(')');
-
-        return string;
-    }
-    case Origin::Numeric: {
-        auto string = StringObject::format("({}.step({}", m_begin, m_end);
-
-        if (has_step()) {
-            string->append(", ");
-            string->append(m_step);
-        }
-
-        string->append("))");
-
-        return string;
-    }
-    }
-    return Value::nil();
+Rust::Status ArithmeticSequenceObject::inspect_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 0);
+        auto *sequence = self.as_enumerator_arithmetic_sequence();
+        Value method = Value::nil();
+        if (sequence->m_origin == Origin::Range)
+            method = StringObject::create(sequence->m_range_origin_method);
+        return nat_rust_arithmetic_sequence_inspect(env, nat_llvm_pack(self), nat_llvm_pack(sequence->m_begin), nat_llvm_pack(sequence->m_end), nat_llvm_pack(sequence->m_step), sequence->m_exclude_end, nat_llvm_pack(method), FiberObject::current()->recursion_slot(), native_exception, payload);
+    },
+        native_exception, payload);
 }
 
 enum class ProgressionLastError : uint8_t {

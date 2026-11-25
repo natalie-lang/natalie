@@ -1,13 +1,56 @@
 use crate::{
     array_object::ArrayHandle,
-    compare_elements, comparison_sign,
+    compare_elements, comparison_sign, format_append, format_fragment, format_start,
     object::{nat_rust_value_type, FLOAT, INTEGER, RATIONAL, STRING, SYMBOL, TIME},
-    read_outcome, read_value_outcome, string_object::iterate_string_range, write_value_outcome,
-    Block, Comparison, RubyResult, Status, Value,
+    read_outcome, read_value_outcome, string_object::iterate_string_range, with_inspection, write_value_outcome,
+    Block, Comparison, RecursionFrame, RubyResult, Status, Value,
 };
 use core::{cmp::Ordering, ffi::c_void, ptr::null_mut};
 
 type RangeOperation = unsafe extern "C" fn(*mut c_void, Value, *mut c_void, *mut u64) -> Status;
+
+pub(crate) fn render_range(
+    env: *mut c_void, begin: Value, end: Value, exclusive: bool, inspect: bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    if inspect && begin.is_nil() && end.is_nil() {
+        return format_start(if exclusive { c"nil...nil" } else { c"nil..nil" }, native_exception);
+    }
+    let display = |value: Value| {
+        if inspect && value.is_nil() { Ok(Value::NIL) } else { format_fragment(env, value, inspect, native_exception) }
+    };
+    let left = display(begin)?;
+    let right = display(end)?;
+    let output = format_start(c"", native_exception)?;
+    format_append(output, left, if exclusive { c"..." } else { c".." }, native_exception)?;
+    format_append(output, right, c"", native_exception)?;
+    Ok(output)
+}
+
+/// # Safety
+///
+/// The receiver, endpoints and environment must be live across Ruby calls.
+/// The recursion slot belongs to the current fiber.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_range_format(
+    env: *mut c_void, receiver: Value, begin: Value, end: Value, exclusive: bool, inspect: bool,
+    slot: *mut *const RecursionFrame, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let render = || render_range(env, begin, end, exclusive, inspect, native_exception);
+    let outcome = if inspect {
+        unsafe {
+            with_inspection(slot, receiver.to_bits() as *mut c_void, |recursive| {
+                if recursive {
+                    format_start(if exclusive { c"(... ... ...)" } else { c"(... .. ...)" }, native_exception)
+                } else {
+                    render()
+                }
+            })
+        }
+    } else {
+        render()
+    };
+    unsafe { write_value_outcome(outcome, payload) }
+}
 
 extern "C" {
     fn nat_rust_range_integer_order(left: Value, right: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;

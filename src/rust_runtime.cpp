@@ -29,6 +29,14 @@ extern "C" Status nat_rust_string_append_parts(uint64_t output, const char *pref
         native_exception, payload);
 }
 
+extern "C" Status nat_rust_format_fragment(Env *env, uint64_t raw, bool inspect, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return capture([&] {
+        auto value = nat_llvm_unpack(raw);
+        return nat_llvm_pack(inspect ? StringObject::create(value.inspected(env)) : value.to_s(env));
+    },
+        native_exception, payload);
+}
+
 extern "C" Status nat_rust_value_hash(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return capture([&] { return nat_llvm_pack(nat_llvm_unpack(value).send(env, "hash"_s)); }, native_exception, payload);
 }
