@@ -23,89 +23,6 @@ constexpr bool is_strippable_whitespace(char c) {
         || c == ' ';
 };
 
-static auto character_class_handler(Env *env, Args &&args) {
-    args.ensure_argc_at_least(env, 1);
-
-    auto basic_characters = Hashmap<String>();
-    auto negated_characters = Hashmap<String>();
-
-    // For each argument
-    for (size_t i = 0; i < args.size(); ++i) {
-        auto arg = args[i];
-
-        // Try convert to string
-        auto selectors = arg.to_str(env);
-        auto new_selectors = Hashmap<String>();
-        StringView last_character = {};
-        bool negated = false;
-
-        // Split into selectors
-        size_t index = 0;
-        auto result = selectors->next_char_result(&index);
-        if (result.second == "^") {
-            if (index != selectors->bytesize())
-                negated = true;
-            else
-                new_selectors.set("^");
-            result = selectors->next_char_result(&index);
-        }
-        while (!result.second.is_empty()) {
-            if (!result.first)
-                env->raise_invalid_byte_sequence_error(selectors->encoding());
-
-            auto value = result.second;
-            if (value == "-" && last_character != StringView() && last_character != "\\") {
-                result = selectors->next_char_result(&index);
-                if (result.second.is_empty()) {
-                    new_selectors.set(value);
-                    break;
-                }
-
-                auto next_value = result.second;
-                if (!result.first)
-                    env->raise("ArgumentError", "invalid range \"{}-{}\" in string transliteration", last_character, next_value);
-
-                if (last_character.cmp(next_value) == 1)
-                    env->raise("ArgumentError", "invalid range \"{}-{}\" in string transliteration", last_character, next_value);
-
-                auto range = RangeObject::create(env, StringObject::create(last_character), StringObject::create(next_value), false);
-                auto all_chars = range->to_a(env).as_array();
-                for (auto character : *all_chars) {
-                    auto character_string = character.as_string()->string();
-                    new_selectors.set(character_string);
-                }
-                last_character = StringView();
-            } else {
-                last_character = value;
-                new_selectors.set(value);
-            }
-            result = selectors->next_char_result(&index);
-        }
-
-        // intersect with current selectors
-        if (negated) {
-            for (auto pair : new_selectors) {
-                negated_characters.set(pair.first);
-            }
-        } else {
-            auto new_basic_characters = Hashmap<String>();
-            for (auto pair : new_selectors) {
-                if (basic_characters.is_empty() || basic_characters.get(pair.first) != nullptr) {
-                    new_basic_characters.set(pair.first);
-                }
-            }
-            basic_characters = new_basic_characters;
-        }
-    }
-
-    return [basic_characters, negated_characters](const StringView character) -> bool {
-        if (basic_characters.is_empty() && negated_characters.is_empty())
-            return false;
-        return ((negated_characters.is_empty() || negated_characters.get(character) == nullptr)
-            && (basic_characters.is_empty() || basic_characters.get(character) != nullptr));
-    };
-}
-
 std::pair<bool, StringView> StringObject::prev_char_result(size_t *index) const {
     return m_encoding->prev_char(m_string, index);
 }
@@ -832,14 +749,49 @@ Value StringObject::concat(Env *env, Args &&args) {
     return concat_strings(env, this, args, false);
 }
 
+// Keep these tags in sync with string_object.rs.
+enum class SelectorOperation : uint8_t {
+    Count,
+    Delete,
+    Squeeze,
+};
+
+extern "C" Rust::Status nat_rust_select_string_characters(Env *, StringObject *, const Args *, size_t, SelectorOperation, bool, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_next_selector_codepoint(Env *env, const StringObject *string, size_t *offset, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto [valid, length, codepoint] = string->encoding()->next_codepoint(string->string(), offset);
+        if (!valid)
+            env->raise_invalid_byte_sequence_error(string->encoding());
+        return static_cast<uint64_t>(length == 0 ? -1 : codepoint);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_invalid_selector_range(Env *env, const StringObject *selector, uint64_t first, uint64_t last, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        auto *encoding = selector->encoding();
+        env->raise("ArgumentError", "invalid range \"{}-{}\" in string transliteration", encoding->encode_codepoint(first), encoding->encode_codepoint(last));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_missing_string_selectors(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        env->raise("ArgumentError", "wrong number of arguments (given 0, expected 1+)");
+    },
+        native_exception, payload);
+}
+
+static Value select_string_characters(Env *env, StringObject *string, const Args &arguments, SelectorOperation operation, bool inplace) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_select_string_characters(env, string, &arguments, arguments.size(), operation, inplace, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
 Value StringObject::count(Env *env, Args &&args) {
-    nat_int_t total_count = 0;
-    auto handler = character_class_handler(env, std::move(args));
-    for (auto character : *this) {
-        if (handler(character))
-            total_count++;
-    }
-    return Value::integer(total_count);
+    return select_string_characters(env, this, args, SelectorOperation::Count, false);
 }
 
 Value StringObject::crypt(Env *env, Value salt) {
@@ -862,29 +814,11 @@ Value StringObject::crypt(Env *env, Value salt) {
 }
 
 Value StringObject::delete_str(Env *env, Args &&selectors) {
-    auto dup = StringObject::create(m_string, m_encoding);
-    auto result = dup->delete_in_place(env, std::move(selectors));
-    if (result.is_nil())
-        return dup;
-    return result;
+    return select_string_characters(env, this, selectors, SelectorOperation::Delete, false);
 }
 
 Value StringObject::delete_in_place(Env *env, Args &&selectors) {
-    assert_not_frozen(env);
-    const auto old_len = bytesize();
-    auto handler = character_class_handler(env, std::move(selectors));
-    size_t index = 0;
-    while (index < m_string.size()) {
-        const auto old_index = index;
-        auto character = next_char(&index);
-        if (handler(character)) {
-            m_string.replace_bytes(old_index, character.size(), "");
-            index = old_index;
-        }
-    }
-    if (bytesize() == old_len)
-        return Value::nil();
-    return this;
+    return select_string_characters(env, this, selectors, SelectorOperation::Delete, true);
 }
 
 bool StringObject::eq(Env *env, Value arg) {
@@ -2233,7 +2167,7 @@ extern "C" Rust::Status nat_rust_substitution_to_string(Env *env, uint64_t argum
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_commit_substitution(Env *env, StringObject *receiver, StringObject *result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_replace_string_contents(Env *env, StringObject *receiver, StringObject *result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         receiver->assert_not_frozen(env);
         receiver->set_str(result->c_str(), result->length());
@@ -2605,55 +2539,11 @@ Value StringObject::split(Env *env, Optional<Value> separator, Optional<Value> l
 }
 
 Value StringObject::squeeze(Env *env, Args &&selectors) {
-    auto copy = StringObject::create(m_string, m_encoding);
-    copy->squeeze_in_place(env, std::move(selectors));
-    return copy;
+    return select_string_characters(env, this, selectors, SelectorOperation::Squeeze, false);
 }
 
 Value StringObject::squeeze_in_place(Env *env, Args &&selectors) {
-    assert_not_frozen(env);
-
-    if (selectors.size() == 0)
-        return squeeze_in_place_without_selectors(env);
-
-    const auto old_len = bytesize();
-    auto handler = character_class_handler(env, std::move(selectors));
-    size_t index = 0;
-    auto last_character = next_char(&index);
-    while (index < m_string.size()) {
-        const auto old_index = index;
-        auto character = next_char(&index);
-
-        if (last_character == character && handler(character)) {
-            m_string.replace_bytes(old_index, character.size(), "");
-            index = old_index;
-        } else {
-            last_character = character;
-        }
-    }
-    if (bytesize() == old_len)
-        return Value::nil();
-    return this;
-}
-
-Value StringObject::squeeze_in_place_without_selectors(Env *env) {
-    const auto old_len = bytesize();
-    size_t index = 0;
-    auto last_character = next_char(&index);
-    while (index < m_string.size()) {
-        const auto old_index = index;
-        auto character = next_char(&index);
-
-        if (last_character == character) {
-            m_string.replace_bytes(old_index, character.size(), "");
-            index = old_index;
-        } else {
-            last_character = character;
-        }
-    }
-    if (bytesize() == old_len)
-        return Value::nil();
-    return this;
+    return select_string_characters(env, this, selectors, SelectorOperation::Squeeze, true);
 }
 
 extern "C" Rust::Status nat_rust_string_includes(Env *, const StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;

@@ -400,7 +400,7 @@ extern "C" {
     fn nat_rust_substitution_to_string(
         env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_commit_substitution(
+    fn nat_rust_replace_string_contents(
         env: *mut c_void, receiver: *mut c_void, result: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
 }
@@ -517,7 +517,7 @@ unsafe extern "C" fn nat_rust_substitute_string(
         let length = unsafe { nat_rust_string_length(source) };
         append_encoded_span(env, output, source, cursor, length, native_exception)?;
         if inplace {
-            let status = unsafe { nat_rust_commit_substitution(env, string, output, native_exception, &mut detail) };
+            let status = unsafe { nat_rust_replace_string_contents(env, string, output, native_exception, &mut detail) };
             return read_value_outcome(status, detail);
         }
         Ok(result)
@@ -2122,6 +2122,275 @@ fn append_string_with_encoding(
         nat_rust_append_compatible_string(receiver, operand, encoding, native_exception, &mut detail)
     };
     read_outcome(status, detail).map(|_| ())
+}
+
+// Keep these tags in sync with string_object.cpp.
+#[repr(u8)]
+#[derive(Clone, Copy)]
+#[allow(dead_code)]
+enum SelectorOperation {
+    Count,
+    Delete,
+    Squeeze,
+}
+
+extern "C" {
+    fn realloc(pointer: *mut c_void, bytes: usize) -> *mut c_void;
+    fn free(pointer: *mut c_void);
+    fn nat_rust_next_selector_codepoint(
+        env: *mut c_void, string: *mut c_void, offset: *mut usize,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_invalid_selector_range(
+        env: *mut c_void, selector: *mut c_void, first: u64, last: u64,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_missing_string_selectors(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
+}
+
+struct SelectorReader {
+    env: *mut c_void,
+    string: *mut c_void,
+    offset: usize,
+    native_exception: *mut c_void,
+}
+
+impl SelectorReader {
+    fn next(&mut self) -> RubyResult<Option<u64>> {
+        let mut detail = 0;
+        let status = unsafe {
+            nat_rust_next_selector_codepoint(self.env, self.string, &mut self.offset, self.native_exception, &mut detail)
+        };
+        let codepoint = read_outcome(status, detail)?;
+        Ok((codepoint != u64::MAX).then_some(codepoint))
+    }
+
+    fn next_escaped(&mut self) -> RubyResult<Option<u64>> {
+        let first = self.next()?;
+        if first == Some(u64::from(b'\\')) {
+            return Ok(self.next()?.or(first));
+        }
+        Ok(first)
+    }
+}
+
+struct SelectorSet {
+    ranges: *mut (u64, u64),
+    len: usize,
+    capacity: usize,
+    byte_members: [bool; 256],
+    negated: bool,
+    next: *mut Self,
+}
+
+impl SelectorSet {
+    fn parse(env: *mut c_void, string: *mut c_void, native_exception: *mut c_void) -> RubyResult<Self> {
+        let length = unsafe { nat_rust_string_length(string) };
+        let mut reader = SelectorReader { env, string, offset: 0, native_exception };
+        let mut set = Self {
+            ranges: null_mut(), len: 0, capacity: 0, byte_members: [false; 256], negated: false, next: null_mut(),
+        };
+        set.negated = reader.next()? == Some(u64::from(b'^')) && reader.offset < length;
+        if !set.negated {
+            reader.offset = 0;
+        }
+
+        while let Some(first) = reader.next_escaped()? {
+            let after_first = reader.offset;
+            let last = if reader.next()? == Some(u64::from(b'-')) {
+                reader.next_escaped()?
+            } else {
+                None
+            };
+            let last = match last {
+                Some(last) if first > last => {
+                    let mut detail = 0;
+                    let status = unsafe { nat_rust_invalid_selector_range(env, string, first, last, native_exception, &mut detail) };
+                    read_outcome(status, detail)?;
+                    unsafe { abort() };
+                }
+                Some(last) => last,
+                None => {
+                    reader.offset = after_first;
+                    first
+                }
+            };
+            set.insert(first, last);
+        }
+        Ok(set)
+    }
+
+    fn insert(&mut self, first: u64, last: u64) {
+        let mut codepoint = first;
+        while codepoint <= last.min(255) {
+            unsafe { self.byte_members.as_mut_ptr().add(codepoint as usize).write(true) };
+            codepoint = codepoint.wrapping_add(1);
+        }
+        if last >= 256 {
+            if self.len == self.capacity {
+                let capacity = self.capacity.saturating_mul(2).max(4);
+                let Some(bytes) = capacity.checked_mul(core::mem::size_of::<(u64, u64)>()) else {
+                    unsafe { abort() };
+                };
+                let ranges: *mut (u64, u64) = unsafe { realloc(self.ranges.cast(), bytes) }.cast();
+                if ranges.is_null() {
+                    unsafe { abort() };
+                }
+                self.ranges = ranges;
+                self.capacity = capacity;
+            }
+            unsafe { self.ranges.add(self.len).write((first, last)) };
+            self.len = self.len.wrapping_add(1);
+        }
+    }
+
+    fn contains(&self, codepoint: u64) -> bool {
+        let found = if codepoint < 256 {
+            unsafe { self.byte_members.as_ptr().add(codepoint as usize).read() }
+        } else {
+            let mut index = 0;
+            let mut found = false;
+            while index < self.len {
+                let (first, last) = unsafe { self.ranges.add(index).read() };
+                if first <= codepoint && codepoint <= last {
+                    found = true;
+                    break;
+                }
+                index = index.wrapping_add(1);
+            }
+            found
+        };
+        found != self.negated
+    }
+}
+
+impl Drop for SelectorSet {
+    fn drop(&mut self) {
+        unsafe { free(self.ranges.cast()) };
+    }
+}
+
+struct SelectorIntersection(*mut SelectorSet);
+
+impl SelectorIntersection {
+    fn contains(&self, codepoint: u64) -> bool {
+        let mut set = self.0;
+        while let Some(selector) = unsafe { set.as_ref() } {
+            if !selector.contains(codepoint) {
+                return false;
+            }
+            set = selector.next;
+        }
+        true
+    }
+}
+
+impl Drop for SelectorIntersection {
+    fn drop(&mut self) {
+        while let Some(set) = unsafe { self.0.as_ref() } {
+            let current = self.0;
+            self.0 = set.next;
+            unsafe {
+                core::ptr::drop_in_place(current);
+                free(current.cast());
+            }
+        }
+    }
+}
+
+/// # Safety
+///
+/// The caller keeps the receiver and argument frame live across coercion
+/// and supplies writable outcome slots.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_select_string_characters(
+    env: *mut c_void, receiver: *mut c_void, args: *const c_void, count: usize,
+    operation: SelectorOperation, inplace: bool, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut detail = 0;
+        let length = unsafe { nat_rust_string_length(receiver) };
+        let counting = matches!(operation, SelectorOperation::Count);
+        let deleting = matches!(operation, SelectorOperation::Delete);
+        if deleting && length == 0 {
+            return if inplace { Ok(Value::NIL) } else { copy_string_span(receiver, 0, 0, native_exception) };
+        }
+        if count == 0 && (counting || deleting) {
+            let status = unsafe { nat_rust_missing_string_selectors(env, native_exception, &mut detail) };
+            return read_value_outcome(status, detail);
+        }
+        if inplace {
+            let status = unsafe { nat_rust_prepare_string_trim(env, receiver, false, true, native_exception, &mut detail) };
+            read_outcome(status, detail)?;
+        }
+
+        // A non-bang edit works on the contents from before selector coercion.
+        let copy = if !counting && !inplace && count != 0 {
+            copy_string_span(receiver, 0, length, native_exception)?
+        } else {
+            Value::NIL
+        };
+        let source = if copy.is_nil() { receiver } else { copy.to_bits() as *mut c_void };
+        let mut selectors = SelectorIntersection(null_mut());
+        let mut index = 0;
+        while index < count {
+            let argument = unsafe { nat_rust_argument_value(args, index) };
+            let selector = coerce_string(env, argument, native_exception)?;
+            compatible_string_encoding(env, source, selector, native_exception)?;
+            let mut set = SelectorSet::parse(env, selector, native_exception)?;
+            set.next = selectors.0;
+            selectors.0 = allocate(set);
+            index = index.wrapping_add(1);
+        }
+
+        let length = unsafe { nat_rust_string_length(source) };
+        let mut reader = SelectorReader { env, string: source, offset: 0, native_exception };
+        let mut previous = None;
+        let mut total = 0usize;
+        let mut retained = 0usize;
+        let mut output = None;
+        while reader.offset < length {
+            let start = reader.offset;
+            let Some(codepoint) = reader.next()? else { break };
+            let width = reader.offset.wrapping_sub(start);
+            let selected = selectors.contains(codepoint);
+            if counting {
+                total = total.wrapping_add(usize::from(selected));
+                continue;
+            }
+            let omitted = selected && (deleting || previous == Some(codepoint));
+            previous = Some(codepoint);
+            if omitted && output.is_none() {
+                let encoding = unsafe { nat_rust_string_encoding(source) };
+                let (result, bytes) = allocate_sized_string(length, encoding, native_exception)?;
+                unsafe { memcpy(bytes.cast(), nat_rust_string_bytes(source).cast(), retained) };
+                output = Some((result, bytes));
+            }
+            if !omitted {
+                if let Some((_, bytes)) = output {
+                    unsafe { memcpy(bytes.add(retained).cast(), nat_rust_string_bytes(source).add(start).cast(), width) };
+                }
+                retained = retained.wrapping_add(width);
+            }
+        }
+        if counting {
+            return Ok(Value::from_nonnegative_fixnum(total));
+        }
+        let Some((result, _)) = output else {
+            if inplace {
+                return Ok(Value::NIL);
+            }
+            return if copy.is_nil() { copy_string_span(source, 0, length, native_exception) } else { Ok(copy) };
+        };
+        let result_string = result.to_bits() as *mut c_void;
+        unsafe { nat_rust_truncate_string(result_string, retained) };
+        if inplace {
+            let status = unsafe { nat_rust_replace_string_contents(env, receiver, result_string, native_exception, &mut detail) };
+            return read_value_outcome(status, detail);
+        }
+        Ok(result)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 extern "C" {

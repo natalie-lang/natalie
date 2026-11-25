@@ -3,6 +3,49 @@
 
 require_relative '../spec_helper'
 
+describe 'String character selectors' do
+  it 'keeps an empty intersection empty when later selectors are present' do
+    'abbccc'.count('a', 'b', 'c').should == 0
+    'abbccc'.delete('a', 'b', 'c').should == 'abbccc'
+    'abbccc'.squeeze('a', 'b', 'c').should == 'abbccc'
+    'abc'.count('', '^b').should == 0
+  end
+
+  it 'parses Unicode ranges and escaped selectors' do
+    input = 'αββγδδ-^\\'
+    input.count('α-γ').should == 4
+    input.delete('α-γ').should == 'δδ-^\\'
+    input.squeeze('α-γ').should == 'αβγδδ-^\\'
+    input.count('\-\^\\\\').should == 3
+  end
+
+  it 'reads range syntax and boundaries in UTF-16LE' do
+    input = 'αββγδ'.encode('UTF-16LE')
+    selector = 'α-γ'.encode('UTF-16LE')
+    input.count(selector).should == 4
+    input.delete(selector).should == 'δ'.encode('UTF-16LE')
+    input.squeeze(selector).should == 'αβγδ'.encode('UTF-16LE')
+  end
+
+  it 'reads the original contents for delete and the current contents for delete!' do
+    %i[delete delete!].each do |method|
+      input = +'aaab'
+      selector = Object.new
+      selector.define_singleton_method(:to_str) do
+        input.replace('bbba')
+        'b'
+      end
+      expected = method == :delete ? %w[aaa bbba] : %w[a a]
+      [input.send(method, selector), input].should == expected
+    end
+  end
+
+  it 'returns early from delete on an empty receiver' do
+    ''.delete.should == ''
+    ''.freeze.delete!(:unused).should == nil
+  end
+end
+
 describe 'String search predicates' do
   it 'matches a regexp at the start using the original regexp and capture offsets' do
     pattern = /a\K(?<letter>b)/
