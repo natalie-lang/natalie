@@ -109,6 +109,11 @@ boundary.
 - Keep operations that require the Rust standard library or panic machinery
   out of the current object-only build. Verify both debug and optimized
   object generation when adding code that can introduce a library dependency.
+  Debug builds keep core's precondition checks, which reference panic
+  symbols the link cannot resolve. Common triggers are `wrapping_shl`,
+  `slice::contains` and other memchr users, `+=` on
+  integers, and `for` loops over array literals. Use `rotate_left`,
+  `wrapping_add`, and explicit pointer loops instead.
 
 ## Values, calls, and exits
 
