@@ -27,6 +27,60 @@ describe 'String replacement expansion' do
   end
 end
 
+describe 'String substitution' do
+  it 'coerces the replacement before the pattern and only once' do
+    calls = []
+    replacement = Object.new
+    replacement.define_singleton_method(:to_hash) do
+      calls << :replacement
+      { 'b' => 'B' }
+    end
+    pattern = Object.new
+    pattern.define_singleton_method(:to_str) do
+      calls << :pattern
+      'b'
+    end
+
+    'abba'.gsub(pattern, replacement).should == 'aBBa'
+    calls.should == %i[replacement pattern]
+  end
+
+  it 'returns the receiver when a bang substitution matches identical bytes' do
+    %i[sub! gsub!].each do |method|
+      input = +'aba'
+      input.send(method, /a/, 'a').should equal(input)
+      input.send(method, /z/, 'z').should == nil
+    end
+  end
+
+  it 'runs ensure and leaves the receiver intact when a bang substitution block breaks' do
+    input = +'aba'
+    seen = []
+    result =
+      input.gsub!(/a/) do |part|
+        begin
+          seen << part
+          break :stopped
+        ensure
+          seen << :ensure
+        end
+      end
+    result.should == :stopped
+    seen.should == ['a', :ensure]
+    input.should == 'aba'
+  end
+
+  it 'rejects a resized receiver from a replacement callback before reusing match offsets' do
+    input = +'aba'
+    replacement =
+      Hash.new do
+        input.clear
+        'x'
+      end
+    -> { input.gsub(/a/, replacement) }.should raise_error(RuntimeError, 'string modified')
+  end
+end
+
 describe 'String regexp matching' do
   it 'compiles string patterns in their original encoding' do
     input = 'aab'.encode('UTF-16LE')

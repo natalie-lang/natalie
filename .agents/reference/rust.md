@@ -394,9 +394,10 @@ boundary.
 - Rust prepares patterns for `String#match` and `String#match?`.
   `String#match` dispatches to the regexp's Ruby method, while
   `String#match?` uses the shared Rust regexp predicate.
-- Rust expands replacement strings for `String#sub` and `String#gsub`.
-  It reads escape syntax at encoding boundaries and shares the MatchData
-  lookups for numbered, named, and surrounding captures.
+- Rust drives `String#sub`, `String#gsub`, and their mutating variants.
+  It shares regexp search, assembles output using compatible encodings,
+  and checks the receiver after a replacement callback before reusing
+  offsets. Replacement templates use the shared MatchData capture lookups.
 - String character counts, regexp starting positions, and MatchData
   character spans share the Rust traversal of encoding boundaries. The
   native encoding objects still decode each character.

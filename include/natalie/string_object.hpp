@@ -657,8 +657,6 @@ private:
         m_string = str.clone();
     }
 
-    StringObject *expand_backrefs(Env *, StringObject *, MatchDataObject *);
-    void regexp_sub(Env *, TM::String &, StringObject *, RegexpObject *, Optional<Value>, MatchDataObject **, StringObject **, size_t = 0, Block *block = nullptr);
     nat_int_t unpack_offset(Env *, Optional<Value>) const;
 
     bool check_valid_encoding() const {

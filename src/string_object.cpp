@@ -2212,128 +2212,75 @@ Value StringObject::refeq(Env *env, Value arg1, Optional<Value> arg2, Optional<V
     return value.value();
 }
 
-static std::pair<EncodingObject *, bool> negotiate_result_encoding(Env *env, std::pair<EncodingObject *, bool> state, EncodingObject *piece_enc, bool piece_ascii_only) {
-    auto [enc, ascii_only] = state;
-    auto negotiated = EncodingObject::compatible(enc, ascii_only, piece_enc, piece_ascii_only);
-    if (!negotiated)
-        enc->raise_compatibility_error(env, piece_enc);
-    return { negotiated, ascii_only && piece_ascii_only };
+extern "C" Rust::Status nat_rust_substitute_string(Env *, Env *, StringObject *, uint64_t, uint64_t, bool, Block *, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_substitution_without_replacement(Env *env, StringObject *string, uint64_t pattern, bool global, bool inplace, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        if (!global)
+            env->raise("ArgumentError", "wrong number of arguments (given 1, expected 2)");
+        return nat_llvm_pack(string->enum_for(env, inplace ? "gsub!" : "gsub", { nat_llvm_unpack(pattern) }));
+    },
+        native_exception, payload);
 }
 
-Value StringObject::sub(Env *env, Value find, Optional<Value> replacement_value, Block *block) {
-    if (!block && !replacement_value)
-        env->raise("ArgumentError", "wrong number of arguments (given 1, expected 2)");
-
-    if (find.is_string() || find.respond_to(env, "to_str"_s)) {
-        const auto pattern = RegexpObject::quote(env, find.to_str(env)).as_string()->string();
-        const int options = 0;
-        find = RegexpObject::create(env, pattern, options);
-    }
-    if (!find.is_regexp())
-        env->raise("TypeError", "wrong argument type {} (expected Regexp)", find.klass()->inspect_module());
-
-    MatchDataObject *match;
-    StringObject *expanded_replacement = nullptr;
-    String out;
-    std::pair<EncodingObject *, bool> result { m_encoding.ptr(), true };
-
-    regexp_sub(env, out, this, find.as_regexp(), replacement_value, &match, &expanded_replacement, 0, block);
-
-    size_t prefix_end = match ? (size_t)match->beg_byte_index(0) : m_string.size();
-    if (prefix_end > 0)
-        result = negotiate_result_encoding(env, result, m_encoding.ptr(), m_string.is_ascii_only(0, prefix_end));
-    if (expanded_replacement)
-        result = negotiate_result_encoding(env, result, expanded_replacement->encoding(), expanded_replacement->is_ascii_only());
-
-    if (match) {
-        auto byte_index = match->end_byte_index(0);
-        if (byte_index >= 0 && (size_t)byte_index < m_string.size()) {
-            auto tail_len = m_string.size() - byte_index;
-            result = negotiate_result_encoding(env, result, m_encoding.ptr(), m_string.is_ascii_only(byte_index, tail_len));
-            out.append(m_string.substring(byte_index));
+extern "C" Rust::Status nat_rust_coerce_substitution_replacement(Env *env, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto value = nat_llvm_unpack(argument);
+        if (value.is_string() || value.is_hash())
+            return argument;
+        auto to_hash = "to_hash"_s;
+        if (value.respond_to(env, to_hash)) {
+            auto hash = value.send(env, to_hash);
+            if (hash.is_hash())
+                return nat_llvm_pack(hash);
+            if (!hash.is_nil())
+                env->raise("TypeError", "can't convert {} to Hash ({}#to_hash gives {})",
+                    value.klass()->inspect_module(), value.klass()->inspect_module(), hash.klass()->inspect_module());
         }
-    }
-
-    return StringObject::create(out, result.first);
+        return nat_llvm_pack(value.to_str2(env));
+    },
+        native_exception, payload);
 }
 
-Value StringObject::sub_in_place(Env *env, Value find, Optional<Value> replacement_value, Block *block) {
-    assert_not_frozen(env);
-
-    auto replacement = sub(env, find, replacement_value, block).as_string()->string();
-    if (m_string == replacement)
-        return Value::nil();
-
-    m_string = replacement;
-    return this;
+extern "C" Rust::Status nat_rust_substitution_to_string(Env *env, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(nat_llvm_unpack(argument).to_s(env));
+    },
+        native_exception, payload);
 }
 
-Value StringObject::gsub(Env *env, Value find, Optional<Value> replacement_value, Block *block) {
-    if (!replacement_value && !block)
-        env->raise("NotImplementedError", "Enumerator reply in String#gsub");
-
-    if (find.is_string() || find.respond_to(env, "to_str"_s)) {
-        const auto pattern = RegexpObject::quote(env, find.to_str(env)).as_string()->string();
-        const int options = 0;
-        find = RegexpObject::create(env, pattern, options);
-    }
-    if (!find.is_regexp())
-        env->raise("TypeError", "wrong argument type {} (expected Regexp)", find.klass()->inspect_module());
-
-    MatchDataObject *match = nullptr;
-    MatchDataObject *last_match = nullptr;
-    StringObject *expanded_replacement = nullptr;
-    size_t byte_index = 0;
-    String out;
-    std::pair<EncodingObject *, bool> result { m_encoding.ptr(), true };
-
-    do {
-        match = nullptr;
-        expanded_replacement = nullptr;
-        size_t prefix_start = byte_index;
-        this->regexp_sub(env, out, this, find.as_regexp(), replacement_value, &match, &expanded_replacement, byte_index, block);
-
-        size_t prefix_end = match ? (size_t)match->beg_byte_index(0) : m_string.size();
-        if (prefix_start < prefix_end)
-            result = negotiate_result_encoding(env, result, m_encoding.ptr(), m_string.is_ascii_only(prefix_start, prefix_end - prefix_start));
-        if (expanded_replacement)
-            result = negotiate_result_encoding(env, result, expanded_replacement->encoding(), expanded_replacement->is_ascii_only());
-
-        if (match) {
-            last_match = match;
-            byte_index = match->end_byte_index(0);
-            if (match->is_empty()) {
-                if (byte_index < m_string.size()) {
-                    auto peeked = peek_char(byte_index);
-                    result = negotiate_result_encoding(env, result, m_encoding.ptr(), m_string.is_ascii_only(byte_index, peeked.size()));
-                    out += peeked;
-                }
-                // The match was empty, and running it again with the same byte_index would cause an infinite loop.
-                // So we increment ahead one character, and run the match again.
-                if (byte_index < m_string.size())
-                    next_char(&byte_index);
-                else
-                    // When the end of the string is reached, increment ahead one byte
-                    byte_index++;
-            }
-        }
-    } while (match);
-
-    env->caller()->set_last_match(last_match);
-
-    return StringObject::create(out, result.first);
+extern "C" Rust::Status nat_rust_commit_substitution(Env *env, StringObject *receiver, StringObject *result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        receiver->assert_not_frozen(env);
+        receiver->set_str(result->c_str(), result->length());
+        receiver->set_encoding(result->encoding());
+        receiver->force_validity(StringObject::Validity::Unknown);
+        return nat_llvm_pack(receiver);
+    },
+        native_exception, payload);
 }
 
-Value StringObject::gsub_in_place(Env *env, Value find, Optional<Value> replacement_value, Block *block) {
-    assert_not_frozen(env);
+static Value substitute_string(Env *env, StringObject *string, Value pattern, Optional<Value> replacement, Block *block, bool global, bool inplace) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_substitute_string(env, env->caller(), string, nat_llvm_pack(pattern), nat_llvm_pack(replacement.value_or(Value::nil())), replacement.has_value(), block, global, inplace, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
 
-    auto replacement = gsub(env, find, replacement_value, block).as_string();
-    if (m_encoding == replacement->encoding() && m_string == replacement->string())
-        return Value::nil();
+Value StringObject::sub(Env *env, Value find, Optional<Value> replacement, Block *block) {
+    return substitute_string(env, this, find, replacement, block, false, false);
+}
 
-    m_string = replacement->string();
-    m_encoding = replacement->encoding();
-    return this;
+Value StringObject::sub_in_place(Env *env, Value find, Optional<Value> replacement, Block *block) {
+    return substitute_string(env, this, find, replacement, block, false, true);
+}
+
+Value StringObject::gsub(Env *env, Value find, Optional<Value> replacement, Block *block) {
+    return substitute_string(env, this, find, replacement, block, true, false);
+}
+
+Value StringObject::gsub_in_place(Env *env, Value find, Optional<Value> replacement, Block *block) {
+    return substitute_string(env, this, find, replacement, block, true, true);
 }
 
 extern "C" Rust::Status nat_rust_string_getbyte(Env *, const StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
@@ -2345,69 +2292,11 @@ Value StringObject::getbyte(Env *env, Value index) const {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-void StringObject::regexp_sub(Env *env, TM::String &out, StringObject *orig_string, RegexpObject *find, Optional<Value> replacement_arg, MatchDataObject **match, StringObject **expanded_replacement, size_t byte_index, Block *block) {
-    HashObject *replacement_hash = nullptr;
-    StringObject *replacement_str = nullptr;
-    if (replacement_arg) {
-        if (replacement_arg->is_hash()) {
-            replacement_hash = replacement_arg->as_hash();
-        } else {
-            replacement_str = replacement_arg->to_str(env);
-        }
-        block = nullptr;
-    }
-
-    Value match_result = find->match_at_byte_offset(env, orig_string, byte_index);
-    if (match_result == Value::nil()) {
-        *match = nullptr;
-        // append rest of the unmatched bytes to the string
-        if (byte_index < orig_string->bytesize())
-            out.append(orig_string->string().substring(byte_index));
-        return;
-    }
-
-    *match = match_result.as_match_data();
-    nat_int_t index = (*match)->beg_byte_index(0);
-
-    // unchanged bytes from original string up until match index
-    if (byte_index < orig_string->bytesize())
-        out.append(orig_string->string().substring(byte_index, index - byte_index));
-
-    if (block) {
-        auto string = (*match)->to_s(env);
-        Value args[1] = { string };
-        Value replacement_from_block = block->run(env, Args(1, args), nullptr);
-
-        *expanded_replacement = replacement_from_block.to_s(env);
-        out.append((*expanded_replacement)->string());
-
-        return;
-    }
-
-    if (replacement_hash && match) {
-        out.append(replacement_hash->ref(env, (*match)->group(0)).to_s(env)->string());
-    } else if (replacement_str) {
-        *expanded_replacement = expand_backrefs(env, replacement_str, *match);
-        out.append((*expanded_replacement)->string());
-    }
-
-    return;
-}
-
-extern "C" Rust::Status nat_rust_expand_replacement(Env *, StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
-
 extern "C" Rust::Status nat_rust_invalid_replacement_name(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status {
         env->raise("RuntimeError", "invalid group name reference format");
     },
         native_exception, payload);
-}
-
-StringObject *StringObject::expand_backrefs(Env *env, StringObject *str, MatchDataObject *match) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_expand_replacement(env, str, nat_llvm_pack(match), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_string();
 }
 
 Value StringObject::to_c(Env *env) {

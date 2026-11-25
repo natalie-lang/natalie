@@ -1,8 +1,9 @@
 use crate::{
     args::nat_rust_argument_value, array_object::ArrayHandle, array_storage::{range_width, resolve_index},
     env::{nat_rust_env_propagate_last_match, nat_rust_env_set_last_match},
-    match_data_object::{capture, last_capture, lookup_capture, nat_rust_match_named_count, surrounding_capture},
-    regexp_object::{is_empty_pattern, match_at_byte_offset, nat_rust_regexp_quote_character,
+    hash_object::nat_rust_hash_ref,
+    match_data_object::{capture, last_capture, lookup_capture, nat_rust_match_named_count, nat_rust_match_subject, surrounding_capture},
+    regexp_object::{is_empty_pattern, match_at_byte_offset, nat_rust_regexp_quote, nat_rust_regexp_quote_character,
         nat_rust_regexp_quote_uses_ascii_bytes, regexp_match, MatchOperation, SearchRegion},
     instance_variables::allocate, nat_rust_visit_cell, object::nat_rust_value_is_frozen, read_outcome,
     read_value_outcome, write_outcome, write_value_outcome, Block, RubyResult, Status, Value,
@@ -222,18 +223,24 @@ extern "C" {
     fn nat_rust_string_modified_error(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
 
-fn string_match_pattern(env: *mut c_void, argument: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+fn string_match_pattern(env: *mut c_void, argument: Value, literal: bool, native_exception: *mut c_void) -> RubyResult<Value> {
     if unsafe { nat_rust_value_is_regexp(argument) } {
         return Ok(argument);
     }
     let mut detail = 0;
     let status = unsafe { nat_rust_string_try_match_string(env, argument, native_exception, &mut detail) };
     let source = read_value_outcome(status, detail)?;
-    let status = if source.is_nil() {
-        unsafe { nat_rust_string_match_pattern_type_error(env, argument, native_exception, &mut detail) }
+    if source.is_nil() {
+        let status = unsafe { nat_rust_string_match_pattern_type_error(env, argument, native_exception, &mut detail) };
+        return read_value_outcome(status, detail);
+    }
+    let source = if literal {
+        let status = unsafe { nat_rust_regexp_quote(env, source, native_exception, &mut detail) };
+        read_value_outcome(status, detail)?
     } else {
-        unsafe { nat_rust_string_compile_match_pattern(env, source, native_exception, &mut detail) }
+        source
     };
+    let status = unsafe { nat_rust_string_compile_match_pattern(env, source, native_exception, &mut detail) };
     read_value_outcome(status, detail)
 }
 
@@ -247,7 +254,7 @@ unsafe extern "C" fn nat_rust_match_string(
     predicate: bool, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
-        let pattern = string_match_pattern(env, argument, native_exception)?;
+        let pattern = string_match_pattern(env, argument, false, native_exception)?;
         if predicate {
             return regexp_match(env, null_mut(), pattern, string, supplied.then_some(position),
                 MatchOperation::Predicate, null_mut(), native_exception);
@@ -261,12 +268,6 @@ unsafe extern "C" fn nat_rust_match_string(
         Ok(result)
     })();
     unsafe { write_value_outcome(outcome, payload) }
-}
-
-#[derive(PartialEq, Eq)]
-struct StringShape {
-    address: usize,
-    length: usize,
 }
 
 fn replacement_character(
@@ -284,7 +285,7 @@ fn replacement_character(
     u8::try_from(character).ok()
 }
 
-fn append_replacement_literal(
+fn append_encoded_span(
     env: *mut c_void, output: *mut c_void, source: *mut c_void, start: usize, end: usize,
     native_exception: *mut c_void,
 ) -> RubyResult<()> {
@@ -300,84 +301,81 @@ fn append_replacement_literal(
     }
 }
 
-/// # Safety
-///
-/// The native caller keeps the source and MatchData live across allocations
-/// and supplies writable outcomes.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_expand_replacement(
-    env: *mut c_void, source: *mut c_void, matched: Value,
-    native_exception: *mut c_void, payload: *mut u64,
-) -> Status {
-    let outcome = (|| {
-        let match_data = matched.to_bits() as *const c_void;
-        let length = unsafe { nat_rust_string_length(source) };
-        let encoding = unsafe { nat_rust_string_encoding(source) };
-        let ascii_bytes = unsafe { nat_rust_regexp_quote_uses_ascii_bytes(encoding) };
-        let mut output = Value::NIL;
-        let mut literal_start = 0;
-        let mut position = 0;
-        while position < length {
-            let start = position;
-            if replacement_character(source, &mut position, length, ascii_bytes) != Some(b'\\') {
-                continue;
-            }
-            let escape = position;
-            let code = replacement_character(source, &mut position, length, ascii_bytes);
-            let replacement = match code {
-                Some(b'&' | b'0') => capture(match_data, 0, native_exception)?,
-                Some(number @ b'1'..=b'9') => {
-                    if unsafe { nat_rust_match_named_count(match_data) } == 0 {
-                        capture(match_data, number.wrapping_sub(b'0') as usize, native_exception)?
-                    } else {
-                        Value::NIL
-                    }
-                }
-                Some(b'`') => surrounding_capture(match_data, false, native_exception)?,
-                Some(b'\'') => surrounding_capture(match_data, true, native_exception)?,
-                Some(b'+') => last_capture(match_data, native_exception)?,
-                Some(b'\\') => Value::NIL,
-                Some(b'k') => {
-                    let mut name_start = position;
-                    if replacement_character(source, &mut name_start, length, ascii_bytes) != Some(b'<') {
-                        continue;
-                    }
-                    position = name_start;
-                    let name_end = loop {
-                        if position == length {
-                            let mut detail = 0;
-                            let status = unsafe { nat_rust_invalid_replacement_name(env, native_exception, &mut detail) };
-                            return read_value_outcome(status, detail);
-                        }
-                        let character_start = position;
-                        if replacement_character(source, &mut position, length, ascii_bytes) == Some(b'>') {
-                            break character_start;
-                        }
-                    };
-                    let name = copy_string_span(source, name_start, name_end.wrapping_sub(name_start), native_exception)?;
-                    lookup_capture(env, matched, name, native_exception)?
-                }
-                _ => continue,
-            };
-            if output.is_nil() {
-                output = allocate_sized_string(0, encoding, native_exception)?.0;
-            }
-            let destination = output.to_bits() as *mut c_void;
-            let literal_end = if code == Some(b'\\') { escape } else { start };
-            append_replacement_literal(env, destination, source, literal_start, literal_end, native_exception)?;
-            if !replacement.is_nil() {
-                append_string(env, destination, replacement.to_bits() as *mut c_void, native_exception)?;
-            }
-            literal_start = position;
+fn expand_replacement(
+    env: *mut c_void, source: *mut c_void, matched: Value, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let match_data = matched.to_bits() as *const c_void;
+    let length = unsafe { nat_rust_string_length(source) };
+    let encoding = unsafe { nat_rust_string_encoding(source) };
+    let ascii_bytes = unsafe { nat_rust_regexp_quote_uses_ascii_bytes(encoding) };
+    let mut output = Value::NIL;
+    let mut literal_start = 0;
+    let mut position = 0;
+    while position < length {
+        let start = position;
+        if replacement_character(source, &mut position, length, ascii_bytes) != Some(b'\\') {
+            continue;
         }
+        let escape = position;
+        let code = replacement_character(source, &mut position, length, ascii_bytes);
+        let replacement = match code {
+            Some(b'&' | b'0') => capture(match_data, 0, native_exception)?,
+            Some(number @ b'1'..=b'9') => {
+                if unsafe { nat_rust_match_named_count(match_data) } == 0 {
+                    capture(match_data, number.wrapping_sub(b'0') as usize, native_exception)?
+                } else {
+                    Value::NIL
+                }
+            }
+            Some(b'`') => surrounding_capture(match_data, false, native_exception)?,
+            Some(b'\'') => surrounding_capture(match_data, true, native_exception)?,
+            Some(b'+') => last_capture(match_data, native_exception)?,
+            Some(b'\\') => Value::NIL,
+            Some(b'k') => {
+                let mut name_start = position;
+                if replacement_character(source, &mut name_start, length, ascii_bytes) != Some(b'<') {
+                    continue;
+                }
+                position = name_start;
+                let name_end = loop {
+                    if position == length {
+                        let mut detail = 0;
+                        let status = unsafe { nat_rust_invalid_replacement_name(env, native_exception, &mut detail) };
+                        return read_value_outcome(status, detail);
+                    }
+                    let character_start = position;
+                    if replacement_character(source, &mut position, length, ascii_bytes) == Some(b'>') {
+                        break character_start;
+                    }
+                };
+                let name = copy_string_span(source, name_start, name_end.wrapping_sub(name_start), native_exception)?;
+                lookup_capture(env, matched, name, native_exception)?
+            }
+            _ => continue,
+        };
         if output.is_nil() {
-            Ok(Value::from_bits(source as u64))
-        } else {
-            append_replacement_literal(env, output.to_bits() as *mut c_void, source, literal_start, length, native_exception)?;
-            Ok(output)
+            output = allocate_sized_string(0, encoding, native_exception)?.0;
         }
-    })();
-    unsafe { write_value_outcome(outcome, payload) }
+        let destination = output.to_bits() as *mut c_void;
+        let literal_end = if code == Some(b'\\') { escape } else { start };
+        append_encoded_span(env, destination, source, literal_start, literal_end, native_exception)?;
+        if !replacement.is_nil() {
+            append_string(env, destination, replacement.to_bits() as *mut c_void, native_exception)?;
+        }
+        literal_start = position;
+    }
+    if output.is_nil() {
+        Ok(Value::from_bits(source as u64))
+    } else {
+        append_encoded_span(env, output.to_bits() as *mut c_void, source, literal_start, length, native_exception)?;
+        Ok(output)
+    }
+}
+
+#[derive(PartialEq, Eq)]
+struct StringShape {
+    address: usize,
+    length: usize,
 }
 
 fn string_shape(string: *mut c_void) -> StringShape {
@@ -389,6 +387,142 @@ fn string_modified<T>(env: *mut c_void, native_exception: *mut c_void) -> RubyRe
     let status = unsafe { nat_rust_string_modified_error(env, native_exception, &mut detail) };
     read_outcome(status, detail)?;
     unsafe { abort() }
+}
+
+extern "C" {
+    fn nat_rust_substitution_without_replacement(
+        env: *mut c_void, string: *mut c_void, pattern: Value, global: bool, inplace: bool,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_coerce_substitution_replacement(
+        env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_substitution_to_string(
+        env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_commit_substitution(
+        env: *mut c_void, receiver: *mut c_void, result: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+enum SubstitutionReplacement {
+    Template(*mut c_void),
+    Hash(*mut c_void),
+    Block(Block),
+}
+
+impl SubstitutionReplacement {
+    fn expand(&mut self, env: *mut c_void, matched: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+        let mut detail = 0;
+        let result = match self {
+            Self::Template(source) => return expand_replacement(env, *source, matched, native_exception),
+            Self::Hash(hash) => {
+                let key = capture(matched.to_bits() as *const c_void, 0, native_exception)?;
+                let status = unsafe { nat_rust_hash_ref(env, *hash, key, native_exception, &mut detail) };
+                read_value_outcome(status, detail)?
+            }
+            Self::Block(block) => {
+                let value = capture(matched.to_bits() as *const c_void, 0, native_exception)?;
+                block.run(&[value])?
+            }
+        };
+        let status = unsafe { nat_rust_substitution_to_string(env, result, native_exception, &mut detail) };
+        read_value_outcome(status, detail)
+    }
+}
+
+/// # Safety
+///
+/// The native caller keeps the frames, strings, arguments, and optional block
+/// live across allocations and Ruby calls. Both outcome slots are writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_substitute_string(
+    env: *mut c_void, caller: *mut c_void, string: *mut c_void, argument: Value,
+    replacement: Value, supplied: bool, block: *mut c_void, global: bool, inplace: bool,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut detail = 0;
+        if inplace {
+            let status = unsafe { nat_rust_prepare_string_trim(env, string, false, true, native_exception, &mut detail) };
+            read_outcome(status, detail)?;
+        }
+        let mut replacement = if supplied {
+            let status = unsafe { nat_rust_coerce_substitution_replacement(env, replacement, native_exception, &mut detail) };
+            let replacement = read_value_outcome(status, detail)?;
+            let object = replacement.to_bits() as *mut c_void;
+            if unsafe { nat_rust_value_is_string(replacement) } {
+                SubstitutionReplacement::Template(object)
+            } else {
+                SubstitutionReplacement::Hash(object)
+            }
+        } else if !block.is_null() {
+            SubstitutionReplacement::Block(unsafe { Block::new(env, block, native_exception) })
+        } else {
+            let status = unsafe {
+                nat_rust_substitution_without_replacement(env, string, argument, global, inplace, native_exception, &mut detail)
+            };
+            return read_value_outcome(status, detail);
+        };
+        let pattern = string_match_pattern(env, argument, true, native_exception)?;
+        let status = unsafe { nat_rust_check_string_encoding(env, string, native_exception, &mut detail) };
+        read_outcome(status, detail)?;
+        let shape = string_shape(string);
+        let encoding = unsafe { nat_rust_string_encoding(string) };
+        let (result, _) = allocate_sized_string(0, encoding, native_exception)?;
+        let output = result.to_bits() as *mut c_void;
+        let mut source = string;
+        let mut cursor = 0;
+        let mut last = Value::NIL;
+        loop {
+            let matched = match_at_byte_offset(env, caller, pattern, string, cursor, false, native_exception)?;
+            if matched.is_nil() {
+                break;
+            }
+            last = matched;
+            let mut end = 0;
+            let begin = unsafe { nat_rust_match_byte_span(matched, &mut end) };
+            if !global && !inplace {
+                // Non-mutating sub works from the original string even if the callback edits it.
+                source = unsafe { nat_rust_match_subject(matched.to_bits() as *const c_void) };
+            }
+            append_encoded_span(env, output, source, cursor, begin, native_exception)?;
+            let part = replacement.expand(env, matched, native_exception)?;
+            if (global || inplace) && string_shape(string) != shape {
+                return string_modified(env, native_exception);
+            }
+            if inplace && unsafe { nat_rust_value_is_frozen(Value::from_bits(string as u64)) } {
+                let status = unsafe { nat_rust_prepare_string_trim(env, string, false, true, native_exception, &mut detail) };
+                read_outcome(status, detail)?;
+            }
+            append_string(env, output, part.to_bits() as *mut c_void, native_exception)?;
+            cursor = end;
+            if !global {
+                break;
+            }
+            if begin == end {
+                if cursor == shape.length {
+                    break;
+                }
+                unsafe { nat_rust_string_next_character(string, &mut cursor) };
+                append_encoded_span(env, output, string, end, cursor, native_exception)?;
+            }
+        }
+        if global {
+            unsafe { nat_rust_env_set_last_match(caller, last) };
+        }
+        if inplace && last.is_nil() {
+            return Ok(Value::NIL);
+        }
+        let length = unsafe { nat_rust_string_length(source) };
+        append_encoded_span(env, output, source, cursor, length, native_exception)?;
+        if inplace {
+            let status = unsafe { nat_rust_commit_substitution(env, string, output, native_exception, &mut detail) };
+            return read_value_outcome(status, detail);
+        }
+        Ok(result)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 /// # Safety

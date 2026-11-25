@@ -984,7 +984,7 @@ fn quote_escape(byte: u8) -> Option<u8> {
 ///
 /// The caller keeps the argument and environment live and supplies writable outcomes.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_regexp_quote(
+pub(crate) unsafe extern "C" fn nat_rust_regexp_quote(
     env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     let outcome = (|| {

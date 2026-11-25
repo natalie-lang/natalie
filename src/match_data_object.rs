@@ -103,7 +103,7 @@ extern "C" {
     fn onig_region_free(region: *mut c_void, free_self: c_int);
     fn nat_rust_copy_match_region(region: *const c_void) -> *mut c_void;
     fn nat_rust_match_capture_count(matched: *const c_void) -> usize;
-    fn nat_rust_match_subject(matched: *const c_void) -> *mut c_void;
+    pub(crate) fn nat_rust_match_subject(matched: *const c_void) -> *mut c_void;
     fn nat_rust_string_length(string: *mut c_void) -> usize;
     fn nat_rust_match_capture_span(matched: *const c_void, index: usize, end: *mut isize) -> isize;
     fn nat_rust_match_inputs_equal(left: *const c_void, right: *const c_void) -> bool;

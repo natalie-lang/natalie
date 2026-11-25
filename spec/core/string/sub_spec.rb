@@ -258,9 +258,7 @@ describe "String#sub with pattern and block" do
 
   it "doesn't raise a RuntimeError if the string is modified while substituting" do
     str = "hello"
-    NATFIXME 'Sub for empty regexp', exception: SpecFailedException do
-      str.sub(//) { str[0] = 'x' }.should == "xhello"
-    end
+    str.sub(//) { str[0] = 'x' }.should == "xhello"
     str.should == "xello"
   end
 
@@ -359,9 +357,7 @@ describe "String#sub! with pattern and block" do
 
   it "raises a RuntimeError if the string is modified while substituting" do
     str = "hello"
-    NATFIXME 'raises a RuntimeError if the string is modified while substituting', exception: SpecFailedException do
-      -> { str.sub!(//) { str << 'x' } }.should raise_error(RuntimeError)
-    end
+    -> { str.sub!(//) { str << 'x' } }.should raise_error(RuntimeError)
   end
 
   it "raises a FrozenError when self is frozen" do
