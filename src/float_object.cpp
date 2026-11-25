@@ -85,31 +85,13 @@ Value FloatObject::coerce(Env *env, Value arg) {
     return ary;
 }
 
-Value FloatObject::denominator(Env *env) const {
-    if (!is_finite()) {
-        return Value::integer(1);
-    }
-    return to_r(env).as_rational()->denominator(env);
-}
-
-Value FloatObject::numerator(Env *env) const {
-    if (!is_finite()) {
-        return const_cast<FloatObject *>(this);
-    }
-    return to_r(env).as_rational()->numerator(env);
-}
-
 extern "C" Rust::Status nat_rust_float_to_integer(Env *, double, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_float_integer_error(Env *env, const char *text, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_float_domain_error(Env *env, const char *text, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status {
         env->raise("FloatDomainError", "{}", text);
     },
         native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_box_integral_float(double number, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] { return nat_llvm_pack(Integer(BigInt(number))); }, native_exception, payload);
 }
 
 Value FloatObject::to_i(Env *env) const {
@@ -119,8 +101,31 @@ Value FloatObject::to_i(Env *env) const {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
+extern "C" Rust::Status nat_rust_float_to_rational(Env *, double, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_box_shifted_float_integer(int64_t significand, uint32_t shift, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(Integer(BigInt(significand) << shift));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_box_float_rational(uint64_t numerator, uint64_t denominator, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(RationalObject::create(nat_llvm_unpack(numerator), nat_llvm_unpack(denominator)));
+    },
+        native_exception, payload);
+}
+
+Value FloatObject::rational_from_double(Env *env, double number) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_float_to_rational(env, number, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
 Value FloatObject::to_r(Env *env) const {
-    return KernelModule::Rational(env, m_double);
+    return rational_from_double(env, m_double);
 }
 
 // Keep these tags in sync with float_object.rs.
@@ -283,6 +288,9 @@ enum class FloatUnary : uint8_t {
     Positive,
     Zero,
     ToInteger,
+    ToRational,
+    Numerator,
+    Denominator,
 };
 
 extern "C" Rust::Status nat_rust_float_unary(Env *, uint64_t, FloatUnary, std::exception_ptr *, uint64_t *) noexcept;
@@ -317,6 +325,9 @@ NAT_DEFINE_FLOAT_UNARY_METHOD(is_negative, Negative)
 NAT_DEFINE_FLOAT_UNARY_METHOD(is_positive, Positive)
 NAT_DEFINE_FLOAT_UNARY_METHOD(is_zero, Zero)
 NAT_DEFINE_FLOAT_UNARY_METHOD(to_i, ToInteger)
+NAT_DEFINE_FLOAT_UNARY_METHOD(to_r, ToRational)
+NAT_DEFINE_FLOAT_UNARY_METHOD(numerator, Numerator)
+NAT_DEFINE_FLOAT_UNARY_METHOD(denominator, Denominator)
 
 #undef NAT_DEFINE_FLOAT_UNARY_METHOD
 

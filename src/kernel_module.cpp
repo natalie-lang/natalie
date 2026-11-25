@@ -652,7 +652,7 @@ Value KernelModule::Rational(Env *env, Value x, Optional<Value> y_arg, bool exce
         auto native_rational_operand = [](Value value) {
             return value.is_string() || value.is_integer() || value.is_rational() || value.is_float();
         };
-        if ((x.is_string() || y.is_string()) && native_rational_operand(x) && native_rational_operand(y)) {
+        if ((x.is_string() || y.is_string() || x.is_float() || y.is_float()) && native_rational_operand(x) && native_rational_operand(y)) {
             auto convert = [&](Value value) -> Value {
                 if (value.is_string())
                     return value.as_string()->strict_convert_rational(env, exception);
@@ -682,7 +682,7 @@ Value KernelModule::Rational(Env *env, Value x, Optional<Value> y_arg, bool exce
         if (y.as_float()->is_zero())
             env->raise("ZeroDivisionError", "divided by 0");
 
-        return Rational(env, x.as_float()->to_double() / y.as_float()->to_double());
+        return FloatObject::rational_from_double(env, x.as_float()->to_double() / y.as_float()->to_double());
     } else {
         if (x.is_integer()) {
             return RationalObject::create(x.integer(), Value::integer(1));
@@ -690,6 +690,9 @@ Value KernelModule::Rational(Env *env, Value x, Optional<Value> y_arg, bool exce
 
         if (x.is_string())
             return x.as_string()->strict_convert_rational(env, exception);
+
+        if (x.is_float())
+            return x.as_float()->to_r(env);
 
         if (!exception)
             return Value::nil();
@@ -707,7 +710,7 @@ Value KernelModule::Rational(Env *env, Value x, Optional<Value> y_arg, bool exce
         if (x.is_nil())
             return Value::nil();
 
-        return Rational(env, x.as_float()->to_double());
+        return x.as_float()->to_r(env);
     }
 }
 
@@ -716,25 +719,6 @@ RationalObject *KernelModule::Rational(Env *env, class Integer x, class Integer 
     class Integer numerator = x / gcd;
     class Integer denominator = y / gcd;
     return RationalObject::create(env, numerator, denominator);
-}
-
-RationalObject *KernelModule::Rational(Env *env, double arg) {
-    class Integer radix(FLT_RADIX);
-    auto power = Value::integer(DBL_MANT_DIG);
-    auto y = IntegerMethods::pow(env, radix, power).integer();
-
-    int exponent;
-    FloatObject *significand = FloatObject::create(std::frexp(arg, &exponent));
-    auto x = significand->mul(env, y).as_float()->to_i(env).integer();
-
-    class Integer two(2);
-    class Integer exp = exponent;
-    if (exp < 0)
-        y = y * IntegerMethods::pow(env, two, -exp).integer();
-    else
-        x = x * IntegerMethods::pow(env, two, exp).integer();
-
-    return Rational(env, x, y);
 }
 
 Value KernelModule::sleep(Env *env, Optional<Value> length_arg) {

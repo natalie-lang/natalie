@@ -94,6 +94,30 @@ describe 'float' do
       0.0.to_r.should == Rational(0, 1)
       0.3.to_r.should == Rational(5_404_319_552_844_595, 18_014_398_509_481_984)
     end
+
+    it 'reduces the exact binary fraction, including subnormal values' do
+      smallest = 0.0.next_float
+      smallest.numerator.should == 1
+      smallest.denominator.should == 1 << 1074
+      (-smallest).to_r.should == Rational(-1, 1 << 1074)
+      (-0.0).to_r.should == Rational(0, 1)
+      Float::MAX.denominator.should == 1
+      Float::MAX.numerator.should == ((1 << 53) - 1) << 971
+    end
+
+    it 'exposes the components of non-finite Floats without converting them' do
+      Float::NAN.numerator.should equal(Float::NAN)
+      Float::INFINITY.denominator.should == 1
+      -> { Float::NAN.to_r }.should raise_error(FloatDomainError, 'NaN')
+      -> { (-Float::INFINITY).to_r }.should raise_error(FloatDomainError, '-Infinity')
+    end
+
+    it 'converts Float operands before dividing in Kernel.Rational' do
+      Rational(0.1, exception: false).should == 0.1.to_r
+      Rational(0.1, 0.3).should == Rational(3_602_879_701_896_397, 10_808_639_105_689_190)
+      Rational(1, 0.3).should == 1 / 0.3.to_r
+      -> { Rational(1, Float::INFINITY, exception: false) }.should raise_error(FloatDomainError, 'Infinity')
+    end
   end
 
   describe 'unary conversion' do

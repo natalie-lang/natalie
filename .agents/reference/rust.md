@@ -516,6 +516,11 @@ boundary.
   and integer conversion. Finite values in fixnum range truncate directly
   to tagged Integers. The native bignum backend converts larger values
   without narrowing them to a machine integer first.
+- Float rational conversion decodes and reduces the exact binary fraction
+  in Rust. `numerator` and `denominator` build only the requested component.
+  Large Float-to-Integer conversions reuse the same binary decomposition.
+  The native bridge boxes large shifted integers and constructs the reduced
+  Rational. `Kernel.Rational` converts Float operands before exact division.
 - String character counts, regexp starting positions, and MatchData
   character spans share the Rust traversal of encoding boundaries. The
   native encoding objects still decode each character.

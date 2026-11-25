@@ -126,7 +126,6 @@ public:
     Value ceil(Env *, Optional<Value>);
     Value cmp(Env *, Value);
     Value coerce(Env *, Value);
-    Value denominator(Env *) const;
     Value div(Env *, Value);
     static Rust::Status div_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value divmod(Env *, Value);
@@ -134,13 +133,13 @@ public:
     Value mod(Env *, Value);
     Value mul(Env *, Value);
     static Rust::Status mul_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    Value numerator(Env *) const;
     Value pow(Env *, Value);
     Value round(Env *, Optional<Value>);
     Value sub(Env *, Value);
     static Rust::Status sub_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value to_i(Env *) const;
     Value to_r(Env *) const;
+    static Value rational_from_double(Env *, double);
     Value to_s() const;
     Value to_marshal_string() const;
     Value truncate(Env *, Optional<Value>);
@@ -159,6 +158,10 @@ public:
     static Rust::Status is_positive_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status is_zero_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status to_i_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+
+    static Rust::Status to_r_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status numerator_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status denominator_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     static void build_constants(Env *env, ClassObject *klass) {
         klass->const_set("DIG"_s, FloatObject::create(double { DBL_DIG }));

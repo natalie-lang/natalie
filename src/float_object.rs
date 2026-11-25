@@ -442,12 +442,14 @@ enum FloatUnary {
     Positive,
     Zero,
     ToInteger,
+    ToRational,
+    Numerator,
+    Denominator,
 }
 
 extern "C" {
     fn nat_rust_float_argument_pi(native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_box_integral_float(number: f64, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_float_integer_error(env: *mut c_void, text: *const c_char, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_float_domain_error(env: *mut c_void, text: *const c_char, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
 
 fn float_to_integer(env: *mut c_void, number: f64, native_exception: *mut c_void) -> RubyResult<Value> {
@@ -458,15 +460,18 @@ fn float_to_integer(env: *mut c_void, number: f64, native_exception: *mut c_void
         return Ok(Value::from_fixnum(number as i64));
     }
 
-    let mut detail = 0;
-    let status = if number.is_finite() {
-        // At these magnitudes every finite f64 represents an integer.
-        unsafe { nat_rust_box_integral_float(number, native_exception, &mut detail) }
-    } else {
-        let text = special_float_text(number, FloatFormat::Display);
-        let Some(text) = text else { unsafe { abort() } };
-        unsafe { nat_rust_float_integer_error(env, text.as_ptr(), native_exception, &mut detail) }
+    let Some(fraction) = BinaryFraction::from_float(number) else {
+        return float_domain_error(env, number, native_exception);
     };
+
+    // At these magnitudes every finite f64 represents an integer.
+    fraction.numerator(native_exception)
+}
+
+fn float_domain_error(env: *mut c_void, number: f64, native_exception: *mut c_void) -> RubyResult<Value> {
+    let Some(text) = special_float_text(number, FloatFormat::Display) else { unsafe { abort() } };
+    let mut detail = 0;
+    let status = unsafe { nat_rust_float_domain_error(env, text.as_ptr(), native_exception, &mut detail) };
     read_value_outcome(status, detail)
 }
 
@@ -494,6 +499,15 @@ fn float_unary(
         FloatUnary::Positive => Ok(Value::from_bool(number > 0.0)),
         FloatUnary::Zero => Ok(Value::from_bool(number == 0.0)),
         FloatUnary::ToInteger => float_to_integer(env, number, native_exception),
+        FloatUnary::ToRational => float_to_rational(env, number, native_exception),
+        FloatUnary::Numerator => match BinaryFraction::from_float(number) {
+            Some(fraction) => fraction.numerator(native_exception),
+            None => Ok(receiver),
+        },
+        FloatUnary::Denominator => match BinaryFraction::from_float(number) {
+            Some(fraction) => fraction.denominator(native_exception),
+            None => Ok(Value::from_fixnum(1)),
+        },
         FloatUnary::Argument => {
             if number.is_nan() {
                 return Ok(receiver);
@@ -528,4 +542,105 @@ unsafe extern "C" fn nat_rust_float_to_integer(
     env: *mut c_void, number: f64, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     unsafe { write_value_outcome(float_to_integer(env, number, native_exception), payload) }
+}
+
+extern "C" {
+    fn nat_rust_box_shifted_float_integer(
+        significand: i64, shift: u32, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_box_float_rational(
+        numerator: Value, denominator: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+// The exact value is significand * 2^exponent. When the exponent is
+// negative, an odd significand makes the resulting fraction reduced.
+struct BinaryFraction {
+    significand: i64,
+    exponent: i32,
+}
+
+// Use a table for variable powers of two. The object-only debug build
+// cannot link the precondition checks emitted by Rust's variable shifts.
+const BINARY_SCALES: [u64; 63] = {
+    let mut scales = [1; 63];
+    let mut index = 1;
+    while index < scales.len() {
+        scales[index] = scales[index - 1] << 1;
+        index += 1;
+    }
+    scales
+};
+
+impl BinaryFraction {
+    fn from_float(number: f64) -> Option<Self> {
+        if !number.is_finite() {
+            return None;
+        }
+        let bits = number.to_bits();
+        let mut significand = bits & ((1u64 << 52) - 1);
+        let exponent_field = ((bits >> 52) & 0x7ff) as i32;
+        let mut exponent = if exponent_field == 0 {
+            if significand == 0 {
+                return Some(Self { significand: 0, exponent: 0 });
+            }
+            -1074
+        } else {
+            significand |= 1u64 << 52;
+            exponent_field.wrapping_sub(1075)
+        };
+
+        if exponent < 0 {
+            let cancel = significand.trailing_zeros().min(exponent.unsigned_abs());
+            let Some(&factor) = BINARY_SCALES.get(cancel as usize) else { unsafe { abort() } };
+            let Some(reduced) = significand.checked_div(factor) else { unsafe { abort() } };
+            significand = reduced;
+            exponent = exponent.wrapping_add(cancel as i32);
+        }
+        let significand = significand as i64;
+        let significand = if number.is_sign_negative() { significand.wrapping_neg() } else { significand };
+        Some(Self { significand, exponent })
+    }
+
+    fn numerator(self, native_exception: *mut c_void) -> RubyResult<Value> {
+        box_shifted_integer(self.significand, self.exponent.max(0) as u32, native_exception)
+    }
+
+    fn denominator(&self, native_exception: *mut c_void) -> RubyResult<Value> {
+        box_shifted_integer(1, self.exponent.wrapping_neg().max(0) as u32, native_exception)
+    }
+}
+
+fn box_shifted_integer(significand: i64, shift: u32, native_exception: *mut c_void) -> RubyResult<Value> {
+    if let Some(&factor) = BINARY_SCALES.get(shift as usize) {
+        const FIXNUM_BOUND: i128 = 1i128 << 62;
+        let value = i128::from(significand).wrapping_mul(i128::from(factor));
+        if value >= -FIXNUM_BOUND && value < FIXNUM_BOUND {
+            return Ok(Value::from_fixnum(value as i64));
+        }
+    }
+    let mut detail = 0;
+    let status = unsafe { nat_rust_box_shifted_float_integer(significand, shift, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+fn float_to_rational(env: *mut c_void, number: f64, native_exception: *mut c_void) -> RubyResult<Value> {
+    let Some(fraction) = BinaryFraction::from_float(number) else {
+        return float_domain_error(env, number, native_exception);
+    };
+    let denominator = fraction.denominator(native_exception)?;
+    let numerator = fraction.numerator(native_exception)?;
+    let mut detail = 0;
+    let status = unsafe { nat_rust_box_float_rational(numerator, denominator, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+/// # Safety
+///
+/// The environment must be live and both outcome slots must be writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_float_to_rational(
+    env: *mut c_void, number: f64, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(float_to_rational(env, number, native_exception), payload) }
 }
