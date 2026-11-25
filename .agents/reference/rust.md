@@ -728,6 +728,12 @@ boundary.
   encodings, including US-ASCII and ASCII-8BIT byte validity. It reports
   unimplemented mappings with markers the bridge turns into
   `NotImplementedError`.
+- `src/encoding/transcode.rs` runs the transcoding loop for
+  `Encoding::Converter` and `String#encode`, including the newline and XML
+  decorators, replacement, partial input, read-again bytes, and the output
+  limit. It also converts replacement and inserted strings directly. The
+  native converter keeps its buffers and error strings and records the
+  error position, codepoint, and pending bytes that Rust reports.
 - `src/encoding/multibyte.rs` decodes Shift_JIS, EUC-JP, and Big5 and
   converts codepoints using the WHATWG index tables in
   `src/encoding/cjk_tables.rs`, with CRuby's exceptions. Codepoints pack

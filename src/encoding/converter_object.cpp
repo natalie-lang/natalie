@@ -389,30 +389,43 @@ Value EncodingConverterObject::last_error(Env *env) const {
     }
 }
 
+// Keep these outcomes in sync with src/encoding/transcode.rs.
+enum class DirectTranscode : uint8_t {
+    Converted,
+    InvalidByteSequence,
+    UndefinedConversion,
+    Unimplemented,
+};
+
+extern "C" DirectTranscode nat_rust_transcode_directly(size_t, size_t, const char *, size_t, String *, nat_int_t *) noexcept;
+
+static void raise_unimplemented_mapping(nat_int_t marker) {
+    if (marker == -3)
+        NAT_NOT_YET_IMPLEMENTED("Conversion of EBCDIC not implemented");
+    if (marker == -2)
+        NAT_NOT_YET_IMPLEMENTED("Conversion above Unicode Basic Latin (0x00..0x7F) not implemented");
+    TM_UNREACHABLE();
+}
+
 String EncodingConverterObject::transcode_to_destination(Env *env, const String &input, EncodingObject *source_enc) {
     auto dest = destination_encoding_for_output();
     if (source_enc == dest)
         return input;
 
     String output;
-    size_t pos = 0;
-    while (pos < input.length()) {
-        auto [valid, length, codepoint] = source_enc->next_codepoint(input, &pos);
-        if (length == 0) break;
-        if (!valid || codepoint < 0)
-            env->raise(fetch_nested_const({ "Encoding"_s, "UndefinedConversionError"_s }).as_class(),
-                "invalid byte sequence");
-        auto unicode_cp = source_enc->to_unicode_codepoint(codepoint);
-        if (unicode_cp < 0)
-            env->raise(fetch_nested_const({ "Encoding"_s, "UndefinedConversionError"_s }).as_class(),
-                "undefined conversion");
-        auto dest_cp = dest->from_unicode_codepoint(unicode_cp);
-        if (dest_cp < 0)
-            env->raise(fetch_nested_const({ "Encoding"_s, "UndefinedConversionError"_s }).as_class(),
-                "undefined conversion");
-        output.append(dest->encode_codepoint(dest_cp));
+    nat_int_t marker = 0;
+    auto outcome = nat_rust_transcode_directly(static_cast<size_t>(source_enc->num()), static_cast<size_t>(dest->num()), input.c_str(), input.length(), &output, &marker);
+    switch (outcome) {
+    case DirectTranscode::Converted:
+        return output;
+    case DirectTranscode::InvalidByteSequence:
+        env->raise(fetch_nested_const({ "Encoding"_s, "UndefinedConversionError"_s }).as_class(), "invalid byte sequence");
+    case DirectTranscode::UndefinedConversion:
+        env->raise(fetch_nested_const({ "Encoding"_s, "UndefinedConversionError"_s }).as_class(), "undefined conversion");
+    case DirectTranscode::Unimplemented:
+        raise_unimplemented_mapping(marker);
     }
-    return output;
+    NAT_UNREACHABLE();
 }
 
 Value EncodingConverterObject::insert_output(Env *env, Value str) {
@@ -499,6 +512,46 @@ void EncodingConverterObject::set_error_encoding_names_for_encode() {
     m_error_dest_encoding_name = m_destination_encoding->name_string();
 }
 
+struct TranscodeRequest {
+    size_t source;
+    size_t destination;
+    int flags;
+    int convert_flags;
+    const char *input;
+    size_t input_length;
+    String *output;
+    ssize_t max_output;
+    const char *replacement;
+    size_t replacement_length;
+};
+
+// Keep these layouts and values in sync with src/encoding/transcode.rs.
+struct TranscodeState {
+    uint8_t error_phase;
+    size_t error_start;
+    size_t error_length;
+    nat_int_t error_codepoint;
+    size_t readagain_start;
+    size_t readagain_length;
+    uint8_t pending[4];
+    size_t pending_length;
+    nat_int_t marker;
+};
+
+constexpr int TranscodeUnimplemented = 7;
+constexpr uint8_t TranscodeNoError = 0;
+constexpr uint8_t TranscodeDecodeError = 1;
+
+extern "C" int nat_rust_transcode(const TranscodeRequest *, size_t *, TranscodeState *) noexcept;
+
+extern "C" void nat_rust_converter_append(String *output, const char *bytes, size_t length) noexcept {
+    output->append(bytes, length);
+}
+
+extern "C" size_t nat_rust_converter_output_length(const String *output) noexcept {
+    return output->length();
+}
+
 EconvResult EncodingConverterObject::do_convert(
     Env *env,
     const String &input, size_t *input_pos,
@@ -535,157 +588,37 @@ EconvResult EncodingConverterObject::do_convert(
     if (m_replacement_str)
         dest_replacement = transcode_to_destination(env, m_replacement_str->string(), m_replacement_str->encoding());
 
-    while (*input_pos < input.length()) {
-        auto start_pos = *input_pos;
-        auto [valid, length, codepoint] = m_source_encoding->next_codepoint(input, input_pos);
-
-        if (length == 0)
-            break;
-
-        if (!valid || codepoint < 0) {
-            int expected = m_source_encoding->expected_byte_count(input, start_pos);
-
-            // Determine if this is incomplete input or an invalid byte sequence
-            if (expected > length && *input_pos >= input.length()) {
-                // Truncated: ran out of input bytes
-                m_error_bytes = input.substring(start_pos, length);
-                set_error_encoding_names_for_decode();
-                if (convert_flags & ECONV_PARTIAL_INPUT) {
-                    m_last_result = EconvResult::SourceBufferEmpty;
-                    return m_last_result;
-                }
-                if (m_flags & ECONV_INVALID_REPLACE) {
-                    output->append(dest_replacement);
-                    continue;
-                }
-                m_last_result = EconvResult::IncompleteInput;
-                return m_last_result;
-            }
-
-            // Invalid byte sequence
-            m_error_bytes = input.substring(start_pos, length);
+    TranscodeRequest request {
+        static_cast<size_t>(m_source_encoding->num()),
+        static_cast<size_t>(dest->num()),
+        m_flags,
+        convert_flags,
+        input.c_str(),
+        input.length(),
+        output,
+        max_output,
+        dest_replacement.c_str(),
+        dest_replacement.length(),
+    };
+    TranscodeState state;
+    auto result = nat_rust_transcode(&request, input_pos, &state);
+    if (result == TranscodeUnimplemented)
+        raise_unimplemented_mapping(state.marker);
+    if (state.error_phase != TranscodeNoError) {
+        m_error_bytes = input.substring(state.error_start, state.error_length);
+        if (state.error_phase == TranscodeDecodeError)
             set_error_encoding_names_for_decode();
-
-            if (m_flags & ECONV_INVALID_REPLACE) {
-                output->append(dest_replacement);
-                continue;
-            }
-
-            // Detect read-again bytes: if the lead byte expected more bytes
-            // and a non-continuation byte at input_pos caused the error
-            int unit_size = m_source_encoding->code_unit_size();
-            if (expected > unit_size && length < expected && *input_pos + unit_size <= input.length()) {
-                m_readagain_bytes = input.substring(*input_pos, unit_size);
-                m_last_readagain_bytes = m_readagain_bytes;
-                (*input_pos) += unit_size;
-            }
-
-            m_last_result = EconvResult::InvalidByteSequence;
-            return m_last_result;
-        }
-
-        auto unicode_codepoint = m_source_encoding->to_unicode_codepoint(codepoint);
-        if (unicode_codepoint < 0) {
-            if (m_flags & ECONV_UNDEF_REPLACE) {
-                output->append(dest_replacement);
-                continue;
-            }
-            m_error_bytes = input.substring(start_pos, length);
-            m_error_codepoint = codepoint;
-            set_error_encoding_names_for_decode();
-            m_last_result = EconvResult::UndefinedConversion;
-            return m_last_result;
-        }
-
-        // Newline decorators
-        if (unicode_codepoint == '\n') {
-            if (m_flags & ECONV_CRLF_NEWLINE_DECORATOR) {
-                output->append(dest->encode_codepoint(
-                    dest->from_unicode_codepoint('\r')));
-            } else if (m_flags & ECONV_CR_NEWLINE_DECORATOR) {
-                unicode_codepoint = '\r';
-            }
-        } else if (unicode_codepoint == '\r') {
-            if (m_flags & ECONV_UNIVERSAL_NEWLINE_DECORATOR) {
-                if (*input_pos < input.length()) {
-                    auto peek_pos = *input_pos;
-                    auto [pv, pl, pc] = m_source_encoding->next_codepoint(input, &peek_pos);
-                    if (pv && pc == '\n')
-                        *input_pos = peek_pos;
-                }
-                unicode_codepoint = '\n';
-            } else if (m_flags & ECONV_LF_NEWLINE_DECORATOR) {
-                unicode_codepoint = '\n';
-            }
-        }
-
-        // XML decorators
-        if (m_flags & (ECONV_XML_TEXT_DECORATOR | ECONV_XML_ATTR_CONTENT_DECORATOR)) {
-            const char *entity = nullptr;
-            switch (unicode_codepoint) {
-            case '&':
-                entity = "&amp;";
-                break;
-            case '<':
-                entity = "&lt;";
-                break;
-            case '>':
-                entity = "&gt;";
-                break;
-            case '"':
-                if (m_flags & ECONV_XML_ATTR_CONTENT_DECORATOR)
-                    entity = "&quot;";
-                break;
-            default:
-                break;
-            }
-            if (entity) {
-                output->append(entity);
-                continue;
-            }
-        }
-
-        auto dest_codepoint = dest->from_unicode_codepoint(unicode_codepoint);
-        if (dest_codepoint < 0) {
-            if (m_flags & ECONV_UNDEF_REPLACE) {
-                output->append(dest_replacement);
-                continue;
-            }
-            // XML decorators: encode undefined codepoints as numeric entities
-            if (m_flags & (ECONV_XML_TEXT_DECORATOR | ECONV_XML_ATTR_CONTENT_DECORATOR)) {
-                output->append_sprintf("&#x%X;", (unsigned int)unicode_codepoint);
-                continue;
-            }
-            m_error_bytes = input.substring(start_pos, length);
-            m_error_codepoint = unicode_codepoint;
+        else
             set_error_encoding_names_for_encode();
-            m_last_result = EconvResult::UndefinedConversion;
-            return m_last_result;
-        }
-
-        auto encoded = dest->encode_codepoint(dest_codepoint);
-
-        // Check destination buffer size limit
-        if (max_output >= 0 && (ssize_t)(output->length() + encoded.length()) > max_output) {
-            m_last_result = EconvResult::DestinationBufferFull;
-            // Buffer the encoded output for next call
-            m_output_buffer.append(encoded);
-            return m_last_result;
-        }
-
-        output->append(encoded);
-
-        if (convert_flags & ECONV_AFTER_OUTPUT) {
-            m_last_result = EconvResult::AfterOutput;
-            return m_last_result;
-        }
     }
-
-    if (convert_flags & ECONV_PARTIAL_INPUT) {
-        m_last_result = EconvResult::SourceBufferEmpty;
-    } else {
-        m_last_result = EconvResult::Finished;
+    m_error_codepoint = state.error_codepoint;
+    if (state.readagain_length) {
+        m_readagain_bytes = input.substring(state.readagain_start, state.readagain_length);
+        m_last_readagain_bytes = m_readagain_bytes;
     }
+    if (state.pending_length)
+        m_output_buffer.append(reinterpret_cast<const char *>(state.pending), state.pending_length);
+    m_last_result = static_cast<EconvResult>(result);
     return m_last_result;
 }
 

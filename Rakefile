@@ -468,6 +468,7 @@ file 'build/rust_runtime.rs.o' => %w[
        src/encoding/cjk_tables.rs
        src/encoding/multibyte.rs
        src/encoding/single_byte.rs
+       src/encoding/transcode.rs
        src/env.rs
        src/enumerator/arithmetic_sequence_object.rs
        src/float_object.rs

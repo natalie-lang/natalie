@@ -6,6 +6,7 @@
 mod cjk_tables;
 mod multibyte;
 mod single_byte;
+mod transcode;
 
 /// # Safety
 ///
