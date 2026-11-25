@@ -66,10 +66,10 @@ public:
     bool end_with(Env *, Args &&);
     bool start_with(Env *, Args &&);
 
-    Value eqtilde(Env *, Value);
-    bool has_match(Env *, Value, Optional<Value> = {}) const;
+    static Rust::Status eqtilde_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status has_match_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status match_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value length(Env *);
-    Value match(Env *, Value, Block *) const;
     Value name(Env *) const;
     Value ref(Env *, Value, Optional<Value> = {});
 

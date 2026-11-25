@@ -112,11 +112,6 @@ String SymbolObject::dbg_inspect(int indent) const {
     return String::format("<SymbolObject {h} name=\"{}\">", this, m_name);
 }
 
-Value SymbolObject::eqtilde(Env *env, Value other) {
-    other.assert_type(env, Object::Type::Regexp, "Regexp");
-    return other.as_regexp()->eqtilde(env, this);
-}
-
 SymbolObject *SymbolObject::succ(Env *env) {
     auto string = to_s(env);
     string = string->send(env, "succ"_s).as_string();
@@ -219,14 +214,56 @@ Value SymbolObject::length(Env *env) {
     return to_s(env)->size(env);
 }
 
-Value SymbolObject::match(Env *env, Value other, Block *block) const {
-    other.assert_type(env, Object::Type::Regexp, "Regexp");
-    return other.as_regexp()->match(env, name(env), {}, block);
+// Keep this C ABI enum in sync with SymbolMatch in symbol_object.rs.
+enum class SymbolMatch : uint8_t {
+    Index,
+    Match,
+    Predicate,
+};
+
+extern "C" Rust::Status nat_rust_match_symbol(Env *, SymbolObject *, uint64_t, uint64_t, bool, SymbolMatch, Block *, std::exception_ptr *, uint64_t *) noexcept;
+
+static Rust::Status match_symbol(Env *env, Value self, Args &&args, SymbolMatch operation, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        if (operation == SymbolMatch::Index) {
+            args.ensure_argc_is(env, 1);
+        } else {
+            args.ensure_argc_between(env, 1, 2);
+        }
+
+        return nat_rust_match_symbol(env, self.as_symbol(), nat_llvm_pack(args[0]), nat_llvm_pack(args.at(1, Value::nil())), args.size() == 2, operation, block, native_exception, payload);
+    },
+        native_exception, payload);
 }
 
-bool SymbolObject::has_match(Env *env, Value other, Optional<Value> start) const {
-    other.assert_type(env, Object::Type::Regexp, "Regexp");
-    return other.as_regexp()->has_match(env, name(env), start);
+Rust::Status SymbolObject::eqtilde_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return match_symbol(env, self, std::move(args), SymbolMatch::Index, nullptr, native_exception, payload);
+}
+
+Rust::Status SymbolObject::match_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return match_symbol(env, self, std::move(args), SymbolMatch::Match, block, native_exception, payload);
+}
+
+Rust::Status SymbolObject::has_match_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return match_symbol(env, self, std::move(args), SymbolMatch::Predicate, nullptr, native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_symbol_match_subject(Env *env, const SymbolObject *symbol, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(symbol->name(env)); }, native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_symbol_match_reverse(Env *env, uint64_t pattern, uint64_t subject, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(nat_llvm_unpack(pattern).send(env, "=~"_s, { nat_llvm_unpack(subject) }));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_symbol_match_string_error(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        env->raise("TypeError", "type mismatch: String given");
+    },
+        native_exception, payload);
 }
 
 Value SymbolObject::name(Env *) const {

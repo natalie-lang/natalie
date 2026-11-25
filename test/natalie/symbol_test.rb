@@ -136,10 +136,49 @@ describe 'symbol' do
     end
   end
 
+  describe '#match and #match?' do
+    it 'accepts a string-like pattern and a character offset' do
+      pattern = Object.new
+      def pattern.to_str
+        'b.'
+      end
+      :abc.match(pattern, 1).to_s.should == 'bc'
+      :abc.match(pattern, 2).should be_nil
+      :abc.match?('b.', 1).should be_true
+      :abc.match?('b.', 2).should be_false
+    end
+
+    it 'yields the result of an overridden regexp match' do
+      regexp_class =
+        Class.new(Regexp) do
+          def match(subject, offset, &block)
+            [subject, offset, block]
+          end
+        end
+      :abc.match(regexp_class.new('b'), 1) { |result| result }.should == ['abc', 1, nil]
+    end
+
+    it 'publishes match globals before yielding and leaves them alone for match?' do
+      :abc.match(/(b)/) { |match| [$1, match[0]] }.should == %w[b b]
+      :abc.match?(/(a)/).should be_true
+      $1.should == 'b'
+    end
+  end
+
   describe '#=~' do
     it 'tests a regular expression against the string representation' do
       (:foo =~ /foo/).should == 0
       (:foo =~ /bar/).should be_nil
+    end
+
+    it 'passes its frozen name to a reverse matcher' do
+      matcher = Object.new
+      def matcher.=~(name)
+        name
+      end
+      (:foo =~ matcher).should.equal?(:foo.name)
+      (:foo =~ nil).should be_nil
+      -> { :foo =~ 'foo' }.should raise_error(TypeError, 'type mismatch: String given')
     end
   end
 end

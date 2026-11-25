@@ -356,6 +356,10 @@ boundary.
   receiver from the argument frame and forwards the remaining arguments,
   keywords, and caller block through public dispatch. The bridge allocates
   the closure and retains the captured method name.
+- Symbol matching uses the frozen name and the shared Rust regexp
+  operations. `match` and `match?` share String pattern coercion, and
+  `match` dispatches from the Ruby caller so match globals are visible
+  inside the block.
 - Rust owns the symbol-keyed global variable table and handles lookup,
   assignment, aliasing, listing, and tracing. Aliases share a Rust payload
   inside a GC cell. Rust stores its value and read-only state, selects

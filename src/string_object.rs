@@ -225,7 +225,7 @@ extern "C" {
     fn nat_rust_string_modified_error(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
 
-fn string_match_pattern(env: *mut c_void, argument: Value, literal: bool, native_exception: *mut c_void) -> RubyResult<Value> {
+pub(crate) fn string_match_pattern(env: *mut c_void, argument: Value, literal: bool, native_exception: *mut c_void) -> RubyResult<Value> {
     if unsafe { nat_rust_value_is_regexp(argument) } {
         return Ok(argument);
     }
@@ -246,6 +246,18 @@ fn string_match_pattern(env: *mut c_void, argument: Value, literal: bool, native
     read_value_outcome(status, detail)
 }
 
+pub(crate) fn send_regexp_match(
+    env: *mut c_void, pattern: Value, subject: Value, position: Option<Value>, block: *mut c_void, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe {
+        nat_rust_string_send_regexp_match(
+            env, pattern, subject, position.unwrap_or(Value::NIL), position.is_some(), block, native_exception, &mut detail,
+        )
+    };
+    read_value_outcome(status, detail)
+}
+
 /// # Safety
 ///
 /// The native caller supplies a live frame, receiver, pattern, optional block,
@@ -261,11 +273,7 @@ unsafe extern "C" fn nat_rust_match_string(
             return regexp_match(env, null_mut(), pattern, string, supplied.then_some(position),
                 MatchOperation::Predicate, null_mut(), native_exception);
         }
-        let mut detail = 0;
-        let status = unsafe {
-            nat_rust_string_send_regexp_match(env, pattern, string, position, supplied, block, native_exception, &mut detail)
-        };
-        let result = read_value_outcome(status, detail)?;
+        let result = send_regexp_match(env, pattern, string, supplied.then_some(position), block, native_exception)?;
         unsafe { nat_rust_env_propagate_last_match(env) };
         Ok(result)
     })();
@@ -585,7 +593,7 @@ unsafe extern "C" fn nat_rust_scan_string(
 }
 
 extern "C" {
-    fn nat_rust_value_is_regexp(value: Value) -> bool;
+    pub(crate) fn nat_rust_value_is_regexp(value: Value) -> bool;
     fn nat_rust_match_byte_span(value: Value, end: *mut usize) -> usize;
     fn memmem(haystack: *const c_void, haystack_len: usize, needle: *const c_void, needle_len: usize) -> *const u8;
     fn nat_rust_coerce_search_needle(
