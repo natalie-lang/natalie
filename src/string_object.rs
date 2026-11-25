@@ -397,6 +397,7 @@ struct SplitOutput {
     env: *mut c_void,
     string: *mut c_void,
     shape: StringShape,
+    literal_shape: Option<(*mut c_void, StringShape)>,
     destination: IterationDestination,
     native_exception: *mut c_void,
     check_shape: bool,
@@ -416,7 +417,10 @@ impl SplitOutput {
             }
             IterationDestination::Block(block) => {
                 block.run(&[piece])?;
-                if self.check_shape && self.shape != string_shape(self.string) {
+                if self.check_shape
+                    && (self.shape != string_shape(self.string)
+                        || self.literal_shape.as_ref().is_some_and(|(string, shape)| *shape != string_shape(*string)))
+                {
                     return string_modified(self.env, self.native_exception);
                 }
             }
@@ -558,6 +562,11 @@ unsafe extern "C" fn nat_rust_split_string(
             0
         };
         let separator = if limit == 1 { SplitSeparator::Characters } else { split_separator(env, separator, native_exception)? };
+        let literal_shape = if let SplitSeparator::Literal(string) = separator {
+            Some((string, string_shape(string)))
+        } else {
+            None
+        };
         let receiver = Value::from_bits(string as u64);
         let shape = string_shape(string);
         let destination = if block.is_null() {
@@ -567,7 +576,8 @@ unsafe extern "C" fn nat_rust_split_string(
             IterationDestination::Block(unsafe { Block::new(env, block, native_exception) })
         };
         let mut output = SplitOutput {
-            env, string, shape, destination, native_exception, check_shape: limit != 1, trim: limit == 0, pending_empty: 0,
+            env, string, shape, literal_shape, destination, native_exception,
+            check_shape: limit != 1, trim: limit == 0, pending_empty: 0,
             fields_left: if limit > 1 { (limit as usize).wrapping_sub(1) } else { usize::MAX },
         };
         if output.shape.length != 0 && limit == 1 {

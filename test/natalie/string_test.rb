@@ -24,6 +24,11 @@ describe 'String#split runtime behavior' do
   it 'checks regexp initialization even on an empty receiver' do
     -> { ''.split(Regexp.allocate) }.should raise_error(TypeError, 'uninitialized Regexp')
   end
+
+  it 'raises if a yielding split changes the literal separator size' do
+    separator = +','
+    -> { 'a,b,c'.split(separator) { separator.clear } }.should raise_error(RuntimeError, 'string modified')
+  end
 end
 
 describe 'string' do
