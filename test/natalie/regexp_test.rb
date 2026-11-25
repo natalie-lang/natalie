@@ -1,6 +1,70 @@
 require_relative '../spec_helper'
 
 describe 'regexp' do
+  describe 'regexp match scopes' do
+    it 'shares match state with a block defined before the match' do
+      helper = Object.new
+      def helper.invoke(block)
+        /caller/.match('caller')
+        observed = block.call
+        [observed, Regexp.last_match(0)]
+      end
+      closure =
+        lambda do
+          previous = Regexp.last_match(0)
+          /updated/.match('updated')
+          previous
+        end
+      /outer/.match('outer')
+      result = helper.invoke(closure)
+      outer = Regexp.last_match(0)
+      result.should == %w[outer caller]
+      outer.should == 'updated'
+    end
+
+    it 'preserves the match scope when a closure outlives its defining method' do
+      factory = Object.new
+      def factory.make
+        /closed/.match('closed')
+        lambda do
+          previous = Regexp.last_match(0)
+          /updated/.match('updated')
+          previous
+        end
+      end
+      closure = factory.make
+      GC.start
+      closure.call.should == 'closed'
+      closure.call.should == 'updated'
+    end
+
+    it 'keeps matches separate in a fiber or thread calling the same closure' do
+      reader = -> { Regexp.last_match(0) }
+      /parent/.match('parent')
+      fiber =
+        Fiber.new do
+          first = reader.call
+          /fiber/.match('fiber')
+          Fiber.yield first
+          reader.call
+        end
+      fiber.resume.should be_nil
+      GC.start
+      fiber.resume.should == 'fiber'
+      result =
+        Thread
+          .new do
+            first = reader.call
+            /thread/.match('thread')
+            [first, reader.call]
+          end
+          .value
+      parent = reader.call
+      result.should == [nil, 'thread']
+      parent.should == 'parent'
+    end
+  end
+
   describe 'regexp queries' do
     it 'looks up one last-match capture by name or index' do
       /(?<first>a)(?<second>b)/ =~ 'ab'

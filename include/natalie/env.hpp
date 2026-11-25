@@ -33,6 +33,8 @@ namespace Rust {
         ExceptionObject *exception;
         Value match;
         Value catch_tag;
+        Env *match_scope;
+        uint64_t match_fiber;
         bool has_match;
         bool has_catch;
     };
@@ -167,6 +169,7 @@ public:
     void ensure_no_extra_keywords(Value kwargs) { return ensure_no_extra_keywords(kwargs.as_hash()); }
 
     Value last_match();
+    void share_match_scope(Env *captured);
     bool has_last_match();
     void set_last_match(MatchDataObject *match);
 
@@ -203,11 +206,6 @@ public:
     ModuleObject *module() { return m_references.module; }
     void set_module(ModuleObject *module) { m_references.module = module; }
 
-    Optional<Value> match() { return m_references.has_match ? Optional<Value>(m_references.match) : Optional<Value>(); }
-    void set_match(Optional<Value> match) {
-        m_references.match = match.value_or(Value::nil());
-        m_references.has_match = match.has_value();
-    }
     void clear_match() { set_last_match(nullptr); }
 
     // Make our enclosing method's $~ visible to whoever called that method.

@@ -195,6 +195,8 @@ static Value llvm_checked_callback(Env *env, Value self, Args &&args, Block *blo
 
 static Block *llvm_block(Env *env, Value self, LlvmCheckedFn fn, int arity, bool capture, int64_t return_point, bool has_return = false, int64_t redo_point = 0, const ParamDescriptor *parameters = nullptr) {
     auto closure = Env::create(capture ? Env::create(*env) : nullptr);
+    if (capture)
+        env->share_match_scope(closure);
     // This environment holds adapter state, not an additional Ruby block.
     closure->set_code_location_transparent();
     closure->set_lexical_scope(env->lexical_scope());

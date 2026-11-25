@@ -10,10 +10,10 @@
 namespace Natalie {
 
 static_assert(std::is_standard_layout_v<Rust::EnvReferences>);
-static_assert(sizeof(Rust::EnvReferences) == 96);
+static_assert(sizeof(Rust::EnvReferences) == 112);
 static_assert(alignof(Rust::EnvReferences) == 8);
 static_assert(offsetof(Rust::EnvReferences, match) == 72);
-static_assert(offsetof(Rust::EnvReferences, has_match) == 88);
+static_assert(offsetof(Rust::EnvReferences, has_match) == 104);
 static_assert(sizeof(Rust::EnvLocation) == 24);
 static_assert(offsetof(Rust::EnvLocation, transparent) == 16);
 
@@ -27,6 +27,7 @@ extern "C" Env *nat_rust_env_non_block_frame(Env *) noexcept;
 extern "C" uint64_t nat_rust_env_last_match(Env *, bool *present) noexcept;
 extern "C" void nat_rust_env_set_last_match(Env *, uint64_t match) noexcept;
 extern "C" void nat_rust_env_propagate_last_match(Env *) noexcept;
+extern "C" void nat_rust_share_match_scope(Env *, Env *) noexcept;
 extern "C" uint64_t nat_rust_env_var_get(const Rust::EnvReferences *, size_t index) noexcept;
 extern "C" Rust::Status nat_rust_env_var_set(Rust::EnvReferences *, size_t index, bool allocate, uint64_t value, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_trace_array_storage(const ArrayStorage *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
@@ -382,6 +383,24 @@ void Env::ensure_no_extra_keywords(HashObject *kwargs) {
 
 Value Env::last_match() {
     return nat_llvm_unpack(nat_rust_env_last_match(this, nullptr));
+}
+
+void Env::share_match_scope(Env *captured) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    nat_rust_share_match_scope(captured, this);
+}
+
+extern "C" Rust::FiberMatchScopes *nat_rust_current_match_scopes() noexcept {
+    auto *fiber = tl_current_thread ? FiberObject::current() : nullptr;
+    return fiber ? fiber->match_scopes() : nullptr;
+}
+
+extern "C" void nat_rust_match_scope_lock() noexcept {
+    g_gc_recursive_mutex.lock();
+}
+
+extern "C" void nat_rust_match_scope_unlock() noexcept {
+    g_gc_recursive_mutex.unlock();
 }
 
 bool Env::has_last_match() {

@@ -1,4 +1,5 @@
 #include "natalie.hpp"
+#include "natalie/rust_runtime.hpp"
 
 #define MINICORO_IMPL
 #include "minicoro/minicoro.h"
@@ -296,6 +297,8 @@ void FiberObject::swap_to_previous(Env *env, size_t arg_size, Value *arg_data) {
     m_previous_fiber = nullptr;
 }
 
+extern "C" Rust::Status nat_rust_trace_fiber_match_scopes(const Rust::FiberMatchScopes *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
+
 void FiberObject::visit_children(Visitor &visitor) const {
     Object::visit_children(visitor);
     for (auto arg : m_args)
@@ -308,6 +311,10 @@ void FiberObject::visit_children(Visitor &visitor) const {
     visitor.visit(m_storage);
     visitor.visit(m_thread);
     visitor.visit(m_thread_storage);
+    std::exception_ptr exception;
+    uint64_t payload = 0;
+    const auto status = nat_rust_trace_fiber_match_scopes(&m_match_scopes, &visitor, &exception, &payload);
+    Rust::unwrap(status, payload, exception);
     visit_children_from_stack(visitor);
 }
 

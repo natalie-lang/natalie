@@ -936,7 +936,7 @@ Value StringObject::match(Env *env, Value other, Optional<Value> index_arg, Bloc
         result = other.send(env, "match"_s, { this, index_arg.value() }, block);
     else
         result = other.send(env, "match"_s, { this }, block);
-    env->caller()->set_match(env->match());
+    env->propagate_last_match_to_caller();
     return result;
 }
 
@@ -989,7 +989,7 @@ extern "C" Rust::Status nat_rust_scan_pattern(Env *env, uint64_t argument, std::
 extern "C" Rust::Status nat_rust_scan_element(Env *env, uint64_t value, size_t *end, bool *empty, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         auto match = nat_llvm_unpack(value).as_match_data();
-        env->set_match(Value(match));
+        env->set_last_match(match);
         *end = match->end_byte_index(0);
         *empty = match->is_empty();
         return nat_llvm_pack(match->has_captures() ? match->captures(env) : match->to_s(env));

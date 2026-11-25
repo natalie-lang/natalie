@@ -1,12 +1,14 @@
 use crate::{
     array_storage::{nat_rust_array_storage_resize, ArrayStorage},
     backtrace::BacktraceData, block::calling_environment, exception_object::is_local_jump,
+    instance_variables::allocate,
     nat_rust_visit_cell, nat_rust_visit_value, read_outcome, throw_catch_exception::catch_tags_equal,
     write_outcome, RubyExit, RubyResult, Status, Value,
 };
 use core::ffi::{c_char, c_void};
 use core::mem::MaybeUninit;
 use core::ptr::null_mut;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 // Native accessors use this layout directly during the transition.
 #[repr(C)]
@@ -22,14 +24,33 @@ pub(crate) struct EnvReferences {
     exception: *mut c_void,
     last_match: Value,
     catch_tag: Value,
+    match_scope: *mut c_void,
+    match_fiber: u64,
     has_match: bool,
     has_catch: bool,
 }
 
-const _: () = assert!(core::mem::size_of::<EnvReferences>() == 96);
+const _: () = assert!(core::mem::size_of::<EnvReferences>() == 112);
 const _: () = assert!(core::mem::align_of::<EnvReferences>() == 8);
 const _: () = assert!(core::mem::offset_of!(EnvReferences, last_match) == 72);
-const _: () = assert!(core::mem::offset_of!(EnvReferences, has_match) == 88);
+const _: () = assert!(core::mem::offset_of!(EnvReferences, has_match) == 104);
+
+#[repr(C)]
+struct ForeignMatch {
+    scope: *mut c_void,
+    value: Value,
+    next: *mut ForeignMatch,
+}
+
+// Keep this layout in sync with fiber_object.hpp.
+#[repr(C)]
+pub(crate) struct FiberMatchScopes {
+    id: u64,
+    foreign: *mut ForeignMatch,
+}
+
+const _: () = assert!(core::mem::size_of::<FiberMatchScopes>() == 16);
+static NEXT_MATCH_FIBER: AtomicU64 = AtomicU64::new(2);
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -58,6 +79,10 @@ extern "C" {
         payload: *mut u64,
     ) -> Status;
     fn nat_rust_env_read_location(env: *mut c_void, location: *mut EnvLocation);
+    fn nat_rust_current_match_scopes() -> *mut FiberMatchScopes;
+    fn nat_rust_match_scope_lock();
+    fn nat_rust_match_scope_unlock();
+    fn free(address: *mut c_void);
     fn nat_rust_capture_backtrace_frame(
         data: *mut c_void,
         file: *const c_char,
@@ -84,6 +109,8 @@ impl EnvReferences {
             exception: null_mut(),
             last_match: Value::NIL,
             catch_tag: Value::NIL,
+            match_scope: null_mut(),
+            match_fiber: 0,
             has_match: false,
             has_catch: false,
         }
@@ -314,27 +341,144 @@ pub(crate) unsafe extern "C" fn nat_rust_env_non_block_frame(mut current: *mut c
     }
 }
 
+unsafe fn lexical_match_scope(mut current: *mut c_void) -> *mut c_void {
+    loop {
+        let env = unsafe { nat_rust_env_references(current) };
+        // A captured scope may be read from another thread while its owner
+        // updates the inline match value.
+        let scope = unsafe { (*env).match_scope };
+        if !scope.is_null() {
+            return scope;
+        }
+        let outer = unsafe { (*env).outer };
+        if unsafe { (*env).this_block.is_null() } || outer.is_null() {
+            return current;
+        }
+        current = outer;
+    }
+}
+
+fn current_match_fiber() -> (*mut FiberMatchScopes, u64) {
+    let scopes = unsafe { nat_rust_current_match_scopes() };
+    if scopes.is_null() {
+        return (scopes, 1); // Bootstrap code can run before the main fiber exists.
+    }
+    let mut id = unsafe { (*scopes).id };
+    if id == 0 {
+        id = NEXT_MATCH_FIBER.fetch_add(1, Ordering::Relaxed);
+        unsafe { (*scopes).id = id };
+    }
+    (scopes, id)
+}
+
 /// # Safety
 ///
-/// The environment and its block callers must be live. A non-null presence
+/// The native caller holds the GC lock. The destination is a live heap Env.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_share_match_scope(captured: *mut c_void, current: *mut c_void) {
+    let scope = unsafe { lexical_match_scope(current) };
+    let source = unsafe { nat_rust_env_references(scope) }.cast_mut();
+    let destination = unsafe { nat_rust_env_references(captured) }.cast_mut();
+    if unsafe { (*source).match_fiber } != 0 {
+        unsafe { (*destination).match_scope = scope };
+        return;
+    }
+    let (_, id) = current_match_fiber();
+    // Reuse the first heap environment that captures the scope. A closure
+    // can then outlive the stack frame where its match state began.
+    unsafe {
+        (*destination).match_fiber = id;
+        (*destination).last_match = (*source).last_match;
+        (*destination).has_match = (*source).has_match;
+        (*source).match_scope = captured;
+        (*source).last_match = Value::NIL;
+        (*source).has_match = false;
+    }
+}
+
+unsafe fn read_match(current: *mut c_void) -> (Value, bool) {
+    let scope = unsafe { lexical_match_scope(current) };
+    let data = unsafe { nat_rust_env_references(scope) };
+    let owner = unsafe { (*data).match_fiber };
+    if owner == 0 {
+        return unsafe { ((*data).last_match, (*data).has_match) };
+    }
+    let (scopes, id) = current_match_fiber();
+    if id == owner {
+        return unsafe { ((*data).last_match, (*data).has_match) };
+    }
+    if !scopes.is_null() {
+        let mut entry = unsafe { (*scopes).foreign };
+        while let Some(record) = unsafe { entry.as_ref() } {
+            if record.scope == scope {
+                return (record.value, true);
+            }
+            entry = record.next;
+        }
+    }
+    (Value::NIL, false)
+}
+
+/// # Safety
+///
+/// The environment and its lexical scope must be live. A non-null presence
 /// slot must be writable.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_env_last_match(
     current: *mut c_void,
     present: *mut bool,
 ) -> Value {
-    let frame = unsafe { nat_rust_env_non_block_frame(current) };
-    let data = unsafe { &*nat_rust_env_references(frame) };
+    let (value, has_match) = unsafe { read_match(current) };
     if !present.is_null() {
-        unsafe { present.write(data.has_match) };
+        unsafe { present.write(has_match) };
     }
-    if data.has_match { data.last_match } else { Value::NIL }
+    if has_match { value } else { Value::NIL }
+}
+
+struct MatchScopeLock;
+
+impl Drop for MatchScopeLock {
+    fn drop(&mut self) {
+        unsafe { nat_rust_match_scope_unlock() };
+    }
+}
+
+unsafe fn write_foreign_match(scopes: *mut FiberMatchScopes, scope: *mut c_void, value: Value, present: bool) {
+    unsafe { nat_rust_match_scope_lock() };
+    let _lock = MatchScopeLock;
+    let mut link = unsafe { &raw mut (*scopes).foreign };
+    while let Some(entry) = unsafe { (*link).as_mut() } {
+        if entry.scope == scope {
+            if present {
+                entry.value = value;
+            } else {
+                let previous = unsafe { *link };
+                unsafe {
+                    link.write(entry.next);
+                    free(previous.cast());
+                }
+            }
+            return;
+        }
+        link = &raw mut entry.next;
+    }
+    if present {
+        unsafe { link.write(allocate(ForeignMatch { scope, value, next: null_mut() })) };
+    }
 }
 
 // The caller must be able to update the live environment's match fields.
 unsafe fn write_match(current: *mut c_void, value: Value, present: bool) {
-    let frame = unsafe { nat_rust_env_non_block_frame(current) };
-    let data = unsafe { nat_rust_env_references(frame) }.cast_mut();
+    let scope = unsafe { lexical_match_scope(current) };
+    let data = unsafe { nat_rust_env_references(scope) }.cast_mut();
+    let owner = unsafe { (*data).match_fiber };
+    if owner != 0 {
+        let (scopes, id) = current_match_fiber();
+        if owner != id && !scopes.is_null() {
+            unsafe { write_foreign_match(scopes, scope, value, present) };
+            return;
+        }
+    }
     unsafe {
         (*data).last_match = value;
         (*data).has_match = present;
@@ -343,7 +487,7 @@ unsafe fn write_match(current: *mut c_void, value: Value, present: bool) {
 
 /// # Safety
 ///
-/// The environment's non-block frame must be live and writable.
+/// The environment's lexical match scope must be live and writable.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_env_set_last_match(current: *mut c_void, value: Value) {
     unsafe { write_match(current, value, !value.is_nil()) };
@@ -356,13 +500,46 @@ pub(crate) unsafe extern "C" fn nat_rust_env_set_last_match(current: *mut c_void
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_env_propagate_last_match(current: *mut c_void) {
     let source = unsafe { nat_rust_env_non_block_frame(current) };
-    let (caller, value, present) = {
-        let data = unsafe { &*nat_rust_env_references(source) };
-        (data.caller, data.last_match, data.has_match)
-    };
+    let caller = unsafe { (*nat_rust_env_references(source)).caller };
     if !caller.is_null() {
+        let (value, present) = unsafe { read_match(current) };
         unsafe { write_match(caller, value, present) };
     }
+}
+
+/// # Safety
+///
+/// The fiber is being destroyed and no code is using its match scopes.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_drop_fiber_match_scopes(scopes: *mut FiberMatchScopes) {
+    let mut entry = unsafe { (*scopes).foreign };
+    while !entry.is_null() {
+        let next = unsafe { (*entry).next };
+        unsafe { free(entry.cast()) };
+        entry = next;
+    }
+}
+
+/// # Safety
+///
+/// The GC holds the lock, the fiber is live, and outcome slots are writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_trace_fiber_match_scopes(
+    scopes: *const FiberMatchScopes, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let mut entry = unsafe { (*scopes).foreign };
+    while let Some(record) = unsafe { entry.as_ref() } {
+        let status = unsafe { nat_rust_visit_cell(visitor, record.scope, native_exception, payload) };
+        if !matches!(status, Status::Ok) {
+            return status;
+        }
+        let status = unsafe { nat_rust_visit_value(visitor, record.value, native_exception, payload) };
+        if !matches!(status, Status::Ok) {
+            return status;
+        }
+        entry = record.next;
+    }
+    Status::Ok
 }
 
 unsafe fn location(env: *mut c_void) -> EnvLocation {
@@ -478,6 +655,7 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_env_references(
         references.method.cast_mut(),
         references.lexical_scope,
         references.module,
+        references.match_scope,
     ];
     while let Some((&child, rest)) = children.split_first() {
         let status = unsafe { nat_rust_visit_cell(visitor, child, native_exception, payload) };

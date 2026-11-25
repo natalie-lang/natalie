@@ -28,7 +28,9 @@ Block::Block(Value self, MethodFnPtr fn, int arity, bool has_return, BlockType t
 
 Block::Block(Env &env, Value self, MethodFnPtr fn, int arity, bool has_return, BlockType type, const ParamDescriptor *parameters, CheckedFn checked_fn)
     : Block { self, fn, arity, has_return, type, parameters, checked_fn } {
-    nat_rust_set_block_env(m_references, Env::create(env));
+    auto *captured = Env::create(env);
+    env.share_match_scope(captured);
+    nat_rust_set_block_env(m_references, captured);
 }
 
 Block::Block(Env &env, Value self, LexicalScope *lexical_scope, MethodFnPtr fn, int arity, bool has_return, BlockType type, const ParamDescriptor *parameters)

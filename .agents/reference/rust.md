@@ -424,6 +424,10 @@ boundary.
   and MatchData. Regexp hashing uses the source and matching flags.
 - Rust reads Regexp options and resolves `Regexp.last_match` from the
   caller's match state with the shared MatchData capture lookup.
+- Blocks share the match state of their lexical environment. Rust promotes
+  the state into the first captured heap environment and traces it from
+  escaping blocks. A fiber records its own matches when it calls a block
+  captured by another fiber.
 - Rust selects MatchData groups and builds capture arrays, including slices
   with unmatched groups. `values_at` shares capture lookup and range
   normalization with `[]` and pads ranges in the result array. The native

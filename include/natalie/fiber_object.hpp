@@ -32,7 +32,13 @@ namespace Rust {
     struct InstanceEvalScope;
     struct MissingDispatch;
     struct ModuleEvalScope;
+    struct FiberMatchScopes {
+        uint64_t id;
+        void *foreign;
+    };
 }
+
+extern "C" void nat_rust_drop_fiber_match_scopes(Rust::FiberMatchScopes *) noexcept;
 
 extern thread_local Vector<Value> *tl_current_arg_stack;
 struct RecursionFrame;
@@ -55,6 +61,7 @@ public:
     }
 
     ~FiberObject() {
+        nat_rust_drop_fiber_match_scopes(&m_match_scopes);
         if (!m_coroutine) {
             // FiberObject::initialize() can raise before the m_coroutine is created.
             return;
@@ -137,6 +144,7 @@ public:
     Rust::ModuleEvalScope **module_eval_slot() { return &m_module_eval_scope; }
     Rust::InstanceEvalScope **instance_eval_slot() { return &m_instance_eval_scope; }
     Rust::MissingDispatch **missing_dispatch_slot() { return &m_missing_dispatch; }
+    Rust::FiberMatchScopes *match_scopes() { return &m_match_scopes; }
 
     void set_redo_flag() { m_redo_flag = true; }
     bool check_redo_flag_and_clear() {
@@ -192,6 +200,7 @@ private:
     Rust::ModuleEvalScope *m_module_eval_scope { nullptr };
     Rust::InstanceEvalScope *m_instance_eval_scope { nullptr };
     Rust::MissingDispatch *m_missing_dispatch { nullptr };
+    Rust::FiberMatchScopes m_match_scopes {};
     ExceptionObject *m_error { nullptr };
     bool m_redo_flag { false };
 };
