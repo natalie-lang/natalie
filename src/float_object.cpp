@@ -1,5 +1,7 @@
 #include "natalie.hpp"
 #include "natalie/integer_methods.hpp"
+#include "natalie/llvm_runtime.hpp"
+#include "natalie/rust_runtime.hpp"
 
 #include <math.h>
 
@@ -76,60 +78,27 @@ ROUNDING_OPERATION(round, round)
 ROUNDING_OPERATION(ceil, ceil)
 ROUNDING_OPERATION(truncate, trunc)
 
-// from dtoa.c by David Gay
-extern "C" char *dtoa(double d, int mode, int ndigits, int *decpt, int *sign, char **rve);
+// Keep these tags in sync with float_object.rs.
+enum class FloatFormat : uint8_t {
+    Display,
+    Marshal,
+};
+
+extern "C" Rust::Status nat_rust_format_float(double, FloatFormat, std::exception_ptr *, uint64_t *) noexcept;
+
+static Value format_float(double value, FloatFormat format) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_format_float(value, format, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
 
 Value FloatObject::to_s() const {
-    if (is_nan()) {
-        return StringObject::create("NaN", Encoding::US_ASCII);
-    } else if (is_positive_infinity()) {
-        return StringObject::create("Infinity", Encoding::US_ASCII);
-    } else if (is_negative_infinity()) {
-        return StringObject::create("-Infinity", Encoding::US_ASCII);
-    }
+    return format_float(m_double, FloatFormat::Display);
+}
 
-    int decpt, sign;
-    char *out, *e;
-    out = dtoa(to_double(), 0, 0, &decpt, &sign, &e);
-
-    String string;
-
-    auto add_exp = [decpt](String &s) {
-        if (s.length() > 1) {
-            s.insert(1, '.');
-        } else {
-            s.append(".0");
-        }
-        s.append_sprintf("e%+03d", decpt - 1);
-    };
-
-    if (decpt > 0) {
-        string = String(out);
-        long long s_length = string.length();
-        if (decpt < s_length) {
-            string.insert(decpt, '.');
-        } else if (decpt <= DBL_DIG) {
-            if (decpt > s_length) {
-                string.append(decpt - s_length, '0');
-            }
-            string.append(".0");
-        } else {
-            add_exp(string);
-        }
-    } else if (decpt > -4) {
-        string = String("0.");
-        string.append(::abs(decpt), '0');
-        string.append(out);
-    } else {
-        string = String(out);
-        add_exp(string);
-    }
-
-    if (sign) {
-        string.prepend_char('-');
-    }
-
-    return StringObject::create(string, Encoding::US_ASCII);
+Value FloatObject::to_marshal_string() const {
+    return format_float(m_double, FloatFormat::Marshal);
 }
 
 Value FloatObject::cmp(Env *env, Value rhs) {

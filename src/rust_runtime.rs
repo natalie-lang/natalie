@@ -14,6 +14,7 @@ mod class_object;
 mod class_variables;
 mod constant;
 mod env;
+mod float_object;
 mod global_env;
 mod global_variable_info;
 mod exception_object;

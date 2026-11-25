@@ -42,6 +42,12 @@ describe 'Marshal' do
       Marshal.dump(-1.23).should == "\x04\bf\n-1.23".b
     end
 
+    it 'writes one-digit float mantissas without a decimal point' do
+      Marshal.dump(1000.0).should == "\x04\bf\b1e3".b
+      Marshal.dump(-0.00001).should == "\x04\bf\n-1e-5".b
+      Marshal.dump(-0.0).should == "\x04\bf\a-0".b
+    end
+
     it 'writes arrays' do
       Marshal.dump([]).should == "\x04\b[\x00".b
       Marshal.dump([1, 2, 3]).should == "\x04\b[\bi\x06i\ai\b".b

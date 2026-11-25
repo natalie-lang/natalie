@@ -161,15 +161,7 @@ module Marshal
 
     def write_float(value)
       write_char('f')
-      if value.nan?
-        write_string_bytes('nan')
-      elsif value.infinite?
-        write_string_bytes(value < 0 ? '-inf' : 'inf')
-      elsif value == 0.0
-        write_string_bytes(1 / value < 0 ? '-0' : '0')
-      else
-        write_string_bytes(__call__('MarshalModule::float_to_string', value))
-      end
+      write_string_bytes(__call__('MarshalModule::float_to_string', value))
     end
 
     def write_object_link(index)

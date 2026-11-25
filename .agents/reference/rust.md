@@ -501,6 +501,10 @@ boundary.
   Rust decimal scanner. Rust reads the coefficients and computes the decimal
   scale. The native Integer and Rational backends apply the scale and reduce
   the result.
+- Rust formats `Float#to_s`, `Float#inspect`, and the Float payload in
+  `Marshal.dump`. The C `dtoa_r` routine writes the shortest decimal digits
+  into a caller-owned buffer, and Rust adds the decimal point, sign, and
+  exponent for each format.
 - String character counts, regexp starting positions, and MatchData
   character spans share the Rust traversal of encoding boundaries. The
   native encoding objects still decode each character.

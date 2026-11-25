@@ -141,6 +141,7 @@ public:
     Value to_i(Env *) const;
     Value to_r(Env *) const;
     Value to_s() const;
+    Value to_marshal_string() const;
     Value truncate(Env *, Optional<Value>);
 
     bool lt(Env *, Value);
