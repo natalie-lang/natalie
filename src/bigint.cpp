@@ -1,27 +1,35 @@
 #include "natalie/bigint.hpp"
+#include <stdexcept>
 
 namespace Natalie {
 
-BigInt &BigInt::operator>>=(unsigned long long shift) {
-    unsigned long long bits = bigint_bitlength(m_data);
-    if (shift > bits) {
-        if (m_data->neg)
-            *this = -1;
-        else
-            *this = 0;
-        return *this;
-    }
+extern "C" int nat_rust_shift_word_capacity(size_t, uint64_t, bool, bool) noexcept;
+extern "C" int nat_rust_shift_words(const uint32_t *, size_t, uint64_t, bool, bool, uint32_t *) noexcept;
 
-    if (m_data->neg) {
-        bigint_convert_to_twos_complement(m_data, m_data->size + 1);
-        bigint_shift_right(m_data, m_data, shift);
-        bigint_twos_complement_sign_extend(m_data);
-        bigint_convert_from_twos_complement(m_data);
+BigInt &BigInt::shift_assign(unsigned long long distance, bool left) {
+    if (distance == 0 || m_data->size == 0)
         return *this;
-    }
 
-    bigint_shift_right(m_data, m_data, shift);
+    const auto negative = is_negative();
+    const auto capacity = nat_rust_shift_word_capacity(m_data->size, distance, left, negative);
+    if (capacity < 0)
+        throw std::length_error("shift width too big");
+
+    BigInt result;
+    bigint_reserve(result.m_data, capacity);
+    const auto written = nat_rust_shift_words(m_data->words, m_data->size, distance, left, negative, result.m_data->words);
+    result.m_data->size = bigint_raw_truncate(result.m_data->words, written);
+    result.m_data->neg = negative && result.m_data->size != 0;
+    std::swap(*m_data, *result.m_data);
     return *this;
+}
+
+BigInt &BigInt::operator<<=(unsigned long long shift) {
+    return shift_assign(shift, true);
+}
+
+BigInt &BigInt::operator>>=(unsigned long long shift) {
+    return shift_assign(shift, false);
 }
 
 extern "C" double nat_rust_integer_words_to_double(const uint32_t *, size_t, bool) noexcept;

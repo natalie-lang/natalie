@@ -282,9 +282,6 @@ extern "C" {
     fn nat_rust_integer_shift_count(
         env: *mut c_void, count: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_integer_shift_native(
-        number: Value, shift: u64, left: bool, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_integer_shift_too_wide(
         env: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -403,11 +400,7 @@ impl IntegerBits {
         if capacity > c_int::MAX as usize {
             return integer_error(env, c"RangeError", c"integer bit width too big", native_exception);
         }
-        let allocation = IntegerScratch(unsafe { malloc(capacity.wrapping_mul(size_of::<u32>())) }.cast());
-        if allocation.0.is_null() {
-            return integer_error(env, c"NoMemoryError", c"unable to allocate Integer words", native_exception);
-        }
-
+        let allocation = allocate_integer_words(env, capacity, native_exception)?;
         let output = allocation.0.cast::<u32>();
         let negative = self.apply(u64::from(left_words.extension()), u64::from(right_words.extension())) as u32 != 0;
         let mut carry = negative;
@@ -426,9 +419,7 @@ impl IntegerBits {
         }
         // Keep the tagged operands live through the raw word reads.
         core::hint::black_box((left, right));
-        let mut detail = 0;
-        let status = unsafe { nat_rust_integer_from_words(output, index as c_int, negative, native_exception, &mut detail) };
-        read_value_outcome(status, detail)
+        box_integer_words(output, index as c_int, negative, native_exception)
     }
 
     fn mask_test(self, value: Value, mask: Value) -> Value {
@@ -487,6 +478,135 @@ fn shifted_fixnum(number: i64, distance: u64, left: bool) -> Option<Value> {
     Some(Value::from_fixnum((magnitude as i64) ^ extension))
 }
 
+fn allocate_integer_words(env: *mut c_void, capacity: usize, native_exception: *mut c_void) -> RubyResult<IntegerScratch> {
+    let allocation = IntegerScratch(unsafe { malloc(capacity.wrapping_mul(size_of::<u32>())) }.cast());
+    if allocation.0.is_null() {
+        return integer_error(env, c"NoMemoryError", c"unable to allocate Integer words", native_exception);
+    }
+    Ok(allocation)
+}
+
+fn box_integer_words(words: *const u32, count: c_int, negative: bool, native_exception: *mut c_void) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_integer_from_words(words, count, negative, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+fn shift_integer_words(
+    env: *mut c_void, value: Value, distance: u64, left: bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let immediate;
+    let (words, count, negative) = if let Some(number) = value.as_fixnum() {
+        let magnitude = number.unsigned_abs();
+        let high = (magnitude >> 32) as u32;
+        immediate = [magnitude as u32, high];
+        (immediate.as_ptr(), if high == 0 { 1 } else { 2 }, number < 0)
+    } else {
+        let mut count = 0;
+        let mut negative = false;
+        let words = unsafe { nat_rust_bignum_words(value, &mut count, &mut negative) };
+        (words, count, negative)
+    };
+
+    let word_distance = distance / 32;
+    if !left && word_distance >= count as u64 {
+        return Ok(Value::from_fixnum(if negative { -1 } else { 0 }));
+    }
+    let capacity = nat_rust_shift_word_capacity(count, distance, left, negative);
+    if capacity < 0 {
+        return shift_width_error(env, native_exception);
+    }
+    let allocation = allocate_integer_words(env, capacity as usize, native_exception)?;
+    let output = allocation.0.cast::<u32>();
+    let written = unsafe { nat_rust_shift_words(words, count, distance, left, negative, output) };
+    core::hint::black_box(value);
+    box_integer_words(output, written, negative, native_exception)
+}
+
+#[no_mangle]
+extern "C" fn nat_rust_shift_word_capacity(count: usize, distance: u64, left: bool, negative: bool) -> c_int {
+    let whole = distance / 32;
+    // Reserve an extra word for a left-shift carry or a negative
+    // right shift whose rounding increment overflows the high word.
+    let capacity = if left {
+        (count as u64).checked_add(whole).and_then(|count| count.checked_add(1))
+    } else {
+        Some((count as u64).saturating_sub(whole).wrapping_add(u64::from(negative)).max(1))
+    };
+    capacity.and_then(|count| c_int::try_from(count).ok()).unwrap_or(-1)
+}
+
+/// # Safety
+///
+/// Both buffers must be live and disjoint. The input must have a normalized
+/// nonzero magnitude. The output must have the calculated word capacity.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_shift_words(
+    words: *const u32, count: usize, distance: u64, left: bool, negative: bool, output: *mut u32,
+) -> c_int {
+    let whole = distance / 32;
+    let scale = binary_scale((distance % 32) as usize);
+    if left {
+        let whole = whole as usize;
+        let mut index = 0usize;
+        while index < whole {
+            unsafe { output.add(index).write(0) };
+            index = index.wrapping_add(1);
+        }
+        let mut carry = 0;
+        let mut index = 0usize;
+        while index < count {
+            let word = u64::from(unsafe { words.add(index).read() }).wrapping_mul(scale) | carry;
+            unsafe { output.add(whole.wrapping_add(index)).write(word as u32) };
+            carry = word >> 32;
+            index = index.wrapping_add(1);
+        }
+        let written = whole.wrapping_add(count);
+        if carry != 0 {
+            unsafe { output.add(written).write(carry as u32) };
+            return written.wrapping_add(1) as c_int;
+        }
+        return written as c_int;
+    }
+
+    if whole >= count as u64 {
+        if negative {
+            unsafe { output.write(1) };
+            return 1;
+        }
+        return 0;
+    }
+    let whole = whole as usize;
+    // For a negative number, floor division differs from merely shifting
+    // its magnitude when any discarded bit was set.
+    let mut carry = false;
+    if negative {
+        carry = u64::from(unsafe { words.add(whole).read() }) & scale.wrapping_sub(1) != 0;
+        let mut index = 0usize;
+        while !carry && index < whole {
+            carry = unsafe { words.add(index).read() } != 0;
+            index = index.wrapping_add(1);
+        }
+    }
+    let mut index = whole;
+    while index < count {
+        let next = index.wrapping_add(1);
+        let low = u64::from(unsafe { words.add(index).read() });
+        let high = if next < count { u64::from(unsafe { words.add(next).read() }) } else { 0 };
+        let Some(word) = ((high << 32) | low).checked_div(scale) else { unsafe { abort() } };
+        let (word, next_carry) = (word as u32).overflowing_add(u32::from(carry));
+        unsafe { output.add(index.wrapping_sub(whole)).write(word) };
+        carry = next_carry;
+        index = next;
+    }
+    let written = count.wrapping_sub(whole);
+    if carry {
+        unsafe { output.add(written).write(1) };
+        return written.wrapping_add(1) as c_int;
+    }
+    written as c_int
+}
+
 fn integer_index(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<Value> {
     if is_integer(value) {
         return Ok(value);
@@ -517,9 +637,7 @@ fn integer_shift(
             return Ok(result);
         }
         if !left || distance < (1u64 << 32) {
-            let mut detail = 0;
-            let status = unsafe { nat_rust_integer_shift_native(value, distance, left, native_exception, &mut detail) };
-            return read_value_outcome(status, detail);
+            return shift_integer_words(env, value, distance, left, native_exception);
         }
     } else if !left {
         return Ok(Value::from_fixnum(if compare_integers(value, zero) == Ordering::Less { -1 } else { 0 }));

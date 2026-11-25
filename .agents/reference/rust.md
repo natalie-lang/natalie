@@ -574,6 +574,9 @@ boundary.
 - Integer bit operations and mask predicates read signed words in Rust.
   Predicates stop as soon as a word determines the answer. The bit
   operations pass the resulting magnitude to the native Integer allocator.
+- Ruby shifts and native BigInt shift operators share Rust magnitude
+  shifts. Negative right shifts use discarded bits to round down, including
+  when the rounding increment creates another word.
 - Integer `gcd`, `lcm`, and `gcdlcm` share Euclid's algorithm in Rust,
   including the divisor used to normalize a Rational. Integer square root
   uses integer Newton iteration for fixnums and bignums.

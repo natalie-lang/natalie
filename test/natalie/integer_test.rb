@@ -1,6 +1,28 @@
 require_relative '../spec_helper'
 
 describe 'integer' do
+  describe 'wide shifts' do
+    it 'rounds negative right shifts when whole words or individual bits are discarded' do
+      high_words = ((1 << 64) - 1) << 32
+      (-high_words >> 32).should == -((1 << 64) - 1)
+      (-high_words - 1 >> 32).should == -(1 << 64)
+      (-(1 << 96) - 1 >> 33).should == -(1 << 63) - 1
+      (-(1 << 96) >> 33).should == -(1 << 63)
+      (-(1 << 96) >> 128).should == -1
+    end
+
+    it 'moves bits across word boundaries in both shift directions' do
+      number = (1 << 93) + (1 << 63) + 0xff
+      [31, 32, 33, 63, 64, 65].each do |distance|
+        scale = 2**distance
+        (number << distance).should == number * scale
+        (-number >> -distance).should == -number * scale
+        (-number >> distance).should == -number / scale
+        (number << -distance).should == number / scale
+      end
+    end
+  end
+
   describe 'bit masks' do
     it 'extends signs across words for bit operations and mask predicates' do
       bit = 1 << 96

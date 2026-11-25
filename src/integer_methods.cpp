@@ -427,18 +427,6 @@ extern "C" Rust::Status nat_rust_integer_shift_count(Env *env, uint64_t count, s
     return Rust::capture([&] { return nat_llvm_pack(nat_llvm_unpack(count).to_int(env)); }, native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_integer_shift_native(uint64_t number, uint64_t shift, bool left, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto value = nat_llvm_unpack(number).integer().to_bigint();
-        if (left)
-            value <<= shift;
-        else
-            value >>= shift;
-        return nat_llvm_pack(Integer(std::move(value)));
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_integer_shift_too_wide(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status {
         env->raise("RangeError", "shift width too big");

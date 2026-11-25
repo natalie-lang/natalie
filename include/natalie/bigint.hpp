@@ -139,11 +139,7 @@ public:
         return s;
     }
 
-    BigInt &operator<<=(unsigned long long shift) {
-        bigint_shift_left(m_data, m_data, shift);
-        return *this;
-    }
-
+    BigInt &operator<<=(unsigned long long shift);
     BigInt &operator>>=(unsigned long long shift);
 
     BigInt &operator+=(const BigInt &b) {
@@ -308,6 +304,7 @@ public:
     }
 
 private:
+    BigInt &shift_assign(unsigned long long distance, bool left);
     bigint m_data[1];
 };
 
