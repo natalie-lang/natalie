@@ -3,6 +3,38 @@
 
 require_relative '../spec_helper'
 
+describe 'String succession' do
+  it 'advances characters without splitting their encoded bytes' do
+    'Ρ'.succ.should == 'Σ'
+    'ÿ'.succ.should == 'Ā'
+    '９'.encode('UTF-16LE').succ.should == '１０'.encode('UTF-16LE')
+    "\u07ff".succ.should == "\u0001\u0080"
+  end
+
+  it 'carries across punctuation only within the same alphanumeric class' do
+    'x-9'.succ.should == 'x-10'
+    'x-Z'.succ.should == 'y-A'
+    'x-z9'.succ.should == 'y-a0'
+    :'x-9'.succ.should == :'x-10'
+  end
+
+  it 'shares encoded succession with String and Symbol ranges' do
+    expected = %w[Ω Ϊ Ϋ ά]
+    'Ω'.upto('ά').to_a.should == expected
+    ('Ω'..'ά').to_a.should == expected
+    (:Ω..:ά).to_a.should == expected.map(&:to_sym)
+
+    first = 'Ｙ'.encode('UTF-16LE')
+    last = 'Ｚ'.encode('UTF-16LE')
+    (first..last).to_a.should == [first, last]
+  end
+
+  it 'stops after yielding an empty string' do
+    ''.upto('a').to_a.should == ['']
+    (''..'a').to_a.should == ['']
+  end
+end
+
 describe 'String#undump' do
   it 'decodes Unicode codepoints separated by ASCII whitespace and returns UTF-8' do
     dumped = ('"\u{41' + "\t" + '1F600}"').b

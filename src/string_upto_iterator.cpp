@@ -27,7 +27,7 @@ TM::Optional<TM::String> StringUptoIterator::peek() const {
             else if (current == "z")
                 result = "{";
             else
-                result = current.successive();
+                result = successive_string(current, m_encoding);
         }
     } else {
         result = m_from;
@@ -40,10 +40,13 @@ TM::Optional<TM::String> StringUptoIterator::peek() const {
 }
 
 bool StringUptoIterator::to_reached() const {
-    if (!m_has_to)
+    if (!m_current.has_value())
         return false;
 
-    if (!m_current.has_value())
+    if (m_current->is_empty())
+        return true;
+
+    if (!m_has_to)
         return false;
 
     if (m_treat_as_integer) {

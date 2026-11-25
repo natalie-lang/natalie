@@ -390,6 +390,10 @@ boundary.
 - Rust parses escape sequences and encoding suffixes for `String#undump`.
   It validates Unicode scalars and shares UTF-8 emission with regexp
   preprocessing. The bridge resolves encoding names and tags the result.
+- Rust advances encoded characters and carries across them for
+  `String#succ`, `String#succ!`, and the shared String and Symbol range
+  iterator. The native bridge supplies Onigmo character boundaries and
+  classification.
 - Rust parses and intersects character selectors for `String#count`,
   `String#delete`, and `String#squeeze`. It keeps multibyte ranges as
   intervals and compacts output while traversing encoded characters.

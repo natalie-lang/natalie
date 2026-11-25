@@ -2020,6 +2020,7 @@ enum StringBuildError {
 extern "C" {
     fn memcpy(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
     fn memmove(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
+    fn memset(destination: *mut c_void, value: c_int, length: usize) -> *mut c_void;
     fn nat_rust_string_encoding(string: *mut c_void) -> *mut c_void;
     fn nat_rust_string_single_byte_encoding(string: *mut c_void) -> bool;
     fn nat_rust_string_next_character(string: *mut c_void, offset: *mut usize) -> bool;
@@ -3310,6 +3311,286 @@ fn escape_control(codepoint: u32) -> Option<u8> {
         27 => Some(b'e'),
         _ => None,
     }
+}
+
+extern "C" {
+    fn nat_rust_succ_previous_character(encoding: *const c_void, bytes: *const u8, length: usize, offset: usize) -> usize;
+    fn nat_rust_succ_character_length(encoding: *const c_void, bytes: *const u8, length: usize) -> c_int;
+    fn nat_rust_succ_codepoint(encoding: *const c_void, bytes: *const u8, length: usize) -> u32;
+    fn nat_rust_succ_codepoint_bytes(encoding: *const c_void, codepoint: u32, bytes: *mut u8, expected: c_int) -> c_int;
+    fn nat_rust_succ_character_kind(encoding: *const c_void, codepoint: u32) -> u8;
+}
+
+// Onigmo's maximum encoded codepoint width. The native caller allocates
+// this many extra bytes for a leading carry.
+const SUCCESSOR_MAX_WIDTH: usize = 7;
+
+#[derive(Clone, Copy)]
+struct SuccessorCharacter {
+    bytes: [u8; SUCCESSOR_MAX_WIDTH],
+    width: usize,
+}
+
+#[derive(PartialEq)]
+enum SuccessorStep {
+    Advanced,
+    Wrapped,
+    Invalid,
+}
+
+enum AlphanumericSuccessor {
+    Advance(SuccessorCharacter),
+    Carry(SuccessorCharacter, SuccessorCharacter),
+    Skip,
+}
+
+impl SuccessorCharacter {
+    fn first_byte(&self) -> u8 {
+        unsafe { self.bytes.as_ptr().read() }
+    }
+
+    fn codepoint(&self, encoding: *const c_void) -> u32 {
+        unsafe { nat_rust_succ_codepoint(encoding, self.bytes.as_ptr(), self.width) }
+    }
+
+    fn kind(&self, encoding: *const c_void) -> u8 {
+        unsafe { nat_rust_succ_character_kind(encoding, self.codepoint(encoding)) }
+    }
+
+    fn step_codepoint(&mut self, encoding: *const c_void, forward: bool) -> SuccessorStep {
+        let codepoint = self.codepoint(encoding);
+        let next = if forward { codepoint.checked_add(1) } else { codepoint.checked_sub(1) };
+        let Some(next) = next else { return SuccessorStep::Invalid };
+        let width = unsafe { nat_rust_succ_codepoint_bytes(encoding, next, self.bytes.as_mut_ptr(), self.width as c_int) };
+        if width <= 0 {
+            SuccessorStep::Invalid
+        } else if width as usize != self.width {
+            SuccessorStep::Wrapped
+        } else if self.is_complete(encoding) {
+            SuccessorStep::Advanced
+        } else {
+            SuccessorStep::Invalid
+        }
+    }
+
+    fn is_complete(&self, encoding: *const c_void) -> bool {
+        unsafe { nat_rust_succ_character_length(encoding, self.bytes.as_ptr(), self.width) == self.width as c_int }
+    }
+
+    fn step_bytes(&mut self, encoding: *const c_void, forward: bool) -> SuccessorStep {
+        let wrap = if forward { u8::MIN } else { u8::MAX };
+        let limit = !wrap;
+        let bytes = self.bytes.as_mut_ptr();
+        loop {
+            let mut offset = self.width;
+            loop {
+                if offset == 0 {
+                    return SuccessorStep::Wrapped;
+                }
+                offset = offset.wrapping_sub(1);
+                let position = unsafe { bytes.add(offset) };
+                let byte = unsafe { position.read() };
+                if byte == limit {
+                    unsafe { position.write(wrap) };
+                } else {
+                    let next = if forward { byte.wrapping_add(1) } else { byte.wrapping_sub(1) };
+                    unsafe { position.write(next) };
+                    break;
+                }
+            }
+            let width = unsafe { nat_rust_succ_character_length(encoding, bytes, self.width) };
+            if width == self.width as c_int {
+                return SuccessorStep::Advanced;
+            }
+            let invalid = -1;
+            let skip_prefix = if width > 0 && (width as usize) < self.width {
+                // Only a shorter character fits this prefix.
+                width as usize
+            } else if width == invalid {
+                // Skip all values sharing the shortest invalid prefix.
+                let mut prefix = 1usize;
+                while prefix < self.width && unsafe { nat_rust_succ_character_length(encoding, bytes, prefix) } != invalid {
+                    prefix = prefix.wrapping_add(1);
+                }
+                prefix
+            } else {
+                self.width
+            };
+            unsafe {
+                memset(bytes.add(skip_prefix).cast(), c_int::from(limit), self.width.wrapping_sub(skip_prefix));
+            }
+        }
+    }
+
+    fn step(&mut self, input: &SuccessorInput, forward: bool) -> SuccessorStep {
+        if input.ascii_only {
+            let byte = self.first_byte();
+            let limit = if forward { 127 } else { 0 };
+            if byte == limit {
+                unsafe { self.bytes.as_mut_ptr().write(if forward { 0 } else { 127 }) };
+                return SuccessorStep::Wrapped;
+            }
+            let next = if forward { byte.wrapping_add(1) } else { byte.wrapping_sub(1) };
+            unsafe { self.bytes.as_mut_ptr().write(next) };
+            SuccessorStep::Advanced
+        } else if input.wide {
+            self.step_codepoint(input.encoding, forward)
+        } else {
+            self.step_bytes(input.encoding, forward)
+        }
+    }
+
+    fn alphanumeric(self, input: &SuccessorInput) -> AlphanumericSuccessor {
+        let kind = self.kind(input.encoding);
+        if kind == 0 {
+            return AlphanumericSuccessor::Skip;
+        }
+        let mut candidate = self;
+        // Honor a single gap within an alphabet, such as U+03A2 in Greek.
+        let mut attempts = 0u8;
+        while attempts < 2 {
+            if candidate.step(input, true) != SuccessorStep::Advanced {
+                break;
+            }
+            if candidate.kind(input.encoding) == kind {
+                return AlphanumericSuccessor::Advance(candidate);
+            }
+            attempts = attempts.wrapping_add(1);
+        }
+        let mut lowest = self;
+        let mut has_predecessor = false;
+        loop {
+            let mut previous = lowest;
+            if previous.step(input, false) != SuccessorStep::Advanced || previous.kind(input.encoding) != kind {
+                break;
+            }
+            lowest = previous;
+            has_predecessor = true;
+        }
+        if !has_predecessor {
+            return AlphanumericSuccessor::Skip;
+        }
+        let mut carry = lowest;
+        if kind == 2 {
+            carry.step(input, true);
+        }
+        AlphanumericSuccessor::Carry(lowest, carry)
+    }
+
+    unsafe fn write(self, destination: *mut u8) {
+        unsafe { memcpy(destination.cast(), self.bytes.as_ptr().cast(), self.width) };
+    }
+}
+
+struct SuccessorInput {
+    source: *const u8,
+    length: usize,
+    encoding: *const c_void,
+    wide: bool,
+    ascii_only: bool,
+}
+
+impl SuccessorInput {
+    fn previous(&self, offset: &mut usize) -> Option<SuccessorCharacter> {
+        let end = *offset;
+        *offset = unsafe { nat_rust_succ_previous_character(self.encoding, self.source, self.length, end) };
+        let bytes = unsafe { self.source.add(*offset) };
+        if self.ascii_only && !unsafe { bytes.read() }.is_ascii() {
+            return None;
+        }
+        let available = end.wrapping_sub(*offset);
+        let width = unsafe { nat_rust_succ_character_length(self.encoding, bytes, available) };
+        if width <= 0 || width as usize > available || width as usize > SUCCESSOR_MAX_WIDTH {
+            return None;
+        }
+        let width = width as usize;
+        let mut character = SuccessorCharacter { bytes: [0; SUCCESSOR_MAX_WIDTH], width };
+        unsafe { memcpy(character.bytes.as_mut_ptr().cast(), bytes.cast(), width) };
+        Some(character)
+    }
+
+    fn write_successor(&self, output: *mut u8) -> usize {
+        let mut offset = self.length;
+        let mut carry = None;
+        let mut separated = false;
+        while offset != 0 {
+            let Some(character) = self.previous(&mut offset) else { continue };
+            let byte = character.first_byte();
+            if let Some((_, _, carried_byte)) = carry {
+                if separated && ((byte.is_ascii_digit() && u8::is_ascii_alphabetic(&carried_byte))
+                    || (byte.is_ascii_alphabetic() && u8::is_ascii_digit(&carried_byte)))
+                {
+                    break;
+                }
+            }
+            match character.alphanumeric(self) {
+                AlphanumericSuccessor::Advance(next) => {
+                    unsafe { next.write(output.add(offset)) };
+                    return self.length;
+                }
+                AlphanumericSuccessor::Carry(next, overflow) => {
+                    unsafe { next.write(output.add(offset)) };
+                    carry = Some((offset, overflow, byte));
+                    separated = false;
+                }
+                AlphanumericSuccessor::Skip => separated = true,
+            }
+        }
+        if let Some((position, character, _)) = carry {
+            return self.insert_carry(output, position, character);
+        }
+
+        let mut default_carry = SuccessorCharacter { bytes: [0; SUCCESSOR_MAX_WIDTH], width: 1 };
+        unsafe { default_carry.bytes.as_mut_ptr().write(1) };
+        let mut carry_position = 0;
+        offset = self.length;
+        while offset != 0 {
+            let Some(character) = self.previous(&mut offset) else { continue };
+            let mut next = character;
+            match next.step(self, true) {
+                SuccessorStep::Advanced => {
+                    unsafe { next.write(output.add(offset)) };
+                    return self.length;
+                }
+                SuccessorStep::Wrapped => {
+                    if !next.is_complete(self.encoding) {
+                        next.step(self, true);
+                    }
+                    unsafe { next.write(output.add(offset)) };
+                }
+                SuccessorStep::Invalid => next = character,
+            }
+            if self.wide {
+                default_carry = next;
+            }
+            carry_position = offset;
+        }
+        self.insert_carry(output, carry_position, default_carry)
+    }
+
+    fn insert_carry(&self, output: *mut u8, position: usize, character: SuccessorCharacter) -> usize {
+        unsafe {
+            let tail = output.add(position);
+            memmove(tail.add(character.width).cast(), tail.cast(), self.length.wrapping_sub(position));
+            character.write(tail);
+        }
+        self.length.wrapping_add(character.width)
+    }
+}
+
+/// # Safety
+///
+/// The source and output must be disjoint and valid for the duration of the
+/// call. The output must have room for the source and one extra character.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_successive_string(
+    source: *const u8, length: usize, encoding: *const c_void, wide: bool, ascii_only: bool, output: *mut u8,
+) -> usize {
+    if length == 0 {
+        return 0;
+    }
+    unsafe { memcpy(output.cast(), source.cast(), length) };
+    SuccessorInput { source, length, encoding, wide, ascii_only }.write_successor(output)
 }
 
 pub(crate) fn hex_digit(byte: u8) -> Option<u32> {

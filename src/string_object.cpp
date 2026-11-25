@@ -425,14 +425,55 @@ String StringObject::dbg_inspect(int indent) const {
     return String::format("<StringObject {h} string=\"{}\">", this, m_string);
 }
 
+extern "C" size_t nat_rust_successive_string(const char *, size_t, OnigEncoding, bool, bool, char *) noexcept;
+
+extern "C" size_t nat_rust_succ_previous_character(OnigEncoding encoding, const OnigUChar *bytes, size_t length, size_t offset) noexcept {
+    auto *previous = onigenc_get_prev_char_head(encoding, bytes, bytes + offset, bytes + length);
+    return previous ? previous - bytes : offset - 1;
+}
+
+extern "C" int nat_rust_succ_character_length(OnigEncoding encoding, const OnigUChar *bytes, size_t length) noexcept {
+    return ONIGENC_PRECISE_MBC_ENC_LEN(encoding, bytes, bytes + length);
+}
+
+extern "C" uint32_t nat_rust_succ_codepoint(OnigEncoding encoding, const OnigUChar *bytes, size_t length) noexcept {
+    return ONIGENC_MBC_TO_CODE(encoding, bytes, bytes + length);
+}
+
+extern "C" int nat_rust_succ_codepoint_bytes(OnigEncoding encoding, uint32_t codepoint, OnigUChar *bytes, int expected) noexcept {
+    auto length = ONIGENC_CODE_TO_MBCLEN(encoding, codepoint);
+    if (length == expected)
+        return ONIGENC_CODE_TO_MBC(encoding, codepoint, bytes);
+    return length;
+}
+
+extern "C" uint8_t nat_rust_succ_character_kind(OnigEncoding encoding, uint32_t codepoint) noexcept {
+    if (ONIGENC_IS_CODE_DIGIT(encoding, codepoint)) return 2;
+    if (ONIGENC_IS_CODE_ALPHA(encoding, codepoint)) return 1;
+    return 0;
+}
+
+String successive_string(const String &source, const EncodingObject *encoding) {
+    if (source.is_empty())
+        return {};
+    auto onig_encoding = encoding ? RegexpObject::ruby_encoding_to_onig_encoding(encoding) : ONIG_ENCODING_ASCII;
+    if (encoding && encoding->num() == Encoding::BIG5)
+        onig_encoding = ONIG_ENCODING_BIG5;
+    bool ascii_only = encoding && encoding->num() == Encoding::US_ASCII;
+    String result(source.length() + ONIGENC_CODE_TO_MBC_MAXLEN, '\0');
+    auto length = nat_rust_successive_string(source.c_str(), source.length(), onig_encoding, ONIGENC_MBC_MINLEN(onig_encoding) > 1, ascii_only, const_cast<char *>(result.c_str()));
+    result.truncate(length);
+    return result;
+}
+
 StringObject *StringObject::successive(Env *env) {
-    auto str = m_string.successive();
-    return StringObject::create(str, m_encoding);
+    return StringObject::create(successive_string(m_string, encoding()), m_encoding);
 }
 
 StringObject *StringObject::successive_in_place(Env *env) {
     assert_not_frozen(env);
-    m_string = m_string.successive();
+    m_string = successive_string(m_string, encoding());
+    force_validity(Validity::Unknown);
     return this;
 }
 
@@ -2772,7 +2813,8 @@ Value StringObject::upto(Env *env, Value other, Optional<Value> exclusive_arg, B
 
     auto *string = other.to_str(env);
 
-    auto iterator = StringUptoIterator(m_string, string->string(), exclusive.is_truthy());
+    auto *source_encoding = encoding();
+    auto iterator = StringUptoIterator(m_string, string->string(), exclusive.is_truthy(), source_encoding);
 
     if (iterator.treat_as_integer()) {
         if (Integer(string->string()) < Integer(m_string))
@@ -2790,7 +2832,7 @@ Value StringObject::upto(Env *env, Value other, Optional<Value> exclusive_arg, B
         if (current->length() > string->length())
             return this;
 
-        block->run(env, { StringObject::create(current.value(), m_encoding) }, nullptr);
+        block->run(env, { StringObject::create(current.value(), source_encoding) }, nullptr);
     }
 
     return this;

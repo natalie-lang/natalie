@@ -120,13 +120,14 @@ Optional<Value> RangeObject::iterate_over_string_range(Env *env, Function &&func
 
     TM::Optional<TM::String> current;
     auto end = m_end.as_string()->string();
-    auto iterator = StringUptoIterator(m_begin.as_string()->string(), end, m_exclude_end);
+    auto *encoding = m_begin.as_string()->encoding();
+    auto iterator = StringUptoIterator(m_begin.as_string()->string(), end, m_exclude_end, encoding);
 
     while ((current = iterator.next()).has_value()) {
         if constexpr (std::is_void_v<std::invoke_result_t<Function, Value>>) {
-            func(StringObject::create(current.value()));
+            func(StringObject::create(current.value(), encoding));
         } else {
-            Optional<Value> result = func(StringObject::create(current.value()));
+            Optional<Value> result = func(StringObject::create(current.value(), encoding));
             if (result)
                 return result;
         }
@@ -142,13 +143,14 @@ Optional<Value> RangeObject::iterate_over_symbol_range(Env *env, Function &&func
 
     TM::Optional<TM::String> current;
     auto end = m_end.as_symbol()->string();
-    auto iterator = StringUptoIterator(m_begin.as_symbol()->string(), end, m_exclude_end);
+    auto *encoding = m_begin.as_symbol()->encoding(env);
+    auto iterator = StringUptoIterator(m_begin.as_symbol()->string(), end, m_exclude_end, encoding);
 
     while ((current = iterator.next()).has_value()) {
         if constexpr (std::is_void_v<std::invoke_result_t<Function, Value>>) {
-            func(SymbolObject::intern(current.value()));
+            func(SymbolObject::intern(current.value(), encoding));
         } else {
-            Optional<Value> result = func(SymbolObject::intern(current.value()));
+            Optional<Value> result = func(SymbolObject::intern(current.value(), encoding));
             if (result)
                 return result;
         }
