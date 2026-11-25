@@ -36,13 +36,6 @@ public:
     StringObject *to_s(Env *);
     SymbolObject *to_sym(Env *env) { return this; }
     StringObject *inspect(Env *);
-    SymbolObject *succ(Env *);
-    SymbolObject *upcase(Env *);
-    SymbolObject *downcase(Env *);
-    SymbolObject *swapcase(Env *);
-    SymbolObject *capitalize(Env *);
-    Value casecmp(Env *, Value);
-    Value is_casecmp(Env *, Value);
 
     virtual ProcObject *to_proc(Env *) override;
 
@@ -62,14 +55,11 @@ public:
     bool is_invalid_name() const { return m_type == NameType::Invalid; }
 
     bool is_empty();
-
-    bool end_with(Env *, Args &&);
     bool start_with(Env *, Args &&);
 
     static Rust::Status eqtilde_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status has_match_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status match_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    Value length(Env *);
     Value name(Env *) const;
     static Rust::Status ref_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 

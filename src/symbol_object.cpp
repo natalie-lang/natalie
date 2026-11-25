@@ -112,45 +112,6 @@ String SymbolObject::dbg_inspect(int indent) const {
     return String::format("<SymbolObject {h} name=\"{}\">", this, m_name);
 }
 
-SymbolObject *SymbolObject::succ(Env *env) {
-    auto string = to_s(env);
-    string = string->send(env, "succ"_s).as_string();
-    return string->to_symbol(env);
-}
-
-SymbolObject *SymbolObject::upcase(Env *env) {
-    auto string = to_s(env);
-    string = string->send(env, "upcase"_s).as_string();
-    return string->to_symbol(env);
-}
-
-SymbolObject *SymbolObject::downcase(Env *env) {
-    auto string = to_s(env);
-    string = string->send(env, "downcase"_s).as_string();
-    return string->to_symbol(env);
-}
-
-SymbolObject *SymbolObject::swapcase(Env *env) {
-    auto string = to_s(env);
-    string = string->send(env, "swapcase"_s).as_string();
-    return string->to_symbol(env);
-}
-
-SymbolObject *SymbolObject::capitalize(Env *env) {
-    auto string = to_s(env);
-    string = string->send(env, "capitalize"_s).as_string();
-    return string->to_symbol(env);
-}
-Value SymbolObject::casecmp(Env *env, Value other) {
-    if (!other.is_symbol()) return Value::nil();
-    return to_s(env)->casecmp(env, other.as_symbol()->to_s(env));
-}
-
-Value SymbolObject::is_casecmp(Env *env, Value other) {
-    if (!other.is_symbol()) return Value::nil();
-    return to_s(env)->is_casecmp(env, other.as_symbol()->to_s(env));
-}
-
 extern "C" Rust::Status nat_rust_symbol_to_proc(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_call_symbol_proc(Env *, SymbolObject *, Args *, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
@@ -204,14 +165,6 @@ bool SymbolObject::is_empty() {
 
 bool SymbolObject::start_with(Env *env, Args &&args) {
     return to_s(env)->start_with(env, std::move(args));
-}
-
-bool SymbolObject::end_with(Env *env, Args &&args) {
-    return to_s(env)->end_with(env, std::move(args));
-}
-
-Value SymbolObject::length(Env *env) {
-    return to_s(env)->size(env);
 }
 
 // Keep this C ABI enum in sync with SymbolMatch in symbol_object.rs.

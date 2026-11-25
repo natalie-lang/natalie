@@ -754,6 +754,9 @@ boundary.
 - `src/process_module.rs` also implements `Kernel#spawn` and `Process.spawn`.
   It builds argv and envp in malloc buffers and calls `posix_spawnp`, using
   `/bin/sh -c` when the command string has quotes, `$`, or redirection.
+- `Symbol#succ`, the case methods, `casecmp`, `casecmp?`, `end_with?`, and
+  `length` are Ruby in `src/symbol.rb` over `Symbol#to_s`. `start_with?` stays
+  native because a Regexp prefix must set the caller's `$~`.
 - `ENV` is a plain object whose methods live in `src/env.rb`. They call one
   private primitive, `ENV.__env`, which `src/env_object.rs` implements over
   `getenv`, `setenv`, `unsetenv`, and `environ`, rejecting names and values
