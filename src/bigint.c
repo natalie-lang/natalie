@@ -1261,13 +1261,11 @@ void bigint_raw_bitwise_xor(bigint *dst, const bigint_word *src_a, int na, const
     }
 
     for (; i < na; i++) {
-        int bits = bigint_word_bitlength(src_a[i]);
-        dst->words[i] = (1ULL << bits) - 1;
+        dst->words[i] = src_a[i];
     }
 
     for (; i < nb; i++) {
-        int bits = bigint_word_bitlength(src_b[i]);
-        dst->words[i] = (1ULL << bits) - 1;
+        dst->words[i] = src_b[i];
     }
 
     dst->size = max;
@@ -1310,6 +1308,8 @@ int bigint_convert_to_twos_complement(bigint *dst, int n) {
 
 void bigint_convert_from_twos_complement(bigint *dst) {
     dst->neg = 0;
+    if (!dst->size)
+        return;
     bigint_word highest_word = dst->words[dst->size - 1];
     bigint_word sign_bit = 1u << (BIGINT_WORD_BITS - 1);
     if (highest_word & sign_bit)
@@ -1340,6 +1340,8 @@ int prepare_bitwise_operand(bigint *dst, const bigint *src, int n) {
             bigint_extend(tmp_a, new_max);                                 \
             bigint_extend(tmp_b, new_max);                                 \
             op(dst, tmp_a->words, tmp_a->size, tmp_b->words, tmp_b->size); \
+            /* Restore the sign word before decoding the result. */        \
+            bigint_extend(dst, new_max);                                   \
             bigint_convert_from_twos_complement(dst);                      \
             bigint_free(tmp_a);                                            \
             bigint_free(tmp_b);                                            \
