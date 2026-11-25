@@ -1540,6 +1540,7 @@ enum class NumericParseError : uint8_t {
     Null,
     InvalidFloat,
     FloatNull,
+    InvalidInteger,
 };
 
 extern "C" Rust::Status nat_rust_numeric_parse_error(Env *env, uint64_t input, NumericParseError error, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -1553,6 +1554,8 @@ extern "C" Rust::Status nat_rust_numeric_parse_error(Env *env, uint64_t input, N
             env->raise("ArgumentError", "invalid value for Float(): {}", nat_llvm_unpack(input).inspected(env));
         case NumericParseError::FloatNull:
             env->raise("ArgumentError", "string for Float contains null byte");
+        case NumericParseError::InvalidInteger:
+            env->raise("ArgumentError", "invalid value for Integer(): {}", nat_llvm_unpack(input).inspected(env));
         }
         NAT_UNREACHABLE();
     },
@@ -2333,15 +2336,6 @@ void StringObject::append(Value val) {
     default:
         append(val->dbg_inspect());
     }
-}
-
-extern "C" Rust::Status nat_rust_parse_strict_string_integer(Env *, const StringObject *, int64_t, std::exception_ptr *, uint64_t *) noexcept;
-
-Value StringObject::strict_convert_integer(Env *env, nat_int_t base) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_parse_strict_string_integer(env, this, base, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 extern "C" Rust::Status nat_rust_delete_string_affix(Env *, StringObject *, uint64_t, bool, bool, std::exception_ptr *, uint64_t *) noexcept;

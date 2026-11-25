@@ -27,6 +27,7 @@ public:
     static Value cur_dir(Env *env);
     static Value exit(Env *env, Optional<Value> status);
     static Value exit_bang(Env *env, Optional<Value> status);
+    static Rust::Status Integer_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value Integer(Env *env, Value value, Optional<Value> base, Optional<Value> exception);
     static Value Integer(Env *env, Value value, nat_int_t base = 0, bool exception = true);
     static bool is_nil(Value value) { return value.is_nil(); }

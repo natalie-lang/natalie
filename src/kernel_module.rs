@@ -1,10 +1,10 @@
 use crate::{
     args::Args, box_complex, box_rational,
     complex_object::complex_parts,
-    float_object::{box_float, float_operand, float_to_rational},
+    float_object::{box_float, float_operand, float_to_integer, float_to_rational},
     integer_methods::{integer_float, integer_ratio_to_float, is_integer},
     rational_object::{divide_rational_parts, integer_or_rational_parts, rational_parts},
-    responds_to, send_operation, send_without_arguments, string_object::{parse_complex, parse_float, parse_rational},
+    responds_to, send_operation, send_without_arguments, string_object::{parse_complex, parse_float, parse_integer, parse_rational},
     env::{caller_environment, current_exception, has_catch, raise_prepared},
     module_object::{define_copied_method, define_method_name, nat_rust_read_method_body, MethodBodyKind},
     object::{dispatch_class, singleton_class},
@@ -12,7 +12,7 @@ use crate::{
     read_outcome, read_value_outcome, throw_catch_exception, write_value_outcome, Block, RubyExit,
     RubyResult, Status, Value,
 };
-use core::{ffi::c_void, ptr};
+use core::{ffi::{c_int, c_void}, ptr};
 
 extern "C" {
     fn nat_rust_singleton_method_body_error(
@@ -753,4 +753,132 @@ unsafe extern "C" fn nat_rust_kernel_float(
     env: *mut c_void, input: Value, raise: bool, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     unsafe { write_value_outcome(kernel_float(env, input, raise, native_exception), payload) }
+}
+
+// Keep these tags in sync with kernel_module.cpp.
+#[repr(u8)]
+enum IntegerConversionError {
+    BaseForNonString,
+    InvalidBase,
+    InvalidBaseResult,
+    FloatBaseRange,
+    NoConversion,
+    InvalidConversion,
+}
+
+extern "C" {
+    fn abort() -> !;
+    fn nat_rust_integer_radix_int(
+        env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_integer_conversion_error(
+        env: *mut c_void, error: IntegerConversionError, input: Value, converted: Value,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+fn integer_conversion_error<T>(
+    env: *mut c_void, error: IntegerConversionError, input: Value, converted: Value, native_exception: *mut c_void,
+) -> RubyResult<T> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_integer_conversion_error(env, error, input, converted, native_exception, &mut detail) };
+    read_outcome(status, detail)?;
+    unsafe { abort() }
+}
+
+fn integer_radix(env: *mut c_void, input: Value, native_exception: *mut c_void) -> RubyResult<c_int> {
+    let base = if is_integer(input) {
+        input
+    } else if let Some(number) = float_operand(input) {
+        // Radix coercion first narrows a Float to a signed machine integer.
+        const BOUND: f64 = (1u64 << 63) as f64;
+        if !(-BOUND..BOUND).contains(&number) {
+            return integer_conversion_error(env, IntegerConversionError::FloatBaseRange, input, Value::NIL, native_exception);
+        }
+        float_to_integer(env, number, native_exception)?
+    } else {
+        if !responds_to(env, input, c"to_int", native_exception)? {
+            return integer_conversion_error(env, IntegerConversionError::InvalidBase, input, Value::NIL, native_exception);
+        }
+        let base = send_without_arguments(env, input, c"to_int", native_exception)?;
+        if !is_integer(base) {
+            return integer_conversion_error(env, IntegerConversionError::InvalidBaseResult, input, base, native_exception);
+        }
+        base
+    };
+    if let Some(base) = base.as_fixnum().and_then(|base| c_int::try_from(base).ok()) {
+        return Ok(base);
+    }
+    let mut detail = 0;
+    let status = unsafe { nat_rust_integer_radix_int(env, base, native_exception, &mut detail) };
+    Ok(read_outcome(status, detail)? as c_int)
+}
+
+fn convert_to_integer(env: *mut c_void, input: Value, raise: bool, native_exception: *mut c_void) -> RubyResult<Value> {
+    if !input.is_nil() && responds_to(env, input, c"to_int", native_exception)? {
+        match send_without_arguments(env, input, c"to_int", native_exception) {
+            Ok(value) if is_integer(value) => return Ok(value),
+            Err(RubyExit::NativeException) => return Err(RubyExit::NativeException),
+            _ => {}
+        }
+    }
+
+    let result = (|| {
+        if input.is_nil() || !responds_to(env, input, c"to_i", native_exception)? {
+            return Ok(None);
+        }
+        send_without_arguments(env, input, c"to_i", native_exception).map(Some)
+    })();
+    match result {
+        Ok(Some(value)) if is_integer(value) => Ok(value),
+        Ok(Some(value)) if raise => {
+            integer_conversion_error(env, IntegerConversionError::InvalidConversion, input, value, native_exception)
+        }
+        Ok(None) if raise => {
+            integer_conversion_error(env, IntegerConversionError::NoConversion, input, Value::NIL, native_exception)
+        }
+        Err(error) if raise || matches!(error, RubyExit::NativeException) => Err(error),
+        _ => Ok(Value::NIL),
+    }
+}
+
+fn kernel_integer(
+    env: *mut c_void, input: Value, base: Option<Value>, raise: bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let radix = match base {
+        Some(base) => integer_radix(env, base, native_exception)?,
+        None => 0,
+    };
+    if unsafe { nat_rust_value_is_string(input) } {
+        return parse_integer(env, input, radix, raise, native_exception);
+    }
+    if radix != 0 {
+        return if raise {
+            integer_conversion_error(env, IntegerConversionError::BaseForNonString, input, Value::NIL, native_exception)
+        } else {
+            Ok(Value::NIL)
+        };
+    }
+
+    if is_integer(input) {
+        return Ok(input);
+    }
+    if let Some(number) = float_operand(input) {
+        if !raise && !number.is_finite() {
+            return Ok(Value::NIL);
+        }
+        return float_to_integer(env, number, native_exception);
+    }
+    convert_to_integer(env, input, raise, native_exception)
+}
+
+/// # Safety
+/// The environment and input must stay live through Ruby conversion.
+/// Both outcome slots must be writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_kernel_integer(
+    env: *mut c_void, input: Value, base: Value, has_base: bool, raise: bool,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(kernel_integer(env, input, has_base.then_some(base), raise, native_exception), payload) }
 }

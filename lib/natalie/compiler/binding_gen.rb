@@ -1074,7 +1074,7 @@ gen.module_function_binding('Kernel', 'Complex', 'KernelModule', 'Complex_checke
 gen.module_function_binding('Kernel', '__dir__', 'KernelModule', 'cur_dir', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
 gen.module_function_binding('Kernel', 'exit', 'KernelModule', 'exit', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
 gen.module_function_binding('Kernel', 'exit!', 'KernelModule', 'exit_bang', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Kernel', 'Integer', 'KernelModule', 'Integer', argc: 1..2, kwargs: [:exception], pass_env: true, pass_block: false, return_type: :Value)
+gen.module_function_binding('Kernel', 'Integer', 'KernelModule', 'Integer_checked', argc: 1..2, pass_env: true, pass_block: false, return_type: :checked)
 gen.module_function_binding('Kernel', 'Float', 'KernelModule', 'Float_checked', argc: 1, pass_env: true, pass_block: false, return_type: :checked)
 gen.module_function_binding('Kernel', 'fork', 'KernelModule', 'fork', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
 gen.module_function_binding('Kernel', 'gets', 'KernelModule', 'gets', argc: 0, pass_env: true, pass_block: false, return_type: :Value)

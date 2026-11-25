@@ -2299,7 +2299,7 @@ fn integer_base(first: u8, next: u8, base: u32, fallback: u32) -> (u32, usize) {
 }
 
 fn parse_integer_bytes(
-    string: *mut c_void, base: u32, fallback: u32, strict: bool, native_exception: *mut c_void,
+    env: *mut c_void, string: *mut c_void, base: u32, fallback: u32, strict: bool, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
     let length = unsafe { nat_rust_string_length(string) };
     let bytes = unsafe { nat_rust_string_bytes(string) };
@@ -2316,6 +2316,11 @@ fn parse_integer_bytes(
         offset = offset.wrapping_add(1);
     }
     let (base, skip) = integer_base(byte(offset), byte(offset.wrapping_add(1)), base, fallback);
+    if !(2..=36).contains(&base) {
+        let mut detail = 0;
+        let status = unsafe { nat_rust_invalid_string_radix(env, base as c_int, native_exception, &mut detail) };
+        return read_value_outcome(status, detail);
+    }
     offset = offset.wrapping_add(skip);
     let start = offset;
     let limit = (i64::MAX as u64 >> 1).wrapping_add(u64::from(negative));
@@ -2408,26 +2413,25 @@ unsafe extern "C" fn nat_rust_parse_string_integer(
             return read_value_outcome(status, detail);
         }
         check_numeric_encoding(env, string, native_exception)?;
-        parse_integer_bytes(string, base as u32, fallback as u32, false, native_exception)
+        parse_integer_bytes(env, string, base as u32, fallback as u32, false, native_exception)
     })();
     unsafe { write_value_outcome(outcome, payload) }
 }
 
-/// # Safety
-///
-/// The environment, String and both outcome slots must be live.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_parse_strict_string_integer(
-    env: *mut c_void, string: *mut c_void, base: i64, native_exception: *mut c_void, payload: *mut u64,
-) -> Status {
-    let outcome = (|| {
-        check_numeric_encoding(env, string, native_exception)?;
-        if base != 0 && !(2..=36).contains(&base) {
-            return Ok(Value::NIL);
-        }
-        parse_integer_bytes(string, base as u32, 10, true, native_exception)
-    })();
-    unsafe { write_value_outcome(outcome, payload) }
+pub(crate) fn parse_integer(
+    env: *mut c_void, input: Value, radix: c_int, raise: bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let string = input.to_bits() as *mut c_void;
+    check_numeric_encoding(env, string, native_exception)?;
+    // A negative radix recognizes prefixes and supplies the fallback for
+    // unprefixed numbers. Like a radix of zero, -1 defaults to decimal.
+    let base = radix.max(0) as u32;
+    let fallback = if radix < -1 { radix.unsigned_abs() } else { 10 };
+    let result = parse_integer_bytes(env, string, base, fallback, true, native_exception)?;
+    if result.is_nil() {
+        return numeric_parse_error(env, input, NumericParseError::InvalidInteger, raise, native_exception);
+    }
+    Ok(result)
 }
 
 /// # Safety
@@ -2959,6 +2963,7 @@ enum NumericParseError {
     Null,
     InvalidFloat,
     FloatNull,
+    InvalidInteger,
 }
 
 extern "C" {
