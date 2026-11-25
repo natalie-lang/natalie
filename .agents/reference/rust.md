@@ -713,6 +713,12 @@ boundary.
 - MatchData keeps its subject, regexp, and owned Onigmo region in inline
   Rust storage. Rust traces the Ruby references and drops the region.
   A duplicate gets an independent region and shares the frozen subject.
+- `src/random_object.rs` implements `Random` with MRI's Mersenne Twister,
+  seeding (`init_genrand` for one key word, `init_by_array` otherwise),
+  `genrand_res53` floats, and mask-and-retry integers, so seeded sequences
+  match CRuby. The C++ cell holds the seed and an opaque generator pointer.
+  Ranges with other endpoint types draw within `end - begin` and add the
+  draw to `begin`.
 - `src/encoding.rs` owns character decoding for every native encoding and
   dispatches on the native `Encoding` number. Rust string operations read a
   string's bytes and encoding number and decode in place, without calling

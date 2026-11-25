@@ -495,6 +495,7 @@ file 'build/rust_runtime.rs.o' => %w[
        src/object.rs
        src/proc_object.rs
        src/range_object.rs
+       src/random_object.rs
        src/rational_object.rs
        src/regexp_object.rs
        src/string_object.rs

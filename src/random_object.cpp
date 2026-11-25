@@ -1,104 +1,70 @@
 #include "natalie.hpp"
+#include "natalie/llvm_runtime.hpp"
+#include "natalie/rust_runtime.hpp"
 #include <natalie/random_object.hpp>
 #include <random>
 
 namespace Natalie {
-Value RandomObject::initialize(Env *env, Optional<Value> seed_arg) {
-    if (!seed_arg) {
-        m_seed = (nat_int_t)std::random_device()();
-    } else {
-        auto seed = seed_arg.value();
-        if (seed.is_float()) {
-            seed = seed.as_float()->to_i(env);
-        }
-        m_seed = IntegerMethods::convert_to_nat_int_t(env, seed);
-    }
 
-    if (m_generator) delete m_generator;
-    this->m_generator = new std::mt19937(m_seed);
+Value RandomObject::initialize(Env *env, Optional<Value> seed_arg) {
+    nat_int_t seed;
+    if (!seed_arg) {
+        seed = (nat_int_t)std::random_device()();
+    } else {
+        auto value = seed_arg.value();
+        if (value.is_float())
+            value = value.as_float()->to_i(env);
+        seed = IntegerMethods::convert_to_nat_int_t(env, value);
+    }
+    reseed(seed);
     return this;
 }
 
+// Keep these tags in sync with src/random_object.rs.
+enum class RandomError : uint8_t {
+    InvalidArgument,
+    InvalidArgumentText,
+    BadRange,
+    NegativeSize,
+};
+
+extern "C" Rust::Status nat_rust_random_error(Env *env, RandomError error, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        auto argument = nat_llvm_unpack(value);
+        switch (error) {
+        case RandomError::InvalidArgument:
+            env->raise("ArgumentError", "invalid argument - {}", argument.inspected(env));
+        case RandomError::InvalidArgumentText:
+            env->raise("ArgumentError", "invalid argument - {}", argument.to_s(env)->string());
+        case RandomError::BadRange:
+            env->raise("ArgumentError", "bad value for range");
+        case RandomError::NegativeSize:
+            env->raise("ArgumentError", "negative string size (or size too big)");
+        }
+        NAT_UNREACHABLE();
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_random_rand(Env *, MersenneTwister *, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_random_bytes(Env *, MersenneTwister *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
 Value RandomObject::bytes(Env *env, Value size) {
-    assert(m_generator);
-
-    const auto isize = size.to_int(env).to_nat_int_t();
-    if (isize < 0)
-        env->raise("ArgumentError", "negative string size (or size too big)");
-
-    const auto blocks = (static_cast<size_t>(isize) + sizeof(uint32_t) - 1) / sizeof(uint32_t);
-    nat_int_t output[blocks];
-    std::uniform_int_distribution<uint32_t> random_number {};
-    for (size_t i = 0; i < blocks; i++)
-        output[i] = random_number(*m_generator);
-
-    return StringObject::create(reinterpret_cast<char *>(output), static_cast<size_t>(isize), Encoding::ASCII_8BIT);
+    RandomObject *volatile owner = this;
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_random_bytes(env, m_generator, nat_llvm_pack(size), &native_exception, &payload);
+    static_cast<void>(owner);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value RandomObject::rand(Env *env, Optional<Value> max_arg) {
-    if (max_arg) {
-        auto arg = max_arg.value();
-        if (arg.is_float()) {
-            double max = arg.as_float()->to_double();
-            if (max <= 0) {
-                env->raise("ArgumentError", "invalid argument - {}", arg.inspected(env));
-            }
-            return generate_random(0.0, max);
-        } else if (arg.is_range()) {
-            Value min = arg.as_range()->begin();
-            Value max = arg.as_range()->end();
-            // TODO: There can be different types of objects that respond to + and - (according to the docs)
-            // I'm not sure how we should handle those though (coerce via to_int or to_f?)
-            if (min.is_numeric() && max.is_numeric()) {
-                if (min.send(env, ">"_s, { max }).is_true()) {
-                    env->raise("ArgumentError", "invalid argument - {}", arg.inspected(env));
-                }
-
-                if (min.is_float() || max.is_float()) {
-                    double min_rand, max_rand;
-                    if (min.is_float()) {
-                        min_rand = min.as_float()->to_double();
-                    } else {
-                        min_rand = static_cast<double>(IntegerMethods::convert_to_native_type<nat_int_t>(env, min));
-                    }
-
-                    if (max.is_float()) {
-                        max_rand = max.as_float()->to_double();
-                    } else {
-                        max_rand = static_cast<double>(IntegerMethods::convert_to_native_type<nat_int_t>(env, max));
-                    }
-
-                    return generate_random(min_rand, max_rand);
-                } else {
-                    auto min_rand = IntegerMethods::convert_to_native_type<nat_int_t>(env, min);
-                    auto max_rand = IntegerMethods::convert_to_native_type<nat_int_t>(env, max);
-
-                    if (arg.as_range()->exclude_end()) {
-                        max_rand -= 1;
-                    }
-
-                    return generate_random(min_rand, max_rand);
-                }
-            }
-            env->raise("ArgumentError", "bad value for range");
-        } else if (arg.is_integer() && arg.integer().is_bignum()) {
-            if (arg.integer().is_negative())
-                env->raise("ArgumentError", "invalid argument - {}", arg.to_s(env)->string());
-            auto fraction = generate_random(0.0, 1.0);
-            return arg.send(env, "*"_s, { fraction }).send(env, "to_i"_s);
-        }
-
-        if (arg.is_nil())
-            env->raise("ArgumentError", "invalid argument - {}", arg.to_s(env)->string());
-
-        nat_int_t max = IntegerMethods::convert_to_nat_int_t(env, arg);
-        if (max <= 0) {
-            env->raise("ArgumentError", "invalid argument - {}", arg.inspected(env));
-        }
-        return generate_random(0, max - 1);
-    } else {
-        return generate_random(0.0, 1.0);
-    }
+    RandomObject *volatile owner = this;
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_random_rand(env, m_generator, nat_llvm_pack(max_arg.value_or(Value::nil())), max_arg.has_value(), &native_exception, &payload);
+    static_cast<void>(owner);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 }

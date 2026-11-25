@@ -163,11 +163,9 @@ describe "Random#rand with Range" do
   end
 
   it "supports custom object types" do
-    NATFIXME 'Support custom types', exception: ArgumentError, message: 'bad value for range' do
-      rand(RandomSpecs::CustomRangeInteger.new(1)..RandomSpecs::CustomRangeInteger.new(42)).should be_an_instance_of(RandomSpecs::CustomRangeInteger)
-      rand(RandomSpecs::CustomRangeFloat.new(1.0)..RandomSpecs::CustomRangeFloat.new(42.0)).should be_an_instance_of(RandomSpecs::CustomRangeFloat)
-      rand(Time.now..Time.now).should be_an_instance_of(Time)
-    end
+    rand(RandomSpecs::CustomRangeInteger.new(1)..RandomSpecs::CustomRangeInteger.new(42)).should be_an_instance_of(RandomSpecs::CustomRangeInteger)
+    rand(RandomSpecs::CustomRangeFloat.new(1.0)..RandomSpecs::CustomRangeFloat.new(42.0)).should be_an_instance_of(RandomSpecs::CustomRangeFloat)
+    rand(Time.now..Time.now).should be_an_instance_of(Time)
   end
 
   it "returns an object that is a member of the Range" do
@@ -208,10 +206,8 @@ describe "Random#rand with Range" do
   end
 
   it "returns a float within a given float range" do
-    NATFIXME 'Test of the implementation, Natalie produces stable results', exception: SpecFailedException do
-      Random.new(42).rand(0.0...100.0).should == 37.454011884736246
-      Random.new(42).rand(-100.0...0.0).should == -62.545988115263754
-    end
+    Random.new(42).rand(0.0...100.0).should == 37.454011884736246
+    Random.new(42).rand(-100.0...0.0).should == -62.545988115263754
   end
 
   it "raises an ArgumentError when the startpoint lacks #+ and #- methods" do

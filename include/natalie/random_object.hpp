@@ -16,6 +16,12 @@ namespace Natalie {
 
 using namespace TM;
 
+struct MersenneTwister;
+
+extern "C" MersenneTwister *nat_rust_random_create(int64_t seed) noexcept;
+extern "C" MersenneTwister *nat_rust_random_copy(const MersenneTwister *source) noexcept;
+extern "C" void nat_rust_random_drop(MersenneTwister *generator) noexcept;
+
 class RandomObject : public Object {
 public:
     static RandomObject *create() {
@@ -33,7 +39,7 @@ public:
         return new RandomObject(other);
     }
 
-    ~RandomObject() { delete m_generator; }
+    ~RandomObject() { nat_rust_random_drop(m_generator); }
 
     Value initialize(Env *, Optional<Value> = {});
 
@@ -54,9 +60,7 @@ public:
         auto default_random = GlobalEnv::the()->Random()->const_fetch("DEFAULT"_s).as_random();
         auto old_seed = default_random->seed();
         auto new_seed = IntegerMethods::convert_to_native_type<nat_int_t>(env, seed);
-        default_random->m_seed = new_seed;
-        delete default_random->m_generator;
-        default_random->m_generator = new std::mt19937(new_seed);
+        default_random->reseed(new_seed);
         return old_seed;
     }
 
@@ -90,22 +94,16 @@ private:
     RandomObject(const RandomObject &other)
         : Object { other }
         , m_seed { other.m_seed }
-        , m_generator { new std::mt19937(*other.m_generator) } { }
+        , m_generator { nat_rust_random_copy(other.m_generator) } { }
+
+    void reseed(nat_int_t seed) {
+        m_seed = seed;
+        nat_rust_random_drop(m_generator);
+        m_generator = nat_rust_random_create(seed);
+    }
 
     nat_int_t m_seed;
-    std::mt19937 *m_generator { nullptr };
-
-    Value generate_random(double min, double max) {
-        assert(m_generator);
-        std::uniform_real_distribution<double> random_number(min, max);
-        return FloatObject::create(random_number(*m_generator));
-    }
-
-    Value generate_random(nat_int_t min, nat_int_t max) {
-        assert(m_generator);
-        std::uniform_int_distribution<nat_int_t> random_number(min, max);
-        return Value::integer(random_number(*m_generator));
-    }
+    MersenneTwister *m_generator { nullptr };
 };
 
 }
