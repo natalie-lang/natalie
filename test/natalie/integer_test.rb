@@ -1,6 +1,37 @@
 require_relative '../spec_helper'
 
 describe 'integer' do
+  describe '#to_f' do
+    it 'rounds halfway to even and accounts for bits below the midpoint' do
+      [53, 61, 62, 63, 86, 127, 200].each do |exponent|
+        base = 1 << exponent
+        ulp = 1 << (exponent - 52)
+        midpoint = base + ulp / 2
+        first = base.to_f
+        second = first.next_float
+        (midpoint - 1).to_f.should eql(first)
+        midpoint.to_f.should eql(first)
+        (midpoint + 1).to_f.should eql(second)
+        (midpoint + ulp).to_f.should eql(second.next_float)
+        (-midpoint - 1).to_f.should eql(-second)
+      end
+    end
+
+    it 'keeps values finite up to the binary64 overflow midpoint' do
+      maximum = (1 << 1024) - (1 << 971)
+      midpoint = maximum + (1 << 970)
+      (maximum + 1).to_f.should eql(Float::MAX)
+      (midpoint - 1).to_f.should eql(Float::MAX)
+      (1 - midpoint).to_f.should eql(-Float::MAX)
+      midpoint.to_f.should eql(Float::INFINITY)
+      (-midpoint).to_f.should eql(-Float::INFINITY)
+      (1 << 2048).to_f.should eql(Float::INFINITY)
+      ((maximum + 1) + 0.0).should eql(Float::MAX)
+      (0.0 + (maximum + 1)).should eql(Float::MAX)
+      [maximum + 1].pack('G').unpack1('G').should eql(Float::MAX)
+    end
+  end
+
   describe 'decimal rounding' do
     it 'preserves bignum results for directed rounding' do
       scale = 10**75

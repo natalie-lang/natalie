@@ -565,6 +565,9 @@ boundary.
   magnitudes in Rust. Power-of-two radices group bits directly. Other
   radices divide a scratch copy into multi-digit chunks, preserving zeros
   between chunks. String construction copies the finished US-ASCII bytes.
+- Integer-to-Float conversion reads the bignum magnitude directly and rounds
+  to binary64 using the discarded bits. Ruby methods, Rust mixed-numeric
+  operations, and native bignum callers share the conversion.
 - String character counts, regexp starting positions, and MatchData
   character spans share the Rust traversal of encoding boundaries. The
   native encoding objects still decode each character.

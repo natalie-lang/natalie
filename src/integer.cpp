@@ -328,7 +328,7 @@ bool Integer::is_negative() const {
 
 double Integer::to_double() const {
     if (is_bignum())
-        return to_bigint().to_double();
+        return bigint_pointer()->to_double();
     else
         return static_cast<double>(to_nat_int_t());
 }

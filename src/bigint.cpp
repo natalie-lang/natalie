@@ -24,14 +24,10 @@ BigInt &BigInt::operator>>=(unsigned long long shift) {
     return *this;
 }
 
+extern "C" double nat_rust_integer_words_to_double(const uint32_t *, size_t, bool) noexcept;
+
 double BigInt::to_double() const {
-    if (*this < std::numeric_limits<double>::lowest()) {
-        return -std::numeric_limits<double>::infinity();
-    } else if (*this > DBL_MAX) {
-        return std::numeric_limits<double>::infinity();
-    } else {
-        return strtod(this->to_string().c_str(), NULL);
-    }
+    return nat_rust_integer_words_to_double(m_data->words, m_data->size, is_negative());
 }
 
 TM::String BigInt::to_string(int base) const {

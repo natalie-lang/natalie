@@ -45,8 +45,18 @@ Rust::Status IntegerMethods::inspect_checked(Env *env, Value self, Args &&args, 
         native_exception, payload);
 }
 
+extern "C" Rust::Status nat_rust_integer_to_float(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
 Value IntegerMethods::to_f(Integer self) {
     return FloatObject::create(self.to_double());
+}
+
+Rust::Status IntegerMethods::to_f_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 0);
+        return nat_rust_integer_to_float(nat_llvm_pack(self), native_exception, payload);
+    },
+        native_exception, payload);
 }
 
 // Keep the ABI tags in sync with integer_methods.rs.

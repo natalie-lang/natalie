@@ -1,6 +1,6 @@
 use crate::{
     arithmetic_sequence_object::finite_float_count, array_object::array_pair, box_rational, coerce_operands, send_operation,
-    float_object::{box_float, compare_float_and_integer, float_divmod_numbers, float_domain_error, float_operand, float_power_numbers, float_to_integer, numeric_float},
+    float_object::{box_float, compare_float_and_integer, float_divmod_numbers, float_domain_error, float_operand, float_power_numbers, float_to_integer},
     read_outcome, read_value_outcome, write_value_outcome, zero_division, Block, NumericComparison, RubyResult, Status, Value,
 };
 use core::cmp::Ordering;
@@ -168,7 +168,7 @@ fn iteration_size(
     let start = mode.start(receiver);
     if !matches!(mode, IntegerIteration::Times) {
         if let Some(endpoint) = float_operand(limit).filter(|value| value.is_finite()) {
-            let Some(start) = numeric_float(start, native_exception)? else { unsafe { abort() } };
+            let Some(start) = integer_float(start) else { unsafe { abort() } };
             let step = if mode.descending() { -1.0 } else { 1.0 };
             let size = finite_float_count(start, endpoint, step, false);
             return if size.is_infinite() {
@@ -521,7 +521,7 @@ impl IntegerArithmetic {
     }
 
     fn float_result(self, env: *mut c_void, left: Value, right: f64, native_exception: *mut c_void) -> RubyResult<Value> {
-        let Some(left) = numeric_float(left, native_exception)? else { unsafe { abort() } };
+        let Some(left) = integer_float(left) else { unsafe { abort() } };
         let result = match self {
             Self::Add => left + right,
             Self::Subtract => left - right,
@@ -847,7 +847,7 @@ fn integer_power(
         return integral_power(env, base, exponent, native_exception);
     }
     if let Some(exponent) = float_operand(exponent) {
-        let Some(base) = numeric_float(base, native_exception)? else { unsafe { abort() } };
+        let Some(base) = integer_float(base) else { unsafe { abort() } };
         return float_power_numbers(base, exponent, native_exception);
     }
     if compare_integers(base, Value::from_fixnum(0)) == Ordering::Less {
@@ -1164,4 +1164,93 @@ unsafe extern "C" fn nat_rust_format_integer(
     env: *mut c_void, number: Value, radix: c_int, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     unsafe { write_value_outcome(format_integer(env, number, radix, native_exception), payload) }
+}
+
+pub(crate) fn integer_float(number: Value) -> Option<f64> {
+    if let Some(number) = number.as_fixnum() {
+        return Some(number as f64);
+    }
+    if !unsafe { nat_rust_value_is_integer(number) } {
+        return None;
+    }
+
+    let mut count = 0;
+    let mut negative = false;
+    let words = unsafe { nat_rust_bignum_words(number, &mut count, &mut negative) };
+    Some(unsafe { nat_rust_integer_words_to_double(words, count, negative) })
+}
+
+fn float_conversion_scale(bits: usize) -> u64 {
+    BINARY_SCALES.get(bits).copied().unwrap_or_else(|| unsafe { abort() })
+}
+
+/// # Safety
+///
+/// The words must point to a live, normalized magnitude with the least
+/// significant word first. A zero-length magnitude may use a null pointer.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_integer_words_to_double(words: *const u32, count: usize, negative: bool) -> f64 {
+    if count == 0 {
+        return 0.0;
+    }
+    let sign = if negative { 1u64 << 63 } else { 0 };
+    // At least 1025 magnitude bits, which is past the binary64 overflow midpoint.
+    if count > 32 {
+        return f64::from_bits(sign | f64::INFINITY.to_bits());
+    }
+
+    let high = unsafe { words.add(count.wrapping_sub(1)).read() };
+    let width = count.wrapping_mul(32).wrapping_sub(high.leading_zeros() as usize);
+    if width <= 53 {
+        let low = u64::from(unsafe { words.read() });
+        let magnitude = if count == 2 { (u64::from(high) << 32) | low } else { low };
+        return f64::from_bits(sign | (magnitude as f64).to_bits());
+    }
+
+    // Extract the 53 significant bits and the first discarded bit.
+    let cut = width.wrapping_sub(54);
+    let index = cut / 32;
+    let offset = cut % 32;
+    let low = u64::from(unsafe { words.add(index).read() });
+    let middle = u64::from(unsafe { words.add(index.wrapping_add(1)).read() });
+    let scale = float_conversion_scale(offset);
+    let Some(mut prefix) = ((middle << 32) | low).checked_div(scale) else { unsafe { abort() } };
+    let next = index.wrapping_add(2);
+    if next < count {
+        // A third word is needed only when the offset leaves less than
+        // 54 bits in the two lower words.
+        let upper = u64::from(unsafe { words.add(next).read() });
+        prefix |= upper.wrapping_mul(float_conversion_scale(64usize.wrapping_sub(offset)));
+    }
+    let mut significand = prefix >> 1;
+    if prefix & 1 != 0 {
+        // At the midpoint, round to an even significand; any nonzero
+        // bit below the first discarded bit makes the value above it.
+        let mut sticky = low & scale.wrapping_sub(1) != 0;
+        let mut lower = 0usize;
+        while !sticky && lower < index {
+            sticky = unsafe { words.add(lower).read() } != 0;
+            lower = lower.wrapping_add(1);
+        }
+        if sticky || significand & 1 != 0 {
+            significand = significand.wrapping_add(1);
+        }
+    }
+
+    let exponent = (width as u64).wrapping_add(1022) << 52;
+    let fraction = significand.wrapping_sub(1u64 << 52);
+    // Adding the fraction carries into the exponent after rounding,
+    // including the transition from Float::MAX to infinity.
+    f64::from_bits(sign | exponent.wrapping_add(fraction))
+}
+
+/// # Safety
+///
+/// The receiver must be a live Integer, and both outcome slots must be valid.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_integer_to_float(
+    number: Value, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let Some(number) = integer_float(number) else { unsafe { abort() } };
+    unsafe { write_value_outcome(box_float(number, native_exception), payload) }
 }

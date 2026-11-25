@@ -1,4 +1,4 @@
-use crate::{box_rational, coerce_operands, integer_methods::{round_decimal_fraction, DecimalRounding, BINARY_SCALES}, send_operation, array_object::array_pair, nat_rust_string_create, read_outcome, read_value_outcome, write_value_outcome, zero_division, NumericComparison, RubyResult, Status, Value};
+use crate::{box_rational, coerce_operands, integer_methods::{integer_float, round_decimal_fraction, DecimalRounding, BINARY_SCALES}, send_operation, array_object::array_pair, nat_rust_string_create, read_outcome, read_value_outcome, write_value_outcome, zero_division, NumericComparison, RubyResult, Status, Value};
 use core::cmp::Ordering;
 use core::ffi::{c_char, c_int, c_void, CStr};
 use core::ptr::null_mut;
@@ -570,32 +570,19 @@ unsafe extern "C" fn nat_rust_float_to_rational(
 
 extern "C" {
     fn round(number: f64) -> f64;
-    fn nat_rust_float_bignum_as_double(value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_float_cannot_coerce(
         env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
 }
 
-pub(crate) fn numeric_float(value: Value, native_exception: *mut c_void) -> RubyResult<Option<f64>> {
-    if let Some(integer) = value.as_fixnum() {
-        return Ok(Some(integer as f64));
-    }
-    if let Some(number) = float_operand(value) {
-        return Ok(Some(number));
-    }
-    if !unsafe { nat_rust_value_is_integer(value) } {
-        return Ok(None);
-    }
-
-    let mut detail = 0;
-    let status = unsafe { nat_rust_float_bignum_as_double(value, native_exception, &mut detail) };
-    Ok(Some(f64::from_bits(read_outcome(status, detail)?)))
+fn numeric_float(value: Value) -> Option<f64> {
+    integer_float(value).or_else(|| float_operand(value))
 }
 
 fn float_modulo(
     env: *mut c_void, mut left: Value, mut right: Value, with_quotient: bool, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
-    let divisor = numeric_float(right, native_exception)?;
+    let divisor = numeric_float(right);
     if divisor.is_none() {
         coerce_operands(env, &mut left, &mut right, native_exception)?;
     }
@@ -605,7 +592,7 @@ fn float_modulo(
     };
     let divisor = match divisor {
         Some(number) => Some(number),
-        None => numeric_float(right, native_exception)?,
+        None => numeric_float(right),
     };
     let Some(divisor) = divisor else {
         let mut detail = 0;
@@ -700,7 +687,7 @@ fn complex_power(base: f64, exponent: f64) -> (f64, f64) {
 fn float_power(
     env: *mut c_void, mut left: Value, mut right: Value, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
-    let exponent = numeric_float(right, native_exception)?;
+    let exponent = numeric_float(right);
     if exponent.is_none() {
         coerce_operands(env, &mut left, &mut right, native_exception)?;
     }
@@ -709,7 +696,7 @@ fn float_power(
     };
     let exponent = match exponent {
         Some(value) => Some(value),
-        None => numeric_float(right, native_exception)?,
+        None => numeric_float(right),
     };
     let Some(exponent) = exponent else {
         let mut detail = 0;
@@ -748,7 +735,7 @@ fn float_coerce(
 ) -> RubyResult<Value> {
     let other = if float_operand(argument).is_some() {
         argument
-    } else if let Some(number) = numeric_float(argument, native_exception)? {
+    } else if let Some(number) = numeric_float(argument) {
         box_float(number, native_exception)?
     } else {
         let mut detail = 0;

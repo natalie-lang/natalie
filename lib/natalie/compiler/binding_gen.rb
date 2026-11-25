@@ -936,7 +936,7 @@ gen.static_binding_as_instance_method('Integer', 'pred', 'IntegerMethods', 'pred
 gen.static_binding_as_instance_method('Integer', 'times', 'IntegerMethods', 'times_checked', argc: 0, pass_env: true, pass_block: true, return_type: :checked)
 gen.static_binding_as_instance_method('Integer', 'upto', 'IntegerMethods', 'upto_checked', argc: 1, pass_env: true, pass_block: true, return_type: :checked)
 gen.static_binding_as_instance_method('Integer', 'downto', 'IntegerMethods', 'downto_checked', argc: 1, pass_env: true, pass_block: true, return_type: :checked)
-gen.static_binding_as_instance_method('Integer', 'to_f', 'IntegerMethods', 'to_f', argc: 0, pass_env: false, cast_self: true, pass_block: false, return_type: :Value)
+gen.static_binding_as_instance_method('Integer', 'to_f', 'IntegerMethods', 'to_f_checked', argc: 0, pass_env: false, pass_block: false, return_type: :checked)
 gen.static_binding_as_instance_method('Integer', 'to_i', 'IntegerMethods', 'to_i', argc: 0, pass_env: false, cast_self: true, pass_block: false, aliases: ['to_int'], return_type: :Value)
 gen.static_binding_as_instance_method('Integer', 'to_s', 'IntegerMethods', 'to_s_checked', argc: 0..1, pass_env: true, pass_block: false, return_type: :checked)
 gen.static_binding_as_instance_method('Integer', 'truncate', 'IntegerMethods', 'truncate_checked', argc: 0..1, pass_env: true, pass_block: false, return_type: :checked)
