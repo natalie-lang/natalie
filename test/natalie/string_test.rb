@@ -3,6 +3,47 @@
 
 require_relative '../spec_helper'
 
+describe 'String comparisons' do
+  it 'uses the sign of the reverse comparison when to_str returns nil' do
+    other = Object.new
+    def other.to_str
+      nil
+    end
+    def other.<=>(_)
+      -8.5
+    end
+
+    ('a' <=> other).should == 1
+  end
+
+  it 'terminates a recursive reverse comparison and can compare again' do
+    other = Object.new
+    def other.<=>(string)
+      string <=> self
+    end
+
+    ('a' <=> other).should == nil
+    def other.<=>(_)
+      8
+    end
+    ('a' <=> other).should == -1
+  end
+
+  it 'compares ASCII case without changing multibyte trail bytes or rejecting invalid UTF-8' do
+    input = 'Aア'.encode('Shift_JIS')
+    input.casecmp('aア'.encode('Shift_JIS')).should == 0
+    input.casecmp('aァ'.encode('Shift_JIS')).should == 1
+    "A\xFF".force_encoding('UTF-8').casecmp("a\xFF".force_encoding('UTF-8')).should == 0
+    'A'.encode('UTF-16LE').casecmp("A\xFF".force_encoding('UTF-16LE')).should == -1
+  end
+
+  it 'returns a boolean for folded empty strings and folds Unicode symbols' do
+    ''.b.casecmp?(''.encode('UTF-16LE')).should == true
+    :Straße.casecmp?(:STRASSE).should == true
+    :é.casecmp?('é'.b.to_sym).should == nil
+  end
+end
+
 describe 'String case conversion' do
   it 'maps supplementary Unicode letters and keeps uncased characters intact' do
     '𐐨😀ß'.upcase.should == '𐐀😀SS'

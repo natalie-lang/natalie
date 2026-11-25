@@ -577,41 +577,64 @@ Value StringObject::clear(Env *env) {
     return this;
 }
 
-Value StringObject::cmp(Env *env, Value other) {
-    StringObject *other_str;
-    if (other.is_string()) {
-        other_str = other.as_string();
-    } else if (other.respond_to(env, "to_str"_s)) {
-        other_str = other.to_str(env);
-    } else if (other.respond_to(env, "<=>"_s)) {
-        auto negative_cmp = other.send(env, "<=>"_s, { this });
-        if (negative_cmp.is_nil()) {
-            return negative_cmp;
+// Keep these tags in sync with string_object.rs.
+enum class StringComparison : uint8_t {
+    Order,
+    Equal,
+    AsciiCase,
+    FoldCase,
+};
+
+extern "C" Rust::Status nat_rust_compare_strings(Env *, StringObject *, uint64_t, StringComparison, const RecursionFrame **, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" bool nat_rust_string_eql(const StringObject *, uint64_t) noexcept;
+
+extern "C" bool nat_rust_strings_are_compatible(const StringObject *left, const StringObject *right) noexcept {
+    return EncodingObject::compatible(left, right) != nullptr;
+}
+
+extern "C" size_t nat_rust_string_encoding_index(const StringObject *string) noexcept {
+    return static_cast<size_t>(string->encoding()->num());
+}
+
+extern "C" Rust::Status nat_rust_check_string_comparison_method(Env *env, uint64_t argument, bool order, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto value = nat_llvm_unpack(argument);
+        return nat_llvm_pack(bool_object(value.respond_to(env, order ? "<=>"_s : "to_str"_s)));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_reverse_comparison_sign(Env *env, uint64_t result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&]() -> uint64_t {
+        auto value = nat_llvm_unpack(result);
+        if (value.is_integer()) {
+            auto integer = value.integer();
+            if (integer == 0)
+                return nat_llvm_pack(Value::integer(0));
+            return nat_llvm_pack(Value::integer(integer < 0 ? 1 : -1));
         }
-        auto i = negative_cmp.to_int(env);
-        return -i;
-    } else {
-        return Value::nil();
-    }
+        if (value.send(env, ">"_s, { Value::integer(0) }).is_truthy())
+            return nat_llvm_pack(Value::integer(-1));
+        if (value.send(env, "<"_s, { Value::integer(0) }).is_truthy())
+            return nat_llvm_pack(Value::integer(1));
+        return nat_llvm_pack(Value::integer(0));
+    },
+        native_exception, payload);
+}
 
-    if (m_string.is_empty() && other_str->m_string.is_empty())
-        return Value::integer(0);
+static Value compare_strings(Env *env, StringObject *string, Value other, StringComparison operation) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_compare_strings(env, string, nat_llvm_pack(other), operation, FiberObject::current()->recursion_slot(), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
 
-    auto comparison = m_string.cmp(other_str->m_string);
+Value StringObject::cmp(Env *env, Value other) {
+    return compare_strings(env, this, other, StringComparison::Order);
+}
 
-    if (comparison == 0 && !(is_ascii_only() && other_str->is_ascii_only())) {
-        nat_int_t this_enc_idx = static_cast<nat_int_t>(m_encoding->num());
-        nat_int_t other_enc_idx = static_cast<nat_int_t>(other_str->m_encoding->num());
-        nat_int_t cmp_encodings = this_enc_idx - other_enc_idx;
-        if (cmp_encodings > 0)
-            return Value::integer(1);
-        else if (cmp_encodings == 0)
-            return Value::integer(0);
-        else
-            return Value::integer(-1);
-    }
-
-    return Value::integer(comparison);
+bool StringObject::eql(Value other) const {
+    return nat_rust_string_eql(this, nat_llvm_pack(other));
 }
 
 extern "C" Rust::Status nat_rust_concat_codepoint(Env *env, uint64_t argument, EncodingObject *encoding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -733,10 +756,8 @@ Value StringObject::delete_in_place(Env *env, Args &&selectors) {
     return select_string_characters(env, this, selectors, SelectorOperation::Delete, true);
 }
 
-bool StringObject::eq(Env *env, Value arg) {
-    if (!arg.is_string() && arg.respond_to(env, "to_str"_s))
-        return arg.send(env, "=="_s, { this }).is_truthy();
-    return eql(arg);
+bool StringObject::eq(Env *env, Value other) {
+    return compare_strings(env, this, other, StringComparison::Equal).is_truthy();
 }
 
 Value StringObject::eqtilde(Env *env, Value other) {
@@ -752,7 +773,7 @@ Value StringObject::eqtilde(Env *env, Value other) {
 
 extern "C" Rust::Status nat_rust_match_string(Env *, uint64_t, uint64_t, uint64_t, bool, Block *, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_string_try_match_string(Env *env, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_string_try_convert(Env *env, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         return nat_llvm_pack(StringObject::try_convert(env, nat_llvm_unpack(argument)));
     },
@@ -2634,45 +2655,12 @@ Value StringObject::rstrip_in_place(Env *env) {
     return trim_string(env, this, TrimSide::Right, true);
 }
 
-// TODO: It is probably more efficient to do the cmp inline so that the
-// entire StringObject does not need to be downcased.
 Value StringObject::casecmp(Env *env, Value other) {
-    other = StringObject::try_convert(env, other);
-    if (other.is_nil())
-        return Value::nil();
-
-    auto other_str = other.as_string_or_raise(env);
-
-    if (is_empty() && other_str->is_empty())
-        return Value::integer(0);
-
-    if (!EncodingObject::compatible(this, other_str))
-        return Value::nil();
-
-    auto str1 = this->downcase(env, Value("ascii"_s));
-    auto str2 = other_str->downcase(env, Value("ascii"_s));
-    return str1->cmp(env, Value(str2));
+    return compare_strings(env, this, other, StringComparison::AsciiCase);
 }
 
 Value StringObject::is_casecmp(Env *env, Value other) {
-    other = StringObject::try_convert(env, other);
-    if (other.is_nil())
-        return Value::nil();
-
-    auto other_str = other.as_string_or_raise(env);
-
-    if (is_empty() && other_str->is_empty())
-        return Value::integer(0);
-
-    if (!EncodingObject::compatible(this, other_str))
-        return Value::nil();
-
-    auto str1 = this->downcase(env, Value("fold"_s));
-    auto str2 = other_str->downcase(env, Value("fold"_s));
-    if (str1->string() == str2->string())
-        return Value::True();
-
-    return Value::False();
+    return compare_strings(env, this, other, StringComparison::FoldCase);
 }
 
 // Keep these tags in sync with string_object.rs.

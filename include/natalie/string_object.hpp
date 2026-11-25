@@ -308,14 +308,7 @@ public:
     Value initialize_copy(Env *, Value);
     Value ltlt(Env *, Value);
 
-    bool eql(Value arg) const {
-        if (!arg.is_string())
-            return false;
-        auto other = arg.as_string();
-        if (!EncodingObject::compatible(this, other))
-            return false;
-        return m_string == other->m_string;
-    }
+    bool eql(Value) const;
 
     StringObject *to_s();
 

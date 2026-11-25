@@ -381,6 +381,9 @@ boundary.
 - Rust validates case conversion options and assembles the result for
   `capitalize`, `upcase`, `downcase`, `swapcase`, and their bang variants.
   The bridge uses Onigmo's encoding-specific case tables.
+- Rust compares String bytes and resolves encoding ties. Reverse comparison
+  callbacks share the fiber's recursion guard. String and Symbol case
+  comparisons share the ASCII traversal and full case folding.
 - Rust parses and intersects character selectors for `String#count`,
   `String#delete`, and `String#squeeze`. It keeps multibyte ranges as
   intervals and compacts output while traversing encoded characters.

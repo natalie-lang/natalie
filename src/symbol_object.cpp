@@ -122,23 +122,12 @@ SymbolObject *SymbolObject::capitalize(Env *env) {
 }
 Value SymbolObject::casecmp(Env *env, Value other) {
     if (!other.is_symbol()) return Value::nil();
-    auto str1 = to_s(env);
-    auto str2 = other.to_s(env);
-    str1 = str1->send(env, "downcase"_s, { "ascii"_s }).as_string();
-    str2 = str2->send(env, "downcase"_s, { "ascii"_s }).as_string();
-    return str1->cmp(env, Value(str2));
+    return to_s(env)->casecmp(env, other.as_symbol()->to_s(env));
 }
 
 Value SymbolObject::is_casecmp(Env *env, Value other) {
     if (!other.is_symbol()) return Value::nil();
-    // other.assert_type(env, Object::Type::Symbol, "Symbol");
-    auto str1 = to_s(env);
-    auto str2 = other.to_s(env);
-    str1 = str1->send(env, "downcase"_s, { "ascii"_s }).as_string();
-    str2 = str2->send(env, "downcase"_s, { "ascii"_s }).as_string();
-    if (str1->string() == str2->string())
-        return Value::True();
-    return Value::False();
+    return to_s(env)->is_casecmp(env, other.as_symbol()->to_s(env));
 }
 
 ProcObject *SymbolObject::to_proc(Env *env) {

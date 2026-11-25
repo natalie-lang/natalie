@@ -5,9 +5,11 @@ use crate::{
     match_data_object::{capture, last_capture, lookup_capture, nat_rust_match_named_count, nat_rust_match_subject, surrounding_capture},
     regexp_object::{is_empty_pattern, match_at_byte_offset, match_at_start, nat_rust_regexp_ascii_compatible, nat_rust_regexp_quote, nat_rust_regexp_quote_character,
         nat_rust_regexp_quote_uses_ascii_bytes, regexp_match, MatchOperation, SearchRegion},
-    instance_variables::allocate, nat_rust_visit_cell, object::nat_rust_value_is_frozen, read_outcome,
+    compare_elements, instance_variables::allocate, nat_rust_visit_cell, object::nat_rust_value_is_frozen,
+    read_outcome, with_comparison, Comparison, RecursionFrame,
     read_value_outcome, write_outcome, write_value_outcome, Block, RubyResult, Status, Value,
 };
+use core::cmp::Ordering;
 use core::ffi::{c_char, c_int, c_void};
 use core::ptr::{addr_of_mut, null_mut};
 
@@ -208,7 +210,7 @@ unsafe extern "C" fn nat_rust_iterate_string(
 }
 
 extern "C" {
-    fn nat_rust_string_try_match_string(env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_string_try_convert(env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_string_compile_match_pattern(env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_string_match_pattern_type_error(env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_string_send_regexp_match(
@@ -228,7 +230,7 @@ fn string_match_pattern(env: *mut c_void, argument: Value, literal: bool, native
         return Ok(argument);
     }
     let mut detail = 0;
-    let status = unsafe { nat_rust_string_try_match_string(env, argument, native_exception, &mut detail) };
+    let status = unsafe { nat_rust_string_try_convert(env, argument, native_exception, &mut detail) };
     let source = read_value_outcome(status, detail)?;
     if source.is_nil() {
         let status = unsafe { nat_rust_string_match_pattern_type_error(env, argument, native_exception, &mut detail) };
@@ -2432,6 +2434,228 @@ fn case_options(operation: StringCase, first: Value, second: Value, count: u8) -
     Ok(first)
 }
 
+// Keep these tags in sync with string_object.cpp.
+#[repr(u8)]
+#[derive(Clone, Copy)]
+#[allow(dead_code)]
+enum StringComparison {
+    Order,
+    Equal,
+    AsciiCase,
+    FoldCase,
+}
+
+extern "C" {
+    fn nat_rust_strings_are_compatible(left: *mut c_void, right: *mut c_void) -> bool;
+    fn nat_rust_string_encoding_index(string: *mut c_void) -> usize;
+    fn nat_rust_check_string_comparison_method(
+        env: *mut c_void, argument: Value, order: bool, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_reverse_comparison_sign(
+        env: *mut c_void, result: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+fn byte_order(left: *const u8, left_len: usize, right: *const u8, right_len: usize) -> Ordering {
+    let length = left_len.min(right_len);
+    if length != 0 {
+        let difference = unsafe { memcmp(left.cast(), right.cast(), length) };
+        if difference != 0 {
+            return difference.cmp(&0);
+        }
+    }
+    left_len.cmp(&right_len)
+}
+
+fn string_byte_order(left: *mut c_void, right: *mut c_void) -> Ordering {
+    unsafe {
+        byte_order(nat_rust_string_bytes(left), nat_rust_string_length(left),
+            nat_rust_string_bytes(right), nat_rust_string_length(right))
+    }
+}
+
+fn ordering_value(order: Ordering) -> Value {
+    match order {
+        Ordering::Less => Value::NEGATIVE_ONE,
+        Ordering::Equal => Value::from_fixnum(0),
+        Ordering::Greater => Value::from_fixnum(1),
+    }
+}
+
+fn ordered_strings(left: *mut c_void, right: *mut c_void) -> Value {
+    let bytes = string_byte_order(left, right);
+    if bytes == Ordering::Equal && !unsafe { nat_rust_strings_are_compatible(left, right) } {
+        let left = unsafe { nat_rust_string_encoding_index(left) };
+        let right = unsafe { nat_rust_string_encoding_index(right) };
+        return ordering_value(left.cmp(&right));
+    }
+    ordering_value(bytes)
+}
+
+/// # Safety
+///
+/// The caller keeps the string and argument alive for the duration of the call.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_string_eql(left: *mut c_void, right: Value) -> bool {
+    if !unsafe { nat_rust_value_is_string(right) } {
+        return false;
+    }
+    let right = right.to_bits() as *mut c_void;
+    string_byte_order(left, right) == Ordering::Equal && unsafe { nat_rust_strings_are_compatible(left, right) }
+}
+
+struct CaseCharacter {
+    bytes: *const u8,
+    width: usize,
+    ascii: Option<u8>,
+}
+
+struct AsciiCaseChars {
+    string: *mut c_void,
+    bytes: *const u8,
+    length: usize,
+    offset: usize,
+    bytewise: bool,
+}
+
+impl AsciiCaseChars {
+    fn new(string: *mut c_void) -> Self {
+        let encoding = unsafe { nat_rust_string_encoding(string) };
+        Self {
+            string,
+            bytes: unsafe { nat_rust_string_bytes(string) },
+            length: unsafe { nat_rust_string_length(string) },
+            offset: 0,
+            bytewise: unsafe { nat_rust_string_case_is_byte_encoding(encoding, true) },
+        }
+    }
+
+    fn next(&mut self) -> Option<CaseCharacter> {
+        if self.offset >= self.length {
+            return None;
+        }
+        let start = self.offset;
+        let bytes = unsafe { self.bytes.add(start) };
+        let ascii = if self.bytewise {
+            self.offset = start.wrapping_add(1);
+            let byte = unsafe { bytes.read() };
+            byte.is_ascii().then_some(byte)
+        } else {
+            let decoded = unsafe { nat_rust_regexp_quote_character(self.string, &mut self.offset) };
+            self.offset = self.offset.max(start.wrapping_add(1)).min(self.length);
+            (decoded >= 0).then_some(decoded as u8)
+        };
+        Some(CaseCharacter { bytes, width: self.offset.wrapping_sub(start), ascii })
+    }
+}
+
+fn ascii_case_order(left: *mut c_void, right: *mut c_void) -> Value {
+    let mut left = AsciiCaseChars::new(left);
+    let mut right = AsciiCaseChars::new(right);
+    loop {
+        let order = match (left.next(), right.next()) {
+            (Some(a), Some(b)) => match (a.ascii, b.ascii) {
+                (Some(a), Some(b)) => a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()),
+                _ => byte_order(a.bytes, a.width, b.bytes, b.width),
+            },
+            (Some(_), None) => return ordering_value(Ordering::Greater),
+            (None, Some(_)) => return ordering_value(Ordering::Less),
+            (None, None) => return ordering_value(Ordering::Equal),
+        };
+        if order != Ordering::Equal {
+            return ordering_value(order);
+        }
+    }
+}
+
+fn reverse_string_comparison(
+    env: *mut c_void, left: Value, right: Value, order: bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_check_string_comparison_method(env, right, order, native_exception, &mut detail) };
+    if !read_value_outcome(status, detail)?.is_truthy() {
+        return Ok(if order { Value::NIL } else { Value::from_bool(false) });
+    }
+    let result = compare_elements(env, native_exception, right, left, if order { Comparison::Order } else { Comparison::Equal })?;
+    if !order {
+        return Ok(Value::from_bool(result.is_truthy()));
+    }
+    if result.is_nil() {
+        return Ok(result);
+    }
+    if let Some(integer) = result.as_fixnum() {
+        return Ok(ordering_value(0.cmp(&integer)));
+    }
+    let status = unsafe { nat_rust_reverse_comparison_sign(env, result, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+/// # Safety
+///
+/// The environment and arguments must stay live across Ruby calls. The
+/// recursion slot belongs to the current fiber and both outcomes are writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_compare_strings(
+    env: *mut c_void, left: *mut c_void, other: Value, operation: StringComparison, slot: *mut *const RecursionFrame,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let left_value = Value::from_bits(left as u64);
+        let order = matches!(operation, StringComparison::Order);
+        let equality = matches!(operation, StringComparison::Equal);
+        let direct_string = unsafe { nat_rust_value_is_string(other) };
+        if equality && direct_string {
+            return Ok(Value::from_bool(unsafe { nat_rust_string_eql(left, other) }));
+        }
+        let mut detail = 0;
+        if (order || equality) && !direct_string {
+            return unsafe {
+                with_comparison(slot, left, other.to_bits() as *mut c_void, if order { Comparison::Order } else { Comparison::Equal },
+                    |recursive| {
+                        if recursive {
+                            return Ok(if order { Value::NIL } else { Value::from_bool(false) });
+                        }
+                        if order {
+                            let status = nat_rust_string_try_convert(env, other, native_exception, &mut detail);
+                            let converted = read_value_outcome(status, detail)?;
+                            if !converted.is_nil() {
+                                return Ok(ordered_strings(left, converted.to_bits() as *mut c_void));
+                            }
+                        }
+                        reverse_string_comparison(env, left_value, other, order, native_exception)
+                    })
+            };
+        }
+        let right = if direct_string {
+            other
+        } else {
+            let status = unsafe { nat_rust_string_try_convert(env, other, native_exception, &mut detail) };
+            read_value_outcome(status, detail)?
+        };
+        if right.is_nil() {
+            return Ok(Value::NIL);
+        }
+        let right = right.to_bits() as *mut c_void;
+        if order {
+            return Ok(ordered_strings(left, right));
+        }
+        if !unsafe { nat_rust_strings_are_compatible(left, right) } {
+            return Ok(Value::NIL);
+        }
+        if matches!(operation, StringComparison::AsciiCase) {
+            return Ok(ascii_case_order(left, right));
+        }
+        if unsafe { nat_rust_string_length(left) == 0 && nat_rust_string_length(right) == 0 } {
+            return Ok(Value::from_bool(true));
+        }
+        let left = convert_string_case(env, left, StringCase::Lower, CASE_FOLD, false, native_exception)?;
+        let right = convert_string_case(env, right, StringCase::Lower, CASE_FOLD, false, native_exception)?;
+        let equal = string_byte_order(left.to_bits() as *mut c_void, right.to_bits() as *mut c_void) == Ordering::Equal;
+        Ok(Value::from_bool(equal))
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
 fn map_ascii_case(byte: u8, operation: StringCase) -> u8 {
     match operation {
         StringCase::Upper | StringCase::Title => byte.to_ascii_uppercase(),
@@ -2459,65 +2683,72 @@ unsafe extern "C" fn nat_rust_convert_string_case(
                 return read_value_outcome(status, detail);
             }
         };
-        if inplace {
-            let status = unsafe { nat_rust_prepare_string_trim(env, string, false, true, native_exception, &mut detail) };
-            read_outcome(status, detail)?;
-        }
-        let status = unsafe { nat_rust_prepare_string_trim(env, string, true, false, native_exception, &mut detail) };
-        read_outcome(status, detail)?;
-        let length = unsafe { nat_rust_string_length(string) };
-        let encoding = unsafe { nat_rust_string_encoding(string) };
-        let simple = matches!(operation, StringCase::Upper | StringCase::Lower);
-        let bytewise = (flags == 0 && unsafe { nat_rust_string_case_is_byte_encoding(encoding, false) })
-            || (flags == CASE_ASCII && simple && unsafe { nat_rust_string_case_is_byte_encoding(encoding, true) });
-        let mut position = 0;
-        let mut run_start = 0;
-        let mut output = Value::NIL;
-        let mut mapped = [0u8; 32];
-        while position < length {
-            let start = position;
-            let operation = if start != 0 && matches!(operation, StringCase::Title) { StringCase::Lower } else { operation };
-            let mapped_len = if bytewise {
-                let byte = unsafe { nat_rust_string_bytes(string).add(start).read() };
-                mapped[0] = map_ascii_case(byte, operation);
-                position = position.wrapping_add(1);
-                1
-            } else {
-                let status = unsafe {
-                    nat_rust_map_string_case_character(env, string, &mut position, operation, flags,
-                        mapped.as_mut_ptr(), mapped.len(), native_exception, &mut detail)
-                };
-                read_outcome(status, detail)? as usize
-            };
-            if mapped_len == position.wrapping_sub(start) && unsafe {
-                memcmp(nat_rust_string_bytes(string).add(start).cast(), mapped.as_ptr().cast(), mapped_len) == 0
-            } {
-                continue;
-            }
-            if output.is_nil() {
-                output = allocate_sized_string(0, encoding, native_exception)?.0;
-            }
-            let destination = output.to_bits() as *mut c_void;
-            append_string_span(env, destination, string, run_start, start.wrapping_sub(run_start), native_exception)?;
-            joined_string_size(env, unsafe { nat_rust_string_length(destination) }, mapped_len, native_exception)?;
-            let status = unsafe {
-                nat_rust_append_string_bytes(destination, mapped.as_ptr(), mapped_len, native_exception, &mut detail)
-            };
-            read_outcome(status, detail)?;
-            run_start = position;
-        }
-        if output.is_nil() {
-            return if inplace { Ok(Value::NIL) } else { copy_string_span(string, 0, length, native_exception) };
-        }
-        let destination = output.to_bits() as *mut c_void;
-        append_string_span(env, destination, string, run_start, length.wrapping_sub(run_start), native_exception)?;
-        if inplace {
-            let status = unsafe { nat_rust_replace_string_contents(env, string, destination, native_exception, &mut detail) };
-            return read_value_outcome(status, detail);
-        }
-        Ok(output)
+        convert_string_case(env, string, operation, flags, inplace, native_exception)
     })();
     unsafe { write_value_outcome(outcome, payload) }
+}
+
+fn convert_string_case(
+    env: *mut c_void, string: *mut c_void, operation: StringCase, flags: u8, inplace: bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let mut detail = 0;
+    if inplace {
+        let status = unsafe { nat_rust_prepare_string_trim(env, string, false, true, native_exception, &mut detail) };
+        read_outcome(status, detail)?;
+    }
+    let status = unsafe { nat_rust_prepare_string_trim(env, string, true, false, native_exception, &mut detail) };
+    read_outcome(status, detail)?;
+    let length = unsafe { nat_rust_string_length(string) };
+    let encoding = unsafe { nat_rust_string_encoding(string) };
+    let simple = matches!(operation, StringCase::Upper | StringCase::Lower);
+    let bytewise = (flags == 0 && unsafe { nat_rust_string_case_is_byte_encoding(encoding, false) })
+        || (flags == CASE_ASCII && simple && unsafe { nat_rust_string_case_is_byte_encoding(encoding, true) });
+    let mut position = 0;
+    let mut run_start = 0;
+    let mut output = Value::NIL;
+    let mut mapped = [0u8; 32];
+    while position < length {
+        let start = position;
+        let operation = if start != 0 && matches!(operation, StringCase::Title) { StringCase::Lower } else { operation };
+        let mapped_len = if bytewise {
+            let byte = unsafe { nat_rust_string_bytes(string).add(start).read() };
+            mapped[0] = map_ascii_case(byte, operation);
+            position = position.wrapping_add(1);
+            1
+        } else {
+            let status = unsafe {
+                nat_rust_map_string_case_character(env, string, &mut position, operation, flags,
+                    mapped.as_mut_ptr(), mapped.len(), native_exception, &mut detail)
+            };
+            read_outcome(status, detail)? as usize
+        };
+        if mapped_len == position.wrapping_sub(start) && unsafe {
+            memcmp(nat_rust_string_bytes(string).add(start).cast(), mapped.as_ptr().cast(), mapped_len) == 0
+        } {
+            continue;
+        }
+        if output.is_nil() {
+            output = allocate_sized_string(0, encoding, native_exception)?.0;
+        }
+        let destination = output.to_bits() as *mut c_void;
+        append_string_span(env, destination, string, run_start, start.wrapping_sub(run_start), native_exception)?;
+        joined_string_size(env, unsafe { nat_rust_string_length(destination) }, mapped_len, native_exception)?;
+        let status = unsafe {
+            nat_rust_append_string_bytes(destination, mapped.as_ptr(), mapped_len, native_exception, &mut detail)
+        };
+        read_outcome(status, detail)?;
+        run_start = position;
+    }
+    if output.is_nil() {
+        return if inplace { Ok(Value::NIL) } else { copy_string_span(string, 0, length, native_exception) };
+    }
+    let destination = output.to_bits() as *mut c_void;
+    append_string_span(env, destination, string, run_start, length.wrapping_sub(run_start), native_exception)?;
+    if inplace {
+        let status = unsafe { nat_rust_replace_string_contents(env, string, destination, native_exception, &mut detail) };
+        return read_value_outcome(status, detail);
+    }
+    Ok(output)
 }
 
 // Keep these tags in sync with string_object.cpp.
