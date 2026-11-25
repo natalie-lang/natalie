@@ -119,9 +119,7 @@ public:
     bool eqeqeq(Env *, Value);
     Value tilde(Env *);
 
-    bool is_fixed_encoding() const {
-        return options() & RegexOpts::FixedEncoding;
-    }
+    bool is_fixed_encoding() const;
 
     bool has_match(Env *env, Value, Optional<Value>);
     Value initialize(Env *, Value, Optional<Value>);

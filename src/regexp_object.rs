@@ -257,6 +257,10 @@ impl RegexpState {
     fn empty() -> Self {
         Self { compiled: null_mut(), pattern: core::ptr::null(), options: -1 }
     }
+
+    fn has_fixed_encoding(&self) -> bool {
+        !self.compiled.is_null() && self.options & FIXED_ENCODING != 0
+    }
 }
 
 impl Drop for RegexpState {
@@ -347,7 +351,7 @@ fn copy_inputs(
     let owner = regexp.to_bits() as *const c_void;
     let state = unsafe { nat_rust_regexp_state(owner) };
     let (pattern, flags) = unsafe { ((*state).pattern.cast_mut(), (*state).options) };
-    let encoding = unsafe { nat_rust_regexp_encoding(owner) };
+    let encoding = regexp_encoding(unsafe { &*state });
     // Retain the original preparation encoding for searches that recompile
     // an unfixed pattern against a different subject encoding.
     Ok((pattern, flags, encoding))
@@ -502,6 +506,66 @@ unsafe extern "C" fn nat_rust_regexp_options(state: *const RegexpState) -> c_int
     unsafe { (*state).options }
 }
 
+fn regexp_encoding(state: &RegexpState) -> *mut c_void {
+    if state.compiled.is_null() {
+        return unsafe { nat_rust_regexp_ascii_encoding(true) };
+    }
+    let encoding = unsafe { nat_rust_onig_to_ruby_encoding(onig_get_encoding(state.compiled)) };
+    if state.has_fixed_encoding() && encoding == unsafe { nat_rust_regexp_ascii_encoding(false) } {
+        // Onigmo uses its single-byte ASCII engine for binary regexps.
+        let binary = unsafe { nat_rust_regexp_ascii_encoding(true) };
+        if unsafe { nat_rust_string_encoding(state.pattern.cast_mut()) } == binary {
+            return binary;
+        }
+    }
+    encoding
+}
+
+/// # Safety
+///
+/// The state belongs to a live regexp.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_regexp_encoding(state: *const RegexpState) -> *mut c_void {
+    regexp_encoding(unsafe { &*state })
+}
+
+/// # Safety
+///
+/// The state belongs to a live regexp.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_regexp_fixed_encoding(state: *const RegexpState) -> bool {
+    unsafe { (*state).has_fixed_encoding() }
+}
+
+/// # Safety
+///
+/// The owner and state refer to the same live regexp, and the environment
+/// and outcome slots are valid.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_regexp_source(
+    env: *mut c_void, owner: *const c_void, state: *const RegexpState,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let state = unsafe { &*state };
+        if state.compiled.is_null() {
+            return pattern_error(env, null_mut(), PatternError::Uninitialized, native_exception);
+        }
+        let pattern = state.pattern.cast_mut();
+        let encoding = regexp_encoding(state);
+        let mut detail = 0;
+        let status = unsafe {
+            nat_rust_regexp_text(
+                nat_rust_string_bytes(pattern), nat_rust_string_length(pattern), encoding, native_exception, &mut detail,
+            )
+        };
+        // The frozen pattern owns the bytes until the new String has copied them.
+        core::hint::black_box(owner);
+        read_value_outcome(status, detail)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
 /// # Safety
 ///
 /// The owners and both inline states refer to live regexps.
@@ -518,7 +582,7 @@ unsafe extern "C" fn nat_rust_regexp_equal(
     }
     // Encoding and all Ruby options except /n participate in equality.
     if (left_state.options ^ right_state.options) & !NO_ENCODING != 0
-        || unsafe { nat_rust_regexp_encoding(left) != nat_rust_regexp_encoding(right) }
+        || regexp_encoding(left_state) != regexp_encoding(right_state)
     {
         return false;
     }
@@ -655,7 +719,7 @@ unsafe extern "C" fn nat_rust_regexp_captures(
         } else {
             let count = unsafe { onig_number_of_names(compiled) } as usize;
             let (_, names) = ArrayHandle::create(count, native_exception)?;
-            (names, unsafe { nat_rust_regexp_encoding(owner) })
+            (names, regexp_encoding(unsafe { &*state }))
         };
         let mut table = CaptureTable { env, destination, encoding, grouped, native_exception, outcome: Ok(0) };
         unsafe { onig_foreach_name(compiled, collect_capture_name, (&mut table as *mut CaptureTable).cast()) };
@@ -760,7 +824,7 @@ fn union_part(
     check_initialized(env, regexp, native_exception)?;
     let owner = regexp.to_bits() as *const c_void;
     let state = unsafe { nat_rust_regexp_state(owner) };
-    let encoding = unsafe { nat_rust_regexp_encoding(owner) };
+    let encoding = regexp_encoding(unsafe { &*state });
     let fixed = unsafe { (*state).options & FIXED_ENCODING != 0 };
     let status = unsafe { nat_rust_render_regexp(env, state, encoding, false, native_exception, &mut detail) };
     core::hint::black_box(regexp);
@@ -1062,7 +1126,7 @@ fn search_region(
     }
     let mut temporary = RegexpState::empty();
     let compiled = if flags & FIXED_ENCODING == 0
-        && unsafe { nat_rust_string_encoding(string) != nat_rust_regexp_encoding(owner) }
+        && unsafe { nat_rust_string_encoding(string) != regexp_encoding(&*state) }
     {
         let mut detail = 0;
         let status = unsafe {
@@ -1148,6 +1212,8 @@ extern "C" {
     fn memcmp(left: *const c_void, right: *const c_void, length: usize) -> c_int;
     fn memcpy(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
     fn onig_free(compiled: *mut c_void);
+    fn onig_get_encoding(compiled: *const c_void) -> *const c_void;
+    fn nat_rust_onig_to_ruby_encoding(encoding: *const c_void) -> *mut c_void;
     fn onig_search(
         regexp: *mut c_void, bytes: *const u8, end: *const u8, start: *const u8, range: *const u8,
         region: *mut c_void, options: c_uint,
@@ -1168,7 +1234,6 @@ extern "C" {
         visitor: unsafe extern "C" fn(*const u8, *const u8, c_int, *const c_int, *mut c_void, *mut c_void) -> c_int,
         data: *mut c_void,
     ) -> c_int;
-    fn nat_rust_regexp_encoding(owner: *const c_void) -> *mut c_void;
     fn nat_rust_regexp_text(
         bytes: *const u8, length: usize, encoding: *mut c_void,
         native_exception: *mut c_void, payload: *mut u64,

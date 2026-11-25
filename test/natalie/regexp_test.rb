@@ -35,6 +35,21 @@ describe 'regexp' do
     end
   end
 
+  describe 'regexp source encoding' do
+    it 'reports the compiled encoding on source copies' do
+      original = /abc/e
+      original.source.encoding.should == Encoding::EUC_JP
+      Regexp.new(original).source.encoding.should == Encoding::EUC_JP
+      Regexp.new('abc'.b).source.encoding.should == Encoding::US_ASCII
+    end
+
+    it 'reports binary encoding and no fixed flag for an uninitialized regexp' do
+      regexp = Regexp.allocate
+      regexp.encoding.should == Encoding::BINARY
+      regexp.fixed_encoding?.should == false
+    end
+  end
+
   describe 'regexp union and conversion' do
     it 'preserves empty alternatives at the start and end' do
       union = Regexp.union('', 'a', '')

@@ -224,9 +224,7 @@ describe :regexp_new_string, shared: true do
     end
 
     it "returns a Regexp with source String having US-ASCII encoding if only 7-bit ASCII characters are present regardless of the input String's encoding" do
-      NATFIXME "returns a Regexp with source String having US-ASCII encoding if only 7-bit ASCII characters are present regardless of the input String's encoding", exception: SpecFailedException do
-        Regexp.send(@method, "abc").source.encoding.should == Encoding::US_ASCII
-      end
+      Regexp.send(@method, "abc").source.encoding.should == Encoding::US_ASCII
     end
 
     it "returns a Regexp with US-ASCII encoding if UTF-8 escape sequences using only 7-bit ASCII are present" do
@@ -234,9 +232,7 @@ describe :regexp_new_string, shared: true do
     end
 
     it "returns a Regexp with source String having US-ASCII encoding if UTF-8 escape sequences using only 7-bit ASCII are present" do
-      NATFIXME "returns a Regexp with source String having US-ASCII encoding if UTF-8 escape sequences using only 7-bit ASCII are present", exception: SpecFailedException do
-        Regexp.send(@method, "\u{61}").source.encoding.should == Encoding::US_ASCII
-      end
+      Regexp.send(@method, "\u{61}").source.encoding.should == Encoding::US_ASCII
     end
 
     it "returns a Regexp with UTF-8 encoding if any UTF-8 escape sequences outside 7-bit ASCII are present" do
