@@ -90,9 +90,6 @@ public:
         return m_double > 0.0;
     };
 
-    // NOTE: even though this is a predicate method with a ? suffix, it returns an 1, -1, or nil.
-    Value is_infinite(Env *) const;
-
     bool is_positive_infinity() const {
         return is_infinity() && m_double > 0;
     }
@@ -124,10 +121,8 @@ public:
     static Rust::Status gt_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status gte_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
-    Value abs(Env *) const;
     Value add(Env *, Value);
     static Rust::Status add_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    Value arg(Env *);
     Value ceil(Env *, Optional<Value>);
     Value cmp(Env *, Value);
     Value coerce(Env *, Value);
@@ -140,26 +135,30 @@ public:
     Value mul(Env *, Value);
     static Rust::Status mul_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value numerator(Env *) const;
-    Value next_float(Env *) const;
     Value pow(Env *, Value);
-    Value prev_float(Env *) const;
     Value round(Env *, Optional<Value>);
     Value sub(Env *, Value);
     static Rust::Status sub_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    Value to_f() const { return new FloatObject { *this }; }
     Value to_i(Env *) const;
     Value to_r(Env *) const;
     Value to_s() const;
     Value to_marshal_string() const;
     Value truncate(Env *, Optional<Value>);
 
-    Value uminus() const {
-        return FloatObject::create(-m_double);
-    }
-
-    Value uplus() const {
-        return FloatObject::create(m_double);
-    }
+    static Rust::Status to_f_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status uplus_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status uminus_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status abs_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status arg_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status next_float_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status prev_float_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status is_finite_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status is_infinite_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status is_nan_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status is_negative_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status is_positive_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status is_zero_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status to_i_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     static void build_constants(Env *env, ClassObject *klass) {
         klass->const_set("DIG"_s, FloatObject::create(double { DBL_DIG }));

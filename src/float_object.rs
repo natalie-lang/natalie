@@ -424,3 +424,108 @@ unsafe extern "C" fn nat_rust_compare_float(
 ) -> Status {
     unsafe { write_value_outcome(compare_float(env, left, right, comparison, native_exception), payload) }
 }
+
+// Keep the ABI tags in sync with float_object.cpp.
+#[repr(u8)]
+#[allow(dead_code)]
+enum FloatUnary {
+    Identity,
+    Negate,
+    Absolute,
+    Argument,
+    Next,
+    Previous,
+    Finite,
+    Infinite,
+    Nan,
+    Negative,
+    Positive,
+    Zero,
+    ToInteger,
+}
+
+extern "C" {
+    fn nat_rust_float_argument_pi(native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_box_integral_float(number: f64, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_float_integer_error(env: *mut c_void, text: *const c_char, native_exception: *mut c_void, payload: *mut u64) -> Status;
+}
+
+fn float_to_integer(env: *mut c_void, number: f64, native_exception: *mut c_void) -> RubyResult<Value> {
+    // The signed fixnum range is [-2^62, 2^62). Use a strict upper bound
+    // because converting the greatest fixnum to f64 rounds it up to 2^62.
+    const FIXNUM_BOUND: f64 = (1u64 << 62) as f64;
+    if number >= -FIXNUM_BOUND && number < FIXNUM_BOUND {
+        return Ok(Value::from_fixnum(number as i64));
+    }
+
+    let mut detail = 0;
+    let status = if number.is_finite() {
+        // At these magnitudes every finite f64 represents an integer.
+        unsafe { nat_rust_box_integral_float(number, native_exception, &mut detail) }
+    } else {
+        let text = special_float_text(number, FloatFormat::Display);
+        let Some(text) = text else { unsafe { abort() } };
+        unsafe { nat_rust_float_integer_error(env, text.as_ptr(), native_exception, &mut detail) }
+    };
+    read_value_outcome(status, detail)
+}
+
+fn float_unary(
+    env: *mut c_void, receiver: Value, operation: FloatUnary, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let Some(number) = float_operand(receiver) else { unsafe { abort() } };
+    match operation {
+        FloatUnary::Identity => Ok(receiver),
+        FloatUnary::Negate => box_float(-number, native_exception),
+        FloatUnary::Absolute => box_float(number.abs(), native_exception),
+        FloatUnary::Next => box_float(number.next_up(), native_exception),
+        FloatUnary::Previous => box_float(number.next_down(), native_exception),
+        FloatUnary::Finite => Ok(Value::from_bool(number.is_finite())),
+        FloatUnary::Infinite => {
+            let result = if number.is_infinite() {
+                Value::from_fixnum(if number.is_sign_negative() { -1 } else { 1 })
+            } else {
+                Value::NIL
+            };
+            Ok(result)
+        }
+        FloatUnary::Nan => Ok(Value::from_bool(number.is_nan())),
+        FloatUnary::Negative => Ok(Value::from_bool(number < 0.0)),
+        FloatUnary::Positive => Ok(Value::from_bool(number > 0.0)),
+        FloatUnary::Zero => Ok(Value::from_bool(number == 0.0)),
+        FloatUnary::ToInteger => float_to_integer(env, number, native_exception),
+        FloatUnary::Argument => {
+            if number.is_nan() {
+                return Ok(receiver);
+            }
+            if !number.is_sign_negative() {
+                return Ok(Value::from_fixnum(0));
+            }
+
+            let mut detail = 0;
+            let status = unsafe { nat_rust_float_argument_pi(native_exception, &mut detail) };
+            read_value_outcome(status, detail)
+        }
+    }
+}
+
+/// # Safety
+///
+/// The environment and Float receiver must remain live. The operation must
+/// be a valid tag and both outcome slots must be writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_float_unary(
+    env: *mut c_void, receiver: Value, operation: FloatUnary, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(float_unary(env, receiver, operation, native_exception), payload) }
+}
+
+/// # Safety
+///
+/// The environment must be live and both outcome slots must be writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_float_to_integer(
+    env: *mut c_void, number: f64, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(float_to_integer(env, number, native_exception), payload) }
+}

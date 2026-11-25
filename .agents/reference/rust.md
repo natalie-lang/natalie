@@ -512,6 +512,10 @@ boundary.
 - Float comparisons share the checked coercion and operator-send paths.
   Rust compares Float and fixnum operands directly, and the native bignum
   backend compares the exact integral part of a Float against a bignum.
+- Rust handles Float predicates, unary operators, adjacent-value stepping,
+  and integer conversion. Finite values in fixnum range truncate directly
+  to tagged Integers. The native bignum backend converts larger values
+  without narrowing them to a machine integer first.
 - String character counts, regexp starting positions, and MatchData
   character spans share the Rust traversal of encoding boundaries. The
   native encoding objects still decode each character.

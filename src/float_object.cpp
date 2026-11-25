@@ -12,16 +12,6 @@ Value f_to_i_or_bigint(double value) {
     return Integer(value);
 }
 
-Value FloatObject::is_infinite(Env *env) const {
-    if (is_positive_infinity()) {
-        return Value::integer(1);
-    } else if (is_negative_infinity()) {
-        return Value::integer(-1);
-    } else {
-        return Value::nil();
-    }
-}
-
 #define ROUNDING_OPERATION(name, libm_name)                              \
     Value FloatObject::name(Env *env, Optional<Value> precision_arg) {   \
         nat_int_t precision = 0;                                         \
@@ -104,20 +94,29 @@ Value FloatObject::denominator(Env *env) const {
 
 Value FloatObject::numerator(Env *env) const {
     if (!is_finite()) {
-        return to_f();
+        return const_cast<FloatObject *>(this);
     }
     return to_r(env).as_rational()->numerator(env);
 }
 
+extern "C" Rust::Status nat_rust_float_to_integer(Env *, double, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_float_integer_error(Env *env, const char *text, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        env->raise("FloatDomainError", "{}", text);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_box_integral_float(double number, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(Integer(BigInt(number))); }, native_exception, payload);
+}
+
 Value FloatObject::to_i(Env *env) const {
-    if (is_nan()) env->raise("FloatDomainError", "NaN");
-    if (is_infinity()) {
-        env->raise("FloatDomainError", to_s().as_string()->string());
-    }
-    double num = m_double;
-    if (num > 0.0) num = ::floor(num);
-    if (num < 0.0) num = ::ceil(num);
-    return f_to_i_or_bigint(num);
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_float_to_integer(env, m_double, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value FloatObject::to_r(Env *env) const {
@@ -269,26 +268,57 @@ Value FloatObject::pow(Env *env, Value rhs) {
     return FloatObject::create(::pow(base, exponent));
 }
 
-Value FloatObject::abs(Env *env) const {
-    return FloatObject::create(fabs(m_double));
+// Keep these tags in sync with float_object.rs.
+enum class FloatUnary : uint8_t {
+    Identity,
+    Negate,
+    Absolute,
+    Argument,
+    Next,
+    Previous,
+    Finite,
+    Infinite,
+    Nan,
+    Negative,
+    Positive,
+    Zero,
+    ToInteger,
+};
+
+extern "C" Rust::Status nat_rust_float_unary(Env *, uint64_t, FloatUnary, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_float_argument_pi(std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(fetch_nested_const({ "Math"_s, "PI"_s }));
+    },
+        native_exception, payload);
 }
 
-Value FloatObject::next_float(Env *env) const {
-    return FloatObject::create(::nextafter(to_double(), HUGE_VAL));
-}
-
-Value FloatObject::prev_float(Env *env) const {
-    return FloatObject::create(::nextafter(to_double(), -HUGE_VAL));
-}
-
-Value FloatObject::arg(Env *env) {
-    if (is_nan()) return this;
-    if (!signbit(m_double)) {
-        return Value::integer(0);
-    } else {
-        return fetch_nested_const({ "Math"_s, "PI"_s });
+#define NAT_DEFINE_FLOAT_UNARY_METHOD(name, operation)                                                                                                       \
+    Rust::Status FloatObject::name##_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept { \
+        return Rust::capture_status([&] {                                                                                                                    \
+            args.ensure_argc_is(env, 0);                                                                                                                     \
+            return nat_rust_float_unary(env, nat_llvm_pack(self), FloatUnary::operation, native_exception, payload);                                         \
+        },                                                                                                                                                   \
+            native_exception, payload);                                                                                                                      \
     }
-}
+
+NAT_DEFINE_FLOAT_UNARY_METHOD(to_f, Identity)
+NAT_DEFINE_FLOAT_UNARY_METHOD(uplus, Identity)
+NAT_DEFINE_FLOAT_UNARY_METHOD(uminus, Negate)
+NAT_DEFINE_FLOAT_UNARY_METHOD(abs, Absolute)
+NAT_DEFINE_FLOAT_UNARY_METHOD(arg, Argument)
+NAT_DEFINE_FLOAT_UNARY_METHOD(next_float, Next)
+NAT_DEFINE_FLOAT_UNARY_METHOD(prev_float, Previous)
+NAT_DEFINE_FLOAT_UNARY_METHOD(is_finite, Finite)
+NAT_DEFINE_FLOAT_UNARY_METHOD(is_infinite, Infinite)
+NAT_DEFINE_FLOAT_UNARY_METHOD(is_nan, Nan)
+NAT_DEFINE_FLOAT_UNARY_METHOD(is_negative, Negative)
+NAT_DEFINE_FLOAT_UNARY_METHOD(is_positive, Positive)
+NAT_DEFINE_FLOAT_UNARY_METHOD(is_zero, Zero)
+NAT_DEFINE_FLOAT_UNARY_METHOD(to_i, ToInteger)
+
+#undef NAT_DEFINE_FLOAT_UNARY_METHOD
 
 // Keep these tags in sync with float_object.rs.
 enum class FloatComparison : uint8_t {

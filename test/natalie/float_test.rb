@@ -96,6 +96,28 @@ describe 'float' do
     end
   end
 
+  describe 'unary conversion' do
+    it 'preserves the NaN receiver for identity operations' do
+      value = Float::NAN
+      value.to_f.should equal(value)
+      value.send(:+@).should equal(value)
+    end
+
+    it 'truncates huge Floats to exact Integers' do
+      largest = ((1 << 53) - 1) << 971
+      Float::MAX.to_i.should == largest
+      (-Float::MAX).to_int.should == -largest
+      (2.0**62).to_i.should == 2**62
+      (-2.0**62).to_i.should == -(2**62)
+    end
+
+    it 'reports the non-finite value when integer conversion fails' do
+      -> { Float::NAN.to_i }.should raise_error(FloatDomainError, 'NaN')
+      -> { Float::INFINITY.to_i }.should raise_error(FloatDomainError, 'Infinity')
+      -> { (-Float::INFINITY).to_int }.should raise_error(FloatDomainError, '-Infinity')
+    end
+  end
+
   describe 'Float()' do
     ruby_version_is ''...'3.4' do
       it 'cannot parse 10.' do
