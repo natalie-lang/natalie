@@ -544,6 +544,9 @@ boundary.
   arithmetic for fixnums and dispatch to the native bignum backend for
   wider results. Mixed Float operations and coerced operands use checked
   Rust dispatch. Successor and predecessor reuse the Integer iteration step.
+- Integer equality and ordering share exact mixed-numeric comparison with
+  Float. For other operands, equality reverses the call and ordering
+  dispatches on both values returned by `coerce`.
 - String character counts, regexp starting positions, and MatchData
   character spans share the Rust traversal of encoding boundaries. The
   native encoding objects still decode each character.

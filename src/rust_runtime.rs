@@ -228,6 +228,47 @@ fn read_value_outcome(status: Status, payload: u64) -> RubyResult<Value> {
     read_outcome(status, payload).map(Value::from_bits)
 }
 
+// Keep the ABI tags in sync with rust_runtime.hpp.
+#[repr(u8)]
+#[derive(Clone, Copy)]
+#[allow(dead_code)]
+pub(crate) enum NumericComparison {
+    Equal,
+    Eql,
+    Order,
+    Less,
+    LessOrEqual,
+    Greater,
+    GreaterOrEqual,
+}
+
+impl NumericComparison {
+    pub(crate) fn method(self) -> &'static CStr {
+        match self {
+            Self::Equal => c"==",
+            Self::Eql => c"eql?",
+            Self::Order => c"<=>",
+            Self::Less => c"<",
+            Self::LessOrEqual => c"<=",
+            Self::Greater => c">",
+            Self::GreaterOrEqual => c">=",
+        }
+    }
+
+    pub(crate) fn result(self, order: Option<core::cmp::Ordering>) -> Value {
+        use core::cmp::Ordering;
+
+        match self {
+            Self::Order => order.map_or(Value::NIL, |order| Value::from_fixnum(order as i64)),
+            Self::Equal | Self::Eql => Value::from_bool(order == Some(Ordering::Equal)),
+            Self::Less => Value::from_bool(order == Some(Ordering::Less)),
+            Self::Greater => Value::from_bool(order == Some(Ordering::Greater)),
+            Self::LessOrEqual => Value::from_bool(matches!(order, Some(Ordering::Less | Ordering::Equal))),
+            Self::GreaterOrEqual => Value::from_bool(matches!(order, Some(Ordering::Greater | Ordering::Equal))),
+        }
+    }
+}
+
 pub(crate) fn send_operation(
     env: *mut c_void, left: Value, method: &CStr, right: Value, native_exception: *mut c_void,
 ) -> RubyResult<Value> {

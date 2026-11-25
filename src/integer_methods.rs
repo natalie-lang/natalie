@@ -1,7 +1,7 @@
 use crate::{
     arithmetic_sequence_object::finite_float_count, coerce_operands, send_operation,
-    float_object::{box_float, float_domain_error, float_operand, float_to_integer, numeric_float},
-    read_outcome, read_value_outcome, write_value_outcome, Block, RubyResult, Status, Value,
+    float_object::{box_float, compare_float_and_integer, float_domain_error, float_operand, float_to_integer, numeric_float},
+    read_outcome, read_value_outcome, write_value_outcome, Block, NumericComparison, RubyResult, Status, Value,
 };
 use core::cmp::Ordering;
 use core::ffi::{c_char, c_void, CStr};
@@ -27,7 +27,7 @@ extern "C" {
     fn ceil(value: f64) -> f64;
     fn abort() -> !;
     fn nat_rust_value_is_integer(value: Value) -> bool;
-    fn nat_rust_compare_iteration_integers(left: Value, right: Value) -> i32;
+    fn nat_rust_compare_integers(left: Value, right: Value) -> i32;
     fn nat_rust_offset_iteration_integer(value: Value, offset: i32, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_count_iteration_integers(low: Value, high: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_integer_iteration_rational_limit(
@@ -96,7 +96,7 @@ fn compare_integers(left: Value, right: Value) -> Ordering {
     if let (Some(left), Some(right)) = (left.as_fixnum(), right.as_fixnum()) {
         return left.cmp(&right);
     }
-    unsafe { nat_rust_compare_iteration_integers(left, right) }.cmp(&0)
+    unsafe { nat_rust_compare_integers(left, right) }.cmp(&0)
 }
 
 fn step_integer(current: Value, offset: i32, native_exception: *mut c_void) -> RubyResult<Value> {
@@ -535,4 +535,54 @@ unsafe extern "C" fn nat_rust_integer_arithmetic(
     env: *mut c_void, left: Value, right: Value, operation: IntegerArithmetic, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     unsafe { write_value_outcome(integer_arithmetic(env, left, right, operation, native_exception), payload) }
+}
+
+extern "C" {
+    fn nat_rust_coerce_integer_comparison(
+        env: *mut c_void, left: *mut Value, right: *mut Value, coerced: *mut bool, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_integer_comparison_error(
+        env: *mut c_void, right: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+fn compare_integer(
+    env: *mut c_void, mut left: Value, mut right: Value, comparison: NumericComparison, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    if is_integer(right) {
+        return Ok(comparison.result(Some(compare_integers(left, right))));
+    }
+    if let Some(number) = float_operand(right) {
+        let order = compare_float_and_integer(number, left, native_exception)?.map(Ordering::reverse);
+        return Ok(comparison.result(order));
+    }
+    if matches!(comparison, NumericComparison::Equal) {
+        let equal = send_operation(env, right, comparison.method(), left, native_exception)?;
+        return Ok(Value::from_bool(equal.is_truthy()));
+    }
+
+    let mut coerced = false;
+    let mut detail = 0;
+    let status = unsafe { nat_rust_coerce_integer_comparison(env, &mut left, &mut right, &mut coerced, native_exception, &mut detail) };
+    read_outcome(status, detail)?;
+    if coerced {
+        return send_operation(env, left, comparison.method(), right, native_exception);
+    }
+    if matches!(comparison, NumericComparison::Order) {
+        return Ok(Value::NIL);
+    }
+
+    let status = unsafe { nat_rust_integer_comparison_error(env, right, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+/// # Safety
+///
+/// The receiver must be a live Integer. The environment and operand must
+/// remain live through dispatch, with a valid tag and writable outcome slots.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_compare_integer(
+    env: *mut c_void, left: Value, right: Value, comparison: NumericComparison, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(compare_integer(env, left, right, comparison, native_exception), payload) }
 }

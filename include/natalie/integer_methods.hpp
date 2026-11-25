@@ -76,6 +76,7 @@ public:
     static Value powmod(Env *, Integer, Integer, Integer);
     static Value powmod(Env *, Integer, Value, Optional<Value>);
     static Value cmp(Env *, Integer, Value);
+    static Rust::Status cmp_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status times_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status upto_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status downto_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
@@ -104,11 +105,11 @@ public:
     static Value ref(Env *, Integer, Value, Optional<Value>);
 
     static bool neq(Env *env, Value self, Value other) { return self.send(env, "=="_s, { other }).is_falsey(); }
-    static bool eq(Env *, Integer, Value);
-    static bool lt(Env *, Integer, Value);
-    static bool lte(Env *, Integer, Value);
-    static bool gt(Env *, Integer, Value);
-    static bool gte(Env *, Integer, Value);
+    static Rust::Status eq_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status lt_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status lte_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status gt_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status gte_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static bool is_bignum(const Integer self) { return self.is_bignum(); }
     static bool is_fixnum(const Integer self) { return self.is_fixnum(); }
 

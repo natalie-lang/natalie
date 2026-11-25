@@ -394,18 +394,7 @@ NAT_DEFINE_FLOAT_UNARY_METHOD(denominator, Denominator)
 
 #undef NAT_DEFINE_FLOAT_UNARY_METHOD
 
-// Keep these tags in sync with float_object.rs.
-enum class FloatComparison : uint8_t {
-    Equal,
-    Eql,
-    Order,
-    Less,
-    LessOrEqual,
-    Greater,
-    GreaterOrEqual,
-};
-
-extern "C" Rust::Status nat_rust_compare_float(Env *, uint64_t, uint64_t, FloatComparison, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_compare_float(Env *, uint64_t, uint64_t, Rust::NumericComparison, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_compare_float_bignum(double number, uint64_t integer, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&]() -> int64_t {
@@ -438,7 +427,7 @@ extern "C" Rust::Status nat_rust_float_comparison_error(Env *env, uint64_t right
         native_exception, payload);
 }
 
-static Value compare_float(Env *env, Value left, Value right, FloatComparison comparison) {
+static Value compare_float(Env *env, Value left, Value right, Rust::NumericComparison comparison) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
     auto status = nat_rust_compare_float(env, nat_llvm_pack(left), nat_llvm_pack(right), comparison, &native_exception, &payload);
@@ -446,18 +435,18 @@ static Value compare_float(Env *env, Value left, Value right, FloatComparison co
 }
 
 bool FloatObject::eq(Env *env, Value other) {
-    return compare_float(env, this, other, FloatComparison::Equal).is_truthy();
+    return compare_float(env, this, other, Rust::NumericComparison::Equal).is_truthy();
 }
 
 Value FloatObject::cmp(Env *env, Value other) {
-    return compare_float(env, this, other, FloatComparison::Order);
+    return compare_float(env, this, other, Rust::NumericComparison::Order);
 }
 
 #define NAT_DEFINE_FLOAT_COMPARISON_METHOD(name, comparison)                                                                                                 \
     Rust::Status FloatObject::name##_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept { \
         return Rust::capture_status([&] {                                                                                                                    \
             args.ensure_argc_is(env, 1);                                                                                                                     \
-            return nat_rust_compare_float(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), FloatComparison::comparison, native_exception, payload);         \
+            return nat_rust_compare_float(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), Rust::NumericComparison::comparison, native_exception, payload); \
         },                                                                                                                                                   \
             native_exception, payload);                                                                                                                      \
     }

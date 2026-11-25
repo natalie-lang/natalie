@@ -228,152 +228,68 @@ Value IntegerMethods::powmod(Env *env, Integer self, Value exponent, Optional<Va
     return powd.integer() % modi;
 }
 
-Value IntegerMethods::cmp(Env *env, Integer self, Value arg) {
-    auto is_comparable_with = [](Value arg) -> bool {
-        return arg.is_integer() || (arg.is_float() && !arg.as_float()->is_nan());
-    };
+extern "C" Rust::Status nat_rust_compare_integer(Env *, uint64_t, uint64_t, Rust::NumericComparison, std::exception_ptr *, uint64_t *) noexcept;
 
-    // Check if we might want to coerce the value
-    if (!is_comparable_with(arg)) {
-        auto [lhs, rhs] = Natalie::coerce(env, arg, self, Natalie::CoerceInvalidReturnValueMode::Allow);
-        if (!is_comparable_with(lhs))
-            return lhs.send(env, "<=>"_s, { rhs });
-        arg = rhs;
-    }
+extern "C" Rust::Status nat_rust_coerce_integer_comparison(Env *env, uint64_t *left, uint64_t *right, bool *coerced, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto other = nat_llvm_unpack(*right);
+        auto name = "coerce"_s;
+        if (!other.respond_to(env, name))
+            return Rust::Status::Ok;
 
-    // Check if comparable
-    if (!is_comparable_with(arg))
-        return Value::nil();
+        Rust::CheckedExit exit;
+        auto pair = other.send(env, name, Args { nat_llvm_unpack(*left) }, nullptr, &exit);
+        if (exit.status != Rust::Status::Ok) {
+            *payload = exit.payload;
+            return exit.status;
+        }
+        if (pair.is_nil())
+            return Rust::Status::Ok;
+        if (!pair.is_array() || pair.as_array()->size() != 2)
+            env->raise("TypeError", "coerce must return [x, y]");
 
-    if (lt(env, self, arg)) {
-        return Value::integer(-1);
-    } else if (eq(env, self, arg)) {
-        return Value::integer(0);
-    } else {
-        return Value::integer(1);
-    }
+        *left = nat_llvm_pack((*pair.as_array())[0]);
+        *right = nat_llvm_pack((*pair.as_array())[1]);
+        *coerced = true;
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
 }
 
-bool IntegerMethods::eq(Env *env, Integer self, Value other) {
-    if (other.is_integer())
-        return self == other.integer();
-
-    if (other.is_float()) {
-        auto *f = other.as_float();
-        return !f->is_nan() && self == f->to_double();
-    }
-
-    if (!other.is_integer()) {
-        auto [lhs, rhs] = Natalie::coerce(env, other, self);
-        if (!lhs.is_integer())
-            return lhs.send(env, "=="_s, { rhs }).is_truthy();
-        other = rhs;
-    }
-
-    if (other.is_integer())
-        return self == other.integer();
-
-    return other.send(env, "=="_s, { self }).is_truthy();
+extern "C" Rust::Status nat_rust_integer_comparison_error(Env *env, uint64_t right, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        auto value = nat_llvm_unpack(right);
+        auto description = value.is_nil() || value.is_true() || value.is_false() || value.is_symbol()
+            ? value.inspected(env)
+            : value.klass()->inspect_module();
+        env->raise("ArgumentError", "comparison of Integer with {} failed", description);
+    },
+        native_exception, payload);
 }
 
-bool IntegerMethods::lt(Env *env, Integer self, Value other) {
-    if (other.is_float()) {
-        if (other.as_float()->is_nan())
-            return false;
-        return self < other.as_float()->to_double();
+#define NAT_DEFINE_INTEGER_COMPARISON(name, operation)                                                                                                          \
+    Rust::Status IntegerMethods::name##_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept { \
+        return Rust::capture_status([&] {                                                                                                                       \
+            args.ensure_argc_is(env, 1);                                                                                                                        \
+            return nat_rust_compare_integer(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), Rust::NumericComparison::operation, native_exception, payload);   \
+        },                                                                                                                                                      \
+            native_exception, payload);                                                                                                                         \
     }
 
-    if (!other.is_integer()) {
-        auto [lhs, rhs] = Natalie::coerce(env, other, self);
-        if (!lhs.is_integer())
-            return lhs.send(env, "<"_s, { rhs }).is_truthy();
-        other = rhs;
-    }
+NAT_DEFINE_INTEGER_COMPARISON(cmp, Order)
+NAT_DEFINE_INTEGER_COMPARISON(eq, Equal)
+NAT_DEFINE_INTEGER_COMPARISON(lt, Less)
+NAT_DEFINE_INTEGER_COMPARISON(lte, LessOrEqual)
+NAT_DEFINE_INTEGER_COMPARISON(gt, Greater)
+NAT_DEFINE_INTEGER_COMPARISON(gte, GreaterOrEqual)
 
-    if (other.is_integer())
-        return self < other.integer();
+#undef NAT_DEFINE_INTEGER_COMPARISON
 
-    if (other.respond_to(env, "coerce"_s)) {
-        auto result = Natalie::coerce(env, other, self);
-        return result.first.send(env, "<"_s, { result.second }).is_truthy();
-    }
-
-    env->raise("ArgumentError", "comparison of Integer with {} failed", other.inspected(env));
-}
-
-bool IntegerMethods::lte(Env *env, Integer self, Value other) {
-    if (other.is_float()) {
-        if (other.as_float()->is_nan())
-            return false;
-        return self <= other.as_float()->to_double();
-    }
-
-    if (!other.is_integer()) {
-        auto [lhs, rhs] = Natalie::coerce(env, other, self);
-        if (!lhs.is_integer())
-            return lhs.send(env, "<="_s, { rhs }).is_truthy();
-        other = rhs;
-    }
-
-    if (other.is_integer())
-        return self <= other.integer();
-
-    if (other.respond_to(env, "coerce"_s)) {
-        auto result = Natalie::coerce(env, other, self);
-        return result.first.send(env, "<="_s, { result.second }).is_truthy();
-    }
-
-    env->raise("ArgumentError", "comparison of Integer with {} failed", other.inspected(env));
-}
-
-bool IntegerMethods::gt(Env *env, Integer self, Value other) {
-    if (other.is_float()) {
-        if (other.as_float()->is_nan())
-            return false;
-        return self > other.as_float()->to_double();
-    }
-
-    if (!other.is_integer()) {
-        auto [lhs, rhs] = Natalie::coerce(env, other, self, Natalie::CoerceInvalidReturnValueMode::Raise);
-        if (!lhs.is_integer())
-            return lhs.send(env, ">"_s, { rhs }).is_truthy();
-        other = rhs;
-    }
-
-    if (other.is_integer())
-        return self > other.integer();
-
-    if (other.respond_to(env, "coerce"_s)) {
-        auto result = Natalie::coerce(env, other, self);
-        return result.first.send(env, ">"_s, { result.second }).is_truthy();
-    }
-
-    env->raise("ArgumentError", "comparison of Integer with {} failed", other.inspected(env));
-}
-
-bool IntegerMethods::gte(Env *env, Integer self, Value other) {
-    if (other.is_float()) {
-        if (other.as_float()->is_nan())
-            return false;
-        return self >= other.as_float()->to_double();
-    }
-
-    if (!other.is_integer()) {
-        auto [lhs, rhs] = Natalie::coerce(env, other, self, Natalie::CoerceInvalidReturnValueMode::Raise);
-        if (!lhs.is_integer())
-            return lhs.send(env, ">="_s, { rhs }).is_truthy();
-        other = rhs;
-    }
-
-    if (other.is_integer())
-        return self >= other.integer();
-
-    if (other.respond_to(env, "coerce"_s)) {
-        auto result = Natalie::coerce(env, other, self);
-        return result.first.send(env, ">="_s, { result.second }).is_truthy();
-    }
-
-    env->raise("ArgumentError", "comparison of Integer with {} failed", other.inspected(env));
+Value IntegerMethods::cmp(Env *env, Integer self, Value other) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_compare_integer(env, nat_llvm_pack(self), nat_llvm_pack(other), Rust::NumericComparison::Order, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 // Keep the ABI tags in sync with integer_methods.rs.
@@ -386,7 +302,7 @@ enum class IntegerIteration : uint8_t {
 extern "C" Rust::Status nat_rust_iterate_integer(Env *, uint64_t, uint64_t, IntegerIteration, Block *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_integer_iteration_size(Env *, uint64_t, uint64_t, IntegerIteration, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" int32_t nat_rust_compare_iteration_integers(uint64_t left, uint64_t right) noexcept {
+extern "C" int32_t nat_rust_compare_integers(uint64_t left, uint64_t right) noexcept {
     auto lhs = nat_llvm_unpack(left).integer();
     auto rhs = nat_llvm_unpack(right).integer();
     return (lhs > rhs) - (lhs < rhs);

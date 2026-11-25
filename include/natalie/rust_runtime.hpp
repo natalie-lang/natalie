@@ -15,6 +15,17 @@ enum class Status : uint32_t {
     NativeException = 3,
 };
 
+// Keep these tags in sync with NumericComparison in src/rust_runtime.rs.
+enum class NumericComparison : uint8_t {
+    Equal,
+    Eql,
+    Order,
+    Less,
+    LessOrEqual,
+    Greater,
+    GreaterOrEqual,
+};
+
 // Keep these tags in sync with IvarOperation in src/instance_variables.rs.
 enum class IvarOperation : uint32_t {
     Defined,

@@ -1,6 +1,60 @@
 require_relative '../spec_helper'
 
 describe 'integer' do
+  describe 'comparison' do
+    it 'orders integers and floats exactly across both precision boundaries' do
+      [1 << 53, 1 << 62, 1 << 100].each do |whole|
+        rounded = whole.to_f
+        ((whole + 1) <=> rounded).should == 1
+        ((whole + 1) == rounded).should == false
+        ((whole - 1) < rounded).should == true
+        ((whole + 1) > rounded).should == true
+        ((-whole - 1) <= -rounded).should == true
+        ((-whole + 1) >= -rounded).should == true
+        (whole === rounded).should == true
+        ((whole + 1) <=> Float::INFINITY).should == -1
+        (whole <=> Float::NAN).should == nil
+        (whole <= Float::NAN).should == false
+      end
+    end
+
+    it 'compares both coerced operands and preserves the delegated result' do
+      other = Object.new
+      other.define_singleton_method(:coerce) { |_integer| [8, 7] }
+      (1 <=> other).should == 1
+      (1 > other).should == true
+
+      left = Object.new
+      left.define_singleton_method(:<) { |right| right }
+      other.define_singleton_method(:coerce) { |_integer| [left, :coerced] }
+      (1 < other).should == :coerced
+    end
+
+    it 'distinguishes a declined ordering from an invalid coercion and reverses equality' do
+      other = Object.new
+      other.define_singleton_method(:coerce) { |_integer| nil }
+      (1 <=> other).should == nil
+      -> { 1 >= other }.should raise_error(ArgumentError)
+
+      other.define_singleton_method(:coerce) { |_integer| [1] }
+      -> { 1 <=> other }.should raise_error(TypeError, 'coerce must return [x, y]')
+      other.define_singleton_method(:==) { |integer| integer if integer == 1 }
+      (1 == other).should == true
+      (2 === other).should == false
+    end
+
+    it 'propagates a throw from coercion or delegated comparison' do
+      other = Object.new
+      other.define_singleton_method(:coerce) { |_integer| throw :coerce, 7 }
+      catch(:coerce) { 1 <=> other }.should == 7
+
+      left = Object.new
+      left.define_singleton_method(:>=) { |right| throw :compare, right }
+      other.define_singleton_method(:coerce) { |_integer| [left, 8] }
+      catch(:compare) { 1 >= other }.should == 8
+    end
+  end
+
   describe 'iteration' do
     it 'crosses both fixnum boundaries without losing a value' do
       high = (1 << 62) - 1
