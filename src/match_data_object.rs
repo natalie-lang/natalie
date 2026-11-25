@@ -2,6 +2,7 @@ use crate::{
     args::nat_rust_argument_value, array_object::ArrayHandle,
     array_storage::{range_width, resolve_index, MAX_CAPACITY},
     hash_object::{create_hash, store_pair},
+    regexp_object::capture_labels,
     append_hash, box_hash, nat_rust_visit_cell, read_outcome, read_value_outcome,
     nat_rust_string_append_parts, nat_rust_string_create,
     string_object::{byte_character_index, byte_character_span, byte_span_character_count, coerce_string_index, copy_string_span, range_endpoints},
@@ -141,9 +142,7 @@ extern "C" {
     fn nat_rust_match_values_size_error(
         env: *mut c_void, size: usize, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_match_capture_labels(
-        matched: *const c_void, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
+    fn nat_rust_match_regexp(matched: *const c_void) -> Value;
     fn nat_rust_match_append_capture_number(
         output: Value, number: usize, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -170,11 +169,11 @@ unsafe extern "C" fn nat_rust_match_inspect(
 ) -> Status {
     let outcome = (|| {
         let mut detail = 0;
-        let status = unsafe { nat_rust_match_capture_labels(matched, native_exception, &mut detail) };
-        let labels = read_value_outcome(status, detail)?;
+        let count = unsafe { nat_rust_match_capture_count(matched) };
+        let regexp = unsafe { nat_rust_match_regexp(matched) };
+        let labels = capture_labels(env, regexp, count, native_exception)?;
         let status = unsafe { nat_rust_string_create(c"#<MatchData".as_ptr(), false, native_exception, &mut detail) };
         let output = read_value_outcome(status, detail)?;
-        let count = unsafe { nat_rust_match_capture_count(matched) };
         let none = core::ptr::null();
         let mut index = 0;
         while index < count {

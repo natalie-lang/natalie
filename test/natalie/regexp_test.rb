@@ -204,6 +204,11 @@ describe 'regexp' do
   end
 
   describe 'named capture metadata' do
+    it 'labels duplicate names and unmatched groups in MatchData inspection' do
+      matched = /(?<same>a)(?<optional>b)?(?<same>c)/.match('ac')
+      matched.inspect.should == '#<MatchData "ac" same:"a" optional:nil same:"c">'
+    end
+
     it 'returns names and group indices in capture order with their expected encodings' do
       regexp = /(?<é>a)(?<z>b)(?<é>c)(?<a>d)/
       names = regexp.names

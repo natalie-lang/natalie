@@ -224,40 +224,8 @@ Value MatchDataObject::hash(Env *env) const {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Value MatchDataObject::capture_labels() const {
-    if (named_capture_count() == 0)
-        return Value::nil();
-
-    auto *labels = ArrayObject::create(size());
-    struct Enumeration {
-        ArrayObject *labels;
-        std::exception_ptr exception;
-        uint64_t payload { 0 };
-        Rust::Status status { Rust::Status::Ok };
-    } enumeration { labels };
-    onig_foreach_name(
-        regexp_object()->compiled(),
-        [](const UChar *name, const UChar *end, int count, int *groups, regex_t *regex, void *context) -> int {
-            auto &enumeration = *static_cast<Enumeration *>(context);
-            enumeration.status = Rust::capture_status([&] {
-                auto *label = StringObject::create(reinterpret_cast<const char *>(name), end - name, RegexpObject::onig_encoding_to_ruby_encoding(regex->enc));
-                for (int i = 0; i < count; ++i)
-                    enumeration.labels->set(groups[i], label);
-                return Rust::Status::Ok;
-            },
-                &enumeration.exception, &enumeration.payload);
-            return enumeration.status == Rust::Status::Ok ? 0 : 1;
-        },
-        &enumeration);
-    Rust::unwrap(enumeration.status, enumeration.payload, enumeration.exception);
-    return labels;
-}
-
-extern "C" Rust::Status nat_rust_match_capture_labels(const MatchDataObject *match, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(match->capture_labels());
-    },
-        native_exception, payload);
+extern "C" uint64_t nat_rust_match_regexp(const MatchDataObject *match) noexcept {
+    return nat_llvm_pack(match->regexp());
 }
 
 extern "C" Rust::Status nat_rust_match_append_capture_number(uint64_t output, size_t number, std::exception_ptr *native_exception, uint64_t *payload) noexcept {

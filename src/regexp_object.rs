@@ -694,13 +694,18 @@ unsafe extern "C" fn nat_rust_trace_regexp(
     unsafe { write_outcome(outcome, payload) }
 }
 
+enum CaptureDestination {
+    Names(Value),
+    Groups(Value),
+    Labels(ArrayHandle),
+}
+
 struct CaptureTable {
     env: *mut c_void,
-    destination: Value,
+    destination: CaptureDestination,
     encoding: *mut c_void,
-    grouped: bool,
     native_exception: *mut c_void,
-    outcome: RubyResult<u64>,
+    outcome: RubyResult<()>,
 }
 
 fn push_capture(array: Value, value: Value, native_exception: *mut c_void) -> RubyResult<()> {
@@ -720,19 +725,55 @@ unsafe extern "C" fn collect_capture_name(
             nat_rust_regexp_text(name, length, table.encoding, table.native_exception, &mut detail)
         };
         let name = read_value_outcome(status, detail)?;
-        if table.grouped {
-            let (_, indices) = ArrayHandle::create(count as usize, table.native_exception)?;
-            let groups = unsafe { &*core::ptr::slice_from_raw_parts(groups, count as usize) };
-            for &group in groups {
-                push_capture(indices, Value::from_fixnum(i64::from(group)), table.native_exception)?;
+        let groups = unsafe { &*core::ptr::slice_from_raw_parts(groups, count as usize) };
+        match &table.destination {
+            CaptureDestination::Groups(hash) => {
+                let (_, indices) = ArrayHandle::create(groups.len(), table.native_exception)?;
+                for &group in groups {
+                    push_capture(indices, Value::from_fixnum(i64::from(group)), table.native_exception)?;
+                }
+                store_pair(table.env, *hash, name, indices, table.native_exception)
             }
-            store_pair(table.env, table.destination, name, indices, table.native_exception)?;
-        } else {
-            push_capture(table.destination, name, table.native_exception)?;
+            CaptureDestination::Labels(labels) => {
+                let context = unsafe { Block::new(table.env, null_mut(), table.native_exception) };
+                for &group in groups {
+                    labels.store(&context, group as usize, name)?;
+                }
+                Ok(())
+            }
+            CaptureDestination::Names(names) => push_capture(*names, name, table.native_exception),
         }
-        Ok(0)
     })();
     if table.outcome.is_ok() { 0 } else { 1 }
+}
+
+fn visit_capture_names(
+    owner: *const c_void, compiled: *mut c_void, mut table: CaptureTable,
+) -> RubyResult<()> {
+    unsafe { onig_foreach_name(compiled, collect_capture_name, (&mut table as *mut CaptureTable).cast()) };
+    // Onigmo lends pointers into the compiled object while callbacks allocate.
+    core::hint::black_box(owner);
+    table.outcome
+}
+
+pub(crate) fn capture_labels(
+    env: *mut c_void, regexp: Value, count: usize, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    if regexp.is_nil() {
+        return Ok(Value::NIL);
+    }
+    let owner = regexp.to_bits() as *const c_void;
+    let state = unsafe { &*nat_rust_regexp_state(owner) };
+    if state.compiled.is_null() || unsafe { onig_number_of_names(state.compiled) } == 0 {
+        return Ok(Value::NIL);
+    }
+    let (labels, result) = ArrayHandle::create(count, native_exception)?;
+    let table = CaptureTable {
+        env, destination: CaptureDestination::Labels(labels), encoding: regexp_encoding(state),
+        native_exception, outcome: Ok(()),
+    };
+    visit_capture_names(owner, state.compiled, table)?;
+    Ok(result)
 }
 
 /// # Safety
@@ -749,20 +790,18 @@ unsafe extern "C" fn nat_rust_regexp_captures(
         if compiled.is_null() {
             return pattern_error(env, null_mut(), PatternError::Uninitialized, native_exception);
         }
-        let (destination, encoding) = if grouped {
-            (create_hash(native_exception)?, unsafe { nat_rust_regexp_ascii_encoding(true) })
+        let (result, destination, encoding) = if grouped {
+            let hash = create_hash(native_exception)?;
+            (hash, CaptureDestination::Groups(hash), unsafe { nat_rust_regexp_ascii_encoding(true) })
         } else {
             let count = unsafe { onig_number_of_names(compiled) } as usize;
             let (_, names) = ArrayHandle::create(count, native_exception)?;
-            (names, regexp_encoding(unsafe { &*state }))
+            (names, CaptureDestination::Names(names), regexp_encoding(unsafe { &*state }))
         };
-        let mut table = CaptureTable { env, destination, encoding, grouped, native_exception, outcome: Ok(0) };
-        unsafe { onig_foreach_name(compiled, collect_capture_name, (&mut table as *mut CaptureTable).cast()) };
-        table.outcome?;
-        Ok(destination)
+        let table = CaptureTable { env, destination, encoding, native_exception, outcome: Ok(()) };
+        visit_capture_names(owner, compiled, table)?;
+        Ok(result)
     })();
-    // Onigmo lends pointers into the compiled object while callbacks allocate.
-    core::hint::black_box(owner);
     unsafe { write_value_outcome(outcome, payload) }
 }
 

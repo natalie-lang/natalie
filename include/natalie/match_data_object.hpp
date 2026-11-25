@@ -50,7 +50,6 @@ public:
 
     Value begin(Env *, Value) const;
     Value captures(Env *);
-    Value capture_labels() const;
     Value deconstruct_keys(Env *, Value);
     Value end(Env *, Value) const;
     bool eq(Env *, Value) const;
