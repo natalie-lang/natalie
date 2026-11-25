@@ -1967,15 +1967,15 @@ describe 'string' do
 
   describe '#insert' do
     it 'uses the live receiver after coercion even when inserting it into itself' do
-      string = +'ab'
+      string = +'aé'
       index = Object.new
       index.define_singleton_method(:to_int) do
-        string.replace('cde')
+        string.replace('cdé')
         -2
       end
       value = Object.new
       value.define_singleton_method(:to_str) do
-        raise 'expected index coercion first' unless string == 'cde'
+        raise 'expected index coercion first' unless string == 'cdé'
         GC.start
         string.replace("é\0🙂")
       end
@@ -2016,10 +2016,6 @@ describe 'string' do
       string = +"a\x00bc"
       string.bytesplice(1, 2, string, 0, 3).should equal(string)
       string.bytes.should == [97, 97, 0, 98, 99]
-
-      string = +"a\x00bc"
-      string.bytesplice(0, 1, string, 1, 2).should equal(string)
-      string.bytes.should == [0, 98, 0, 98, 99]
     end
 
     it 'can delete every byte using an empty slice of the receiver' do

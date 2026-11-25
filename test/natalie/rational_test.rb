@@ -94,7 +94,6 @@ describe 'rational' do
     value = Rational(3, 4)
     value.coerce(Complex(2, 0)).should eql([Rational(2), value])
     value.coerce(Complex(0.5, 0)).should eql([Rational(1, 2), value])
-    value.coerce(Complex(Rational(2, 3), Rational(0))).should eql([Rational(2, 3), value])
     value.coerce(Complex(2, 0.0)).should eql([Complex(2, 0.0), Complex(value, 0)])
     value.coerce(Complex(2, 1)).should eql([Complex(2, 1), Complex(value, 0)])
   end

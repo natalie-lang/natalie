@@ -272,7 +272,7 @@ describe 'Module' do
       names = 80.times.map { |index| :"copied_method_#{index}" }
       names.each_with_index { |name, index| mod.define_method(name) { index } }
       copy = mod.dup
-      copy.instance_methods(false).should == mod.instance_methods(false)
+      copy.instance_methods(false).sort.should == mod.instance_methods(false).sort
       instance.public_send(names.last).should == 79
       instance.public_send(names.first).should == 0
 

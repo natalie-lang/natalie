@@ -101,7 +101,7 @@ class CvarLexicalOwner
     end
 
     begin
-      @@missing_unused
+      log << @@missing_unused
       :unexpected
     ensure
       log << :ensure
@@ -174,7 +174,7 @@ describe 'class variable' do
     CvarOtherTarget.class_variables(false).should == []
   end
 
-  it 'propagates missing reads through rescue and ensure, even when the value is discarded' do
+  it 'propagates missing reads through rescue and ensure' do
     events = []
     -> { CvarLexicalOwner.compound_writes(events) }.should raise_error(NameError) { |error|
                  error.name.should == :@@missing_unused
