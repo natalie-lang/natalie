@@ -40,6 +40,7 @@ const NIL: c_int = 25;
 const FALSE: c_int = 13;
 const TRUE: c_int = 39;
 pub(crate) const RATIONAL: c_int = 30;
+pub(crate) const RANGE: c_int = 28;
 pub(crate) const STRING: c_int = 32;
 pub(crate) const SYMBOL: c_int = 33;
 pub(crate) const TIME: c_int = 38;

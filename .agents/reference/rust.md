@@ -417,6 +417,9 @@ boundary.
 - Rust formats Range and ArithmeticSequence values with a shared range
   renderer. The formatter uses the fiber's inspection recursion slot
   while it calls Ruby methods on the endpoints.
+- Range endpoints and initialization state live in Rust-managed inline
+  storage. Rust validates, copies and traces the bounds and compares
+  recursive ranges using the fiber's comparison slot.
 - Rust parses and intersects character selectors for `String#count`,
   `String#delete`, and `String#squeeze`. It keeps multibyte ranges as
   intervals and compacts output while traversing encoded characters.

@@ -1,13 +1,152 @@
 use crate::{
     array_object::ArrayHandle,
-    compare_elements, comparison_sign, format_append, format_fragment, format_start,
-    object::{nat_rust_value_type, FLOAT, INTEGER, RATIONAL, STRING, SYMBOL, TIME},
-    read_outcome, read_value_outcome, string_object::iterate_string_range, with_inspection, write_value_outcome,
+    compare_elements, comparison_sign, elements_equal, format_append, format_fragment, format_start, nat_rust_visit_value,
+    object::{nat_rust_value_type, FLOAT, INTEGER, RANGE, RATIONAL, STRING, SYMBOL, TIME},
+    read_outcome, read_value_outcome, string_object::iterate_string_range, with_comparison, with_inspection, write_outcome, write_value_outcome,
     Block, Comparison, RecursionFrame, RubyResult, Status, Value,
 };
 use core::{cmp::Ordering, ffi::c_void, ptr::null_mut};
 
 type RangeOperation = unsafe extern "C" fn(*mut c_void, Value, *mut c_void, *mut u64) -> Status;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct RangeBounds {
+    begin: Value,
+    end: Value,
+    exclusive: bool,
+    initialized: bool,
+}
+
+// The native RangeObject reserves this inline storage.
+const _: () = assert!(core::mem::size_of::<RangeBounds>() == 24);
+const _: () = assert!(core::mem::align_of::<RangeBounds>() == 8);
+
+extern "C" {
+    fn nat_rust_range_bounds(range: Value) -> *const RangeBounds;
+}
+
+#[no_mangle]
+unsafe extern "C" fn nat_rust_store_range_bounds(
+    bounds: *mut RangeBounds, begin: Value, end: Value, exclusive: bool, initialized: bool,
+) {
+    unsafe { bounds.write(RangeBounds { begin, end, exclusive, initialized }) };
+}
+
+#[no_mangle]
+unsafe extern "C" fn nat_rust_copy_range_bounds(bounds: *mut RangeBounds, source: *const RangeBounds) {
+    unsafe { bounds.write(source.read()) };
+}
+
+#[no_mangle]
+unsafe extern "C" fn nat_rust_read_range_begin(bounds: *const RangeBounds) -> Value {
+    unsafe { (*bounds).begin }
+}
+
+#[no_mangle]
+unsafe extern "C" fn nat_rust_read_range_end(bounds: *const RangeBounds) -> Value {
+    unsafe { (*bounds).end }
+}
+
+#[no_mangle]
+unsafe extern "C" fn nat_rust_read_range_exclusive(bounds: *const RangeBounds) -> bool {
+    unsafe { (*bounds).exclusive }
+}
+
+/// # Safety
+///
+/// The bounds and visitor must stay live while tracing the endpoints.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_trace_range_bounds(
+    bounds: *const RangeBounds, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let bounds = unsafe { bounds.read() };
+    let outcome = (|| {
+        for &value in &[bounds.begin, bounds.end] {
+            let mut detail = 0;
+            let status = unsafe { nat_rust_visit_value(visitor, value, native_exception, &mut detail) };
+            read_outcome(status, detail)?;
+        }
+        Ok(0)
+    })();
+    unsafe { write_outcome(outcome, payload) }
+}
+
+fn validate_bounds(env: *mut c_void, begin: Value, end: Value, native_exception: *mut c_void) -> RubyResult<()> {
+    if !begin.is_nil() && !end.is_nil()
+        && compare_elements(env, native_exception, begin, end, Comparison::Order)?.is_nil()
+    {
+        return range_error(env, RangeErrorKind::BadBounds, native_exception).map(|_| ());
+    }
+    Ok(())
+}
+
+/// # Safety
+///
+/// The environment and endpoints must stay live across Ruby comparison.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_validate_range_bounds(
+    env: *mut c_void, begin: Value, end: Value, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = validate_bounds(env, begin, end, native_exception).map(|_| 0);
+    unsafe { write_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// The range storage and the incoming values must stay live across
+/// comparison. No Rust reference into the bounds spans the Ruby call.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_initialize_range_bounds(
+    env: *mut c_void, bounds: *mut RangeBounds, begin: Value, end: Value, exclusive: bool,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let check = || {
+            if unsafe { (*bounds).initialized } {
+                return range_error(env, RangeErrorKind::AlreadyInitialized, native_exception).map(|_| ());
+            }
+            Ok(())
+        };
+        check()?;
+        validate_bounds(env, begin, end, native_exception)?;
+        // A user comparison can reenter initialization.
+        check()?;
+        unsafe { nat_rust_store_range_bounds(bounds, begin, end, exclusive, true) };
+        Ok(0)
+    })();
+    unsafe { write_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// The receiver and other value must stay live across Ruby comparison.
+/// The recursion slot belongs to the active fiber.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_compare_range(
+    env: *mut c_void, receiver: Value, other: Value, strict: bool, slot: *mut *const RecursionFrame,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        if receiver.to_bits() == other.to_bits() {
+            return Ok(Value::from_bool(true));
+        }
+        if unsafe { nat_rust_value_type(other) } != RANGE {
+            return Ok(Value::from_bool(false));
+        }
+        let left = unsafe { nat_rust_range_bounds(receiver).read() };
+        let right = unsafe { nat_rust_range_bounds(other).read() };
+        let comparison = if strict { Comparison::Eql } else { Comparison::Equal };
+        let equal = |a, b| elements_equal(env, native_exception, a, b, comparison);
+        unsafe {
+            with_comparison(slot, receiver.to_bits() as *mut c_void, other.to_bits() as *mut c_void, comparison, |recursive| {
+                Ok(Value::from_bool(recursive || (equal(left.begin, right.begin)? && equal(left.end, right.end)?
+                    && left.exclusive == right.exclusive)))
+            })
+        }
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
 
 pub(crate) fn render_range(
     env: *mut c_void, begin: Value, end: Value, exclusive: bool, inspect: bool, native_exception: *mut c_void,
@@ -90,6 +229,8 @@ enum RangeErrorKind {
     UnboundedInclude,
     ZeroStep,
     NegativeStep,
+    BadBounds,
+    AlreadyInitialized,
 }
 
 fn range_error(env: *mut c_void, error: RangeErrorKind, native_exception: *mut c_void) -> RubyResult<Value> {

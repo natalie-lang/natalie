@@ -1,6 +1,56 @@
 require_relative '../spec_helper'
 
 describe 'range' do
+  it 'traces both endpoints of a copied range across collection' do
+    build = -> { Range.new(String.new('start'), String.new('stop'), true).dup }
+    range = build.call
+    GC.start
+    range.begin.should == 'start'
+    range.end.should == 'stop'
+    range.exclude_end?.should == true
+  end
+
+  it 'keeps initialized subclass bounds even though the instance is mutable' do
+    range = Class.new(Range).new(1, 2)
+    range.should_not.frozen?
+    -> { range.send(:initialize, 3, 4) }.should raise_error(NameError)
+    [range.begin, range.end].should == [1, 2]
+  end
+
+  it 'leaves bounds unset after failed validation so initialization can be retried' do
+    range = Range.allocate
+    -> { range.send(:initialize, Object.new, Object.new, true) }.should raise_error(ArgumentError)
+    [range.begin, range.end, range.exclude_end?].should == [nil, nil, false]
+    range.send(:initialize, 3, 4, true)
+    [range.begin, range.end, range.exclude_end?].should == [3, 4, true]
+  end
+
+  it 'compares recursive ranges through their endpoints' do
+    endpoint =
+      Class.new do
+        attr_accessor :range
+
+        def <=>(other)
+          0
+        end
+
+        def ==(other)
+          range == other.range
+        end
+
+        alias eql? ==
+      end
+    left = endpoint.new
+    right = endpoint.new
+    left.range = left..1
+    right.range = right..1
+    (left.range == right.range).should == true
+    left.range.eql?(right.range).should == true
+    right.range = right..1.0
+    (left.range == right.range).should == true
+    left.range.eql?(right.range).should == false
+  end
+
   it 'formats a recursive endpoint without reentering the same range' do
     endpoint_class =
       Class.new do

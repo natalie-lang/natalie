@@ -875,6 +875,7 @@ static_assert(static_cast<int>(ObjectType::BigInt) == 2 && static_cast<int>(Obje
 static_assert(static_cast<int>(ObjectType::Class) == 4 && static_cast<int>(ObjectType::Float) == 17 && static_cast<int>(ObjectType::Symbol) == 33);
 static_assert(static_cast<int>(ObjectType::Rational) == 30 && static_cast<int>(ObjectType::Time) == 38);
 static_assert(static_cast<int>(ObjectType::EnumeratorArithmeticSequence) == 10);
+static_assert(static_cast<int>(ObjectType::Range) == 28);
 
 extern "C" const void *nat_rust_read_object_data(const Object *object) noexcept {
     return &object->m_data;

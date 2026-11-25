@@ -1,6 +1,6 @@
 #pragma once
 
-#include <assert.h>
+#include <cstddef>
 
 #include "natalie/class_object.hpp"
 #include "natalie/forward.hpp"
@@ -10,6 +10,8 @@
 #include "natalie/symbol_object.hpp"
 
 namespace Natalie {
+
+extern "C" const void *nat_rust_range_bounds(uint64_t) noexcept;
 
 class RangeObject : public Object {
 public:
@@ -27,11 +29,11 @@ public:
 
     static RangeObject *create(Env *, Value, Value, bool);
 
-    Value begin() { return m_begin; }
-    Value end() { return m_end; }
-    bool exclude_end() const { return m_exclude_end; }
+    Value begin() const;
+    Value end() const;
+    bool exclude_end() const;
 
-    Value initialize(Env *, Value, Value, Optional<Value>);
+    static Rust::Status initialize_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value to_a(Env *);
     static Rust::Status to_a_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status each_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
@@ -40,8 +42,8 @@ public:
     Value last(Env *, Optional<Value>);
     String to_s() const;
     static Rust::Status to_s_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    bool eq(Env *, Value);
-    bool eql(Env *, Value);
+    static Rust::Status eq_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status eql_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status include_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value bsearch(Env *, Block *);
     static Rust::Status step_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
@@ -50,39 +52,22 @@ public:
         return Value::integer(self.as_range()->to_a(env).as_array()->size());
     }
 
-    virtual void visit_children(Visitor &visitor) const override {
-        Object::visit_children(visitor);
-        visitor.visit(m_begin);
-        visitor.visit(m_end);
-    }
+    virtual void visit_children(Visitor &visitor) const override;
 
     virtual String dbg_inspect(int indent = 0) const override;
 
 private:
-    RangeObject()
-        : Object { Object::Type::Range, GlobalEnv::the()->Object()->const_fetch("Range"_s).as_class() } { }
+    friend const void *nat_rust_range_bounds(uint64_t) noexcept;
+    RangeObject();
+    RangeObject(ClassObject *);
+    RangeObject(const RangeObject &);
+    RangeObject(Value begin, Value end, bool exclude_end);
 
-    RangeObject(ClassObject *klass)
-        : Object { Object::Type::Range, klass } { }
-
-    RangeObject(const RangeObject &other)
-        : Object { other }
-        , m_begin { other.m_begin }
-        , m_end { other.m_end }
-        , m_exclude_end { other.m_exclude_end } { }
-
-    RangeObject(Value begin, Value end, bool exclude_end)
-        : Object { Object::Type::Range, GlobalEnv::the()->Object()->const_fetch("Range"_s).as_class() }
-        , m_begin { begin }
-        , m_end { end }
-        , m_exclude_end { exclude_end } { }
-
-    static void assert_no_bad_value(Env *, Value, Value);
+    static Rust::Status compare_checked(Env *, Value, Args &&, bool strict, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status format_checked(Env *, Value, Args &&, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-    Value m_begin { Value::nil() };
-    Value m_end { Value::nil() };
-    bool m_exclude_end { false };
+    // Rust RangeBounds. Keep its size and alignment assertions in range_object.rs.
+    alignas(8) std::byte m_bounds[24];
 };
 
 }
