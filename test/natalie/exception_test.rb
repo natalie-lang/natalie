@@ -212,6 +212,20 @@ describe 'Exception message methods' do
     RuntimeError.new('').detailed_message(highlight: true).should == "\e[1;4munhandled exception\e[m"
   end
 
+  it 'constructs Exception.exception through initialize' do
+    klass = Class.new(StandardError) { def initialize(a, b) = super("#{a}#{b}") }
+    klass.exception(1, 2).message.should == '12'
+  end
+
+  it 'copies the exception when exception receives a new message' do
+    error = StandardError.new('old')
+    copy = error.exception('new')
+    copy.should_not.equal?(error)
+    [error.message, copy.message].should == %w[old new]
+    error.exception.should.equal?(error)
+    error.exception(error).should.equal?(error)
+  end
+
   it 'requires to_s to return a String' do
     error = StandardError.new(Object.new.tap { |o| def o.to_s = :sym })
     -> { error.to_s }.should raise_error(TypeError, "can't convert Object to String (Object#to_s gives Symbol)")

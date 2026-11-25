@@ -827,7 +827,7 @@ pub(crate) unsafe extern "C" fn nat_rust_object_dup(
     unsafe { write_value_outcome(outcome, payload) }
 }
 
-unsafe fn clone_object(
+pub(crate) unsafe fn clone_object(
     env: *mut c_void, source: Value, freeze: Value, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
     let mut detail = 0;

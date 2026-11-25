@@ -48,9 +48,8 @@ public:
 
     void set_message(Value message) { m_data.message = message; }
 
-    static Value exception(Env *, ClassObject *klass, Optional<Value>);
-    Value exception(Env *, Optional<Value>);
-    Value initialize(Env *, Optional<Value>);
+    static Rust::Status initialize_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status exception_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status eq_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status inspect_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status to_s_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;

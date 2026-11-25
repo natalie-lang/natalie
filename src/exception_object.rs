@@ -1,7 +1,7 @@
 use crate::{
     args::nat_rust_argument_value, array_object::ArrayHandle, env::current_exception,
     format_append, format_start, nat_rust_string_create, nat_rust_visit_cell, nat_rust_visit_value,
-    object::{nat_rust_value_class, nat_rust_value_type, EXCEPTION},
+    object::{clone_object, nat_rust_value_class, nat_rust_value_type, EXCEPTION},
     read_outcome, read_value_outcome, send_operation, send_without_arguments,
     value::{conversion_error, ConversionError},
     write_value_outcome, RubyResult, Status, Value,
@@ -706,5 +706,26 @@ pub(crate) unsafe extern "C" fn nat_rust_exception_message(
         ExceptionMessage::Detailed => exception_detailed_message(env, exception, false, native_exception),
         ExceptionMessage::HighlightedDetail => exception_detailed_message(env, exception, true, native_exception),
     };
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// The environment, exception and message stay live across the clone hook.
+/// Both outcome slots must be writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_exception_with_message(
+    env: *mut c_void, exception: Value, message: Value, has_message: bool, copy: bool,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        if !has_message || (copy && message.to_bits() == exception.to_bits()) {
+            return Ok(exception);
+        }
+        let target = if copy { unsafe { clone_object(env, exception, Value::NIL, native_exception) }? } else { exception };
+        let data = unsafe { nat_rust_exception_data(target.to_bits() as *const c_void) }.cast_mut();
+        unsafe { (*data).message = message };
+        Ok(target)
+    })();
     unsafe { write_value_outcome(outcome, payload) }
 }

@@ -143,28 +143,24 @@ ExceptionObject *ExceptionObject::create_for_raise(Env *env, Args &&args, Except
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_exception();
 }
 
-Value ExceptionObject::initialize(Env *env, Optional<Value> message) {
-    if (message)
-        set_message(message.value());
-    return this;
+extern "C" Rust::Status nat_rust_exception_with_message(Env *, uint64_t, uint64_t, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
+
+static Rust::Status with_message_checked(Env *env, Value self, Args &args, bool copy, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_between(env, 0, 1);
+        auto has_message = args.size() == 1;
+        auto message = has_message ? args[0] : Value::nil();
+        return nat_rust_exception_with_message(env, nat_llvm_pack(self), nat_llvm_pack(message), has_message, copy, native_exception, payload);
+    },
+        native_exception, payload);
 }
 
-// static exception
-Value ExceptionObject::exception(Env *env, ClassObject *klass, Optional<Value> message) {
-    ExceptionObject *exc = nullptr;
-    if (klass)
-        exc = ExceptionObject::create(klass);
-    else
-        exc = ExceptionObject::create();
-    return exc->initialize(env, message);
+Rust::Status ExceptionObject::initialize_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return with_message_checked(env, self, args, false, native_exception, payload);
 }
 
-Value ExceptionObject::exception(Env *env, Optional<Value> val) {
-    if (!val) return this;
-    if (val.value() == this) return this;
-    auto exc = clone(env).as_exception();
-    exc->set_message(val.value());
-    return exc;
+Rust::Status ExceptionObject::exception_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return with_message_checked(env, self, args, true, native_exception, payload);
 }
 
 struct ExceptionClassName {
