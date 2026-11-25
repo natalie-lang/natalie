@@ -417,7 +417,7 @@ public:
     StringObject *upcase(Env *, Optional<Value> = {}, Optional<Value> = {});
     Value upcase_in_place(Env *, Optional<Value> = {}, Optional<Value> = {});
     Value uplus(Env *);
-    Value upto(Env *, Value, Optional<Value> = {}, Block * = nullptr);
+    static Rust::Status upto_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     Value strict_convert_float();
     Value strict_convert_integer(Env *, nat_int_t base);

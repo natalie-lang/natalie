@@ -35,6 +35,52 @@ describe 'String succession' do
   end
 end
 
+describe 'String range iteration' do
+  it 'uses decimal ordering, preserves padding, and handles numbers wider than a machine integer' do
+    '008'.upto('11').to_a.should == %w[008 009 010 011]
+    ('8'...'11').to_a.should == %w[8 9 10]
+    (:'008'..:'11').to_a.should == %i[008 009 010 011]
+    ('8'..'11').include?('10').should == true
+    ('8'..'11').include?('010').should == false
+    '99999999999999999999'.upto('100000000000000000001').to_a.should ==
+      %w[99999999999999999999 100000000000000000000 100000000000000000001]
+  end
+
+  it 'uses US-ASCII for decimal output and supports endless ranges' do
+    ('008'.b..).first(3).should == %w[008 009 010]
+    ('008'.b..).first(3).map(&:encoding).should == [Encoding::US_ASCII] * 3
+    (:'009'..).first(2).should == %i[009 010]
+    (''..).first(3).should == ['']
+  end
+
+  it 'computes successors before yielding mutable strings' do
+    source = +'aa'
+    values = []
+    source.upto('ad') do |value|
+      values << value.dup
+      value.replace('az')
+    end
+    values.should == %w[aa ab ac ad]
+    source.should == 'aa'
+    'az'.upto('a{').take(3).should == %w[az ba bb]
+  end
+
+  it 'returns a block break and unwinds ensures across the iterator' do
+    events = []
+    result =
+      ('008'..'11').each do |value|
+        begin
+          break :done if value == '009'
+          events << value
+        ensure
+          events << :ensure
+        end
+      end
+    result.should == :done
+    events.should == ['008', :ensure, :ensure]
+  end
+end
+
 describe 'String#undump' do
   it 'decodes Unicode codepoints separated by ASCII whitespace and returns UTF-8' do
     dumped = ('"\u{41' + "\t" + '1F600}"').b

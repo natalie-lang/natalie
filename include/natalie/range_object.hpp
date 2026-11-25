@@ -90,9 +90,6 @@ private:
 
     template <typename Function>
     Optional<Value> iterate_over_string_range(Env *env, Function &&f);
-
-    template <typename Function>
-    Optional<Value> iterate_over_symbol_range(Env *env, Function &&f);
 };
 
 }

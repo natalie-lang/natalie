@@ -3593,6 +3593,246 @@ unsafe extern "C" fn nat_rust_successive_string(
     SuccessorInput { source, length, encoding, wide, ascii_only }.write_successor(output)
 }
 
+extern "C" {
+    fn nat_rust_string_upto_enumerator(
+        env: *mut c_void, source: *mut c_void, target: Value, exclusive: Value, has_exclusive: bool,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_string_upto_successor(
+        env: *mut c_void, current: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_string_upto_ascii_encoding() -> *mut c_void;
+}
+
+fn is_decimal_string(string: *mut c_void, length: usize) -> bool {
+    if length == 0 || !unsafe { nat_rust_regexp_ascii_compatible(nat_rust_string_encoding(string)) } {
+        return false;
+    }
+    let bytes = unsafe { nat_rust_string_bytes(string) };
+    let mut offset = 0usize;
+    while offset < length {
+        if !unsafe { bytes.add(offset).read() }.is_ascii_digit() {
+            return false;
+        }
+        offset = offset.wrapping_add(1);
+    }
+    true
+}
+
+fn significant_digits(string: *mut c_void) -> (*const u8, usize) {
+    let mut length = unsafe { nat_rust_string_length(string) };
+    let mut bytes = unsafe { nat_rust_string_bytes(string) };
+    while length != 0 && unsafe { bytes.read() } == b'0' {
+        bytes = unsafe { bytes.add(1) };
+        length = length.wrapping_sub(1);
+    }
+    (bytes, length)
+}
+
+fn increment_decimal_string(string: *mut c_void, length: usize, native_exception: *mut c_void) -> RubyResult<*mut c_void> {
+    let bytes = unsafe { nat_rust_string_bytes(string).cast_mut() };
+    let mut offset = length;
+    while offset > 0 {
+        offset = offset.wrapping_sub(1);
+        let digit = unsafe { bytes.add(offset) };
+        let byte = unsafe { digit.read() };
+        if byte != b'9' {
+            unsafe { digit.write(byte.wrapping_add(1)) };
+            return Ok(string);
+        }
+        unsafe { digit.write(b'0') };
+    }
+    let encoding = unsafe { nat_rust_string_encoding(string) };
+    let (result, bytes) = allocate_sized_string(length.wrapping_add(1), encoding, native_exception)?;
+    unsafe {
+        bytes.write(b'1');
+        memset(bytes.add(1).cast(), c_int::from(b'0'), length);
+    }
+    Ok(result.to_bits() as *mut c_void)
+}
+
+fn iterate_decimal_strings(
+    begin: *mut c_void, end: *mut c_void, exclusive: bool, native_exception: *mut c_void,
+    visit: &mut impl FnMut(Value) -> RubyResult<Option<Value>>,
+) -> RubyResult<Option<Value>> {
+    let length = unsafe { nat_rust_string_length(begin) };
+    let encoding = unsafe { nat_rust_string_upto_ascii_encoding() };
+    let (digits, bytes) = allocate_sized_string(length, encoding, native_exception)?;
+    unsafe { memcpy(bytes.cast(), nat_rust_string_bytes(begin).cast(), length) };
+    let mut current = digits.to_bits() as *mut c_void;
+    let limit = if end.is_null() {
+        end
+    } else {
+        let length = unsafe { nat_rust_string_length(end) };
+        copy_string_span(end, 0, length, native_exception)?.to_bits() as *mut c_void
+    };
+
+    loop {
+        let order = if limit.is_null() {
+            Ordering::Less
+        } else {
+            let (left, left_len) = significant_digits(current);
+            let (right, right_len) = significant_digits(limit);
+            match left_len.cmp(&right_len) {
+                Ordering::Equal => byte_order(left, left_len, right, right_len),
+                order => order,
+            }
+        };
+        if order == Ordering::Greater || (exclusive && order == Ordering::Equal) {
+            return Ok(None);
+        }
+        let len = unsafe { nat_rust_string_length(current) };
+        let value = copy_string_span(current, 0, len, native_exception)?;
+        if let Some(stop) = visit(value)? {
+            return Ok(Some(stop));
+        }
+        if order == Ordering::Equal {
+            return Ok(None);
+        }
+        current = increment_decimal_string(current, len, native_exception)?;
+    }
+}
+
+fn iterate_ascii_bytes(
+    mut current: u8, end: u8, encoding: *mut c_void, exclusive: bool, native_exception: *mut c_void,
+    visit: &mut impl FnMut(Value) -> RubyResult<Option<Value>>,
+) -> RubyResult<Option<Value>> {
+    while current < end || (current == end && !exclusive) {
+        let (value, bytes) = allocate_sized_string(1, encoding, native_exception)?;
+        unsafe { bytes.write(current) };
+        if let Some(stop) = visit(value)? {
+            return Ok(Some(stop));
+        }
+        current = current.wrapping_add(1);
+    }
+    Ok(None)
+}
+
+fn coerce_upto_string(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<*mut c_void> {
+    if unsafe { nat_rust_value_is_string(value) } {
+        return Ok(value.to_bits() as *mut c_void);
+    }
+    let mut detail = 0;
+    let status = unsafe { nat_rust_coerce_string(env, value, native_exception, &mut detail) };
+    Ok(read_value_outcome(status, detail)?.to_bits() as *mut c_void)
+}
+
+fn upto_successor(env: *mut c_void, string: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_string_upto_successor(env, string, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+fn iterate_string_range(
+    env: *mut c_void, begin: *mut c_void, end: *mut c_void, exclusive: bool, native_exception: *mut c_void,
+    mut visit: impl FnMut(Value) -> RubyResult<Option<Value>>,
+) -> RubyResult<Option<Value>> {
+    let begin_len = unsafe { nat_rust_string_length(begin) };
+    let bounded = !end.is_null();
+    if bounded {
+        let encoding = compatible_string_encoding(env, begin, end, native_exception)?;
+        let end_len = unsafe { nat_rust_string_length(end) };
+        if begin_len == 1 && end_len == 1
+            && unsafe { nat_rust_regexp_ascii_compatible(nat_rust_string_encoding(begin))
+                && nat_rust_regexp_ascii_compatible(nat_rust_string_encoding(end)) }
+        {
+            let first = unsafe { nat_rust_string_bytes(begin).read() };
+            let last = unsafe { nat_rust_string_bytes(end).read() };
+            if first.is_ascii() && last.is_ascii() {
+                return iterate_ascii_bytes(first, last, encoding, exclusive, native_exception, &mut visit);
+            }
+        }
+        if is_decimal_string(begin, begin_len) && is_decimal_string(end, end_len) {
+            return iterate_decimal_strings(begin, end, exclusive, native_exception, &mut visit);
+        }
+        let order = string_byte_order(begin, end);
+        if order == Ordering::Greater || (exclusive && order == Ordering::Equal) {
+            return Ok(None);
+        }
+    } else if is_decimal_string(begin, begin_len) {
+        return iterate_decimal_strings(begin, end, exclusive, native_exception, &mut visit);
+    }
+
+    // The successor can run Ruby code. Compute it before yielding the
+    // mutable current value and keep Ruby handles across the callback.
+    let after_end = if bounded { upto_successor(env, end, native_exception)? } else { Value::NIL };
+    let mut current = copy_string_span(begin, 0, unsafe { nat_rust_string_length(begin) }, native_exception)?.to_bits() as *mut c_void;
+    let end_value = Value::from_bits(end as u64);
+    loop {
+        if bounded && unsafe { nat_rust_string_eql(current, after_end) } {
+            break;
+        }
+        let last = bounded && unsafe { nat_rust_string_eql(current, end_value) };
+        if exclusive && last {
+            break;
+        }
+        let next = if last { Value::NIL } else { upto_successor(env, current, native_exception)? };
+        if let Some(stop) = visit(Value::from_bits(current as u64))? {
+            return Ok(Some(stop));
+        }
+        if bounded && next.is_nil() {
+            break;
+        }
+        current = coerce_upto_string(env, next, native_exception)?;
+        let length = unsafe { nat_rust_string_length(current) };
+        if length == 0 || (bounded && length > unsafe { nat_rust_string_length(end) }) {
+            break;
+        }
+    }
+    Ok(None)
+}
+
+type StringRangeVisitor = unsafe extern "C" fn(*mut c_void, Value, *mut c_void, *mut u64, *mut bool) -> Status;
+
+/// # Safety
+///
+/// The range endpoints, environment, visitor, and context must stay live
+/// across callbacks. A null end denotes an endless range.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_iterate_string_range(
+    env: *mut c_void, begin: *mut c_void, end: *mut c_void, exclusive: bool,
+    context: *mut c_void, visit: StringRangeVisitor, native_exception: *mut c_void, payload: *mut u64, stopped: *mut bool,
+) -> Status {
+    let outcome = iterate_string_range(env, begin, end, exclusive, native_exception, |value| {
+        let mut stop = false;
+        let mut detail = 0;
+        let status = unsafe { visit(context, value, native_exception, &mut detail, &mut stop) };
+        read_value_outcome(status, detail).map(|value| stop.then_some(value))
+    }).map(|result| {
+        unsafe { stopped.write(result.is_some()) };
+        result.unwrap_or(Value::NIL)
+    });
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// The caller keeps the environment, arguments, and optional block live
+/// across Ruby calls and supplies initialized outcome slots.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_string_upto(
+    env: *mut c_void, source: *mut c_void, target: Value, exclusive: Value, has_exclusive: bool, block: *mut c_void,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        if block.is_null() {
+            let mut detail = 0;
+            let status = unsafe {
+                nat_rust_string_upto_enumerator(env, source, target, exclusive, has_exclusive, native_exception, &mut detail)
+            };
+            return read_value_outcome(status, detail);
+        }
+        let end = coerce_upto_string(env, target, native_exception)?;
+        let mut block = unsafe { Block::new(env, block, native_exception) };
+        iterate_string_range(env, source, end, exclusive.is_truthy(), native_exception, |item| {
+            block.run(&[item])?;
+            Ok(None)
+        })?;
+        Ok(Value::from_bits(source as u64))
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
 pub(crate) fn hex_digit(byte: u8) -> Option<u32> {
     match byte.to_ascii_lowercase() {
         b'0'..=b'9' => Some(u32::from(byte.wrapping_sub(b'0'))),

@@ -1484,7 +1484,7 @@ gen.binding('String', 'unpack', 'StringObject', 'unpack', argc: 1, kwargs: [:off
 gen.binding('String', 'unpack1', 'StringObject', 'unpack1', argc: 1, kwargs: [:offset], pass_env: true, pass_block: false, return_type: :Value)
 gen.binding('String', 'upcase', 'StringObject', 'upcase', argc: 0..2, pass_env: true, pass_block: false, return_type: :Value)
 gen.binding('String', 'upcase!', 'StringObject', 'upcase_in_place', argc: 0..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('String', 'upto', 'StringObject', 'upto', argc: 1..2, pass_env: true, pass_block: true, return_type: :Value)
+gen.static_binding_as_instance_method('String', 'upto', 'StringObject', 'upto_checked', argc: 1..2, pass_env: true, pass_block: true, return_type: :checked)
 gen.binding('String', 'valid_encoding?', 'StringObject', 'valid_encoding', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
 
 gen.undefine_singleton_method('Symbol', 'new')

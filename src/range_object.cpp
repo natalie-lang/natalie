@@ -1,6 +1,8 @@
 #include "natalie.hpp"
 #include "natalie/bsearch.hpp"
 #include "natalie/integer_methods.hpp"
+#include "natalie/llvm_runtime.hpp"
+#include "natalie/rust_runtime.hpp"
 
 namespace Natalie {
 
@@ -38,10 +40,10 @@ Optional<Value> RangeObject::iterate_over_range(Env *env, Function &&func) {
     if (!m_begin.respond_to(env, succ))
         env->raise("TypeError", "can't iterate from {}", m_begin.klass()->inspect_module());
 
-    if (m_begin.is_string() && m_end.is_string())
+    if ((m_begin.is_string() && m_end.is_string())
+        || (m_begin.is_symbol() && m_end.is_symbol())
+        || (m_end.is_nil() && (m_begin.is_string() || m_begin.is_symbol())))
         return iterate_over_string_range(env, func);
-    else if (m_begin.is_symbol() && m_end.is_symbol())
-        return iterate_over_symbol_range(env, func);
 
     Value item = m_begin;
 
@@ -113,49 +115,44 @@ Optional<Value> RangeObject::iterate_over_integer_range(Env *env, Function &&fun
     return {};
 }
 
+using StringRangeVisitor = Rust::Status (*)(void *, uint64_t, std::exception_ptr *, uint64_t *, bool *) noexcept;
+extern "C" Rust::Status nat_rust_iterate_string_range(Env *, StringObject *, StringObject *, bool, void *, StringRangeVisitor, std::exception_ptr *, uint64_t *, bool *) noexcept;
+
 template <typename Function>
 Optional<Value> RangeObject::iterate_over_string_range(Env *env, Function &&func) {
-    if (Object::equal(m_begin.send(env, "<=>"_s, { m_end }), Value::integer(1)))
-        return {};
+    bool symbol = m_begin.is_symbol();
+    auto *begin = symbol ? m_begin.as_symbol()->to_s(env) : m_begin.as_string();
+    auto *end = m_end.is_nil() ? nullptr : (symbol ? m_end.as_symbol()->to_s(env) : m_end.as_string());
 
-    TM::Optional<TM::String> current;
-    auto end = m_end.as_string()->string();
-    auto *encoding = m_begin.as_string()->encoding();
-    auto iterator = StringUptoIterator(m_begin.as_string()->string(), end, m_exclude_end, encoding);
+    struct Context {
+        Env *env;
+        std::remove_reference_t<Function> *func;
+        bool symbol;
+    } context { env, &func, symbol };
+    auto visit = +[](void *opaque, uint64_t raw, std::exception_ptr *native_exception, uint64_t *payload, bool *stopped) noexcept {
+        return Rust::capture([&]() -> uint64_t {
+            auto &context = *static_cast<Context *>(opaque);
+            auto value = nat_llvm_unpack(raw);
+            if (context.symbol)
+                value = value.as_string()->to_symbol(context.env);
+            if constexpr (std::is_void_v<std::invoke_result_t<Function, Value>>) {
+                (*context.func)(value);
+            } else if (auto result = (*context.func)(value)) {
+                *stopped = true;
+                return nat_llvm_pack(*result);
+            }
+            return 0;
+        },
+            native_exception, payload);
+    };
 
-    while ((current = iterator.next()).has_value()) {
-        if constexpr (std::is_void_v<std::invoke_result_t<Function, Value>>) {
-            func(StringObject::create(current.value(), encoding));
-        } else {
-            Optional<Value> result = func(StringObject::create(current.value(), encoding));
-            if (result)
-                return result;
-        }
-    }
-
-    return {};
-}
-
-template <typename Function>
-Optional<Value> RangeObject::iterate_over_symbol_range(Env *env, Function &&func) {
-    if (Object::equal(m_begin.send(env, "<=>"_s, { m_end }), Value::integer(1)))
-        return {};
-
-    TM::Optional<TM::String> current;
-    auto end = m_end.as_symbol()->string();
-    auto *encoding = m_begin.as_symbol()->encoding(env);
-    auto iterator = StringUptoIterator(m_begin.as_symbol()->string(), end, m_exclude_end, encoding);
-
-    while ((current = iterator.next()).has_value()) {
-        if constexpr (std::is_void_v<std::invoke_result_t<Function, Value>>) {
-            func(SymbolObject::intern(current.value(), encoding));
-        } else {
-            Optional<Value> result = func(SymbolObject::intern(current.value(), encoding));
-            if (result)
-                return result;
-        }
-    }
-
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    bool stopped = false;
+    auto status = nat_rust_iterate_string_range(env, begin, end, m_exclude_end, &context, visit, &native_exception, &payload, &stopped);
+    auto result = Rust::unwrap(status, payload, native_exception);
+    if (stopped)
+        return nat_llvm_unpack(result);
     return {};
 }
 
@@ -315,9 +312,11 @@ bool RangeObject::include(Env *env, Value arg) {
         return false;
     }
 
-    auto compare_result = arg.send(env, "<=>"_s, { m_begin });
-    if (Object::equal(compare_result, Value::integer(-1)))
-        return false;
+    if (!((m_begin.is_string() && m_end.is_string()) || (m_begin.is_symbol() && m_end.is_symbol()))) {
+        auto compare_result = arg.send(env, "<=>"_s, { m_begin });
+        if (Object::equal(compare_result, Value::integer(-1)))
+            return false;
+    }
 
     auto eqeq = "=="_s;
     // NATFIXME: Break out of iteration if current arg is smaller than item.

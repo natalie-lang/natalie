@@ -453,7 +453,7 @@ extern "C" uint8_t nat_rust_succ_character_kind(OnigEncoding encoding, uint32_t 
     return 0;
 }
 
-String successive_string(const String &source, const EncodingObject *encoding) {
+static String successive_string(const String &source, const EncodingObject *encoding) {
     if (source.is_empty())
         return {};
     auto onig_encoding = encoding ? RegexpObject::ruby_encoding_to_onig_encoding(encoding) : ONIG_ENCODING_ASCII;
@@ -2803,39 +2803,34 @@ Value StringObject::uminus(Env *env) {
     return duplicate;
 }
 
-Value StringObject::upto(Env *env, Value other, Optional<Value> exclusive_arg, Block *block) {
-    Value exclusive = Value::False();
-    if (exclusive_arg)
-        exclusive = exclusive_arg.value();
+extern "C" Rust::Status nat_rust_string_upto(Env *, StringObject *, uint64_t, uint64_t, bool, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
-    if (!block)
-        return enum_for(env, "upto", { other, exclusive });
+Rust::Status StringObject::upto_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_between(env, 1, 2);
+        auto exclusive = args.maybe_at(1);
+        return nat_rust_string_upto(env, self.as_string(), nat_llvm_pack(args[0]), nat_llvm_pack(exclusive.value_or(Value::False())), exclusive.has_value(), block, native_exception, payload);
+    },
+        native_exception, payload);
+}
 
-    auto *string = other.to_str(env);
+extern "C" Rust::Status nat_rust_string_upto_enumerator(Env *env, StringObject *source, uint64_t target, uint64_t exclusive, bool has_exclusive, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto other = nat_llvm_unpack(target);
+        return nat_llvm_pack(has_exclusive ? source->send(env, "enum_for"_s, { "upto"_s, other, nat_llvm_unpack(exclusive) }) : source->send(env, "enum_for"_s, { "upto"_s, other }));
+    },
+        native_exception, payload);
+}
 
-    auto *source_encoding = encoding();
-    auto iterator = StringUptoIterator(m_string, string->string(), exclusive.is_truthy(), source_encoding);
+extern "C" Rust::Status nat_rust_string_upto_successor(Env *env, StringObject *current, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(current->send(env, "succ"_s));
+    },
+        native_exception, payload);
+}
 
-    if (iterator.treat_as_integer()) {
-        if (Integer(string->string()) < Integer(m_string))
-            return this;
-    } else {
-        if (string->length() < length())
-            return this;
-
-        if (cmp(env, string).integer() == 1)
-            return this;
-    }
-
-    TM::Optional<TM::String> current;
-    while ((current = iterator.next()).has_value()) {
-        if (current->length() > string->length())
-            return this;
-
-        block->run(env, { StringObject::create(current.value(), source_encoding) }, nullptr);
-    }
-
-    return this;
+extern "C" EncodingObject *nat_rust_string_upto_ascii_encoding() noexcept {
+    return EncodingObject::get(Encoding::US_ASCII);
 }
 
 extern "C" Rust::Status nat_rust_reverse_string(Env *, StringObject *, bool, std::exception_ptr *, uint64_t *) noexcept;

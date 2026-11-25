@@ -394,6 +394,9 @@ boundary.
   `String#succ`, `String#succ!`, and the shared String and Symbol range
   iterator. The native bridge supplies Onigmo character boundaries and
   classification.
+- `String#upto` and String and Symbol ranges share a Rust traversal for
+  bounded and endless iteration. Rust advances decimal strings directly
+  with their original padding and yields through checked outcomes.
 - Rust parses and intersects character selectors for `String#count`,
   `String#delete`, and `String#squeeze`. It keeps multibyte ranges as
   intervals and compacts output while traversing encoded characters.
