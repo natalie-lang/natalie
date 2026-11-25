@@ -40,7 +40,7 @@ static void emit_value(Env *env, ExceptionObject *value, yaml_emitter_t &emitter
     emit(env, emitter, event);
 
     emit_value(env, StringObject::create("message"), emitter, event);
-    emit_value(env, value->message(env), emitter, event);
+    emit_value(env, value->send(env, "message"_s), emitter, event);
     emit_value(env, StringObject::create("backtrace"), emitter, event);
     emit_value(env, value->backtrace(env), emitter, event);
 
