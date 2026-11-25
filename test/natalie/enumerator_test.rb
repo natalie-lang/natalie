@@ -20,6 +20,28 @@ class YieldMultiple
 end
 
 describe 'Enumerator::ArithmeticSequence' do
+  it 'keeps an exclusive float endpoint out of the size and iteration' do
+    inclusive = (0.0..0.3).step(0.1)
+    exclusive = (0.0...0.3).step(0.1)
+    descending = (0.0...-0.3).step(-0.1)
+    inclusive.size.should == 4
+    inclusive.to_a.should == [0.0, 0.1, 0.2, 0.3]
+    exclusive.size.should == 3
+    exclusive.to_a.should == [0.0, 0.1, 0.2]
+    descending.size.should == 3
+    descending.to_a.should == [0.0, -0.1, -0.2]
+  end
+
+  it 'reports an infinite size when a finite step stays at an infinite start' do
+    sequence = (Float::INFINITY..1).step(-1)
+    sequence.size.should == Float::INFINITY
+    sequence.take(2).should == [Float::INFINITY, Float::INFINITY]
+    (Float::INFINITY..1).step.size.should == 0
+    identical = (Float::INFINITY..Float::INFINITY).step
+    -> { identical.size }.should raise_error(FloatDomainError)
+    identical.take(2).should == []
+  end
+
   it 'uses an exact count across the immediate Integer boundary' do
     first = 2**62 - 1
     last = first + 3

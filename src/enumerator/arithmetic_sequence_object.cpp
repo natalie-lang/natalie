@@ -25,63 +25,44 @@ bool ArithmeticSequenceObject::calculate_ascending(Env *env) {
     return step().send(env, ">"_s, { Value::integer(0) }).is_truthy();
 }
 
+extern "C" Rust::Status nat_rust_calculate_progression_count(Env *, ArithmeticSequenceObject *, uint64_t, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_arithmetic_sequence_size(Env *, ArithmeticSequenceObject *, uint64_t, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
 Integer ArithmeticSequenceObject::calculate_step_count(Env *env) {
-    auto _step = step();
-    auto _begin = m_begin;
-    auto _end = m_end;
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_calculate_progression_count(env, this, nat_llvm_pack(m_begin), nat_llvm_pack(m_end), nat_llvm_pack(step()), m_exclude_end, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).integer();
+}
 
-    if (_end.is_nil() || _end.send(env, "infinite?"_s).is_truthy())
-        return 0;
+extern "C" Rust::Status nat_rust_progression_cached(Env *env, ArithmeticSequenceObject *sequence, bool direction, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        if (direction)
+            return nat_llvm_pack(sequence->ascending(env) ? Value::True() : Value::False());
+        return nat_llvm_pack(sequence->step_count(env));
+    },
+        native_exception, payload);
+}
 
-    if (_begin.send(env, "infinite?"_s).is_truthy())
-        return 0;
+extern "C" Rust::Status nat_rust_progression_double(Env *env, uint64_t input, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto value = nat_llvm_unpack(input).to_f(env)->to_double();
+        uint64_t bits;
+        static_assert(sizeof(bits) == sizeof(value));
+        memcpy(&bits, &value, sizeof(bits));
+        return bits;
+    },
+        native_exception, payload);
+}
 
-    auto cmp = ascending(env) ? ">"_s : "<"_s;
-    if (_begin.send(env, cmp, { _end }).is_truthy())
-        return 0;
-
-    if (_step.is_integer() && _begin.is_integer() && _end.is_integer()) {
-        auto span = _end.integer() - _begin.integer();
-        auto stride = _step.integer();
-        auto count = span / stride;
-        if (!exclude_end() || !(span % stride).is_zero())
-            ++count;
-        return count;
-    }
-
-    if (_step.is_float() || _begin.is_float() || _end.is_float()) {
-        _step = _step.to_f(env);
-        _begin = _begin.to_f(env);
-        _end = _end.to_f(env);
-    }
-
-    if (_step.to_f(env)->is_infinity())
-        return 1;
-
-    auto n = _end.send(env, "-"_s, { _begin }).send(env, "/"_s, { _step.to_f(env) });
-
-    // Try to fix float incorrections
-    // For example: begin: 1, end: 55.6, step: 18.2
-    // n = 3.0 but 1 + 3 * 18.2 = 55.599999999999994
-    if (_end.send(env, cmp, { _begin.send(env, "+"_s, { n.send(env, "*"_s, { _step }) }) }).is_truthy())
-        n = n.send(env, "+"_s, { Value::integer(1) });
-
-    if (n.send(env, "=="_s, { n.send(env, "floor"_s) }).is_truthy())
-        n = n.to_int(env);
-
-    Integer step_count;
-    if (n.is_integer()) {
-        step_count = n.integer();
-
-        if (!exclude_end())
-            step_count += 1;
-    } else {
-        auto a = n.send(env, "+"_s, { n.send(env, "*"_s, { FloatObject::create(std::numeric_limits<double>::epsilon()) }) });
-        auto b = a.send(env, "floor"_s).integer();
-        step_count = b + 1;
-    }
-
-    return step_count;
+extern "C" Rust::Status nat_rust_progression_box(Env *env, double input, bool integer, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        if (!integer && input == std::numeric_limits<double>::infinity())
+            return nat_llvm_pack(FloatObject::positive_infinity(env));
+        Value value = FloatObject::create(input);
+        return integer ? nat_llvm_pack(value.to_int(env)) : nat_llvm_pack(value);
+    },
+        native_exception, payload);
 }
 
 struct ArithmeticProgression {
@@ -100,6 +81,13 @@ enum class ProgressionOperation : uint8_t {
     Infinite,
     Float,
     Yield,
+    Subtract,
+    Divide,
+    Floor,
+    ToInteger,
+    IntegerDifference,
+    IntegerQuotient,
+    IntegerRemainder,
 };
 
 extern "C" Rust::Status nat_rust_iterate_arithmetic_sequence(Env *, const ArithmeticProgression *, Block *, uint64_t yielder, std::exception_ptr *, uint64_t *) noexcept;
@@ -123,6 +111,20 @@ extern "C" Rust::Status nat_rust_progression_operation(Env *env, uint64_t receiv
             return nat_llvm_pack(value.to_f(env));
         case ProgressionOperation::Yield:
             return nat_llvm_pack(value.send(env, "<<"_s, { arg }));
+        case ProgressionOperation::Subtract:
+            return nat_llvm_pack(value.send(env, "-"_s, { arg }));
+        case ProgressionOperation::Divide:
+            return nat_llvm_pack(value.send(env, "/"_s, { arg }));
+        case ProgressionOperation::Floor:
+            return nat_llvm_pack(value.send(env, "floor"_s));
+        case ProgressionOperation::ToInteger:
+            return nat_llvm_pack(value.to_int(env));
+        case ProgressionOperation::IntegerDifference:
+            return nat_llvm_pack(value.integer() - arg.integer());
+        case ProgressionOperation::IntegerQuotient:
+            return nat_llvm_pack(value.integer() / arg.integer());
+        case ProgressionOperation::IntegerRemainder:
+            return nat_llvm_pack(value.integer() % arg.integer());
         }
         TM_UNREACHABLE();
     },
@@ -274,30 +276,12 @@ Value ArithmeticSequenceObject::maybe_to_f(Env *env, Value v) {
     return v;
 }
 
-Value ArithmeticSequenceObject::size(Env *env) {
-    if (m_end.is_nil()) {
-        if (step().send(env, "infinite?"_s).is_truthy())
-            return Value::integer(1);
-        return FloatObject::positive_infinity(env);
-    }
-
-    if (m_end.send(env, "infinite?"_s).is_truthy()) {
-        auto cmp = ascending(env) ? ">"_s : "<"_s;
-        auto same_sign = m_end.send(env, cmp, { Value::integer(0) }).is_truthy();
-
-        if (step().send(env, "infinite?"_s).is_truthy()) {
-            if (same_sign)
-                return Value::integer(1);
-            else
-                return Value::integer(0);
-        }
-
-        if (same_sign)
-            return FloatObject::positive_infinity(env);
-        else
-            return Value::integer(0);
-    }
-
-    return step_count(env);
+Rust::Status ArithmeticSequenceObject::size_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 0);
+        auto *sequence = self.as_enumerator_arithmetic_sequence();
+        return nat_rust_arithmetic_sequence_size(env, sequence, nat_llvm_pack(sequence->m_begin), nat_llvm_pack(sequence->m_end), nat_llvm_pack(sequence->step()), native_exception, payload);
+    },
+        native_exception, payload);
 }
 };

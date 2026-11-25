@@ -405,8 +405,9 @@ boundary.
   counts the stride for successor-based ranges. Numeric ranges use
   `Enumerator::ArithmeticSequence`.
 - Rust drives `Enumerator::ArithmeticSequence` for direct block iteration
-  and for the Enumerator yielder. The bridge supplies Ruby arithmetic,
-  comparisons, and the cached count.
+  and for the Enumerator yielder. Rust computes the exact integer and
+  rounded floating-point counts and selects the reported size. The bridge
+  supplies Ruby arithmetic and retains the traced count cache.
 - Rust parses and intersects character selectors for `String#count`,
   `String#delete`, and `String#squeeze`. It keeps multibyte ranges as
   intervals and compacts output while traversing encoded characters.

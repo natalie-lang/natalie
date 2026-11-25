@@ -7,6 +7,10 @@
 #include "natalie/symbol_object.hpp"
 
 namespace Natalie {
+namespace Enumerator {
+    extern "C" Rust::Status nat_rust_progression_cached(Env *, ArithmeticSequenceObject *, bool direction, std::exception_ptr *, uint64_t *) noexcept;
+}
+
 class Enumerator::ArithmeticSequenceObject : public Object {
 public:
     ArithmeticSequenceObject(ClassObject *klass)
@@ -32,7 +36,7 @@ public:
     bool has_step() { return !m_step.is_nil(); }
     Value inspect(Env *);
     Value last(Env *, Optional<Value>);
-    Value size(Env *);
+    static Rust::Status size_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value step() {
         if (has_step())
             return m_step;
@@ -53,6 +57,8 @@ public:
     }
 
 private:
+    friend Rust::Status Enumerator::nat_rust_progression_cached(Env *, ArithmeticSequenceObject *, bool, std::exception_ptr *, uint64_t *) noexcept;
+
     enum class Origin {
         Range,
         Numeric
