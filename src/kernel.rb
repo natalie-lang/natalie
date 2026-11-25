@@ -871,6 +871,14 @@ module Kernel
   end
   module_function :test
 
+  def `(command)
+    IO.popen(command.to_str, &:read)
+  end
+  module_function :`
+
+  def fork(&) = Process.fork(&)
+  module_function :fork
+
   def putc(char)
     $stdout.putc(char)
   end

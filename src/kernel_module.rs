@@ -1157,22 +1157,7 @@ pub(crate) unsafe extern "C" fn nat_rust_kernel_object_operation(
     unsafe { write_value_outcome(outcome, payload) }
 }
 
-#[repr(C)]
-struct TimeValue {
-    seconds: core::ffi::c_long,
-    microseconds: core::ffi::c_long,
-}
-
-#[repr(C)]
-struct ResourceUsage {
-    user_time: TimeValue,
-    system_time: TimeValue,
-    counters: [core::ffi::c_long; 14],
-}
-
-extern "C" {
-    fn getrusage(who: c_int, usage: *mut ResourceUsage) -> c_int;
-}
+use crate::process_module::{getrusage, ResourceUsage, TimeValue};
 
 const RESOURCE_COUNTERS: [&CStr; 14] = [
     c"maxrss", c"ixrss", c"idrss", c"isrss", c"minflt", c"majflt", c"nswap",
@@ -1182,8 +1167,8 @@ const RESOURCE_COUNTERS: [&CStr; 14] = [
 // Natalie's process resource counters as a Hash, or nil if unavailable.
 fn resource_usage(env: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
     let mut usage = ResourceUsage {
-        user_time: TimeValue { seconds: 0, microseconds: 0 },
-        system_time: TimeValue { seconds: 0, microseconds: 0 },
+        user_time: TimeValue::ZERO,
+        system_time: TimeValue::ZERO,
         counters: [0; 14],
     };
     if unsafe { getrusage(0, &mut usage) } != 0 {

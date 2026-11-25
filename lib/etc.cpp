@@ -1,5 +1,7 @@
 #include "natalie.hpp"
+
 #include <grp.h>
+#include <pwd.h>
 #include <sys/utsname.h>
 #include <unistd.h>
 

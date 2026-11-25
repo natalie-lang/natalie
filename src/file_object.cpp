@@ -1,7 +1,9 @@
 #include "natalie.hpp"
+
 #include "natalie/ioutil.hpp"
 #include "natalie/llvm_runtime.hpp"
 #include "natalie/rust_runtime.hpp"
+#include <pwd.h>
 
 #include <errno.h>
 #include <fcntl.h>

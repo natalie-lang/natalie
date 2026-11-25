@@ -16,7 +16,6 @@ public:
     static Rust::Status Array_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status abort_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value at_exit(Env *env, Block *block);
-    static Value backtick(Env *, Value);
     static Value binding(Env *env);
     static bool block_given(Env *env, Block *block) { return !!block; }
     static Value caller(Env *env, Optional<Value> start = {}, Optional<Value> length = {});
@@ -33,7 +32,6 @@ public:
     static bool is_nil(Value value) { return value.is_nil(); }
     static Rust::Status Float_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value Float(Env *env, Value value, bool exception = true);
-    static Value fork(Env *env, Block *);
     static Value gets(Env *env);
     static Value get_usage(Env *env);
     static Value global_variables(Env *env);

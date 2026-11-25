@@ -1,7 +1,9 @@
 #include "natalie.hpp"
+
 #include "natalie/integer_methods.hpp"
 #include "natalie/ioutil.hpp"
 #include "natalie/macros.hpp"
+#include <pwd.h>
 
 #include <errno.h>
 #include <filesystem>

@@ -1,4 +1,4 @@
-// Process creation for Kernel#spawn and Process.spawn.
+// Process primitives behind src/process.rb, plus Kernel#spawn.
 
 use crate::{
     args::{nat_rust_argument_value, Args},
@@ -22,6 +22,7 @@ extern "C" {
     ) -> c_int;
     fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
     fn nat_rust_string_length(string: *mut c_void) -> usize;
+    fn nat_rust_collect_array_element(array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_raise_errno_code(env: *mut c_void, code: c_int, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
 
@@ -247,4 +248,324 @@ pub(crate) unsafe extern "C" fn nat_rust_process_spawn(
     env: *mut c_void, args: *const c_void, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     unsafe { write_value_outcome(spawn(env, args, native_exception), payload) }
+}
+
+#[repr(C)]
+struct TimeSpec {
+    seconds: i64,
+    nanoseconds: core::ffi::c_long,
+}
+
+// Reads tv_usec as its low 32 bits, which holds on little-endian macOS
+// (32-bit suseconds_t plus padding) and Linux (64-bit suseconds_t).
+#[repr(C)]
+pub(crate) struct TimeValue {
+    seconds: i64,
+    microseconds: i32,
+    padding: i32,
+}
+
+impl TimeValue {
+    pub(crate) const ZERO: Self = Self { seconds: 0, microseconds: 0, padding: 0 };
+}
+
+#[repr(C)]
+pub(crate) struct ResourceUsage {
+    pub(crate) user_time: TimeValue,
+    pub(crate) system_time: TimeValue,
+    pub(crate) counters: [core::ffi::c_long; 14],
+}
+
+#[repr(C)]
+struct ResourceLimit {
+    current: u64,
+    maximum: u64,
+}
+
+// struct passwd and struct group both start with two char pointers before
+// the numeric id on macOS and Linux.
+#[repr(C)]
+struct IdEntry {
+    name: *const c_char,
+    password: *const c_char,
+    id: u32,
+}
+
+#[cfg(target_os = "macos")]
+const NGROUPS_MAX_NAME: c_int = 4;
+#[cfg(not(target_os = "macos"))]
+const NGROUPS_MAX_NAME: c_int = 3;
+
+extern "C" {
+    fn getpid() -> c_int;
+    fn getppid() -> c_int;
+    fn getuid() -> u32;
+    fn geteuid() -> u32;
+    fn getgid() -> u32;
+    fn getegid() -> u32;
+    fn setreuid(real: u32, effective: u32) -> c_int;
+    fn setregid(real: u32, effective: u32) -> c_int;
+    fn getpwnam(name: *const c_char) -> *const IdEntry;
+    fn getgrnam(name: *const c_char) -> *const IdEntry;
+    fn getpgid(pid: c_int) -> c_int;
+    fn getpgrp() -> c_int;
+    fn setpgid(pid: c_int, group: c_int) -> c_int;
+    fn setsid() -> c_int;
+    fn getsid(pid: c_int) -> c_int;
+    fn getpriority(which: c_int, who: u32) -> c_int;
+    fn getrlimit(resource: c_int, limit: *mut ResourceLimit) -> c_int;
+    fn clock_gettime(clock: c_int, time: *mut TimeSpec) -> c_int;
+    fn getgroups(size: c_int, list: *mut u32) -> c_int;
+    fn kill(pid: c_int, signal: c_int) -> c_int;
+    fn sysconf(name: c_int) -> core::ffi::c_long;
+    pub(crate) fn getrusage(who: c_int, usage: *mut ResourceUsage) -> c_int;
+    fn waitpid(pid: c_int, status: *mut c_int, flags: c_int) -> c_int;
+    fn fork() -> c_int;
+    fn exit(status: c_int) -> !;
+    #[cfg_attr(target_os = "macos", link_name = "__error")]
+    #[cfg_attr(not(target_os = "macos"), link_name = "__errno_location")]
+    fn errno_location() -> *mut c_int;
+    fn nat_rust_env_errno(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_set_process_status(env: *mut c_void, pid: c_int, status: c_int, native_exception: *mut c_void, payload: *mut u64) -> Status;
+}
+
+const FIXNUM_LIMIT: i64 = 1 << 62;
+
+fn integer(number: i64, native_exception: *mut c_void) -> RubyResult<Value> {
+    if number >= FIXNUM_LIMIT.wrapping_neg() && number < FIXNUM_LIMIT {
+        return Ok(Value::from_fixnum(number));
+    }
+    crate::integer_methods::box_integer_magnitude(number.unsigned_abs(), number < 0, native_exception)
+}
+
+fn integer_argument(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<i64> {
+    let integer = coerce_value(env, value, ValueConversion::Integer, native_exception)?;
+    match integer.as_fixnum() {
+        Some(number) => Ok(number),
+        None => crate::integer_methods::integer_error(env, c"RangeError", c"bignum too big to convert into 'long'", native_exception),
+    }
+}
+
+fn errno_error(env: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_env_errno(env, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+fn checked(env: *mut c_void, result: c_int, native_exception: *mut c_void) -> RubyResult<Value> {
+    if result < 0 {
+        return errno_error(env, native_exception);
+    }
+    Ok(Value::from_fixnum(result as i64))
+}
+
+fn collect(values: &[Value], native_exception: *mut c_void) -> RubyResult<Value> {
+    let (_, array) = ArrayHandle::create(values.len(), native_exception)?;
+    let mut index = 0;
+    while let Some(&value) = values.get(index) {
+        let mut detail = 0;
+        let status = unsafe { nat_rust_collect_array_element(array, value, native_exception, &mut detail) };
+        read_outcome(status, detail)?;
+        index = index.wrapping_add(1);
+    }
+    Ok(array)
+}
+
+const MICROSECONDS: f64 = 1e6;
+const NANOSECONDS: f64 = 1e9;
+
+fn seconds(time: &TimeValue, native_exception: *mut c_void) -> RubyResult<Value> {
+    crate::float_object::box_float(time.seconds as f64 + time.microseconds as f64 / MICROSECONDS, native_exception)
+}
+
+fn id_for_name(
+    env: *mut c_void, name: Value, group: bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let name = coerce_value(env, name, ValueConversion::String, native_exception)?;
+    let (bytes, length) = string_bytes(name);
+    let mut copy = Bytes::new();
+    append(&mut copy, bytes, length);
+    copy.push(0);
+    let entry = unsafe { if group { getgrnam(copy.data.cast()) } else { getpwnam(copy.data.cast()) } };
+    if entry.is_null() {
+        return Ok(Value::NIL);
+    }
+    Ok(Value::from_fixnum(unsafe { (*entry).id } as i64))
+}
+
+fn groups(env: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
+    let size = unsafe { getgroups(0, core::ptr::null_mut()) };
+    if size < 0 {
+        return errno_error(env, native_exception);
+    }
+    let list: *mut u32 = unsafe { malloc((size as usize).wrapping_add(1).wrapping_mul(4)) }.cast();
+    let size = unsafe { getgroups(size, list) };
+    let result = (|| {
+        if size < 0 {
+            return errno_error(env, native_exception);
+        }
+        let (_, array) = ArrayHandle::create(size as usize, native_exception)?;
+        let mut index = 0;
+        while index < size as usize {
+            let id = Value::from_fixnum(unsafe { list.wrapping_add(index).read() } as i64);
+            let mut detail = 0;
+            let status = unsafe { nat_rust_collect_array_element(array, id, native_exception, &mut detail) };
+            read_outcome(status, detail)?;
+            index = index.wrapping_add(1);
+        }
+        Ok(array)
+    })();
+    unsafe { free(list.cast()) };
+    result
+}
+
+// Keep these tags in sync with src/process.rb.
+#[repr(u8)]
+#[allow(dead_code)] // The native binding selects the operation.
+pub(crate) enum ProcessOperation {
+    Pid,
+    ParentPid,
+    UserId,
+    EffectiveUserId,
+    GroupId,
+    EffectiveGroupId,
+    SetUserIds,
+    SetGroupIds,
+    UserIdForName,
+    GroupIdForName,
+    ProcessGroup,
+    CurrentProcessGroup,
+    ResetProcessGroup,
+    NewSession,
+    Priority,
+    ResourceLimits,
+    Session,
+    Clock,
+    Groups,
+    Kill,
+    GroupLimit,
+    Times,
+    Wait,
+    Fork,
+    Exit,
+    ToInteger,
+}
+
+fn operate(
+    env: *mut c_void, operation: ProcessOperation, first: Value, second: Value, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    use ProcessOperation::*;
+    let int = |value| integer_argument(env, value, native_exception);
+    match operation {
+        Pid => Ok(Value::from_fixnum(unsafe { getpid() } as i64)),
+        ParentPid => Ok(Value::from_fixnum(unsafe { getppid() } as i64)),
+        UserId => Ok(Value::from_fixnum(unsafe { getuid() } as i64)),
+        EffectiveUserId => Ok(Value::from_fixnum(unsafe { geteuid() } as i64)),
+        GroupId => Ok(Value::from_fixnum(unsafe { getgid() } as i64)),
+        EffectiveGroupId => Ok(Value::from_fixnum(unsafe { getegid() } as i64)),
+        SetUserIds => {
+            let (real, effective) = (int(first)? as u32, int(second)? as u32);
+            checked(env, unsafe { setreuid(real, effective) }, native_exception)
+        }
+        SetGroupIds => {
+            let (real, effective) = (int(first)? as u32, int(second)? as u32);
+            checked(env, unsafe { setregid(real, effective) }, native_exception)
+        }
+        UserIdForName => id_for_name(env, first, false, native_exception),
+        GroupIdForName => id_for_name(env, first, true, native_exception),
+        ProcessGroup => {
+            let pid = int(first)? as c_int;
+            checked(env, unsafe { getpgid(pid) }, native_exception)
+        }
+        CurrentProcessGroup => Ok(Value::from_fixnum(unsafe { getpgrp() } as i64)),
+        ResetProcessGroup => checked(env, unsafe { setpgid(0, 0) }, native_exception),
+        NewSession => checked(env, unsafe { setsid() }, native_exception),
+        Session => {
+            let pid = int(first)? as c_int;
+            checked(env, unsafe { getsid(pid) }, native_exception)
+        }
+        Priority => {
+            let (which, who) = (int(first)? as c_int, int(second)? as u32);
+            unsafe { errno_location().write(0) };
+            let priority = unsafe { getpriority(which, who) };
+            if unsafe { errno_location().read() } != 0 {
+                return errno_error(env, native_exception);
+            }
+            Ok(Value::from_fixnum(priority as i64))
+        }
+        ResourceLimits => {
+            let resource = int(first)? as c_int;
+            let mut limit = ResourceLimit { current: 0, maximum: 0 };
+            if unsafe { getrlimit(resource, &mut limit) } < 0 {
+                return errno_error(env, native_exception);
+            }
+            let current = integer(limit.current as i64, native_exception)?;
+            let maximum = integer(limit.maximum as i64, native_exception)?;
+            crate::array_object::array_pair(current, maximum, native_exception)
+        }
+        Clock => {
+            let clock = int(first)? as c_int;
+            let mut time = TimeSpec { seconds: 0, nanoseconds: 0 };
+            if unsafe { clock_gettime(clock, &mut time) } < 0 {
+                return errno_error(env, native_exception);
+            }
+            crate::float_object::box_float(time.seconds as f64 + time.nanoseconds as f64 / NANOSECONDS, native_exception)
+        }
+        Groups => groups(env, native_exception),
+        Kill => {
+            let (signal, pid) = (int(first)? as c_int, int(second)? as c_int);
+            checked(env, unsafe { kill(pid, signal) }, native_exception)
+        }
+        GroupLimit => Ok(Value::from_fixnum(unsafe { sysconf(NGROUPS_MAX_NAME) } as i64)),
+        Times => {
+            let empty = || ResourceUsage {
+                user_time: TimeValue::ZERO,
+                system_time: TimeValue::ZERO,
+                counters: [0; 14],
+            };
+            let (mut own, mut children) = (empty(), empty());
+            if unsafe { getrusage(0, &mut own) } < 0 || unsafe { getrusage(-1, &mut children) } < 0 {
+                return errno_error(env, native_exception);
+            }
+            let values = [
+                seconds(&own.user_time, native_exception)?,
+                seconds(&own.system_time, native_exception)?,
+                seconds(&children.user_time, native_exception)?,
+                seconds(&children.system_time, native_exception)?,
+            ];
+            collect(&values, native_exception)
+        }
+        Wait => {
+            let pid = int(first)? as c_int;
+            let flags = if second.is_nil() { 0 } else { int(second)? as c_int };
+            let mut status: c_int = 0;
+            let result = unsafe { waitpid(pid, &mut status, flags) };
+            if result < 0 {
+                return errno_error(env, native_exception);
+            }
+            if result > 0 {
+                let mut detail = 0;
+                let outcome = unsafe { nat_rust_set_process_status(env, result, status, native_exception, &mut detail) };
+                read_outcome(outcome, detail)?;
+            }
+            Ok(Value::from_fixnum(result as i64))
+        }
+        Fork => checked(env, unsafe { fork() }, native_exception),
+        Exit => {
+            let status = int(first)? as c_int;
+            unsafe { exit(status) }
+        }
+        ToInteger => coerce_value(env, first, ValueConversion::Integer, native_exception),
+    }
+}
+
+/// # Safety
+///
+/// The environment and values are live. Both outcome slots are writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_process_operation(
+    env: *mut c_void, operation: ProcessOperation, first: Value, second: Value, native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(operate(env, operation, first, second, native_exception), payload) }
 }

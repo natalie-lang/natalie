@@ -100,30 +100,6 @@ Value KernelModule::at_exit(Env *env, Block *block) {
     return proc;
 }
 
-Value KernelModule::backtick(Env *env, Value command) {
-    constexpr size_t NAT_SHELL_READ_BYTES = 1024;
-    pid_t pid;
-    auto process = popen2(command.to_str(env)->c_str(), "r", pid);
-    if (!process)
-        env->raise_errno();
-    char buf[NAT_SHELL_READ_BYTES];
-    auto result = fgets(buf, NAT_SHELL_READ_BYTES, process);
-    StringObject *out;
-    if (result) {
-        out = StringObject::create(buf);
-        while (1) {
-            result = fgets(buf, NAT_SHELL_READ_BYTES, process);
-            if (!result) break;
-            out->append(buf);
-        }
-    } else {
-        out = StringObject::create();
-    }
-    int status = pclose2(process, pid);
-    set_status_object(env, pid, status);
-    return out;
-}
-
 Value KernelModule::binding(Env *env) {
     return new BindingObject { env };
 }
@@ -345,32 +321,6 @@ extern "C" Rust::Status nat_rust_float_conversion_error(Env *env, uint64_t input
         env->raise("TypeError", "can't convert {} into Float", description);
     },
         native_exception, payload);
-}
-
-Value KernelModule::fork(Env *env, Block *block) {
-    auto pid = ::fork();
-
-    if (pid == -1)
-        env->raise_errno();
-
-    if (block) {
-        if (pid == 0) {
-            // child
-            block->run(env, { Value::integer(pid) }, nullptr);
-            ::exit(0);
-        } else {
-            // parent
-            return Value::integer(pid);
-        }
-    } else {
-        if (pid == 0) {
-            // child
-            return Value::nil();
-        } else {
-            // parent
-            return Value::integer(pid);
-        }
-    }
 }
 
 Value KernelModule::gets(Env *env) {

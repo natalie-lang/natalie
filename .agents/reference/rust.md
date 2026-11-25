@@ -737,8 +737,14 @@ boundary.
 - `src/ioutil.rs` parses IO mode strings such as `"r+b:UTF-8:EUC-JP"` into
   open flags, binary or text mode, and the byte ranges of the encoding
   names. The bridge looks up the encodings and raises for invalid modes.
-- `src/process_module.rs` implements `Kernel#spawn` and `Process.spawn`. It
-  builds argv and envp in malloc buffers and calls `posix_spawnp`, using
+- `Process` is Ruby in `src/process.rb` over one private primitive,
+  `Process.__process(operation, a, b)`, implemented in `src/process_module.rs`
+  (ids, process groups, rlimits, clocks, kill, times, waitpid, fork). The
+  operation numbers must match `ProcessOperation`. `waitpid` sets `$?` through
+  the C++ `set_status_object`, since Ruby code can't assign `$?`.
+  `Kernel#fork` and Kernel#` are Ruby too; backtick reads from `IO.popen`.
+- `src/process_module.rs` also implements `Kernel#spawn` and `Process.spawn`.
+  It builds argv and envp in malloc buffers and calls `posix_spawnp`, using
   `/bin/sh -c` when the command string has quotes, `$`, or redirection.
 - `ENV` is a plain object whose methods live in `src/env.rb`. They call one
   private primitive, `ENV.__env`, which `src/env_object.rs` implements over
