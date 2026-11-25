@@ -1,6 +1,23 @@
 require_relative '../spec_helper'
 
 describe 'regexp' do
+  describe 'named capture hashes' do
+    it 'keeps the last participating capture and nil entries with either key type' do
+      matched = /(?<é>first)(?<é>second)?(?<missing>x)?/.match('first')
+      GC.start
+      matched.named_captures.should == { 'é' => 'first', 'missing' => nil }
+      matched.named_captures(symbolize_names: true).should == { é: 'first', missing: nil }
+      matched.deconstruct_keys(nil).should == { é: 'first', missing: nil }
+      matched.deconstruct_keys(%i[missing é]).keys.should == %i[missing é]
+    end
+
+    it 'stops at an unknown key even if a later key would have the wrong type' do
+      matched = /(?<a>a)(?<b>b)(?<c>c)/.match('abc')
+      matched.deconstruct_keys([:a, :unknown, 'c']).should == { a: 'a' }
+      matched.deconstruct_keys(%i[a a a a]).should == {}
+    end
+  end
+
   describe 'capture extraction' do
     it 'coerces integer keys and counts characters in the capture span' do
       matched = /(?<hit>🙂é)(?<empty>)(?<missing>z)?/.match('ø🙂é')

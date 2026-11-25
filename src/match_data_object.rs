@@ -1,7 +1,7 @@
 use crate::{
     args::nat_rust_argument_value, array_object::ArrayHandle,
     array_storage::{range_width, resolve_index, MAX_CAPACITY},
-    nat_rust_visit_cell, read_outcome,
+    nat_rust_visit_cell, read_outcome, read_value_outcome,
     string_object::{byte_character_index, byte_character_span, byte_span_character_count, coerce_string_index, copy_string_span, range_endpoints},
     write_outcome, write_value_outcome, Block, RubyResult, Status, Value,
 };
@@ -104,7 +104,24 @@ extern "C" {
     fn nat_rust_string_length(string: *mut c_void) -> usize;
     fn nat_rust_match_capture_span(matched: *const c_void, index: usize, end: *mut isize) -> isize;
     fn nat_rust_lookup_capture_name(
-        env: *mut c_void, matched: *const c_void, name: Value, native_exception: *mut c_void, payload: *mut u64,
+        env: *mut c_void, matched: *const c_void, name: Value, missing_ok: bool,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_match_named_count(matched: *const c_void) -> usize;
+    fn nat_rust_match_list_names(
+        matched: *const c_void, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_match_key_at(keys: Value, index: usize, value: *mut Value) -> bool;
+    fn nat_rust_match_key_is_symbol(key: Value) -> bool;
+    fn nat_rust_match_named_type_error(
+        env: *mut c_void, value: Value, symbol: bool, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_match_symbolize_key(
+        env: *mut c_void, key: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_match_create_hash(native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_match_hash_put(
+        env: *mut c_void, hash: Value, key: Value, value: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_match_capture_index_error(
         env: *mut c_void, index: i64, native_exception: *mut c_void, payload: *mut u64,
@@ -183,7 +200,7 @@ fn capture_index(
     env: *mut c_void, matched: *const c_void, key: Value, native_exception: *mut c_void,
 ) -> RubyResult<i64> {
     let mut detail = 0;
-    let status = unsafe { nat_rust_lookup_capture_name(env, matched, key, native_exception, &mut detail) };
+    let status = unsafe { nat_rust_lookup_capture_name(env, matched, key, false, native_exception, &mut detail) };
     let named = read_outcome(status, detail)?;
     if named != u64::MAX {
         return Ok(named as i64);
@@ -228,6 +245,67 @@ fn capture_range(
     };
     let width = range_width(length, start as i64, last, end.is_nil() || !exclude_end) as usize;
     Ok(Some((start, width)))
+}
+
+/// # Safety
+///
+/// The caller keeps MatchData, the environment, and optional key array live
+/// across name lookup and allocation and supplies writable outcome slots.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_match_named_hash(
+    env: *mut c_void, matched: *const c_void, keys: Value, symbolize: bool,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let result = (|| {
+        let mut detail = 0;
+        let requested = !keys.is_nil();
+        let named_count = unsafe { nat_rust_match_named_count(matched) };
+        let count = if requested {
+            let Some(array) = ArrayHandle::from_value(keys) else {
+                let status = unsafe { nat_rust_match_named_type_error(env, keys, false, native_exception, &mut detail) };
+                return read_value_outcome(status, detail);
+            };
+            array.len()
+        } else {
+            named_count
+        };
+        let status = unsafe { nat_rust_match_create_hash(native_exception, &mut detail) };
+        let hash = read_value_outcome(status, detail)?;
+        if count == 0 || count > named_count {
+            return Ok(hash);
+        }
+        let keys = if requested {
+            keys
+        } else {
+            let status = unsafe { nat_rust_match_list_names(matched, native_exception, &mut detail) };
+            read_value_outcome(status, detail)?
+        };
+        let mut index = 0;
+        let mut name = Value::NIL;
+        while index < count && unsafe { nat_rust_match_key_at(keys, index, &mut name) } {
+            if requested && !unsafe { nat_rust_match_key_is_symbol(name) } {
+                let status = unsafe { nat_rust_match_named_type_error(env, name, true, native_exception, &mut detail) };
+                return read_value_outcome(status, detail);
+            }
+            let status = unsafe { nat_rust_lookup_capture_name(env, matched, name, requested, native_exception, &mut detail) };
+            let capture_index = read_outcome(status, detail)?;
+            if capture_index == u64::MAX {
+                break;
+            }
+            let key = if symbolize && !requested {
+                let status = unsafe { nat_rust_match_symbolize_key(env, name, native_exception, &mut detail) };
+                read_value_outcome(status, detail)?
+            } else {
+                name
+            };
+            let value = capture(matched, capture_index as usize, native_exception)?;
+            let status = unsafe { nat_rust_match_hash_put(env, hash, key, value, native_exception, &mut detail) };
+            read_outcome(status, detail)?;
+            index = index.wrapping_add(1);
+        }
+        Ok(hash)
+    })();
+    unsafe { write_value_outcome(result, payload) }
 }
 
 // Keep this in sync with CaptureOffsets in match_data_object.cpp.

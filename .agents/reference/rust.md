@@ -403,6 +403,8 @@ boundary.
   positions directly from the span.
   `match_length` counts the capture's characters without allocating a string.
   Rust also copies the prefix and suffix of the frozen match subject.
+  `named_captures` and `deconstruct_keys` build their hashes in Rust using
+  Onigmo's name order and lookup of the last participating capture.
 - MatchData keeps its subject, regexp, and owned Onigmo region in inline
   Rust storage. Rust traces the Ruby references and drops the region.
   A duplicate gets an independent region and shares the frozen subject.

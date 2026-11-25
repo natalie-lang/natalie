@@ -45,7 +45,8 @@ public:
     Value array(int);
     Value byteoffset(Env *, Value);
     Value group(int) const;
-    ssize_t lookup_capture_name(Env *, Value) const;
+    ssize_t lookup_capture_name(Env *, Value, bool missing_ok) const;
+    size_t named_capture_count() const;
     Value offset(Env *, Value);
 
     Value begin(Env *, Value) const;

@@ -6,15 +6,6 @@
 
 namespace Natalie {
 
-namespace {
-    struct named_captures_data {
-        const MatchDataObject *match_data_object;
-        Env *env;
-        HashObject *named_captures;
-        bool symbolize_names;
-    };
-};
-
 extern "C" void nat_rust_init_match_data(void *, OnigRegion *, StringObject *, RegexpObject *) noexcept;
 extern "C" bool nat_rust_clone_match_data(void *, const void *) noexcept;
 extern "C" void nat_rust_drop_match_data(void *) noexcept;
@@ -192,33 +183,17 @@ Value MatchDataObject::end(Env *env, Value key) const {
     return capture_offsets(env, this, key, CaptureOffsets::End);
 }
 
+extern "C" Rust::Status nat_rust_match_named_hash(Env *, const MatchDataObject *, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
+
+static Value match_named_hash(Env *env, const MatchDataObject *match, Value keys, bool symbolize) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_match_named_hash(env, match, nat_llvm_pack(keys), symbolize, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
 Value MatchDataObject::deconstruct_keys(Env *env, Value keys) {
-    if (keys.is_nil()) {
-        auto result = HashObject::create();
-        for (auto name : *names().as_array()) {
-            auto value = ref(env, name);
-            result->put(env, name.as_string()->to_sym(env), value);
-        }
-        return result;
-    }
-
-    if (!keys.is_array())
-        env->raise("TypeError", "wrong argument type {} (expected Array)", keys.klass()->inspect_module());
-
-    auto result = HashObject::create();
-    if (keys.as_array()->size() > static_cast<size_t>(onig_number_of_names(regexp_object()->m_regex)))
-        return result;
-
-    for (auto name : *keys.as_array()) {
-        if (!name.is_symbol())
-            env->raise("TypeError", "wrong argument type {} (expected Symbol)", name.klass()->inspect_module());
-        const auto &str = name.as_symbol()->string();
-        auto index = onig_name_to_backref_number(regexp_object()->m_regex, reinterpret_cast<const UChar *>(str.c_str()), reinterpret_cast<const UChar *>(str.c_str() + str.size()), region());
-        if (index < 0)
-            break;
-        result->put(env, name, group(index));
-    }
-    return result;
+    return match_named_hash(env, this, keys, true);
 }
 
 bool MatchDataObject::eq(Env *env, Value other) const {
@@ -277,38 +252,64 @@ Value MatchDataObject::match_length(Env *env, Value key) {
     return extract_match(env, this, key, true);
 }
 
-Value MatchDataObject::named_captures(Env *env, Optional<Value> symbolize_names_kwarg) const {
-    if (!regexp_object())
-        return HashObject::create();
+Value MatchDataObject::named_captures(Env *env, Optional<Value> symbolize_names) const {
+    return match_named_hash(env, this, Value::nil(), symbolize_names && symbolize_names->is_truthy());
+}
 
-    auto named_captures = HashObject::create();
-    named_captures_data data { this, env, named_captures, symbolize_names_kwarg && symbolize_names_kwarg->is_truthy() };
-    onig_foreach_name(
-        regexp_object()->m_regex,
-        [](const UChar *name, const UChar *name_end, int groups_size, int *groups, regex_t *regex, void *data) -> int {
-            auto match_data_object = (static_cast<named_captures_data *>(data))->match_data_object;
-            auto env = (static_cast<named_captures_data *>(data))->env;
-            auto named_captures = (static_cast<named_captures_data *>(data))->named_captures;
-            const size_t length = name_end - name;
-            Value key;
-            if ((static_cast<named_captures_data *>(data))->symbolize_names) {
-                key = SymbolObject::intern(reinterpret_cast<const char *>(name), length, RegexpObject::onig_encoding_to_ruby_encoding(regex->enc));
-            } else {
-                key = StringObject::create(reinterpret_cast<const char *>(name), length, RegexpObject::onig_encoding_to_ruby_encoding(regex->enc));
-            }
-            Value value = Value::nil();
-            for (int i = groups_size - 1; i >= 0; i--) {
-                auto v = match_data_object->group(groups[i]);
-                if (!v.is_nil()) {
-                    value = v;
-                    break;
-                }
-            }
-            named_captures->put(env, key, value);
-            return 0;
-        },
-        &data);
-    return named_captures;
+size_t MatchDataObject::named_capture_count() const {
+    return regexp_object() ? onig_number_of_names(regexp_object()->m_regex) : 0;
+}
+
+extern "C" size_t nat_rust_match_named_count(const MatchDataObject *match) noexcept {
+    return match->named_capture_count();
+}
+
+extern "C" Rust::Status nat_rust_match_list_names(const MatchDataObject *match, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(match->names());
+    },
+        native_exception, payload);
+}
+
+extern "C" bool nat_rust_match_key_at(uint64_t keys, size_t index, uint64_t *value) noexcept {
+    const auto *array = nat_llvm_unpack(keys).as_array();
+    if (index >= array->size())
+        return false;
+    *value = nat_llvm_pack((*array)[index]);
+    return true;
+}
+
+extern "C" bool nat_rust_match_key_is_symbol(uint64_t key) noexcept {
+    return nat_llvm_unpack(key).is_symbol();
+}
+
+extern "C" Rust::Status nat_rust_match_named_type_error(Env *env, uint64_t value, bool symbol, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        env->raise("TypeError", "wrong argument type {} (expected {})", nat_llvm_unpack(value).klass()->inspect_module(), symbol ? "Symbol" : "Array");
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_match_symbolize_key(Env *env, uint64_t name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(nat_llvm_unpack(name).as_string()->to_sym(env));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_match_create_hash(std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(HashObject::create());
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_match_hash_put(Env *env, uint64_t hash, uint64_t key, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        nat_llvm_unpack(hash).as_hash()->put(env, nat_llvm_unpack(key), nat_llvm_unpack(value));
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
 }
 
 Value MatchDataObject::names() const {
@@ -365,21 +366,24 @@ ArrayObject *MatchDataObject::values_at(Env *env, Args &&args) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_array();
 }
 
-ssize_t MatchDataObject::lookup_capture_name(Env *env, Value name) const {
+ssize_t MatchDataObject::lookup_capture_name(Env *env, Value name, bool missing_ok) const {
     if (!name.is_string() && !name.is_symbol())
         return -1;
 
     const auto &bytes = name.is_string() ? name.as_string()->string() : name.as_symbol()->string();
     const auto *begin = reinterpret_cast<const UChar *>(bytes.c_str());
     auto index = onig_name_to_backref_number(regexp_object()->m_regex, begin, begin + bytes.size(), region());
-    if (index < 0)
-        env->raise("IndexError", "undefined group name reference: {}", bytes);
+    if (index < 0) {
+        if (!missing_ok)
+            env->raise("IndexError", "undefined group name reference: {}", bytes);
+        return -1;
+    }
     return index;
 }
 
-extern "C" Rust::Status nat_rust_lookup_capture_name(Env *env, const MatchDataObject *match, uint64_t name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_lookup_capture_name(Env *env, const MatchDataObject *match, uint64_t name, bool missing_ok, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
-        return static_cast<uint64_t>(match->lookup_capture_name(env, nat_llvm_unpack(name)));
+        return static_cast<uint64_t>(match->lookup_capture_name(env, nat_llvm_unpack(name), missing_ok));
     },
         native_exception, payload);
 }
