@@ -189,9 +189,7 @@ describe "Marshal.dump" do
       # But they are indexed in different order: Array (index=0), "bar" (index=1), a (index=2)
       # So the second occurenc of the object a is encoded as an index 2.
       reference = "@\a"
-      NATFIXME 'nested class name missing outer module', exception: SpecFailedException do
-        Marshal.dump([a, a]).should == "\x04\b[\aIu:\x17MarshalSpec::M1::A\v<dump>\x06:\t@foo\"\bbar#{reference}"
-      end
+      Marshal.dump([a, a]).should == "\x04\b[\aIu:\x17MarshalSpec::M1::A\v<dump>\x06:\t@foo\"\bbar#{reference}"
     end
 
     it "uses object links for objects repeatedly dumped" do

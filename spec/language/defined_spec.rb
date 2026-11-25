@@ -747,34 +747,24 @@ describe "The defined? keyword for variables" do
     end
 
     it "returns 'global-variable' for $&" do
-      NATFIXME 'the last match is not set in this scope because the match is executed in a different scope', exception: SpecFailedException do
-        defined?($&).should == "global-variable"
-      end
+      defined?($&).should == "global-variable"
     end
 
     it "returns 'global-variable' for $`" do
-      NATFIXME 'the last match is not set in this scope because the match is executed in a different scope', exception: SpecFailedException do
-        defined?($`).should == "global-variable"
-      end
+      defined?($`).should == "global-variable"
     end
 
     it "returns 'global-variable' for $'" do
-      NATFIXME 'the last match is not set in this scope because the match is executed in a different scope', exception: SpecFailedException do
-        defined?($').should == "global-variable"
-      end
+      defined?($').should == "global-variable"
     end
 
     it "returns 'global-variable' for $+" do
-      NATFIXME 'the last match is not set in this scope because the match is executed in a different scope', exception: SpecFailedException do
-        defined?($+).should == "global-variable"
-      end
+      defined?($+).should == "global-variable"
     end
 
     it "returns 'global-variable' for the capture references" do
-      NATFIXME 'the last match is not set in this scope because the match is executed in a different scope', exception: SpecFailedException do
-        defined?($1).should == "global-variable"
-        defined?($2).should == "global-variable"
-      end
+      defined?($1).should == "global-variable"
+      defined?($2).should == "global-variable"
     end
 
     it "returns nil for non-captures" do
@@ -829,34 +819,24 @@ describe "The defined? keyword for variables" do
     end
 
     it "returns 'global-variable' for $&" do
-      NATFIXME 'the last match is not set in this scope because the match is executed in a different scope', exception: SpecFailedException do
-        defined?($&).should == "global-variable"
-      end
+      defined?($&).should == "global-variable"
     end
 
     it "returns 'global-variable' for $`" do
-      NATFIXME 'the last match is not set in this scope because the match is executed in a different scope', exception: SpecFailedException do
-        defined?($`).should == "global-variable"
-      end
+      defined?($`).should == "global-variable"
     end
 
     it "returns 'global-variable' for $'" do
-      NATFIXME 'the last match is not set in this scope because the match is executed in a different scope', exception: SpecFailedException do
-        defined?($').should == "global-variable"
-      end
+      defined?($').should == "global-variable"
     end
 
     it "returns 'global-variable' for $+" do
-      NATFIXME 'the last match is not set in this scope because the match is executed in a different scope', exception: SpecFailedException do
-        defined?($+).should == "global-variable"
-      end
+      defined?($+).should == "global-variable"
     end
 
     it "returns 'global-variable' for the capture references" do
-      NATFIXME 'the last match is not set in this scope because the match is executed in a different scope', exception: SpecFailedException do
-        defined?($1).should == "global-variable"
-        defined?($2).should == "global-variable"
-      end
+      defined?($1).should == "global-variable"
+      defined?($2).should == "global-variable"
     end
 
     it "returns nil for non-captures" do

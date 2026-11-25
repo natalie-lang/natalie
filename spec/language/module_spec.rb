@@ -102,9 +102,7 @@ describe "Assigning an anonymous module to a constant" do
   it "sets the name of a module scoped by an anonymous module" do
     a, b = Module.new, Module.new
     a::B = b
-    NATFIXME 'sets the name of a module scoped by an anonymous module', exception: SpecFailedException do
-      b.name.should.end_with? '::B'
-    end
+    b.name.should.end_with? '::B'
   end
 
   it "sets the name of contained modules when assigning a toplevel anonymous module" do
@@ -117,9 +115,7 @@ describe "Assigning an anonymous module to a constant" do
     ::ModuleSpecs_CS2 = a
     a.name.should == "ModuleSpecs_CS2"
     b.name.should == "ModuleSpecs_CS2::B"
-    NATFIXME 'sets the name of contained modules when assigning a toplevel anonymous module', exception: SpecFailedException do
-      c.name.should == "ModuleSpecs_CS2::B::C"
-    end
+    c.name.should == "ModuleSpecs_CS2::B::C"
     d.name.should == "ModuleSpecs_CS2::D"
   ensure
     Object.send(:remove_const, :ModuleSpecs_CS2)
