@@ -44,7 +44,7 @@ public:
     bool eql(Env *, Value);
     static Rust::Status include_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value bsearch(Env *, Block *);
-    Value step(Env *, Optional<Value>, Block *);
+    static Rust::Status step_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     static Value size_fn(Env *env, Value self, Args &&, Block *) {
         return Value::integer(self.as_range()->to_a(env).as_array()->size());
@@ -82,9 +82,6 @@ private:
     Value m_begin { Value::nil() };
     Value m_end { Value::nil() };
     bool m_exclude_end { false };
-
-    template <typename Function>
-    Optional<Value> iterate_over_range(Env *env, Function &&f);
 };
 
 }

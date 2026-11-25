@@ -31,9 +31,6 @@ Value RangeObject::initialize(Env *env, Value begin, Value end, Optional<Value> 
     return this;
 }
 
-using RangeVisitor = Rust::Status (*)(void *, uint64_t, std::exception_ptr *, uint64_t *, bool *) noexcept;
-extern "C" Rust::Status nat_rust_iterate_range(Env *, uint64_t, uint64_t, bool, void *, RangeVisitor, std::exception_ptr *, uint64_t *, bool *) noexcept;
-
 extern "C" Rust::Status nat_rust_range_integer_order(uint64_t left, uint64_t right, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&]() -> int64_t {
         auto lhs = nat_llvm_unpack(left).integer();
@@ -81,33 +78,6 @@ extern "C" Rust::Status nat_rust_range_string_to_symbol(Env *env, uint64_t value
         native_exception, payload);
 }
 
-template <typename Function>
-Optional<Value> RangeObject::iterate_over_range(Env *env, Function &&func) {
-    auto visit = +[](void *opaque, uint64_t raw, std::exception_ptr *native_exception, uint64_t *payload, bool *stopped) noexcept {
-        return Rust::capture([&]() -> uint64_t {
-            auto &func = *static_cast<std::remove_reference_t<Function> *>(opaque);
-            auto value = nat_llvm_unpack(raw);
-            if constexpr (std::is_void_v<std::invoke_result_t<Function, Value>>) {
-                func(value);
-            } else if (auto result = func(value)) {
-                *stopped = true;
-                return nat_llvm_pack(*result);
-            }
-            return 0;
-        },
-            native_exception, payload);
-    };
-
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    bool stopped = false;
-    auto status = nat_rust_iterate_range(env, nat_llvm_pack(m_begin), nat_llvm_pack(m_end), m_exclude_end, &func, visit, &native_exception, &payload, &stopped);
-    auto result = Rust::unwrap(status, payload, native_exception);
-    if (stopped)
-        return nat_llvm_unpack(result);
-    return {};
-}
-
 extern "C" Rust::Status nat_rust_range_to_a(Env *, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_range_each(Env *, uint64_t, uint64_t, uint64_t, bool, Block *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_range_first(Env *, uint64_t, uint64_t, bool, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
@@ -118,6 +88,8 @@ enum class RangeErrorKind : uint8_t {
     BeginlessFirst,
     NegativeCount,
     UnboundedInclude,
+    ZeroStep,
+    NegativeStep,
 };
 
 extern "C" Rust::Status nat_rust_range_error(Env *env, RangeErrorKind error, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -131,6 +103,10 @@ extern "C" Rust::Status nat_rust_range_error(Env *env, RangeErrorKind error, std
             env->raise("ArgumentError", "negative array size (or size too big)");
         case RangeErrorKind::UnboundedInclude:
             env->raise("TypeError", "cannot determine inclusion in beginless/endless ranges");
+        case RangeErrorKind::ZeroStep:
+            env->raise("ArgumentError", "step can't be 0");
+        case RangeErrorKind::NegativeStep:
+            env->raise("ArgumentError", "step can't be negative");
         }
         TM_UNREACHABLE();
     },
@@ -301,60 +277,64 @@ Value RangeObject::bsearch(Env *env, Block *block) {
     return binary_search_float(env, left, right, block, m_exclude_end);
 }
 
-Value RangeObject::step(Env *env, Optional<Value> n_arg, Block *block) {
-    auto n = n_arg.value_or(Value::nil());
+extern "C" Rust::Status nat_rust_range_step(Env *, uint64_t, uint64_t, uint64_t, bool, uint64_t, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
-    if (!n.is_numeric() && !n.is_nil()) {
-        static const auto coerce_sym = "coerce"_s;
-        if (!n.respond_to(env, coerce_sym))
-            env->raise("TypeError", "no implicit conversion of {} into Integer", n.klass()->inspect_module());
-        n = n.send(env, coerce_sym, { Value::integer(0) }).as_array_or_raise(env)->last();
-    }
+Rust::Status RangeObject::step_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_between(env, 0, 1);
+        auto *range = self.as_range();
+        return nat_rust_range_step(env, nat_llvm_pack(self), nat_llvm_pack(range->m_begin), nat_llvm_pack(range->m_end), range->m_exclude_end, nat_llvm_pack(args.maybe_at(0).value_or(Value::nil())), block, native_exception, payload);
+    },
+        native_exception, payload);
+}
 
-    if (m_begin.is_numeric() || m_end.is_numeric()) {
-        if (n.send(env, "=="_s, { Value::integer(0) }).is_true())
-            env->raise("ArgumentError", "step can't be 0");
+extern "C" Rust::Status nat_rust_range_coerce_step(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto step = nat_llvm_unpack(value);
+        auto coerce = "coerce"_s;
+        if (!step.respond_to(env, coerce))
+            env->raise("TypeError", "no implicit conversion of {} into Integer", step.klass()->inspect_module());
+        return nat_llvm_pack(step.send(env, coerce, { Value::integer(0) }).as_array_or_raise(env)->last());
+    },
+        native_exception, payload);
+}
 
-        auto begin = m_begin;
-        auto end = m_end;
-        auto enumerator = Enumerator::ArithmeticSequenceObject::from_range(env, env->current_method()->name(), m_begin, m_end, n, m_exclude_end);
+extern "C" Rust::Status nat_rust_range_make_sequence(Env *env, uint64_t begin, uint64_t end, uint64_t step, bool exclusive, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(Enumerator::ArithmeticSequenceObject::from_range(env, env->current_method()->name(), nat_llvm_unpack(begin), nat_llvm_unpack(end), nat_llvm_unpack(step), exclusive));
+    },
+        native_exception, payload);
+}
 
-        if (block) {
-            if (begin.is_numeric() && end.is_numeric() && begin.send(env, "<="_s, { end }).is_true() && enumerator->step().send(env, "<"_s, { Value::integer(0) }).is_true())
-                return duplicate(env);
+extern "C" Rust::Status nat_rust_range_each_sequence(Env *env, uint64_t sequence, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(nat_llvm_unpack(sequence).send(env, "each"_s, {}, block));
+    },
+        native_exception, payload);
+}
 
-            enumerator->send(env, "each"_s, {}, block);
-        } else {
-            return enumerator;
-        }
-    } else {
-        if (n.is_nil())
-            n = Value::integer(1);
+extern "C" Rust::Status nat_rust_range_step_negative(Env *env, uint64_t step, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(nat_llvm_unpack(step).send(env, "<"_s, { Value::integer(0) }));
+    },
+        native_exception, payload);
+}
 
-        if (!block)
-            return enum_for(env, "step", { n });
+extern "C" Rust::Status nat_rust_range_step_enumerator(Env *env, uint64_t receiver, uint64_t step, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto method = SymbolObject::intern(env->current_method()->name());
+        return nat_llvm_pack(nat_llvm_unpack(receiver).send(env, "enum_for"_s, { method, nat_llvm_unpack(step) }));
+    },
+        native_exception, payload);
+}
 
-        if (n.send(env, "<"_s, { Value::integer(0) }).is_true())
-            env->raise("ArgumentError", "step can't be negative");
-
-        // This error is weird...
-        //   - It only appears for floats (not for rational for example)
-        //   - Class names are written in lower case?
-        if (n.is_float())
-            env->raise("TypeError", "no implicit conversion to float from {}", m_begin.klass()->inspect_module().lowercase());
-
-        auto step = n.to_int(env);
-
-        Integer index = 0;
-        iterate_over_range(env, [env, block, &index, step](Value item) -> Optional<Value> {
-            if (index % step == 0)
-                block->run(env, { item }, nullptr);
-
-            index += 1;
-            return {};
-        });
-    }
-
-    return this;
+extern "C" Rust::Status nat_rust_range_step_stride(Env *env, uint64_t begin, uint64_t step, bool float_step, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        if (float_step)
+            env->raise("TypeError", "no implicit conversion to float from {}", nat_llvm_unpack(begin).klass()->inspect_module().lowercase());
+        auto stride = nat_llvm_unpack(step).to_int(env);
+        return nat_llvm_pack(stride.is_negative() ? Value(-stride) : Value(stride));
+    },
+        native_exception, payload);
 }
 }

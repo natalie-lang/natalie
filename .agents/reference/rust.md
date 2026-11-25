@@ -401,6 +401,9 @@ boundary.
   Native operations supply big integer arithmetic and Ruby method sends.
   `Range#each`, `#to_a`, `#first`, and `#include?` consume the iterator
   in Rust. Integer membership compares endpoints at their full precision.
+- Rust selects the iteration path for `Range#step` and `Range#%` and
+  counts the stride for successor-based ranges. The native
+  `Enumerator::ArithmeticSequence` supplies arithmetic progression.
 - Rust parses and intersects character selectors for `String#count`,
   `String#delete`, and `String#squeeze`. It keeps multibyte ranges as
   intervals and compacts output while traversing encoded characters.

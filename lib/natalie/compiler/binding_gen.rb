@@ -1299,7 +1299,7 @@ gen.binding('Random', 'bytes', 'RandomObject', 'bytes', argc: 1, pass_env: true,
 gen.binding('Random', 'rand', 'RandomObject', 'rand', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
 gen.binding('Random', 'seed', 'RandomObject', 'seed', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
 
-gen.binding('Range', '%', 'RangeObject', 'step', argc: 0..1, pass_env: true, pass_block: true, return_type: :Value)
+gen.static_binding_as_instance_method('Range', '%', 'RangeObject', 'step_checked', argc: 0..1, pass_env: true, pass_block: true, return_type: :checked)
 gen.binding('Range', '==', 'RangeObject', 'eq', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
 gen.binding('Range', 'begin', 'RangeObject', 'begin', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
 gen.binding('Range', 'bsearch', 'RangeObject', 'bsearch', argc: 0, pass_env: true, pass_block: true, return_type: :Value)
@@ -1312,7 +1312,7 @@ gen.binding('Range', 'initialize', 'RangeObject', 'initialize', argc: 2..3, pass
 gen.binding('Range', 'inspect', 'RangeObject', 'inspect', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
 gen.binding('Range', 'last', 'RangeObject', 'last', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
 gen.static_binding_as_instance_method('Range', 'member?', 'RangeObject', 'include_checked', argc: 1, pass_env: true, pass_block: false, aliases: ['include?'], return_type: :checked)
-gen.binding('Range', 'step', 'RangeObject', 'step', argc: 0..1, pass_env: true, pass_block: true, return_type: :Value)
+gen.static_binding_as_instance_method('Range', 'step', 'RangeObject', 'step_checked', argc: 0..1, pass_env: true, pass_block: true, return_type: :checked)
 gen.static_binding_as_instance_method('Range', 'to_a', 'RangeObject', 'to_a_checked', argc: 0, pass_env: true, pass_block: false, return_type: :checked)
 gen.binding('Range', 'to_s', 'RangeObject', 'to_s', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
 

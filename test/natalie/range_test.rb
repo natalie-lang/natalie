@@ -97,6 +97,30 @@ describe 'range' do
     end
   end
 
+  describe '#step and #%' do
+    it 'uses the stride on text ranges and preserves the receiver' do
+      range = 'a'..'g'
+      range.step(2).to_a.should == %w[a c e g]
+      range.%(2).to_a.should == %w[a c e g]
+      range.step(0).to_a.should == ['a']
+      range.step(2) { |_| }.should equal(range)
+    end
+
+    it 'returns the receiver when the arithmetic step points away from the end' do
+      range = 1..3
+      range.step(-1) { raise 'unexpected value' }.should equal(range)
+      range.%(-1) { raise 'unexpected value' }.should equal(range)
+      values = []
+      (3..3).step(-1) { |item| values << item }
+      values.should == [3]
+    end
+
+    it 'propagates a block exit through both step paths' do
+      (1..10).step(2) { |item| break item if item > 2 }.should == 3
+      ('a'..'z').step(2) { |item| break item if item > 'b' }.should == 'c'
+    end
+  end
+
   describe '#end' do
     it 'returns the ending' do
       r = 1..10

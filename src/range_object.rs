@@ -7,7 +7,6 @@ use crate::{
 };
 use core::{cmp::Ordering, ffi::c_void, ptr::null_mut};
 
-type RangeVisitor = unsafe extern "C" fn(*mut c_void, Value, *mut c_void, *mut u64, *mut bool) -> Status;
 type RangeOperation = unsafe extern "C" fn(*mut c_void, Value, *mut c_void, *mut u64) -> Status;
 
 extern "C" {
@@ -23,6 +22,20 @@ extern "C" {
     fn nat_rust_range_is_numeric(env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_array_index_to_i64(env: *mut c_void, index: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_collect_array_element(array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_range_coerce_step(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_range_make_sequence(
+        env: *mut c_void, begin: Value, end: Value, step: Value, exclusive: bool, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_range_each_sequence(
+        env: *mut c_void, sequence: Value, block: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_range_step_negative(env: *mut c_void, step: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_range_step_enumerator(
+        env: *mut c_void, receiver: Value, step: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_range_step_stride(
+        env: *mut c_void, begin: Value, step: Value, float_step: bool, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
 }
 
 // Keep these discriminants in sync with range_object.cpp.
@@ -32,6 +45,8 @@ enum RangeErrorKind {
     BeginlessFirst,
     NegativeCount,
     UnboundedInclude,
+    ZeroStep,
+    NegativeStep,
 }
 
 fn range_error(env: *mut c_void, error: RangeErrorKind, native_exception: *mut c_void) -> RubyResult<Value> {
@@ -122,27 +137,6 @@ fn iterate_range(
         };
     }
     Ok(None)
-}
-
-/// # Safety
-///
-/// The endpoint values, environment, visitor, and its context must be live
-/// across callbacks. The caller provides initialized writable outcome slots.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_iterate_range(
-    env: *mut c_void, begin: Value, end: Value, exclusive: bool, context: *mut c_void, visit: RangeVisitor,
-    native_exception: *mut c_void, payload: *mut u64, stopped: *mut bool,
-) -> Status {
-    let outcome = iterate_range(env, begin, end, exclusive, native_exception, |value| {
-        let mut stop = false;
-        let mut detail = 0;
-        let status = unsafe { visit(context, value, native_exception, &mut detail, &mut stop) };
-        read_value_outcome(status, detail).map(|value| stop.then_some(value))
-    }).map(|result| {
-        unsafe { stopped.write(result.is_some()) };
-        result.unwrap_or(Value::NIL)
-    });
-    unsafe { write_value_outcome(outcome, payload) }
 }
 
 fn collect_range(
@@ -284,5 +278,78 @@ unsafe extern "C" fn nat_rust_range_include(
     native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     let outcome = range_includes(env, receiver, begin, end, exclusive, candidate, native_exception);
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+fn arithmetic_step(
+    env: *mut c_void, receiver: Value, begin: Value, end: Value, exclusive: bool,
+    step: Value, block: *mut c_void, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let zero = Value::from_fixnum(0);
+    if compare_elements(env, native_exception, step, zero, Comparison::Equal)?.is_true() {
+        return range_error(env, RangeErrorKind::ZeroStep, native_exception);
+    }
+    let mut detail = 0;
+    let status = unsafe { nat_rust_range_make_sequence(env, begin, end, step, exclusive, native_exception, &mut detail) };
+    let sequence = read_value_outcome(status, detail)?;
+    if block.is_null() {
+        return Ok(sequence);
+    }
+    let status = unsafe { nat_rust_range_each_sequence(env, sequence, block, native_exception, &mut detail) };
+    read_outcome(status, detail)?;
+    Ok(receiver)
+}
+
+/// # Safety
+///
+/// The environment, receiver, endpoints, step, and optional block must
+/// stay live across Ruby calls. The caller supplies writable outcomes.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_range_step(
+    env: *mut c_void, receiver: Value, begin: Value, end: Value, exclusive: bool,
+    mut step: Value, native_block: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let numeric = |value| matches!(unsafe { nat_rust_value_type(value) }, INTEGER | FLOAT);
+        if !step.is_nil() && !numeric(step) {
+            step = range_operation(nat_rust_range_coerce_step, env, step, native_exception)?;
+        }
+        if numeric(begin) || numeric(end) {
+            return arithmetic_step(env, receiver, begin, end, exclusive, step, native_block, native_exception);
+        }
+
+        if step.is_nil() {
+            step = Value::from_fixnum(1);
+        }
+        let mut detail = 0;
+        if native_block.is_null() {
+            let status = unsafe { nat_rust_range_step_enumerator(env, receiver, step, native_exception, &mut detail) };
+            return read_value_outcome(status, detail);
+        }
+        let zero = Value::from_fixnum(0);
+        if range_operation(nat_rust_range_step_negative, env, step, native_exception)?.is_true() {
+            return range_error(env, RangeErrorKind::NegativeStep, native_exception);
+        }
+        let float_step = unsafe { nat_rust_value_type(step) } == FLOAT;
+        let status = unsafe { nat_rust_range_step_stride(env, begin, step, float_step, native_exception, &mut detail) };
+        let stride = read_value_outcome(status, detail)?;
+        let single = stride.as_fixnum() == Some(0);
+        let mut phase = zero;
+        let mut block = unsafe { Block::new(env, native_block, native_exception) };
+        iterate_range(env, begin, end, exclusive, native_exception, |item| {
+            if phase.as_fixnum() == Some(0) {
+                block.run(&[item])?;
+                if single {
+                    return Ok(Some(Value::NIL));
+                }
+            }
+            phase = next_integer(phase, native_exception)?;
+            if integer_order(phase, stride, native_exception)? == Ordering::Equal {
+                phase = zero;
+            }
+            Ok(None)
+        })?;
+        Ok(receiver)
+    })();
     unsafe { write_value_outcome(outcome, payload) }
 }
