@@ -718,6 +718,9 @@ boundary.
   directory, and lexical `.`/`..` resolution. A leading run of slashes is
   kept as MRI does. The bridge converts arguments with `to_path`, checks
   encoding compatibility, and looks up home directories.
+- `src/signal_module.rs` holds the signal names and numbers for
+  `Signal.list` and `Signal.signame`, with tables for macOS and for Linux on
+  x86-64 and AArch64.
 - `src/byte_buffer.rs` is a growable byte buffer outside the Ruby heap for
   Rust code that builds output before allocating a Ruby string.
 - `src/random_object.rs` implements `Random` with MRI's Mersenne Twister,

@@ -500,6 +500,7 @@ file 'build/rust_runtime.rs.o' => %w[
        src/random_object.rs
        src/rational_object.rs
        src/regexp_object.rs
+       src/signal_module.rs
        src/string_object.rs
        src/string_unpacker.rs
        src/symbol_object.rs

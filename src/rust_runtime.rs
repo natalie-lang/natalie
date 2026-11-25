@@ -42,6 +42,7 @@ mod random_object;
 mod range_object;
 mod rational_object;
 mod regexp_object;
+mod signal_module;
 mod string_object;
 mod string_unpacker;
 mod symbol_object;
