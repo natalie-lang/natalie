@@ -3,6 +3,43 @@
 
 require_relative '../spec_helper'
 
+describe 'String transliteration' do
+  it 'uses the last mapping for a repeated selector and recognizes escapes' do
+    'ab'.tr('aba', 'xyz').should == 'zy'
+    'a^-'.tr('\^\-', 'xy').should == 'axy'
+    'a'.tr('a', 'bz-a').should == 'b'
+  end
+
+  it 'squeezes only adjacent translated characters and deletes with an empty replacement' do
+    'abca'.tr_s('ac', 'x').should == 'xbx'
+    'aabca'.tr_s('a-c', '').should == ''
+    'aabca'.tr('^a', '').should == 'aaa'
+  end
+
+  it 'walks source and replacement ranges in their encoding' do
+    input = 'ααβγ'.encode('UTF-16LE')
+    from = 'α-γ'.encode('UTF-16LE')
+    to = 'A-C'.encode('UTF-16LE')
+    input.tr(from, to).should == 'AABC'.encode('UTF-16LE')
+    input.tr_s!(from, to).should equal(input)
+    input.should == 'ABC'.encode('UTF-16LE')
+  end
+
+  it 'adopts a compatible binary replacement encoding' do
+    replacement = "\xFF".b
+    input = +'ab'
+    input.tr!('a', replacement).should equal(input)
+    input.encoding.should == Encoding::BINARY
+    input.bytes.should == [255, 98]
+
+    input = +'ab'
+    input.tr!('z', replacement).should == nil
+    input.encoding.should == Encoding::UTF_8
+    input.tr_s!('z', replacement).should equal(input)
+    input.encoding.should == Encoding::BINARY
+  end
+end
+
 describe 'String character selectors' do
   it 'keeps an empty intersection empty when later selectors are present' do
     'abbccc'.count('a', 'b', 'c').should == 0

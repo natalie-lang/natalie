@@ -2172,12 +2172,91 @@ impl SelectorReader {
         }
         Ok(first)
     }
+    fn consume_negation(&mut self) -> RubyResult<bool> {
+        let length = unsafe { nat_rust_string_length(self.string) };
+        let negated = self.next()? == Some(u64::from(b'^')) && self.offset < length;
+        if !negated {
+            self.offset = 0;
+        }
+        Ok(negated)
+    }
+
+    fn next_range(&mut self) -> RubyResult<Option<(u64, u64)>> {
+        let Some(first) = self.next_escaped()? else { return Ok(None) };
+        let after_first = self.offset;
+        let last = if self.next()? == Some(u64::from(b'-')) {
+            self.next_escaped()?
+        } else {
+            None
+        };
+        let last = match last {
+            Some(last) if first > last => {
+                let mut detail = 0;
+                let status = unsafe {
+                    nat_rust_invalid_selector_range(self.env, self.string, first, last, self.native_exception, &mut detail)
+                };
+                read_outcome(status, detail)?;
+                unsafe { abort() };
+            }
+            Some(last) => last,
+            None => {
+                self.offset = after_first;
+                first
+            }
+        };
+        Ok(Some((first, last)))
+    }
+}
+
+struct CodepointRanges {
+    entries: *mut (u64, u64),
+    len: usize,
+    capacity: usize,
+}
+
+impl CodepointRanges {
+    fn new() -> Self {
+        Self { entries: null_mut(), len: 0, capacity: 0 }
+    }
+
+    fn push(&mut self, first: u64, last: u64) {
+        if self.len == self.capacity {
+            let capacity = self.capacity.saturating_mul(2).max(4);
+            let Some(bytes) = capacity.checked_mul(core::mem::size_of::<(u64, u64)>()) else {
+                unsafe { abort() };
+            };
+            let ranges: *mut (u64, u64) = unsafe { realloc(self.entries.cast(), bytes) }.cast();
+            if ranges.is_null() {
+                unsafe { abort() };
+            }
+            self.entries = ranges;
+            self.capacity = capacity;
+        }
+        unsafe { self.entries.add(self.len).write((first, last)) };
+        self.len = self.len.wrapping_add(1);
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
+        let mut index = 0;
+        core::iter::from_fn(move || {
+            if index == self.len {
+                return None;
+            }
+            let range = unsafe { self.entries.add(index).read() };
+            index = index.wrapping_add(1);
+            Some(range)
+        })
+    }
+}
+
+impl Drop for CodepointRanges {
+    fn drop(&mut self) {
+        unsafe { free(self.entries.cast()) };
+    }
 }
 
 struct SelectorSet {
-    ranges: *mut (u64, u64),
-    len: usize,
-    capacity: usize,
+    ranges: CodepointRanges,
     byte_members: [bool; 256],
     negated: bool,
     next: *mut Self,
@@ -2185,36 +2264,14 @@ struct SelectorSet {
 
 impl SelectorSet {
     fn parse(env: *mut c_void, string: *mut c_void, native_exception: *mut c_void) -> RubyResult<Self> {
-        let length = unsafe { nat_rust_string_length(string) };
         let mut reader = SelectorReader { env, string, offset: 0, native_exception };
         let mut set = Self {
-            ranges: null_mut(), len: 0, capacity: 0, byte_members: [false; 256], negated: false, next: null_mut(),
+            ranges: CodepointRanges::new(),
+            byte_members: [false; 256],
+            negated: reader.consume_negation()?,
+            next: null_mut(),
         };
-        set.negated = reader.next()? == Some(u64::from(b'^')) && reader.offset < length;
-        if !set.negated {
-            reader.offset = 0;
-        }
-
-        while let Some(first) = reader.next_escaped()? {
-            let after_first = reader.offset;
-            let last = if reader.next()? == Some(u64::from(b'-')) {
-                reader.next_escaped()?
-            } else {
-                None
-            };
-            let last = match last {
-                Some(last) if first > last => {
-                    let mut detail = 0;
-                    let status = unsafe { nat_rust_invalid_selector_range(env, string, first, last, native_exception, &mut detail) };
-                    read_outcome(status, detail)?;
-                    unsafe { abort() };
-                }
-                Some(last) => last,
-                None => {
-                    reader.offset = after_first;
-                    first
-                }
-            };
+        while let Some((first, last)) = reader.next_range()? {
             set.insert(first, last);
         }
         Ok(set)
@@ -2227,20 +2284,7 @@ impl SelectorSet {
             codepoint = codepoint.wrapping_add(1);
         }
         if last >= 256 {
-            if self.len == self.capacity {
-                let capacity = self.capacity.saturating_mul(2).max(4);
-                let Some(bytes) = capacity.checked_mul(core::mem::size_of::<(u64, u64)>()) else {
-                    unsafe { abort() };
-                };
-                let ranges: *mut (u64, u64) = unsafe { realloc(self.ranges.cast(), bytes) }.cast();
-                if ranges.is_null() {
-                    unsafe { abort() };
-                }
-                self.ranges = ranges;
-                self.capacity = capacity;
-            }
-            unsafe { self.ranges.add(self.len).write((first, last)) };
-            self.len = self.len.wrapping_add(1);
+            self.ranges.push(first, last);
         }
     }
 
@@ -2248,25 +2292,9 @@ impl SelectorSet {
         let found = if codepoint < 256 {
             unsafe { self.byte_members.as_ptr().add(codepoint as usize).read() }
         } else {
-            let mut index = 0;
-            let mut found = false;
-            while index < self.len {
-                let (first, last) = unsafe { self.ranges.add(index).read() };
-                if first <= codepoint && codepoint <= last {
-                    found = true;
-                    break;
-                }
-                index = index.wrapping_add(1);
-            }
-            found
+            self.ranges.iter().any(|(first, last)| first <= codepoint && codepoint <= last)
         };
         found != self.negated
-    }
-}
-
-impl Drop for SelectorSet {
-    fn drop(&mut self) {
-        unsafe { free(self.ranges.cast()) };
     }
 }
 
@@ -2296,6 +2324,145 @@ impl Drop for SelectorIntersection {
             }
         }
     }
+}
+
+extern "C" {
+    fn nat_rust_append_translated_codepoint(
+        output: *mut c_void, codepoint: u64, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+struct TranslationAlphabet {
+    ranges: CodepointRanges,
+    length: u64,
+    last: Option<u64>,
+}
+
+impl TranslationAlphabet {
+    fn read(reader: &mut SelectorReader, limit: u64) -> RubyResult<Self> {
+        let mut alphabet = Self { ranges: CodepointRanges::new(), length: 0, last: None };
+        while alphabet.length < limit {
+            let Some((first, last)) = reader.next_range()? else { break };
+            alphabet.ranges.push(first, last);
+            alphabet.length = alphabet.length.saturating_add(last.wrapping_sub(first).wrapping_add(1));
+            alphabet.last = Some(last);
+        }
+        Ok(alphabet)
+    }
+
+    fn position(&self, codepoint: u64) -> Option<u64> {
+        let mut position = None;
+        let mut offset = 0u64;
+        for (first, last) in self.ranges.iter() {
+            if first <= codepoint && codepoint <= last {
+                position = Some(offset.saturating_add(codepoint.wrapping_sub(first)));
+            }
+            offset = offset.saturating_add(last.wrapping_sub(first).wrapping_add(1));
+        }
+        position
+    }
+
+    fn replacement(&self, mut position: u64) -> Option<u64> {
+        for (first, last) in self.ranges.iter() {
+            let width = last.wrapping_sub(first).wrapping_add(1);
+            if position < width {
+                return Some(first.wrapping_add(position));
+            }
+            position = position.wrapping_sub(width);
+        }
+        self.last
+    }
+}
+
+/// # Safety
+///
+/// The native caller keeps the receiver, both operands, and environment live
+/// across Ruby calls and supplies writable outcome slots.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_translate_string(
+    env: *mut c_void, receiver: *mut c_void, from: Value, to: Value, squeeze: bool, inplace: bool,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let copy = if inplace {
+            Value::NIL
+        } else {
+            copy_string_span(receiver, 0, unsafe { nat_rust_string_length(receiver) }, native_exception)?
+        };
+        let source = if inplace { receiver } else { copy.to_bits() as *mut c_void };
+        let from = coerce_string(env, from, native_exception)?;
+        let to = coerce_string(env, to, native_exception)?;
+        let length = unsafe { nat_rust_string_length(source) };
+        if length == 0 {
+            return Ok(copy);
+        }
+
+        let from_encoding = compatible_string_encoding(env, source, from, native_exception)?;
+        let to_encoding = compatible_string_encoding(env, source, to, native_exception)?;
+        let encoding = if from_encoding == to_encoding {
+            from_encoding
+        } else {
+            compatible_string_encoding(env, from, to, native_exception)?
+        };
+        let mut source_alphabet = SelectorReader { env, string: from, offset: 0, native_exception };
+        let complement = source_alphabet.consume_negation()?;
+        let source_alphabet = TranslationAlphabet::read(&mut source_alphabet, u64::MAX)?;
+        let mut target_alphabet = SelectorReader { env, string: to, offset: 0, native_exception };
+        let limit = if complement { u64::MAX } else { source_alphabet.length };
+        let target_alphabet = TranslationAlphabet::read(&mut target_alphabet, limit)?;
+        let mut detail = 0;
+        if inplace {
+            let status = unsafe { nat_rust_prepare_string_trim(env, source, false, true, native_exception, &mut detail) };
+            read_outcome(status, detail)?;
+        }
+
+        let original_encoding = unsafe { nat_rust_string_encoding(source) };
+        let output_encoding = if unsafe { nat_rust_string_length(to) } == 0 { original_encoding } else { encoding };
+        // Squeezing can install the negotiated encoding even without a match.
+        let mut changed = squeeze && original_encoding != output_encoding;
+        let mut output = Value::NIL;
+        let mut reader = SelectorReader { env, string: source, offset: 0, native_exception };
+        let mut run_start = 0;
+        let mut previous = None;
+        while reader.offset < length {
+            let start = reader.offset;
+            let Some(codepoint) = reader.next()? else { break };
+            let position = source_alphabet.position(codepoint);
+            if position.is_some() == complement {
+                previous = None;
+                continue;
+            }
+            changed = true;
+            if output.is_nil() {
+                output = allocate_sized_string(0, output_encoding, native_exception)?.0;
+            }
+            let destination = output.to_bits() as *mut c_void;
+            append_string_span(env, destination, source, run_start, start.wrapping_sub(run_start), native_exception)?;
+            let replacement = if complement { target_alphabet.last } else { target_alphabet.replacement(position.unwrap_or(0)) };
+            if let Some(character) = replacement {
+                if !squeeze || previous != replacement {
+                    let status = unsafe { nat_rust_append_translated_codepoint(destination, character, native_exception, &mut detail) };
+                    read_outcome(status, detail)?;
+                }
+            }
+            previous = replacement;
+            run_start = reader.offset;
+        }
+        if !changed {
+            return Ok(copy);
+        }
+        if output.is_nil() {
+            output = allocate_sized_string(0, output_encoding, native_exception)?.0;
+        }
+        let destination = output.to_bits() as *mut c_void;
+        append_string_span(env, destination, source, run_start, length.wrapping_sub(run_start), native_exception)?;
+        if inplace {
+            let status = unsafe { nat_rust_replace_string_contents(env, receiver, destination, native_exception, &mut detail) };
+            return read_value_outcome(status, detail);
+        }
+        Ok(output)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 /// # Safety

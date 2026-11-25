@@ -378,6 +378,9 @@ boundary.
 - Rust parses and intersects character selectors for `String#count`,
   `String#delete`, and `String#squeeze`. It keeps multibyte ranges as
   intervals and compacts output while traversing encoded characters.
+- `String#tr` and `String#tr_s` share the selector parser and retain
+  range order to map source characters to replacements. Rust handles
+  complements, repeated mappings, padding, and squeezing translated runs.
 - Rust drives scrub's encoded chunk traversal and replacement blocks with
   checked outcomes. It validates replacement strings and detects a resized
   or reallocated receiver after a callback. The native bang method installs
