@@ -1,5 +1,7 @@
 #include "natalie.hpp"
 #include "natalie/ioutil.hpp"
+#include "natalie/llvm_runtime.hpp"
+#include "natalie/rust_runtime.hpp"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -82,94 +84,42 @@ Value FileObject::absolute_path(Env *env, Value path, Optional<Value> dir_arg) {
     return File.send(env, "join"_s, { dir, path });
 }
 
-Value FileObject::expand_path(Env *env, Value path, Optional<Value> dir_arg) {
-    auto expand_tilde = [&](String &&string) {
-        if (string.is_empty() || string[0] != '~')
-            return std::move(string);
-
-        String user;
-        size_t len = 0;
-        for (; len + 1 < string.length(); len++) {
-            if (string[1 + len] == '/')
-                break;
-        }
-        if (len > 0)
-            user = string.substring(1, len);
-
-        String home;
-        if (user.is_empty()) {
-            // if HOME is set, use that...
-            auto home_ptr = getenv("HOME");
-            if (home_ptr) {
-                home = home_ptr;
-            } else {
-                // if not, use the password database...
-                auto pw = getpwuid(getuid());
-                if (!pw)
-                    home = "~";
-                else
-                    home = pw->pw_dir;
-            }
-        } else {
-            auto pw = getpwnam(user.c_str());
-            if (!pw)
-                env->raise("ArgumentError", "user {} doesn't exist", user);
-            else
-                home = pw->pw_dir;
-        }
-
-        if (home.is_empty() || home[0] != '/')
-            env->raise("ArgumentError", "non-absolute home");
-
-        if (string.length() == 1 + user.length()) {
+// Returns HOME or the passwd entry for the current user when the name is
+// empty. The result stays valid until the next passwd lookup.
+extern "C" const char *nat_rust_home_directory(const char *user, size_t length, bool *found) noexcept {
+    *found = true;
+    if (length == 0) {
+        if (auto home = getenv("HOME"))
             return home;
-        } else {
-            assert(string.length() > 1 + user.length());
-            return String::format("{}{}", home, &string[1 + user.length()]);
-        }
-    };
-
-    auto path_string_object = ioutil::convert_using_to_path(env, path);
-    auto path_string = path_string_object->string();
-
-    path_string = expand_tilde(std::move(path_string));
-
-    auto fs_path = std::filesystem::path(path_string.c_str());
-    if (fs_path.is_relative() && dir_arg && !dir_arg->is_nil()) {
-        auto dir = dir_arg.value();
-        dir = ioutil::convert_using_to_path(env, dir);
-        path_string = expand_tilde(String::format("{}/{}", dir.as_string()->string(), path_string));
-        fs_path = std::filesystem::path(path_string.c_str());
+        auto pw = getpwuid(getuid());
+        return pw ? pw->pw_dir : "~";
     }
-
-    if (fs_path.string().empty())
-        return StringObject::create(std::filesystem::current_path().c_str());
-
-    if (fs_path.is_relative()) {
-        try {
-            fs_path = std::filesystem::absolute(fs_path);
-        } catch (std::filesystem::filesystem_error &) {
-            env->raise("ArgumentError", "error expanding path 1");
-        }
+    String name(user, length);
+    auto pw = getpwnam(name.c_str());
+    if (!pw) {
+        *found = false;
+        return nullptr;
     }
+    return pw->pw_dir;
+}
 
-    std::filesystem::path expanded;
-    try {
-        expanded = fs_path.lexically_normal();
-    } catch (std::filesystem::filesystem_error &) {
-        env->raise("ArgumentError", "error expanding path");
-    }
+extern "C" Rust::Status nat_rust_expand_path(Env *, StringObject *, StringObject *, std::exception_ptr *, uint64_t *) noexcept;
+
+Value FileObject::expand_path(Env *env, Value path, Optional<Value> dir_arg) {
+    auto *path_string = ioutil::convert_using_to_path(env, path);
+    StringObject *directory = nullptr;
+    if (dir_arg && !dir_arg->is_nil())
+        directory = ioutil::convert_using_to_path(env, dir_arg.value());
 
     auto default_external = EncodingObject::default_external();
-    auto target_encoding = path_string_object->encoding();
+    auto target_encoding = path_string->encoding();
     if (!default_external->is_compatible_with(target_encoding))
         target_encoding->raise_compatibility_error(env, default_external);
 
-    auto expanded_string = StringObject::create(expanded.c_str(), path_string_object->encoding());
-    if (expanded_string->length() > 1 && expanded_string->string().last_char() == '/')
-        expanded_string->truncate(expanded_string->length() - 1);
-
-    return expanded_string;
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_expand_path(env, path_string, directory, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value FileObject::flock(Env *env, Value locking_constant) {

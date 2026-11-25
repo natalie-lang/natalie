@@ -713,6 +713,13 @@ boundary.
 - MatchData keeps its subject, regexp, and owned Onigmo region in inline
   Rust storage. Rust traces the Ruby references and drops the region.
   A duplicate gets an independent region and shares the frozen subject.
+- `src/file_object.rs` expands paths for `File.expand_path`: tilde and
+  `~user` expansion, joining a relative path to its directory or the working
+  directory, and lexical `.`/`..` resolution. A leading run of slashes is
+  kept as MRI does. The bridge converts arguments with `to_path`, checks
+  encoding compatibility, and looks up home directories.
+- `src/byte_buffer.rs` is a growable byte buffer outside the Ruby heap for
+  Rust code that builds output before allocating a Ruby string.
 - `src/random_object.rs` implements `Random` with MRI's Mersenne Twister,
   seeding (`init_genrand` for one key word, `init_by_array` otherwise),
   `genrand_res53` floats, and mask-and-retry integers, so seeded sequences

@@ -22,6 +22,7 @@ mod float_object;
 mod global_env;
 mod global_variable_info;
 mod exception_object;
+mod file_object;
 mod gc;
 mod hash_object;
 mod iclass_object;

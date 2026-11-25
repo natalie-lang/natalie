@@ -480,6 +480,7 @@ file 'build/rust_runtime.rs.o' => %w[
        src/global_variable_info/read_hooks.rs
        src/global_variable_info/write_hooks.rs
        src/exception_object.rs
+       src/file_object.rs
        src/gc.rs
        src/hash_object.rs
        src/iclass_object.rs
