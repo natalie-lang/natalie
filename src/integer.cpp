@@ -413,27 +413,4 @@ Integer abs(const Integer other) {
     return other;
 }
 
-Integer gcd(const Integer dividend, const Integer divisor) {
-    if (dividend.is_bignum() || divisor.is_bignum())
-        return BigInt::gcd(dividend.to_bigint(), divisor.to_bigint());
-
-    auto result = abs(dividend);
-    auto divisor_abs = abs(divisor);
-    auto remainder = divisor_abs;
-
-    while (remainder != 0) {
-        remainder = result % divisor_abs;
-        result = divisor_abs;
-        divisor_abs = remainder;
-    }
-
-    return result;
-}
-
-Integer sqrt(const Integer other) {
-    if (other.is_bignum())
-        return other.to_bigint().sqrt();
-    return static_cast<nat_int_t>(::sqrt(other.to_nat_int_t()));
-}
-
 }

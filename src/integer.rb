@@ -58,14 +58,6 @@ class Integer
     -div(-n)
   end
 
-  def gcdlcm(n)
-    [gcd(n), lcm(n)]
-  end
-
-  def lcm(n)
-    (self * n).abs / gcd(n)
-  end
-
   def allbits?(mask)
     raise TypeError, "No implicit conversion of #{mask.class} into Integer" unless mask.respond_to?(:to_int)
 

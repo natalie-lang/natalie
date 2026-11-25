@@ -1,6 +1,34 @@
 require_relative '../spec_helper'
 
 describe 'integer' do
+  describe 'greatest common divisor and least common multiple' do
+    it 'normalizes signs and handles zero without dividing by zero' do
+      0.gcdlcm(0).should == [0, 0]
+      0.lcm(0).should == 0
+      (-(1 << 62)).gcdlcm(0).should == [1 << 62, 0]
+      scale = 1 << 97
+      (-15 * scale).gcdlcm(21 * scale).should == [3 * scale, 105 * scale]
+      Rational(-15 * scale, 21 * scale).should eql(Rational(-5, 7))
+    end
+
+    it 'requires an Integer even when one operand is zero' do
+      other = Object.new
+      other.define_singleton_method(:to_int) { 1 }
+      %i[gcd lcm gcdlcm].each { |method| -> { 0.send(method, other) }.should raise_error(TypeError, 'not an integer') }
+    end
+  end
+
+  describe '.sqrt' do
+    it 'returns the floor on both sides of an exact square' do
+      [1 << 30, 1 << 31, (1 << 101) + 21].each do |root|
+        square = root * root
+        Integer.sqrt(square - 1).should == root - 1
+        Integer.sqrt(square).should == root
+        Integer.sqrt(square + 1).should == root
+      end
+    end
+  end
+
   describe '#[]' do
     it 'indexes signed bignums without losing the borrow through zero words' do
       number = -(1 << 96)

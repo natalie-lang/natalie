@@ -571,6 +571,9 @@ boundary.
 - Integer bit indexing reads limbs with two's-complement sign extension.
   Slicing uses the Rust shift and mask paths, clips negative offsets before
   shifting, and checks beginless ranges without constructing a mask.
+- Integer `gcd`, `lcm`, and `gcdlcm` share Euclid's algorithm in Rust,
+  including the divisor used to normalize a Rational. Integer square root
+  uses integer Newton iteration for fixnums and bignums.
 - String character counts, regexp starting positions, and MatchData
   character spans share the Rust traversal of encoding boundaries. The
   native encoding objects still decode each character.

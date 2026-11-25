@@ -561,9 +561,35 @@ Value IntegerMethods::truncate(Env *env, Integer self, Optional<Value> argument)
     return round_integer(env, self, argument, Rust::DecimalRounding::Truncate);
 }
 
+// Keep the ABI tags in sync with integer_methods.rs.
+enum class IntegerGcdOperation : uint8_t {
+    Gcd,
+    Lcm,
+    GcdLcm,
+};
+
+extern "C" Rust::Status nat_rust_integer_gcd(Env *, uint64_t, uint64_t, IntegerGcdOperation, std::exception_ptr *, uint64_t *) noexcept;
+
+#define NAT_DEFINE_INTEGER_GCD(name, operation)                                                                                                                 \
+    Rust::Status IntegerMethods::name##_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept { \
+        return Rust::capture_status([&] {                                                                                                                       \
+            args.ensure_argc_is(env, 1);                                                                                                                        \
+            return nat_rust_integer_gcd(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), IntegerGcdOperation::operation, native_exception, payload);           \
+        },                                                                                                                                                      \
+            native_exception, payload);                                                                                                                         \
+    }
+
+NAT_DEFINE_INTEGER_GCD(gcd, Gcd)
+NAT_DEFINE_INTEGER_GCD(lcm, Lcm)
+NAT_DEFINE_INTEGER_GCD(gcdlcm, GcdLcm)
+
+#undef NAT_DEFINE_INTEGER_GCD
+
 Value IntegerMethods::gcd(Env *env, Integer self, Value divisor) {
-    divisor.assert_integer(env);
-    return Natalie::gcd(self, divisor.integer());
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_integer_gcd(env, nat_llvm_pack(self), nat_llvm_pack(divisor), IntegerGcdOperation::Gcd, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value IntegerMethods::chr(Env *env, Integer self, Optional<Value> encoding_arg) {
@@ -605,17 +631,23 @@ Value IntegerMethods::chr(Env *env, Integer self, Optional<Value> encoding_arg) 
     return StringObject::create(encoded, encoding_obj);
 }
 
-Value IntegerMethods::sqrt(Env *env, Value arg) {
-    auto argument = arg.to_int(env);
+extern "C" Rust::Status nat_rust_integer_sqrt(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
-    if (argument < 0) {
+extern "C" Rust::Status nat_rust_integer_sqrt_domain_error(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
         auto domain_error = fetch_nested_const({ "Math"_s, "DomainError"_s });
         auto message = StringObject::create("Numerical argument is out of domain - \"isqrt\"");
-        auto exception = ExceptionObject::create(domain_error.as_class(), message);
-        env->raise_exception(exception);
-    }
+        env->raise_exception(ExceptionObject::create(domain_error.as_class(), message));
+    },
+        native_exception, payload);
+}
 
-    return Natalie::sqrt(argument);
+Rust::Status IntegerMethods::sqrt_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 1);
+        return nat_rust_integer_sqrt(env, nat_llvm_pack(args[0]), native_exception, payload);
+    },
+        native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_integer_ref(Env *, uint64_t, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;

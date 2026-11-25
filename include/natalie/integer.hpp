@@ -204,6 +204,4 @@ Integer operator==(const long long &, const Integer);
 Integer operator!=(const long long &, const Integer);
 Integer pow(Integer, Integer);
 Integer abs(const Integer);
-Integer gcd(const Integer, const Integer);
-Integer sqrt(const Integer);
 }

@@ -250,12 +250,6 @@ public:
         return bigint_count_trailing_zeros(m_data);
     }
 
-    BigInt sqrt() const {
-        BigInt b;
-        bigint_sqrt(b.m_data, m_data);
-        return b;
-    }
-
     BigInt pow(bigint_word exponent) {
         BigInt b;
         bigint_pow_word(b.m_data, m_data, exponent);
@@ -279,12 +273,6 @@ public:
     double to_double() const;
     TM::String to_string(int base = 10) const;
     TM::String to_binary() const;
-
-    static BigInt gcd(const BigInt &a, const BigInt &b) {
-        BigInt c;
-        bigint_gcd(c.m_data, a.m_data, b.m_data);
-        return c;
-    }
 
     static BigInt rand_bits(int n_bits, bigint_rand_func rand_func) {
         BigInt b;

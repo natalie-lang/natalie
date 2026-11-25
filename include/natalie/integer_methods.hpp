@@ -56,7 +56,7 @@ public:
         return static_cast<T>(result);
     }
 
-    static Value sqrt(Env *, Value);
+    static Rust::Status sqrt_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     static String to_s(const Integer self) { return self.to_string(); }
     static Rust::Status inspect_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
@@ -92,6 +92,9 @@ public:
     static Value coerce(Env *, Value, Value);
     static Value floor(Env *, Integer, Optional<Value>);
     static Value gcd(Env *, Integer, Value);
+    static Rust::Status gcd_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status lcm_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status gcdlcm_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status abs_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value chr(Env *, Integer, Optional<Value> = {});
     static Rust::Status negate_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;

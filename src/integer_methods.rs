@@ -605,6 +605,15 @@ impl IntegerArithmetic {
     }
 }
 
+fn integer_absolute(number: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    let zero = Value::from_fixnum(0);
+    if compare_integers(number, zero) == Ordering::Less {
+        IntegerArithmetic::Subtract.integral(zero, number, native_exception)
+    } else {
+        Ok(number)
+    }
+}
+
 fn integer_arithmetic(
     env: *mut c_void, left: Value, right: Value, operation: IntegerArithmetic, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
@@ -614,8 +623,8 @@ fn integer_arithmetic(
         Add | Subtract | Multiply | Divide | Modulo | Divmod => operation.binary(env, left, right, native_exception),
         Successor => step_integer(left, 1, native_exception),
         Predecessor => step_integer(left, -1, native_exception),
-        Absolute if compare_integers(left, zero) != Ordering::Less => Ok(left),
-        Absolute | Negate => Subtract.integral(zero, left, native_exception),
+        Absolute => integer_absolute(left, native_exception),
+        Negate => Subtract.integral(zero, left, native_exception),
     }
 }
 
@@ -1468,4 +1477,124 @@ unsafe extern "C" fn nat_rust_integer_ref(
 ) -> Status {
     let result = integer_ref(env, number, offset, has_length.then_some(length), native_exception);
     unsafe { write_value_outcome(result, payload) }
+}
+
+// Keep the ABI tags in sync with integer_methods.cpp.
+#[repr(u8)]
+#[derive(Clone, Copy)]
+#[allow(dead_code)]
+enum IntegerGcdOperation {
+    Gcd,
+    Lcm,
+    GcdLcm,
+}
+
+fn greatest_common_divisor(mut left: Value, mut right: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    if left.as_fixnum() == Some(0) {
+        return integer_absolute(right, native_exception);
+    }
+    // Signed remainders are sufficient for Euclid's algorithm. This
+    // avoids copying negative bignum inputs just to clear their sign.
+    while right.as_fixnum() != Some(0) {
+        let (_, remainder, _) = truncated_division(left, right, false, true, native_exception)?;
+        left = right;
+        right = remainder;
+    }
+    integer_absolute(left, native_exception)
+}
+
+fn least_common_multiple(
+    left: Value, right: Value, gcd: Value, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    if left.as_fixnum() == Some(0) || right.as_fixnum() == Some(0) {
+        return Ok(Value::from_fixnum(0));
+    }
+    // Divide before multiplying to keep the intermediate values smaller.
+    let (factor, _, _) = truncated_division(left, gcd, true, false, native_exception)?;
+    integer_absolute(IntegerArithmetic::Multiply.integral(factor, right, native_exception)?, native_exception)
+}
+
+fn integer_gcd_operation(
+    env: *mut c_void, left: Value, right: Value, operation: IntegerGcdOperation, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    if !is_integer(right) {
+        return integer_error(env, c"TypeError", c"not an integer", native_exception);
+    }
+    let gcd = greatest_common_divisor(left, right, native_exception)?;
+    match operation {
+        IntegerGcdOperation::Gcd => Ok(gcd),
+        IntegerGcdOperation::Lcm => least_common_multiple(left, right, gcd, native_exception),
+        IntegerGcdOperation::GcdLcm => array_pair(gcd, least_common_multiple(left, right, gcd, native_exception)?, native_exception),
+    }
+}
+
+/// # Safety
+///
+/// The receiver must be a live Integer, the operation must be valid, and
+/// the caller must keep the operands, environment, and outcome slots live.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_integer_gcd(
+    env: *mut c_void, left: Value, right: Value, operation: IntegerGcdOperation,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(integer_gcd_operation(env, left, right, operation, native_exception), payload) }
+}
+
+extern "C" {
+    fn nat_rust_integer_sqrt_domain_error(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
+}
+
+fn fixnum_sqrt(number: u64) -> u64 {
+    if number <= 1 {
+        return number;
+    }
+
+    let width = 64u32.wrapping_sub(number.leading_zeros());
+    let mut estimate = binary_scale((width.wrapping_add(1) / 2) as usize);
+    loop {
+        let Some(quotient) = number.checked_div(estimate) else { unsafe { abort() } };
+        let next = estimate.wrapping_add(quotient) >> 1;
+        if next >= estimate {
+            return estimate;
+        }
+        estimate = next;
+    }
+}
+
+fn integer_sqrt(env: *mut c_void, argument: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    let number = integer_index(env, argument, native_exception)?;
+    if compare_integers(number, Value::from_fixnum(0)) == Ordering::Less {
+        let mut detail = 0;
+        let status = unsafe { nat_rust_integer_sqrt_domain_error(env, native_exception, &mut detail) };
+        return read_value_outcome(status, detail);
+    }
+    if let Some(number) = number.as_fixnum() {
+        return Ok(Value::from_fixnum(fixnum_sqrt(number as u64) as i64));
+    }
+
+    // Start above the root. Each integer Newton step decreases the
+    // estimate until the next step would stay put or increase it.
+    let one = Value::from_fixnum(1);
+    let shift = Value::from_fixnum(i64::from(magnitude_bits(number).wrapping_add(1) / 2));
+    let mut estimate = integer_shift(env, one, shift, true, native_exception)?;
+    loop {
+        let (quotient, _, _) = truncated_division(number, estimate, true, false, native_exception)?;
+        let sum = IntegerArithmetic::Add.integral(estimate, quotient, native_exception)?;
+        let next = integer_shift(env, sum, one, false, native_exception)?;
+        if compare_integers(next, estimate) != Ordering::Less {
+            return Ok(estimate);
+        }
+        estimate = next;
+    }
+}
+
+/// # Safety
+///
+/// The environment and argument must remain live through Ruby conversion.
+/// Both outcome slots must be writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_integer_sqrt(
+    env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(integer_sqrt(env, argument, native_exception), payload) }
 }
