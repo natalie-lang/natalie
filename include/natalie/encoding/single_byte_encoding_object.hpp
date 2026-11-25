@@ -12,12 +12,9 @@ public:
         : EncodingObject { encoding, aliases }
         , m_ascii_compatible { ascii_compatible }
         , m_dummy { dummy } { }
-    virtual bool valid_codepoint(nat_int_t codepoint) const override {
-        return (codepoint >= 0 && codepoint <= 0xFF);
-    }
-    virtual bool in_encoding_codepoint_range(nat_int_t codepoint) const override {
-        return (codepoint >= 0 && codepoint <= 0xFF);
-    }
+    virtual bool valid_codepoint(nat_int_t codepoint) const override;
+    virtual bool in_encoding_codepoint_range(nat_int_t codepoint) const override { return valid_codepoint(codepoint); }
+    virtual bool check_string_valid_in_encoding(const String &string) const override;
 
     virtual std::pair<bool, StringView> prev_char(const String &string, size_t *index) const override;
     virtual std::pair<bool, StringView> next_char(const String &string, size_t *index) const override;

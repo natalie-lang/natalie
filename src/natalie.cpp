@@ -197,11 +197,11 @@ Env *build_top_env() {
     ClassObject *EncodingConverter = Encoding->subclass(env, "Converter", Object::Type::EncodingConverter);
     Encoding->const_set("Converter"_s, EncodingConverter);
 
-    Value EncodingAscii8Bit = new Ascii8BitEncodingObject {};
+    Value EncodingAscii8Bit = new SingleByteEncodingObject { Encoding::ASCII_8BIT, { "ASCII-8BIT", "BINARY" } };
     Encoding->const_set("ASCII_8BIT"_s, EncodingAscii8Bit);
     Encoding->const_set("BINARY"_s, EncodingAscii8Bit);
 
-    Value EncodingUsAscii = new UsAsciiEncodingObject {};
+    Value EncodingUsAscii = new SingleByteEncodingObject { Encoding::US_ASCII, { "US-ASCII", "ASCII", "ANSI_X3.4-1968", "646" } };
     Encoding->const_set("US_ASCII"_s, EncodingUsAscii);
     Encoding->const_set("ASCII"_s, EncodingUsAscii);
     Encoding->const_set("ANSI_X3_4_1968"_s, EncodingUsAscii);

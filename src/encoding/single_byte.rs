@@ -4,6 +4,8 @@
 // map to themselves, and -1 marks a byte the encoding leaves undefined.
 
 // Keep these numbers in sync with Encoding in encodings.hpp.
+const ASCII_8BIT: usize = 1;
+const US_ASCII: usize = 2;
 const IBM037: usize = 10;
 const IBM437_ENCODING: usize = 11;
 const IBM_UNMAPPED_FIRST: usize = 12;
@@ -16,6 +18,8 @@ pub(crate) const UNMAPPED: i64 = -2;
 pub(crate) const EBCDIC: i64 = -3;
 
 enum Map {
+    Binary,
+    Ascii,
     Table(&'static [i32; 128]),
     Identity,
     Unmapped,
@@ -24,6 +28,8 @@ enum Map {
 
 fn map(encoding: usize) -> Map {
     match encoding {
+        ASCII_8BIT => Map::Binary,
+        US_ASCII => Map::Ascii,
         IBM037 => Map::Ebcdic,
         IBM437_ENCODING => Map::Table(&IBM437),
         IBM_UNMAPPED_FIRST..=IBM_UNMAPPED_LAST => Map::Unmapped,
@@ -57,13 +63,89 @@ fn map(encoding: usize) -> Map {
     }
 }
 
+fn highest_byte(encoding: usize) -> i64 {
+    if encoding == US_ASCII { 0x7F } else { 0xFF }
+}
+
+#[no_mangle]
+pub(crate) extern "C" fn nat_rust_single_byte_valid_codepoint(encoding: usize, codepoint: i64) -> bool {
+    codepoint >= 0 && codepoint <= highest_byte(encoding)
+}
+
+/// # Safety
+///
+/// The buffer holds `length` readable bytes. The outputs are writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_single_byte_next_char(
+    encoding: usize, bytes: *const u8, length: usize, index: *mut usize, size: *mut usize,
+) -> bool {
+    let start = unsafe { *index };
+    if start >= length {
+        unsafe { size.write(0) };
+        return true;
+    }
+    unsafe {
+        index.write(start.wrapping_add(1));
+        size.write(1);
+    }
+    nat_rust_single_byte_valid_codepoint(encoding, unsafe { bytes.wrapping_add(start).read() } as i64)
+}
+
+/// # Safety
+///
+/// The buffer holds at least `*index` readable bytes. The outputs are writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_single_byte_prev_char(
+    encoding: usize, bytes: *const u8, index: *mut usize, size: *mut usize,
+) -> bool {
+    let end = unsafe { *index };
+    if end == 0 {
+        unsafe { size.write(0) };
+        return true;
+    }
+    let start = end.wrapping_sub(1);
+    unsafe {
+        index.write(start);
+        size.write(1);
+    }
+    nat_rust_single_byte_valid_codepoint(encoding, unsafe { bytes.wrapping_add(start).read() } as i64)
+}
+
+/// # Safety
+///
+/// The buffer holds `length` readable bytes.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_single_byte_decode(encoding: usize, bytes: *const u8, length: usize) -> i64 {
+    if length != 1 {
+        return -1;
+    }
+    let value = unsafe { bytes.read() } as i64;
+    if nat_rust_single_byte_valid_codepoint(encoding, value) { value } else { -1 }
+}
+
+/// # Safety
+///
+/// The buffer holds `length` readable bytes.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_single_byte_valid_string(encoding: usize, bytes: *const u8, length: usize) -> bool {
+    let mut index: usize = 0;
+    while index < length {
+        if !nat_rust_single_byte_valid_codepoint(encoding, unsafe { bytes.wrapping_add(index).read() } as i64) {
+            return false;
+        }
+        index = index.wrapping_add(1);
+    }
+    true
+}
+
 /// Returns the Unicode codepoint, -1 for an undefined byte, or one of the
 /// unimplemented markers.
 #[no_mangle]
 pub(crate) extern "C" fn nat_rust_single_byte_to_unicode(encoding: usize, codepoint: i64) -> i64 {
     match map(encoding) {
+        Map::Binary => if codepoint >= 128 { -1 } else { codepoint },
         Map::Ebcdic => EBCDIC,
-        Map::Identity => codepoint,
+        Map::Ascii | Map::Identity => codepoint,
         _ if codepoint >= 0 && codepoint <= 0x7F => codepoint,
         Map::Table(table) if codepoint >= 0x80 && codepoint <= 0xFF => {
             table.get(codepoint.wrapping_sub(0x80) as usize).map_or(-1, |&unicode| unicode as i64)
@@ -78,6 +160,7 @@ pub(crate) extern "C" fn nat_rust_single_byte_to_unicode(encoding: usize, codepo
 #[no_mangle]
 pub(crate) extern "C" fn nat_rust_single_byte_from_unicode(encoding: usize, codepoint: i64) -> i64 {
     match map(encoding) {
+        Map::Binary | Map::Ascii => if codepoint >= 128 { -1 } else { codepoint },
         Map::Ebcdic => EBCDIC,
         Map::Identity => if codepoint >= 0 && codepoint <= 0xFF { codepoint } else { -1 },
         _ if codepoint >= 0 && codepoint <= 0x7F => codepoint,

@@ -723,10 +723,10 @@ boundary.
   Rust codec in `src/encoding.rs`. A lone surrogate is one invalid code unit.
 - `src/encoding/single_byte.rs` holds the Unicode tables for single-byte
   encodings, keyed by the native `Encoding` number. One C++
-  `SingleByteEncodingObject` class serves every single-byte encoding except
-  US-ASCII and ASCII-8BIT and asks Rust for its mappings. Rust reports
-  unimplemented mappings with markers the bridge turns into
-  `NotImplementedError`.
+  `SingleByteEncodingObject` class serves every single-byte encoding,
+  including US-ASCII and ASCII-8BIT, and asks Rust for byte validity,
+  decoding, and Unicode mappings. Rust reports unimplemented mappings with
+  markers the bridge turns into `NotImplementedError`.
 - Rust computes the retained byte range for both sides of string trimming
   from decoded codepoints and copies or compacts the retained bytes. The
   native bridge validates the encoding, allocates the output for copies, or
