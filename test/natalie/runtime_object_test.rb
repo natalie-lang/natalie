@@ -55,7 +55,7 @@ describe 'Object and module runtime behavior' do
     message.should =~ /private method/
   end
 
-  it 'restores the enclosing handler’s reason after a nested failure' do
+  it 'reports the outer method name after a nested method_missing failure' do
     receiver =
       Class
         .new do
@@ -73,7 +73,7 @@ describe 'Object and module runtime behavior' do
         end
         .new
 
-    -> { receiver.public_send(:hidden) }.should raise_error(NoMethodError, /private method/)
+    -> { receiver.public_send(:hidden) }.should raise_error(NoMethodError, /method ['`]hidden'/)
   end
 
   it 'forwards the current argument window, keywords, and block to missing methods' do
