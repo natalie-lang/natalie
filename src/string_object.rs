@@ -1,7 +1,7 @@
 use crate::{
     args::nat_rust_argument_value, array_object::ArrayHandle, array_storage::{range_width, resolve_index},
     env::nat_rust_env_set_last_match,
-    regexp_object::match_at_byte_offset,
+    regexp_object::{is_empty_pattern, match_at_byte_offset, SearchRegion},
     instance_variables::allocate, nat_rust_visit_cell, object::nat_rust_value_is_frozen, read_outcome,
     read_value_outcome, write_outcome, write_value_outcome, Block, RubyResult, Status, Value,
 };
@@ -222,10 +222,11 @@ fn string_shape(string: *mut c_void) -> StringShape {
     unsafe { StringShape { address: nat_rust_string_bytes(string) as usize, length: nat_rust_string_length(string) } }
 }
 
-fn string_modified(env: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
+fn string_modified<T>(env: *mut c_void, native_exception: *mut c_void) -> RubyResult<T> {
     let mut detail = 0;
     let status = unsafe { nat_rust_string_modified_error(env, native_exception, &mut detail) };
-    read_value_outcome(status, detail)
+    read_outcome(status, detail)?;
+    unsafe { abort() }
 }
 
 /// # Safety
@@ -349,6 +350,245 @@ fn find_literal(
     compatible_string_encoding(env, string, separator, native_exception)?;
     let width = unsafe { nat_rust_string_length(separator) };
     Ok(literal_search_offset(string, length, separator, width, start.min(length), reverse))
+}
+
+extern "C" {
+    fn nat_rust_split_limit(env: *mut c_void, limit: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_split_default(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_split_separator(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_split_space(string: *mut c_void, offset: *mut usize) -> bool;
+}
+
+enum SplitSeparator {
+    Whitespace,
+    Characters,
+    Literal(*mut c_void),
+    Regexp(Value),
+}
+
+fn split_separator(env: *mut c_void, mut value: Value, native_exception: *mut c_void) -> RubyResult<SplitSeparator> {
+    let mut detail = 0;
+    if value.is_nil() {
+        let status = unsafe { nat_rust_split_default(env, native_exception, &mut detail) };
+        value = read_value_outcome(status, detail)?;
+    }
+    if value.is_nil() {
+        return Ok(SplitSeparator::Whitespace);
+    }
+    if unsafe { nat_rust_value_is_regexp(value) } {
+        return if is_empty_pattern(env, value, native_exception)? {
+            Ok(SplitSeparator::Characters)
+        } else {
+            Ok(SplitSeparator::Regexp(value))
+        };
+    }
+    let status = unsafe { nat_rust_split_separator(env, value, native_exception, &mut detail) };
+    let separator = read_outcome(status, detail)? as *mut c_void;
+    let status = unsafe { nat_rust_check_string_encoding(env, separator, native_exception, &mut detail) };
+    read_outcome(status, detail)?;
+    match unsafe { nat_rust_string_length(separator) } {
+        0 => Ok(SplitSeparator::Characters),
+        1 if unsafe { nat_rust_string_bytes(separator).read() } == b' ' => Ok(SplitSeparator::Whitespace),
+        _ => Ok(SplitSeparator::Literal(separator)),
+    }
+}
+
+struct SplitOutput {
+    env: *mut c_void,
+    string: *mut c_void,
+    shape: StringShape,
+    destination: IterationDestination,
+    native_exception: *mut c_void,
+    check_shape: bool,
+    trim: bool,
+    pending_empty: usize,
+    fields_left: usize,
+}
+
+impl SplitOutput {
+    fn deliver(&mut self, start: usize, end: usize) -> RubyResult<()> {
+        let piece = copy_string_span(self.string, start, end.wrapping_sub(start), self.native_exception)?;
+        match &mut self.destination {
+            IterationDestination::Array(array) => {
+                let mut detail = 0;
+                let status = unsafe { nat_rust_collect_array_element(*array, piece, self.native_exception, &mut detail) };
+                read_outcome(status, detail)?;
+            }
+            IterationDestination::Block(block) => {
+                block.run(&[piece])?;
+                if self.check_shape && self.shape != string_shape(self.string) {
+                    return string_modified(self.env, self.native_exception);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn emit(&mut self, start: usize, end: usize) -> RubyResult<()> {
+        if self.trim && start == end {
+            self.pending_empty = self.pending_empty.wrapping_add(1);
+            return Ok(());
+        }
+        while self.pending_empty != 0 {
+            self.deliver(0, 0)?;
+            self.pending_empty = self.pending_empty.wrapping_sub(1);
+        }
+        self.deliver(start, end)
+    }
+
+    fn field(&mut self, start: usize, end: usize) -> RubyResult<()> {
+        self.emit(start, end)?;
+        self.fields_left = self.fields_left.saturating_sub(1);
+        Ok(())
+    }
+}
+
+fn split_whitespace(output: &mut SplitOutput) -> RubyResult<usize> {
+    let (mut start, mut end, mut cursor) = (0, 0, 0);
+    let mut skipping = true;
+    while cursor < output.shape.length {
+        let previous = cursor;
+        let space = unsafe { nat_rust_split_space(output.string, &mut cursor) };
+        if cursor == previous {
+            break;
+        }
+        if skipping {
+            if space {
+                start = cursor;
+                continue;
+            }
+            if output.fields_left == 0 {
+                break;
+            }
+            skipping = false;
+            end = cursor;
+        } else if space {
+            output.field(start, end)?;
+            start = cursor;
+            skipping = true;
+        } else {
+            end = cursor;
+        }
+    }
+    Ok(start)
+}
+
+fn split_characters(output: &mut SplitOutput) -> RubyResult<usize> {
+    let mut cursor = 0;
+    while cursor < output.shape.length && output.fields_left != 0 {
+        let start = cursor;
+        if !unsafe { nat_rust_string_next_character(output.string, &mut cursor) } {
+            break;
+        }
+        output.field(start, cursor)?;
+    }
+    Ok(cursor)
+}
+
+fn split_literal(output: &mut SplitOutput, separator: *mut c_void) -> RubyResult<usize> {
+    let mut start = 0;
+    while start < output.shape.length && output.fields_left != 0 {
+        let width = unsafe { nat_rust_string_length(separator) };
+        if width == 0 {
+            break;
+        }
+        let Some(found) = find_literal(output.env, output.string, separator, start, false, output.native_exception)? else {
+            break;
+        };
+        output.field(start, found)?;
+        start = found.wrapping_add(width);
+    }
+    Ok(start)
+}
+
+fn split_regexp(output: &mut SplitOutput, regexp: Value) -> RubyResult<usize> {
+    let mut region = SearchRegion::new(output.env, output.native_exception)?;
+    let (mut start, mut cursor) = (0, 0);
+    let mut skipped_empty = false;
+    while output.fields_left != 0
+        && region.search(output.env, regexp, output.string, cursor, output.native_exception)?
+    {
+        let Some((begin, end)) = region.span(0) else { break };
+        if cursor == begin && begin == end {
+            if !skipped_empty {
+                if cursor == output.shape.length || !unsafe { nat_rust_string_next_character(output.string, &mut cursor) } {
+                    break;
+                }
+                skipped_empty = true;
+                continue;
+            }
+            let mut after_character = start;
+            unsafe { nat_rust_string_next_character(output.string, &mut after_character) };
+            output.field(start, after_character)?;
+            start = cursor;
+        } else {
+            output.field(start, begin)?;
+            start = end;
+            cursor = end;
+        }
+        skipped_empty = false;
+        let mut index = 1;
+        while index < region.count() {
+            if let Some((begin, end)) = region.span(index) {
+                output.emit(begin, end)?;
+            }
+            index = index.wrapping_add(1);
+        }
+    }
+    Ok(start)
+}
+
+/// # Safety
+///
+/// The receiver, operands, environment, and optional block stay live
+/// across coercion and callbacks. Both outcome slots are writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_split_string(
+    env: *mut c_void, string: *mut c_void, separator: Value, limit: Value, has_limit: bool,
+    block: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut detail = 0;
+        let status = unsafe { nat_rust_check_string_encoding(env, string, native_exception, &mut detail) };
+        read_outcome(status, detail)?;
+        let limit = if has_limit {
+            let status = unsafe { nat_rust_split_limit(env, limit, native_exception, &mut detail) };
+            read_outcome(status, detail)? as c_int
+        } else {
+            0
+        };
+        let separator = if limit == 1 { SplitSeparator::Characters } else { split_separator(env, separator, native_exception)? };
+        let receiver = Value::from_bits(string as u64);
+        let shape = string_shape(string);
+        let destination = if block.is_null() {
+            let (_, array) = ArrayHandle::create(0, native_exception)?;
+            IterationDestination::Array(array)
+        } else {
+            IterationDestination::Block(unsafe { Block::new(env, block, native_exception) })
+        };
+        let mut output = SplitOutput {
+            env, string, shape, destination, native_exception, check_shape: limit != 1, trim: limit == 0, pending_empty: 0,
+            fields_left: if limit > 1 { (limit as usize).wrapping_sub(1) } else { usize::MAX },
+        };
+        if output.shape.length != 0 && limit == 1 {
+            output.deliver(0, output.shape.length)?;
+        } else if output.shape.length != 0 {
+            let tail = match separator {
+                SplitSeparator::Whitespace => split_whitespace(&mut output)?,
+                SplitSeparator::Characters => split_characters(&mut output)?,
+                SplitSeparator::Literal(separator) => split_literal(&mut output, separator)?,
+                SplitSeparator::Regexp(regexp) => split_regexp(&mut output, regexp)?,
+            };
+            if has_limit || tail < output.shape.length {
+                output.emit(tail, output.shape.length)?;
+            }
+        }
+        match output.destination {
+            IterationDestination::Block(_) => Ok(receiver),
+            IterationDestination::Array(array) => Ok(array),
+        }
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 /// # Safety

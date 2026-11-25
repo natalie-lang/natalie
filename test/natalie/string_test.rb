@@ -3,6 +3,29 @@
 
 require_relative '../spec_helper'
 
+describe 'String#split runtime behavior' do
+  it 'raises if a yielding split changes the receiver size' do
+    [',', /,/, ' ', ''].each do |separator|
+      input = +'a,b,c'
+      -> { input.split(separator) { input.clear } }.should raise_error(RuntimeError, 'string modified')
+    end
+  end
+
+  it 'accepts same-size edits without holding the old bytes through the block' do
+    input = +'a,b,c'
+    parts = []
+    input.split(',') do |part|
+      parts << part
+      input.setbyte(2, 'x'.ord)
+    end
+    parts.should == %w[a x c]
+  end
+
+  it 'checks regexp initialization even on an empty receiver' do
+    -> { ''.split(Regexp.allocate) }.should raise_error(TypeError, 'uninitialized Regexp')
+  end
+end
+
 describe 'string' do
   it 'processes backslashes properly' do
     "foo\\bar".should == 'foo' + "\\" + 'bar'

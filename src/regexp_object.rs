@@ -1223,24 +1223,63 @@ fn search_region(
     Ok(result)
 }
 
-/// # Safety
-///
-/// The owner and state refer to a live regexp, string is live, and region
-/// is null or writable Onigmo region storage.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_regexp_search_region(
-    env: *mut c_void, owner: *const c_void, state: *const RegexpState, string: *mut c_void,
-    offset: isize, region: *mut c_void, options: c_uint, reverse: bool, native_exception: *mut c_void, payload: *mut u64,
-) -> Status {
-    let outcome = if offset < 0 {
-        Ok(MISMATCH)
-    } else {
-        search_region(env, owner, state, string, offset as usize, region, options, reverse, native_exception)
-    };
-    unsafe { write_outcome(outcome.map(|result| result as u64), payload) }
+pub(crate) fn is_empty_pattern(env: *mut c_void, regexp: Value, native_exception: *mut c_void) -> RubyResult<bool> {
+    check_initialized(env, regexp, native_exception)?;
+    let state = unsafe { &*nat_rust_regexp_state(regexp.to_bits() as *const c_void) };
+    Ok(unsafe { nat_rust_string_length(state.pattern.cast_mut()) } == 0)
 }
 
-struct SearchRegion(*mut c_void);
+// The fixed prefix of OnigRegion. Builds with capture history have
+// an additional field after the two capture arrays.
+#[repr(C)]
+struct RegionCaptures {
+    allocated: c_int,
+    count: c_int,
+    starts: *const isize,
+    ends: *const isize,
+}
+
+pub(crate) struct SearchRegion(*mut c_void);
+
+impl SearchRegion {
+    pub(crate) fn new(env: *mut c_void, native_exception: *mut c_void) -> RubyResult<Self> {
+        let region = unsafe { onig_region_new() };
+        if region.is_null() {
+            return pattern_error(env, null_mut(), PatternError::OutOfMemory, native_exception);
+        }
+        Ok(Self(region))
+    }
+
+    pub(crate) fn search(
+        &mut self, env: *mut c_void, regexp: Value, string: *mut c_void, offset: usize, native_exception: *mut c_void,
+    ) -> RubyResult<bool> {
+        let owner = regexp.to_bits() as *const c_void;
+        let state = unsafe { nat_rust_regexp_state(owner) };
+        let result = search_region(env, owner, state, string, offset, self.0, 0, false, native_exception)?;
+        if result < MISMATCH {
+            let mut detail = 0;
+            let status = unsafe { nat_rust_regexp_search_error(env, result, native_exception, &mut detail) };
+            read_outcome(status, detail)?;
+        }
+        Ok(result != MISMATCH)
+    }
+
+    pub(crate) fn span(&self, index: usize) -> Option<(usize, usize)> {
+        let captures = unsafe { &*self.0.cast::<RegionCaptures>() };
+        if index >= captures.count as usize {
+            return None;
+        }
+        let start = unsafe { *captures.starts.add(index) };
+        if start < 0 {
+            return None;
+        }
+        Some((start as usize, unsafe { *captures.ends.add(index) } as usize))
+    }
+
+    pub(crate) fn count(&self) -> usize {
+        unsafe { (*self.0.cast::<RegionCaptures>()).count as usize }
+    }
+}
 
 impl Drop for SearchRegion {
     fn drop(&mut self) {
@@ -1256,10 +1295,7 @@ fn search_match(
 ) -> RubyResult<Value> {
     let owner = pattern.to_bits() as *mut c_void;
     let state = unsafe { nat_rust_regexp_state(owner) };
-    let mut region = SearchRegion(if capture { unsafe { onig_region_new() } } else { null_mut() });
-    if capture && region.0.is_null() {
-        return pattern_error(env, null_mut(), PatternError::OutOfMemory, native_exception);
-    }
+    let mut region = if capture { SearchRegion::new(env, native_exception)? } else { SearchRegion(null_mut()) };
     let search = search_region(env, owner, state, string, offset, region.0, 0, reverse, native_exception)?;
     if search == MISMATCH {
         return Ok(if capture { Value::NIL } else { Value::from_bool(false) });

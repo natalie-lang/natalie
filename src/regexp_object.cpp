@@ -617,15 +617,6 @@ Value RegexpObject::hash(Env *env) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-extern "C" Rust::Status nat_rust_regexp_search_region(Env *, const RegexpObject *, const void *, const StringObject *, ssize_t, OnigRegion *, OnigOptionType, bool, std::exception_ptr *, uint64_t *) noexcept;
-
-long RegexpObject::search(Env *env, const StringObject *string, long start, OnigRegion *region, OnigOptionType options, bool reverse) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    const auto status = nat_rust_regexp_search_region(env, this, m_data, string, start, region, options, reverse, &native_exception, &payload);
-    return static_cast<long>(Rust::unwrap(status, payload, native_exception));
-}
-
 extern "C" Rust::Status nat_rust_regexp_source(Env *, const RegexpObject *, const void *, std::exception_ptr *, uint64_t *) noexcept;
 
 Value RegexpObject::source(Env *env) const {

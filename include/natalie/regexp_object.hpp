@@ -106,8 +106,6 @@ public:
 
     bool casefold(Env *) const;
 
-    long search(Env *env, const StringObject *string_obj, long start, OnigRegion *region, OnigOptionType options, bool reverse = false);
-
     bool eq(Env *env, Value other) const;
 
     bool eqeqeq(Env *, Value);

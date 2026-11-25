@@ -388,6 +388,9 @@ boundary.
 - `String#index` and `String#rindex` use the same search, converting between
   character positions and byte offsets in Rust. The literal path also
   supplies byte offsets to the native line splitter and prefix predicate.
+- Rust drives `String#split` for whitespace, characters, literal separators,
+  and regexps. It owns the search region across yields and checks the receiver
+  before using further offsets after a callback.
 - String character counts, regexp starting positions, and MatchData
   character spans share the Rust traversal of encoding boundaries. The
   native encoding objects still decode each character.

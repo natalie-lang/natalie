@@ -2711,218 +2711,50 @@ Value StringObject::unpack1(Env *env, Value format, Optional<Value> offset_kwarg
     return StringUnpacker { this, format_string, offset }.unpack1(env);
 }
 
-Value StringObject::split(Env *env, Optional<Value> splitter_arg, Optional<Value> max_count_arg, Block *block) {
-    assert_valid_encoding(env);
+extern "C" Rust::Status nat_rust_split_limit(Env *env, uint64_t limit, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return static_cast<uint64_t>(IntegerMethods::convert_to_int(env, nat_llvm_unpack(limit)));
+    },
+        native_exception, payload);
+}
 
-    int limit = 0;
-    bool limit_given = false;
-    if (max_count_arg) {
-        limit = IntegerMethods::convert_to_int(env, max_count_arg.value());
-        limit_given = true;
-    }
-
-    if (limit_given && limit == 1) {
-        if (bytesize() == 0)
-            return block ? Value(this) : Value(ArrayObject::create());
-        auto copy = StringObject::create(m_string, m_encoding);
-        if (block) {
-            Value args[] = { copy };
-            block->run(env, Args(1, args), nullptr);
-            return this;
-        }
-        return ArrayObject::create({ copy });
-    }
-
-    Value splitter;
-    enum {
-        SPLIT_TYPE_AWK,
-        SPLIT_TYPE_STRING,
-        SPLIT_TYPE_CHARS,
-        SPLIT_TYPE_REGEXP
-    } split_type
-        = SPLIT_TYPE_AWK;
-
-    if (!splitter_arg || splitter_arg->is_nil()) {
-        auto field_sep = env->global_get("$;"_s);
-        if (!field_sep.is_nil()) {
+extern "C" Rust::Status nat_rust_split_default(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto separator = env->global_get("$;"_s);
+        if (!separator.is_nil())
             env->warn("$; is set to non-nil value");
-            splitter_arg = field_sep;
-        }
-    }
+        return nat_llvm_pack(separator);
+    },
+        native_exception, payload);
+}
 
-    if (!splitter_arg || splitter_arg->is_nil()) {
-        split_type = SPLIT_TYPE_AWK;
-    } else {
-        splitter = splitter_arg.value();
-        if (splitter.is_regexp()) {
-            if (splitter.as_regexp()->pattern()->is_empty())
-                split_type = SPLIT_TYPE_CHARS;
-            else
-                split_type = SPLIT_TYPE_REGEXP;
-        } else {
-            if (!splitter.is_string() && splitter.respond_to(env, "to_str"_s))
-                splitter = splitter.to_str(env);
-            if (!splitter.is_string())
-                env->raise("TypeError", "wrong argument type {} (expected Regexp))", splitter.klass()->inspect_module());
+extern "C" Rust::Status nat_rust_split_separator(Env *env, uint64_t operand, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto value = nat_llvm_unpack(operand);
+        auto separator = StringObject::try_convert(env, value);
+        if (separator.is_nil())
+            env->raise("TypeError", "wrong argument type {} (expected Regexp)", value.klass()->inspect_module());
+        return nat_llvm_pack(separator);
+    },
+        native_exception, payload);
+}
 
-            splitter.as_string()->assert_valid_encoding(env);
-            auto splitstr = splitter.as_string();
-            if (splitstr->is_empty())
-                split_type = SPLIT_TYPE_CHARS;
-            else if (splitstr->bytesize() == 1 && splitstr->c_str()[0] == ' ')
-                split_type = SPLIT_TYPE_AWK;
-            else
-                split_type = SPLIT_TYPE_STRING;
-        }
-    }
+extern "C" bool nat_rust_split_space(StringObject *string, size_t *offset) noexcept {
+    auto view = string->next_char(offset);
+    if (view.is_empty())
+        return false;
+    const auto encoding = string->encoding();
+    const auto codepoint = encoding->decode_codepoint(view);
+    return codepoint == ' ' || codepoint == '\t' || codepoint == '\n' || codepoint == '\r' || codepoint == '\v' || codepoint == '\f';
+}
 
-    if (bytesize() == 0)
-        return block ? Value(this) : Value(ArrayObject::create());
+extern "C" Rust::Status nat_rust_split_string(Env *, StringObject *, uint64_t, uint64_t, bool, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
-    int effective_limit = (limit_given && limit > 0) ? limit : 0;
-    bool strip_trailing = !limit_given || limit == 0;
-    ArrayObject *ary = block ? nullptr : ArrayObject::create();
-    long empty_count = strip_trailing ? 0 : -1;
-
-    auto emit = [&](const char *ptr, size_t len) {
-        if (empty_count >= 0 && len == 0) {
-            empty_count++;
-            return;
-        }
-        while (empty_count > 0) {
-            auto empty = StringObject::create("", m_encoding);
-            if (block) {
-                Value args[] = { empty };
-                block->run(env, Args(1, args), nullptr);
-            } else {
-                ary->push(empty);
-            }
-            empty_count--;
-        }
-        auto part = StringObject::create(ptr, len, m_encoding);
-        if (block) {
-            Value args[] = { part };
-            block->run(env, Args(1, args), nullptr);
-        } else {
-            ary->push(part);
-        }
-    };
-
-    long i = 1;
-    size_t beg = 0;
-
-    switch (split_type) {
-    case SPLIT_TYPE_AWK: {
-        bool skip = true;
-        size_t end = 0;
-        size_t idx = 0;
-        while (idx < bytesize()) {
-            auto [valid, ch] = m_encoding->next_char(m_string, &idx);
-            if (ch.is_empty()) break;
-            auto cp = m_encoding->decode_codepoint(ch);
-            bool is_space = (cp == ' ' || cp == '\t' || cp == '\n' || cp == '\r' || cp == '\v' || cp == '\f');
-
-            if (skip) {
-                if (is_space) {
-                    beg = idx;
-                } else {
-                    end = idx;
-                    skip = false;
-                    if (effective_limit > 0 && limit <= i) break;
-                }
-            } else if (is_space) {
-                emit(c_str() + beg, end - beg);
-                skip = true;
-                beg = idx;
-                if (effective_limit > 0) ++i;
-            } else {
-                end = idx;
-            }
-        }
-        break;
-    }
-    case SPLIT_TYPE_STRING: {
-        auto splitstr = splitter.as_string();
-        auto slen = splitstr->bytesize();
-        auto sptr = splitstr->c_str();
-        size_t ptr = 0;
-
-        while (ptr < bytesize()) {
-            ssize_t pos = -1;
-            for (size_t j = ptr; j + slen <= bytesize(); j++) {
-                if (memcmp(c_str() + j, sptr, slen) == 0) {
-                    pos = j;
-                    break;
-                }
-            }
-            if (pos == -1) break;
-            emit(c_str() + beg, pos - beg);
-            ptr = pos + slen;
-            beg = ptr;
-            if (effective_limit > 0 && limit <= ++i) break;
-        }
-        break;
-    }
-    case SPLIT_TYPE_CHARS: {
-        size_t idx = 0;
-        while (idx < bytesize()) {
-            auto [valid, ch] = m_encoding->next_char(m_string, &idx);
-            if (ch.is_empty()) break;
-            emit(c_str() + idx - ch.size(), ch.size());
-            if (effective_limit > 0 && limit <= ++i) break;
-        }
-        beg = idx;
-        break;
-    }
-    case SPLIT_TYPE_REGEXP: {
-        auto regexp = splitter.as_regexp();
-        size_t start = 0;
-        int last_null = 0;
-
-        OnigRegion *region = onig_region_new();
-        while (regexp->search(env, this, start, region, ONIG_OPTION_NONE) >= 0) {
-            size_t end = region->beg[0];
-
-            if (start == end && region->beg[0] == region->end[0]) {
-                if (last_null == 1) {
-                    size_t tmp = beg;
-                    m_encoding->next_char(m_string, &tmp);
-                    emit(c_str() + beg, tmp - beg);
-                    beg = start;
-                } else {
-                    if (start == bytesize())
-                        start++;
-                    else {
-                        size_t tmp = start;
-                        m_encoding->next_char(m_string, &tmp);
-                        start = tmp;
-                    }
-                    last_null = 1;
-                    continue;
-                }
-            } else {
-                emit(c_str() + beg, end - beg);
-                beg = start = region->end[0];
-            }
-            last_null = 0;
-
-            for (int idx = 1; idx < region->num_regs; idx++) {
-                if (region->beg[idx] == -1) continue;
-                emit(c_str() + region->beg[idx], region->end[idx] - region->beg[idx]);
-            }
-
-            if (effective_limit > 0 && limit <= ++i) break;
-        }
-        onig_region_free(region, true);
-        break;
-    }
-    }
-
-    if (bytesize() > 0 && (limit_given || bytesize() > beg || limit < 0))
-        emit(c_str() + beg, bytesize() - beg);
-
-    if (block) return this;
-    return ary;
+Value StringObject::split(Env *env, Optional<Value> separator, Optional<Value> limit, Block *block) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    const auto status = nat_rust_split_string(env, this, nat_llvm_pack(separator.value_or(Value::nil())), nat_llvm_pack(limit.value_or(Value::nil())), limit.has_value(), block, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value StringObject::squeeze(Env *env, Args &&selectors) {
