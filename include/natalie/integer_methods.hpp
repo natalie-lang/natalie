@@ -65,9 +65,10 @@ public:
     static Value to_s(Env *, Integer self, Optional<Value> = {});
     static Value to_i(Integer self) { return self; }
     static Value to_f(Integer self);
-    static Value add(Env *, Integer, Value);
+    static Rust::Status add_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value sub(Env *, Integer, Value);
-    static Value mul(Env *, Integer, Value);
+    static Rust::Status sub_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status mul_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value div(Env *, Integer, Value);
     static Value mod(Env *, Integer, Value);
     static Value pow(Env *, Integer, Integer);
@@ -84,16 +85,16 @@ public:
     static Rust::Status bit_length_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status left_shift_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status right_shift_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Value pred(Env *env, Integer self) { return self - 1; }
+    static Rust::Status pred_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status size_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Value succ(Env *, Integer self) { return self + 1; }
+    static Rust::Status succ_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value ceil(Env *, Integer, Optional<Value>);
     static Value coerce(Env *, Value, Value);
     static Value floor(Env *, Integer, Optional<Value>);
     static Value gcd(Env *, Integer, Value);
-    static Value abs(Env *, Integer self) { return self.is_negative() ? -self : self; }
+    static Rust::Status abs_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value chr(Env *, Integer, Optional<Value> = {});
-    static Value negate(Env *, Integer self) { return -self; }
+    static Rust::Status negate_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value numerator(Integer self) { return self; }
     static Rust::Status complement_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value ord(Integer self) { return self; }

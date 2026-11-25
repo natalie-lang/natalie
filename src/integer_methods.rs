@@ -1,5 +1,5 @@
 use crate::{
-    arithmetic_sequence_object::finite_float_count, coerce_operands,
+    arithmetic_sequence_object::finite_float_count, coerce_operands, send_operation,
     float_object::{box_float, float_domain_error, float_operand, float_to_integer, numeric_float},
     read_outcome, read_value_outcome, write_value_outcome, Block, RubyResult, Status, Value,
 };
@@ -263,7 +263,7 @@ extern "C" {
     fn nat_rust_integer_bitwise_native(
         left: Value, right: Value, operation: IntegerBits, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_integer_bitwise_coercion_error(
+    fn nat_rust_integer_coercion_error(
         env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_integer_bitwise_delegate(
@@ -308,8 +308,7 @@ impl IntegerBits {
                 return read_value_outcome(status, detail);
             }
             if !is_integer(right) {
-                let status = unsafe { nat_rust_integer_bitwise_coercion_error(env, right, native_exception, &mut detail) };
-                return read_value_outcome(status, detail);
+                return integer_coercion_error(env, right, native_exception);
             }
         }
 
@@ -348,7 +347,7 @@ fn shifted_fixnum(number: i64, distance: u64, left: bool) -> Option<Value> {
     let factor = BINARY_SCALES.get(distance as usize).copied();
     if left {
         let wide = i128::from(number).wrapping_mul(i128::from(factor?));
-        return (-(1i128 << 62)..(1i128 << 62)).contains(&wide).then(|| Value::from_fixnum(wide as i64));
+        return fixnum_if_in_range(wide);
     }
     let extension = if number < 0 { -1 } else { 0 };
     let Some(factor) = factor else { return Some(Value::from_fixnum(extension)) };
@@ -416,4 +415,124 @@ unsafe extern "C" fn nat_rust_integer_bits(
     env: *mut c_void, value: Value, operand: Value, operation: IntegerBits, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     unsafe { write_value_outcome(integer_bits(env, value, operand, operation, native_exception), payload) }
+}
+
+fn fixnum_if_in_range(value: i128) -> Option<Value> {
+    (-(1i128 << 62)..(1i128 << 62)).contains(&value).then(|| Value::from_fixnum(value as i64))
+}
+
+fn integer_coercion_error(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_integer_coercion_error(env, value, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+// Keep the ABI tags in sync with integer_methods.cpp.
+#[repr(u8)]
+#[derive(Clone, Copy)]
+#[allow(dead_code)]
+enum IntegerArithmetic {
+    Add,
+    Subtract,
+    Multiply,
+    Negate,
+    Absolute,
+    Successor,
+    Predecessor,
+}
+
+extern "C" {
+    fn nat_rust_integer_arithmetic_native(
+        left: Value, right: Value, operation: IntegerArithmetic, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+impl IntegerArithmetic {
+    fn method(self) -> &'static CStr {
+        match self {
+            Self::Add => c"+",
+            Self::Subtract => c"-",
+            Self::Multiply => c"*",
+            _ => unsafe { abort() },
+        }
+    }
+
+    fn integral(self, left: Value, right: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+        if let (Some(left), Some(right)) = (left.as_fixnum(), right.as_fixnum()) {
+            let left = i128::from(left);
+            let right = i128::from(right);
+            let result = match self {
+                Self::Add => left.wrapping_add(right),
+                Self::Subtract => left.wrapping_sub(right),
+                Self::Multiply => left.wrapping_mul(right),
+                _ => unsafe { abort() },
+            };
+            if let Some(result) = fixnum_if_in_range(result) {
+                return Ok(result);
+            }
+        }
+        if matches!(self, Self::Multiply) && (left.as_fixnum() == Some(0) || right.as_fixnum() == Some(0)) {
+            return Ok(Value::from_fixnum(0));
+        }
+
+        let mut detail = 0;
+        let status = unsafe { nat_rust_integer_arithmetic_native(left, right, self, native_exception, &mut detail) };
+        read_value_outcome(status, detail)
+    }
+
+    fn float_result(self, left: Value, right: f64, native_exception: *mut c_void) -> RubyResult<Value> {
+        let Some(left) = numeric_float(left, native_exception)? else { unsafe { abort() } };
+        let result = match self {
+            Self::Add => left + right,
+            Self::Subtract => left - right,
+            Self::Multiply => left * right,
+            _ => unsafe { abort() },
+        };
+        box_float(result, native_exception)
+    }
+
+    fn binary(self, env: *mut c_void, mut left: Value, mut right: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+        if is_integer(right) {
+            return self.integral(left, right, native_exception);
+        }
+        if let Some(right) = float_operand(right) {
+            return self.float_result(left, right, native_exception);
+        }
+        coerce_operands(env, &mut left, &mut right, native_exception)?;
+        if !is_integer(left) {
+            return send_operation(env, left, self.method(), right, native_exception);
+        }
+        if is_integer(right) {
+            return self.integral(left, right, native_exception);
+        }
+        if let Some(right) = float_operand(right) {
+            return self.float_result(left, right, native_exception);
+        }
+        integer_coercion_error(env, right, native_exception)
+    }
+}
+
+fn integer_arithmetic(
+    env: *mut c_void, left: Value, right: Value, operation: IntegerArithmetic, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    use IntegerArithmetic::*;
+    let zero = Value::from_fixnum(0);
+    match operation {
+        Add | Subtract | Multiply => operation.binary(env, left, right, native_exception),
+        Successor => step_integer(left, 1, native_exception),
+        Predecessor => step_integer(left, -1, native_exception),
+        Absolute if compare_integers(left, zero) != Ordering::Less => Ok(left),
+        Absolute | Negate => Subtract.integral(zero, left, native_exception),
+    }
+}
+
+/// # Safety
+///
+/// The receiver must be a live Integer. The environment and operand must
+/// remain live through dispatch, with a valid tag and writable outcome slots.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_integer_arithmetic(
+    env: *mut c_void, left: Value, right: Value, operation: IntegerArithmetic, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(integer_arithmetic(env, left, right, operation, native_exception), payload) }
 }

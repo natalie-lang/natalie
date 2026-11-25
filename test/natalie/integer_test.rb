@@ -53,6 +53,44 @@ describe 'integer' do
     end
   end
 
+  describe 'basic arithmetic' do
+    it 'promotes results exactly at the fixnum boundaries' do
+      low = -(1 << 62)
+      high = (1 << 62) - 1
+      (high + 1).should == high.next
+      (low - 1).should == low.pred
+      (-low).should == 1 << 62
+      low.magnitude.should == 1 << 62
+      (low * high).should == -(1 << 124) + (1 << 62)
+    end
+
+    it 'uses both operands returned by private coerce' do
+      operand = Object.new
+      class << operand
+        private def coerce(number)
+          raise unless number == 8
+          GC.start
+          [7, 3]
+        end
+      end
+
+      (8 + operand).should == 10
+      (8 - operand).should == 4
+      (8 * operand).should == 21
+    end
+
+    it 'handles an Integer and a Float returned by coerce' do
+      operand = Object.new
+      def operand.coerce(_)
+        [7, 3.5]
+      end
+
+      (8 + operand).should eql(10.5)
+      (8 - operand).should eql(3.5)
+      (8 * operand).should eql(24.5)
+    end
+  end
+
   describe 'bitwise operations' do
     it 'uses both replacement operands from coerce' do
       operand = Object.new

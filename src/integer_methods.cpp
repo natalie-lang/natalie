@@ -48,56 +48,65 @@ Value IntegerMethods::to_f(Integer self) {
     return FloatObject::create(self.to_double());
 }
 
-Value IntegerMethods::add(Env *env, Integer self, Value arg) {
-    if (arg.is_integer()) {
-        return self + arg.integer();
-    } else if (arg.is_float()) {
-        return FloatObject::create(self + arg.as_float()->to_double());
-    } else if (!arg.is_integer()) {
-        auto [lhs, rhs] = Natalie::coerce(env, arg, self);
-        if (!lhs.is_integer())
-            return lhs.send(env, "+"_s, { rhs });
-        arg = rhs;
-    }
-    arg.assert_integer(env);
+// Keep the ABI tags in sync with integer_methods.rs.
+enum class IntegerArithmetic : uint8_t {
+    Add,
+    Subtract,
+    Multiply,
+    Negate,
+    Absolute,
+    Successor,
+    Predecessor,
+};
 
-    return self + arg.integer();
+extern "C" Rust::Status nat_rust_integer_arithmetic(Env *, uint64_t, uint64_t, IntegerArithmetic, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_integer_arithmetic_native(uint64_t left, uint64_t right, IntegerArithmetic operation, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto lhs = nat_llvm_unpack(left).integer();
+        auto rhs = nat_llvm_unpack(right).integer();
+        switch (operation) {
+        case IntegerArithmetic::Add:
+            return nat_llvm_pack(lhs + rhs);
+        case IntegerArithmetic::Subtract:
+            return nat_llvm_pack(lhs - rhs);
+        case IntegerArithmetic::Multiply:
+            return nat_llvm_pack(lhs * rhs);
+        default:
+            NAT_UNREACHABLE();
+        }
+    },
+        native_exception, payload);
 }
 
-Value IntegerMethods::sub(Env *env, Integer self, Value arg) {
-    if (arg.is_integer()) {
-        return self - arg.integer();
-    } else if (arg.is_float()) {
-        double result = self.to_double() - arg.as_float()->to_double();
-        return FloatObject::create(result);
-    } else if (!arg.is_integer()) {
-        auto [lhs, rhs] = Natalie::coerce(env, arg, self);
-        if (!lhs.is_integer())
-            return lhs.send(env, "-"_s, { rhs });
-        arg = rhs;
-    }
-    arg.assert_integer(env);
-
-    return self - arg.integer();
+static Rust::Status integer_arithmetic_checked(Env *env, Value self, const Args &args, size_t argc, IntegerArithmetic operation, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, argc);
+        return nat_rust_integer_arithmetic(env, nat_llvm_pack(self), nat_llvm_pack(args.at(0, Value::nil())), operation, native_exception, payload);
+    },
+        native_exception, payload);
 }
 
-Value IntegerMethods::mul(Env *env, Integer self, Value arg) {
-    if (arg.is_float()) {
-        double result = self.to_double() * arg.as_float()->to_double();
-        return FloatObject::create(result);
-    } else if (!arg.is_integer()) {
-        auto [lhs, rhs] = Natalie::coerce(env, arg, self);
-        if (!lhs.is_integer())
-            return lhs.send(env, "*"_s, { rhs });
-        arg = rhs;
+#define NAT_DEFINE_INTEGER_ARITHMETIC(name, argc, operation)                                                                                                    \
+    Rust::Status IntegerMethods::name##_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept { \
+        return integer_arithmetic_checked(env, self, args, argc, IntegerArithmetic::operation, native_exception, payload);                                      \
     }
 
-    arg.assert_integer(env);
+NAT_DEFINE_INTEGER_ARITHMETIC(add, 1, Add)
+NAT_DEFINE_INTEGER_ARITHMETIC(sub, 1, Subtract)
+NAT_DEFINE_INTEGER_ARITHMETIC(mul, 1, Multiply)
+NAT_DEFINE_INTEGER_ARITHMETIC(negate, 0, Negate)
+NAT_DEFINE_INTEGER_ARITHMETIC(abs, 0, Absolute)
+NAT_DEFINE_INTEGER_ARITHMETIC(succ, 0, Successor)
+NAT_DEFINE_INTEGER_ARITHMETIC(pred, 0, Predecessor)
 
-    if (self == 0 || arg.integer() == 0)
-        return Value::integer(0);
+#undef NAT_DEFINE_INTEGER_ARITHMETIC
 
-    return self * arg.integer();
+Value IntegerMethods::sub(Env *env, Integer self, Value other) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_integer_arithmetic(env, nat_llvm_pack(self), nat_llvm_pack(other), IntegerArithmetic::Subtract, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value IntegerMethods::div(Env *env, Integer self, Value arg) {
@@ -509,15 +518,15 @@ extern "C" Rust::Status nat_rust_integer_bitwise_native(uint64_t left, uint64_t 
         native_exception, payload);
 }
 
-[[noreturn]] static void raise_bitwise_coercion_error(Env *env, Value value) {
+[[noreturn]] static void raise_integer_coercion_error(Env *env, Value value) {
     if (value.is_nil() || value.is_true() || value.is_false() || value.is_symbol() || value.is_float())
         env->raise("TypeError", "{} can't be coerced into Integer", value.inspected(env));
     env->raise("TypeError", "{} can't be coerced into Integer", value.klass()->inspect_module());
 }
 
-extern "C" Rust::Status nat_rust_integer_bitwise_coercion_error(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" Rust::Status nat_rust_integer_coercion_error(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status {
-        raise_bitwise_coercion_error(env, nat_llvm_unpack(value));
+        raise_integer_coercion_error(env, nat_llvm_unpack(value));
     },
         native_exception, payload);
 }
@@ -527,7 +536,7 @@ extern "C" Rust::Status nat_rust_integer_bitwise_delegate(Env *env, uint64_t lef
         auto lhs = nat_llvm_unpack(left);
         auto *symbol = SymbolObject::intern(method);
         if (!lhs.respond_to(env, symbol))
-            raise_bitwise_coercion_error(env, nat_llvm_unpack(original));
+            raise_integer_coercion_error(env, nat_llvm_unpack(original));
         return nat_llvm_pack(lhs.send(env, symbol, { nat_llvm_unpack(right) }));
     },
         native_exception, payload);

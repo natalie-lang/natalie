@@ -540,6 +540,10 @@ boundary.
   fixnum bit lengths. The native bignum backend supplies wide bitwise
   arithmetic and magnitude metadata for `bit_length` and `size`. Integer
   and Float share the checked numeric coercion bridge.
+- Integer addition, subtraction, and multiplication use widened Rust
+  arithmetic for fixnums and dispatch to the native bignum backend for
+  wider results. Mixed Float operations and coerced operands use checked
+  Rust dispatch. Successor and predecessor reuse the Integer iteration step.
 - String character counts, regexp starting positions, and MatchData
   character spans share the Rust traversal of encoding boundaries. The
   native encoding objects still decode each character.
