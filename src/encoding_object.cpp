@@ -294,10 +294,6 @@ void EncodingObject::initialize_defaults(Env *env) {
     s_filesystem = s_default_external;
 }
 
-bool EncodingObject::is_printable_char(const nat_int_t c) const {
-    return (c >= 32 && c < 127) || c >= 256;
-}
-
 bool EncodingObject::is_compatible_with(EncodingObject *other_encoding) const {
     if (other_encoding == this) return true;
 

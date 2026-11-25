@@ -78,8 +78,6 @@ public:
         return view;
     }
 
-    virtual bool is_printable_char(const nat_int_t c) const;
-    virtual void append_escaped_char(String &str, nat_int_t c) const = 0;
     virtual String encode_codepoint(nat_int_t codepoint) const = 0;
     virtual nat_int_t decode_codepoint(StringView &str) const = 0;
 

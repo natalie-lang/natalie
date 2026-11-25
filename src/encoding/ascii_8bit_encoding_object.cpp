@@ -17,10 +17,6 @@ std::pair<bool, StringView> Ascii8BitEncodingObject::next_char(const String &str
     return { true, StringView(&string, i, 1) };
 }
 
-void Ascii8BitEncodingObject::append_escaped_char(String &str, nat_int_t c) const {
-    str.append_sprintf("\\x%02llX", c);
-}
-
 nat_int_t Ascii8BitEncodingObject::to_unicode_codepoint(nat_int_t codepoint) const {
     if (codepoint >= 128)
         return -1;

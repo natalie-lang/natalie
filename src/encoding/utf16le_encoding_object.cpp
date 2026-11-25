@@ -96,10 +96,6 @@ std::pair<bool, StringView> Utf16LeEncodingObject::next_char(const String &strin
     return { false, StringView(&string, i, 2) };
 }
 
-void Utf16LeEncodingObject::append_escaped_char(String &str, nat_int_t c) const {
-    str.append_sprintf("\\u%04llX", c);
-}
-
 nat_int_t Utf16LeEncodingObject::to_unicode_codepoint(nat_int_t codepoint) const {
     return codepoint;
 }

@@ -222,26 +222,6 @@ StringView Utf8EncodingObject::next_grapheme_cluster(const String &string, size_
     return view;
 }
 
-/*
-    0x00..0x1F, 0x7F: C0 controls (same as ASCII)
-    0x80..0x9F: C1 controls
-    U+FFF0..U+FFF8: non-assigned code points
-    U+FFFE, U+FFFF: Not a character
-
-    See: https://en.wikipedia.org/wiki/C0_and_C1_control_codes#Unicode
-    See: https://en.wikipedia.org/wiki/Specials_(Unicode_block)
-*/
-bool Utf8EncodingObject::is_printable_char(const nat_int_t c) const {
-    return (c >= 32 && c < 127) || (c >= 160 && c < 65520) || (c >= 65529 && c < 65534) || c >= 65536;
-}
-
-void Utf8EncodingObject::append_escaped_char(String &str, nat_int_t c) const {
-    if (c <= 0xFFFF)
-        str.append_sprintf("\\u%04llX", c);
-    else
-        str.append_sprintf("\\u{%llX}", c);
-}
-
 nat_int_t Utf8EncodingObject::to_unicode_codepoint(nat_int_t codepoint) const {
     return codepoint;
 }

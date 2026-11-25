@@ -17,10 +17,6 @@ std::pair<bool, StringView> DummyEncodingObject::next_char(const String &string,
     return { true, StringView(&string, i, 1) };
 }
 
-void DummyEncodingObject::append_escaped_char(String &str, nat_int_t c) const {
-    str.append_sprintf("\\x%02llX", c);
-}
-
 String DummyEncodingObject::encode_codepoint(nat_int_t codepoint) const {
     return String((char)codepoint);
 }

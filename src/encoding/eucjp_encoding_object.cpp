@@ -1938,13 +1938,6 @@ std::pair<bool, StringView> EucJpEncodingObject::next_char(const String &string,
     return { true, StringView(&string, i, length) };
 }
 
-void EucJpEncodingObject::append_escaped_char(String &str, nat_int_t c) const {
-    if (c >= 0 && c <= 0xFF)
-        str.append_sprintf("\\x%02llX", c);
-    else
-        str.append_sprintf("\\x{%llX}", c);
-}
-
 nat_int_t EucJpEncodingObject::to_unicode_codepoint(nat_int_t codepoint) const {
     // ascii
     if (codepoint >= 0x00 && codepoint <= 0x7F)

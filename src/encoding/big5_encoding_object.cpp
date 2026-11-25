@@ -2063,14 +2063,6 @@ std::pair<bool, StringView> Big5EncodingObject::next_char(const String &string, 
     return { valid, StringView(&string, i, 1) };
 }
 
-void Big5EncodingObject::append_escaped_char(String &str, nat_int_t c) const {
-    if (c >= 0 && c <= 0xFF) {
-        str.append_sprintf("\\x%02llX", c);
-    } else {
-        str.append_sprintf("\\x{%04llX}", c);
-    }
-}
-
 // Big5 bytes -> Unicode code point.
 nat_int_t Big5EncodingObject::to_unicode_codepoint(nat_int_t codepoint) const {
     if (codepoint >= 0 && codepoint <= 0x7F)

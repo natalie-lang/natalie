@@ -24,10 +24,6 @@ std::pair<bool, StringView> UsAsciiEncodingObject::next_char(const String &strin
     return { true, StringView(&string, i, 1) };
 }
 
-void UsAsciiEncodingObject::append_escaped_char(String &str, nat_int_t c) const {
-    str.append_sprintf("\\x%02llX", c);
-}
-
 nat_int_t UsAsciiEncodingObject::to_unicode_codepoint(nat_int_t codepoint) const {
     return codepoint;
 }

@@ -80,14 +80,6 @@ std::pair<bool, StringView> ShiftJisEncodingObject::next_char(const String &stri
     }
 }
 
-void ShiftJisEncodingObject::append_escaped_char(String &str, nat_int_t c) const {
-    if (c >= 0 && c <= 0xFF) {
-        str.append_sprintf("\\x%02llX", c);
-    } else {
-        str.append_sprintf("\\x{%04llX}", c);
-    }
-}
-
 // https://encoding.spec.whatwg.org/#shift_jis-decoder
 nat_int_t ShiftJisEncodingObject::to_unicode_codepoint(nat_int_t codepoint) const {
     // 4. If byte is an ASCII byte or 0x80, return a code point whose value is byte.

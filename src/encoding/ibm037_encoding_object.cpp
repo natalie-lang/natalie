@@ -20,10 +20,6 @@ std::pair<bool, StringView> Ibm037EncodingObject::next_char(const String &string
     return { true, StringView(&string, i, 1) };
 }
 
-void Ibm037EncodingObject::append_escaped_char(String &str, nat_int_t c) const {
-    str.append_sprintf("\\x%02llX", c);
-}
-
 nat_int_t Ibm037EncodingObject::to_unicode_codepoint(nat_int_t codepoint) const {
     NAT_NOT_YET_IMPLEMENTED("Conversion of EBCDIC not implemented");
 }

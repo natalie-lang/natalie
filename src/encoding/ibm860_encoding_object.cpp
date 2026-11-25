@@ -17,10 +17,6 @@ std::pair<bool, StringView> Ibm860EncodingObject::next_char(const String &string
     return { true, StringView(&string, i, 1) };
 }
 
-void Ibm860EncodingObject::append_escaped_char(String &str, nat_int_t c) const {
-    str.append_sprintf("\\x%02llX", c);
-}
-
 nat_int_t Ibm860EncodingObject::to_unicode_codepoint(nat_int_t codepoint) const {
     if (codepoint >= 0x00 && codepoint <= 0x7F)
         return codepoint;

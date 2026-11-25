@@ -48,10 +48,6 @@ std::pair<bool, StringView> Utf32BeEncodingObject::next_char(const String &strin
     return { true, character };
 }
 
-void Utf32BeEncodingObject::append_escaped_char(String &str, nat_int_t c) const {
-    str.append_sprintf("\\u%04llX", c);
-}
-
 nat_int_t Utf32BeEncodingObject::to_unicode_codepoint(nat_int_t codepoint) const {
     return codepoint;
 }
