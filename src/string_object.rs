@@ -1,6 +1,6 @@
 use crate::{
     args::{nat_rust_argument_value, Args, ArgsSource}, box_complex,
-    float_object::{box_float, float_operand}, rational_object::rational_parts, array_object::ArrayHandle, array_storage::{range_width, resolve_index},
+    float_object::{box_float, float_operand}, rational_object::{rational_parts, scale_rational}, array_object::ArrayHandle, array_storage::{range_width, resolve_index},
     env::{caller_environment, nat_rust_env_set_last_match},
     hash_object::nat_rust_hash_ref,
     match_data_object::{capture, last_capture, lookup_capture, lookup_capture_span, nat_rust_match_named_count, nat_rust_match_subject, surrounding_capture, CaptureSpan},
@@ -2631,13 +2631,6 @@ unsafe extern "C" fn nat_rust_parse_string_float(
     unsafe { write_value_outcome(outcome, payload) }
 }
 
-extern "C" {
-    fn nat_rust_build_string_rational(
-        env: *mut c_void, numerator: Value, denominator: Value, scale: i64, quiet: bool,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-}
-
 struct RationalDecimal {
     start: usize,
     end: usize,
@@ -2765,9 +2758,10 @@ fn box_rational_text(
         // Let the Integer backend report an exponent outside its size limit.
         None => i64::MAX,
     };
-    let mut detail = 0;
-    let status = unsafe { nat_rust_build_string_rational(env, numerator, denominator, scale, quiet, native_exception, &mut detail) };
-    read_value_outcome(status, detail)
+    if quiet && denominator.as_fixnum() == Some(0) {
+        return Ok(Value::NIL);
+    }
+    scale_rational(env, numerator, denominator, scale, native_exception)
 }
 
 /// # Safety
@@ -2944,9 +2938,7 @@ impl ComplexPart {
                 let numerator = number.decimal.coefficient(string, number.negative, native_exception)?;
                 let denominator = denominator.coefficient(string, false, native_exception)?;
                 let scale = number.decimal.scale.unwrap_or(i64::MAX);
-                let mut detail = 0;
-                let status = unsafe { nat_rust_build_string_rational(env, numerator, denominator, scale, false, native_exception, &mut detail) };
-                read_value_outcome(status, detail)
+                scale_rational(env, numerator, denominator, scale, native_exception)
             }
         }
     }
@@ -3031,8 +3023,15 @@ pub(crate) fn parse_complex(
 
     match form {
         ComplexForm::Real => box_complex(first, zero, native_exception),
-        ComplexForm::Imaginary => box_complex(zero, first, native_exception),
-        ComplexForm::Cartesian => box_complex(first, second, native_exception),
+        ComplexForm::Imaginary | ComplexForm::Cartesian => {
+            let (real, imaginary) = if matches!(form, ComplexForm::Imaginary) { (zero, first) } else { (first, second) };
+            let imaginary = if rational_parts(imaginary).is_some_and(|(numerator, _)| numerator.as_fixnum() == Some(0)) {
+                zero
+            } else {
+                imaginary
+            };
+            box_complex(real, imaginary, native_exception)
+        }
         ComplexForm::Polar => {
             if zero_polar_argument(first) || zero_polar_argument(second) {
                 let imaginary = box_float(0.0, native_exception)?;

@@ -2,7 +2,7 @@ use crate::{
     array_object::array_pair, box_complex, box_rational, complex_object::complex_parts,
     float_object::{box_float, float_operand, float_power_numbers, FloatOperation},
     integer_methods::{
-        compare_integers, fixnum_if_in_range, greatest_common_divisor, has_terminating_decimal, integer_error, integer_ratio_to_float, integral_power, is_integer,
+        compare_integers, decimal_power, greatest_common_divisor, has_terminating_decimal, integer_error, integer_ratio_to_float, integral_power, is_integer,
         magnitude_bits, round_scaled_fraction, truncated_division, with_integer_text, DecimalRounding, IntegerArithmetic,
     },
     string_object::{allocate_sized_string, joined_string_size, nat_rust_ascii_encoding},
@@ -89,6 +89,26 @@ fn reduce_rational(
     box_rational(numerator, denominator, native_exception)
 }
 
+pub(crate) fn scale_rational(
+    env: *mut c_void, mut numerator: Value, mut denominator: Value, scale: i64, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    if denominator.as_fixnum() == Some(0) {
+        return zero_division(env, native_exception);
+    }
+    if numerator.as_fixnum() == Some(0) {
+        return box_rational(numerator, Value::from_fixnum(1), native_exception);
+    }
+    if scale != 0 {
+        let power = decimal_power(env, scale.unsigned_abs(), native_exception)?;
+        if scale > 0 {
+            numerator = IntegerArithmetic::Multiply.integral(numerator, power, native_exception)?;
+        } else {
+            denominator = IntegerArithmetic::Multiply.integral(denominator, power, native_exception)?;
+        }
+    }
+    reduce_rational(env, numerator, denominator, native_exception)
+}
+
 fn rational_rounding(
     env: *mut c_void, receiver: Value, precision: Value, mode: DecimalRounding, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
@@ -118,10 +138,7 @@ fn rational_rounding(
         }
     }
 
-    let Some(digits) = fixnum_if_in_range(i128::from(digits)) else {
-        return integer_error(env, c"ArgumentError", c"exponent is too large", native_exception);
-    };
-    let scale = integral_power(env, Value::from_fixnum(10), digits, native_exception)?;
+    let scale = decimal_power(env, digits, native_exception)?;
     let result = round_scaled_fraction(numerator, denominator, scale, precision < 0, mode, native_exception)?;
     if precision < 0 {
         return Ok(result);

@@ -698,7 +698,7 @@ unsafe extern "C" fn nat_rust_integer_bits(
     unsafe { write_value_outcome(integer_bits(env, value, operand, operation, native_exception), payload) }
 }
 
-pub(crate) fn fixnum_if_in_range(value: i128) -> Option<Value> {
+fn fixnum_if_in_range(value: i128) -> Option<Value> {
     (-(1i128 << 62)..(1i128 << 62)).contains(&value).then(|| Value::from_fixnum(value as i64))
 }
 
@@ -1050,6 +1050,13 @@ pub(crate) fn integral_power(env: *mut c_void, mut base: Value, exponent: Value,
     if reciprocal { box_rational(numerator, result, native_exception) } else { Ok(result) }
 }
 
+pub(crate) fn decimal_power(env: *mut c_void, digits: u64, native_exception: *mut c_void) -> RubyResult<Value> {
+    let Some(exponent) = fixnum_if_in_range(i128::from(digits)) else {
+        return integer_error(env, c"ArgumentError", c"exponent is too large", native_exception);
+    };
+    integral_power(env, Value::from_fixnum(10), exponent, native_exception)
+}
+
 fn modular_power(
     env: *mut c_void, base: Value, exponent: Value, modulus: Value, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
@@ -1212,8 +1219,7 @@ impl DecimalRounding {
 pub(crate) fn round_decimal_fraction(
     env: *mut c_void, numerator: Value, denominator: Value, precision: c_int, mode: DecimalRounding, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
-    let digits = Value::from_fixnum(i64::from(precision.unsigned_abs()));
-    let scale = integral_power(env, Value::from_fixnum(10), digits, native_exception)?;
+    let scale = decimal_power(env, u64::from(precision.unsigned_abs()), native_exception)?;
     round_scaled_fraction(numerator, denominator, scale, precision < 0, mode, native_exception)
 }
 

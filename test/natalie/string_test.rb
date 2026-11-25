@@ -1385,6 +1385,14 @@ describe 'string' do
   end
 
   describe '#to_r' do
+    it 'reduces a zero coefficient without building a decimal power' do
+      '0e9000000'.to_r.should eql(Rational(0))
+      Rational('0e-9000000/3').should eql(Rational(0))
+      Complex('0e9000000/1i').imaginary.should eql(0)
+      Rational('0e9000000/0', exception: false).should be_nil
+      -> { '0e9000000/0'.to_r }.should raise_error(ZeroDivisionError, 'divided by 0')
+    end
+
     it 'converts decimal coefficients and exponents exactly' do
       '1_234.5_6e-2/0.2'.to_r.should == Rational(15_432, 250)
       '-123456789012345678901234567890.12'.to_r.should == Rational(-12_345_678_901_234_567_890_123_456_789_012, 100)
