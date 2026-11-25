@@ -488,7 +488,22 @@ extern "C" Rust::Status nat_rust_create_constant_cell(SymbolObject *name, uint64
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_install_constant(ModuleObject *, ModuleObject *, Rust::Constants **, SymbolObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_install_constant(Env *, ModuleObject *, ModuleObject *, Rust::Constants **, SymbolObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" Rust::Status nat_rust_warn_constant_redefined(Env *env, ModuleObject *owner, SymbolObject *name, const char *file, size_t line, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        if (env->global_get("$VERBOSE"_s).is_nil())
+            return Rust::Status::Ok;
+        auto qualified = owner == GlobalEnv::the()->Object() ? name->string() : String::format("{}::{}", owner->inspect_module(), name->string());
+        env->warn(String::format("already initialized constant {}", qualified));
+        if (file) {
+            auto message = String::format("{}:{}: warning: previous definition of {} was here", file, line, name->string());
+            env->global_get("$stderr"_s).send(env, "puts"_s, { StringObject::create(std::move(message)) });
+        }
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
 
 extern "C" Rust::Status nat_rust_assign_constant_locked(Env *env, uint64_t owner, SymbolObject *name, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
@@ -496,7 +511,7 @@ extern "C" Rust::Status nat_rust_assign_constant_locked(Env *env, uint64_t owner
         auto *module = nat_llvm_unpack(owner).as_module();
         if (env)
             module->assert_not_frozen(env, module);
-        return nat_rust_install_constant(module, GlobalEnv::the()->Object(), &module->constants_table(), name, value, native_exception, payload);
+        return nat_rust_install_constant(env, module, GlobalEnv::the()->Object(), &module->constants_table(), name, value, native_exception, payload);
     },
         native_exception, payload);
 }

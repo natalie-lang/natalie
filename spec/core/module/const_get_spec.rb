@@ -249,11 +249,9 @@ describe "Module#const_get" do
       ConstantSpecs::ClassB::CS_CONST309 = :const309_1
       ConstantSpecs::ClassB.const_get(:CS_CONST309).should == :const309_1
 
-      NATFIXME 'Complain about already initialized constant', exception: SpecFailedException do
-        -> {
-          ConstantSpecs::ClassB::CS_CONST309 = :const309_2
-        }.should complain(/already initialized constant/)
-      end
+      -> {
+        ConstantSpecs::ClassB::CS_CONST309 = :const309_2
+      }.should complain(/already initialized constant/)
       ConstantSpecs::ClassB.const_get(:CS_CONST309).should == :const309_2
     end
   end

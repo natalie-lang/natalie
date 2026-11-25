@@ -260,6 +260,8 @@ boundary.
 - Rust selects the owner of a compiled constant assignment and installs values
   for compiled, reflective, and bootstrap writes. It preserves the previous
   entry's flags and controls first-assignment naming of class and module values.
+  Constants record the file and line that assigned them, and reassigning one
+  from Ruby code warns with both locations as MRI does.
 - Module cells hold their local name bytes and namespace owner in Rust. Rust
   traces the owner and walks the namespace chain for qualified names. The
   bridge formats anonymous components and builds the resulting string.

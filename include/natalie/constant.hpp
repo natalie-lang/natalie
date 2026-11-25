@@ -29,6 +29,6 @@ public:
 private:
     friend void *nat_rust_constant_data(Constant *) noexcept;
     // Capacity and alignment are checked by ConstantData in src/constant.rs.
-    alignas(8) std::byte m_data[48];
+    alignas(8) std::byte m_data[64];
 };
 }

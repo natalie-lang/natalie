@@ -17,6 +17,7 @@ module Natalie
       end
 
       def generate_llvm(transform)
+        transform.set_location(*source_location) if source_location
         namespace, value = transform.pop, transform.pop
         transform.checked_call(
           'nat_llvm_const_set_checked',

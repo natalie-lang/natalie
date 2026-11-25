@@ -547,6 +547,14 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_fiber_match_scopes(
     Status::Ok
 }
 
+/// # Safety
+///
+/// The environment is a live invocation frame.
+pub(crate) unsafe fn env_file_line(env: *mut c_void) -> (*const c_char, usize) {
+    let location = unsafe { location(env) };
+    (location.file, location.line)
+}
+
 unsafe fn location(env: *mut c_void) -> EnvLocation {
     let mut location = MaybeUninit::uninit();
     unsafe { nat_rust_env_read_location(env, location.as_mut_ptr()) };

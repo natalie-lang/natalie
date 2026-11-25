@@ -1,5 +1,6 @@
 use crate::{
     args::nat_rust_argument_value,
+    env::env_file_line,
     instance_variables::{allocate, SymbolTable},
     lexical_scope,
     module_object::{assign_module_owner, define_method_name, nat_rust_check_module_mutable, nat_rust_find_in_constant_hierarchy, nat_rust_read_ancestor_links, probe_constant},
@@ -7,7 +8,7 @@ use crate::{
     read_value_outcome, write_value_outcome, RubyResult, Status,
 };
 use crate::value::Value;
-use core::ffi::c_void;
+use core::ffi::{c_char, c_void};
 use core::ptr::null_mut;
 
 // The module owns this pointer and holds the collector lock for table access.
@@ -50,6 +51,13 @@ pub(crate) struct ConstantSnapshot {
     has_value: bool,
     is_private: bool,
     is_deprecated: bool,
+}
+
+extern "C" {
+    fn nat_rust_warn_constant_redefined(
+        env: *mut c_void, owner: *mut c_void, name: *mut c_void, file: *const c_char, line: usize,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
 }
 
 extern "C" {
@@ -591,19 +599,30 @@ pub(crate) unsafe extern "C" fn nat_rust_query_autoload(
 /// the owner's table slot, and writable outcome slots.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_install_constant(
-    owner: *mut c_void, root: *mut c_void, table: *mut *mut Constants, name: *mut c_void, value: Value,
-    native_exception: *mut c_void, payload: *mut u64,
+    env: *mut c_void, owner: *mut c_void, root: *mut c_void, table: *mut *mut Constants, name: *mut c_void,
+    value: Value, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
         let mut result = 0;
         let status = unsafe { nat_rust_create_constant_cell(name, value, native_exception, &mut result) };
         let constant = read_outcome(status, result)? as *mut c_void;
+        let data = unsafe { &mut *nat_rust_constant_data(constant).cast::<ConstantData>() };
+        if !env.is_null() {
+            (data.file, data.line) = unsafe { env_file_line(env) };
+        }
         let previous = unsafe { nat_rust_const_table_get(table.read(), name) };
         if !previous.is_null() {
             let previous = unsafe { &*nat_rust_constant_data(previous).cast::<ConstantData>() };
-            let data = unsafe { &mut *nat_rust_constant_data(constant).cast::<ConstantData>() };
             data.is_private = previous.is_private;
             data.is_deprecated = previous.is_deprecated;
+            if !env.is_null() && matches!(previous.entry, ConstantEntry::Value(_)) {
+                let status = unsafe {
+                    nat_rust_warn_constant_redefined(
+                        env, owner, name, previous.file, previous.line, native_exception, &mut result,
+                    )
+                };
+                read_outcome(status, result)?;
+            }
         }
         unsafe { nat_rust_const_table_set(table, name, constant) };
 
@@ -837,9 +856,12 @@ pub(crate) struct ConstantData {
     entry: ConstantEntry,
     is_private: bool,
     is_deprecated: bool,
+    // Where Ruby code assigned the constant, for redefinition warnings.
+    file: *const c_char,
+    line: usize,
 }
 
-const _: () = assert!(core::mem::size_of::<ConstantData>() <= 48);
+const _: () = assert!(core::mem::size_of::<ConstantData>() <= 64);
 const _: () = assert!(core::mem::align_of::<ConstantData>() <= 8);
 
 impl ConstantData {
@@ -849,6 +871,8 @@ impl ConstantData {
             entry,
             is_private: false,
             is_deprecated: false,
+            file: core::ptr::null(),
+            line: 0,
         }
     }
 
