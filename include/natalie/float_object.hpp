@@ -121,22 +121,26 @@ public:
 
     Value abs(Env *) const;
     Value add(Env *, Value);
+    static Rust::Status add_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value arg(Env *);
     Value ceil(Env *, Optional<Value>);
     Value cmp(Env *, Value);
     Value coerce(Env *, Value);
     Value denominator(Env *) const;
     Value div(Env *, Value);
+    static Rust::Status div_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value divmod(Env *, Value);
     Value floor(Env *, Optional<Value>);
     Value mod(Env *, Value);
     Value mul(Env *, Value);
+    static Rust::Status mul_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value numerator(Env *) const;
     Value next_float(Env *) const;
     Value pow(Env *, Value);
     Value prev_float(Env *) const;
     Value round(Env *, Optional<Value>);
     Value sub(Env *, Value);
+    static Rust::Status sub_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value to_f() const { return new FloatObject { *this }; }
     Value to_i(Env *) const;
     Value to_r(Env *) const;

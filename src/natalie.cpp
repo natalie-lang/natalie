@@ -819,7 +819,7 @@ std::pair<Value, Value> coerce(Env *env, Value lhs, Value rhs, CoerceInvalidRetu
     auto coerce_symbol = "coerce"_s;
     if (lhs.respond_to(env, coerce_symbol)) {
         Value coerced = lhs.send(env, coerce_symbol, { rhs });
-        if (!coerced.is_array()) {
+        if (!coerced.is_array() || coerced.as_array()->size() != 2) {
             if (invalid_return_value_mode == CoerceInvalidReturnValueMode::Raise)
                 env->raise("TypeError", "coerce must return [x, y]");
             else

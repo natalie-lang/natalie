@@ -72,8 +72,4 @@ extern "C" Rust::Status nat_rust_bsearch_integer_operation(Env *env, uint64_t le
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_bsearch_box_float(double number, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] { return nat_llvm_pack(FloatObject::create(number)); }, native_exception, payload);
-}
-
 }

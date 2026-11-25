@@ -1,4 +1,4 @@
-use crate::{nat_rust_string_create, read_value_outcome, write_value_outcome, RubyResult, Status, Value};
+use crate::{nat_rust_string_create, read_outcome, read_value_outcome, write_value_outcome, RubyResult, Status, Value};
 use core::ffi::{c_char, c_int, c_void, CStr};
 use core::ptr::null_mut;
 
@@ -165,4 +165,109 @@ unsafe extern "C" fn nat_rust_format_float(
     value: f64, format: FloatFormat, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     unsafe { write_value_outcome(format_float(value, format, native_exception), payload) }
+}
+
+// Keep the ABI tags in sync with float_object.cpp.
+#[repr(u8)]
+#[allow(dead_code)]
+enum FloatOperation {
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+}
+
+impl FloatOperation {
+    fn method(&self) -> &'static CStr {
+        match self {
+            Self::Add => c"+",
+            Self::Subtract => c"-",
+            Self::Multiply => c"*",
+            Self::Divide => c"/",
+        }
+    }
+
+    fn calculate(&self, left: f64, right: f64) -> f64 {
+        match self {
+            Self::Add => left + right,
+            Self::Subtract => left - right,
+            Self::Multiply => left * right,
+            Self::Divide => left / right,
+        }
+    }
+}
+
+extern "C" {
+    fn nat_rust_box_float(number: f64, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_read_float(value: Value, number: *mut f64) -> bool;
+    fn nat_rust_value_is_complex(value: Value) -> bool;
+    fn nat_rust_coerce_float_operands(
+        env: *mut c_void, left: *mut Value, right: *mut Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_send_float_operation(
+        env: *mut c_void, left: Value, method: *const c_char, right: Value,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_float_operand_type_error(
+        env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+}
+
+pub(crate) fn box_float(number: f64, native_exception: *mut c_void) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_box_float(number, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+fn float_operand(value: Value) -> Option<f64> {
+    let mut number = 0.0;
+    unsafe { nat_rust_read_float(value, &mut number) }.then_some(number)
+}
+
+fn send_operation(
+    env: *mut c_void, left: Value, operation: &FloatOperation, right: Value, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe {
+        nat_rust_send_float_operation(env, left, operation.method().as_ptr(), right, native_exception, &mut detail)
+    };
+    read_value_outcome(status, detail)
+}
+
+fn float_arithmetic(
+    env: *mut c_void, mut left: Value, mut right: Value, operation: FloatOperation, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let mut right_number = float_operand(right);
+    if right_number.is_none() {
+        if matches!(operation, FloatOperation::Add) && unsafe { nat_rust_value_is_complex(right) } {
+            return send_operation(env, right, &operation, left, native_exception);
+        }
+        let mut detail = 0;
+        let status = unsafe { nat_rust_coerce_float_operands(env, &mut left, &mut right, native_exception, &mut detail) };
+        read_outcome(status, detail)?;
+        right_number = float_operand(right);
+    }
+
+    let Some(left_number) = float_operand(left) else {
+        return send_operation(env, left, &operation, right, native_exception);
+    };
+    let Some(right_number) = right_number else {
+        let mut detail = 0;
+        let status = unsafe { nat_rust_float_operand_type_error(env, right, native_exception, &mut detail) };
+        return read_value_outcome(status, detail);
+    };
+
+    box_float(operation.calculate(left_number, right_number), native_exception)
+}
+
+/// # Safety
+///
+/// Both operands and the environment must remain live through dispatch. The
+/// operation must be a valid tag and both outcome slots must be writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_float_arithmetic(
+    env: *mut c_void, left: Value, right: Value, operation: FloatOperation,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(float_arithmetic(env, left, right, operation, native_exception), payload) }
 }

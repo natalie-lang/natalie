@@ -1,4 +1,4 @@
-use crate::{read_outcome, read_value_outcome, Block, RubyResult, Status, Value};
+use crate::{float_object::box_float, read_outcome, read_value_outcome, Block, RubyResult, Status, Value};
 use core::ffi::c_void;
 
 extern "C" {
@@ -13,11 +13,6 @@ extern "C" {
         left: Value,
         right: Value,
         operation: IntegerOperation,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_bsearch_box_float(
-        value: f64,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -250,8 +245,6 @@ pub(crate) fn integer_range(left: Value, right: Value, exclude_end: bool, block:
 
 pub(crate) fn float_range(left: f64, right: f64, exclude_end: bool, block: &mut Block) -> RubyResult<Value> {
     range_search(float_position(left), float_position(right), exclude_end, block, |position, block| {
-        let mut payload = 0;
-        let status = unsafe { nat_rust_bsearch_box_float(float_at(position), block.native_exception, &mut payload) };
-        read_value_outcome(status, payload)
+        box_float(float_at(position), block.native_exception)
     })
 }

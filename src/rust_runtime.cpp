@@ -17,6 +17,10 @@ extern "C" Status nat_rust_numeric_double(Env *env, uint64_t input, std::excepti
         native_exception, payload);
 }
 
+extern "C" Status nat_rust_box_float(double number, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return capture([&] { return nat_llvm_pack(FloatObject::create(number)); }, native_exception, payload);
+}
+
 extern "C" bool nat_rust_value_is_string(uint64_t value) noexcept {
     return nat_llvm_unpack(value).is_string();
 }

@@ -18,6 +18,42 @@ describe 'float' do
     end
   end
 
+  describe 'arithmetic coercion' do
+    it 'uses both replacement Floats supplied by coerce' do
+      operand = Object.new
+      def operand.coerce(value)
+        raise unless value == 10.0
+        GC.start
+        [7.0, 2.0]
+      end
+
+      { :+ => 9.0, :- => 5.0, :* => 14.0, :/ => 3.5, :quo => 3.5, :fdiv => 3.5 }.each do |method, expected|
+        10.0.send(method, operand).should == expected
+      end
+    end
+
+    it 'requires coerce to return a pair' do
+      operand = Object.new
+      [[], [2.0], [7.0, 2.0, 3.0], nil].each do |result|
+        operand.define_singleton_method(:coerce) { |_| result }
+        -> { 10.0 - operand }.should raise_error(TypeError, 'coerce must return [x, y]')
+      end
+    end
+
+    it 'propagates a throw through arithmetic and runs ensure' do
+      events = []
+      operand = Object.new
+      operand.define_singleton_method(:coerce) do |_|
+        throw :coercion_exit, :payload
+      ensure
+        events << :ensure
+      end
+
+      catch(:coercion_exit) { 10.0 * operand }.should == :payload
+      events.should == [:ensure]
+    end
+  end
+
   describe '#to_r' do
     it 'returns a rational' do
       2.0.to_r.should == Rational(2, 1)

@@ -190,78 +190,79 @@ Value FloatObject::to_r(Env *env) const {
     return KernelModule::Rational(env, m_double);
 }
 
-Value FloatObject::add(Env *env, Value rhs) {
-    Value lhs = this;
+// Keep these tags in sync with float_object.rs.
+enum class FloatOperation : uint8_t {
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+};
 
-    if (rhs.is_complex()) {
-        return rhs.send(env, "+"_s, { lhs });
-    }
+extern "C" Rust::Status nat_rust_float_arithmetic(Env *, uint64_t, uint64_t, FloatOperation, std::exception_ptr *, uint64_t *) noexcept;
 
-    if (!rhs.is_float()) {
-        auto coerced = Natalie::coerce(env, rhs, lhs);
-        lhs = coerced.first;
-        rhs = coerced.second;
-    }
-
-    if (!lhs.is_float()) return lhs.send(env, "+"_s, { rhs });
-    if (!rhs.is_float()) rhs.assert_type(env, Object::Type::Float, "Float");
-
-    double addend1 = to_double();
-    double addend2 = rhs.as_float()->to_double();
-    return FloatObject::create(addend1 + addend2);
+extern "C" bool nat_rust_read_float(uint64_t value, double *number) noexcept {
+    auto operand = nat_llvm_unpack(value);
+    if (!operand.is_float())
+        return false;
+    *number = operand.as_float()->to_double();
+    return true;
 }
 
-Value FloatObject::sub(Env *env, Value rhs) {
-    Value lhs = this;
-
-    if (!rhs.is_float()) {
-        auto coerced = Natalie::coerce(env, rhs, lhs);
-        lhs = coerced.first;
-        rhs = coerced.second;
-    }
-
-    if (!lhs.is_float()) return lhs.send(env, "-"_s, { rhs });
-    if (!rhs.is_float()) rhs.assert_type(env, Object::Type::Float, "Float");
-
-    double minuend = to_double();
-    double subtrahend = rhs.as_float()->to_double();
-    return FloatObject::create(minuend - subtrahend);
+extern "C" bool nat_rust_value_is_complex(uint64_t value) noexcept {
+    return nat_llvm_unpack(value).is_complex();
 }
 
-Value FloatObject::mul(Env *env, Value rhs) {
-    Value lhs = this;
-
-    if (!rhs.is_float()) {
-        auto coerced = Natalie::coerce(env, rhs, lhs);
-        lhs = coerced.first;
-        rhs = coerced.second;
-    }
-
-    if (!lhs.is_float()) return lhs.send(env, "*"_s, { rhs });
-    if (!rhs.is_float()) rhs.assert_type(env, Object::Type::Float, "Float");
-
-    double multiplicand = to_double();
-    double multiplier = rhs.as_float()->to_double();
-    return FloatObject::create(multiplicand * multiplier);
+extern "C" Rust::Status nat_rust_coerce_float_operands(Env *env, uint64_t *left, uint64_t *right, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto [first, second] = Natalie::coerce(env, nat_llvm_unpack(*right), nat_llvm_unpack(*left));
+        *left = nat_llvm_pack(first);
+        *right = nat_llvm_pack(second);
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
 }
 
-Value FloatObject::div(Env *env, Value rhs) {
-    Value lhs = this;
+extern "C" Rust::Status nat_rust_send_float_operation(Env *env, uint64_t left, const char *method, uint64_t right, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(nat_llvm_unpack(left).send(env, SymbolObject::intern(method), { nat_llvm_unpack(right) }));
+    },
+        native_exception, payload);
+}
 
-    if (!rhs.is_float()) {
-        auto coerced = Natalie::coerce(env, rhs, lhs);
-        lhs = coerced.first;
-        rhs = coerced.second;
+extern "C" Rust::Status nat_rust_float_operand_type_error(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto operand = nat_llvm_unpack(value);
+        operand.assert_type(env, Object::Type::Float, "Float");
+        return nat_llvm_pack(operand);
+    },
+        native_exception, payload);
+}
+
+static Value float_arithmetic(Env *env, Value left, Value right, FloatOperation operation) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_float_arithmetic(env, nat_llvm_pack(left), nat_llvm_pack(right), operation, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
+#define NAT_DEFINE_FLOAT_ARITHMETIC_METHOD(name, operation)                                                                                                  \
+    Value FloatObject::name(Env *env, Value rhs) {                                                                                                           \
+        return float_arithmetic(env, this, rhs, FloatOperation::operation);                                                                                  \
+    }                                                                                                                                                        \
+    Rust::Status FloatObject::name##_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept { \
+        return Rust::capture_status([&] {                                                                                                                    \
+            args.ensure_argc_is(env, 1);                                                                                                                     \
+            return nat_rust_float_arithmetic(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), FloatOperation::operation, native_exception, payload);        \
+        },                                                                                                                                                   \
+            native_exception, payload);                                                                                                                      \
     }
 
-    if (!lhs.is_float()) return lhs.send(env, "/"_s, { rhs });
-    if (!rhs.is_float()) rhs.assert_type(env, Object::Type::Float, "Float");
+NAT_DEFINE_FLOAT_ARITHMETIC_METHOD(add, Add)
+NAT_DEFINE_FLOAT_ARITHMETIC_METHOD(sub, Subtract)
+NAT_DEFINE_FLOAT_ARITHMETIC_METHOD(mul, Multiply)
+NAT_DEFINE_FLOAT_ARITHMETIC_METHOD(div, Divide)
 
-    double dividend = to_double();
-    double divisor = rhs.as_float()->to_double();
-
-    return FloatObject::create(dividend / divisor);
-}
+#undef NAT_DEFINE_FLOAT_ARITHMETIC_METHOD
 
 Value FloatObject::mod(Env *env, Value rhs) {
     Value lhs = this;
