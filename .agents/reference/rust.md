@@ -478,6 +478,9 @@ boundary.
   character boundaries, and resolves regexp captures after publishing the
   match. In-place slicing checks the live receiver after coercion, copies
   the removed bytes, and shifts the remaining bytes before truncation.
+- `String#[]=` resolves character ranges and regexp captures in Rust and
+  shares encoding-aware byte splicing with `String#bytesplice`. It checks
+  the live receiver after replacement coercion before committing the edit.
 - String character counts, regexp starting positions, and MatchData
   character spans share the Rust traversal of encoding boundaries. The
   native encoding objects still decode each character.

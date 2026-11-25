@@ -1422,6 +1422,10 @@ enum class ByteEditError : uint8_t {
     Index,
     Length,
     Boundary,
+    RegexpMiss,
+    RegexpIndex,
+    RegexpUnmatched,
+    StringMiss,
 };
 
 extern "C" bool nat_rust_value_is_integer(uint64_t bits) noexcept {
@@ -1449,6 +1453,14 @@ extern "C" Rust::Status nat_rust_string_byte_edit_error(Env *env, ByteEditError 
             env->raise("IndexError", "negative length {}", static_cast<int64_t>(detail));
         case ByteEditError::Boundary:
             env->raise("IndexError", "offset {} does not land on character boundary", static_cast<size_t>(detail));
+        case ByteEditError::RegexpMiss:
+            env->raise("IndexError", "regexp not matched");
+        case ByteEditError::RegexpIndex:
+            env->raise("IndexError", "index {} out of regexp", static_cast<int64_t>(detail));
+        case ByteEditError::RegexpUnmatched:
+            env->raise("IndexError", "regexp group {} not matched", static_cast<size_t>(detail));
+        case ByteEditError::StringMiss:
+            env->raise("IndexError", "string not matched");
         }
         abort();
     },
@@ -1478,137 +1490,15 @@ Value StringObject::bytesplice(Env *env, Args &&args) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-size_t StringObject::byte_index_to_char_index(ArrayObject *chars, size_t byte_index) {
-    size_t char_index = 0;
-    size_t current_byte_index = 0;
-    for (auto character : *chars) {
-        current_byte_index += character.as_string()->length();
-        if (current_byte_index > byte_index)
-            break;
-        ++char_index;
-    }
-    return char_index;
-}
+extern "C" Rust::Status nat_rust_assign_string_slice(Env *, StringObject *, uint64_t, uint64_t, bool, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
-Value StringObject::refeq(Env *env, Value arg1, Optional<Value> arg2, Optional<Value> value) {
-    assert_not_frozen(env);
-
-    if (!value) {
-        value = arg2;
-        arg2 = Optional<Value> {};
-    }
-
-    auto chars = this->chars(env).as_array();
-    auto process_begin = [chars, env](nat_int_t begin) -> nat_int_t {
-        nat_int_t start = begin;
-        if (begin < 0)
-            start += chars->size();
-
-        if (start < 0 || start > (nat_int_t)chars->size())
-            env->raise("IndexError", "index {} out of string", begin);
-
-        return start;
-    };
-
-    auto get_end_by_length = [env](nat_int_t begin, Optional<Value> length_argument) -> nat_int_t {
-        if (length_argument) {
-            auto length = IntegerMethods::convert_to_nat_int_t(env, length_argument.value());
-            if (length < 0)
-                env->raise("IndexError", "negative length {}", length);
-            return begin + length;
-        } else {
-            return begin + 1;
-        }
-    };
-
-    nat_int_t begin;
-    nat_int_t end = -1;
-    nat_int_t expand_length = 0;
-    if (arg1.is_integer()) {
-        begin = process_begin(arg1.integer().to_nat_int_t());
-        end = get_end_by_length(begin, arg2);
-    } else if (arg1.is_range()) {
-        assert(!arg2);
-        auto range = arg1.as_range();
-        begin = IntegerMethods::convert_to_nat_int_t(env, range->begin());
-
-        // raises a RangeError if Range begin is greater than String size
-        if (::abs(begin) >= (nat_int_t)chars->size())
-            env->raise("RangeError", "{} out of range", arg1.inspected(env));
-
-        // process the begin later to eventually raise the error above
-        begin = process_begin(begin);
-
-        end = IntegerMethods::convert_to_nat_int_t(env, range->end());
-
-        // treats a negative out-of-range Range end as a zero count
-        if (end < 0 && -end >= (nat_int_t)chars->size()) {
-            end = begin;
-        } else {
-            if (end < 0)
-                end += chars->size();
-
-            if (!range->exclude_end())
-                ++end;
-        }
-    } else if (arg1.is_regexp()) {
-        auto regexp = arg1.as_regexp();
-        auto match_result_value = regexp->match(env, this);
-        if (match_result_value.is_nil())
-            env->raise("IndexError", "regexp not matched");
-        auto match_result = match_result_value.as_match_data();
-
-        nat_int_t match_index_argument = 0;
-        if (arg2)
-            match_index_argument = IntegerMethods::convert_to_nat_int_t(env, arg2.value());
-
-        if (::abs(match_index_argument) >= (nat_int_t)match_result->size())
-            env->raise("IndexError", "index {} out of regexp", match_index_argument);
-
-        nat_int_t match_index = match_index_argument;
-        if (match_index_argument < 0)
-            match_index += match_result->size();
-
-        auto offset = match_result->offset(env, Value::integer(match_index)).as_array();
-        if (offset->at(0).is_nil())
-            env->raise("IndexError", "regexp group {} not matched", match_index);
-
-        begin = IntegerMethods::convert_to_nat_int_t(env, offset->at(0));
-        end = IntegerMethods::convert_to_nat_int_t(env, offset->at(1));
-    } else if (arg1.is_string()) {
-        assert(!arg2);
-        auto query = arg1.as_string()->string();
-        begin = m_string.find(query);
-        if (begin == -1)
-            env->raise("IndexError", "string not matched");
-        begin = byte_index_to_char_index(chars, (size_t)begin);
-        end = begin + arg1.as_string()->chars(env).as_array()->size();
-    } else {
-        begin = process_begin(IntegerMethods::convert_to_nat_int_t(env, arg1));
-        end = get_end_by_length(begin, arg2);
-    }
-
-    nat_int_t chars_to_be_removed = end - begin;
-    if (end > (nat_int_t)chars->size())
-        chars_to_be_removed = chars->size() - begin;
-
-    auto string = value->to_str(env);
-    assert_compatible_string_and_update_encoding(env, string);
-    auto arg_chars = string->chars(env).as_array();
-    size_t new_length = arg_chars->size() + (chars->size() - chars_to_be_removed);
-
-    StringObject result;
-    for (size_t i = 0; i < new_length; ++i) {
-        if (i < (size_t)begin)
-            result.append((*chars)[i]);
-        else if (i - begin < arg_chars->size())
-            result.append((*arg_chars)[i - begin]);
-        else
-            result.append((*chars)[i - arg_chars->size() + (end - begin)]);
-    }
-    m_string = result.string();
-
-    return value.value();
+Rust::Status StringObject::refeq_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_between(env, 2, 3);
+        auto has_count = args.size() == 3;
+        return nat_rust_assign_string_slice(env, self.as_string(), nat_llvm_pack(args[0]), nat_llvm_pack(has_count ? args[1] : Value::nil()), has_count, nat_llvm_pack(args.last()), native_exception, payload);
+    },
+        native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_substitute_string(Env *, Env *, StringObject *, uint64_t, uint64_t, bool, Block *, bool, bool, std::exception_ptr *, uint64_t *) noexcept;

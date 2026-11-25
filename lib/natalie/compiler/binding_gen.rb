@@ -1373,7 +1373,7 @@ gen.binding('String', '<=>', 'StringObject', 'cmp', argc: 1, pass_env: true, pas
 gen.binding('String', '==', 'StringObject', 'eq', argc: 1, pass_env: true, pass_block: false, aliases: ['==='], return_type: :bool)
 gen.binding('String', '=~', 'StringObject', 'eqtilde', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
 gen.static_binding_as_instance_method('String', '[]', 'StringObject', 'ref_checked', argc: 1..2, pass_env: true, pass_block: false, return_type: :checked)
-gen.binding('String', '[]=', 'StringObject', 'refeq', argc: 1..3, pass_env: true, pass_block: false, return_type: :Value)
+gen.static_binding_as_instance_method('String', '[]=', 'StringObject', 'refeq_checked', argc: 2..3, pass_env: true, pass_block: false, return_type: :checked)
 gen.binding('String', 'ascii_only?', 'StringObject', 'is_ascii_only', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
 gen.binding('String', 'append_as_bytes', 'StringObject', 'append_as_bytes', argc: 1.., pass_env: true, pass_block: false, return_type: :Value)
 gen.binding('String', 'b', 'StringObject', 'b', argc: 0, pass_env: true, pass_block: false, return_type: :Value)

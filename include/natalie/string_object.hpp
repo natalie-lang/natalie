@@ -376,7 +376,7 @@ public:
     Value rpartition(Env *, Value);
     Value prepend(Env *, Args &&);
     static Rust::Status ref_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    Value refeq(Env *, Value, Optional<Value>, Optional<Value>);
+    static Rust::Status refeq_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value reverse(Env *);
     Value reverse_in_place(Env *);
     Value rjust(Env *, Value, Optional<Value>) const;
@@ -417,8 +417,6 @@ public:
 
     Value strict_convert_float();
     Value strict_convert_integer(Env *, nat_int_t base);
-
-    static size_t byte_index_to_char_index(ArrayObject *chars, size_t byte_index);
 
     unsigned char at(size_t index) const {
         return m_string.at(index);

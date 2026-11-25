@@ -362,19 +362,28 @@ pub(crate) fn lookup_capture(
     capture_key(env, matched, length, key, native_exception)
 }
 
+pub(crate) enum CaptureSpan {
+    Matched(usize, usize),
+    OutOfBounds(i64),
+    Unmatched(usize),
+}
+
 pub(crate) fn lookup_capture_span(
     env: *mut c_void, matched: Value, key: Option<Value>, native_exception: *mut c_void,
-) -> RubyResult<Option<(usize, usize)>> {
+) -> RubyResult<CaptureSpan> {
     let matched = matched.to_bits() as *const c_void;
     let index = if let Some(key) = key {
         let length = unsafe { nat_rust_match_capture_count(matched) };
         let key = capture_index(env, matched, key, native_exception)?;
-        let Some(index) = single_capture_index(length, key) else { return Ok(None) };
+        let Some(index) = single_capture_index(length, key) else { return Ok(CaptureSpan::OutOfBounds(key)) };
         index
     } else {
         0
     };
-    Ok(capture_span(matched, index))
+    Ok(match capture_span(matched, index) {
+        Some((start, length)) => CaptureSpan::Matched(start, length),
+        None => CaptureSpan::Unmatched(index),
+    })
 }
 
 fn required_capture_index(

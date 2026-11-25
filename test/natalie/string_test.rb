@@ -1041,6 +1041,40 @@ describe 'string' do
       str = +'abc'
       (str[1] = 'x').should == 'x'
     end
+
+    it 'normalizes a range at either end and inserts into a reversed range' do
+      string = String.new('abcd')
+      string[4..].should == ''
+      string[4..] = 'e'
+      string[..-5] = 'A'
+      string[4...2] = 'x'
+      string.should == 'Abcdxe'
+    end
+
+    it 'writes a named regexp capture and retains the full match' do
+      string = String.new('abc')
+      string[/a(?<part>b)/, :part] = 'é'
+      string.should == 'aéc'
+      $~[0].should == 'ab'
+    end
+
+    it 'returns the original replacement and uses the live string after coercion' do
+      string = String.new('abcd')
+      replacement = Object.new
+      replacement.define_singleton_method(:to_str) do
+        string.replace('12345')
+        'x'
+      end
+      string.send(:[]=, -1, replacement).should.equal?(replacement)
+      string.should == '1234x'
+    end
+
+    it 'handles overlapping replacement bytes and an oversized character count' do
+      string = String.new('あbc')
+      string[1, (1 << 63) - 1] = string
+      string.should == 'ああbc'
+      -> { string.send(:[]=, 0) }.should raise_error(ArgumentError)
+    end
   end
 
   describe '#succ' do
