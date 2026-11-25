@@ -66,6 +66,8 @@ public:
     static Rust::Status sub_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status mul_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value div(Env *, Integer, Value);
+    static Rust::Status fdiv_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Value fdiv(Env *, Integer, Integer);
     static Rust::Status div_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status mod_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status divmod_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;

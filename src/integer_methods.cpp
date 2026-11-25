@@ -150,6 +150,23 @@ Value IntegerMethods::div(Env *env, Integer self, Value other) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
+extern "C" Rust::Status nat_rust_integer_fdiv(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
+Rust::Status IntegerMethods::fdiv_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 1);
+        return nat_rust_integer_fdiv(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+Value IntegerMethods::fdiv(Env *env, Integer numerator, Integer denominator) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_integer_fdiv(env, nat_llvm_pack(numerator), nat_llvm_pack(denominator), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
 extern "C" Rust::Status nat_rust_integer_power(Env *, uint64_t, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" bool nat_rust_bignum_magnitude_bit(uint64_t exponent, uint32_t index) noexcept {

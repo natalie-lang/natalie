@@ -492,13 +492,13 @@ extern "C" {
 
 // The exact value is significand * 2^exponent. When the exponent is
 // negative, an odd significand makes the resulting fraction reduced.
-struct BinaryFraction {
-    significand: i64,
-    exponent: i32,
+pub(crate) struct BinaryFraction {
+    pub(crate) significand: i64,
+    pub(crate) exponent: i32,
 }
 
 impl BinaryFraction {
-    fn from_float(number: f64) -> Option<Self> {
+    pub(crate) fn from_float(number: f64) -> Option<Self> {
         if !number.is_finite() {
             return None;
         }

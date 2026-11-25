@@ -924,6 +924,7 @@ gen.static_binding_as_instance_method('Integer', 'ceil', 'IntegerMethods', 'ceil
 gen.static_binding_as_instance_method('Integer', 'coerce', 'IntegerMethods', 'coerce', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
 gen.static_binding_as_instance_method('Integer', 'denominator', 'IntegerMethods', 'denominator', argc: 0, pass_env: false, pass_self: false, pass_block: false, return_type: :Value)
 gen.static_binding_as_instance_method('Integer', 'even?', 'IntegerMethods', 'even_checked', argc: 0, pass_env: false, pass_block: false, return_type: :checked)
+gen.static_binding_as_instance_method('Integer', 'fdiv', 'IntegerMethods', 'fdiv_checked', argc: 1, pass_env: true, pass_block: false, return_type: :checked)
 gen.static_binding_as_instance_method('Integer', 'floor', 'IntegerMethods', 'floor_checked', argc: 0..1, pass_env: true, pass_block: false, return_type: :checked)
 gen.static_binding_as_instance_method('Integer', 'gcd', 'IntegerMethods', 'gcd_checked', argc: 1, pass_env: true, pass_block: false, return_type: :checked)
 gen.static_binding_as_instance_method('Integer', 'gcdlcm', 'IntegerMethods', 'gcdlcm_checked', argc: 1, pass_env: true, pass_block: false, return_type: :checked)

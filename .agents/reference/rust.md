@@ -551,6 +551,9 @@ boundary.
   The native bignum backend provides the truncated quotient and remainder
   in one pass. Integer `divmod` shares Float's quotient recovery for a
   Float divisor and calls `coerce` once for the pair.
+- Integer `fdiv` and `Rational#to_f` round scaled Integer quotients from
+  their exact remainder. This handles operands outside the Float range and
+  rounds subnormal results in steps of the smallest positive Float.
 - Integer exponentiation uses Rust exponentiation by squaring and shares
   Float's mixed-power path. Modular powers reduce after every
   multiplication and read bignum exponent bits from the native backend.

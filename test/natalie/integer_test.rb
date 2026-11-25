@@ -579,6 +579,32 @@ describe 'integer' do
     end
   end
 
+  describe '#fdiv' do
+    it 'rounds an Integer quotient without converting the operands to Float' do
+      ((1 << 53) + 1).fdiv(3).should == 3_002_399_751_580_331.0
+      (1 << 2000).fdiv(1 << 1999).should == 2.0
+      ((1 << 1024) - (1 << 971)).fdiv(1).should == Float::MAX
+    end
+
+    it 'rounds subnormal quotients and preserves the sign of underflow' do
+      1.fdiv(1 << 1075).should == 0.0
+      3.fdiv(1 << 1076).should == 0.0.next_float
+      (1.0 / (-1).fdiv(1 << 1075)).should == -Float::INFINITY
+    end
+
+    it 'scales a Float divisor when the Integer cannot be converted to a finite Float' do
+      (1 << 1075).fdiv(2.0**1023).should == 2.0**52
+    end
+
+    it 'returns a Float from the result of the coerced receiver’s fdiv' do
+      receiver = Object.new
+      receiver.define_singleton_method(:fdiv) { |divisor| divisor + 2 }
+      operand = Object.new
+      operand.define_singleton_method(:coerce) { |value| [receiver, value] }
+      3.fdiv(operand).should eql(5.0)
+    end
+  end
+
   describe '#divmod' do
     it 'preserves the floor quotient and divisor-signed remainder through promotion' do
       boundary = 1 << 62

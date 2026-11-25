@@ -256,7 +256,7 @@ Value RationalObject::sub(Env *env, Value other) {
 }
 
 Value RationalObject::to_f(Env *env) {
-    return Value(m_numerator).send(env, "fdiv"_s, { m_denominator });
+    return IntegerMethods::fdiv(env, m_numerator, m_denominator);
 }
 
 Value RationalObject::to_i(Env *env) {

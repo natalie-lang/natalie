@@ -1,6 +1,6 @@
 use crate::{
-    arithmetic_sequence_object::finite_float_count, array_object::array_pair, box_rational, coerce_operands, send_operation,
-    float_object::{box_float, compare_float_and_integer, float_divmod_numbers, float_domain_error, float_operand, float_power_numbers, float_to_integer},
+    arithmetic_sequence_object::finite_float_count, array_object::array_pair, box_rational, coerce_operands, numeric_double, send_operation,
+    float_object::{box_float, compare_float_and_integer, float_divmod_numbers, float_domain_error, float_operand, float_power_numbers, float_to_integer, BinaryFraction},
     string_object::{nat_rust_ascii_encoding, nat_rust_binary_encoding, resolve_string_encoding, write_utf8_character},
     range_object::range_endpoints, read_outcome, read_value_outcome, write_value_outcome, zero_division, Block, NumericComparison, RubyResult, Status, Value,
 };
@@ -30,6 +30,7 @@ extern "C" {
     fn ceil(value: f64) -> f64;
     fn abort() -> !;
     fn nat_rust_value_is_integer(value: Value) -> bool;
+    fn nat_rust_value_is_string(value: Value) -> bool;
     fn nat_rust_compare_integers(left: Value, right: Value) -> i32;
     fn nat_rust_offset_iteration_integer(value: Value, offset: i32, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_count_iteration_integers(low: Value, high: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
@@ -1975,4 +1976,139 @@ unsafe extern "C" fn nat_rust_integer_chr(
         chr_in_encoding(env, codepoint, encoding, kind, native_exception)
     })();
     unsafe { write_value_outcome(result, payload) }
+}
+
+fn scale_ratio(
+    env: *mut c_void, numerator: Value, denominator: Value, exponent: i64, native_exception: *mut c_void,
+) -> RubyResult<(Value, Value)> {
+    if exponent >= 0 {
+        let numerator = integer_shift(env, numerator, Value::from_fixnum(exponent), true, native_exception)?;
+        return Ok((numerator, denominator));
+    }
+    let denominator = integer_shift(env, denominator, Value::from_fixnum(exponent.wrapping_neg()), true, native_exception)?;
+    Ok((numerator, denominator))
+}
+
+// Convert numerator / denominator * 2^scale with just one rounding step.
+// Both arguments are integers and the denominator is nonzero.
+fn integer_ratio_to_float(
+    env: *mut c_void, numerator: Value, denominator: Value, scale: i64, native_exception: *mut c_void,
+) -> RubyResult<f64> {
+    const LEADING_BIT: u64 = 1 << 52;
+    const EXACT_INTEGER_LIMIT: u64 = 1 << 53;
+    if scale == 0 {
+        if let (Some(numerator), Some(denominator)) = (numerator.as_fixnum(), denominator.as_fixnum()) {
+            if numerator.unsigned_abs() <= EXACT_INTEGER_LIMIT && denominator.unsigned_abs() <= EXACT_INTEGER_LIMIT {
+                return Ok(numerator as f64 / denominator as f64);
+            }
+        }
+    }
+
+    let zero = Value::from_fixnum(0);
+    let negative = (compare_integers(numerator, zero) == Ordering::Less)
+        != (compare_integers(denominator, zero) == Ordering::Less);
+    let sign = if negative { 1u64 << 63 } else { 0 };
+    if numerator.as_fixnum() == Some(0) {
+        return Ok(f64::from_bits(sign));
+    }
+
+    let delta = i64::from(magnitude_bits(numerator)).wrapping_sub(i64::from(magnitude_bits(denominator)));
+    let estimate = delta.wrapping_add(scale);
+    if estimate > 1024 {
+        return Ok(f64::from_bits(sign | f64::INFINITY.to_bits()));
+    }
+    if estimate < -1075 {
+        return Ok(f64::from_bits(sign));
+    }
+
+    let numerator = integer_absolute(numerator, native_exception)?;
+    let denominator = integer_absolute(denominator, native_exception)?;
+    // The true exponent is either the bit-width difference or one less.
+    let (normalized_numerator, normalized_denominator) =
+        scale_ratio(env, numerator, denominator, delta.wrapping_neg(), native_exception)?;
+    let below = compare_integers(normalized_numerator, normalized_denominator) == Ordering::Less;
+    let exponent = estimate.wrapping_sub(i64::from(below));
+    if exponent >= 1024 {
+        return Ok(f64::from_bits(sign | f64::INFINITY.to_bits()));
+    }
+
+    // Subnormals use the same fixed quantum, 2^-1074, down to zero.
+    let quantum = exponent.max(-1022).wrapping_sub(52);
+    let (numerator, denominator) =
+        scale_ratio(env, numerator, denominator, scale.wrapping_sub(quantum), native_exception)?;
+    let (quotient, remainder, inexact) = truncated_division(numerator, denominator, true, true, native_exception)?;
+    let Some(significand) = quotient.as_fixnum() else { unsafe { abort() } };
+    let mut significand = significand as u64;
+    if inexact {
+        let midpoint = IntegerArithmetic::Add.integral(remainder, remainder, native_exception)?;
+        let order = compare_integers(midpoint, denominator);
+        if order == Ordering::Greater || (order == Ordering::Equal && significand & 1 != 0) {
+            significand = significand.wrapping_add(1);
+        }
+    }
+    let bits = if exponent < -1022 {
+        significand
+    } else {
+        let biased_exponent = (exponent.wrapping_add(1023) as u64) << 52;
+        // The rounded significand can carry into the next exponent.
+        biased_exponent.wrapping_add(significand.wrapping_sub(LEADING_BIT))
+    };
+    Ok(f64::from_bits(sign | bits))
+}
+
+fn integer_fdiv(
+    env: *mut c_void, mut left: Value, mut right: Value, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    if is_integer(right) && right.as_fixnum() != Some(0) {
+        return box_float(integer_ratio_to_float(env, left, right, 0, native_exception)?, native_exception);
+    }
+    let divisor = if right.as_fixnum() == Some(0) { Some(0.0) } else { float_operand(right) };
+    if let Some(divisor) = divisor {
+        let Some(dividend) = integer_float(left) else { unsafe { abort() } };
+        if dividend.is_finite() || divisor.is_nan() {
+            return box_float(dividend / divisor, native_exception);
+        }
+        // MRI only uses exact scaled division for a Float divisor when
+        // conversion of the Integer dividend overflowed.
+        if divisor == 0.0 {
+            return zero_division(env, native_exception);
+        }
+        let Some(fraction) = BinaryFraction::from_float(divisor) else {
+            return float_domain_error(env, divisor, native_exception);
+        };
+        let result = integer_ratio_to_float(
+            env, left, Value::from_fixnum(fraction.significand), i64::from(fraction.exponent).wrapping_neg(), native_exception,
+        )?;
+        return box_float(result, native_exception);
+    }
+
+    if !try_coerce_integer_operands(env, &mut left, &mut right, false, native_exception)? {
+        return integer_coercion_error(env, right, native_exception);
+    }
+    let result = send_operation(env, left, c"fdiv", right, native_exception)?;
+    if float_operand(result).is_some() {
+        return Ok(result);
+    }
+    if result.is_nil() {
+        return integer_error(env, c"TypeError", c"no implicit conversion to float from nil", native_exception);
+    }
+    if unsafe { nat_rust_value_is_string(result) } {
+        return integer_error(env, c"TypeError", c"no implicit conversion to float from string", native_exception);
+    }
+    let result = match integer_float(result) {
+        Some(number) => number,
+        None => numeric_double(env, result, native_exception)?,
+    };
+    box_float(result, native_exception)
+}
+
+/// # Safety
+///
+/// The receiver must be a live Integer. The environment and operand must
+/// remain live through coercion, and both outcome slots must be writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_integer_fdiv(
+    env: *mut c_void, left: Value, right: Value, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(integer_fdiv(env, left, right, native_exception), payload) }
 }

@@ -45,15 +45,6 @@ class Integer
     end
   end
 
-  def fdiv(n)
-    if !n.is_a?(Numeric) && n.respond_to?(:coerce)
-      a, b = n.coerce(self)
-      a.fdiv(b)
-    else
-      super
-    end
-  end
-
   def ceildiv(n)
     -div(-n)
   end
