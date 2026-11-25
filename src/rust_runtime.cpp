@@ -6,6 +6,17 @@
 
 namespace Natalie::Rust {
 
+extern "C" Status nat_rust_numeric_double(Env *env, uint64_t input, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return capture([&] {
+        auto value = nat_llvm_unpack(input).to_f(env)->to_double();
+        uint64_t bits;
+        static_assert(sizeof(bits) == sizeof(value));
+        memcpy(&bits, &value, sizeof(bits));
+        return bits;
+    },
+        native_exception, payload);
+}
+
 extern "C" bool nat_rust_value_is_string(uint64_t value) noexcept {
     return nat_llvm_unpack(value).is_string();
 }

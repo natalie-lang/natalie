@@ -1,5 +1,5 @@
 use crate::{
-    array_object::ArrayHandle,
+    array_object::ArrayHandle, bsearch, numeric_double,
     compare_elements, comparison_sign, elements_equal, format_append, format_fragment, format_start, nat_rust_visit_value,
     object::{nat_rust_value_type, FLOAT, INTEGER, RANGE, RATIONAL, STRING, SYMBOL, TIME},
     read_outcome, read_value_outcome, string_object::iterate_string_range, with_comparison, with_inspection, write_outcome, write_value_outcome,
@@ -193,6 +193,10 @@ unsafe extern "C" fn nat_rust_range_format(
 
 extern "C" {
     fn nat_rust_range_integer_order(left: Value, right: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_range_subtract_offset(value: Value, offset: i64, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_range_array_last(env: *mut c_void, array: Value, count: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_range_bsearch_enumerator(env: *mut c_void, receiver: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_range_bsearch_type_error(env: *mut c_void, begin: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_range_next_integer(value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_range_check_successor(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_range_successor(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
@@ -231,6 +235,8 @@ enum RangeErrorKind {
     NegativeStep,
     BadBounds,
     AlreadyInitialized,
+    EndlessLast,
+    NegativeLastCount,
 }
 
 fn range_error(env: *mut c_void, error: RangeErrorKind, native_exception: *mut c_void) -> RubyResult<Value> {
@@ -402,6 +408,97 @@ unsafe extern "C" fn nat_rust_range_first(
             return range_error(env, RangeErrorKind::NegativeCount, native_exception);
         }
         collect_range(env, begin, end, exclusive, Some(count as usize), native_exception)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+fn subtract_offset(value: Value, offset: i64, native_exception: *mut c_void) -> RubyResult<Value> {
+    if let Some(difference) = value.as_fixnum().and_then(|number| number.checked_sub(offset)) {
+        if ((i64::MIN >> 1)..=(i64::MAX >> 1)).contains(&difference) {
+            return Ok(Value::from_fixnum(difference));
+        }
+    }
+    let mut detail = 0;
+    let status = unsafe { nat_rust_range_subtract_offset(value, offset, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+fn last_integers(env: *mut c_void, bounds: RangeBounds, count: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_array_index_to_i64(env, count, native_exception, &mut detail) };
+    let count = read_outcome(status, detail)? as i64;
+    if count < 0 {
+        return range_error(env, RangeErrorKind::NegativeLastCount, native_exception);
+    }
+    if count == 0 || integer_order(bounds.begin, bounds.end, native_exception)? == Ordering::Greater {
+        return Ok(ArrayHandle::create(0, native_exception)?.1);
+    }
+
+    let last = subtract_offset(bounds.end, i64::from(bounds.exclusive), native_exception)?;
+    let mut first = subtract_offset(last, count.wrapping_sub(1), native_exception)?;
+    if integer_order(first, bounds.begin, native_exception)? == Ordering::Less {
+        first = bounds.begin;
+    }
+    collect_range(env, first, last, false, None, native_exception)
+}
+
+/// # Safety
+///
+/// The environment, range, and supplied count must stay live across Ruby
+/// calls. The caller provides initialized, writable outcome slots.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_range_last(
+    env: *mut c_void, receiver: Value, count: Value, has_count: bool, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let bounds = unsafe { nat_rust_range_bounds(receiver).read() };
+    let outcome = (|| {
+        if bounds.end.is_nil() {
+            return range_error(env, RangeErrorKind::EndlessLast, native_exception);
+        }
+        if !has_count {
+            return Ok(bounds.end);
+        }
+        let integer_bounds = unsafe { nat_rust_value_type(bounds.begin) == INTEGER && nat_rust_value_type(bounds.end) == INTEGER };
+        if integer_bounds {
+            return last_integers(env, bounds, count, native_exception);
+        }
+
+        let array = collect_range(env, bounds.begin, bounds.end, bounds.exclusive, None, native_exception)?;
+        let mut detail = 0;
+        let status = unsafe { nat_rust_range_array_last(env, array, count, native_exception, &mut detail) };
+        read_value_outcome(status, detail)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// The environment, range, and optional block must stay live across Ruby
+/// calls. The caller provides initialized, writable outcome slots.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_range_bsearch(
+    env: *mut c_void, receiver: Value, block: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let RangeBounds { begin, end, exclusive, .. } = unsafe { nat_rust_range_bounds(receiver).read() };
+    let outcome = (|| {
+        let begin_type = unsafe { nat_rust_value_type(begin) };
+        let end_type = unsafe { nat_rust_value_type(end) };
+        let valid_bound = |value: Value, ty| value.is_nil() || matches!(ty, INTEGER | FLOAT);
+        if !valid_bound(begin, begin_type) || !valid_bound(end, end_type) || (begin.is_nil() && end.is_nil()) {
+            return range_operation(nat_rust_range_bsearch_type_error, env, begin, native_exception);
+        }
+        if block.is_null() {
+            return range_operation(nat_rust_range_bsearch_enumerator, env, receiver, native_exception);
+        }
+
+        let mut block = unsafe { Block::new(env, block, native_exception) };
+        if begin_type != FLOAT && end_type != FLOAT {
+            return bsearch::integer_range(begin, end, exclusive, &mut block);
+        }
+
+        let left = if begin.is_nil() { f64::NEG_INFINITY } else { numeric_double(env, begin, native_exception)? };
+        let right = if end.is_nil() { f64::INFINITY } else { numeric_double(env, end, native_exception)? };
+        bsearch::float_range(left, right, exclusive, &mut block)
     })();
     unsafe { write_value_outcome(outcome, payload) }
 }

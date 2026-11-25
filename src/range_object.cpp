@@ -1,5 +1,4 @@
 #include "natalie.hpp"
-#include "natalie/bsearch.hpp"
 #include "natalie/integer_methods.hpp"
 #include "natalie/llvm_runtime.hpp"
 #include "natalie/rust_runtime.hpp"
@@ -147,6 +146,8 @@ enum class RangeErrorKind : uint8_t {
     NegativeStep,
     BadBounds,
     AlreadyInitialized,
+    EndlessLast,
+    NegativeLastCount,
 };
 
 extern "C" Rust::Status nat_rust_range_error(Env *env, RangeErrorKind error, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -168,6 +169,10 @@ extern "C" Rust::Status nat_rust_range_error(Env *env, RangeErrorKind error, std
             env->raise("ArgumentError", "bad value for range");
         case RangeErrorKind::AlreadyInitialized:
             env->raise("NameError", "'initialize' called twice");
+        case RangeErrorKind::EndlessLast:
+            env->raise("RangeError", "cannot get the last element of endless range");
+        case RangeErrorKind::NegativeLastCount:
+            env->raise("ArgumentError", "negative array size");
         }
         TM_UNREACHABLE();
     },
@@ -261,14 +266,28 @@ Rust::Status RangeObject::to_s_checked(Env *env, Value self, Args &&args, Block 
     return format_checked(env, self, std::move(args), false, native_exception, payload);
 }
 
-Value RangeObject::last(Env *env, Optional<Value> n) {
-    if (end().is_nil())
-        env->raise("RangeError", "cannot get the last element of endless range");
+extern "C" Rust::Status nat_rust_range_last(Env *, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-    if (!n)
-        return end();
+Rust::Status RangeObject::last_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_between(env, 0, 1);
+        return nat_rust_range_last(env, nat_llvm_pack(self), nat_llvm_pack(args.at(0, Value::nil())), args.size() != 0, native_exception, payload);
+    },
+        native_exception, payload);
+}
 
-    return to_a(env).as_array()->last(env, n);
+extern "C" Rust::Status nat_rust_range_subtract_offset(uint64_t value, int64_t offset, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(nat_llvm_unpack(value).integer() - Integer(offset));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_range_array_last(Env *env, uint64_t array, uint64_t count, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(nat_llvm_unpack(array).as_array()->last(env, nat_llvm_unpack(count)));
+    },
+        native_exception, payload);
 }
 
 String RangeObject::dbg_inspect(int indent) const {
@@ -292,21 +311,28 @@ Rust::Status RangeObject::eql_checked(Env *env, Value self, Args &&args, Block *
     return compare_checked(env, self, std::move(args), true, native_exception, payload);
 }
 
-Value RangeObject::bsearch(Env *env, Block *block) {
-    auto start = begin();
-    auto stop = end();
-    if ((!start.is_numeric() && !start.is_nil()) || (!stop.is_numeric() && !stop.is_nil()) || (start.is_nil() && stop.is_nil()))
-        env->raise("TypeError", "can't do binary search for {}", start.klass()->inspect_module());
+extern "C" Rust::Status nat_rust_range_bsearch(Env *, uint64_t, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
-    if (!block)
-        return enum_for(env, "bsearch");
+Rust::Status RangeObject::bsearch_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_is(env, 0);
+        return nat_rust_range_bsearch(env, nat_llvm_pack(self), block, native_exception, payload);
+    },
+        native_exception, payload);
+}
 
-    if (!start.is_float() && !stop.is_float())
-        return binary_search_integer(env, start, stop, block, exclude_end());
+extern "C" Rust::Status nat_rust_range_bsearch_enumerator(Env *env, uint64_t receiver, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(nat_llvm_unpack(receiver).as_range()->enum_for(env, "bsearch"));
+    },
+        native_exception, payload);
+}
 
-    double left = start.is_nil() ? -std::numeric_limits<double>::infinity() : start.to_f(env)->to_double();
-    double right = stop.is_nil() ? std::numeric_limits<double>::infinity() : stop.to_f(env)->to_double();
-    return binary_search_float(env, left, right, block, exclude_end());
+extern "C" Rust::Status nat_rust_range_bsearch_type_error(Env *env, uint64_t begin, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        env->raise("TypeError", "can't do binary search for {}", nat_llvm_unpack(begin).klass()->inspect_module());
+    },
+        native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_range_step(Env *, uint64_t, uint64_t, uint64_t, bool, uint64_t, Block *, std::exception_ptr *, uint64_t *) noexcept;

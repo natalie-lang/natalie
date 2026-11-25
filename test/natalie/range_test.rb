@@ -265,6 +265,18 @@ describe 'range' do
       r = 1..10
       r.last.should == 10
     end
+
+    it 'extracts a small tail from a large integer range' do
+      upper = 2**100
+      (1..upper).last(3).should == [upper - 2, upper - 1, upper]
+      (1...upper).last(2).should == [upper - 2, upper - 1]
+    end
+
+    it 'uses the beginning when the requested count exceeds the integer range' do
+      lower = -(2**100)
+      (lower...(lower + 2)).last(5).should == [lower, lower + 1]
+      (lower...lower).last(5).should == []
+    end
   end
 
   describe '#exclude_end?' do

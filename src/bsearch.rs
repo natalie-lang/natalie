@@ -1,4 +1,4 @@
-use crate::{read_outcome, read_value_outcome, write_value_outcome, Block, RubyResult, Status, Value};
+use crate::{read_outcome, read_value_outcome, Block, RubyResult, Status, Value};
 use core::ffi::c_void;
 
 extern "C" {
@@ -238,55 +238,20 @@ fn bracket_integer_range(block: &mut Block, mut bound: Value, endless: bool) -> 
     }
 }
 
-/// # Safety
-/// The environment and block must be live, and each bound must be an Integer
-/// or nil. At least one bound must be an Integer. Both outcome slots must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_bsearch_integer(
-    env: *mut c_void,
-    block: *mut c_void,
-    native_exception: *mut c_void,
-    left: Value,
-    right: Value,
-    exclude_end: bool,
-    payload: *mut u64,
-) -> Status {
-    let mut block = unsafe { Block::new(env, block, native_exception) };
-    let result = if right.is_nil() {
-        bracket_integer_range(&mut block, left, true)
+pub(crate) fn integer_range(left: Value, right: Value, exclude_end: bool, block: &mut Block) -> RubyResult<Value> {
+    if right.is_nil() {
+        bracket_integer_range(block, left, true)
     } else if left.is_nil() {
-        bracket_integer_range(&mut block, right, false)
+        bracket_integer_range(block, right, false)
     } else {
-        search_integer_bounds(&mut block, left, right, exclude_end, Value::NIL)
-    };
-    unsafe { write_value_outcome(result, payload) }
+        search_integer_bounds(block, left, right, exclude_end, Value::NIL)
+    }
 }
 
-/// # Safety
-/// The environment and block must be live. Both outcome slots must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_bsearch_float(
-    env: *mut c_void,
-    block: *mut c_void,
-    native_exception: *mut c_void,
-    left: f64,
-    right: f64,
-    exclude_end: bool,
-    payload: *mut u64,
-) -> Status {
-    let mut block = unsafe { Block::new(env, block, native_exception) };
-    let result = range_search(
-        float_position(left),
-        float_position(right),
-        exclude_end,
-        &mut block,
-        |position, block| {
-            let mut payload = 0;
-            let status = unsafe {
-                nat_rust_bsearch_box_float(float_at(position), block.native_exception, &mut payload)
-            };
-            read_value_outcome(status, payload)
-        },
-    );
-    unsafe { write_value_outcome(result, payload) }
+pub(crate) fn float_range(left: f64, right: f64, exclude_end: bool, block: &mut Block) -> RubyResult<Value> {
+    range_search(float_position(left), float_position(right), exclude_end, block, |position, block| {
+        let mut payload = 0;
+        let status = unsafe { nat_rust_bsearch_box_float(float_at(position), block.native_exception, &mut payload) };
+        read_value_outcome(status, payload)
+    })
 }

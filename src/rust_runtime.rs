@@ -60,6 +60,7 @@ enum RubyExit {
 type RubyResult<T> = Result<T, RubyExit>;
 
 extern "C" {
+    fn nat_rust_numeric_double(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_string_create(
         text: *const c_char,
         ascii: bool,
@@ -216,6 +217,12 @@ fn read_outcome(status: Status, payload: u64) -> RubyResult<u64> {
 
 fn read_value_outcome(status: Status, payload: u64) -> RubyResult<Value> {
     read_outcome(status, payload).map(Value::from_bits)
+}
+
+fn numeric_double(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<f64> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_numeric_double(env, value, native_exception, &mut detail) };
+    Ok(f64::from_bits(read_outcome(status, detail)?))
 }
 
 fn format_start(prefix: &CStr, native_exception: *mut c_void) -> RubyResult<Value> {

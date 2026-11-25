@@ -1,7 +1,7 @@
 use crate::{
     array_object::ArrayHandle,
     array_storage::MAX_CAPACITY,
-    append_hash, box_hash, compare_elements, elements_equal, format_append, format_fragment, format_start, hash_as_i64,
+    append_hash, box_hash, compare_elements, elements_equal, format_append, format_fragment, format_start, hash_as_i64, numeric_double,
     object::{nat_rust_value_type, ARITHMETIC_SEQUENCE, FLOAT, INTEGER},
     range_object::{integer_order, next_integer, render_range},
     read_outcome, read_value_outcome, value_hash, with_inspection, write_value_outcome,
@@ -161,9 +161,6 @@ extern "C" {
     fn nat_rust_progression_cached(
         env: *mut c_void, sequence: *mut c_void, direction: bool, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_progression_double(
-        env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_progression_box(
         env: *mut c_void, value: f64, integer: bool, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -198,12 +195,6 @@ fn cached_progression(
     let mut detail = 0;
     let status = unsafe { nat_rust_progression_cached(env, sequence, direction, native_exception, &mut detail) };
     read_value_outcome(status, detail)
-}
-
-fn progression_double(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<f64> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_progression_double(env, value, native_exception, &mut detail) };
-    Ok(f64::from_bits(read_outcome(status, detail)?))
 }
 
 fn progression_box(env: *mut c_void, value: f64, integer: bool, native_exception: *mut c_void) -> RubyResult<Value> {
@@ -269,9 +260,9 @@ fn calculate_count(
         return Ok(quotient);
     }
     if begin_type == FLOAT || end_type == FLOAT || step_type == FLOAT {
-        let begin = progression_double(env, begin, native_exception)?;
-        let end = progression_double(env, end, native_exception)?;
-        let step = progression_double(env, step, native_exception)?;
+        let begin = numeric_double(env, begin, native_exception)?;
+        let end = numeric_double(env, end, native_exception)?;
+        let step = numeric_double(env, step, native_exception)?;
         let count = finite_float_count(begin, end, step, exclusive);
         return progression_box(env, count, true, native_exception);
     }
@@ -410,9 +401,9 @@ fn progression_last(
     }
     let op = |receiver, argument, operation| progression_operation(env, receiver, argument, operation, native_exception);
     if op(begin, Value::NIL, Infinite)?.is_truthy() || op(end, Value::NIL, Infinite)?.is_truthy() {
-        let first = progression_double(env, begin, native_exception)?;
-        let last = progression_double(env, end, native_exception)?;
-        let stride = progression_double(env, step, native_exception)?;
+        let first = numeric_double(env, begin, native_exception)?;
+        let last = numeric_double(env, end, native_exception)?;
+        let stride = numeric_double(env, step, native_exception)?;
         return progression_box(env, (last - first) / stride, true, native_exception);
     }
 

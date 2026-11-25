@@ -401,6 +401,9 @@ boundary.
   Native operations supply big integer arithmetic and Ruby method sends.
   `Range#each`, `#to_a`, `#first`, and `#include?` consume the iterator
   in Rust. Integer membership compares endpoints at their full precision.
+- `Range#last(n)` jumps to the requested tail when both bounds are
+  integers. Rust validates the bounds for `Range#bsearch` and selects the
+  integer or floating-point search.
 - Rust selects the iteration path for `Range#step` and `Range#%` and
   counts the stride for successor-based ranges. Numeric ranges use
   `Enumerator::ArithmeticSequence`.
