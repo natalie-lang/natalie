@@ -410,6 +410,9 @@ boundary.
 - Rust renders `Regexp#inspect`, `Regexp#to_s`, and `Regexp.quote`. The
   native bridge reads and writes encoded characters and checks scoped
   option groups with Onigmo when their boundary is ambiguous.
+- Rust builds `Regexp.union` from the argument frame or a converted array.
+  It shares `Regexp.try_convert`, preserves empty alternatives, and selects
+  the result encoding before compiling the assembled pattern.
 - Rust compares Regexp source bytes, options, and encodings for both Regexp
   and MatchData. Regexp hashing uses the source and matching flags.
 - Rust selects MatchData groups and builds capture arrays, including slices

@@ -1,6 +1,39 @@
 require_relative '../spec_helper'
 
 describe 'regexp' do
+  describe 'regexp union and conversion' do
+    it 'preserves empty alternatives at the start and end' do
+      union = Regexp.union('', 'a', '')
+      union.source.should == '|a|'
+      union.match?('').should == true
+      Regexp.union.frozen?.should == false
+    end
+
+    it 'uses implicit array conversion and falls back to strings after a nil regexp conversion' do
+      alternative = Object.new
+      def alternative.to_regexp = nil
+      def alternative.to_str
+        GC.start
+        'a.b'
+      end
+      wrapper = Object.new
+      wrapper.define_singleton_method(:to_ary) { ['c', alternative] }
+
+      Regexp.try_convert(alternative).should be_nil
+      Regexp.union(wrapper).source.should == 'c|a\.b'
+      regexp = /a/
+      Regexp.union([regexp]).should equal(regexp)
+    end
+
+    it 'encodes the separator to match ASCII-incompatible alternatives' do
+      a = 'a'.encode('UTF-16LE')
+      b = 'b'.encode('UTF-16LE')
+      union = Regexp.union(a, b)
+      union.source.should == 'a|b'.encode('UTF-16LE')
+      union.match?(b).should == true
+    end
+  end
+
   describe 'regexp match operators' do
     it 'clears the caller match when case equality cannot convert the operand' do
       missing = Object.new

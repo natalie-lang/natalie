@@ -161,43 +161,80 @@ Value RegexpObject::quote(Env *env, Value string) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Value RegexpObject::try_convert(Env *env, Value value) {
-    if (!value.is_regexp() && value.respond_to(env, "to_regexp"_s)) {
-        auto result = value.send(env, "to_regexp"_s);
-        if (!result.is_regexp()) {
-            auto value_class_name = value.klass()->name().value_or("Object");
-            env->raise("TypeError", "can't convert {} to Regexp ({}#to_regexp gives {})", value_class_name, value_class_name, result.klass()->name().value_or("Object"));
+extern "C" Rust::Status nat_rust_regexp_conversion(Env *env, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto value = nat_llvm_unpack(argument);
+        auto to_regexp = "to_regexp"_s;
+        return nat_llvm_pack(value.respond_to(env, to_regexp) ? value.send(env, to_regexp) : Value::nil());
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_regexp_conversion_error(Env *env, uint64_t argument, uint64_t converted, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        auto source = nat_llvm_unpack(argument).klass()->inspect_module();
+        auto result = nat_llvm_unpack(converted).klass()->inspect_module();
+        env->raise("TypeError", "can't convert {} to Regexp ({}#to_regexp gives {})", source, source, result);
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_regexp_union_array(Env *env, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return nat_llvm_pack(ArrayObject::try_convert(env, nat_llvm_unpack(argument)));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_regexp_union_append(uint64_t output, uint64_t part, const EncodingObject *separator, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto *string = nat_llvm_unpack(output).as_string();
+        if (separator) {
+            if (separator->is_ascii_compatible() || separator->is_dummy())
+                string->append_char('|');
+            else
+                string->append(separator->encode_codepoint(separator->from_unicode_codepoint('|')));
         }
-        return result;
-    } else if (!value.is_regexp())
-        return Value::nil();
-    return value;
+        string->append(nat_llvm_unpack(part).as_string()->string());
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_regexp_union_compile(Env *env, uint64_t source, EncodingObject *encoding, int options, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto *string = nat_llvm_unpack(source).as_string();
+        string->set_encoding(encoding);
+        string->freeze();
+        return nat_llvm_pack(RegexpObject::create(env, string, options));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_regexp_union_encoding_error(Env *env, const EncodingObject *left, const EncodingObject *right, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        if (!right)
+            env->raise("ArgumentError", "ASCII incompatible encoding: {}", left->name()->string());
+        env->raise("ArgumentError", "incompatible encodings: {} and {}", left->name()->string(), right->name()->string());
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_regexp_try_convert(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_regexp_union(Env *, const Args *, size_t, std::exception_ptr *, uint64_t *) noexcept;
+
+Value RegexpObject::try_convert(Env *env, Value value) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    const auto status = nat_rust_regexp_try_convert(env, nat_llvm_pack(value), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value RegexpObject::regexp_union(Env *env, Args &&args) {
-    auto patterns = args.size() == 1 && args[0].is_array() ? args[0].as_array() : args.to_array();
-    if (patterns->is_empty())
-        return RegexpObject::literal(env, "(?!)");
-    String out;
-    for (auto pattern : *patterns) {
-        if (!out.is_empty())
-            out.append_char('|');
-        if (pattern.respond_to(env, "to_regexp"_s)) {
-            pattern = pattern.send(env, "to_regexp"_s);
-        } else if (pattern.is_symbol()) {
-            pattern = pattern.to_s(env);
-        }
-        if (pattern.is_regexp()) {
-            if (patterns->size() == 1)
-                return pattern;
-            out.append(pattern.as_regexp()->to_s(env).as_string()->string());
-        } else {
-            pattern = pattern.to_str(env);
-            auto quoted = RegexpObject::quote(env, pattern);
-            out.append(quoted.as_string()->string());
-        }
-    }
-    return RegexpObject::create(env, out);
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    const auto status = nat_rust_regexp_union(env, &args, args.size(), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value RegexpObject::initialize(Env *env, Value pattern, Optional<Value> opts_arg) {

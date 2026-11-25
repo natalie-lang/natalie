@@ -1,4 +1,5 @@
 use crate::{
+    args::nat_rust_argument_value,
     array_object::ArrayHandle,
     env::nat_rust_env_set_last_match, nat_rust_visit_cell, read_outcome, read_value_outcome,
     hash_object::{create_hash, store_pair},
@@ -541,6 +542,149 @@ fn finish_text(output: &PatternBuffer, end: *const u8, encoding: *mut c_void, na
     read_value_outcome(status, detail)
 }
 
+fn try_convert(env: *mut c_void, argument: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    if unsafe { nat_rust_value_is_regexp(argument) } {
+        return Ok(argument);
+    }
+    let mut detail = 0;
+    let status = unsafe { nat_rust_regexp_conversion(env, argument, native_exception, &mut detail) };
+    let converted = read_value_outcome(status, detail)?;
+    if converted.is_nil() || unsafe { nat_rust_value_is_regexp(converted) } {
+        return Ok(converted);
+    }
+    let status = unsafe { nat_rust_regexp_conversion_error(env, argument, converted, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+/// # Safety
+///
+/// The argument and environment stay live across conversion.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_regexp_try_convert(
+    env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(try_convert(env, argument, native_exception), payload) }
+}
+
+struct UnionEncoding {
+    ascii_only: bool,
+    fixed: *mut c_void,
+    incompatible: *mut c_void,
+}
+
+fn union_encoding_error<T>(
+    env: *mut c_void, left: *mut c_void, right: *mut c_void, native_exception: *mut c_void,
+) -> RubyResult<T> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_regexp_union_encoding_error(env, left, right, native_exception, &mut detail) };
+    read_outcome(status, detail)?;
+    unsafe { abort() }
+}
+
+impl UnionEncoding {
+    fn record(
+        &mut self, env: *mut c_void, encoding: *mut c_void, ascii_compatible: bool, fixed: bool,
+        native_exception: *mut c_void,
+    ) -> RubyResult<()> {
+        let selected = if !ascii_compatible {
+            &mut self.incompatible
+        } else if fixed {
+            &mut self.fixed
+        } else {
+            self.ascii_only = true;
+            return Ok(());
+        };
+        if !selected.is_null() && *selected != encoding {
+            return union_encoding_error(env, *selected, encoding, native_exception);
+        }
+        *selected = encoding;
+        Ok(())
+    }
+
+    fn resolve(&self, env: *mut c_void, native_exception: *mut c_void) -> RubyResult<(*mut c_void, c_int)> {
+        if !self.incompatible.is_null() {
+            if !self.fixed.is_null() || self.ascii_only {
+                return union_encoding_error(env, self.incompatible, self.fixed, native_exception);
+            }
+            Ok((self.incompatible, FIXED_ENCODING))
+        } else if !self.fixed.is_null() {
+            Ok((self.fixed, 0))
+        } else {
+            Ok((unsafe { nat_rust_regexp_ascii_encoding(false) }, 0))
+        }
+    }
+}
+
+fn union_part(
+    env: *mut c_void, argument: Value, regexp: Value, native_exception: *mut c_void,
+) -> RubyResult<(Value, *mut c_void, bool)> {
+    let mut detail = 0;
+    if regexp.is_nil() {
+        let status = unsafe { nat_rust_regexp_quote(env, argument, native_exception, &mut detail) };
+        let text = read_value_outcome(status, detail)?;
+        let string = text.to_bits() as *mut c_void;
+        return Ok((text, unsafe { nat_rust_string_encoding(string) }, !unsafe { nat_rust_regexp_pattern_is_ascii(string) }));
+    }
+    check_initialized(env, regexp, native_exception)?;
+    let owner = regexp.to_bits() as *const c_void;
+    let state = unsafe { nat_rust_regexp_state(owner) };
+    let encoding = unsafe { nat_rust_regexp_encoding(owner) };
+    let fixed = unsafe { (*state).options & FIXED_ENCODING != 0 };
+    let status = unsafe { nat_rust_render_regexp(env, state, encoding, false, native_exception, &mut detail) };
+    core::hint::black_box(regexp);
+    Ok((read_value_outcome(status, detail)?, encoding, fixed))
+}
+
+/// # Safety
+///
+/// The caller keeps the environment and argument frame live through all
+/// conversions and supplies writable outcome slots.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_regexp_union(
+    env: *mut c_void, args: *const c_void, count: usize, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut detail = 0;
+        let array = if count == 1 {
+            let argument = unsafe { nat_rust_argument_value(args, 0) };
+            let status = unsafe { nat_rust_regexp_union_array(env, argument, native_exception, &mut detail) };
+            read_value_outcome(status, detail)?
+        } else {
+            Value::NIL
+        };
+        let items = ArrayHandle::from_value(array);
+        let count = items.as_ref().map_or(count, ArrayHandle::len);
+        let ascii = unsafe { nat_rust_regexp_ascii_encoding(false) };
+        let initial = if count == 0 { b"(?!)".as_slice() } else { b"".as_slice() };
+        let status = unsafe { nat_rust_regexp_text(initial.as_ptr(), initial.len(), ascii, native_exception, &mut detail) };
+        let source = read_value_outcome(status, detail)?;
+        let mut encodings = UnionEncoding { ascii_only: false, fixed: null_mut(), incompatible: null_mut() };
+        let mut index = 0;
+        while index < count {
+            let argument = match &items {
+                Some(array) => array.get(index).unwrap_or(Value::NIL),
+                None => unsafe { nat_rust_argument_value(args, index) },
+            };
+            let regexp = try_convert(env, argument, native_exception)?;
+            if count == 1 && !regexp.is_nil() {
+                return Ok(regexp);
+            }
+            let (part, encoding, fixed) = union_part(env, argument, regexp, native_exception)?;
+            let ascii_compatible = unsafe { nat_rust_regexp_ascii_compatible(encoding) };
+            encodings.record(env, encoding, ascii_compatible, fixed, native_exception)?;
+            let separator = if index == 0 { null_mut() } else if ascii_compatible { ascii } else { encoding };
+            let status = unsafe { nat_rust_regexp_union_append(source, part, separator, native_exception, &mut detail) };
+            read_outcome(status, detail)?;
+            index = index.wrapping_add(1);
+        }
+        core::hint::black_box(array);
+        let (encoding, options) = encodings.resolve(env, native_exception)?;
+        let status = unsafe { nat_rust_regexp_union_compile(env, source, encoding, options, native_exception, &mut detail) };
+        read_value_outcome(status, detail)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
 fn append_encoded_ascii(
     output: &mut PatternOutput, bytes: &[u8], encoding: *mut c_void, capacity: usize, native_exception: *mut c_void,
 ) -> RubyResult<()> {
@@ -896,6 +1040,26 @@ extern "C" {
     fn nat_rust_regexp_text(
         bytes: *const u8, length: usize, encoding: *mut c_void,
         native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_value_is_regexp(value: Value) -> bool;
+    fn nat_rust_regexp_conversion(
+        env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_regexp_conversion_error(
+        env: *mut c_void, argument: Value, converted: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_regexp_union_array(
+        env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_regexp_union_append(
+        output: Value, part: Value, separator: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_regexp_union_compile(
+        env: *mut c_void, source: Value, encoding: *mut c_void, options: c_int,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_regexp_union_encoding_error(
+        env: *mut c_void, left: *mut c_void, right: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_regexp_ascii_compatible(encoding: *mut c_void) -> bool;
     fn nat_rust_regexp_quote_uses_ascii_bytes(encoding: *mut c_void) -> bool;
