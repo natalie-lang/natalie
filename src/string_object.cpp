@@ -608,51 +608,21 @@ bool StringObject::is_char_boundary(size_t byte_offset) const {
     return m_encoding->is_char_boundary(m_string, byte_offset);
 }
 
-bool StringObject::internal_start_with(Env *env, Value needle) {
-    if (needle.is_regexp()) {
-        needle = needle.as_regexp()->to_s(env);
-        needle.as_string()->prepend(env, { StringObject::create("\\A") });
-        needle = RegexpObject::create(env, needle.as_string()->string());
-        return needle.as_regexp()->match(env, this).is_truthy();
-    }
+extern "C" Rust::Status nat_rust_has_string_affix(Env *, Env *, const StringObject *, const Args *, size_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-    auto needle_str = needle.to_str(env);
-    nat_int_t i = find_literal(env, needle_str, 0);
-    if (i != 0) return false;
-    return is_char_boundary(needle_str->bytesize());
+static bool has_string_affix(Env *env, const StringObject *string, const Args &args, bool suffix) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_has_string_affix(env, env->caller(), string, &args, args.size(), suffix, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).is_truthy();
 }
 
 bool StringObject::start_with(Env *env, Args &&args) {
-    for (size_t i = 0; i < args.size(); ++i) {
-        auto arg = args[i];
-
-        if (internal_start_with(env, arg))
-            return true;
-    }
-
-    return false;
-}
-
-bool StringObject::end_with(Env *env, Value needle) const {
-    needle = needle.to_str(env);
-    needle.assert_type(env, Object::Type::String, "String");
-    auto needle_str = needle.as_string();
-    assert_compatible_string(env, needle_str);
-    auto needle_size = needle_str->bytesize();
-    if (bytesize() < needle_size)
-        return false;
-    size_t offset = bytesize() - needle_size;
-    if (memcmp(c_str() + offset, needle_str->c_str(), needle_size) != 0)
-        return false;
-    return is_char_boundary(offset);
+    return has_string_affix(env, this, args, false);
 }
 
 bool StringObject::end_with(Env *env, Args &&args) const {
-    for (size_t i = 0; i < args.size(); ++i) {
-        if (end_with(env, args[i]))
-            return true;
-    }
-    return false;
+    return has_string_affix(env, this, args, true);
 }
 
 extern "C" Rust::Status nat_rust_index_string(Env *, Env *, const StringObject *, uint64_t, uint64_t, bool, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
@@ -2686,17 +2656,13 @@ Value StringObject::squeeze_in_place_without_selectors(Env *env) {
     return this;
 }
 
+extern "C" Rust::Status nat_rust_string_includes(Env *, const StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
 bool StringObject::include(Env *env, Value arg) {
-    arg = arg.to_str(env);
-
-    auto arg_str = arg.as_string_or_raise(env);
-
-    if (arg_str->is_empty())
-        return true;
-
-    assert_compatible_string(env, arg_str);
-
-    return m_string.find(arg.as_string()->m_string) != -1;
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_string_includes(env, this, nat_llvm_pack(arg), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).is_truthy();
 }
 
 bool StringObject::include(const char *arg) const {

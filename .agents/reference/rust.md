@@ -389,8 +389,12 @@ boundary.
   checked regexp search. Rust resolves offsets, checks their character
   boundaries, and reads the current bytes after needle coercion.
 - `String#index` and `String#rindex` use the same search, converting between
-  character positions and byte offsets in Rust. The literal path also
-  supplies byte offsets to the native line splitter and prefix predicate.
+  character positions and byte offsets in Rust. `String#include?` shares
+  the boundary-aware literal search. The native line splitter still uses
+  the raw byte search.
+- Rust checks literal prefixes and suffixes for `String#start_with?` and
+  `String#end_with?`. Regexp prefixes use an anchored Onigmo match with
+  the original pattern and publish the caller's match state.
 - Rust drives `String#split` for whitespace, characters, literal separators,
   and regexps. It owns the search region across yields and checks the receiver
   and literal separator before using further offsets after a callback.

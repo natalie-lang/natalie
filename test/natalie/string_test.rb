@@ -3,6 +3,27 @@
 
 require_relative '../spec_helper'
 
+describe 'String search predicates' do
+  it 'matches a regexp at the start using the original regexp and capture offsets' do
+    pattern = /a\K(?<letter>b)/
+    'ab'.start_with?(pattern).should == true
+    Regexp.last_match.regexp.should equal(pattern)
+    Regexp.last_match[:letter].should == 'b'
+    Regexp.last_match.begin(0).should == 1
+
+    'xab'.start_with?(pattern, 'x').should == true
+    Regexp.last_match.should == nil
+  end
+
+  it 'finds literal needles only at character boundaries' do
+    input = 'AA'.encode('UTF-16LE')
+    unaligned = "\x00\x41".force_encoding('UTF-16LE')
+
+    input.include?(unaligned).should == false
+    input.include?('A'.encode('UTF-16LE')).should == true
+  end
+end
+
 describe 'String interpolation runtime behavior' do
   it 'uses a String fragment directly even if it overrides to_s' do
     fragment = +'fragment'

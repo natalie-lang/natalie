@@ -1178,9 +1178,21 @@ unsafe extern "C" fn nat_rust_render_regexp(
 // Keep the mismatch code in sync with onigmo.h.
 const MISMATCH: isize = -1;
 
+enum SearchDirection {
+    Forward,
+    Reverse,
+    Anchored,
+}
+
+impl SearchDirection {
+    fn from_reverse(reverse: bool) -> Self {
+        if reverse { Self::Reverse } else { Self::Forward }
+    }
+}
+
 fn search_region(
     env: *mut c_void, owner: *const c_void, state: *const RegexpState, string: *mut c_void,
-    offset: usize, region: *mut c_void, options: c_uint, reverse: bool, native_exception: *mut c_void,
+    offset: usize, region: *mut c_void, direction: SearchDirection, native_exception: *mut c_void,
 ) -> RubyResult<isize> {
     let (compiled, pattern, flags) = unsafe { ((*state).compiled, (*state).pattern, (*state).options) };
     if compiled.is_null() {
@@ -1217,8 +1229,13 @@ fn search_region(
     let bytes = subject.start.cast_const();
     let end = unsafe { bytes.add(length) };
     let start = unsafe { bytes.add(offset) };
-    let range = if reverse { bytes } else { end };
-    let result = unsafe { onig_search(compiled, bytes, end, start, range, region, options) };
+    let result = unsafe {
+        match direction {
+            SearchDirection::Forward => onig_search(compiled, bytes, end, start, end, region, 0),
+            SearchDirection::Reverse => onig_search(compiled, bytes, end, start, bytes, region, 0),
+            SearchDirection::Anchored => onig_match(compiled, bytes, end, start, region, 0),
+        }
+    };
     core::hint::black_box(owner);
     Ok(result)
 }
@@ -1255,7 +1272,7 @@ impl SearchRegion {
     ) -> RubyResult<bool> {
         let owner = regexp.to_bits() as *const c_void;
         let state = unsafe { nat_rust_regexp_state(owner) };
-        let result = search_region(env, owner, state, string, offset, self.0, 0, false, native_exception)?;
+        let result = search_region(env, owner, state, string, offset, self.0, SearchDirection::Forward, native_exception)?;
         if result < MISMATCH {
             let mut detail = 0;
             let status = unsafe { nat_rust_regexp_search_error(env, result, native_exception, &mut detail) };
@@ -1290,13 +1307,13 @@ impl Drop for SearchRegion {
 }
 
 fn search_match(
-    env: *mut c_void, pattern: Value, string: *mut c_void, offset: usize, reverse: bool,
+    env: *mut c_void, pattern: Value, string: *mut c_void, offset: usize, direction: SearchDirection,
     capture: bool, failed_search: &mut bool, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
     let owner = pattern.to_bits() as *mut c_void;
     let state = unsafe { nat_rust_regexp_state(owner) };
     let mut region = if capture { SearchRegion::new(env, native_exception)? } else { SearchRegion(null_mut()) };
-    let search = search_region(env, owner, state, string, offset, region.0, 0, reverse, native_exception)?;
+    let search = search_region(env, owner, state, string, offset, region.0, direction, native_exception)?;
     if search == MISMATCH {
         return Ok(if capture { Value::NIL } else { Value::from_bool(false) });
     }
@@ -1327,6 +1344,9 @@ extern "C" {
     fn onig_search(
         regexp: *mut c_void, bytes: *const u8, end: *const u8, start: *const u8, range: *const u8,
         region: *mut c_void, options: c_uint,
+    ) -> isize;
+    fn onig_match(
+        regexp: *mut c_void, bytes: *const u8, end: *const u8, start: *const u8, region: *mut c_void, options: c_uint,
     ) -> isize;
     fn onig_region_new() -> *mut c_void;
     fn onig_region_free(region: *mut c_void, free_self: c_int);
@@ -1446,8 +1466,22 @@ pub(crate) fn match_at_byte_offset(
     env: *mut c_void, caller: *mut c_void, pattern: Value, string: *mut c_void,
     offset: usize, reverse: bool, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
+    match_and_publish(env, caller, pattern, string, offset, SearchDirection::from_reverse(reverse), native_exception)
+}
+
+pub(crate) fn match_at_start(
+    env: *mut c_void, caller: *mut c_void, pattern: Value, string: *mut c_void, native_exception: *mut c_void,
+) -> RubyResult<bool> {
+    let result = match_and_publish(env, caller, pattern, string, 0, SearchDirection::Anchored, native_exception)?;
+    Ok(!result.is_nil())
+}
+
+fn match_and_publish(
+    env: *mut c_void, caller: *mut c_void, pattern: Value, string: *mut c_void,
+    offset: usize, direction: SearchDirection, native_exception: *mut c_void,
+) -> RubyResult<Value> {
     let mut failed_search = false;
-    let result = search_match(env, pattern, string, offset, reverse, true, &mut failed_search, native_exception);
+    let result = search_match(env, pattern, string, offset, direction, true, &mut failed_search, native_exception);
     if let Ok(matched) = result {
         unsafe { nat_rust_env_set_last_match(caller, matched) };
     } else if failed_search {
@@ -1526,7 +1560,7 @@ pub(crate) fn regexp_match(
     let status = unsafe { nat_rust_check_string_encoding(env, string, native_exception, &mut detail) };
     read_outcome(status, detail)?;
     if predicate {
-        return search_match(env, pattern, string, offset, false, false, &mut false, native_exception);
+        return search_match(env, pattern, string, offset, SearchDirection::Forward, false, &mut false, native_exception);
     }
 
     let result = match_at_byte_offset(env, caller, pattern, string, offset, false, native_exception)?;

@@ -3,7 +3,7 @@ use crate::{
     env::{nat_rust_env_propagate_last_match, nat_rust_env_set_last_match},
     hash_object::nat_rust_hash_ref,
     match_data_object::{capture, last_capture, lookup_capture, nat_rust_match_named_count, nat_rust_match_subject, surrounding_capture},
-    regexp_object::{is_empty_pattern, match_at_byte_offset, nat_rust_regexp_quote, nat_rust_regexp_quote_character,
+    regexp_object::{is_empty_pattern, match_at_byte_offset, match_at_start, nat_rust_regexp_quote, nat_rust_regexp_quote_character,
         nat_rust_regexp_quote_uses_ascii_bytes, regexp_match, MatchOperation, SearchRegion},
     instance_variables::allocate, nat_rust_visit_cell, object::nat_rust_value_is_frozen, read_outcome,
     read_value_outcome, write_outcome, write_value_outcome, Block, RubyResult, Status, Value,
@@ -648,6 +648,22 @@ fn find_literal(
     Ok(literal_search_offset(string, length, separator, width, start.min(length), reverse))
 }
 
+/// # Safety
+///
+/// The String, argument, and environment must be live across coercion.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_string_includes(
+    env: *mut c_void, string: *mut c_void, argument: Value,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let needle = coerce_string(env, argument, native_exception)?;
+        let found = find_literal(env, string, needle, 0, false, native_exception)?;
+        Ok(Value::from_bool(found.is_some()))
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
 extern "C" {
     fn nat_rust_split_limit(env: *mut c_void, limit: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_split_default(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
@@ -1237,6 +1253,52 @@ fn matches_affix(
     }
 }
 
+fn literal_affix_matches(string: *mut c_void, affix: *mut c_void, length: usize, width: usize, suffix: bool) -> bool {
+    if width == 0 {
+        return true;
+    }
+    let Some(remaining) = length.checked_sub(width) else {
+        return false;
+    };
+    let (start, boundary) = if suffix { (remaining, remaining) } else { (0, width) };
+    matches_affix(string, affix, start, width, boundary)
+}
+
+/// # Safety
+///
+/// The string, argument frame, and environments must stay live during coercion
+/// and any regexp match. Both outcome slots must be writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_has_string_affix(
+    env: *mut c_void, caller: *mut c_void, string: *mut c_void, args: *const c_void,
+    count: usize, suffix: bool, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut index = 0;
+        while index < count {
+            let argument = unsafe { nat_rust_argument_value(args, index) };
+            let matched = if !suffix && unsafe { nat_rust_value_is_regexp(argument) } {
+                let mut detail = 0;
+                let status = unsafe { nat_rust_check_search_regexp(env, string, argument, native_exception, &mut detail) };
+                read_outcome(status, detail)?;
+                match_at_start(env, caller, argument, string, native_exception)?
+            } else {
+                let affix = coerce_string(env, argument, native_exception)?;
+                compatible_string_encoding(env, string, affix, native_exception)?;
+                let length = unsafe { nat_rust_string_length(string) };
+                let width = unsafe { nat_rust_string_length(affix) };
+                literal_affix_matches(string, affix, length, width, suffix)
+            };
+            if matched {
+                return Ok(Value::from_bool(true));
+            }
+            index = index.wrapping_add(1);
+        }
+        Ok(Value::from_bool(false))
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
 fn previous_codepoint(
     string: *mut c_void, mut end: usize, native_exception: *mut c_void,
 ) -> RubyResult<(u64, usize)> {
@@ -1376,13 +1438,9 @@ unsafe extern "C" fn nat_rust_delete_string_affix(
         let affix_length = unsafe { nat_rust_string_length(affix) };
         let mut start = 0;
         let mut retained = length;
-        if valid && affix_length != 0 && affix_length <= length {
-            let remaining = length.wrapping_sub(affix_length);
-            let (offset, boundary) = if suffix { (remaining, remaining) } else { (0, affix_length) };
-            if matches_affix(string, affix, offset, affix_length, boundary) {
-                start = if suffix { 0 } else { affix_length };
-                retained = remaining;
-            }
+        if valid && literal_affix_matches(string, affix, length, affix_length, suffix) {
+            start = if suffix { 0 } else { affix_length };
+            retained = length.wrapping_sub(affix_length);
         }
         if inplace {
             if retained == length {
