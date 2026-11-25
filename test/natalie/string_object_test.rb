@@ -5,6 +5,29 @@ require_relative '../spec_helper'
 require 'natalie/inline'
 
 describe 'StringObject' do
+  it 'rechecks frozen state after slice! coerces an argument' do
+    string = String.new('abc')
+    count = Object.new
+    count.define_singleton_method(:to_int) do
+      string.freeze
+      1
+    end
+    -> { string.slice!(0, count) }.should raise_error(FrozenError)
+    string.should == 'abc'
+  end
+
+  it 'maps a regexp slice only onto bytes still present after capture coercion' do
+    string = String.new('abcdef')
+    capture = Object.new
+    capture.define_singleton_method(:to_int) do
+      string.replace('xy')
+      1
+    end
+    string.slice!(/(bcd)/, capture).should == 'y'
+    string.should == 'x'
+    $~[0].should == 'bcd'
+  end
+
   it 'should be able to append any type with StringObject::append' do
     o = Object.new
     class << o

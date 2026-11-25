@@ -848,6 +848,46 @@ describe 'string' do
     end
   end
 
+  describe '#slice!' do
+    it 'removes the entire multibyte character' do
+      string = String.new('éあb')
+      string.slice!(1).should == 'あ'
+      string.should == 'éb'
+      string.should.valid_encoding?
+    end
+
+    it 'leaves the receiver intact for empty spans' do
+      string = String.new('abc')
+      string.slice!(3, 1).should == ''
+      string.slice!(2..0).should == ''
+      string.should == 'abc'
+    end
+
+    it 'copies the literal result before editing an aliased receiver' do
+      string = String.new('abc')
+      string.slice!(string).should == 'abc'
+      string.should == ''
+    end
+
+    it 'removes a named capture and retains the original match' do
+      string = String.new('abc')
+      string.slice!(/a(?<part>b)/, :part).should == 'b'
+      string.should == 'ac'
+      $~[0].should == 'ab'
+    end
+
+    it 'resolves numeric bounds against the receiver after coercion' do
+      string = String.new('abcdef')
+      count = Object.new
+      count.define_singleton_method(:to_int) do
+        string.replace('x')
+        2
+      end
+      string.slice!(1, count).should == ''
+      string.should == 'x'
+    end
+  end
+
   describe '#[]' do
     it 'clips an enormous slice length to the remaining characters' do
       'aあb'[1, (1 << 63) - 1].should == 'あb'

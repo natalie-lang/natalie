@@ -2,7 +2,7 @@ use crate::{
     args::nat_rust_argument_value, array_object::ArrayHandle, array_storage::{range_width, resolve_index},
     env::{caller_environment, nat_rust_env_propagate_last_match, nat_rust_env_set_last_match},
     hash_object::nat_rust_hash_ref,
-    match_data_object::{capture, last_capture, lookup_capture, nat_rust_match_named_count, nat_rust_match_subject, surrounding_capture},
+    match_data_object::{capture, last_capture, lookup_capture, lookup_capture_span, nat_rust_match_named_count, nat_rust_match_subject, surrounding_capture},
     regexp_object::{is_empty_pattern, match_at_byte_offset, match_at_start, nat_rust_regexp_ascii_compatible, nat_rust_regexp_quote, nat_rust_regexp_quote_character,
         nat_rust_regexp_quote_uses_ascii_bytes, regexp_match, MatchOperation, SearchRegion},
     compare_elements, instance_variables::allocate, nat_rust_visit_cell, object::nat_rust_value_is_frozen,
@@ -1696,13 +1696,11 @@ fn slice_start(size: usize, index: i64, allow_end: bool) -> Option<usize> {
     if allow_end && index == size as i64 { Some(size) } else { resolve_index(size, index) }
 }
 
-fn copy_character_span(
-    string: *mut c_void, start: usize, count: usize, allow_end: bool, native_exception: *mut c_void,
-) -> RubyResult<Value> {
-    let Some(begin) = character_byte_offset(string, start, false) else { return Ok(Value::NIL) };
+fn character_slice_span(string: *mut c_void, start: usize, count: usize, allow_end: bool) -> Option<(usize, usize)> {
+    let begin = character_byte_offset(string, start, false)?;
     let length = unsafe { nat_rust_string_length(string) };
     if begin == length && !allow_end {
-        return Ok(Value::NIL);
+        return None;
     }
     let remaining = length.wrapping_sub(begin);
     let width = if unsafe { nat_rust_string_single_byte_encoding(string) } || count >= remaining {
@@ -1712,12 +1710,49 @@ fn copy_character_span(
         advance_characters(string, &mut end, count);
         end.wrapping_sub(begin)
     };
-    copy_string_span(string, begin, width, native_exception)
+    Some((begin, width))
+}
+
+fn assert_slice_mutable(env: *mut c_void, string: *mut c_void, native_exception: *mut c_void) -> RubyResult<()> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_prepare_string_trim(env, string, false, true, native_exception, &mut detail) };
+    read_outcome(status, detail).map(|_| ())
+}
+
+// No Ruby calls occur between resolving the live span and removing it.
+fn remove_string_span(string: *mut c_void, start: usize, width: usize) {
+    if width == 0 {
+        return;
+    }
+    unsafe {
+        let length = nat_rust_string_length(string);
+        let end = start.wrapping_add(width);
+        let bytes = nat_rust_string_bytes(string);
+        memmove(bytes.add(start).cast_mut().cast(), bytes.add(end).cast(), length.wrapping_sub(end));
+        nat_rust_truncate_string(string, length.wrapping_sub(width));
+    }
+}
+
+fn copy_string_slice(
+    env: *mut c_void, string: *mut c_void, span: Option<(usize, usize)>, remove: bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let Some((start, width)) = span else { return Ok(Value::NIL) };
+    if remove && width != 0 && unsafe { nat_rust_value_is_frozen(Value::from_bits(string as u64)) } {
+        assert_slice_mutable(env, string, native_exception)?;
+    }
+    let result = copy_string_span(string, start, width, native_exception)?;
+    if remove {
+        remove_string_span(string, start, width);
+    }
+    Ok(result)
 }
 
 pub(crate) fn slice_string(
-    env: *mut c_void, string: *mut c_void, index: Value, count: Option<Value>, native_exception: *mut c_void,
+    env: *mut c_void, string: *mut c_void, index: Value, count: Option<Value>, remove: bool, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
+    if remove {
+        assert_slice_mutable(env, string, native_exception)?;
+    }
     if unsafe { nat_rust_value_is_regexp(index) } {
         let matched = regexp_match(
             env, unsafe { caller_environment(env) }, index, Value::from_bits(string as u64),
@@ -1725,6 +1760,15 @@ pub(crate) fn slice_string(
         )?;
         if matched.is_nil() {
             return Ok(matched);
+        }
+        if remove {
+            let Some((start, width)) = lookup_capture_span(env, matched, count, native_exception)? else {
+                return Ok(Value::NIL);
+            };
+            // The capture key may run Ruby and resize the receiver.
+            let length = unsafe { nat_rust_string_length(string) };
+            let span = length.checked_sub(start).map(|remaining| (start, width.min(remaining)));
+            return copy_string_slice(env, string, span, true, native_exception);
         }
         return if let Some(key) = count {
             lookup_capture(env, matched, key, native_exception)
@@ -1742,15 +1786,19 @@ pub(crate) fn slice_string(
             let end = if endless { -1 } else { coerce_string_index(env, end, native_exception)? };
             let Some(start) = slice_start(size, begin, true) else { return Ok(Value::NIL) };
             let width = range_width(size, start as i64, end, !exclude_end || endless);
-            return copy_character_span(string, start, width as usize, true, native_exception);
+            let span = character_slice_span(string, start, width as usize, true);
+            return copy_string_slice(env, string, span, remove, native_exception);
         }
         if unsafe { nat_rust_value_is_string(index) } {
             let needle = index.to_bits() as *mut c_void;
             let width = unsafe { nat_rust_string_length(needle) };
-            if width == 0 || find_literal(env, string, needle, 0, false, native_exception)?.is_some() {
-                return copy_string_span(needle, 0, width, native_exception);
+            let start = if width == 0 { Some(0) } else { find_literal(env, string, needle, 0, false, native_exception)? };
+            let Some(start) = start else { return Ok(Value::NIL) };
+            let result = copy_string_span(needle, 0, width, native_exception)?;
+            if remove {
+                remove_string_span(string, start, width);
             }
-            return Ok(Value::NIL);
+            return Ok(result);
         }
     }
 
@@ -1770,7 +1818,8 @@ pub(crate) fn slice_string(
         let Some(start) = resolve_index(character_count(string), index) else { return Ok(Value::NIL) };
         start
     };
-    copy_character_span(string, start, width, allow_end, native_exception)
+    let span = character_slice_span(string, start, width, allow_end);
+    copy_string_slice(env, string, span, remove, native_exception)
 }
 
 /// # Safety
@@ -1779,10 +1828,10 @@ pub(crate) fn slice_string(
 /// allocation. Both outcome slots must be writable.
 #[no_mangle]
 unsafe extern "C" fn nat_rust_slice_string(
-    env: *mut c_void, string: *mut c_void, index: Value, count: Value, supplied: bool,
+    env: *mut c_void, string: *mut c_void, index: Value, count: Value, supplied: bool, remove: bool,
     native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
-    let result = slice_string(env, string, index, supplied.then_some(count), native_exception);
+    let result = slice_string(env, string, index, supplied.then_some(count), remove, native_exception);
     unsafe { write_value_outcome(result, payload) }
 }
 

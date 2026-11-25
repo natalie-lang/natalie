@@ -251,15 +251,16 @@ unsafe extern "C" fn nat_rust_match_hash(
     unsafe { write_value_outcome(outcome, payload) }
 }
 
-pub(crate) fn capture(matched: *const c_void, index: usize, native_exception: *mut c_void) -> RubyResult<Value> {
+fn capture_span(matched: *const c_void, index: usize) -> Option<(usize, usize)> {
     let mut end = 0;
     let begin = unsafe { nat_rust_match_capture_span(matched, index, &mut end) };
-    if begin < 0 {
-        return Ok(Value::NIL);
-    }
+    (begin >= 0).then(|| (begin as usize, end.max(begin).wrapping_sub(begin) as usize))
+}
+
+pub(crate) fn capture(matched: *const c_void, index: usize, native_exception: *mut c_void) -> RubyResult<Value> {
+    let Some((start, length)) = capture_span(matched, index) else { return Ok(Value::NIL) };
     let subject = unsafe { nat_rust_match_subject(matched) };
-    let length = end.max(begin).wrapping_sub(begin) as usize;
-    copy_string_span(subject, begin as usize, length, native_exception)
+    copy_string_span(subject, start, length, native_exception)
 }
 
 pub(crate) fn last_capture(matched: *const c_void, native_exception: *mut c_void) -> RubyResult<Value> {
@@ -281,15 +282,19 @@ pub(crate) fn first_capture_begin(matched: *const c_void) -> Value {
     Value::from_nonnegative_fixnum(byte_character_index(subject, begin as usize))
 }
 
+fn single_capture_index(length: usize, index: i64) -> Option<usize> {
+    // Negative single subscripts select captures only. A capture array may
+    // include the entire match through the same negative starting position.
+    if index < 0 && index.unsigned_abs() == length as u64 {
+        return None;
+    }
+    resolve_index(length, index)
+}
+
 fn single_capture(
     matched: *const c_void, length: usize, index: i64, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
-    // Negative single subscripts select captures only. A slice may include
-    // the entire match through the same negative starting position.
-    if index < 0 && index.unsigned_abs() == length as u64 {
-        return Ok(Value::NIL);
-    }
-    match resolve_index(length, index) {
+    match single_capture_index(length, index) {
         Some(index) => capture(matched, index, native_exception),
         None => Ok(Value::NIL),
     }
@@ -355,6 +360,21 @@ pub(crate) fn lookup_capture(
     let matched = matched.to_bits() as *const c_void;
     let length = unsafe { nat_rust_match_capture_count(matched) };
     capture_key(env, matched, length, key, native_exception)
+}
+
+pub(crate) fn lookup_capture_span(
+    env: *mut c_void, matched: Value, key: Option<Value>, native_exception: *mut c_void,
+) -> RubyResult<Option<(usize, usize)>> {
+    let matched = matched.to_bits() as *const c_void;
+    let index = if let Some(key) = key {
+        let length = unsafe { nat_rust_match_capture_count(matched) };
+        let key = capture_index(env, matched, key, native_exception)?;
+        let Some(index) = single_capture_index(length, key) else { return Ok(None) };
+        index
+    } else {
+        0
+    };
+    Ok(capture_span(matched, index))
 }
 
 fn required_capture_index(

@@ -1350,14 +1350,22 @@ Value StringObject::oct(Env *env) const {
     return convert_integer(0, 8);
 }
 
-extern "C" Rust::Status nat_rust_slice_string(Env *, StringObject *, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_slice_string(Env *, StringObject *, uint64_t, uint64_t, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-Rust::Status StringObject::ref_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+static Rust::Status slice_string(Env *env, Value self, Args &&args, bool remove, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         args.ensure_argc_between(env, 1, 2);
-        return nat_rust_slice_string(env, self.as_string(), nat_llvm_pack(args[0]), nat_llvm_pack(args.at(1, Value::nil())), args.size() == 2, native_exception, payload);
+        return nat_rust_slice_string(env, self.as_string(), nat_llvm_pack(args[0]), nat_llvm_pack(args.at(1, Value::nil())), args.size() == 2, remove, native_exception, payload);
     },
         native_exception, payload);
+}
+
+Rust::Status StringObject::ref_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return slice_string(env, self, std::move(args), false, native_exception, payload);
+}
+
+Rust::Status StringObject::slice_in_place_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return slice_string(env, self, std::move(args), true, native_exception, payload);
 }
 
 /**
@@ -1468,236 +1476,6 @@ Value StringObject::bytesplice(Env *env, Args &&args) {
     uint64_t payload = 0;
     auto status = nat_rust_string_bytesplice(env, this, &args, args.size(), &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value StringObject::slice_in_place(Env *env, Value index_obj, Optional<Value> length_obj) {
-    assert_not_frozen(env);
-
-    // not sure how we'd handle a string that big anyway
-    assert(length() < NAT_INT_MAX);
-
-    if (index_obj.is_range()) {
-        RangeObject *range = index_obj.as_range();
-        auto begin_obj = range->begin();
-        auto end_obj = range->end();
-
-        // First, we're going to get the beginning from the range. If it's nil,
-        // it's going to be treated as 0. If it's not an integer, it's going to
-        // be implicitly converted.
-        nat_int_t begin;
-        if (begin_obj.is_nil()) {
-            begin = 0;
-        } else {
-            begin = IntegerMethods::convert_to_nat_int_t(env, begin_obj);
-        }
-
-        // Shortcut here before doing anything else to return an empty
-        // string if the index is right at the end of the string.
-        auto count = static_cast<nat_int_t>(char_count(env));
-        if (begin == count)
-            return StringObject::create("", m_encoding);
-
-        // Now, we're going to do some bounds checks on the beginning of the
-        // range. If it's too far outside, we'll return nil.
-        if (begin + count < 0 || begin > count)
-            return Value::nil();
-
-        // Now, if the beginning is negative, we know it's within one length of
-        // the string, so we'll add that here to make it a valid positive index.
-        if (begin < 0)
-            begin += count;
-
-        // Now we're going to convert the end into a count that we can use.
-        nat_int_t end;
-        if (end_obj.is_nil()) {
-            end = count;
-        } else {
-            end = IntegerMethods::convert_to_nat_int_t(env, end_obj);
-        }
-
-        // Now, we're going to do some bounds checks on the ending of the range.
-        // If it's too negative, we'll return an empty string.
-        if (end + count < 0)
-            return StringObject::create("", m_encoding);
-
-        // If the ending is negative, we know it's within one length of the
-        // string, so we'll add that here to make it a valid positive index.
-        if (end < 0)
-            end += count;
-
-        // After we've done the bounds checks and the negative fixes, we can
-        // include the fact that it may be inclusive or not.
-        if (!end_obj.is_nil() && !range->exclude_end())
-            end++;
-
-        // Finally, we'll delegate over to the ref_slice_range_in_place
-        // function.
-        return ref_slice_range_in_place(begin, end);
-    } else if (index_obj.is_regexp()) {
-        // If the index object is a regular expression, then we match against
-        // the regular expression and delete the matched string if it exists.
-        auto regexp = index_obj.as_regexp();
-        auto match_result = regexp->match(env, this);
-        int capture = 0;
-
-        // The second argument can be either an index into the match data's
-        // captures or the name of a group. If it's not a string, make sure
-        // we attempt to convert it into an integer _before_ we return nil
-        // if there we no match result.
-        if (length_obj && !length_obj->is_string())
-            capture = IntegerMethods::convert_to_nat_int_t(env, length_obj.value());
-
-        // If the match failed, return nil. Note that this must happen after
-        // the implicit conversion of the index argument to an integer.
-        if (match_result.is_nil())
-            return match_result;
-
-        // Handle out of bounds checks for the capture index.
-        int captures = match_result.as_match_data()->size();
-        if (capture + captures <= 0 || capture >= captures)
-            return Value::nil();
-
-        // Handle negative capture indices if necessary here.
-        if (capture < 0)
-            capture += captures;
-
-        // Check if there was a captured segment for the requested capture. If
-        // there wasn't return nil.
-        ssize_t start_byte_index = match_result.as_match_data()->beg_byte_index(capture);
-        ssize_t end_byte_index = match_result.as_match_data()->end_byte_index(capture);
-        if (start_byte_index == -1 || end_byte_index == -1)
-            return Value::nil();
-
-        // Clone out the matched string for our result first before we mutate
-        // the source string.
-        ssize_t matched_length = end_byte_index - start_byte_index;
-        Value result = StringObject::create(&m_string[start_byte_index], static_cast<size_t>(matched_length), m_encoding);
-
-        if (matched_length != 0) {
-            ssize_t byte_length = static_cast<ssize_t>(length());
-            memmove(&m_string[start_byte_index], &m_string[end_byte_index], byte_length - end_byte_index);
-            m_string.truncate(byte_length - matched_length);
-        }
-
-        return result;
-    } else if (index_obj.is_string()) {
-        // If the index object is a string, then we return the string if it is
-        // found as a substring of this string.
-        auto start_byte_index = m_string.find(index_obj.as_string()->m_string);
-
-        // If the value wasn't found, we return nil.
-        if (start_byte_index == -1)
-            return Value::nil();
-
-        // Otherwise, we remove the string and slice it out of the source.
-        auto byte_length = length();
-        auto end_byte_index = start_byte_index + index_obj.as_string()->length();
-
-        memmove(&m_string[start_byte_index], &m_string[end_byte_index], byte_length - end_byte_index);
-        m_string.truncate(byte_length - end_byte_index + start_byte_index);
-
-        return StringObject::create(index_obj.as_string()->m_string, index_obj.as_string()->m_encoding);
-    } else {
-        // First, attempt to convert the index object into an integer, and
-        // make sure it fits into a fixnum.
-        nat_int_t index = IntegerMethods::convert_to_nat_int_t(env, index_obj);
-        nat_int_t count = static_cast<nat_int_t>(char_count(env));
-
-        if (length_obj) {
-            // First, convert the length to an integer.
-            nat_int_t length = IntegerMethods::convert_to_nat_int_t(env, length_obj.value());
-
-            // Now, check that the index is within the bounds of the string. If
-            // not, then return nil.
-            if (length < 0 || index >= count || index + count < 0)
-                return Value::nil();
-
-            // Shortcut here before doing anything else to return an empty
-            // string if the index is right at the end of the string.
-            if (index == count || length == 0)
-                return StringObject::create("", m_encoding);
-
-            // If the index is negative, then we know at this point that it's
-            // only negative within one length of the string. So just make it
-            // positive here.
-            if (index < 0)
-                index += count;
-
-            nat_int_t end = index + length > count ? count : index + length;
-            return ref_slice_range_in_place(index, end);
-        }
-
-        // Now, check that the index is within the bounds of the string. If
-        // not, then return nil.
-        if (index >= count || index + count < 0)
-            return Value::nil();
-
-        // If the index is negative, then we know at this point that it's
-        // only negative within one length of the string. So just make it
-        // positive here.
-        if (index < 0)
-            index += count;
-
-        // We're going to keep track of a moving window starting at the
-        // beginning of the string. The prev_byte_index will point to the start
-        // of the last character we read, and the next_byte_index will point to
-        // the end of the last character we read.
-        size_t prev_byte_index = 0;
-        size_t next_byte_index = 0;
-        size_t char_index = 0;
-        size_t byte_length = length();
-        StringView c;
-
-        do {
-            prev_byte_index = next_byte_index;
-            c = next_char(&next_byte_index);
-            if (!c.is_empty() && char_index == (size_t)index)
-                break;
-            char_index++;
-        } while (!c.is_empty());
-
-        Value result = StringObject::create(c.clone(), m_encoding);
-        memmove(&m_string[prev_byte_index], &m_string[prev_byte_index + 1], byte_length - prev_byte_index);
-        m_string.truncate(byte_length - 1);
-        return result;
-    }
-}
-
-Value StringObject::ref_slice_range_in_place(size_t begin, size_t end) {
-    // We're going to keep track of a moving window starting at the
-    // beginning of the string. The prev_byte_index will point to the start
-    // of the last character we read, and the next_byte_index will point to
-    // the end of the last character we read.
-    size_t prev_byte_index = 0;
-    size_t next_byte_index = 0;
-    size_t start_byte_index = 0;
-    size_t char_index = 0;
-    size_t byte_length = m_string.length();
-    String result;
-    StringView c;
-
-    // This loop's responsibility is to advance the prev_byte_index and
-    // start_byte_index to the correct point that we can use them to slice
-    // and truncate the string.
-    do {
-        prev_byte_index = next_byte_index;
-        c = next_char(&next_byte_index);
-
-        if (!c.is_empty()) {
-            if (char_index >= (size_t)end) {
-                break;
-            } else if (char_index >= (size_t)begin) {
-                if (char_index == (size_t)begin)
-                    start_byte_index = prev_byte_index;
-                result.append(c.clone());
-            }
-        }
-        char_index++;
-    } while (!c.is_empty());
-
-    memmove(&m_string[0] + start_byte_index, &m_string[0] + prev_byte_index, byte_length - prev_byte_index);
-    m_string.truncate(byte_length - prev_byte_index + start_byte_index);
-    return StringObject::create(result, m_encoding);
 }
 
 size_t StringObject::byte_index_to_char_index(ArrayObject *chars, size_t byte_index) {

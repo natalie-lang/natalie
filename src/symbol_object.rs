@@ -515,7 +515,7 @@ unsafe extern "C" fn nat_rust_slice_symbol(
         let mut detail = 0;
         let status = unsafe { nat_rust_get_symbol_name(env, symbol, native_exception, &mut detail) };
         let name = read_value_outcome(status, detail)?;
-        slice_string(env, name.to_bits() as *mut c_void, index, supplied.then_some(count), native_exception)
+        slice_string(env, name.to_bits() as *mut c_void, index, supplied.then_some(count), false, native_exception)
     })();
     unsafe { write_value_outcome(result, payload) }
 }

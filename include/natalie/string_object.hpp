@@ -376,7 +376,6 @@ public:
     Value rpartition(Env *, Value);
     Value prepend(Env *, Args &&);
     static Rust::Status ref_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    Value ref_slice_range_in_place(size_t, size_t);
     Value refeq(Env *, Value, Optional<Value>, Optional<Value>);
     Value reverse(Env *);
     Value reverse_in_place(Env *);
@@ -389,7 +388,7 @@ public:
     Value scrub_in_place(Env *, Optional<Value>, Block *);
     Value setbyte(Env *, Value, Value);
     Value size(Env *) const;
-    Value slice_in_place(Env *, Value, Optional<Value>);
+    static Rust::Status slice_in_place_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value split(Env *, Optional<Value>, Optional<Value> = {}, Block * = nullptr);
     Value squeeze(Env *env, Args &&selectors);
     Value squeeze_in_place(Env *env, Args &&selectors);
