@@ -48,7 +48,6 @@ public:
     static Value sleep(Env *env, Optional<Value> length);
     static Value spawn(Env *, Args &&);
     static Rust::Status String_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Value test(Env *, Value, Value);
     static Value this_method(Env *env);
     static Rust::Status throw_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 

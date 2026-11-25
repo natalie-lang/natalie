@@ -840,6 +840,37 @@ module Kernel
   end
   module_function :open
 
+  def test(command, file)
+    command = command.to_str
+    case command[0]
+    when 'A'
+      File.stat(file).atime
+    when 'C'
+      File.stat(file).ctime
+    when 'd'
+      File.directory?(file)
+    when 'e'
+      File.exist?(file)
+    when 'f'
+      File.file?(file)
+    when 'l'
+      File.symlink?(file)
+    when 'M'
+      File.stat(file).mtime
+    when 'r'
+      File.readable?(file)
+    when 'R'
+      File.readable_real?(file)
+    when 'w'
+      File.writable?(file)
+    when 'W'
+      File.writable_real?(file)
+    else
+      raise ArgumentError, "unknown command '#{command[0]}'"
+    end
+  end
+  module_function :test
+
   def putc(char)
     $stdout.putc(char)
   end

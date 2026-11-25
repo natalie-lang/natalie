@@ -1054,7 +1054,6 @@ gen.module_function_binding('Kernel', 'sleep', 'KernelModule', 'sleep', argc: 0.
 gen.module_function_binding('Kernel', 'spawn', 'KernelModule', 'spawn', argc: 1.., pass_env: true, pass_block: false, return_type: :Value)
 gen.module_function_binding('Kernel', 'srand', 'RandomObject', 'srand', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
 gen.module_function_binding('Kernel', 'String', 'KernelModule', 'String_checked', argc: 1, pass_env: true, pass_block: false, return_type: :checked)
-gen.module_function_binding('Kernel', 'test', 'KernelModule', 'test', argc: 2, pass_env: true, pass_block: false, return_type: :Value)
 gen.module_function_binding('Kernel', 'throw', 'KernelModule', 'throw_checked', argc: 1..2, pass_env: true, pass_block: false, return_type: :checked)
 gen.static_binding_as_instance_method('Kernel', 'class', 'KernelModule', 'klass_obj_checked', argc: 0, pass_env: true, pass_block: false, return_type: :checked)
 gen.static_binding_as_instance_method('Kernel', 'define_singleton_method', 'KernelModule', 'define_singleton_method_checked', argc: 1..2, pass_env: true, pass_block: true, return_type: :checked)

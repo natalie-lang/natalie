@@ -622,36 +622,6 @@ Value KernelModule::spawn(Env *env, Args &&args) {
     return Value::integer(pid);
 }
 
-Value KernelModule::test(Env *env, Value cmd, Value file) {
-    switch (cmd.to_str(env)->string()[0]) {
-    case 'A':
-        return FileObject::stat(env, file).as_file_stat()->atime(env);
-    case 'C':
-        return FileObject::stat(env, file).as_file_stat()->ctime(env);
-    case 'd':
-        return bool_object(FileObject::is_directory(env, file));
-    case 'e':
-        return bool_object(FileObject::exist(env, file));
-    case 'f':
-        return bool_object(FileObject::is_file(env, file));
-    case 'l':
-        return bool_object(FileObject::is_symlink(env, file));
-    case 'M':
-        return FileObject::stat(env, file).as_file_stat()->mtime(env);
-    case 'r':
-        return bool_object(FileObject::is_readable(env, file));
-    case 'R':
-        return bool_object(FileObject::is_readable_real(env, file));
-    case 'w':
-        return bool_object(FileObject::is_writable(env, file));
-    case 'W':
-        return bool_object(FileObject::is_writable_real(env, file));
-    default:
-        env->raise("ArgumentError", "unknown command '{}'", cmd.to_str(env)->string()[0]);
-    }
-    NAT_UNREACHABLE();
-}
-
 Value KernelModule::this_method(Env *env) {
     auto method = env->caller()->current_method();
     if (method)
