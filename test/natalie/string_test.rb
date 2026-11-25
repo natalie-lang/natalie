@@ -3,6 +3,35 @@
 
 require_relative '../spec_helper'
 
+describe 'String#undump' do
+  it 'decodes Unicode codepoints separated by ASCII whitespace and returns UTF-8' do
+    dumped = ('"\u{41' + "\t" + '1F600}"').b
+    result = dumped.undump
+    result.should == 'A😀'
+    result.encoding.should == Encoding::UTF_8
+    '"\u{}"'.b.undump.encoding.should == Encoding::UTF_8
+  end
+
+  it 'decodes escaped hashes and preserves unrecognized escapes' do
+    '"\#\x41\q"'.undump.should == '#A\q'
+  end
+
+  it 'rejects malformed Unicode escapes and invalid codepoints' do
+    -> { '"\u12XZ"'.undump }.should raise_error(RuntimeError, 'invalid Unicode escape')
+    -> { '"\u{0000000}"'.undump }.should raise_error(RuntimeError, 'invalid Unicode escape')
+    -> { '"\u{D800}"'.undump }.should raise_error(RuntimeError, 'invalid Unicode codepoint')
+    -> { '"\u{110000}"'.undump }.should raise_error(RuntimeError, 'invalid Unicode codepoint (too large)')
+  end
+
+  it 'rejects encoding suffixes on Unicode escapes and null bytes anywhere in the dump' do
+    -> { '"\u0041".force_encoding("UTF-8")'.undump }.should raise_error(
+                 RuntimeError,
+                 'dumped string contained Unicode escape but used force_encoding',
+               )
+    -> { ('"a".force_encoding("UTF-8")' + "\0").undump }.should raise_error(RuntimeError, 'string contains null byte')
+  end
+end
+
 describe 'String quoting' do
   it 'uses the default inspect encoding and escapes incompatible characters' do
     external = Encoding.default_external

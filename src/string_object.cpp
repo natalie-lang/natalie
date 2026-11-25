@@ -2233,172 +2233,95 @@ Value StringObject::to_r(Env *env) const {
     return RationalObject::create(env, numerator, denominator);
 }
 
-Value StringObject::undump(Env *env) const {
-    assert_ascii_compatible_encoding(env);
-    if (!is_ascii_only())
-        env->raise("RuntimeError", "non-ASCII character detected");
-    auto error = [&env]() {
-        env->raise("RuntimeError", "invalid dumped string; not wrapped with '\"' nor '\"...\".force_encoding(\"...\")' form");
-    };
-    auto it = begin();
-    if (it == end() || *it != '"')
-        error();
-    it++;
-    String result;
-    while (it != end() && *it != '"') {
-        auto c = *it++;
-        if (c == '\\') {
-            if (it == end())
-                error();
-            c = *it++;
-            if (c == 'a') {
-                result.append("\a");
-            } else if (c == 'b') {
-                result.append("\b");
-            } else if (c == 't') {
-                result.append("\t");
-            } else if (c == 'n') {
-                result.append("\n");
-            } else if (c == 'v') {
-                result.append("\v");
-            } else if (c == 'f') {
-                result.append("\f");
-            } else if (c == 'r') {
-                result.append("\r");
-            } else if (c == 'e') {
-                result.append("\e");
-            } else if (c == '"') {
-                result.append("\"");
-            } else if (c == '\\') {
-                result.append("\\");
-            } else if (c == '#') {
-                if (it == end())
-                    error();
-                c = *it++;
-                if (c == '$' || c == '@' || c == '{') {
-                    result.append("#");
-                    result.append(c);
-                } else {
-                    result.append("\\#");
-                    result.append(c);
-                }
-            } else if (c == 'u') {
-                if (it == end())
-                    env->raise("RuntimeError", "invalid Unicode escape");
+// Keep these tags in sync with string_object.rs.
+enum class UndumpError : uint8_t {
+    NonAscii,
+    NullByte,
+    InvalidWrapper,
+    Unterminated,
+    InvalidEscape,
+    InvalidHex,
+    InvalidUnicode,
+    InvalidCodepoint,
+    LargeCodepoint,
+    UnicodeWithEncoding,
+};
 
-                auto utf8 = EncodingObject::get(Encoding::UTF_8);
+extern "C" Rust::Status nat_rust_undump_string(Env *, const StringObject *, std::exception_ptr *, uint64_t *) noexcept;
 
-                if (*it == '{') {
-                    it++;
-                    bool closed = false;
+extern "C" Rust::Status nat_rust_undump_incompatible_encoding(Env *env, const StringObject *string, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        string->assert_ascii_compatible_encoding(env);
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
 
-                    while (it != end() && (*it)[0] != '"') {
-                        if ((*it)[0] == '}') {
-                            it++;
-                            closed = true;
-                            break;
-                        }
-                        if ((*it)[0] == ' ') {
-                            it++;
-                            continue;
-                        }
-
-                        size_t hex_start = (*it).offset();
-                        while (it != end() && (*it)[0] != '}' && (*it)[0] != ' ' && (*it)[0] != '"')
-                            it++;
-
-                        size_t hex_len = (it != end() ? (*it).offset() : bytesize()) - hex_start;
-                        if (hex_len == 0 || hex_len > 6)
-                            env->raise("RuntimeError", "invalid Unicode escape");
-
-                        char hex_buf[7] = {};
-                        memcpy(hex_buf, c_str() + hex_start, hex_len);
-                        auto codepoint = std::strtoul(hex_buf, nullptr, 16);
-                        if (codepoint > 0x10ffff)
-                            env->raise("RuntimeError", "invalid Unicode codepoint (too large)");
-                        if (codepoint >= 0xd800 && codepoint <= 0xdfff)
-                            env->raise("RuntimeError", "invalid Unicode codepoint");
-
-                        result.append(utf8->encode_codepoint(codepoint));
-                    }
-
-                    if (!closed)
-                        env->raise("RuntimeError", "invalid Unicode escape");
-                } else {
-                    size_t hex_start = (*it).offset();
-                    for (int idx = 0; idx < 4; idx++) {
-                        if (it == end())
-                            env->raise("RuntimeError", "invalid Unicode escape");
-                        it++;
-                    }
-
-                    char hex_buf[5] = {};
-                    memcpy(hex_buf, c_str() + hex_start, 4);
-                    auto codepoint = std::strtoul(hex_buf, nullptr, 16);
-                    if (codepoint >= 0xd800 && codepoint <= 0xdfff)
-                        env->raise("RuntimeError", "invalid Unicode codepoint");
-
-                    result.append(utf8->encode_codepoint(codepoint));
-                }
-            } else if (c == 'x') {
-                if (it == end())
-                    env->raise("RuntimeError", "invalid hex escape");
-                auto c1 = *it++;
-                if (c1.length() != 1 || !is_ascii_xdigit(static_cast<unsigned char>(c1[0])))
-                    env->raise("RuntimeError", "invalid hex escape");
-                if (it == end())
-                    env->raise("RuntimeError", "invalid hex escape");
-                auto c2 = *it++;
-                if (c2.length() != 1 || !is_ascii_xdigit(static_cast<unsigned char>(c2[0])))
-                    env->raise("RuntimeError", "invalid hex escape");
-                const char hex[] = { c1[0], c2[0], 0 };
-                result.append_char(static_cast<char>(std::strtol(hex, nullptr, 0x10)));
-            } else {
-                result.append("\\");
-                result.append(c);
-            }
-        } else if (c == '\0') {
+extern "C" Rust::Status nat_rust_undump_error(Env *env, UndumpError error, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        switch (error) {
+        case UndumpError::NonAscii:
+            env->raise("RuntimeError", "non-ASCII character detected");
+        case UndumpError::NullByte:
             env->raise("RuntimeError", "string contains null byte");
-        } else {
-            result.append(c);
+        case UndumpError::InvalidWrapper:
+            env->raise("RuntimeError", "invalid dumped string; not wrapped with '\"' nor '\"...\".force_encoding(\"...\")' form");
+        case UndumpError::Unterminated:
+            env->raise("RuntimeError", "unterminated dumped string");
+        case UndumpError::InvalidEscape:
+            env->raise("RuntimeError", "invalid escape");
+        case UndumpError::InvalidHex:
+            env->raise("RuntimeError", "invalid hex escape");
+        case UndumpError::InvalidUnicode:
+            env->raise("RuntimeError", "invalid Unicode escape");
+        case UndumpError::InvalidCodepoint:
+            env->raise("RuntimeError", "invalid Unicode codepoint");
+        case UndumpError::LargeCodepoint:
+            env->raise("RuntimeError", "invalid Unicode codepoint (too large)");
+        case UndumpError::UnicodeWithEncoding:
+            env->raise("RuntimeError", "dumped string contained Unicode escape but used force_encoding");
         }
-    }
+        TM_UNREACHABLE();
+    },
+        native_exception, payload);
+}
 
-    if (it == end() || *it != '"')
-        env->raise("RuntimeError", "unterminated dumped string");
-
-    it++;
-    auto result_encoding = m_encoding;
-
-    if (it != end()) {
-        size_t suffix_start = (*it).offset();
-        const char *suffix = c_str() + suffix_start;
-        size_t suffix_len = bytesize() - suffix_start;
-
-        if (suffix_len >= 4 && memcmp(suffix, ".dup", 4) == 0) {
-            suffix += 4;
-            suffix_len -= 4;
-        }
-
-        const char *fe = ".force_encoding(\"";
-        auto fe_len = strlen(fe);
-        if (suffix_len < fe_len + 2 || memcmp(suffix, fe, fe_len) != 0)
-            error();
-
-        auto encname_ptr = suffix + fe_len;
-        auto encname_end = static_cast<const char *>(memchr(encname_ptr, '"', suffix_len - fe_len));
-        if (!encname_end || encname_end + 2 != suffix + suffix_len || encname_end[1] != ')')
-            error();
-
-        auto encname = String(encname_ptr, encname_end - encname_ptr);
-        auto enc = EncodingObject::find_encoding_by_name(env, encname);
-        if (!enc)
+extern "C" Rust::Status nat_rust_find_dump_encoding(Env *env, const char *name, size_t size, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto key = String(name, size).lowercase();
+        EncodingObject *encoding = nullptr;
+        if (key == "external")
+            encoding = EncodingObject::default_external();
+        else if (key == "internal")
+            encoding = EncodingObject::default_internal();
+        else if (key == "locale")
+            encoding = EncodingObject::locale();
+        else if (key == "filesystem")
+            encoding = EncodingObject::filesystem();
+        else
+            encoding = EncodingObject::find_encoding_by_name(env, std::move(key));
+        if (!encoding)
             env->raise("RuntimeError", "dumped string has unknown encoding name");
+        return reinterpret_cast<uintptr_t>(encoding);
+    },
+        native_exception, payload);
+}
 
-        result_encoding = enc;
-    }
+extern "C" EncodingObject *nat_rust_undump_utf8_encoding() noexcept {
+    return EncodingObject::get(Encoding::UTF_8);
+}
 
-    return StringObject::create(std::move(result), result_encoding);
+extern "C" void nat_rust_finish_undump(StringObject *result, size_t length, EncodingObject *encoding) noexcept {
+    result->truncate(length);
+    result->set_encoding(encoding);
+    result->force_validity(StringObject::Validity::Unknown);
+}
+
+Value StringObject::undump(Env *env) const {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_undump_string(env, this, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 nat_int_t StringObject::unpack_offset(Env *env, Optional<Value> offset_arg) const {

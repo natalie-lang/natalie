@@ -3312,6 +3312,291 @@ fn escape_control(codepoint: u32) -> Option<u8> {
     }
 }
 
+pub(crate) fn hex_digit(byte: u8) -> Option<u32> {
+    match byte.to_ascii_lowercase() {
+        b'0'..=b'9' => Some(u32::from(byte.wrapping_sub(b'0'))),
+        byte @ b'a'..=b'f' => Some(u32::from(byte.wrapping_sub(b'a').wrapping_add(10))),
+        _ => None,
+    }
+}
+
+// The caller has room for the encoded character. Keeping this encoder here
+// avoids bringing the panic path of char::encode_utf8 into the object-only build.
+pub(crate) unsafe fn write_utf8_character(character: char, output: *mut u8) -> usize {
+    let codepoint = character as u32;
+    let continuation = |bits| 0x80 | (bits as u8 & 0x3f);
+    unsafe {
+        if codepoint < 0x80 {
+            output.write(codepoint as u8);
+            1
+        } else if codepoint < 0x800 {
+            output.write(0xc0 | (codepoint >> 6) as u8);
+            output.add(1).write(continuation(codepoint));
+            2
+        } else if codepoint < 0x10000 {
+            output.write(0xe0 | (codepoint >> 12) as u8);
+            output.add(1).write(continuation(codepoint >> 6));
+            output.add(2).write(continuation(codepoint));
+            3
+        } else {
+            output.write(0xf0 | (codepoint >> 18) as u8);
+            output.add(1).write(continuation(codepoint >> 12));
+            output.add(2).write(continuation(codepoint >> 6));
+            output.add(3).write(continuation(codepoint));
+            4
+        }
+    }
+}
+
+// Keep these tags in sync with string_object.cpp.
+#[repr(u8)]
+#[derive(Clone, Copy)]
+enum UndumpError {
+    NonAscii,
+    NullByte,
+    InvalidWrapper,
+    Unterminated,
+    InvalidEscape,
+    InvalidHex,
+    InvalidUnicode,
+    InvalidCodepoint,
+    LargeCodepoint,
+    UnicodeWithEncoding,
+}
+
+extern "C" {
+    fn nat_rust_undump_incompatible_encoding(
+        env: *mut c_void, string: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_undump_error(
+        env: *mut c_void, error: UndumpError, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_find_dump_encoding(
+        env: *mut c_void, name: *const u8, size: usize, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_undump_utf8_encoding() -> *mut c_void;
+    fn nat_rust_finish_undump(result: *mut c_void, length: usize, encoding: *mut c_void);
+}
+
+struct DumpReader {
+    bytes: *const u8,
+    length: usize,
+    offset: usize,
+}
+
+impl DumpReader {
+    fn peek(&self) -> Option<u8> {
+        (self.offset < self.length).then(|| unsafe { self.bytes.add(self.offset).read() })
+    }
+
+    fn next(&mut self) -> Option<u8> {
+        let byte = self.peek()?;
+        self.offset = self.offset.wrapping_add(1);
+        Some(byte)
+    }
+
+    fn consume(&mut self, prefix: &[u8]) -> bool {
+        if prefix.len() > self.length.wrapping_sub(self.offset) {
+            return false;
+        }
+        let matched = unsafe { memcmp(self.bytes.add(self.offset).cast(), prefix.as_ptr().cast(), prefix.len()) == 0 };
+        if matched {
+            self.offset = self.offset.wrapping_add(prefix.len());
+        }
+        matched
+    }
+
+    fn fixed_hex(&mut self, width: usize, error: UndumpError) -> Result<u32, UndumpError> {
+        let mut value = 0;
+        let mut index = 0;
+        while index < width {
+            let digit = self.next().and_then(hex_digit).ok_or(error)?;
+            value = (value << 4) | digit;
+            index = index.wrapping_add(1);
+        }
+        Ok(value)
+    }
+
+    fn suffix(&mut self, unicode: bool) -> Result<Option<(usize, usize)>, UndumpError> {
+        if self.offset == self.length {
+            return Ok(None);
+        }
+        self.consume(b".dup");
+        if !self.consume(b".force_encoding(\"") || self.offset == self.length {
+            return Err(UndumpError::InvalidWrapper);
+        }
+        if unicode {
+            return Err(UndumpError::UnicodeWithEncoding);
+        }
+        let start = self.offset;
+        while let Some(byte) = self.next() {
+            if byte == b'"' {
+                let width = self.offset.wrapping_sub(start).wrapping_sub(1);
+                if self.next() != Some(b')') || self.offset != self.length {
+                    break;
+                }
+                return Ok(Some((start, width)));
+            }
+        }
+        Err(UndumpError::InvalidWrapper)
+    }
+}
+
+struct UndumpedBytes {
+    bytes: *mut u8,
+    length: usize,
+}
+
+impl UndumpedBytes {
+    fn push(&mut self, byte: u8) {
+        unsafe { self.bytes.add(self.length).write(byte) };
+        self.length = self.length.wrapping_add(1);
+    }
+
+    fn push_codepoint(&mut self, codepoint: u32) -> Result<(), UndumpError> {
+        if codepoint > 0x10FFFF {
+            return Err(UndumpError::LargeCodepoint);
+        }
+        let character = char::from_u32(codepoint).ok_or(UndumpError::InvalidCodepoint)?;
+        let width = unsafe { write_utf8_character(character, self.bytes.add(self.length)) };
+        self.length = self.length.wrapping_add(width);
+        Ok(())
+    }
+}
+
+fn dump_whitespace(byte: u8) -> bool {
+    byte.is_ascii_whitespace() || byte == b'\x0b'
+}
+
+fn undump_unicode(reader: &mut DumpReader, output: &mut UndumpedBytes) -> Result<(), UndumpError> {
+    if !reader.consume(b"{") {
+        return output.push_codepoint(reader.fixed_hex(4, UndumpError::InvalidUnicode)?);
+    }
+    loop {
+        while reader.peek().is_some_and(dump_whitespace) {
+            reader.next();
+        }
+        if reader.consume(b"}") {
+            return Ok(());
+        }
+        let mut value = 0;
+        let mut digits = 0u8;
+        while let Some(digit) = reader.peek().and_then(hex_digit) {
+            if digits == 6 {
+                return Err(UndumpError::InvalidUnicode);
+            }
+            value = (value << 4) | digit;
+            digits = digits.wrapping_add(1);
+            reader.next();
+        }
+        if digits == 0 {
+            return Err(UndumpError::InvalidUnicode);
+        }
+        output.push_codepoint(value)?;
+    }
+}
+
+struct ParsedDump {
+    length: usize,
+    unicode: bool,
+    encoding_name: Option<(usize, usize)>,
+}
+
+// The native caller supplies an output buffer as long as the ASCII input.
+// Every decoded escape consumes at least as many bytes as it emits.
+fn parse_dump(reader: &mut DumpReader, output: *mut u8) -> Result<ParsedDump, UndumpError> {
+    let mut unicode = false;
+    let mut output = UndumpedBytes { bytes: output, length: 0 };
+    loop {
+        match reader.next().ok_or(UndumpError::Unterminated)? {
+            b'"' => break,
+            b'\\' => match reader.next().ok_or(UndumpError::InvalidEscape)? {
+                b'a' => output.push(7),
+                b'b' => output.push(8),
+                b't' => output.push(9),
+                b'n' => output.push(10),
+                b'v' => output.push(11),
+                b'f' => output.push(12),
+                b'r' => output.push(13),
+                b'e' => output.push(27),
+                byte @ (b'"' | b'\\' | b'#') => output.push(byte),
+                b'x' => output.push(reader.fixed_hex(2, UndumpError::InvalidHex)? as u8),
+                b'u' => {
+                    undump_unicode(reader, &mut output)?;
+                    unicode = true;
+                }
+                byte => {
+                    output.push(b'\\');
+                    output.push(byte);
+                }
+            },
+            byte => output.push(byte),
+        }
+    }
+    let encoding_name = reader.suffix(unicode)?;
+    Ok(ParsedDump { length: output.length, unicode, encoding_name })
+}
+
+fn check_dump_bytes(source: *mut c_void, length: usize) -> Result<(), UndumpError> {
+    let bytes = unsafe { nat_rust_string_bytes(source) };
+    let mut index = 0;
+    let mut null = false;
+    while index < length {
+        let byte = unsafe { bytes.add(index).read() };
+        if !byte.is_ascii() {
+            return Err(UndumpError::NonAscii);
+        }
+        null |= byte == 0;
+        index = index.wrapping_add(1);
+    }
+    if null { Err(UndumpError::NullByte) } else { Ok(()) }
+}
+
+fn undump_error(env: *mut c_void, error: UndumpError, native_exception: *mut c_void) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_undump_error(env, error, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+/// # Safety
+///
+/// The environment and input must be live across allocation, and both
+/// outcome slots must be writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_undump_string(
+    env: *mut c_void, source: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut detail = 0;
+        let status = unsafe { nat_rust_undump_incompatible_encoding(env, source, native_exception, &mut detail) };
+        read_outcome(status, detail)?;
+        let length = unsafe { nat_rust_string_length(source) };
+        if let Err(error) = check_dump_bytes(source, length) {
+            return undump_error(env, error, native_exception);
+        }
+        if length < 2 || unsafe { nat_rust_string_bytes(source).read() } != b'"' {
+            return undump_error(env, UndumpError::InvalidWrapper, native_exception);
+        }
+        let mut encoding = unsafe { nat_rust_string_encoding(source) };
+        let (result, output) = allocate_sized_string(length, encoding, native_exception)?;
+        let mut reader = DumpReader { bytes: unsafe { nat_rust_string_bytes(source) }, length, offset: 1 };
+        let parsed = match parse_dump(&mut reader, output) {
+            Ok(parsed) => parsed,
+            Err(error) => return undump_error(env, error, native_exception),
+        };
+        if let Some((start, size)) = parsed.encoding_name {
+            let name = unsafe { nat_rust_string_bytes(source).add(start) };
+            let status = unsafe { nat_rust_find_dump_encoding(env, name, size, native_exception, &mut detail) };
+            encoding = read_outcome(status, detail)? as *mut c_void;
+        } else if parsed.unicode {
+            encoding = unsafe { nat_rust_undump_utf8_encoding() };
+        }
+        unsafe { nat_rust_finish_undump(result.to_bits() as *mut c_void, parsed.length, encoding) };
+        Ok(result)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
 fn quote_next(source: *mut c_void, offset: &mut usize, length: usize, decode: bool, ascii_compatible: bool) -> Option<u32> {
     if *offset >= length {
         return None;

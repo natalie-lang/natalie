@@ -5,7 +5,7 @@ use crate::{
     hash_object::{create_hash, store_pair},
     match_data_object::{first_capture_begin, lookup_capture},
     object::nat_rust_value_is_frozen,
-    string_object::{coerce_string_index, regexp_start_byte}, write_outcome, write_value_outcome,
+    string_object::{coerce_string_index, hex_digit, regexp_start_byte, write_utf8_character}, write_outcome, write_value_outcome,
     Block, RubyResult, Status, Value,
 };
 use core::ffi::{c_char, c_int, c_uint, c_void};
@@ -58,28 +58,8 @@ impl PatternOutput {
             return;
         }
 
-        // The object-only build does not link the failure path of encode_utf8.
-        let codepoint = character as u32;
-        let continuation = |bits| 0x80 | (bits as u8 & 0x3f);
-        if codepoint < 0x800 {
-            self.push(0xc0 | (codepoint >> 6) as u8);
-        } else if codepoint < 0x10000 {
-            self.push(0xe0 | (codepoint >> 12) as u8);
-            self.push(continuation(codepoint >> 6));
-        } else {
-            self.push(0xf0 | (codepoint >> 18) as u8);
-            self.push(continuation(codepoint >> 12));
-            self.push(continuation(codepoint >> 6));
-        }
-        self.push(continuation(codepoint));
-    }
-}
-
-fn hex_digit(byte: u8) -> Option<u32> {
-    match byte.to_ascii_lowercase() {
-        b'0'..=b'9' => Some(u32::from(byte.wrapping_sub(b'0'))),
-        byte @ b'a'..=b'f' => Some(u32::from(byte.wrapping_sub(b'a').wrapping_add(10))),
-        _ => None,
+        let width = unsafe { write_utf8_character(character, self.0) };
+        self.0 = unsafe { self.0.add(width) };
     }
 }
 
