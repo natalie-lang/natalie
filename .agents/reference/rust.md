@@ -393,8 +393,9 @@ boundary.
   native encoding objects still decode each character.
 - Rust drives `Regexp#match`, `Regexp#match?`, and shared byte-offset
   matching. It orders coercion and validation, publishes match state, and
-  yields MatchData through the checked block path. The native bridge runs
-  Onigmo and owns the region until a MatchData object takes it.
+  yields MatchData through the checked block path. Rust calls Onigmo,
+  manages temporary engines and search regions, and transfers regions to
+  MatchData after successful allocation.
 - Regexp keeps its compiled Onigmo engine, frozen pattern snapshot, and
   options in inline Rust storage. Its state is installed after compilation
   succeeds. Rust traces the pattern and releases the compiled engine.

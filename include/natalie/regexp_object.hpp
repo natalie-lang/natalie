@@ -31,6 +31,8 @@ enum RegexOpts {
 #undef REGEX_OPTS_ENUM_VALUES
 };
 
+extern "C" const void *nat_rust_regexp_state(const RegexpObject *) noexcept;
+
 class RegexpObject : public Object {
 public:
     static RegexpObject *create() {
@@ -155,6 +157,7 @@ private:
     RegexpObject(Env *, const String, int = 0, EncodingObject * = nullptr);
 
     friend MatchDataObject;
+    friend const void *nat_rust_regexp_state(const RegexpObject *) noexcept;
 
     regex_t *compiled() const;
 

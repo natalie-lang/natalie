@@ -2,8 +2,6 @@
 #include "natalie/llvm_runtime.hpp"
 #include "natalie/rust_runtime.hpp"
 
-#include <memory>
-
 namespace Natalie {
 
 extern "C" void nat_rust_init_regexp(void *) noexcept;
@@ -430,29 +428,22 @@ extern "C" Rust::Status nat_rust_regexp_match_input(Env *env, uint64_t subject, 
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_regexp_search(Env *env, uint64_t pattern, StringObject *string, size_t offset, bool reverse, bool capture, bool *failed_search, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+extern "C" const void *nat_rust_regexp_state(const RegexpObject *regexp) noexcept {
+    return regexp->m_data;
+}
+
+extern "C" Rust::Status nat_rust_regexp_match_result(RegexpObject *regexp, const StringObject *string, OnigRegion *region, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
-        auto regexp = nat_llvm_unpack(pattern).as_regexp();
-        regexp->assert_initialized(env);
-        auto free_region = [](OnigRegion *region) { onig_region_free(region, true); };
-        std::unique_ptr<OnigRegion, decltype(free_region)> region(capture ? onig_region_new() : nullptr, free_region);
-        if (capture && !region)
-            throw std::bad_alloc {};
-        auto result = regexp->search(env, string, offset, region.get(), ONIG_OPTION_NONE, reverse);
-        if (result == ONIG_MISMATCH)
-            return nat_llvm_pack(capture ? Value::nil() : Value::False());
-        if (result < 0) {
-            if (failed_search)
-                *failed_search = true;
-            OnigUChar message[ONIG_MAX_ERROR_MESSAGE_LEN];
-            onig_error_code_to_str(message, result);
-            env->raise("RuntimeError", reinterpret_cast<char *>(message));
-        }
-        if (!capture)
-            return nat_llvm_pack(Value::True());
-        auto match = MatchDataObject::create(region.get(), string, regexp);
-        region.release();
-        return nat_llvm_pack(match);
+        return nat_llvm_pack(MatchDataObject::create(region, string, regexp));
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_regexp_search_error(Env *env, ssize_t error, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&]() -> Rust::Status {
+        OnigUChar message[ONIG_MAX_ERROR_MESSAGE_LEN];
+        onig_error_code_to_str(message, error);
+        env->raise("RuntimeError", reinterpret_cast<char *>(message));
     },
         native_exception, payload);
 }
@@ -532,20 +523,13 @@ Value RegexpObject::hash(Env *env) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-long RegexpObject::search(Env *env, const StringObject *string_obj, long start, OnigRegion *region, OnigOptionType options, bool reverse) {
-    auto string = string_obj->string();
-    const unsigned char *unsigned_str = (unsigned char *)string.c_str();
-    const unsigned char *char_end = unsigned_str + string.size();
-    const unsigned char *char_start = unsigned_str + start;
-    const unsigned char *char_range = reverse ? unsigned_str : char_end;
+extern "C" Rust::Status nat_rust_regexp_search_region(Env *, const RegexpObject *, const void *, const StringObject *, ssize_t, OnigRegion *, OnigOptionType, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-    if (!is_fixed_encoding() && string_obj->encoding() != encoding()) {
-        RegexpObject temp_regexp;
-        temp_regexp.initialize_internal(env, pattern(), this->options() | RegexOpts::FixedEncoding);
-        return onig_search(temp_regexp.compiled(), unsigned_str, char_end, char_start, char_range, region, options);
-    }
-
-    return onig_search(compiled(), unsigned_str, char_end, char_start, char_range, region, options);
+long RegexpObject::search(Env *env, const StringObject *string, long start, OnigRegion *region, OnigOptionType options, bool reverse) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    const auto status = nat_rust_regexp_search_region(env, this, m_data, string, start, region, options, reverse, &native_exception, &payload);
+    return static_cast<long>(Rust::unwrap(status, payload, native_exception));
 }
 
 Value RegexpObject::source(Env *env) const {

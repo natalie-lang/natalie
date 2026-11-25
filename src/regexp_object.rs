@@ -5,7 +5,7 @@ use crate::{
     string_object::{coerce_string_index, regexp_start_byte}, write_outcome, write_value_outcome,
     Block, RubyResult, Status, Value,
 };
-use core::ffi::{c_char, c_int, c_void};
+use core::ffi::{c_char, c_int, c_uint, c_void};
 use core::ptr::null_mut;
 
 // Keep these tags in sync with regexp_object.cpp.
@@ -249,6 +249,12 @@ struct RegexpState {
 const _: () = assert!(core::mem::size_of::<RegexpState>() == 24);
 const _: () = assert!(core::mem::align_of::<RegexpState>() == 8);
 
+impl RegexpState {
+    fn empty() -> Self {
+        Self { compiled: null_mut(), pattern: core::ptr::null(), options: -1 }
+    }
+}
+
 impl Drop for RegexpState {
     fn drop(&mut self) {
         if !self.compiled.is_null() {
@@ -259,7 +265,7 @@ impl Drop for RegexpState {
 
 #[no_mangle]
 unsafe extern "C" fn nat_rust_init_regexp(state: *mut RegexpState) {
-    unsafe { state.write(RegexpState { compiled: null_mut(), pattern: core::ptr::null(), options: -1 }) };
+    unsafe { state.write(RegexpState::empty()) };
 }
 
 /// # Safety
@@ -754,12 +760,131 @@ unsafe extern "C" fn nat_rust_render_regexp(
     unsafe { write_value_outcome(outcome, payload) }
 }
 
+// Keep the mismatch code in sync with onigmo.h.
+const MISMATCH: isize = -1;
+
+fn search_region(
+    env: *mut c_void, owner: *const c_void, state: *const RegexpState, string: *mut c_void,
+    offset: usize, region: *mut c_void, options: c_uint, reverse: bool, native_exception: *mut c_void,
+) -> RubyResult<isize> {
+    let (compiled, pattern, flags) = unsafe { ((*state).compiled, (*state).pattern, (*state).options) };
+    if compiled.is_null() {
+        return pattern_error(env, null_mut(), PatternError::Uninitialized, native_exception);
+    }
+    let length = unsafe { nat_rust_string_length(string) };
+    if offset > length {
+        return Ok(MISMATCH);
+    }
+    // Search a stable copy of the subject bytes. Onigmo retains pointers
+    // into the input for the duration of the search.
+    let subject = PatternBuffer::new(length, 1, 1)
+        .or_else(|error| pattern_error(env, pattern.cast_mut(), error, native_exception))?;
+    unsafe {
+        memcpy(subject.start.cast(), nat_rust_string_bytes(string).cast(), length);
+        subject.start.add(length).write(0);
+    }
+    let mut temporary = RegexpState::empty();
+    let compiled = if flags & FIXED_ENCODING == 0
+        && unsafe { nat_rust_string_encoding(string) != nat_rust_regexp_encoding(owner) }
+    {
+        let mut detail = 0;
+        let status = unsafe {
+            nat_rust_compile_regexp(
+                &mut temporary, env, pattern.cast_mut(), flags | FIXED_ENCODING,
+                null_mut(), native_exception, &mut detail,
+            )
+        };
+        read_outcome(status, detail)?;
+        temporary.compiled
+    } else {
+        compiled
+    };
+    let bytes = subject.start.cast_const();
+    let end = unsafe { bytes.add(length) };
+    let start = unsafe { bytes.add(offset) };
+    let range = if reverse { bytes } else { end };
+    let result = unsafe { onig_search(compiled, bytes, end, start, range, region, options) };
+    core::hint::black_box(owner);
+    Ok(result)
+}
+
+/// # Safety
+///
+/// The owner and state refer to a live regexp, string is live, and region
+/// is null or writable Onigmo region storage.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_regexp_search_region(
+    env: *mut c_void, owner: *const c_void, state: *const RegexpState, string: *mut c_void,
+    offset: isize, region: *mut c_void, options: c_uint, reverse: bool, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = if offset < 0 {
+        Ok(MISMATCH)
+    } else {
+        search_region(env, owner, state, string, offset as usize, region, options, reverse, native_exception)
+    };
+    unsafe { write_outcome(outcome.map(|result| result as u64), payload) }
+}
+
+struct SearchRegion(*mut c_void);
+
+impl Drop for SearchRegion {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe { onig_region_free(self.0, 1) };
+        }
+    }
+}
+
+fn search_match(
+    env: *mut c_void, pattern: Value, string: *mut c_void, offset: usize, reverse: bool,
+    capture: bool, failed_search: &mut bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let owner = pattern.to_bits() as *mut c_void;
+    let state = unsafe { nat_rust_regexp_state(owner) };
+    let mut region = SearchRegion(if capture { unsafe { onig_region_new() } } else { null_mut() });
+    if capture && region.0.is_null() {
+        return pattern_error(env, null_mut(), PatternError::OutOfMemory, native_exception);
+    }
+    let search = search_region(env, owner, state, string, offset, region.0, 0, reverse, native_exception)?;
+    if search == MISMATCH {
+        return Ok(if capture { Value::NIL } else { Value::from_bool(false) });
+    }
+    let mut detail = 0;
+    if search < 0 {
+        *failed_search = true;
+        let status = unsafe { nat_rust_regexp_search_error(env, search, native_exception, &mut detail) };
+        return read_value_outcome(status, detail);
+    }
+    if !capture {
+        return Ok(Value::from_bool(true));
+    }
+    let status = unsafe { nat_rust_regexp_match_result(owner, string, region.0, native_exception, &mut detail) };
+    let matched = read_value_outcome(status, detail)?;
+    region.0 = null_mut(); // MatchData owns the region after successful construction.
+    Ok(matched)
+}
+
 extern "C" {
     fn abort() -> !;
     fn malloc(size: usize) -> *mut c_void;
     fn free(address: *mut c_void);
     fn memcmp(left: *const c_void, right: *const c_void, length: usize) -> c_int;
+    fn memcpy(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
     fn onig_free(compiled: *mut c_void);
+    fn onig_search(
+        regexp: *mut c_void, bytes: *const u8, end: *const u8, start: *const u8, range: *const u8,
+        region: *mut c_void, options: c_uint,
+    ) -> isize;
+    fn onig_region_new() -> *mut c_void;
+    fn onig_region_free(region: *mut c_void, free_self: c_int);
+    fn nat_rust_regexp_state(owner: *const c_void) -> *const RegexpState;
+    fn nat_rust_regexp_match_result(
+        owner: *mut c_void, string: *mut c_void, region: *mut c_void,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_regexp_search_error(
+        env: *mut c_void, error: isize, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
     fn onig_number_of_names(compiled: *const c_void) -> c_int;
     fn onig_foreach_name(
         compiled: *mut c_void,
@@ -808,22 +933,14 @@ extern "C" {
     fn nat_rust_check_string_encoding(
         env: *mut c_void, string: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_regexp_search(
-        env: *mut c_void, pattern: Value, string: *mut c_void, offset: usize, reverse: bool,
-        capture: bool, failed_search: *mut bool, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 pub(crate) fn match_at_byte_offset(
     env: *mut c_void, caller: *mut c_void, pattern: Value, string: *mut c_void,
     offset: usize, reverse: bool, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
-    let mut detail = 0;
     let mut failed_search = false;
-    let status = unsafe {
-        nat_rust_regexp_search(env, pattern, string, offset, reverse, true, &mut failed_search, native_exception, &mut detail)
-    };
-    let result = read_value_outcome(status, detail);
+    let result = search_match(env, pattern, string, offset, reverse, true, &mut failed_search, native_exception);
     if let Ok(matched) = result {
         unsafe { nat_rust_env_set_last_match(caller, matched) };
     } else if failed_search {
@@ -875,10 +992,7 @@ unsafe extern "C" fn nat_rust_regexp_match(
         let status = unsafe { nat_rust_check_string_encoding(env, string, native_exception, &mut detail) };
         read_outcome(status, detail)?;
         if predicate {
-            let status = unsafe {
-                nat_rust_regexp_search(env, pattern, string, offset, false, false, null_mut(), native_exception, &mut detail)
-            };
-            return read_value_outcome(status, detail);
+            return search_match(env, pattern, string, offset, false, false, &mut false, native_exception);
         }
 
         let result = match_at_byte_offset(env, caller, pattern, string, offset, false, native_exception)?;
