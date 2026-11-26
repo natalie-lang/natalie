@@ -162,6 +162,13 @@ method from Rust would set them in the wrong frame (see `Symbol#start_with?`).
 against them to detect the default implementation; convert them together
 with that check.
 
+Array methods that touch storage directly (`first`, `last`, `push`, `insert`,
+`pop`, `shift`, `rotate`, `compact`, `clear`, ...) live in `array_object.rs`.
+They take the storage pointer from an `ArrayHandle`, hold a `GcLock` around
+each storage call, and convert indices with `nat_rust_array_index_to_i64` so
+bignums that fit in 64 bits still work. Index errors format the index as
+text, since `i64::MIN` isn't a fixnum.
+
 Binding conversion progress is tracked by counting `gen.rust_binding` lines
 against the remaining `gen.binding`/`static_binding_*` lines in
 `binding_gen.rb`. Classes whose storage still lives in C++ (Hash's key list,
