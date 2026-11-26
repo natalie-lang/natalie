@@ -182,8 +182,11 @@ Value Etc_systmpdir(Env *env, Value, Args &&args, Block *) {
 #ifdef __APPLE__
     // https://forums.developer.apple.com/forums/thread/71382
     char buf[PATH_MAX + 1];
+    // confstr counts the terminating NUL in its result.
     const auto len = confstr(_CS_DARWIN_USER_TEMP_DIR, buf, PATH_MAX);
-    return StringObject::create(buf, len, Encoding::ASCII_8BIT);
+    if (len == 0)
+        return StringObject::create("/tmp", Encoding::ASCII_8BIT);
+    return StringObject::create(buf, len - 1, Encoding::ASCII_8BIT);
 #else
     return StringObject::create("/tmp", Encoding::ASCII_8BIT);
 #endif
