@@ -27,39 +27,12 @@ static bool exception_argument_to_bool(Env *env, Optional<Value> exception_arg) 
     return exception.is_true();
 }
 
-static bool numeric_exception_option(Env *env, const Args &args) {
-    auto *exception_key = "exception"_s;
-    args.check_keyword_args(env, {}, { exception_key }, Args::KeywordRestType::None);
-    auto *keywords = args.keyword_hash();
-    return exception_argument_to_bool(env, keywords ? keywords->get(env, exception_key) : Optional<Value> {});
-}
-
 // Keep these tags in sync with kernel_module.rs.
 enum class CollectionConversion : uint8_t { Array,
     Hash,
     String };
 
 extern "C" Rust::Status nat_rust_kernel_convert_collection(Env *, uint64_t, CollectionConversion, std::exception_ptr *, uint64_t *) noexcept;
-
-static Rust::Status collection_conversion_checked(Env *env, const Args &args, CollectionConversion conversion, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 1);
-        return nat_rust_kernel_convert_collection(env, nat_llvm_pack(args.at(0)), conversion, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status KernelModule::Array_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return collection_conversion_checked(env, args, CollectionConversion::Array, native_exception, payload);
-}
-
-Rust::Status KernelModule::Hash_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return collection_conversion_checked(env, args, CollectionConversion::Hash, native_exception, payload);
-}
-
-Rust::Status KernelModule::String_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return collection_conversion_checked(env, args, CollectionConversion::String, native_exception, payload);
-}
 
 // Keep these tags in sync with KernelExit in kernel_module.rs.
 enum class KernelExit : uint8_t {
@@ -69,28 +42,6 @@ enum class KernelExit : uint8_t {
 };
 
 extern "C" Rust::Status nat_rust_kernel_exit(Env *, KernelExit, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
-
-static Rust::Status kernel_exit_checked(Env *env, Args &args, KernelExit operation, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 0, 1);
-        auto has_argument = args.size() == 1;
-        auto argument = has_argument ? args[0] : Value::nil();
-        return nat_rust_kernel_exit(env, operation, nat_llvm_pack(argument), has_argument, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status KernelModule::abort_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return kernel_exit_checked(env, args, KernelExit::Abort, native_exception, payload);
-}
-
-Rust::Status KernelModule::exit_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return kernel_exit_checked(env, args, KernelExit::Exit, native_exception, payload);
-}
-
-Rust::Status KernelModule::exit_bang_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return kernel_exit_checked(env, args, KernelExit::ExitBang, native_exception, payload);
-}
 
 Value KernelModule::at_exit(Env *env, Block *block) {
     ArrayObject *at_exit_handlers = env->global_get("$NAT_at_exit_handlers"_s).as_array();
@@ -137,25 +88,6 @@ extern "C" Rust::Status nat_rust_kernel_integer(Env *, uint64_t, uint64_t, bool,
 
 using NumericPairConversion = decltype(&nat_rust_kernel_complex);
 
-static Rust::Status numeric_pair_checked(Env *env, const Args &args, NumericPairConversion convert, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 1, 2, true);
-        auto raise = numeric_exception_option(env, args);
-        auto has_imaginary = args.size(false) == 2;
-        auto imaginary = has_imaginary ? args[1] : Value::nil();
-        return convert(env, nat_llvm_pack(args[0]), nat_llvm_pack(imaginary), has_imaginary, raise, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status KernelModule::Complex_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return numeric_pair_checked(env, args, nat_rust_kernel_complex, native_exception, payload);
-}
-
-Rust::Status KernelModule::Rational_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return numeric_pair_checked(env, args, nat_rust_kernel_rational, native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_is_numeric_instance(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         auto numeric = GlobalEnv::the()->Object()->const_get(env, "Numeric"_s);
@@ -201,10 +133,6 @@ Value KernelModule::cur_callee(Env *env) {
         return SymbolObject::intern(method->name());
 
     return Value::nil();
-}
-
-Rust::Status KernelModule::Integer_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return numeric_pair_checked(env, args, nat_rust_kernel_integer, native_exception, payload);
 }
 
 Value KernelModule::Integer(Env *env, Value value, Optional<Value> base, Optional<Value> exception) {
@@ -271,15 +199,6 @@ extern "C" Rust::Status nat_rust_integer_conversion_error(Env *env, IntegerConve
 
 extern "C" Rust::Status nat_rust_kernel_float(Env *, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-Rust::Status KernelModule::Float_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 1, true);
-        auto raise = numeric_exception_option(env, args);
-        return nat_rust_kernel_float(env, nat_llvm_pack(args[0]), raise, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
 Value KernelModule::Float(Env *env, Value value, bool exception) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
@@ -338,18 +257,6 @@ enum class KernelOutput : uint8_t {
 };
 
 extern "C" Rust::Status nat_rust_kernel_output(Env *, KernelOutput, const Args *, std::exception_ptr *, uint64_t *) noexcept;
-
-Rust::Status KernelModule::p_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return nat_rust_kernel_output(env, KernelOutput::P, &args, native_exception, payload);
-}
-
-Rust::Status KernelModule::print_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return nat_rust_kernel_output(env, KernelOutput::Print, &args, native_exception, payload);
-}
-
-Rust::Status KernelModule::puts_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return nat_rust_kernel_output(env, KernelOutput::Puts, &args, native_exception, payload);
-}
 
 Value KernelModule::proc(Env *env, Block *block) {
     if (block)
@@ -450,36 +357,6 @@ extern "C" Rust::Status nat_rust_kernel_object_operation(Env *, KernelObjectOper
 
 extern "C" Rust::Status nat_rust_initialize_copy_class_error(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status { env->raise("TypeError", "initialize_copy should take same class object"); }, native_exception, payload);
-}
-
-static Rust::Status kernel_object_checked(Env *env, Value self, Args &args, KernelObjectOperation operation, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        switch (operation) {
-        case KernelObjectOperation::Class:
-            args.ensure_argc_is(env, 0);
-            break;
-        case KernelObjectOperation::Extend:
-            args.ensure_argc_at_least(env, 1);
-            break;
-        case KernelObjectOperation::InitializeCopy:
-            args.ensure_argc_is(env, 1);
-            break;
-        }
-        return nat_rust_kernel_object_operation(env, operation, nat_llvm_pack(self), &args, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status KernelModule::klass_obj_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return kernel_object_checked(env, self, args, KernelObjectOperation::Class, native_exception, payload);
-}
-
-Rust::Status KernelModule::extend_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return kernel_object_checked(env, self, args, KernelObjectOperation::Extend, native_exception, payload);
-}
-
-Rust::Status KernelModule::initialize_copy_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return kernel_object_checked(env, self, args, KernelObjectOperation::InitializeCopy, native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_singleton_method_body_error(Env *env, uint64_t source, bool supplied, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -659,24 +536,8 @@ extern "C" Rust::Status nat_rust_stop_iteration_result(Env *env, uint64_t except
 extern "C" Rust::Status nat_rust_kernel_loop(Env *, uint64_t receiver, Block *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_kernel_tap(Env *, uint64_t receiver, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
-Rust::Status KernelModule::loop_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 0);
-        return nat_rust_kernel_loop(env, nat_llvm_pack(self), block, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_tap_missing_block(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status { env->raise("LocalJumpError", "no block given (yield)"); }, native_exception, payload);
-}
-
-Rust::Status KernelModule::tap_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 0);
-        return nat_rust_kernel_tap(env, nat_llvm_pack(self), block, native_exception, payload);
-    },
-        native_exception, payload);
 }
 
 Value KernelModule::method(Env *env, Value self, Value name) {

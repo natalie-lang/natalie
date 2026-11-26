@@ -1271,3 +1271,88 @@ crate::rust_method::rust_method!(nat_rust_kernel_sleep, |env, _, args, _, _, ne|
     kernel_sleep(env, if args.len() > 0 { Some(args.get(0)) } else { None }, ne)
 });
 crate::rust_method::rust_method!(nat_rust_kernel_dir, |env, _, _, _, _, ne| kernel_dir(env, ne));
+
+fn kernel_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = call(&mut detail);
+    read_value_outcome(status, detail)
+}
+
+// The `exception:` keyword of Integer(), Float(), Rational(), and Complex():
+// true unless given, and only true or false.
+fn exception_option(env: *mut c_void, keywords: &crate::rust_method::Keywords, ne: *mut c_void) -> RubyResult<bool> {
+    let Some(value) = keywords.get(0) else { return Ok(true) };
+    if value.to_bits() == Value::from_bool(true).to_bits() {
+        return Ok(true);
+    }
+    if value.to_bits() == Value::from_bool(false).to_bits() {
+        return Ok(false);
+    }
+    let message = crate::format_start(c"expected true or false as exception: ", ne)?;
+    send_with_arguments(env, message, c"<<", &[send_with_arguments(env, value, c"inspect", &[], ne)?], ne)?;
+    let class = crate::top_level_constant(env, c"ArgumentError", ne)?;
+    let exception = send_with_arguments(env, class, c"new", &[message], ne)?;
+    unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) }.map(|_| false)
+}
+
+type NumericPair = unsafe extern "C" fn(*mut c_void, Value, Value, bool, bool, *mut c_void, *mut u64) -> Status;
+
+fn numeric_pair(
+    env: *mut c_void, args: &crate::rust_method::MethodArgs, keywords: &crate::rust_method::Keywords, convert: NumericPair,
+    ne: *mut c_void,
+) -> RubyResult<Value> {
+    let raise = exception_option(env, keywords, ne)?;
+    let has_second = args.len() > 1;
+    let second = if has_second { args.get(1) } else { Value::NIL };
+    kernel_outcome(|payload| unsafe { convert(env, args.get(0), second, has_second, raise, ne, payload) })
+}
+
+fn exit_method(env: *mut c_void, args: &crate::rust_method::MethodArgs, operation: KernelExit, ne: *mut c_void) -> RubyResult<Value> {
+    let has_argument = args.len() > 0;
+    let argument = if has_argument { args.get(0) } else { Value::NIL };
+    kernel_outcome(|payload| unsafe { nat_rust_kernel_exit(env, operation, argument, has_argument, ne, payload) })
+}
+
+fn object_operation(env: *mut c_void, receiver: Value, args: &crate::rust_method::MethodArgs, operation: KernelObjectOperation, ne: *mut c_void) -> RubyResult<Value> {
+    kernel_outcome(|payload| unsafe { nat_rust_kernel_object_operation(env, operation, receiver, args.frame(), ne, payload) })
+}
+
+crate::rust_method::rust_method!(nat_rust_kernel_complex_method, |env, _, args, keywords, _, ne| numeric_pair(env, &args, &keywords, nat_rust_kernel_complex, ne));
+crate::rust_method::rust_method!(nat_rust_kernel_integer_method, |env, _, args, keywords, _, ne| numeric_pair(env, &args, &keywords, nat_rust_kernel_integer, ne));
+crate::rust_method::rust_method!(nat_rust_kernel_rational_method, |env, _, args, keywords, _, ne| numeric_pair(env, &args, &keywords, nat_rust_kernel_rational, ne));
+crate::rust_method::rust_method!(nat_rust_kernel_float_method, |env, _, args, keywords, _, ne| {
+    let raise = exception_option(env, &keywords, ne)?;
+    kernel_outcome(|payload| unsafe { nat_rust_kernel_float(env, args.get(0), raise, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_kernel_array_method, |env, _, args, _, _, ne| {
+    kernel_outcome(|payload| unsafe { nat_rust_kernel_convert_collection(env, args.get(0), CollectionConversion::Array, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_kernel_hash_method, |env, _, args, _, _, ne| {
+    kernel_outcome(|payload| unsafe { nat_rust_kernel_convert_collection(env, args.get(0), CollectionConversion::Hash, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_kernel_string_method, |env, _, args, _, _, ne| {
+    kernel_outcome(|payload| unsafe { nat_rust_kernel_convert_collection(env, args.get(0), CollectionConversion::String, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_kernel_p, |env, _, args, _, _, ne| {
+    kernel_outcome(|payload| unsafe { nat_rust_kernel_output(env, KernelOutput::P, args.frame(), ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_kernel_print, |env, _, args, _, _, ne| {
+    kernel_outcome(|payload| unsafe { nat_rust_kernel_output(env, KernelOutput::Print, args.frame(), ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_kernel_puts, |env, _, args, _, _, ne| {
+    kernel_outcome(|payload| unsafe { nat_rust_kernel_output(env, KernelOutput::Puts, args.frame(), ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_kernel_abort, |env, _, args, _, _, ne| exit_method(env, &args, KernelExit::Abort, ne));
+crate::rust_method::rust_method!(nat_rust_kernel_exit_method, |env, _, args, _, _, ne| exit_method(env, &args, KernelExit::Exit, ne));
+crate::rust_method::rust_method!(nat_rust_kernel_exit_bang, |env, _, args, _, _, ne| exit_method(env, &args, KernelExit::ExitBang, ne));
+crate::rust_method::rust_method!(nat_rust_kernel_tap_method, |env, receiver, _, _, block, ne| {
+    kernel_outcome(|payload| unsafe { nat_rust_kernel_tap(env, receiver, block, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_kernel_loop_method, |env, receiver, _, _, block, ne| {
+    kernel_outcome(|payload| unsafe { nat_rust_kernel_loop(env, receiver, block, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_kernel_class, |env, receiver, args, _, _, ne| object_operation(env, receiver, &args, KernelObjectOperation::Class, ne));
+crate::rust_method::rust_method!(nat_rust_kernel_extend, |env, receiver, args, _, _, ne| object_operation(env, receiver, &args, KernelObjectOperation::Extend, ne));
+crate::rust_method::rust_method!(nat_rust_kernel_initialize_copy, |env, receiver, args, _, _, ne| {
+    object_operation(env, receiver, &args, KernelObjectOperation::InitializeCopy, ne)
+});
