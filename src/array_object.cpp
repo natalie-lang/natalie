@@ -66,12 +66,6 @@ String ArrayObject::dbg_inspect(int indent) const {
     return str;
 }
 
-Value ArrayObject::ltlt(Env *env, Value arg) {
-    this->assert_not_frozen(env);
-    push(arg);
-    return this;
-}
-
 Value ArrayObject::sum(Env *env, Args &&args, Block *block) {
     // FIXME: this is not exactly the way ruby does it
     auto Enumerable = GlobalEnv::the()->Object()->const_fetch("Enumerable"_s).as_module();

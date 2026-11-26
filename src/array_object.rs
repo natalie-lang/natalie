@@ -3008,3 +3008,71 @@ crate::rust_method::rust_method!(nat_rust_array_to_a, |env, array, _, _, _, ne| 
     let copy = array_handle(array).copy(ne)?;
     Ok(Value::from_bits(copy.owner as u64))
 });
+
+fn to_ary(env: *mut c_void, value: Value, ne: *mut c_void) -> RubyResult<Value> {
+    crate::value::coerce_value(env, value, crate::value::ValueConversion::Array, ne)
+}
+
+fn copy_array(array: Value, ne: *mut c_void) -> RubyResult<Value> {
+    Ok(Value::from_bits(array_handle(array).copy(ne)?.owner as u64))
+}
+
+fn staged_array(count: usize, ne: *mut c_void) -> RubyResult<ArrayHandle> {
+    let (_, staged) = ArrayHandle::create(count, ne)?;
+    Ok(array_handle(staged))
+}
+
+crate::rust_method::rust_method!(nat_rust_array_ltlt, |env, array, args, _, _, ne| {
+    crate::assert_not_frozen(env, array, ne)?;
+    let _lock = crate::gc::GcLock::new();
+    unsafe { array_handle(array).push_locked(args.get(0)) };
+    Ok(array)
+});
+crate::rust_method::rust_method!(nat_rust_array_sub, |env, array, args, _, _, ne| {
+    let other = to_ary(env, args.get(0), ne)?;
+    let right = array_handle(other);
+    if right.len() == 0 {
+        return copy_array(array, ne);
+    }
+    let receiver = array_handle(array);
+    array_outcome(|p| unsafe { nat_rust_array_difference(env, ne, &receiver, &right, core::ptr::null(), core::ptr::null(), 0, p) })
+});
+crate::rust_method::rust_method!(nat_rust_array_difference_method, |env, array, args, _, _, ne| {
+    if args.len() == 0 {
+        return copy_array(array, ne);
+    }
+    let staged = staged_array(args.len(), ne)?;
+    let receiver = array_handle(array);
+    array_outcome(|p| unsafe { nat_rust_array_difference(env, ne, &receiver, core::ptr::null(), &staged, args.frame(), args.len(), p) })
+});
+crate::rust_method::rust_method!(nat_rust_array_and, |env, array, args, _, _, ne| {
+    let right = array_handle(to_ary(env, args.get(0), ne)?);
+    let receiver = array_handle(array);
+    array_outcome(|p| unsafe { nat_rust_array_intersection(env, ne, &receiver, &right, core::ptr::null(), 0, p) })
+});
+crate::rust_method::rust_method!(nat_rust_array_intersection_method, |env, array, args, _, _, ne| {
+    let copy = copy_array(array, ne)?;
+    if args.len() == 0 {
+        return Ok(copy);
+    }
+    let receiver = array_handle(copy);
+    array_outcome(|p| unsafe { nat_rust_array_intersection(env, ne, &receiver, core::ptr::null(), args.frame(), args.len(), p) })
+});
+crate::rust_method::rust_method!(nat_rust_array_or, |env, array, args, _, _, ne| {
+    let right = array_handle(to_ary(env, args.get(0), ne)?);
+    let receiver = array_handle(array);
+    array_outcome(|p| unsafe { nat_rust_array_union(env, ne, &receiver, &right, core::ptr::null(), core::ptr::null(), 0, p) })
+});
+crate::rust_method::rust_method!(nat_rust_array_union_method, |env, array, args, _, _, ne| {
+    let receiver = array_handle(array);
+    if args.len() == 0 {
+        return array_outcome(|p| unsafe { nat_rust_array_union(env, ne, &receiver, core::ptr::null(), core::ptr::null(), core::ptr::null(), 0, p) });
+    }
+    let staged = staged_array(args.len(), ne)?;
+    array_outcome(|p| unsafe { nat_rust_array_union(env, ne, &receiver, core::ptr::null(), &staged, args.frame(), args.len(), p) })
+});
+crate::rust_method::rust_method!(nat_rust_array_sort_method, |env, array, _, _, block, ne| {
+    let copy = array_handle(array).copy(ne)?;
+    array_outcome(|p| unsafe { nat_rust_array_sort(env, block, ne, &copy, p) })?;
+    Ok(Value::from_bits(copy.owner as u64))
+});
