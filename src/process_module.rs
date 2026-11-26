@@ -617,3 +617,43 @@ rust_call!(nat_rust_process_wait, |env, _, args, ne| operate(env, ProcessOperati
 rust_call!(nat_rust_process_fork, |env, _, args, ne| operate(env, ProcessOperation::Fork, args.get(0), args.get(1), ne));
 rust_call!(nat_rust_process_exit, |env, _, args, ne| operate(env, ProcessOperation::Exit, args.get(0), args.get(1), ne));
 rust_call!(nat_rust_process_to_integer, |env, _, args, ne| operate(env, ProcessOperation::ToInteger, args.get(0), args.get(1), ne));
+
+#[repr(C)]
+struct PlatformConstant {
+    name: *const core::ffi::c_char,
+    bits: u64,
+    is_unsigned: core::ffi::c_int,
+}
+
+extern "C" {
+    static nat_process_constants: [PlatformConstant; 0];
+}
+
+fn define_process_constants(env: *mut c_void, process: Value, _: crate::rust_call::CallArgs, ne: *mut c_void) -> RubyResult<Value> {
+    let mut entry = core::ptr::addr_of!(nat_process_constants).cast::<PlatformConstant>();
+    loop {
+        let constant = unsafe { &*entry };
+        if constant.name.is_null() {
+            break;
+        }
+        let name = {
+            let _lock = crate::gc::GcLock::new();
+            let mut detail = 0;
+            let status = unsafe {
+                crate::symbol_object::nat_rust_intern_symbol(constant.name.cast(), strlen(constant.name), core::ptr::null_mut(), ne, &mut detail)
+            };
+            crate::read_value_outcome(status, detail)?
+        };
+        let value = if constant.is_unsigned != 0 {
+            crate::integer_methods::box_integer_magnitude(constant.bits, false, ne)?
+        } else {
+            let signed = constant.bits as i64;
+            crate::integer_methods::box_integer_magnitude(signed.unsigned_abs(), signed < 0, ne)?
+        };
+        crate::send_with_arguments(env, process, c"const_set", &[name, value], ne)?;
+        entry = entry.wrapping_add(1);
+    }
+    Ok(Value::NIL)
+}
+
+crate::rust_call::rust_call!(nat_rust_define_process_constants, define_process_constants);
