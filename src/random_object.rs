@@ -196,7 +196,6 @@ pub(crate) unsafe extern "C" fn nat_rust_random_drop(generator: *mut MersenneTwi
     unsafe { free(generator.cast()) };
 }
 
-// Keep these tags in sync with random_object.cpp.
 #[repr(u8)]
 #[allow(dead_code)] // The native bridge formats each error.
 enum RandomError {
@@ -367,7 +366,6 @@ pub(crate) unsafe extern "C" fn nat_rust_random_bytes(
     unsafe { write_value_outcome(outcome, payload) }
 }
 
-// Shared with the native RandomObject, which drops the generator.
 #[repr(C)]
 struct RandomState {
     seed: i64,
@@ -511,7 +509,77 @@ unsafe fn random_error_status(env: *mut c_void, error: RandomError, value: Value
     unsafe { crate::write_value_outcome(outcome, payload) }
 }
 
-// object_layout.cpp checks this offset.
+// A Random is an object header followed by its RandomState. Rust lays the
+// object out itself; there's no C++ class.
+const RANDOM_STATE_OFFSET: usize = 48;
+const RANDOM_SIZE: usize = RANDOM_STATE_OFFSET + core::mem::size_of::<RandomState>();
+const RANDOM: core::ffi::c_int = 29;
+
 unsafe fn random_state_address(random: Value) -> *mut RandomState {
-    (random.to_bits() as *const u8).wrapping_add(48) as *mut RandomState
+    (random.to_bits() as *const u8).wrapping_add(RANDOM_STATE_OFFSET) as *mut RandomState
+}
+
+fn allocate_random(klass: *mut c_void, native_exception: *mut c_void) -> crate::RubyResult<Value> {
+    let cell = crate::object::allocate_object(klass, RANDOM, RANDOM_SIZE, native_exception)?;
+    Ok(Value::from_bits(cell as u64))
+}
+
+/// Random.allocate. The generator is created when the Random is seeded.
+///
+/// # Safety
+///
+/// `klass` must be a live class and the outcome slots writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_construct_random(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { crate::write_value_outcome(allocate_random(klass.to_bits() as *mut c_void, native_exception), payload) }
+}
+
+/// A copy of a Random with its own copy of the generator, for dup and clone.
+///
+/// # Safety
+///
+/// `source` must be a live Random and the outcome slots writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_copy_random_object(_: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = (|| {
+        let copy = allocate_random(core::ptr::null_mut(), native_exception)?;
+        let source_state = unsafe { &*random_state_address(source) };
+        unsafe {
+            crate::object::nat_rust_copy_object_data(
+                crate::object::object_header(copy.to_bits() as *const c_void),
+                crate::object::object_header(source.to_bits() as *const c_void),
+            );
+            random_state_address(copy).write(RandomState {
+                seed: source_state.seed,
+                generator: nat_rust_random_copy(source_state.generator),
+            });
+        }
+        Ok(copy)
+    })();
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+/// Random::DEFAULT, seeded from the system's entropy, for startup.
+///
+/// # Safety
+///
+/// `klass` must be the Random class.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_create_default_random(klass: Value) -> Value {
+    match allocate_random(klass.to_bits() as *mut c_void, core::ptr::null_mut()) {
+        Ok(random) => {
+            unsafe { nat_rust_random_seed_from_entropy(random) };
+            random
+        }
+        Err(_) => {
+            extern "C" {
+                fn abort() -> !;
+            }
+            unsafe { abort() }
+        }
+    }
+}
+
+pub(crate) unsafe fn drop_payload(object: *mut c_void) {
+    unsafe { nat_rust_random_drop((*random_state_address(Value::from_bits(object as u64))).generator) };
 }

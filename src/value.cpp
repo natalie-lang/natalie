@@ -425,11 +425,6 @@ ProcObject *Value::as_proc() const {
     return reinterpret_cast<ProcObject *>(m_value);
 }
 
-RandomObject *Value::as_random() const {
-    assert(is_random());
-    return reinterpret_cast<RandomObject *>(m_value);
-}
-
 RangeObject *Value::as_range() const {
     assert(is_range());
     return reinterpret_cast<RangeObject *>(m_value);

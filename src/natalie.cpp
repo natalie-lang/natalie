@@ -10,6 +10,8 @@
 
 namespace Natalie {
 
+extern "C" uint64_t nat_rust_create_default_random(uint64_t) noexcept;
+
 extern "C" Rust::Status nat_rust_encoding_initialize_defaults(Env *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" void nat_rust_define_encodings(void *, void *(*)(void *, size_t, const char *const *, size_t) noexcept, void (*)(void *, const char *, void *) noexcept) noexcept;
 
@@ -140,9 +142,7 @@ Env *build_top_env() {
     ClassObject *Random = Object->subclass(env, "Random", Object::Type::Random);
     global_env->set_Random(Random);
     Object->const_set("Random"_s, Random);
-    auto default_random = RandomObject::create();
-    nat_rust_random_seed_from_entropy(nat_llvm_pack(default_random));
-    Random->const_set("DEFAULT"_s, default_random);
+    Random->const_set("DEFAULT"_s, nat_llvm_unpack(nat_rust_create_default_random(nat_llvm_pack(Random))));
 
     ModuleObject *RandomFormatter = ModuleObject::create("Formatter");
     Random->const_set("Formatter"_s, RandomFormatter);

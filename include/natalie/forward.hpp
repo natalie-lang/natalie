@@ -47,7 +47,6 @@ class NatalieProfiler;
 class NatalieProfilerEvent;
 class ParserObject;
 class ProcObject;
-class RandomObject;
 class RangeObject;
 class RegexpObject;
 class StringObject;

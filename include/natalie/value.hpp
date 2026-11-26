@@ -182,7 +182,6 @@ public:
     MethodObject *as_method() const;
     ModuleObject *as_module() const;
     ProcObject *as_proc() const;
-    RandomObject *as_random() const;
     RangeObject *as_range() const;
     RegexpObject *as_regexp() const;
     StringObject *as_string() const;

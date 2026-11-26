@@ -55,6 +55,7 @@ const ENCODING: c_int = 7;
 const MATCH_DATA: c_int = 22;
 const THREAD_BACKTRACE_LOCATION: c_int = 35;
 pub(crate) const IO_BUFFER: c_int = 21;
+const RANDOM: c_int = 29;
 const BINDING: c_int = 3;
 pub(crate) const ENCODING_CONVERTER: c_int = 8;
 
@@ -1106,7 +1107,9 @@ unsafe extern "C" fn nat_rust_trace_object_payload(
 /// `object` must be an object being destroyed by the collector.
 #[no_mangle]
 unsafe extern "C" fn nat_rust_drop_object_payload(object: *mut c_void) {
-    if unsafe { nat_rust_value_type(Value::from_bits(object as u64)) } == IO_BUFFER {
-        unsafe { crate::io_buffer_object::drop_payload(object) };
+    match unsafe { nat_rust_value_type(Value::from_bits(object as u64)) } {
+        IO_BUFFER => unsafe { crate::io_buffer_object::drop_payload(object) },
+        RANDOM => unsafe { crate::random_object::drop_payload(object) },
+        _ => {}
     }
 }
