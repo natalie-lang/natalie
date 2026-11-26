@@ -771,19 +771,6 @@ Value Object::method_missing_send(Env *env, SymbolObject *name, Args &&args, Blo
 
 extern "C" Rust::Status nat_rust_raise_missing_method(Env *, uint64_t receiver, SymbolObject *, const Args *, std::exception_ptr *, uint64_t *) noexcept;
 
-Rust::Status Object::method_missing_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        if (args.size() == 0)
-            env->raise("ArgError", "no method name given");
-        if (!args[0].is_symbol())
-            env->raise("ArgError", "method name must be a Symbol but {} is given", args[0].klass()->inspect_module());
-
-        auto name = args.shift(env).as_symbol();
-        return nat_rust_raise_missing_method(env->caller(), nat_llvm_pack(self), name, &args, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
 static_assert(static_cast<int>(MethodVisibility::Private) == 0
     && static_cast<int>(MethodVisibility::Protected) == 1
     && static_cast<int>(MethodVisibility::Public) == 2);

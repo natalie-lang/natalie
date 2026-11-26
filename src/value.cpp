@@ -76,6 +76,19 @@ enum class CoercionHook : uint8_t { RespondTo,
     RespondToMissing,
     MethodMissing };
 
+// Entries of the built-in hooks, recorded after the bindings are installed.
+static Block::CheckedFn s_default_respond_to = nullptr;
+static Block::CheckedFn s_default_respond_to_missing = nullptr;
+static Block::CheckedFn s_default_method_missing = nullptr;
+
+void Rust::record_default_coercion_hooks(Env *env) {
+    auto *global = GlobalEnv::the();
+    auto *kernel = global->Object()->const_fetch("Kernel"_s).as_module();
+    s_default_respond_to = kernel->find_method(env, "respond_to?"_s).method()->checked_fn();
+    s_default_respond_to_missing = kernel->find_method(env, "respond_to_missing?"_s).method()->checked_fn();
+    s_default_method_missing = global->BasicObject()->find_method(env, "method_missing"_s).method()->checked_fn();
+}
+
 extern "C" int nat_rust_coercion_hook_arguments(Method *method, CoercionHook hook) noexcept {
     if (!method)
         return 0;
@@ -83,13 +96,13 @@ extern "C" int nat_rust_coercion_hook_arguments(Method *method, CoercionHook hoo
     auto entry = method->checked_fn();
     switch (hook) {
     case CoercionHook::RespondTo:
-        if (entry == KernelModule::respond_to_checked)
+        if (entry == s_default_respond_to)
             return 0;
         return method->arity() == 1 ? 1 : 2;
     case CoercionHook::RespondToMissing:
-        return entry == KernelModule::respond_to_missing_checked ? 0 : 2;
+        return entry == s_default_respond_to_missing ? 0 : 2;
     case CoercionHook::MethodMissing:
-        return entry == Object::method_missing_checked ? 0 : 1;
+        return entry == s_default_method_missing ? 0 : 1;
     }
     NAT_UNREACHABLE();
 }

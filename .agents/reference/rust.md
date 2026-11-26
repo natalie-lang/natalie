@@ -158,9 +158,9 @@ implementation with `crate::env::caller_environment(env)`; sending the Ruby
 method from Rust would set them in the wrong frame (see `Symbol#start_with?`).
 
 `Kernel#respond_to?`, `respond_to_missing?`, and `BasicObject#method_missing`
-stay bound to their C++ `_checked` functions because `value.cpp` compares a method's entry pointer
-against them to detect the default implementation; convert them together
-with that check.
+are Rust bindings. `value.cpp` detects the default implementations by
+comparing a method's entry against the entries recorded by
+`Rust::record_default_coercion_hooks` right after `init_bindings`.
 
 Array methods that touch storage directly (`first`, `last`, `push`, `insert`,
 `pop`, `shift`, `rotate`, `compact`, `clear`, ...) live in `array_object.rs`.
@@ -207,8 +207,6 @@ Remaining C++ bindings (35) need their backing object family moved first:
   `prepend_features`, `extend_object`; `const_missing`.
 - Thread/Fiber/ThreadGroup storage and entry points, and `File::Stat`'s
   embedded `struct stat`.
-- `respond_to?`, `respond_to_missing?`, `method_missing` (entry-pointer
-  checks in `value.cpp`).
 
 Rust code that needs the collector's recursive lock (what native code takes
 with `g_gc_recursive_mutex`) holds a `crate::gc::GcLock` for the scope, as

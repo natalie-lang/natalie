@@ -582,7 +582,7 @@ gen.rust_binding('BasicObject', '!=', 'nat_rust_basic_object_neq', argc: 1)
 gen.rust_binding('BasicObject', 'initialize', 'nat_rust_basic_object_initialize', argc: 0, visibility: :private)
 gen.rust_binding('BasicObject', 'instance_eval', 'nat_rust_basic_object_instance_eval', argc: :any, pass_block: true)
 gen.rust_binding('BasicObject', 'instance_exec', 'nat_rust_basic_object_instance_exec', argc: :any, pass_block: true)
-gen.static_binding_as_instance_method('BasicObject', 'method_missing', 'Object', 'method_missing_checked', argc: :any, pass_env: true, pass_block: true, return_type: :checked, visibility: :private)
+gen.rust_binding('BasicObject', 'method_missing', 'nat_rust_basic_object_method_missing', argc: :any, pass_block: true, visibility: :private)
 
 gen.rust_binding('Binding', 'source_location', 'nat_rust_binding_source_location', argc: 0)
 
@@ -1013,8 +1013,8 @@ gen.rust_binding('Kernel', 'public_send', 'nat_rust_kernel_public_send', argc: 1
 gen.rust_binding('Kernel', 'clone', 'nat_rust_kernel_clone', argc: 0, kwargs: [:freeze])
 gen.rust_binding('Kernel', 'extend', 'nat_rust_kernel_extend', argc: 1..)
 gen.rust_binding('Kernel', 'frozen?', 'nat_rust_kernel_frozen_p', argc: 0)
-gen.static_binding_as_instance_method('Kernel', 'respond_to?', 'KernelModule', 'respond_to_checked', argc: 1..2, pass_env: true, pass_block: false, return_type: :checked)
-gen.static_binding_as_instance_method('Kernel', 'respond_to_missing?', 'KernelModule', 'respond_to_missing_checked', argc: 2, pass_env: true, pass_block: false, return_type: :checked, visibility: :private)
+gen.rust_binding('Kernel', 'respond_to?', 'nat_rust_kernel_respond_to_p', argc: 1..2)
+gen.rust_binding('Kernel', 'respond_to_missing?', 'nat_rust_kernel_respond_to_missing_p', argc: 2, visibility: :private)
 
 gen.undefine_singleton_method('MatchData', 'new')
 gen.undefine_singleton_method('MatchData', 'allocate')

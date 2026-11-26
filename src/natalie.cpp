@@ -399,6 +399,7 @@ Env *build_top_env() {
     Object->const_set("GC"_s, GC);
 
     init_bindings(env);
+    Rust::record_default_coercion_hooks(env);
 
     return env;
 }

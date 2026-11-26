@@ -696,3 +696,35 @@ crate::rust_method::rust_method!(nat_rust_dig_method, |env, receiver, args, _, _
     let status = unsafe { nat_rust_dig(env, receiver, is_array, name.to_bits() as *mut c_void, args.frame().cast_mut(), ne, &mut detail) };
     crate::read_value_outcome(status, detail)
 });
+
+crate::rust_method::rust_method!(nat_rust_kernel_respond_to_p, |env, receiver, args, _, _, ne| {
+    let include_all = args.len() > 1 && args.get(1).is_truthy();
+    let mut detail = 0;
+    let status = unsafe { crate::kernel_module::nat_rust_respond_to(env, receiver, args.get(0), include_all, ne, &mut detail) };
+    crate::read_value_outcome(status, detail)
+});
+crate::rust_method::rust_method!(nat_rust_kernel_respond_to_missing_p, |_, _, _, _, _, _| Ok(Value::from_bool(false)));
+crate::rust_method::rust_method!(nat_rust_basic_object_method_missing, |env, receiver, args, _, _, ne| {
+    if args.len() == 0 {
+        return crate::integer_methods::integer_error(env, c"ArgumentError", c"no method name given", ne);
+    }
+    let name = args.get(0);
+    if unsafe { crate::object::nat_rust_value_type(name) } != crate::object::SYMBOL {
+        let message = crate::format_start(c"method name must be a Symbol but ", ne)?;
+        let class = crate::send_with_arguments(env, name, c"class", &[], ne)?;
+        crate::send_with_arguments(env, message, c"<<", &[crate::send_with_arguments(env, class, c"inspect", &[], ne)?], ne)?;
+        crate::send_with_arguments(env, message, c"<<", &[crate::format_start(c" is given", ne)?], ne)?;
+        let error = crate::top_level_constant(env, c"ArgumentError", ne)?;
+        let exception = crate::send_with_arguments(env, error, c"new", &[message], ne)?;
+        return unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) };
+    }
+    extern "C" {
+        fn nat_rust_args_shift_first(env: *mut c_void, args: *mut c_void) -> Value;
+    }
+    let frame = args.frame().cast_mut();
+    unsafe { nat_rust_args_shift_first(env, frame) };
+    let caller = unsafe { crate::env::caller_environment(env) };
+    let mut detail = 0;
+    let status = unsafe { nat_rust_raise_missing_method(caller, receiver, name.to_bits() as *mut c_void, frame, ne, &mut detail) };
+    crate::read_value_outcome(status, detail)
+});

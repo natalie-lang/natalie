@@ -171,7 +171,6 @@ public:
 
     Value send(Env *, SymbolObject *, Args && = {}, Block * = nullptr, MethodVisibility = MethodVisibility::Private, Optional<Value> = {}, Rust::CheckedExit * = nullptr);
     Value method_missing_send(Env *, SymbolObject *, Args &&, Block *, Rust::CheckedExit * = nullptr);
-    static Rust::Status method_missing_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     Method *find_method(Env *, SymbolObject *, MethodVisibility, Optional<Value>) const;
 

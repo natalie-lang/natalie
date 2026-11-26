@@ -386,21 +386,4 @@ extern "C" Rust::Status nat_rust_dynamic_send(Env *, uint64_t receiver, Args *, 
 
 extern "C" Rust::Status nat_rust_respond_to(Env *, uint64_t receiver, uint64_t name, bool include_all, std::exception_ptr *, uint64_t *) noexcept;
 
-Rust::Status KernelModule::respond_to_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 1, 2);
-        auto include_all = args.at(1, Value::False()).is_truthy();
-        return nat_rust_respond_to(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), include_all, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status KernelModule::respond_to_missing_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        args.ensure_argc_is(env, 2);
-        return nat_llvm_pack(Value::False());
-    },
-        native_exception, payload);
-}
-
 }
