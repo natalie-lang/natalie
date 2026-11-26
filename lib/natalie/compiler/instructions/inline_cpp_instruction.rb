@@ -82,7 +82,7 @@ module Natalie
             value = transform.pop # Pass1 already did the work to push the value onto the stack
             case type
             when 'double'
-              "#{value}.as_float()->to_double()"
+              "float_value(#{value})"
             when 'int'
               "#{value}.integer().to_nat_int_t()"
             when 'bool'
@@ -98,7 +98,7 @@ module Natalie
           lambda do |value, type|
             case type
             when 'double'
-              "Value(FloatObject::create(#{value}))"
+              "float_new(#{value})"
             when 'Value'
               value
             else
