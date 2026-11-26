@@ -189,6 +189,27 @@ When a C++ helper still has internal callers but its binding moves, prefer
 pointing the C++ helper at the new Rust export (as `ArrayObject::try_convert`
 calls `nat_rust_array_try_convert`) over keeping two implementations.
 
+Targeted testing for a binding conversion should include the matching
+`test/ruby/runtime_*_test.rb` files (`bundle exec ruby -Itest
+test/ruby/runtime_constants_test.rb`). They exercise native callbacks that
+mutate arguments, throw, or run GC mid-call; spec files rarely do. For
+example, `const_get` has to walk a private copy of the path because
+`const_missing` can replace the caller's string.
+
+Remaining C++ bindings (35) need their backing object family moved first:
+- `Env`/`Backtrace`/`GlobalEnv`: `Kernel#caller`, `caller_locations`,
+  `binding`, `__method__`, `__callee__`, `global_variables`, `catch`,
+  `Module.nesting`, `Binding#source_location`.
+- Native `Block` creation from C++ lambdas: `Proc#<<`, `>>`,
+  `ruby2_keywords`, `initialize`; `Method#<<`, `>>`, `to_proc`;
+  `Module#ruby2_keywords`.
+- Mixin splicing through `IClassObject`: `append_features`,
+  `prepend_features`, `extend_object`; `const_missing`.
+- Thread/Fiber/ThreadGroup storage and entry points, and `File::Stat`'s
+  embedded `struct stat`.
+- `respond_to?`, `respond_to_missing?`, `method_missing` (entry-pointer
+  checks in `value.cpp`).
+
 Rust code that needs the collector's recursive lock (what native code takes
 with `g_gc_recursive_mutex`) holds a `crate::gc::GcLock` for the scope, as
 `Class#superclass` does while it walks the ancestor chain.
