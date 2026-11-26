@@ -417,26 +417,6 @@ extern "C" Rust::Status nat_rust_dynamic_send(Env *, uint64_t receiver, Args *, 
 
 extern "C" Rust::Status nat_rust_respond_to(Env *, uint64_t receiver, uint64_t name, bool include_all, std::exception_ptr *, uint64_t *) noexcept;
 
-Value KernelModule::singleton_methods(Env *env, Value self, Optional<Value> recur_val) {
-    bool recur = recur_val ? recur_val->is_truthy() : true;
-    auto result = ArrayObject::create();
-    ClassObject *klass = self->singleton_class();
-    if (!klass) return result;
-    constexpr uint32_t visible = (1u << static_cast<unsigned>(MethodVisibility::Public))
-        | (1u << static_cast<unsigned>(MethodVisibility::Protected));
-    do {
-        ArrayObject *volatile names = klass->snapshot_method_names(visible);
-        for (size_t index = 0; index < names->size(); ++index) {
-            auto name = names->at(index);
-            if (!result->include(env, name))
-                result->push(name);
-        }
-        if (!recur) break;
-        klass = klass->chain_super();
-    } while (klass && (klass->is_singleton() || klass->is_iclass()));
-    return result;
-}
-
 Rust::Status KernelModule::respond_to_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         args.ensure_argc_between(env, 1, 2);

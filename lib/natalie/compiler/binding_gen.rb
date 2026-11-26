@@ -1005,7 +1005,7 @@ gen.rust_binding('Kernel', 'protected_methods', 'nat_rust_kernel_protected_metho
 gen.rust_binding('Kernel', 'public_methods', 'nat_rust_kernel_public_methods', argc: 0..1)
 gen.rust_binding('Kernel', 'remove_instance_variable', 'nat_rust_kernel_remove_ivar', argc: 1)
 gen.rust_binding('Kernel', 'singleton_class', 'nat_rust_kernel_singleton_class', argc: 0)
-gen.static_binding_as_instance_method('Kernel', 'singleton_methods', 'KernelModule', 'singleton_methods', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
+gen.rust_binding('Kernel', 'singleton_methods', 'nat_rust_kernel_singleton_methods', argc: 0..1)
 gen.rust_binding('Kernel', 'tap', 'nat_rust_kernel_tap_method', argc: 0, pass_block: true)
 gen.rust_binding('Kernel', 'to_s', 'nat_rust_kernel_inspect', argc: 0)
 gen.rust_binding('Kernel', 'send', 'nat_rust_kernel_send', argc: 1.., pass_block: true)

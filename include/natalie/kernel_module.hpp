@@ -31,7 +31,6 @@ public:
     static Value dup(Env *env, Value self);
     static Value inspect(Env *env, Value self);
     static bool is_a(Env *env, Value self, Value module);
-    static Value singleton_methods(Env *env, Value self, Optional<Value> recur);
 };
 
 }

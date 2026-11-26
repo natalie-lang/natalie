@@ -1383,4 +1383,8 @@ extern "C" void nat_rust_set_top_level_visibility(uint32_t visibility) noexcept 
     GlobalEnv::the()->set_top_level_method_visibility(static_cast<MethodVisibility>(visibility));
 }
 
+extern "C" bool nat_rust_class_is_singleton(ModuleObject *module) noexcept {
+    return module->type() == Object::Type::Class && static_cast<ClassObject *>(module)->is_singleton();
+}
+
 }

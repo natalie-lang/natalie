@@ -1579,3 +1579,54 @@ crate::rust_method::rust_method!(nat_rust_kernel_protected_methods, |env, object
 crate::rust_method::rust_method!(nat_rust_kernel_public_methods, |env, object, args, _, _, ne| {
     method_list(env, object, first_argument(&args), crate::module_object::REFLECT_PUBLIC, ne)
 });
+
+crate::rust_method::rust_method!(nat_rust_kernel_singleton_methods, |_, object, args, _, _, ne| {
+    extern "C" {
+        fn nat_rust_methods_table(module: *mut c_void) -> *const c_void;
+        fn nat_rust_class_is_singleton(module: *mut c_void) -> bool;
+    }
+    let recur = if args.len() > 0 { args.get(0).is_truthy() } else { true };
+    let (result_handle, result) = crate::array_object::ArrayHandle::create(0, ne)?;
+    let Some(singleton) = crate::object::existing_singleton_class(object) else { return Ok(result) };
+    let mut class = singleton.to_bits() as *mut c_void;
+    const VISIBLE: u32 = (1 << 1) | (1 << 2);
+    loop {
+        let (names_handle, names) = crate::array_object::ArrayHandle::create(0, ne)?;
+        {
+            let _lock = crate::gc::GcLock::new();
+            let mut detail = 0;
+            let status = unsafe { crate::method::nat_rust_snapshot_method_names(nat_rust_methods_table(class).cast(), VISIBLE, names.to_bits() as *mut c_void, ne, &mut detail) };
+            crate::read_outcome(status, detail)?;
+            let mut index = 0;
+            while let Some(name) = names_handle.get(index) {
+                let mut seen = false;
+                let mut position = 0;
+                while let Some(existing) = result_handle.get(position) {
+                    if existing.to_bits() == name.to_bits() {
+                        seen = true;
+                        break;
+                    }
+                    position = position.wrapping_add(1);
+                }
+                if !seen {
+                    unsafe { result_handle.push_locked(name) };
+                }
+                index = index.wrapping_add(1);
+            }
+        }
+        if !recur {
+            break;
+        }
+        let (mut is_iclass, mut is_hollow) = (false, false);
+        let next = unsafe { crate::module_object::nat_rust_read_ancestor_links(class, &mut is_iclass, &mut is_hollow) };
+        if next.is_null() {
+            break;
+        }
+        unsafe { crate::module_object::nat_rust_read_ancestor_links(next, &mut is_iclass, &mut is_hollow) };
+        if !(is_iclass || unsafe { nat_rust_class_is_singleton(next) }) {
+            break;
+        }
+        class = next;
+    }
+    Ok(result)
+});
