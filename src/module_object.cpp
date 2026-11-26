@@ -111,33 +111,19 @@ extern "C" Rust::Status nat_rust_call_mixin_hook(Env *env, uint64_t module, uint
         native_exception, payload);
 }
 
-static Rust::Status apply_mixins_checked(Env *env, Value target, Args &args, bool prepend, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_at_least(env, 1);
-        return nat_rust_apply_mixins(env, nat_llvm_pack(target), &args, args.size(), prepend, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status ModuleObject::include_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return apply_mixins_checked(env, self, args, false, native_exception, payload);
-}
-
-Rust::Status ModuleObject::prepend_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return apply_mixins_checked(env, self, args, true, native_exception, payload);
-}
-
 Value ModuleObject::include(Env *env, Args &&args) {
     std::exception_ptr native_exception;
     uint64_t payload = NIL_VALUE;
-    auto status = include_checked(env, this, std::move(args), nullptr, &native_exception, &payload);
+    args.ensure_argc_at_least(env, 1);
+    auto status = nat_rust_apply_mixins(env, nat_llvm_pack(this), &args, args.size(), false, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value ModuleObject::prepend(Env *env, Args &&args) {
     std::exception_ptr native_exception;
     uint64_t payload = NIL_VALUE;
-    auto status = prepend_checked(env, this, std::move(args), nullptr, &native_exception, &payload);
+    args.ensure_argc_at_least(env, 1);
+    auto status = nat_rust_apply_mixins(env, nat_llvm_pack(this), &args, args.size(), true, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
@@ -405,14 +391,6 @@ extern "C" Rust::Status nat_rust_probe_autoload_locked(uint64_t owner, SymbolObj
 
 extern "C" Rust::Status nat_rust_query_autoload(Env *, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-Rust::Status ModuleObject::autoload_query_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 1, 2);
-        return nat_rust_query_autoload(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), args.at(1, Value::True()).is_truthy(), native_exception, payload);
-    },
-        native_exception, payload);
-}
-
 Optional<Value> ModuleObject::handle_missing_constant(Env *env, Value name, ConstLookupFailureMode failure_mode) {
     Optional<Value> result;
     std::exception_ptr native_exception;
@@ -557,14 +535,6 @@ Rust::Status ModuleObject::register_autoload_checked(Env *env, SymbolObject *nam
 }
 
 extern "C" Rust::Status nat_rust_assign_reflected_constant(Env *, uint64_t, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
-
-Rust::Status ModuleObject::const_set_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 2);
-        return nat_rust_assign_reflected_constant(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), nat_llvm_pack(args[1]), native_exception, payload);
-    },
-        native_exception, payload);
-}
 
 Value ModuleObject::const_set(SymbolObject *name, Block *autoload_block, StringObject *autoload_path) {
     std::exception_ptr native_exception;
@@ -1235,22 +1205,6 @@ enum class AttributeOperation : uint32_t {
 
 extern "C" Rust::Status nat_rust_define_attributes(Env *, uint64_t, const Args *, size_t, AttributeOperation, std::exception_ptr *, uint64_t *) noexcept;
 
-Rust::Status ModuleObject::attr_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return nat_rust_define_attributes(env, nat_llvm_pack(self), &args, args.size(), AttributeOperation::Attr, native_exception, payload);
-}
-
-Rust::Status ModuleObject::attr_reader_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return nat_rust_define_attributes(env, nat_llvm_pack(self), &args, args.size(), AttributeOperation::Reader, native_exception, payload);
-}
-
-Rust::Status ModuleObject::attr_writer_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return nat_rust_define_attributes(env, nat_llvm_pack(self), &args, args.size(), AttributeOperation::Writer, native_exception, payload);
-}
-
-Rust::Status ModuleObject::attr_accessor_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return nat_rust_define_attributes(env, nat_llvm_pack(self), &args, args.size(), AttributeOperation::Accessor, native_exception, payload);
-}
-
 Value ModuleObject::included_modules(Env *) {
     return collect_ancestor_modules(this, true);
 }
@@ -1501,14 +1455,10 @@ extern "C" Rust::Status nat_rust_apply_module_function_under_lock(Env *env, uint
 
 extern "C" Rust::Status nat_rust_module_function(Env *, uint64_t, const Args *, size_t, std::exception_ptr *, uint64_t *) noexcept;
 
-Rust::Status ModuleObject::module_function_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return nat_rust_module_function(env, nat_llvm_pack(self), &args, args.size(), native_exception, payload);
-}
-
 Value ModuleObject::module_function(Env *env, Args &&args) {
     std::exception_ptr native_exception;
     uint64_t payload = NIL_VALUE;
-    auto status = module_function_checked(env, this, std::move(args), nullptr, &native_exception, &payload);
+    auto status = nat_rust_module_function(env, nat_llvm_pack(this), &args, args.size(), &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 

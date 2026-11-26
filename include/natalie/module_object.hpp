@@ -73,11 +73,9 @@ public:
     static Rust::Status initialize_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     Value include(Env *, Args &&args);
-    static Rust::Status include_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     void include_once(Env *, ModuleObject *);
 
     Value prepend(Env *, Args &&args);
-    static Rust::Status prepend_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     void prepend_once(Env *, ModuleObject *);
 
     Value append_features(Env *, Value);
@@ -85,7 +83,6 @@ public:
     Value mixin_notification(Value) { return Value::nil(); }
     Value extend_object(Env *, Value);
 
-    static Rust::Status autoload_query_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Rust::Status register_autoload_checked(Env *, SymbolObject *, Block *, StringObject *, std::exception_ptr *, uint64_t *) noexcept;
 
     Optional<Value> handle_missing_constant(Env *, Value, ConstLookupFailureMode);
@@ -117,7 +114,6 @@ public:
     Value const_set(SymbolObject *, Value);
     Value const_set(SymbolObject *, MethodFnPtr, StringObject *);
     Value const_set(SymbolObject *, Block *, StringObject *);
-    static Rust::Status const_set_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     void remove_const(SymbolObject *);
     Value constants(Env *, Optional<Value>) const;
@@ -196,11 +192,6 @@ public:
     Value name(Env *) const;
     virtual String backtrace_name() const;
 
-    static Rust::Status attr_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status attr_reader_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status attr_writer_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status attr_accessor_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-
     Value module_eval(Env *, Block *);
     Value module_exec(Env *, Args &&, Block *);
     static Rust::Status module_eval_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
@@ -213,7 +204,6 @@ public:
     Value public_class_method(Env *, Args &&);
     void set_method_visibility(Env *, SymbolObject *, MethodVisibility);
     Value module_function(Env *, Args &&) override;
-    static Rust::Status module_function_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     static Rust::Status const_defined_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value alias_method(Env *, Value, Value);

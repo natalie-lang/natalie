@@ -1888,3 +1888,28 @@ crate::rust_method::rust_method!(nat_rust_module_remove_method, |env, m, args, _
 crate::rust_method::rust_method!(nat_rust_module_undef_method, |env, m, args, _, _, ne| {
     module_outcome(|payload| unsafe { nat_rust_module_mutate_methods(env, m, args.frame(), args.len(), false, ne, payload) })
 });
+
+fn mixin_method(env: *mut c_void, module: Value, args: &crate::rust_method::MethodArgs, prepend: bool, ne: *mut c_void) -> RubyResult<Value> {
+    module_outcome(|payload| unsafe { nat_rust_apply_mixins(env, module, args.frame(), args.len(), prepend, ne, payload) })
+}
+
+fn attribute_method(env: *mut c_void, module: Value, args: &crate::rust_method::MethodArgs, operation: AttributeOperation, ne: *mut c_void) -> RubyResult<Value> {
+    module_outcome(|payload| unsafe { nat_rust_define_attributes(env, module, args.frame(), args.len(), operation, ne, payload) })
+}
+
+crate::rust_method::rust_method!(nat_rust_module_include, |env, m, args, _, _, ne| mixin_method(env, m, &args, false, ne));
+crate::rust_method::rust_method!(nat_rust_module_prepend, |env, m, args, _, _, ne| mixin_method(env, m, &args, true, ne));
+crate::rust_method::rust_method!(nat_rust_module_attr, |env, m, args, _, _, ne| attribute_method(env, m, &args, AttributeOperation::Attr, ne));
+crate::rust_method::rust_method!(nat_rust_module_attr_reader, |env, m, args, _, _, ne| attribute_method(env, m, &args, AttributeOperation::Reader, ne));
+crate::rust_method::rust_method!(nat_rust_module_attr_writer, |env, m, args, _, _, ne| attribute_method(env, m, &args, AttributeOperation::Writer, ne));
+crate::rust_method::rust_method!(nat_rust_module_attr_accessor, |env, m, args, _, _, ne| attribute_method(env, m, &args, AttributeOperation::Accessor, ne));
+crate::rust_method::rust_method!(nat_rust_module_module_function, |env, m, args, _, _, ne| {
+    module_outcome(|payload| unsafe { nat_rust_module_function(env, m, args.frame(), args.len(), ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_module_autoload_p, |env, m, args, _, _, ne| {
+    let inherit = args.len() < 2 || args.get(1).is_truthy();
+    module_outcome(|payload| unsafe { crate::constant::nat_rust_query_autoload(env, m, args.get(0), inherit, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_module_const_set, |env, m, args, _, _, ne| {
+    module_outcome(|payload| unsafe { crate::constant::nat_rust_assign_reflected_constant(env, m, args.get(0), args.get(1), ne, payload) })
+});
