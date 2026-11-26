@@ -34,6 +34,8 @@ enum class CellKind : uint8_t {
 // children, and debug text through its kind (see cell_dispatch.cpp), so the
 // layout has no vtable pointer.
 class Cell {
+    friend struct ObjectLayout;
+
 public:
     explicit Cell(CellKind kind)
         : m_kind { kind } { }

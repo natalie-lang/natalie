@@ -51,6 +51,8 @@ extern "C" const Rust::EnvReferences *nat_rust_env_references(const Env *) noexc
 extern "C" void nat_rust_env_read_location(Env *, Rust::EnvLocation *) noexcept;
 
 class Env : public Cell {
+    friend struct ObjectLayout;
+
 public:
     static Env *create() {
         std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);

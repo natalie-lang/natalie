@@ -955,7 +955,7 @@ gen.rust_binding('Kernel', 'binding', 'nat_rust_kernel_binding', argc: 0, module
 gen.rust_binding('Kernel', 'block_given?', 'nat_rust_kernel_block_given_p', argc: 0, pass_block: true, module_function: true, visibility: :private)
 gen.rust_binding('Kernel', 'caller', 'nat_rust_kernel_caller', argc: 0..2, module_function: true, visibility: :private)
 gen.rust_binding('Kernel', 'caller_locations', 'nat_rust_kernel_caller_locations', argc: 0..2, module_function: true, visibility: :private)
-gen.module_function_binding('Kernel', 'catch', 'KernelModule', 'catch_checked', argc: 0..1, pass_env: true, pass_block: true, return_type: :checked)
+gen.rust_binding('Kernel', 'catch', 'nat_rust_kernel_catch', argc: 0..1, pass_block: true, module_function: true, visibility: :private)
 gen.rust_binding('Kernel', 'Complex', 'nat_rust_kernel_complex_method', argc: 1..2, kwargs: [:exception], module_function: true, visibility: :private)
 gen.rust_binding('Kernel', '__dir__', 'nat_rust_kernel_dir', argc: 0, module_function: true, visibility: :private)
 gen.rust_binding('Kernel', 'exit', 'nat_rust_kernel_exit_method', argc: 0..1, module_function: true, visibility: :private)

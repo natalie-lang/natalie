@@ -228,21 +228,20 @@ fn run_catch(block: &mut Block, tag: Value) -> RubyResult<Value> {
         .ok_or(RubyExit::Throw(jump))
 }
 
-/// # Safety
-///
-/// The catch frame, block and tag must remain live across Ruby calls. The
-/// exception slot must be initialized and the result slot writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_kernel_catch(
-    env: *mut c_void,
-    block: *mut c_void,
-    tag: Value,
-    native_exception: *mut c_void,
-    payload: *mut u64,
-) -> Status {
-    let mut block = unsafe { Block::new(env, block, native_exception) };
-    unsafe { write_value_outcome(run_catch(&mut block, tag), payload) }
-}
+crate::rust_method::rust_method!(nat_rust_kernel_catch, |env, _, args, _, block, ne| {
+    if block.is_null() {
+        return crate::errors::raise(env, c"LocalJumpError", &[crate::errors::Part::Text(b"no block given")], ne);
+    }
+    let tag = if args.len() > 0 {
+        args.get(0)
+    } else {
+        let object = crate::top_level_constant(env, c"Object", ne)?;
+        crate::send_with_arguments(env, object, c"new", &[], ne)?
+    };
+    let mut frame = crate::env::StackEnv::catch_frame(env, tag);
+    let mut block = unsafe { Block::new(frame.as_env(), block, ne) };
+    run_catch(&mut block, tag)
+});
 
 unsafe fn throw(
     env: *mut c_void,

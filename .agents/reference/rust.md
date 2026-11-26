@@ -93,6 +93,8 @@ subsystems move.
    at offsets listed in `src/object_layout.cpp`, whose `static_assert`s
    (with `friend struct ObjectLayout;` in each class) fail the build if a
    C++ layout change moves one. Prefer this over adding a C++ accessor.
+   `crate::env::StackEnv` is an `Env` on the Rust stack with the C++ layout;
+   `Kernel#catch` runs its block in one.
 
 5. **Finish the runtime and its platform services.** Port the remaining
    object families and builtins, then remove their C++ adapters. Move thread
@@ -217,9 +219,7 @@ mutate arguments, throw, or run GC mid-call; spec files rarely do. For
 example, `const_get` has to walk a private copy of the path because
 `const_missing` can replace the caller's string.
 
-Remaining C++ bindings (7) each wait on an object family move:
-- `Kernel#catch` builds a stack `Env` with a catch tag; Rust can't construct
-  an `Env` yet.
+Remaining C++ bindings (6) each wait on an object family move:
 - `Method#to_proc` and `Proc#ruby2_keywords` create native `Block`s around
   C++ lambdas (`Block::create` with a checked function pointer).
 - `Fiber#initialize`, `#resume`, `Fiber.yield`, and `Thread#initialize` are

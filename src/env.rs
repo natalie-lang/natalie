@@ -726,3 +726,48 @@ crate::rust_call::rust_call!(nat_rust_propagate_last_match, |env, _, _, _| {
     unsafe { nat_rust_env_propagate_last_match(env) };
     Ok(Value::NIL)
 });
+
+// An Env on the Rust stack, laid out like the C++ Env (a Cell header, the
+// references, then the location fields); object_layout.cpp checks the
+// layout. Like C++ stack Envs, the collector finds it by scanning the stack.
+#[repr(C)]
+pub(crate) struct StackEnv {
+    kind: u8,
+    stack_marked: bool,
+    references: EnvReferences,
+    file: *const core::ffi::c_char,
+    line: usize,
+    code_location_transparent: bool,
+}
+
+const _: () = assert!(core::mem::size_of::<StackEnv>() == 144);
+const _: () = assert!(core::mem::offset_of!(StackEnv, references) == 8);
+const _: () = assert!(core::mem::offset_of!(StackEnv, file) == 120);
+const _: () = assert!(core::mem::offset_of!(StackEnv, line) == 128);
+const _: () = assert!(core::mem::offset_of!(StackEnv, code_location_transparent) == 136);
+
+// CellKind::Env in gc/cell.hpp.
+const ENV_CELL_KIND: u8 = 4;
+
+impl StackEnv {
+    /// The frame `Kernel#catch` runs its block in: a child of `outer`,
+    /// called from it, that catches `tag`.
+    pub(crate) fn catch_frame(outer: *mut c_void, tag: Value) -> Self {
+        let mut references = EnvReferences::new(outer);
+        references.caller = outer;
+        references.catch_tag = tag;
+        references.has_catch = true;
+        StackEnv {
+            kind: ENV_CELL_KIND,
+            stack_marked: false,
+            references,
+            file: core::ptr::null(),
+            line: 0,
+            code_location_transparent: false,
+        }
+    }
+
+    pub(crate) fn as_env(&mut self) -> *mut c_void {
+        (self as *mut Self).cast()
+    }
+}

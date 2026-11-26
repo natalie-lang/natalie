@@ -43,23 +43,6 @@ enum class KernelExit : uint8_t {
 
 extern "C" Rust::Status nat_rust_kernel_exit(Env *, KernelExit, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_kernel_catch(Env *, Block *, uint64_t tag, std::exception_ptr *, uint64_t *) noexcept;
-
-Rust::Status KernelModule::catch_checked(Env *env, Value, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 0, 1);
-        if (!block)
-            env->raise("LocalJumpError", "no block given");
-        auto name = args.size() ? args[0] : Value { Object::create() };
-
-        Env block_env { env };
-        block_env.set_caller(env);
-        block_env.set_catch(name);
-        return nat_rust_kernel_catch(&block_env, block, nat_llvm_pack(name), native_exception, payload);
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_kernel_complex(Env *, uint64_t, uint64_t, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_kernel_rational(Env *, uint64_t, uint64_t, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
