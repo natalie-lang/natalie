@@ -11,7 +11,8 @@ use crate::{
 use core::cmp::Ordering;
 use core::ffi::{c_void, CStr};
 
-// RationalObject reserves aligned inline storage for these two tagged values.
+// A Rational is an object header followed by these two Integers. Rust lays
+// the object out itself; there's no C++ class.
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct RationalData {
@@ -19,52 +20,62 @@ struct RationalData {
     denominator: Value,
 }
 
-const _: () = assert!(core::mem::size_of::<RationalData>() <= 2 * core::mem::size_of::<u64>());
-const _: () = assert!(core::mem::align_of::<RationalData>() <= core::mem::align_of::<u64>());
+// The payload follows the object header (Cell fields and ObjectData).
+const RATIONAL_DATA_OFFSET: usize = 48;
+const RATIONAL_SIZE: usize = RATIONAL_DATA_OFFSET + core::mem::size_of::<RationalData>();
 
-/// # Safety
-/// The destination must be writable inline storage. Both components are tagged Integers.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_init_rational(data: *mut RationalData, numerator: Value, denominator: Value) {
-    unsafe { data.write(RationalData { numerator, denominator }) };
+fn rational_data(object: *const c_void) -> *mut RationalData {
+    object.cast::<u8>().wrapping_add(RATIONAL_DATA_OFFSET).cast_mut().cast()
 }
 
-/// # Safety
-/// The source must be initialized and the destination must be writable inline storage.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_copy_rational(destination: *mut RationalData, source: *const RationalData) {
-    let fraction = unsafe { *source };
-    unsafe { destination.write(fraction) };
+/// A new frozen Rational. The caller supplies a reduced fraction with a
+/// positive denominator.
+pub(crate) fn new_rational(numerator: Value, denominator: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Rational) };
+    let cell = crate::object::allocate_object(klass, crate::object::RATIONAL, RATIONAL_SIZE, native_exception)?;
+    unsafe {
+        rational_data(cell.cast()).write(RationalData { numerator, denominator });
+        crate::object::nat_rust_freeze_object_data(crate::object::object_header(cell.cast()));
+    }
+    Ok(Value::from_bits(cell as u64))
 }
 
+/// A copy of a Rational, for dup and clone.
+///
 /// # Safety
-/// The data must be initialized and the output pointer must be writable.
+/// `source` must be a live Rational and the outcome slots writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_rational_components(data: *const RationalData, denominator: *mut Value) -> Value {
-    let fraction = unsafe { &*data };
-    unsafe { denominator.write(fraction.denominator) };
-    fraction.numerator
+unsafe extern "C" fn nat_rust_copy_rational_object(_: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let fraction = unsafe { *rational_data(source.to_bits() as *const c_void) };
+    unsafe { write_value_outcome(new_rational(fraction.numerator, fraction.denominator, native_exception), payload) }
 }
 
+/// Traces a Rational's payload; cell_dispatch.cpp traces the header.
+///
 /// # Safety
-/// The data must be initialized and live.
+/// The object and visitor must be live, and the outcome slots must be writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_rational_is_zero(data: *const RationalData) -> bool {
-    unsafe { (*data).numerator }.as_fixnum() == Some(0)
-}
-
-/// # Safety
-/// The payload and visitor must be live, and the outcome slots must be writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_trace_rational(
-    data: *const RationalData, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+unsafe extern "C" fn nat_rust_trace_rational_object(
+    object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
-    let fraction = unsafe { &*data };
+    let fraction = unsafe { &*rational_data(object) };
     let status = unsafe { nat_rust_visit_value(visitor, fraction.numerator, native_exception, payload) };
     if !matches!(status, Status::Ok) {
         return status;
     }
     unsafe { nat_rust_visit_value(visitor, fraction.denominator, native_exception, payload) }
+}
+
+/// The Rational for a rational literal such as `3/4r`.
+///
+/// # Safety
+/// `env` must be live.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_rational(env: *mut c_void, numerator: Value, denominator: Value) -> Value {
+    match reduce_rational(env, numerator, denominator, core::ptr::null_mut()) {
+        Ok(value) => value,
+        Err(_) => unsafe { abort() },
+    }
 }
 
 fn reduce_rational(
@@ -201,11 +212,13 @@ impl RationalOperation {
 extern "C" {
     fn abort() -> !;
     fn memcpy(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
-    fn nat_rust_rational_data(value: Value) -> *const RationalData;
 }
 
 pub(crate) fn rational_parts(value: Value) -> Option<(Value, Value)> {
-    let data = unsafe { nat_rust_rational_data(value).as_ref() }?;
+    if unsafe { crate::object::nat_rust_value_type(value) } != crate::object::RATIONAL {
+        return None;
+    }
+    let data = unsafe { &*rational_data(value.to_bits() as *const c_void) };
     Some((data.numerator, data.denominator))
 }
 

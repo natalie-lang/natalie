@@ -371,6 +371,7 @@ pub(crate) enum BuiltinClass {
     True,
     False,
     Complex,
+    Rational,
 }
 
 // Every object's header follows the Cell fields; object.cpp checks the

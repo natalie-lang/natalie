@@ -8,6 +8,7 @@
 #include "natalie/macros.hpp"
 #include "natalie/object.hpp"
 #include "natalie/string_object.hpp"
+#include "natalie/symbol_object.hpp"
 #include "tm/string.hpp"
 
 extern "C" {

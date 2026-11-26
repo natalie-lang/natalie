@@ -186,7 +186,6 @@ public:
     ProcObject *as_proc() const;
     RandomObject *as_random() const;
     RangeObject *as_range() const;
-    RationalObject *as_rational() const;
     RegexpObject *as_regexp() const;
     StringObject *as_string() const;
     SymbolObject *as_symbol() const;

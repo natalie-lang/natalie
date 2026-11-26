@@ -68,6 +68,7 @@ using ConstructCell = Rust::Status (*)(uint64_t, std::exception_ptr *, uint64_t 
 
 extern "C" Rust::Status nat_rust_construct_complex(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_complex_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_copy_rational_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 // Keep the layout in sync with NativeCellAllocator in src/object.rs.
 struct NativeCellAllocator {
@@ -818,7 +819,7 @@ static constexpr auto native_cell_copiers = [] {
     add(Type::Proc, copy_cell<ProcObject>);
     add(Type::Random, copy_cell<RandomObject>);
     add(Type::Range, copy_cell<RangeObject>);
-    add(Type::Rational, copy_cell<RationalObject>);
+    add(Type::Rational, nat_rust_copy_rational_object);
     add(Type::Regexp, copy_cell_with_env<RegexpObject>);
     add(Type::String, copy_cell<StringObject>);
     add(Type::Time, copy_cell<TimeObject>);

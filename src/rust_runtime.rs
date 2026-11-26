@@ -87,9 +87,6 @@ pub enum RubyExit {
 pub type RubyResult<T> = Result<T, RubyExit>;
 
 extern "C" {
-    fn nat_rust_box_rational(
-        numerator: Value, denominator: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_zero_division(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_coerce_operands(
         env: *mut c_void, left: *mut Value, right: *mut Value, native_exception: *mut c_void, payload: *mut u64,
@@ -423,9 +420,7 @@ pub(crate) use crate::complex_object::box_complex;
 
 // The caller supplies a reduced fraction with a positive denominator.
 fn box_rational(numerator: Value, denominator: Value, native_exception: *mut c_void) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_box_rational(numerator, denominator, native_exception, &mut detail) };
-    read_value_outcome(status, detail)
+    crate::rational_object::new_rational(numerator, denominator, native_exception)
 }
 
 fn zero_division(env: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {

@@ -133,6 +133,7 @@ enum class BuiltinClass : uint32_t {
     True,
     False,
     Complex,
+    Rational,
 };
 
 extern "C" ClassObject *nat_rust_builtin_class(BuiltinClass type) noexcept {
@@ -148,6 +149,8 @@ extern "C" ClassObject *nat_rust_builtin_class(BuiltinClass type) noexcept {
         return global->Object()->const_fetch("FalseClass"_s).as_class();
     case BuiltinClass::Complex:
         return global->Object()->const_fetch("Complex"_s).as_class();
+    case BuiltinClass::Rational:
+        return global->Object()->const_fetch("Rational"_s).as_class();
     }
     NAT_UNREACHABLE();
 }
@@ -434,11 +437,6 @@ RandomObject *Value::as_random() const {
 RangeObject *Value::as_range() const {
     assert(is_range());
     return reinterpret_cast<RangeObject *>(m_value);
-}
-
-RationalObject *Value::as_rational() const {
-    assert(is_rational());
-    return reinterpret_cast<RationalObject *>(m_value);
 }
 
 RegexpObject *Value::as_regexp() const {

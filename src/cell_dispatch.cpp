@@ -80,8 +80,6 @@ static decltype(auto) with_concrete_cell(Cell *cell, Function &&function) {
         return function(static_cast<RandomObject *>(object));
     case ObjectType::Range:
         return function(static_cast<RangeObject *>(object));
-    case ObjectType::Rational:
-        return function(static_cast<RationalObject *>(object));
     case ObjectType::Regexp:
         return function(static_cast<RegexpObject *>(object));
     case ObjectType::String:
@@ -113,16 +111,29 @@ static decltype(auto) with_concrete_cell(Cell *cell, Function &&function) {
 }
 
 extern "C" Rust::Status nat_rust_trace_complex_object(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_trace_rational_object(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
 void cell_visit_children(const Cell *cell, Cell::Visitor &visitor) {
     with_concrete_cell(const_cast<Cell *>(cell), [&](auto *concrete) { concrete->visit_children(visitor); });
     // Rust lays out these objects itself, after the header traced above.
-    if (cell->cell_kind() == CellKind::Object && static_cast<const Object *>(cell)->type() == ObjectType::Complex) {
-        std::exception_ptr native_exception;
-        uint64_t payload = 0;
-        auto status = nat_rust_trace_complex_object(cell, &visitor, &native_exception, &payload);
-        Rust::unwrap(status, payload, native_exception);
+    if (cell->cell_kind() != CellKind::Object)
+        return;
+    using TracePayload = Rust::Status (*)(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
+    TracePayload trace = nullptr;
+    switch (static_cast<const Object *>(cell)->type()) {
+    case ObjectType::Complex:
+        trace = nat_rust_trace_complex_object;
+        break;
+    case ObjectType::Rational:
+        trace = nat_rust_trace_rational_object;
+        break;
+    default:
+        return;
     }
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = trace(cell, &visitor, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
 }
 
 void cell_destroy(Cell *cell) {
