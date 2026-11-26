@@ -392,8 +392,9 @@ unsafe fn read_io(env: *mut c_void, receiver: Value, args: MethodArgs, native_ex
         unsafe { nat_rust_io_set_string_bytes(buffer, output.data, output.length) };
         return Ok(buffer);
     }
-    let state = unsafe { &*nat_rust_io_state(receiver) };
-    let encoding = if state.external_encoding.is_null() { crate::string_object::utf8_encoding() } else { state.external_encoding };
+    // IO#external_encoding falls back to the default external encoding.
+    let encoding = send_with_arguments(env, receiver, c"external_encoding", &[], native_exception)?;
+    let encoding = if encoding.is_nil() { crate::string_object::utf8_encoding() } else { encoding.to_bits() as *mut c_void };
     string_from_bytes(output.data, output.length, encoding, native_exception)
 }
 
