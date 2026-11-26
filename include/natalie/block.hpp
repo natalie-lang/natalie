@@ -12,8 +12,6 @@ namespace Natalie {
 class Block : public Cell {
     friend struct ObjectLayout;
 
-    friend ProcObject;
-
 public:
     enum class BlockType {
         Proc,

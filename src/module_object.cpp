@@ -978,7 +978,7 @@ extern "C" const void *nat_rust_method_object_method(uint64_t) noexcept;
 extern "C" MethodBodyKind nat_rust_read_method_body(uint64_t bits, void **body) noexcept {
     auto source = nat_llvm_unpack(bits);
     if (source.is_proc()) {
-        *body = source.as_proc()->block();
+        *body = proc_block(source);
         return MethodBodyKind::Proc;
     }
     if (source.is_method() || source.is_unbound_method()) {

@@ -208,7 +208,7 @@ HashObject::HashObject(Env *env, const HashObject &other)
 
 extern "C" Rust::Status nat_rust_hash_call_default_proc(Env *env, HashObject *hash, uint64_t proc, uint64_t key, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
-        return nat_llvm_unpack(proc).as_proc()->call_checked(env, { hash, nat_llvm_unpack(key) }, nullptr, native_exception, payload);
+        return proc_call_checked(env, nat_llvm_unpack(proc), { hash, nat_llvm_unpack(key) }, nullptr, native_exception, payload);
     },
         native_exception, payload);
 }
@@ -249,10 +249,6 @@ bool HashObject::put_if_absent(Env *env, Value key, Value value) {
 
 Optional<Value> HashObject::remove(Env *env, Value key) {
     return key_lookup(env, key, true);
-}
-
-void HashObject::set_default_proc(ProcObject *proc) {
-    nat_rust_hash_set_default_proc(m_default, proc ? nat_llvm_pack(proc) : NIL_VALUE);
 }
 
 extern "C" HashKey *nat_rust_hash_next_key(HashKey *head, HashKey *node, size_t data_offset) noexcept;

@@ -416,7 +416,7 @@ void run_at_exit_handlers(Env *env) {
     Value proc;
     while (!(proc = at_exit_handlers->pop()).is_nil()) {
         if (proc.is_proc())
-            proc.as_proc()->block()->run(&callback_env, {}, nullptr);
+            proc_block(proc)->run(&callback_env, {}, nullptr);
     }
 }
 
@@ -573,7 +573,7 @@ Block *to_block(Env *env, Value proc_or_nil) {
     if (proc_or_nil.is_nil()) {
         return nullptr;
     }
-    return proc_or_nil->to_proc(env)->block();
+    return proc_block(proc_or_nil->to_proc(env));
 }
 
 // https://stackoverflow.com/a/26852210/197498

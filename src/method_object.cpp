@@ -25,7 +25,7 @@ extern "C" Rust::Status nat_rust_call_method_object(Env *, uint64_t, Args *, Blo
 extern "C" const Method *nat_rust_method_object_method(uint64_t) noexcept;
 extern "C" uint64_t nat_rust_method_object_receiver(uint64_t) noexcept;
 
-ProcObject *method_object_to_proc(Env *env, Value method_object) {
+Value method_object_to_proc(Env *env, Value method_object) {
     auto *method = nat_rust_method_object_method(nat_llvm_pack(method_object));
     auto receiver = nat_llvm_unpack(nat_rust_method_object_receiver(nat_llvm_pack(method_object)));
     auto closure = Env::create();
@@ -43,7 +43,7 @@ ProcObject *method_object_to_proc(Env *env, Value method_object) {
             native_exception, payload);
     };
     auto block = Block::create(*closure, receiver, nullptr, method->arity(), false, Block::BlockType::MethodProc, method->parameters(), checked_fn);
-    return ProcObject::create(block);
+    return proc_new(block);
 }
 
 extern "C" Rust::Status nat_rust_method_object_to_proc(Env *env, uint64_t method_object, std::exception_ptr *native_exception, uint64_t *payload) noexcept {

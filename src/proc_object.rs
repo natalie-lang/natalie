@@ -49,9 +49,121 @@ struct ProcParts {
     lambda: bool,
 }
 
+// A Proc is an object header followed by this data. Rust lays the object
+// out itself; there's no C++ class.
+#[repr(C)]
+struct ProcData {
+    block: *mut c_void,
+    break_point: i64,
+}
+
+const PROC_DATA_OFFSET: usize = 48;
+const PROC_SIZE: usize = PROC_DATA_OFFSET + core::mem::size_of::<ProcData>();
+
+fn proc_data(proc: Value) -> *mut ProcData {
+    (proc.to_bits() as *mut u8).wrapping_add(PROC_DATA_OFFSET).cast()
+}
+
+fn allocate_proc(klass: *mut c_void, block: *mut c_void, break_point: i64, ne: *mut c_void) -> RubyResult<Value> {
+    let cell = crate::object::allocate_object(klass, crate::object::PROC, PROC_SIZE, ne)?;
+    let proc = Value::from_bits(cell as u64);
+    unsafe { proc_data(proc).write(ProcData { block, break_point }) };
+    Ok(proc)
+}
+
+/// A new Proc for `block`. A lambda returns to `break_point` when it's
+/// nonzero.
+pub(crate) fn new_proc(block: *mut c_void, break_point: i64, ne: *mut c_void) -> RubyResult<Value> {
+    allocate_proc(unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Proc) }, block, break_point, ne)
+}
+
+/// # Safety
+///
+/// `block` must be a live Block and the outcome slots writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_new_proc(block: *mut c_void, break_point: i64, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { crate::write_value_outcome(new_proc(block, break_point, native_exception), payload) }
+}
+
+/// Proc.allocate. Proc#initialize sets the block.
+///
+/// # Safety
+///
+/// `klass` must be a live class and the outcome slots writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_construct_proc(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { crate::write_value_outcome(allocate_proc(klass.to_bits() as *mut c_void, core::ptr::null_mut(), 0, native_exception), payload) }
+}
+
+/// A copy of a Proc sharing its block, for dup and clone.
+///
+/// # Safety
+///
+/// `source` must be a live Proc and the outcome slots writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_copy_proc_object(_: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = (|| {
+        let data = unsafe { &*proc_data(source) };
+        let copy = allocate_proc(core::ptr::null_mut(), data.block, data.break_point, native_exception)?;
+        unsafe {
+            crate::object::nat_rust_copy_object_data(
+                crate::object::object_header(copy.to_bits() as *const c_void),
+                crate::object::object_header(source.to_bits() as *const c_void),
+            )
+        };
+        Ok(copy)
+    })();
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// `proc` must be a live Proc.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_proc_block(proc: Value) -> *mut c_void {
+    unsafe { (*proc_data(proc)).block }
+}
+
+/// # Safety
+///
+/// `proc` must be a live Proc and `block` a live Block.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_proc_set_block(proc: Value, block: *mut c_void) {
+    unsafe { (*proc_data(proc)).block = block };
+}
+
+/// Calls a Proc. A lambda catches `return` at its break point.
+///
+/// # Safety
+///
+/// The environment, Proc, argument frame, and any passed block must stay live
+/// across the call, and the outcome slots must be writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_call_proc_object(
+    env: *mut c_void, proc: Value, args: *mut c_void, passed_block: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let parts = parts(proc);
+    let target = if parts.lambda { parts.break_point } else { 0 };
+    unsafe { nat_rust_call_proc(env, parts.block, args, passed_block, target, native_exception, payload) }
+}
+
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let block = unsafe { (*proc_data(Value::from_bits(object as u64))).block };
+    unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(block as u64), native_exception, payload) }
+}
+
+#[repr(C)]
+struct BlockParts {
+    file: *const core::ffi::c_char,
+    line: usize,
+    self_value: Value,
+    arity: i32,
+    lambda: bool,
+}
+
 extern "C" {
-    fn nat_rust_proc_parts(proc: Value, parts: *mut ProcParts);
-    fn nat_rust_proc_from_block(block: *mut c_void, lambda: bool, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_block_parts(block: *mut c_void, parts: *mut BlockParts);
+    fn nat_rust_block_make_lambda(block: *mut c_void);
     fn nat_rust_module_inspect_string(module: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn strlen(text: *const core::ffi::c_char) -> usize;
 }
@@ -66,7 +178,18 @@ fn parts(proc: Value) -> ProcParts {
         arity: 0,
         lambda: false,
     };
-    unsafe { nat_rust_proc_parts(proc, &mut parts) };
+    let data = unsafe { &*proc_data(proc) };
+    parts.block = data.block;
+    parts.break_point = data.break_point;
+    if !data.block.is_null() {
+        let mut block = BlockParts { file: core::ptr::null(), line: 0, self_value: Value::NIL, arity: 0, lambda: false };
+        unsafe { nat_rust_block_parts(data.block, &mut block) };
+        parts.file = block.file;
+        parts.line = block.line;
+        parts.self_value = block.self_value;
+        parts.arity = block.arity;
+        parts.lambda = block.lambda;
+    }
     parts
 }
 
@@ -93,7 +216,10 @@ fn append(env: *mut c_void, text: Value, part: Value, ne: *mut c_void) -> RubyRe
 }
 
 pub(crate) fn proc_from_block(block: *mut c_void, lambda: bool, ne: *mut c_void) -> RubyResult<Value> {
-    outcome(|p| unsafe { nat_rust_proc_from_block(block, lambda, ne, p) })
+    if lambda {
+        unsafe { nat_rust_block_make_lambda(block) };
+    }
+    new_proc(block, 0, ne)
 }
 
 crate::rust_method::rust_method!(nat_rust_proc_call_method, |env, proc, args, _, block, ne| {
@@ -162,9 +288,12 @@ crate::rust_method::rust_method!(nat_rust_proc_parameters, |_, proc, _, keywords
 });
 
 crate::rust_method::rust_method!(nat_rust_proc_initialize, |_, proc, _, _, block, _| {
-    extern "C" {
-        fn nat_rust_proc_set_block(proc: Value, block: *mut c_void);
-    }
     unsafe { nat_rust_proc_set_block(proc, block) };
     Ok(proc)
+});
+crate::rust_method::rust_method!(nat_rust_proc_ruby2_keywords, |env, proc, _, _, _, ne| {
+    extern "C" {
+        fn nat_rust_proc_wrap_ruby2_keywords(env: *mut c_void, proc: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    }
+    outcome(|p| unsafe { nat_rust_proc_wrap_ruby2_keywords(env, proc, ne, p) })
 });

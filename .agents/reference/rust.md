@@ -96,7 +96,7 @@ subsystems move.
    `crate::env::StackEnv` is an `Env` on the Rust stack with the C++ layout;
    `Kernel#catch` runs its block in one.
 
-   Complex, Rational, Range, Method, UnboundMethod, MatchData, IO::Buffer, Encoding::Converter, Binding, File::Stat, Random, Time, Dir, ThreadGroup, Thread::Mutex, and Thread::Backtrace::Location have no C++ class: Rust allocates them (`object::allocate_object`,
+   Complex, Rational, Range, Proc, Method, UnboundMethod, MatchData, IO::Buffer, Encoding::Converter, Binding, File::Stat, Random, Time, Dir, ThreadGroup, Thread::Mutex, and Thread::Backtrace::Location have no C++ class: Rust allocates them (`object::allocate_object`,
    which calls `Heap::allocate` and initializes the header), writes its
    payload after the 48-byte header, and provides the `allocate`/copy entries
    in object.cpp's tables (`nat_rust_construct_complex`,
@@ -227,12 +227,13 @@ mutate arguments, throw, or run GC mid-call; spec files rarely do. For
 example, `const_get` has to walk a private copy of the path because
 `const_missing` can replace the caller's string.
 
-Remaining C++ bindings (6) each wait on an object family move:
-- `Method#to_proc` and `Proc#ruby2_keywords` create native `Block`s around
-  C++ lambdas (`Block::create` with a checked function pointer).
-- `Fiber#initialize`, `#resume`, `Fiber.yield`, and `Thread#initialize` are
-  the minicoro/pthread entry points and the stack bookkeeping the collector
-  depends on.
+Remaining C++ bindings (4) each wait on an object family move:
+`Fiber#initialize`, `#resume`, `Fiber.yield`, and `Thread#initialize` are
+the minicoro/pthread entry points and the stack bookkeeping the collector
+depends on. `Method#to_proc` and `Proc#ruby2_keywords` are Rust bindings that
+call C++ helpers (`method_object_to_proc`,
+`nat_rust_proc_wrap_ruby2_keywords`) because they build native `Block`s
+around C++ lambdas.
 
 Core `src/*.rb` files call Rust only through `__rust_call__` (`rust_call!`
 exports). `__constant__('NAME', 'int', 'MACRO')` takes its value from a C

@@ -90,8 +90,6 @@ public:
     Optional<Value> remove(Env *, Value);
     Value clear(Env *);
 
-    void set_default_proc(ProcObject *);
-
     Value default_value();
 
     class iterator {

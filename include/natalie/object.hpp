@@ -183,7 +183,7 @@ public:
     const char *defined(Env *, SymbolObject *, bool);
     Value defined_obj(Env *, SymbolObject *, bool = false);
 
-    ProcObject *to_proc(Env *);
+    Value to_proc(Env *);
 
     bool is_main_object() const { return this == GlobalEnv::the()->main_obj(); }
 

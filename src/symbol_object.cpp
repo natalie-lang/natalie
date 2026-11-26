@@ -120,16 +120,16 @@ extern "C" Rust::Status nat_rust_create_symbol_proc(uint64_t symbol, int arity, 
                 exception, result);
         };
         auto *block = Block::create(std::move(closure), name, nullptr, arity, false, Block::BlockType::Lambda, parameters, body);
-        return nat_llvm_pack(ProcObject::create(block));
+        return nat_llvm_pack(proc_new(block));
     },
         native_exception, payload);
 }
 
-ProcObject *SymbolObject::to_proc(Env *) {
+Value SymbolObject::to_proc(Env *) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
     auto status = nat_rust_symbol_to_proc(nat_llvm_pack(this), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_proc();
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 extern "C" Rust::Status nat_rust_get_symbol_name(Env *env, const SymbolObject *symbol, std::exception_ptr *native_exception, uint64_t *payload) noexcept {

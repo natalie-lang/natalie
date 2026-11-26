@@ -178,7 +178,6 @@ public:
     HashObject *as_hash() const;
     IoObject *as_io() const;
     ModuleObject *as_module() const;
-    ProcObject *as_proc() const;
     Value range_begin() const;
     Value range_end() const;
     bool range_exclude_end() const;

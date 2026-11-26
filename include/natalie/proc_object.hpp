@@ -1,91 +1,23 @@
 #pragma once
 
-#include <assert.h>
+#include <exception>
 
-#include "natalie/class_object.hpp"
+#include "natalie/args.hpp"
 #include "natalie/forward.hpp"
-#include "natalie/global_env.hpp"
-#include "natalie/macros.hpp"
-#include "natalie/object.hpp"
-#include "natalie/symbol_object.hpp"
+#include "natalie/rust_runtime.hpp"
+#include "natalie/value.hpp"
 
 namespace Natalie {
 
-class ProcObject : public Object {
-public:
-    static ProcObject *create() {
-        return new ProcObject();
-    }
+// Procs are laid out by src/proc_object.rs. These wrap its entry points.
 
-    static ProcObject *create(ClassObject *klass) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new ProcObject(klass);
-    }
+Value proc_new(Block *block, nat_int_t break_point = 0);
+Block *proc_block(Value proc);
+Value proc_call(Env *, Value proc, Args && = {}, Block * = nullptr);
+Rust::Status proc_call_checked(Env *, Value proc, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
-    static ProcObject *create(Block *block, nat_int_t break_point = 0) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new ProcObject(block, break_point);
-    }
-
-    static ProcObject *create(const ProcObject &other) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new ProcObject(other);
-    }
-
-    static Value from_block_maybe(Block *block) {
-        if (!block) {
-            return Value::nil();
-        }
-        return ProcObject::create(block);
-    }
-
-    Block *block() { return m_block; }
-    void set_block(Block *block) { m_block = block; }
-    nat_int_t break_point() const { return m_break_point; }
-    bool is_lambda() { return m_block->is_lambda(); }
-
-    ProcObject *to_proc(Env *) {
-        return this;
-    }
-
-    Value call(Env *, Args && = {}, Block * = nullptr);
-    Rust::Status call_checked(Env *, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    Value ruby2_keywords(Env *);
-
-    Env *env() { return m_block->env(); }
-
-    int arity() { return m_block ? m_block->arity() : 0; }
-
-    void visit_children(Visitor &visitor) const {
-        Object::visit_children(visitor);
-        visitor.visit(m_block);
-    }
-
-    TM::String dbg_inspect(int indent = 0) const {
-        return TM::String::format("<ProcObject {h} block={}>", this, m_block ? m_block->dbg_inspect(indent) : "null");
-    }
-
-private:
-    ProcObject()
-        : Object { Object::Type::Proc, GlobalEnv::the()->Object()->const_fetch("Proc"_s).as_class() } { }
-
-    ProcObject(ClassObject *klass)
-        : Object { Object::Type::Proc, klass } { }
-
-    ProcObject(Block *block, nat_int_t break_point = 0)
-        : Object { Object::Type::Proc, GlobalEnv::the()->Object()->const_fetch("Proc"_s).as_class() }
-        , m_block { block }
-        , m_break_point { break_point } {
-        assert(m_block);
-    }
-
-    ProcObject(const ProcObject &other)
-        : Object { other }
-        , m_block { other.m_block }
-        , m_break_point { other.m_break_point } { }
-
-    Block *m_block { nullptr };
-    nat_int_t m_break_point { 0 };
-};
+inline Value proc_from_block_maybe(Block *block) {
+    return block ? proc_new(block) : Value::nil();
+}
 
 }

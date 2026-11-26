@@ -80,6 +80,8 @@ extern "C" Rust::Status nat_rust_copy_range_object(Env *, uint64_t, std::excepti
 extern "C" Rust::Status nat_rust_copy_unbound_method(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_construct_match_data(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_match_data(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_construct_proc(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_copy_proc_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_construct_backtrace_location(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_time_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_random_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
@@ -127,7 +129,7 @@ static constexpr auto native_cell_allocators = [] {
     add(Type::MatchData, nat_rust_construct_match_data);
     add(Type::Module, construct_cell<ModuleObject>);
     add(Type::Object, construct_cell<Object>);
-    add(Type::Proc, construct_cell<ProcObject>, true);
+    add(Type::Proc, nat_rust_construct_proc, true);
     add(Type::Random, nat_rust_construct_random);
     add(Type::Range, nat_rust_construct_range);
     add(Type::Regexp, construct_cell<RegexpObject>);
@@ -832,7 +834,7 @@ static constexpr auto native_cell_copiers = [] {
     add(Type::MatchData, nat_rust_copy_match_data);
     add(Type::Module, copy_cell<ModuleObject>);
     add(Type::Object, copy_cell<Object>);
-    add(Type::Proc, copy_cell<ProcObject>);
+    add(Type::Proc, nat_rust_copy_proc_object);
     add(Type::Random, nat_rust_copy_random_object);
     add(Type::Range, nat_rust_copy_range_object);
     add(Type::Rational, nat_rust_copy_rational_object);
@@ -960,12 +962,12 @@ Value Object::defined_obj(Env *env, SymbolObject *name, bool strict) {
     }
 }
 
-ProcObject *method_object_to_proc(Env *, Value);
+Value method_object_to_proc(Env *, Value);
 
-ProcObject *Object::to_proc(Env *env) {
+Value Object::to_proc(Env *env) {
     switch (type()) {
     case Type::Proc:
-        return static_cast<ProcObject *>(this);
+        return this;
     case Type::Method:
         return method_object_to_proc(env, this);
     case Type::Symbol:
@@ -978,7 +980,7 @@ ProcObject *Object::to_proc(Env *env) {
         auto result = send(env, to_proc_symbol);
         if (!result.is_proc())
             env->raise("TypeError", "can't convert {} to Proc ({}#to_proc gives {})", klass()->inspect_module(), klass()->inspect_module(), result.klass()->inspected(env));
-        return result.as_proc();
+        return result;
     } else {
         env->raise("TypeError", "no implicit conversion of {} into Proc", klass()->inspect_module());
     }

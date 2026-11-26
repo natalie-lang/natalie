@@ -259,7 +259,7 @@ extern "C" uint64_t nat_llvm_block_checked(Env *env, uint64_t self, LlvmCheckedF
     auto result = llvm_block(env, nat_llvm_unpack(self), fn, arity, true, return_point, has_return, redo_point, parameters);
     result->env()->set_file(file);
     result->env()->set_line(line);
-    return nat_llvm_pack(ProcObject::from_block_maybe(result));
+    return nat_llvm_pack(proc_from_block_maybe(result));
 }
 
 static Rust::Status llvm_install_method(Env *env, uint64_t target, const char *name, LlvmCheckedFn fn, int arity, const char *file, uint64_t line, int64_t return_point, const ParamDescriptor *parameters, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -482,11 +482,11 @@ extern "C" uint64_t nat_llvm_args_pop(Env *env, Args *args, int keywords) {
 extern "C" uint64_t nat_llvm_lambda(Env *env, uint64_t proc, int64_t break_point) {
     auto block = to_block(env, nat_llvm_unpack(proc));
     block->set_type(Block::BlockType::Lambda);
-    return nat_llvm_pack(ProcObject::create(block, break_point));
+    return nat_llvm_pack(proc_new(block, break_point));
 }
 
 extern "C" uint64_t nat_llvm_push_block(Env *env, Block *block, int nearest) {
-    return nat_llvm_pack(ProcObject::from_block_maybe(nearest ? env->nearest_block(true) : block));
+    return nat_llvm_pack(proc_from_block_maybe(nearest ? env->nearest_block(true) : block));
 }
 
 extern "C" Rust::Status nat_llvm_send_dynamic_checked(Env *env, uint64_t self, uint64_t receiver, const char *name, uint64_t array, Args *forwarded, int public_only, int keywords, const char *file, uint64_t line, uint64_t block, int setter, uint64_t *payload) {

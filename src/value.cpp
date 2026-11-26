@@ -141,6 +141,7 @@ enum class BuiltinClass : uint32_t {
     Method,
     UnboundMethod,
     MatchData,
+    Proc,
 };
 
 extern "C" ClassObject *nat_rust_builtin_class(BuiltinClass type) noexcept {
@@ -162,6 +163,8 @@ extern "C" ClassObject *nat_rust_builtin_class(BuiltinClass type) noexcept {
         return global->Binding();
     case BuiltinClass::FileStat:
         return global->Object()->const_fetch("File"_s).as_class()->const_fetch("Stat"_s).as_class();
+    case BuiltinClass::Proc:
+        return global->Object()->const_fetch("Proc"_s).as_class();
     case BuiltinClass::MatchData:
         return global->Object()->const_fetch("MatchData"_s).as_class();
     case BuiltinClass::Method:
@@ -418,11 +421,6 @@ IoObject *Value::as_io() const {
 FileObject *Value::as_file() const {
     assert(is_file());
     return reinterpret_cast<FileObject *>(m_value);
-}
-
-ProcObject *Value::as_proc() const {
-    assert(is_proc());
-    return reinterpret_cast<ProcObject *>(m_value);
 }
 
 extern "C" const void *nat_rust_range_bounds(uint64_t) noexcept;
