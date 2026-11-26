@@ -230,10 +230,12 @@ extern "C" EncodingObject *nat_rust_binary_encoding() noexcept {
     return EncodingObject::get(Encoding::ASCII_8BIT);
 }
 
+extern "C" const char *nat_rust_encoding_name_at(size_t, size_t) noexcept;
+
 extern "C" const char *nat_rust_quote_encoding_name(const EncodingObject *encoding, size_t *length) noexcept {
-    const auto &name = encoding->name_string();
-    *length = name.length();
-    return name.c_str();
+    auto name = nat_rust_encoding_name_at(static_cast<size_t>(encoding->num()), 0);
+    *length = strlen(name);
+    return name;
 }
 
 // Keep these bits in sync with string_object.rs.

@@ -6247,14 +6247,12 @@ pub(crate) unsafe fn string_encoding(string: *mut c_void) -> *mut c_void {
     unsafe { *((string as *const u8).wrapping_add(72) as *const *mut c_void) }
 }
 
-// object_layout.cpp checks this offset.
 pub(crate) unsafe fn encoding_number(encoding: *const core::ffi::c_void) -> usize {
     unsafe { *((encoding as *const u8).wrapping_add(crate::encoding::ENCODING_NUMBER_OFFSET) as *const usize) }
 }
 
-// object_layout.cpp checks this offset.
 pub(crate) unsafe fn string_encoding_index(string: *mut c_void) -> usize {
-    unsafe { *((*((string as *const u8).wrapping_add(72) as *const *const u8)).wrapping_add(72) as *const usize) }
+    unsafe { encoding_number(string_encoding(string)) }
 }
 
 // object_layout.cpp checks this offset.
