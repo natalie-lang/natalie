@@ -433,9 +433,7 @@ unsafe extern "C" fn nat_rust_call_symbol_proc(
 }
 
 
-// Keep this C ABI enum in sync with SymbolMatch in symbol_object.cpp.
-#[repr(u8)]
-#[allow(dead_code)] // The native bindings select the operation.
+#[derive(Clone, Copy)]
 enum SymbolMatch {
     Index,
     Match,
@@ -453,7 +451,7 @@ extern "C" {
 /// The environment, symbol, pattern, optional position and block must stay
 /// live across callbacks. Both outcome slots must be writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_match_symbol(
+unsafe fn nat_rust_match_symbol(
     env: *mut c_void, symbol: *const c_void, argument: Value, position: Value, supplied: bool, operation: SymbolMatch,
     block: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
@@ -484,7 +482,7 @@ unsafe extern "C" fn nat_rust_match_symbol(
 /// The environment, symbol and arguments must be live across coercion and
 /// allocation. Both outcome slots must be writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_slice_symbol(
+unsafe fn nat_rust_slice_symbol(
     env: *mut c_void, symbol: *const c_void, index: Value, count: Value, supplied: bool,
     native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
@@ -496,3 +494,75 @@ unsafe extern "C" fn nat_rust_slice_symbol(
     })();
     unsafe { write_value_outcome(result, payload) }
 }
+
+fn status_value(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = call(&mut detail);
+    crate::read_value_outcome(status, detail)
+}
+
+fn symbol_pointer(symbol: Value) -> *const c_void {
+    symbol.to_bits() as *const c_void
+}
+
+fn match_symbol(
+    env: *mut c_void, symbol: Value, args: &crate::rust_method::MethodArgs, operation: SymbolMatch, block: *mut c_void,
+    ne: *mut c_void,
+) -> RubyResult<Value> {
+    let supplied = args.len() > 1;
+    let position = if supplied { args.get(1) } else { Value::NIL };
+    status_value(|payload| unsafe {
+        nat_rust_match_symbol(env, symbol_pointer(symbol), args.get(0), position, supplied, operation, block, ne, payload)
+    })
+}
+
+crate::rust_method::rust_method!(nat_rust_symbol_cmp, |_, symbol, args, _, _, _| {
+    Ok(unsafe { nat_rust_compare_symbols(symbol_pointer(symbol), args.get(0)) })
+});
+crate::rust_method::rust_method!(nat_rust_symbol_match_operator, |env, symbol, args, _, _, ne| {
+    match_symbol(env, symbol, &args, SymbolMatch::Index, core::ptr::null_mut(), ne)
+});
+crate::rust_method::rust_method!(nat_rust_symbol_match, |env, symbol, args, _, block, ne| {
+    match_symbol(env, symbol, &args, SymbolMatch::Match, block, ne)
+});
+crate::rust_method::rust_method!(nat_rust_symbol_match_p, |env, symbol, args, _, _, ne| {
+    match_symbol(env, symbol, &args, SymbolMatch::Predicate, core::ptr::null_mut(), ne)
+});
+crate::rust_method::rust_method!(nat_rust_symbol_slice, |env, symbol, args, _, _, ne| {
+    let supplied = args.len() > 1;
+    let count = if supplied { args.get(1) } else { Value::NIL };
+    status_value(|payload| unsafe { nat_rust_slice_symbol(env, symbol_pointer(symbol), args.get(0), count, supplied, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_symbol_empty_p, |_, symbol, _, _, _, _| {
+    Ok(Value::from_bool(unsafe { nat_rust_symbol_is_empty(symbol_pointer(symbol)) }))
+});
+crate::rust_method::rust_method!(nat_rust_symbol_encoding, |env, symbol, _, _, _, _| {
+    extern "C" {
+        fn nat_rust_value_encoding(env: *mut c_void, value: Value) -> *mut c_void;
+    }
+    Ok(Value::from_bits(unsafe { nat_rust_value_encoding(env, symbol) } as u64))
+});
+crate::rust_method::rust_method!(nat_rust_symbol_inspect_method, |env, symbol, _, _, _, ne| {
+    status_value(|payload| unsafe { nat_rust_symbol_inspect(env, symbol_pointer(symbol), ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_symbol_to_s_method, |_, symbol, _, _, _, ne| {
+    status_value(|payload| unsafe { nat_rust_symbol_to_s(symbol_pointer(symbol), ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_symbol_to_sym, |_, symbol, _, _, _, _| Ok(symbol));
+crate::rust_method::rust_method!(nat_rust_symbol_to_proc_method, |_, symbol, _, _, _, ne| {
+    status_value(|payload| unsafe { nat_rust_symbol_to_proc(symbol, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_symbol_start_with_p, |env, symbol, args, _, _, ne| {
+    extern "C" {
+        fn nat_rust_has_string_affix(
+            env: *mut c_void, caller: *mut c_void, string: *mut c_void, args: *const c_void, count: usize, suffix: bool,
+            native_exception: *mut c_void, payload: *mut u64,
+        ) -> Status;
+    }
+    let string = status_value(|payload| unsafe { nat_rust_symbol_to_s(symbol_pointer(symbol), ne, payload) })?;
+    // The caller's frame receives $~ when a Regexp prefix matches.
+    let caller = unsafe { crate::env::caller_environment(env) };
+    status_value(|payload| unsafe {
+        nat_rust_has_string_affix(env, caller, string.to_bits() as *mut c_void, args.frame(), args.len(), false, ne, payload)
+    })
+});

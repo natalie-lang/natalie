@@ -147,60 +147,6 @@ ProcObject *SymbolObject::to_proc(Env *) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_proc();
 }
 
-Rust::Status SymbolObject::to_proc_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 0);
-        return nat_rust_symbol_to_proc(nat_llvm_pack(self), native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Value SymbolObject::cmp(Env *, Value other) {
-    return nat_llvm_unpack(nat_rust_compare_symbols(this, nat_llvm_pack(other)));
-}
-
-bool SymbolObject::is_empty() {
-    return nat_rust_symbol_is_empty(this);
-}
-
-bool SymbolObject::start_with(Env *env, Args &&args) {
-    return to_s(env)->start_with(env, std::move(args));
-}
-
-// Keep this C ABI enum in sync with SymbolMatch in symbol_object.rs.
-enum class SymbolMatch : uint8_t {
-    Index,
-    Match,
-    Predicate,
-};
-
-extern "C" Rust::Status nat_rust_match_symbol(Env *, SymbolObject *, uint64_t, uint64_t, bool, SymbolMatch, Block *, std::exception_ptr *, uint64_t *) noexcept;
-
-static Rust::Status match_symbol(Env *env, Value self, Args &&args, SymbolMatch operation, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        if (operation == SymbolMatch::Index) {
-            args.ensure_argc_is(env, 1);
-        } else {
-            args.ensure_argc_between(env, 1, 2);
-        }
-
-        return nat_rust_match_symbol(env, self.as_symbol(), nat_llvm_pack(args[0]), nat_llvm_pack(args.at(1, Value::nil())), args.size() == 2, operation, block, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status SymbolObject::eqtilde_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return match_symbol(env, self, std::move(args), SymbolMatch::Index, nullptr, native_exception, payload);
-}
-
-Rust::Status SymbolObject::match_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return match_symbol(env, self, std::move(args), SymbolMatch::Match, block, native_exception, payload);
-}
-
-Rust::Status SymbolObject::has_match_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return match_symbol(env, self, std::move(args), SymbolMatch::Predicate, nullptr, native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_get_symbol_name(Env *env, const SymbolObject *symbol, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] { return nat_llvm_pack(symbol->name(env)); }, native_exception, payload);
 }
@@ -211,16 +157,6 @@ Value SymbolObject::name(Env *) const {
     uint64_t payload = 0;
     auto status = nat_rust_symbol_name(this, &m_string, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-extern "C" Rust::Status nat_rust_slice_symbol(Env *, SymbolObject *, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
-
-Rust::Status SymbolObject::ref_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 1, 2);
-        return nat_rust_slice_symbol(env, self.as_symbol(), nat_llvm_pack(args[0]), nat_llvm_pack(args.at(1, Value::nil())), args.size() == 2, native_exception, payload);
-    },
-        native_exception, payload);
 }
 
 }

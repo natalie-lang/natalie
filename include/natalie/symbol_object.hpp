@@ -39,10 +39,6 @@ public:
 
     virtual ProcObject *to_proc(Env *) override;
 
-    static Rust::Status to_proc_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-
-    Value cmp(Env *, Value);
-
     using NameType = SymbolNameType;
 
     NameType name_type() const { return m_type; }
@@ -54,14 +50,7 @@ public:
     bool is_cvar_name() const { return m_type == NameType::CVar; }
     bool is_invalid_name() const { return m_type == NameType::Invalid; }
 
-    bool is_empty();
-    bool start_with(Env *, Args &&);
-
-    static Rust::Status eqtilde_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status has_match_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status match_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value name(Env *) const;
-    static Rust::Status ref_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     const String &string() const { return m_name; }
     EncodingObject *encoding(Env *env) const { return m_encoding; }
