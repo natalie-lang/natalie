@@ -1,4 +1,7 @@
-// Platform constants for Process, read by nat_rust_define_process_constants.
+// Platform constants from C headers, defined on Ruby modules by Rust
+// (nat_rust_define_process_constants and friends).
+#define _GNU_SOURCE
+#include <fcntl.h>
 #include <stddef.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
@@ -157,6 +160,85 @@ const struct nat_platform_constant nat_process_constants[] = {
 #endif
 #ifdef WUNTRACED
     { "WUNTRACED", (unsigned long long)WUNTRACED, 0 },
+#endif
+    { NULL, 0, 0 },
+};
+
+const struct nat_platform_constant nat_fcntl_constants[] = {
+#ifdef FD_CLOEXEC
+    { "FD_CLOEXEC", (unsigned long long)FD_CLOEXEC, 0 },
+#endif
+#ifdef F_DUPFD
+    { "F_DUPFD", (unsigned long long)F_DUPFD, 0 },
+#endif
+#ifdef F_GETFD
+    { "F_GETFD", (unsigned long long)F_GETFD, 0 },
+#endif
+#ifdef F_GETFL
+    { "F_GETFL", (unsigned long long)F_GETFL, 0 },
+#endif
+#ifdef F_GETLK
+    { "F_GETLK", (unsigned long long)F_GETLK, 0 },
+#endif
+#ifdef F_GETPIPE_SZ
+    { "F_GETPIPE_SZ", (unsigned long long)F_GETPIPE_SZ, 0 },
+#endif
+#ifdef F_RDLCK
+    { "F_RDLCK", (unsigned long long)F_RDLCK, 0 },
+#endif
+#ifdef F_SETFD
+    { "F_SETFD", (unsigned long long)F_SETFD, 0 },
+#endif
+#ifdef F_SETFL
+    { "F_SETFL", (unsigned long long)F_SETFL, 0 },
+#endif
+#ifdef F_SETLK
+    { "F_SETLK", (unsigned long long)F_SETLK, 0 },
+#endif
+#ifdef F_SETLKW
+    { "F_SETLKW", (unsigned long long)F_SETLKW, 0 },
+#endif
+#ifdef F_SETPIPE_SZ
+    { "F_SETPIPE_SZ", (unsigned long long)F_SETPIPE_SZ, 0 },
+#endif
+#ifdef F_UNLCK
+    { "F_UNLCK", (unsigned long long)F_UNLCK, 0 },
+#endif
+#ifdef F_WRLCK
+    { "F_WRLCK", (unsigned long long)F_WRLCK, 0 },
+#endif
+#ifdef O_ACCMODE
+    { "O_ACCMODE", (unsigned long long)O_ACCMODE, 0 },
+#endif
+#ifdef O_APPEND
+    { "O_APPEND", (unsigned long long)O_APPEND, 0 },
+#endif
+#ifdef O_CREAT
+    { "O_CREAT", (unsigned long long)O_CREAT, 0 },
+#endif
+#ifdef O_EXCL
+    { "O_EXCL", (unsigned long long)O_EXCL, 0 },
+#endif
+#ifdef O_NDELAY
+    { "O_NDELAY", (unsigned long long)O_NDELAY, 0 },
+#endif
+#ifdef O_NOCTTY
+    { "O_NOCTTY", (unsigned long long)O_NOCTTY, 0 },
+#endif
+#ifdef O_NONBLOCK
+    { "O_NONBLOCK", (unsigned long long)O_NONBLOCK, 0 },
+#endif
+#ifdef O_RDONLY
+    { "O_RDONLY", (unsigned long long)O_RDONLY, 0 },
+#endif
+#ifdef O_RDWR
+    { "O_RDWR", (unsigned long long)O_RDWR, 0 },
+#endif
+#ifdef O_TRUNC
+    { "O_TRUNC", (unsigned long long)O_TRUNC, 0 },
+#endif
+#ifdef O_WRONLY
+    { "O_WRONLY", (unsigned long long)O_WRONLY, 0 },
 #endif
     { NULL, 0, 0 },
 };

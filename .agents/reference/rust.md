@@ -208,9 +208,11 @@ Remaining C++ bindings (7) each wait on an object family move:
 Core `src/*.rb` files call Rust only through `__rust_call__` (`rust_call!`
 exports); none use the C++ inline macros. Platform constants that come from
 C headers are collected by a plain C file compiled with the C toolchain
-(`src/process_constants.c`, a NULL-terminated table) and defined from Rust
-(`nat_rust_define_process_constants`). Use the same pattern for other
-`__constant__` users.
+(`src/platform_constants.c`, one NULL-terminated table per module) and
+defined from Rust (`nat_rust_define_process_constants`,
+`nat_rust_define_fcntl_constants`). Add a table there for other
+`__constant__` users. The file defines `_GNU_SOURCE` so glibc exposes the
+same names the C++ sidecar saw.
 The `lib/*.rb` extensions (`socket`, `openssl`, `zlib`, `ffi`, `yaml`, ...)
 still use the C++ macros and sidecars.
 
