@@ -4,6 +4,7 @@ require_relative './arity'
 require_relative './parameter_list'
 require_relative './base_pass'
 require_relative './const_prepper'
+require_relative './constant_probe'
 require_relative './multiple_assignment'
 require_relative './transformers/match_required_node'
 
@@ -518,6 +519,7 @@ module Natalie
 
         if is_inline_macro_call_node?(node)
           return transform_rust_call(node, args, used:) if message == :__rust_call__
+          return transform_constant_macro(node, used:) if message == :__constant__
 
           instructions = []
           args[1..].reverse_each { |arg| instructions << transform_expression(arg, used: true) } if message == :__call__
@@ -2939,6 +2941,19 @@ module Natalie
       def is_lambda_call?(node)
         node.is_a?(::Prism::CallNode) && node.receiver.nil? && node.name == :lambda &&
           (node.arguments.nil? || node.arguments.arguments.empty?)
+      end
+
+      def transform_constant_macro(node, used:)
+        @constant_probe ||= ConstantProbe.new
+        value = @constant_probe.value_for(@file, node)
+        return used ? [PushNilInstruction.new] : [] if value.nil?
+
+        name = ConstantProbe.constant_from(node).name.to_sym
+        instructions = [PushIntInstruction.new(value)]
+        instructions << DupInstruction.new if used
+        instructions << PushSelfInstruction.new
+        instructions << ConstSetInstruction.new(name, strict: false)
+        instructions
       end
 
       def transform_rust_call(node, args, used:)
