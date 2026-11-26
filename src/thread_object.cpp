@@ -4,6 +4,8 @@
 #include <type_traits>
 
 #include "natalie.hpp"
+#include "natalie/llvm_runtime.hpp"
+#include "natalie/rust_runtime.hpp"
 #include "natalie/thread/mutex_object.hpp"
 #include "natalie/thread_object.hpp"
 
@@ -136,7 +138,7 @@ static void *nat_create_thread(void *thread_object) {
             // The user might have said we should abort the whole program
             // if any thread fails, so this is where we do that.
             if (thread->abort_on_exception() || Natalie::ThreadObject::global_abort_on_exception())
-                Natalie::ThreadObject::main()->raise(&e, { exception });
+                Natalie::Value(Natalie::ThreadObject::main()).send(&e, Natalie::SymbolObject::intern("raise"), { exception });
 
             // Finally, we can exit the thread and run the cleanup handler.
             pthread_exit(exception);
@@ -152,57 +154,8 @@ namespace Natalie {
 
 thread_local ThreadObject *tl_current_thread = nullptr;
 
-// ===== Lock-ordering enforcement =====
-//
-// m_interrupt_lock and m_sleep_lock must never be held simultaneously by the
-// same thread. sleep() holds sleep_lock and briefly nests interrupt_lock (via
-// deliver_pending); raise() takes them in separate scopes. Any other ordering
-// -- in particular, taking interrupt_lock then sleep_lock -- can deadlock
-// against sleep().
-//
-// In debug builds we maintain a per-thread depth counter via the guard type
-// below, and assert at every sleep_lock acquisition that the counter is zero.
-// Release builds elide the depth tracking and the assertion, leaving
-// InterruptLockGuard equivalent to std::lock_guard.
-#ifndef NDEBUG
-static thread_local int tl_interrupt_lock_depth = 0;
-static void assert_no_interrupt_lock() { assert(tl_interrupt_lock_depth == 0); }
-#else
-static inline void assert_no_interrupt_lock() { }
-#endif
-
-struct InterruptLockGuard {
-    std::lock_guard<std::mutex> guard;
-    InterruptLockGuard(std::mutex &m)
-        : guard(m) {
-#ifndef NDEBUG
-        tl_interrupt_lock_depth++;
-#endif
-    }
-    ~InterruptLockGuard() {
-#ifndef NDEBUG
-        tl_interrupt_lock_depth--;
-#endif
-    }
-};
-
-Value ThreadObject::pass(Env *env) {
-    deliver_current_pending(env, CheckpointKind::NonBlocking);
-
-    sched_yield();
-
-    return Value::nil();
-}
-
 ThreadObject *ThreadObject::current() {
     return tl_current_thread;
-}
-
-Value ThreadObject::thread_kill(Env *env, Value thread) {
-    if (!thread.is_thread())
-        env->raise("TypeError", "wrong argument type {} (expected VM/thread)", thread.klass()->inspect_module());
-
-    return thread.as_thread()->kill(env);
 }
 
 Value ThreadObject::stop(Env *env) {
@@ -331,107 +284,6 @@ Value ThreadObject::join(Env *env) {
     return this;
 }
 
-Value ThreadObject::kill(Env *env) {
-    if (is_main()) {
-        // FIXME: raise SystemExit
-        exit(0);
-    }
-
-    if (m_status == Status::Dead)
-        return this;
-
-    wait_until_running();
-
-    m_status = Status::Aborting;
-
-    auto exception = ExceptionObject::create(thread_kill_class(env));
-
-    // Chain the most recent pending exception (if any) as cause for
-    // diagnostics, then clear the queue -- the thread is dying, so any queued
-    // raises that hadn't fired yet are moot.
-    {
-        InterruptLockGuard lock(m_interrupt_lock);
-        if (!m_pending_exceptions.is_empty()) {
-            exception->set_cause(m_pending_exceptions.last());
-            m_pending_exceptions.clear();
-        } else if (m_delivering_exception) {
-            exception->set_cause(m_delivering_exception);
-        }
-    }
-
-    if (is_current()) {
-        env->raise_exception(exception);
-    } else {
-        // Park in the terminal slot; deliver_pending() preempts anything else
-        // when it sees a ThreadKillError there.
-        m_terminal_exception = exception;
-        wakeup(env);
-        ThreadObject::wake_all();
-    }
-
-    return this;
-}
-
-// ===== Thread.handle_interrupt machinery =====
-//
-// Thread.handle_interrupt lets a thread say "if someone Thread#raises me right
-// now, hold the exception until X". X is one of three timings:
-//
-//   :immediate    -- deliver right away (also the no-mask default).
-//   :on_blocking  -- queue, deliver at the next blocking primitive
-//                    (Mutex#sleep, Queue#pop, IO read, etc).
-//   :never        -- queue, hold until the masking frame ends.
-//
-// State per thread (all under m_interrupt_lock):
-//
-//   m_interrupt_mask_stack  -- LIFO of frozen {Module/Class => Symbol} hashes.
-//                              Innermost match wins; no match => :immediate.
-//   m_pending_exceptions    -- FIFO of every async raise awaiting delivery,
-//                              regardless of timing. Mask resolution is
-//                              recomputed at drain time so mask changes
-//                              between push and drain are honored.
-//
-// Separately, m_terminal_exception (atomic, no lock) holds:
-//
-//   - between Thread#kill and the target's next checkpoint, the ThreadKillError
-//     that should preempt the queue
-//   - after thread death, the unhandled exception that killed it (read by
-//     Thread#join / #value / #status)
-//
-// The main flow:
-//
-//   Thread#raise (cross-thread or self-deferred)
-//     -> push exception onto m_pending_exceptions under the lock
-//     -> notify m_sleep_cond and wake_all() so a sleeping target hits its next
-//        checkpoint promptly
-//   Thread.current.raise with no mask (or :immediate match)
-//     -> short-circuit: throw synchronously, no queue traversal
-//
-//   Checkpoints (current thread): deliver_pending(env, kind)
-//     -> if a ThreadKillError is parked in m_terminal_exception, throw it
-//        unconditionally (kill bypasses masks)
-//     -> drain the first item in m_pending_exceptions whose mask resolution
-//        is :immediate (always) or :on_blocking (only at Blocking)
-//     -> throw it
-//
-//   Pass CheckpointKind::Blocking at real blocking primitives (sleep,
-//   queue pop, IO read, mutex acquire, mask pop). Pass NonBlocking at
-//   non-blocking yield points (Thread.pass) so yielding the scheduler
-//   doesn't trip :on_blocking and collapse the timing distinction.
-//
-// Lock ordering invariant:
-//   raise() takes m_interrupt_lock and m_sleep_lock in separate scopes -- it
-//   never holds both at once. sleep() holds m_sleep_lock and briefly takes
-//   m_interrupt_lock inside deliver_pending(); cond.wait() releases
-//   m_sleep_lock before blocking, so this is safe.
-
-static Optional<ThreadObject::InterruptTiming> interrupt_timing_from_symbol(SymbolObject *sym) {
-    if (sym == "immediate"_s) return ThreadObject::InterruptTiming::Immediate;
-    if (sym == "on_blocking"_s) return ThreadObject::InterruptTiming::OnBlocking;
-    if (sym == "never"_s) return ThreadObject::InterruptTiming::Never;
-    return {};
-}
-
 // Walk the mask stack innermost-first; first matching entry wins. No match
 // (including an empty stack) means :immediate -- the no-mask default.
 // Caller must hold m_interrupt_lock; the stack may otherwise be mutated
@@ -443,270 +295,8 @@ static Optional<ThreadObject::InterruptTiming> interrupt_timing_from_symbol(Symb
 // insertion order. This matches the behavior of `rescue`: a more
 // specific class always takes precedence over a less specific one
 // when both are listed.
-static ThreadObject::InterruptTiming interrupt_timing_for_class(Env *env, const TM::Vector<HashObject *> &stack, ClassObject *exception_class) {
-    using Timing = ThreadObject::InterruptTiming;
-    if (stack.is_empty()) return Timing::Immediate;
-
-    auto ancestors = exception_class->ancestors(env);
-
-    for (size_t i = stack.size(); i > 0; --i) {
-        auto mask = stack[i - 1];
-        for (auto ancestor : *ancestors) {
-            auto val = mask->get(env, ancestor);
-            if (!val) continue;
-            // val is guaranteed to be a Symbol resolvable to a timing by
-            // push_interrupt_mask's up-front validation; value_or is purely
-            // defensive.
-            return interrupt_timing_from_symbol(val.value().as_symbol()).value_or(Timing::Immediate);
-        }
-    }
-    return Timing::Immediate;
-}
-
-Value ThreadObject::raise(Env *env, Args &&args) {
-    if (m_status == Status::Dead)
-        return Value::nil();
-
-    auto exception = ExceptionObject::create_for_raise(env, std::move(args), nullptr);
-
-    // Self-raise with an :immediate-resolving mask: throw at the call site.
-    // Anything else (cross-thread, or self with :on_blocking/:never)
-    // queues for delivery at the target's next checkpoint.
-    if (is_current()) {
-        bool synchronous = false;
-        {
-            InterruptLockGuard lock(m_interrupt_lock);
-            auto timing = interrupt_timing_for_class(env, m_interrupt_mask_stack, exception->klass());
-            if (timing == InterruptTiming::Immediate) {
-                synchronous = true;
-            } else {
-                m_pending_exceptions.push(exception);
-            }
-        }
-        if (synchronous)
-            env->raise_exception(exception);
-        return Value::nil();
-    }
-
-    // Cross-thread: queue + notify. The lock is dropped before we touch
-    // m_sleep_lock -- never hold both at once (see lock-ordering note).
-    {
-        InterruptLockGuard lock(m_interrupt_lock);
-        m_pending_exceptions.push(exception);
-    }
-
-    assert_no_interrupt_lock();
-    {
-        std::unique_lock sleep_lock { m_sleep_lock };
-        m_sleep_cond.notify_one();
-    }
-
-    // For threads blocked on read/select/etc, an extra global poke is needed
-    // (this also nudges every other thread, harmlessly).
-    ThreadObject::wake_all();
-
-    return Value::nil();
-}
-
-Value ThreadObject::push_interrupt_mask(Env *env, Value mask_val) {
-    // Coerce via to_hash (raises TypeError if not coercible). Then validate
-    // each entry's value is one of :immediate / :on_blocking / :never. Keys
-    // are not validated -- non-Module keys never match an exception's
-    // ancestor chain and are silently no-op, matching Ruby semantics.
-    //
-    // Validation runs before any state mutation: if we raised mid-mutation
-    // a partial frame would be visible to a concurrent raise() and ensure
-    // (in src/thread.rb) would pop a frame we never pushed.
-    auto mask = mask_val.to_hash(env);
-
-    for (auto &entry : *mask) {
-        if (!entry.val().is_symbol() || !interrupt_timing_from_symbol(entry.val().as_symbol()))
-            env->raise("ArgumentError", "unknown mask signature");
-    }
-
-    // Defensive copy + freeze: callers are free to mutate their original hash
-    // afterward, but the mask we're using for raise() decisions is fixed.
-    auto frozen_mask = HashObject::create(env, *mask);
-    frozen_mask->freeze();
-
-    {
-        InterruptLockGuard lock(m_interrupt_lock);
-        m_interrupt_mask_stack.push(frozen_mask);
-    }
-    return Value::nil();
-}
-
-Value ThreadObject::pop_interrupt_mask(Env *env) {
-    {
-        InterruptLockGuard lock(m_interrupt_lock);
-        if (m_interrupt_mask_stack.is_empty()) return Value::nil();
-        m_interrupt_mask_stack.pop();
-    }
-
-    // Popping a :never frame may have just made one or more queued exceptions
-    // deliverable under the new outer mask -- deliver them now, including
-    // possibly throwing out of this call (Ruby ensure semantics).
-    deliver_pending(env, CheckpointKind::Blocking);
-    return Value::nil();
-}
-
-bool ThreadObject::has_pending_interrupt(Env *env, Optional<Value> error_class) {
-    InterruptLockGuard lock(m_interrupt_lock);
-    if (m_pending_exceptions.is_empty()) return false;
-    if (!error_class) return true;
-    auto klass_val = error_class.value();
-    if (!klass_val.is_module())
-        env->raise("TypeError", "class or module required");
-    auto klass = klass_val.as_module();
-    for (auto exc : m_pending_exceptions) {
-        if (exc->klass()->ancestors_includes(env, klass))
-            return true;
-    }
-    return false;
-}
-
 // Throws a queued/terminal exception or returns Value::nil() if nothing was
 // deliverable. Callers in throw paths can ignore the return value.
-Value ThreadObject::deliver_pending(Env *env, CheckpointKind kind) {
-    // Kill bypasses the mask and the queue: if a ThreadKillError is parked
-    // in the terminal slot (set by Thread#kill on a non-current target),
-    // throw it before considering anything else. Atomic load is enough --
-    // only Thread#kill writes here pre-mortem, and after the thread is Dead
-    // it returns from raise()/kill() before touching this slot.
-    if (auto term = m_terminal_exception.load()) {
-        if (term->klass() == s_thread_kill_class) {
-            m_terminal_exception = nullptr;
-            env->raise_exception(term);
-        }
-    }
-
-    // Drain a single eligible item from the pending queue. Any leftover
-    // items wait for the next checkpoint.
-    ExceptionObject *to_throw = nullptr;
-    ExceptionObject *previous_delivery = nullptr;
-    {
-        InterruptLockGuard lock(m_interrupt_lock);
-        for (size_t i = 0; i < m_pending_exceptions.size(); ++i) {
-            auto exc = m_pending_exceptions[i];
-            auto timing = interrupt_timing_for_class(env, m_interrupt_mask_stack, exc->klass());
-            bool deliverable = (timing == InterruptTiming::Immediate)
-                || (kind == CheckpointKind::Blocking && timing == InterruptTiming::OnBlocking);
-            if (!deliverable) continue;
-            to_throw = exc;
-            previous_delivery = m_delivering_exception;
-            m_delivering_exception = exc;
-            m_pending_exceptions.remove(i);
-            break;
-        }
-    }
-    if (!to_throw) return Value::nil();
-
-    // Normalizing an exception can run Ruby and hit another checkpoint. Keep
-    // it visible to Thread#kill after it has left the pending queue.
-    Defer delivered([this, previous_delivery] {
-        InterruptLockGuard lock(m_interrupt_lock);
-        m_delivering_exception = previous_delivery;
-    });
-
-    // .exception() may run user Ruby; must happen outside the lock. Skip it
-    // for ThreadKillError because it is an internal sentinel that user code
-    // never sees and shouldn't get a chance to override via #exception.
-    if (to_throw->klass() != s_thread_kill_class)
-        to_throw = Value(to_throw).send(env, "exception"_s, {}).as_exception_or_raise(env);
-    env->raise_exception(to_throw);
-}
-
-Value ThreadObject::run(Env *env) {
-    wakeup(env);
-    return Value::nil();
-}
-
-Value ThreadObject::wakeup(Env *env) {
-    if (m_status == Status::Dead)
-        env->raise("ThreadError", "killed thread");
-
-    wait_until_running();
-
-    assert_no_interrupt_lock();
-    {
-        std::unique_lock sleep_lock { m_sleep_lock };
-        m_wakeup = true;
-        m_sleep_cond.notify_one();
-    }
-
-    return this;
-}
-
-Value ThreadObject::sleep(Env *env, float timeout, Thread::MutexObject *mutex_to_unlock) {
-    timespec t_begin;
-    if (::clock_gettime(CLOCK_MONOTONIC, &t_begin) < 0)
-        env->raise_errno();
-
-    auto calculate_elapsed = [&t_begin, &env] {
-        timespec t_end;
-        if (::clock_gettime(CLOCK_MONOTONIC, &t_end) < 0)
-            env->raise_errno();
-        int elapsed = t_end.tv_sec - t_begin.tv_sec;
-        if (t_end.tv_nsec < t_begin.tv_nsec) elapsed--;
-        return Value::integer(elapsed);
-    };
-
-    m_wakeup = false;
-    if (mutex_to_unlock)
-        mutex_to_unlock->unlock(env);
-
-    if (timeout < 0.0) {
-        assert_no_interrupt_lock();
-        {
-            std::unique_lock sleep_lock { m_sleep_lock };
-
-            // The pre-wait drain MUST happen while holding sleep_lock,
-            // otherwise a concurrent raise() could push to the deferred queue
-            // and notify before we enter cond.wait, and the notification would
-            // land with no waiter and be lost.
-            //
-            // This briefly nests m_interrupt_lock inside m_sleep_lock; that's
-            // safe only because raise() never takes the two together (see
-            // lock-ordering note above ::raise).
-            deliver_pending(env, CheckpointKind::Blocking);
-
-            if (!m_wakeup) {
-                Defer done_sleeping([] { ThreadObject::set_current_sleeping(false); });
-                ThreadObject::set_current_sleeping(true);
-
-                m_sleep_cond.wait(sleep_lock);
-            }
-            m_wakeup = false;
-        }
-
-        // Post-wake drain after sleep_lock is released so deliver_pending
-        // can throw (and unwind through the user's frames) freely.
-        deliver_pending(env, CheckpointKind::Blocking);
-
-        return calculate_elapsed();
-    }
-
-    const auto wait = std::chrono::nanoseconds(static_cast<int64_t>(timeout * 1000 * 1000 * 1000));
-    assert_no_interrupt_lock();
-    {
-        std::unique_lock sleep_lock { m_sleep_lock };
-
-        deliver_pending(env, CheckpointKind::Blocking);
-
-        if (!m_wakeup) {
-            Defer done_sleeping([] { ThreadObject::set_current_sleeping(false); });
-            ThreadObject::set_current_sleeping(true);
-
-            m_sleep_cond.wait_for(sleep_lock, wait);
-        }
-        m_wakeup = false;
-    }
-
-    deliver_pending(env, CheckpointKind::Blocking);
-
-    return calculate_elapsed();
-}
-
 Value ThreadObject::value(Env *env) {
     join(env);
     return m_value.value_or(Value::nil());
@@ -767,7 +357,8 @@ void ThreadObject::visit_children(Visitor &visitor) const {
         visitor.visit(arg);
     visitor.visit(m_block);
     visitor.visit(m_terminal_exception);
-    visitor.visit(m_delivering_exception);
+    if (m_interrupts.delivering)
+        visitor.visit(nat_llvm_unpack(m_interrupts.delivering));
     if (m_value)
         visitor.visit(m_value.value());
     visitor.visit(m_attributes.name);
@@ -777,10 +368,10 @@ void ThreadObject::visit_children(Visitor &visitor) const {
     visitor.visit(m_fiber_scheduler);
     visitor.visit(s_thread_kill_class);
     visitor.visit(m_group);
-    for (auto mask : m_interrupt_mask_stack)
-        visitor.visit(mask);
-    for (auto exc : m_pending_exceptions)
-        visitor.visit(exc);
+    for (size_t i = 0; i < m_interrupts.masks.length; i++)
+        visitor.visit(nat_llvm_unpack(m_interrupts.masks.data[i]));
+    for (size_t i = 0; i < m_interrupts.pending.length; i++)
+        visitor.visit(nat_llvm_unpack(m_interrupts.pending.data[i]));
 
     visitor.visit(m_current_fiber);
     visitor.visit(m_main_fiber);
@@ -883,7 +474,7 @@ void ThreadObject::terminate_all(Env *env) {
             break;
         for (auto thread : pending) {
             if (thread->m_status != Status::Dead && thread->m_status != Status::Aborting)
-                thread->kill(env);
+                Value(thread).send(env, "kill"_s);
         }
         sched_yield();
     }
@@ -1062,6 +653,76 @@ extern "C" HashObject *nat_rust_thread_storage(ThreadObject *thread, bool create
     if (!fiber)
         return nullptr;
     return create ? fiber->ensure_thread_storage() : fiber->thread_storage();
+}
+
+extern "C" ThreadInterrupts *nat_rust_thread_interrupts(ThreadObject *thread) noexcept {
+    return thread->interrupts();
+}
+
+extern "C" ThreadObject *nat_rust_thread_current() noexcept {
+    return ThreadObject::current();
+}
+
+extern "C" bool nat_rust_thread_is_main(ThreadObject *thread) noexcept {
+    return thread->is_main();
+}
+
+extern "C" void nat_rust_thread_wait_until_running(ThreadObject *thread) noexcept {
+    thread->wait_until_running();
+}
+
+extern "C" void nat_rust_thread_set_aborting(ThreadObject *thread) noexcept {
+    thread->set_status(ThreadObject::Status::Aborting);
+}
+
+extern "C" ExceptionObject *nat_rust_thread_kill_exception(Env *env) noexcept {
+    return ExceptionObject::create(ThreadObject::thread_kill_class(env));
+}
+
+// ThreadKillError is a BasicObject subclass, so Ruby can't ask its class.
+extern "C" bool nat_rust_thread_is_kill_exception(uint64_t exception) noexcept {
+    auto klass = ThreadObject::thread_kill_class();
+    return klass && nat_llvm_unpack(exception).klass() == klass;
+}
+
+extern "C" uint64_t nat_rust_thread_terminal_exception(ThreadObject *thread) noexcept {
+    auto exception = thread->terminal_exception();
+    return nat_llvm_pack(exception ? Value(exception) : Value::nil());
+}
+
+extern "C" void nat_rust_thread_set_terminal_exception(ThreadObject *thread, uint64_t exception) noexcept {
+    auto value = nat_llvm_unpack(exception);
+    thread->set_terminal_exception(value.is_nil() ? nullptr : value.as_exception());
+}
+
+extern "C" void nat_rust_exception_set_cause(ExceptionObject *exception, ExceptionObject *cause) noexcept {
+    exception->set_cause(cause);
+}
+
+extern "C" bool nat_rust_value_is_thread(uint64_t value) noexcept {
+    return nat_llvm_unpack(value).is_thread();
+}
+
+extern "C" Rust::Status nat_rust_mutex_unlock(Env *env, Thread::MutexObject *mutex, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(mutex->unlock(env)); }, native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_thread_deliver_pending(Env *, ThreadObject::CheckpointKind, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_thread_sleep(Env *, double, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
+void ThreadObject::deliver_current_pending(Env *env, CheckpointKind kind) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_thread_deliver_pending(env, kind, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
+}
+
+Value ThreadObject::sleep(Env *env, float timeout, Thread::MutexObject *mutex_to_unlock) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto mutex = mutex_to_unlock ? Value(mutex_to_unlock) : Value::nil();
+    auto status = nat_rust_thread_sleep(env, timeout, nat_llvm_pack(mutex), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 }

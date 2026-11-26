@@ -880,6 +880,21 @@ self-hosted compiler uses to call LLVM working.
   file and line, priority, and flags live in the C-layout `ThreadAttributes`
   inside `ThreadObject`. Status, sleeping, and lifecycle stay in C++, read
   through `nat_rust_thread_status`.
+- `src/thread_object.rs` also owns interrupts and sleeping: `Thread#raise`,
+  `#kill` (and `Thread.kill`/`exit`), `#wakeup`/`#run`,
+  `#pending_interrupt?`, `Thread.pass`, `Thread.handle_interrupt`'s mask
+  push and pop (through `__rust_call__` in `src/thread.rb`), checkpoint
+  delivery, and `sleep` (Kernel#sleep and Mutex#sleep reach it through
+  `ThreadObject::sleep`). The pending queue, mask stack, and delivering
+  exception live in `ThreadInterrupts`, with malloc'd `ValueList`s that
+  `ThreadObject` marks and frees. The interrupt lock, sleep lock, and sleep
+  condition are pthread objects owned by `ThreadObject`; Rust takes them
+  through pointers with RAII guards. Lock ordering: `raise` takes the two
+  locks one after the other, and `sleep` holds the sleep lock while briefly
+  taking the interrupt lock to deliver before waiting. A parked
+  `ThreadKillError` preempts the queue; it's a `BasicObject` subclass, so
+  `nat_rust_thread_is_kill_exception` checks its class natively. Native
+  checkpoints call `ThreadObject::deliver_current_pending`.
 - `File#initialize`, `File.absolute_path`, and `File.expand_path` bind
   straight to Rust in `src/file_object.rs`. `File.new` parses its options with
   `ioutil::parse_open_options` and opens a path with `open(2)`, or checks an

@@ -20,6 +20,23 @@ namespace Natalie {
 
 extern thread_local ThreadObject *tl_current_thread;
 
+// Keep in sync with ValueList and ThreadInterrupts in src/thread_object.rs.
+struct ValueList {
+    uint64_t *data { nullptr };
+    size_t length { 0 };
+    size_t capacity { 0 };
+};
+
+struct ThreadInterrupts {
+    ValueList pending {};
+    ValueList masks {};
+    uint64_t delivering { 0 };
+    pthread_mutex_t *lock { nullptr };
+    pthread_mutex_t *sleep_lock { nullptr };
+    pthread_cond_t *sleep_cond { nullptr };
+    bool wakeup { false };
+};
+
 // Keep in sync with ThreadAttributes in src/thread_object.rs.
 struct ThreadAttributes {
     StringObject *name { nullptr };
@@ -73,6 +90,8 @@ public:
 
     virtual ~ThreadObject() {
         free(m_context);
+        free(m_interrupts.pending.data);
+        free(m_interrupts.masks.data);
         // In normal running, this destructor should only be called for threads that
         // are well and truly dead. See the is_collectible function.
         // But just in case the ThreadObject is destroyed while it's still running,
@@ -132,10 +151,6 @@ public:
     }
 
     Value join(Env *);
-    Value kill(Env *);
-    Value raise(Env *, Args &&args);
-    Value run(Env *);
-    Value wakeup(Env *);
 
     Value sleep(Env *, float, Thread::MutexObject * = nullptr);
 
@@ -182,14 +197,8 @@ public:
         NonBlocking,
     };
 
-    // Deliver a pending async exception (if any) by throwing. Returns nil if
-    // nothing was deliverable. ThreadKillError parked in m_terminal_exception
-    // bypasses the mask regardless of CheckpointKind.
-    Value deliver_pending(Env *env, CheckpointKind kind);
-
-    Value push_interrupt_mask(Env *, Value mask);
-    Value pop_interrupt_mask(Env *);
-    bool has_pending_interrupt(Env *, Optional<Value> error_class = {});
+    ThreadInterrupts *interrupts() { return &m_interrupts; }
+    void wait_until_running() const;
 
     ucontext_t *get_context() const { return m_context; }
 
@@ -207,16 +216,12 @@ public:
         return TM::String::format("<ThreadObject {h} stack={h}..{h}>", this, m_end_of_stack, m_start_of_stack);
     }
 
-    static Value pass(Env *env);
-
     static ThreadObject *current();
     static ThreadObject *main() { return s_main; }
 
     static void add_to_list(ThreadObject *);
     static void remove_from_list(ThreadObject *);
 
-    static Value exit(Env *env) { return current()->kill(env); }
-    static Value thread_kill(Env *, Value);
     static Value stop(Env *);
 
     static bool i_am_main() { return tl_current_thread == s_main; }
@@ -250,13 +255,8 @@ public:
         return s_abort_on_exception;
     }
 
-    static void deliver_current_pending(Env *env, CheckpointKind kind) {
-        current()->deliver_pending(env, kind);
-    }
-
-    static Value push_current_interrupt_mask(Env *env, Value mask) { return current()->push_interrupt_mask(env, mask); }
-    static Value pop_current_interrupt_mask(Env *env) { return current()->pop_interrupt_mask(env); }
-    static void deliver_current_blocking_pending(Env *env) { deliver_current_pending(env, CheckpointKind::Blocking); }
+    // Throws the current thread's next deliverable interrupt, if any.
+    static void deliver_current_pending(Env *env, CheckpointKind kind);
 
     static void setup_wake_pipe(Env *env);
     static int wake_pipe_read_fileno() { return s_wake_pipe_read_fileno; }
@@ -285,7 +285,7 @@ private:
     ThreadObject(ClassObject *klass, Block *block)
         : Object { Object::Type::Thread, klass } { }
 
-    void wait_until_running() const;
+    ThreadObject(const ThreadObject &) = delete;
 
     void visit_children_from_stack(Visitor &) const;
     void visit_children_from_asan_fake_stack(Visitor &, Cell *) const;
@@ -323,22 +323,12 @@ private:
 
     TM::Hashmap<Thread::MutexObject *> m_mutexes {};
 
-    // Top of stack is the end of the vector; each entry is a frozen Hash
-    // mapping {Module/Class => Symbol}.
-    TM::Vector<HashObject *> m_interrupt_mask_stack {};
-    // Async exceptions awaiting delivery at the next checkpoint. FIFO; mask
-    // resolution is recomputed at drain time, not enqueue time.
-    TM::Vector<ExceptionObject *> m_pending_exceptions {};
-    ExceptionObject *m_delivering_exception { nullptr };
-    std::mutex m_interrupt_lock;
-
     Value m_fiber_scheduler { Value::nil() };
 
-    // This condition variable is used to wake a sleeping thread,
-    // i.e. a thread where Kernel#sleep has been called.
-    bool m_wakeup { false };
-    std::condition_variable m_sleep_cond;
-    std::mutex m_sleep_lock;
+    pthread_mutex_t m_interrupt_mutex = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_t m_sleep_mutex = PTHREAD_MUTEX_INITIALIZER;
+    pthread_cond_t m_sleep_cond = PTHREAD_COND_INITIALIZER;
+    ThreadInterrupts m_interrupts { {}, {}, 0, &m_interrupt_mutex, &m_sleep_mutex, &m_sleep_cond, false };
 
     inline static ThreadObject *s_main = nullptr;
     inline static pid_t s_process_id { 0 };
@@ -346,7 +336,7 @@ private:
     inline static bool s_abort_on_exception { false };
     inline static bool s_report_on_exception { true };
 
-    // In addition to m_sleep_cond which can wake a sleeping thread,
+    // In addition to the sleep condition which can wake a sleeping thread,
     // we also need a way to wake a thread that is blocked on reading
     // from a file descriptor. Any time select(2) is called, we can
     // add this s_wake_pipe_read_fileno to the fd_set so we have

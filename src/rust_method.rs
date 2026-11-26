@@ -83,6 +83,10 @@ impl MethodArgs {
     pub(crate) fn from_frame(frame: *const c_void) -> Self {
         Self { frame }
     }
+
+    pub(crate) fn frame(&self) -> *const c_void {
+        self.frame
+    }
 }
 
 impl Keywords {
