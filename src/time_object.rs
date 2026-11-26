@@ -314,8 +314,6 @@ struct Timespec {
 }
 
 extern "C" {
-    fn nat_rust_time_allocate(class: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_encoding_object(number: usize) -> *mut c_void;
     fn clock_gettime(clock: c_int, time: *mut Timespec) -> c_int;
     fn tzset();
     fn localtime_r(seconds: *const i64, result: *mut Tm) -> *mut Tm;
@@ -344,9 +342,8 @@ fn set_zone(time: Value, zone: &CStr) {
 }
 
 fn allocate(class: Value, ne: Ne) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_time_allocate(class, ne, &mut detail) };
-    crate::read_value_outcome(status, detail)
+    let cell = crate::object::allocate_object(class.to_bits() as *mut c_void, crate::object::TIME, TIME_SIZE, ne)?;
+    Ok(Value::from_bits(cell as u64))
 }
 
 fn time_class(env: *mut c_void, ne: Ne) -> RubyResult<Value> {
@@ -1041,21 +1038,6 @@ rust_method!(nat_rust_time_yday, |_, time, _, _, _, _| Ok(field(state_of(time).t
 rust_method!(nat_rust_time_year, |_, time, _, _, _, _| Ok(field(state_of(time).time.year.wrapping_add(1900))));
 rust_method!(nat_rust_time_zone, |_, time, _, _, _, ne| time_zone(time, ne));
 
-/// strftime for native callers such as Date.
-///
-/// # Safety
-///
-/// `time` is a readable struct tm, the format holds `length` bytes, and both
-/// outcome slots are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_time_format(
-    time: *const c_void, format: *const u8, length: usize, encoding: usize, ne: Ne, payload: *mut u64,
-) -> Status {
-    let time = unsafe { &*time.cast::<Tm>() };
-    let encoding = unsafe { nat_rust_encoding_object(encoding) };
-    unsafe { crate::write_value_outcome(format_time(time, format, length, encoding, ne), payload) }
-}
-
 fn date_strftime(env: *mut c_void, date: Value, args: crate::rust_call::CallArgs, ne: Ne) -> RubyResult<Value> {
     extern "C" {
         fn nat_rust_value_encoding(env: *mut c_void, value: Value) -> *mut c_void;
@@ -1092,7 +1074,61 @@ unsafe fn time_exact_number_error(env: *mut c_void, value: Value, native_excepti
     unsafe { crate::write_value_outcome(outcome, payload) }
 }
 
-// object_layout.cpp checks this offset.
+// A Time is an object header followed by its TimeState. Rust lays the
+// object out itself; there's no C++ class.
+const TIME_STATE_OFFSET: usize = 48;
+const TIME_SIZE: usize = TIME_STATE_OFFSET + core::mem::size_of::<TimeState>();
+
 unsafe fn time_state(time: Value) -> *mut TimeState {
-    (time.to_bits() as *const u8).wrapping_add(48) as *mut TimeState
+    (time.to_bits() as *const u8).wrapping_add(TIME_STATE_OFFSET) as *mut TimeState
+}
+
+/// Time.allocate.
+///
+/// # Safety
+///
+/// `klass` must be a live class and the outcome slots writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_construct_time(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { crate::write_value_outcome(allocate(klass, native_exception), payload) }
+}
+
+/// A copy of a Time with its own copy of the zone name, for dup and clone.
+///
+/// # Safety
+///
+/// `source` must be a live Time and the outcome slots writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_copy_time_object(_: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = (|| {
+        let cell = crate::object::allocate_object(core::ptr::null_mut(), crate::object::TIME, TIME_SIZE, native_exception)?;
+        let copy = Value::from_bits(cell as u64);
+        unsafe {
+            crate::object::nat_rust_copy_object_data(
+                crate::object::object_header(cell.cast()),
+                crate::object::object_header(source.to_bits() as *const c_void),
+            );
+            time_state(copy).write(time_state(source).read());
+        }
+        let state = state_of(copy);
+        if !state.zone.is_null() {
+            state.zone = unsafe { strdup(state.zone) };
+            state.time.zone = state.zone;
+        }
+        Ok(copy)
+    })();
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let state = state_of(Value::from_bits(object as u64));
+    let status = unsafe { crate::nat_rust_visit_value(visitor, state.integer, native_exception, payload) };
+    if !matches!(status, Status::Ok) || state.subsec.to_bits() == 0 {
+        return status;
+    }
+    unsafe { crate::nat_rust_visit_value(visitor, state.subsec, native_exception, payload) }
+}
+
+pub(crate) unsafe fn drop_payload(object: *mut c_void) {
+    unsafe { free(state_of(Value::from_bits(object as u64)).zone.cast()) };
 }

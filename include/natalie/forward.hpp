@@ -53,7 +53,6 @@ class StringObject;
 class SymbolObject;
 class ThreadObject;
 class ThreadGroupObject;
-class TimeObject;
 class TrueMethods;
 class Object;
 class UnboundMethodObject;

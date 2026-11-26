@@ -190,7 +190,6 @@ public:
     Thread::Backtrace::LocationObject *as_thread_backtrace_location() const;
     ThreadGroupObject *as_thread_group() const;
     Thread::MutexObject *as_thread_mutex() const;
-    TimeObject *as_time() const;
     UnboundMethodObject *as_unbound_method() const;
     VoidPObject *as_void_p() const;
 

@@ -465,11 +465,6 @@ Thread::MutexObject *Value::as_thread_mutex() const {
     return reinterpret_cast<Thread::MutexObject *>(m_value);
 }
 
-TimeObject *Value::as_time() const {
-    assert(is_time());
-    return reinterpret_cast<TimeObject *>(m_value);
-}
-
 UnboundMethodObject *Value::as_unbound_method() const {
     assert(is_unbound_method());
     return reinterpret_cast<UnboundMethodObject *>(m_value);

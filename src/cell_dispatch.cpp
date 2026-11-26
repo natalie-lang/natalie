@@ -84,8 +84,6 @@ static decltype(auto) with_concrete_cell(Cell *cell, Function &&function) {
         return function(static_cast<ThreadGroupObject *>(object));
     case ObjectType::ThreadMutex:
         return function(static_cast<Thread::MutexObject *>(object));
-    case ObjectType::Time:
-        return function(static_cast<TimeObject *>(object));
     case ObjectType::UnboundMethod:
         return function(static_cast<UnboundMethodObject *>(object));
     case ObjectType::VoidP:
@@ -115,6 +113,7 @@ static bool has_rust_payload(const Cell *cell) {
     case ObjectType::IoBuffer:
     case ObjectType::Random:
     case ObjectType::Rational:
+    case ObjectType::Time:
         return true;
     default:
         return false;

@@ -1097,6 +1097,7 @@ unsafe extern "C" fn nat_rust_trace_object_payload(
         RATIONAL => unsafe { crate::rational_object::trace_payload(object, visitor, native_exception, payload) },
         IO_BUFFER => unsafe { crate::io_buffer_object::trace_payload(object, visitor, native_exception, payload) },
         ENCODING_CONVERTER => unsafe { crate::encoding::converter::trace_payload(object, visitor, native_exception, payload) },
+        TIME => unsafe { crate::time_object::trace_payload(object, visitor, native_exception, payload) },
         BINDING => unsafe { crate::env::trace_binding_payload(object, visitor, native_exception, payload) },
         _ => Status::Ok,
     }
@@ -1110,6 +1111,7 @@ unsafe extern "C" fn nat_rust_drop_object_payload(object: *mut c_void) {
     match unsafe { nat_rust_value_type(Value::from_bits(object as u64)) } {
         IO_BUFFER => unsafe { crate::io_buffer_object::drop_payload(object) },
         RANDOM => unsafe { crate::random_object::drop_payload(object) },
+        TIME => unsafe { crate::time_object::drop_payload(object) },
         _ => {}
     }
 }
