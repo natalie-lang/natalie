@@ -14,12 +14,7 @@ public:
     LocationObject(const String &source_location, const String &file, size_t line);
     LocationObject(const char *file, size_t file_len, const char *label, size_t label_len, size_t line);
 
-    Value absolute_path(Env *) const;
-    StringObject *inspect(Env *) const;
-    Value lineno() const;
-    Value path() const;
-    Value label() const;
-    StringObject *to_s() const;
+    const void *data() const { return m_data; }
 
     virtual void visit_children(Visitor &) const override;
 

@@ -32,41 +32,8 @@ LocationObject::LocationObject(const char *file, size_t file_len, const char *la
     nat_rust_write_backtrace_location(m_data, nat_llvm_pack(path), nat_llvm_pack(source), nat_llvm_pack(Value::integer(line)));
 }
 
-Value LocationObject::path() const {
-    LocationValues values;
-    nat_rust_read_backtrace_location(m_data, &values);
-    return nat_llvm_unpack(values.path);
-}
-
-Value LocationObject::label() const {
-    LocationValues values;
-    nat_rust_read_backtrace_location(m_data, &values);
-    return nat_llvm_unpack(values.label);
-}
-
-Value LocationObject::lineno() const {
-    LocationValues values;
-    nat_rust_read_backtrace_location(m_data, &values);
-    return nat_llvm_unpack(values.line);
-}
-
-Value LocationObject::absolute_path(Env *env) const {
-    return FileObject::expand_path(env, path(), {});
-}
-
-StringObject *LocationObject::inspect(Env *env) const {
-    return to_s()->inspect(env);
-}
-
-StringObject *LocationObject::to_s() const {
-    LocationValues values;
-    nat_rust_read_backtrace_location(m_data, &values);
-    auto path = nat_llvm_unpack(values.path);
-    auto label = nat_llvm_unpack(values.label);
-    auto line = nat_llvm_unpack(values.line);
-    if (path.is_nil())
-        return StringObject::format("{}:{}:in `{}'", path, line, label);
-    return StringObject::format("{}:{}:in `{}'", path.as_string(), line, label.as_string());
+extern "C" const void *nat_rust_backtrace_location_data(const LocationObject *location) noexcept {
+    return location->data();
 }
 
 void LocationObject::visit_children(Visitor &visitor) const {

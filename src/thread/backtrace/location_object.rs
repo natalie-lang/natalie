@@ -59,3 +59,36 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_backtrace_location(
     }
     Status::Ok
 }
+
+extern "C" {
+    fn nat_rust_backtrace_location_data(location: Value) -> *const c_void;
+}
+
+fn location(value: Value) -> LocationData {
+    unsafe { *nat_rust_backtrace_location_data(value).cast::<LocationData>() }
+}
+
+fn location_text(env: *mut c_void, value: Value, ne: *mut c_void) -> crate::RubyResult<Value> {
+    let data = location(value);
+    let text = crate::format_start(c"", ne)?;
+    let parts = [data.path, crate::format_start(c":", ne)?, data.line, crate::format_start(c":in `", ne)?, data.label, crate::format_start(c"'", ne)?];
+    let mut index = 0;
+    while let Some(&part) = parts.get(index) {
+        let piece = crate::send_with_arguments(env, part, c"to_s", &[], ne)?;
+        crate::send_with_arguments(env, text, c"<<", &[piece], ne)?;
+        index = index.wrapping_add(1);
+    }
+    Ok(text)
+}
+
+crate::rust_method::rust_method!(nat_rust_backtrace_location_path, |_, l, _, _, _, _| Ok(location(l).path));
+crate::rust_method::rust_method!(nat_rust_backtrace_location_label, |_, l, _, _, _, _| Ok(location(l).label));
+crate::rust_method::rust_method!(nat_rust_backtrace_location_lineno, |_, l, _, _, _, _| Ok(location(l).line));
+crate::rust_method::rust_method!(nat_rust_backtrace_location_to_s, |env, l, _, _, _, ne| location_text(env, l, ne));
+crate::rust_method::rust_method!(nat_rust_backtrace_location_inspect, |env, l, _, _, _, ne| {
+    let text = location_text(env, l, ne)?;
+    crate::send_with_arguments(env, text, c"inspect", &[], ne)
+});
+crate::rust_method::rust_method!(nat_rust_backtrace_location_absolute_path, |env, l, _, _, _, ne| {
+    crate::file_object::expand_path_checked(env, location(l).path, Value::NIL, ne)
+});

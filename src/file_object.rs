@@ -612,7 +612,7 @@ fn absolute_path(env: *mut c_void, path: Value, directory: Value, ne: *mut c_voi
 
 // File.expand_path(path, dir = nil). The path's encoding must match the
 // default external encoding, or both must be ASCII-compatible.
-fn expand_path_checked(env: *mut c_void, path: Value, directory: Value, ne: *mut c_void) -> RubyResult<Value> {
+pub(crate) fn expand_path_checked(env: *mut c_void, path: Value, directory: Value, ne: *mut c_void) -> RubyResult<Value> {
     let path = path_argument(env, path, ne)?;
     let directory = if directory.is_nil() { directory } else { path_argument(env, directory, ne)? };
     let encoding_class = crate::top_level_constant(env, c"Encoding", ne)?;
