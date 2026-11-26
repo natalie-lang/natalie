@@ -278,9 +278,6 @@ extern "C" {
         env: *mut c_void, left: Value, right: Value, method: *const c_char, original: Value,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_integer_shift_too_wide(
-        env: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_integer_magnitude_bits(number: Value, negative_power_of_two: *mut bool) -> u32;
 }
 
@@ -648,7 +645,7 @@ fn integer_index(env: *mut c_void, value: Value, native_exception: *mut c_void) 
 
 fn shift_width_error(env: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
     let mut detail = 0;
-    let status = unsafe { nat_rust_integer_shift_too_wide(env, native_exception, &mut detail) };
+    let status = unsafe { integer_shift_too_wide(env, native_exception, &mut detail) };
     read_value_outcome(status, detail)
 }
 
@@ -961,18 +958,12 @@ unsafe extern "C" fn nat_rust_compare_integer(
 
 extern "C" {
     fn nat_rust_bignum_magnitude_bit(exponent: Value, index: u32) -> bool;
-    fn nat_rust_raise_integer_error(
-        env: *mut c_void, error: *const c_char, message: *const c_char, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 pub fn integer_error<T>(
     env: *mut c_void, error: &CStr, message: &CStr, native_exception: *mut c_void,
 ) -> RubyResult<T> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_raise_integer_error(env, error.as_ptr(), message.as_ptr(), native_exception, &mut detail) };
-    read_outcome(status, detail)?;
-    unsafe { abort() }
+    crate::errors::raise(env, error, &[crate::errors::Part::CText(message)], native_exception)
 }
 
 pub(crate) fn magnitude_bits(value: Value) -> u32 {
@@ -1283,9 +1274,6 @@ extern "C" {
     fn nat_rust_integer_text_string(
         bytes: *const u8, length: usize, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_invalid_integer_radix(
-        env: *mut c_void, radix: c_int, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 struct IntegerScratch(*mut u8);
@@ -1439,7 +1427,7 @@ pub(crate) fn with_integer_text<T>(
 fn format_integer(env: *mut c_void, number: Value, radix: c_int, native_exception: *mut c_void) -> RubyResult<Value> {
     if !(2..=36).contains(&radix) {
         let mut detail = 0;
-        let status = unsafe { nat_rust_invalid_integer_radix(env, radix, native_exception, &mut detail) };
+        let status = unsafe { invalid_integer_radix(env, radix, native_exception, &mut detail) };
         return read_value_outcome(status, detail);
     }
 
@@ -1818,7 +1806,6 @@ unsafe extern "C" fn nat_rust_integer_gcd(
 }
 
 extern "C" {
-    fn nat_rust_integer_sqrt_domain_error(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
 
 fn fixnum_sqrt(number: u64) -> u64 {
@@ -1842,7 +1829,7 @@ fn integer_sqrt(env: *mut c_void, argument: Value, native_exception: *mut c_void
     let number = integer_index(env, argument, native_exception)?;
     if compare_integers(number, Value::from_fixnum(0)) == Ordering::Less {
         let mut detail = 0;
-        let status = unsafe { nat_rust_integer_sqrt_domain_error(env, native_exception, &mut detail) };
+        let status = unsafe { integer_sqrt_domain_error(env, native_exception, &mut detail) };
         return read_value_outcome(status, detail);
     }
     if let Some(number) = number.as_fixnum() {
@@ -2326,3 +2313,21 @@ crate::rust_method::rust_method!(nat_rust_integer_coerce, |env, integer, args, _
     }
     Ok(result)
 });
+
+unsafe fn invalid_integer_radix(env: *mut c_void, radix: c_int, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = raise(env, c"ArgumentError", &[Part::Text(b"invalid radix "), Part::Integer(radix as i64)], native_exception);
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+unsafe fn integer_shift_too_wide(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = raise(env, c"RangeError", &[Part::Text(b"shift width too big")], native_exception);
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+unsafe fn integer_sqrt_domain_error(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = raise(env, c"Math::DomainError", &[Part::Text(b"Numerical argument is out of domain - \"isqrt\"")], native_exception);
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}

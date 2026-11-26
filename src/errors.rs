@@ -9,6 +9,7 @@ use crate::{send_with_arguments, RubyExit, RubyResult};
 /// One piece of an error message.
 pub(crate) enum Part<'a> {
     Text(&'a [u8]),
+    CText(&'a CStr),
     /// The value's `inspect`.
     Inspect(Value),
     /// The value's `to_s`.
@@ -28,6 +29,7 @@ pub(crate) fn message(env: *mut c_void, parts: &[Part], native_exception: *mut c
             Part::Text(bytes) => {
                 crate::string_object::string_from_bytes(bytes.as_ptr(), bytes.len(), crate::string_object::utf8_encoding(), native_exception)?
             }
+            Part::CText(text) => crate::format_start(text, native_exception)?,
             Part::Inspect(value) => send_with_arguments(env, *value, c"inspect", &[], native_exception)?,
             Part::Display(value) => send_with_arguments(env, *value, c"to_s", &[], native_exception)?,
             Part::ClassOf(value) if value.is_nil() => crate::format_start(c"nil", native_exception)?,

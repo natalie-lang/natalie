@@ -21,13 +21,6 @@ extern "C" Rust::Status nat_rust_integer_text_string(const char *bytes, size_t l
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_invalid_integer_radix(Env *env, int radix, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("ArgumentError", "invalid radix {}", radix);
-    },
-        native_exception, payload);
-}
-
 Value IntegerMethods::to_f(Integer self) {
     return FloatObject::create(self.to_double());
 }
@@ -99,13 +92,6 @@ Value IntegerMethods::div(Env *env, Integer self, Value other) {
 
 extern "C" bool nat_rust_bignum_magnitude_bit(uint64_t exponent, uint32_t index) noexcept {
     return nat_llvm_unpack(exponent).integer().bigint_pointer()->get_bit(index);
-}
-
-extern "C" Rust::Status nat_rust_raise_integer_error(Env *env, const char *type, const char *message, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise(type, "{}", message);
-    },
-        native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_integer_comparison_error(Env *env, uint64_t right, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -222,13 +208,6 @@ extern "C" Rust::Status nat_rust_integer_bitwise_delegate(Env *env, uint64_t lef
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_integer_shift_too_wide(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("RangeError", "shift width too big");
-    },
-        native_exception, payload);
-}
-
 extern "C" uint32_t nat_rust_integer_magnitude_bits(uint64_t number, bool *negative_power_of_two) noexcept {
     auto *bigint = nat_llvm_unpack(number).integer().bigint_pointer();
     auto width = bigint->bitlength();
@@ -302,15 +281,6 @@ Value IntegerMethods::chr(Env *env, Integer self, Optional<Value> encoding) {
     uint64_t payload = 0;
     auto status = nat_rust_integer_chr(env, nat_llvm_pack(self), nat_llvm_pack(encoding.value_or(Value::nil())), encoding.has_value(), &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-extern "C" Rust::Status nat_rust_integer_sqrt_domain_error(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        auto domain_error = fetch_nested_const({ "Math"_s, "DomainError"_s });
-        auto message = StringObject::create("Numerical argument is out of domain - \"isqrt\"");
-        env->raise_exception(ExceptionObject::create(domain_error.as_class(), message));
-    },
-        native_exception, payload);
 }
 
 nat_int_t IntegerMethods::convert_to_nat_int_t(Env *env, Value arg) {

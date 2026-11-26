@@ -358,13 +358,6 @@ extern "C" ModuleObject *nat_rust_constant_module(uint64_t value) noexcept {
     return object.is_module() ? object.as_module() : nullptr;
 }
 
-extern "C" Rust::Status nat_rust_invalid_constant_namespace(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("TypeError", "{} is not a class/module", nat_llvm_unpack(value).inspected(env));
-    },
-        native_exception, payload);
-}
-
 extern "C" ClassObject *nat_rust_constant_module_singleton(ModuleObject *module) noexcept {
     return module->singleton_class();
 }
@@ -546,13 +539,6 @@ extern "C" bool nat_rust_cvar_singleton_scope(ModuleObject *module) noexcept {
     return module->type() == Object::Type::Class && static_cast<ClassObject *>(module)->is_singleton();
 }
 
-extern "C" Rust::Status nat_rust_raise_top_level_cvar(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("RuntimeError", "class variable access from toplevel");
-    },
-        native_exception, payload);
-}
-
 extern "C" ModuleObject *nat_rust_find_class_variable(ModuleObject *, SymbolObject *, uint64_t *) noexcept;
 extern "C" void nat_rust_set_class_variable(ModuleObject *, SymbolObject *, uint64_t) noexcept;
 extern "C" Rust::Status nat_rust_collect_class_variable_names(ModuleObject *, ModuleObject *scope, bool inherit, ArrayObject *, std::exception_ptr *, uint64_t *) noexcept;
@@ -605,18 +591,6 @@ extern "C" Rust::Status nat_rust_class_variable_name(Env *env, uint64_t name, st
         if (!symbol->is_cvar_name())
             env->raise_name_error(symbol, "`{}' is not allowed as a class variable name", symbol->string());
         return reinterpret_cast<uintptr_t>(symbol);
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_class_variable_error(Env *env, uint64_t receiver, SymbolObject *name, bool removing, bool inherited, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        auto *module = nat_llvm_unpack(receiver).as_module();
-        if (removing && inherited)
-            env->raise_name_error(name, "cannot remove {} for {}", name->string(), module->inspect_module());
-        if (removing)
-            env->raise_name_error(name, "class variable {} not defined for {}", name->string(), module->inspect_module());
-        env->raise_name_error(name, "uninitialized class variable {} in {}", name->string(), module->inspect_module());
     },
         native_exception, payload);
 }
@@ -1002,30 +976,6 @@ extern "C" Rust::Status nat_rust_method_body_inherits(ModuleObject *receiver, Mo
         native_exception, payload);
 }
 
-enum class MethodBodyError : uint32_t {
-    Missing,
-    Invalid,
-    SingletonOwner,
-    ClassOwner,
-};
-
-extern "C" Rust::Status nat_rust_method_body_error(Env *env, uint64_t source, ModuleObject *owner, MethodBodyError error, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        switch (error) {
-        case MethodBodyError::Missing:
-            env->raise("ArgumentError", "tried to create Proc object without a block");
-        case MethodBodyError::Invalid:
-            env->raise("TypeError", "wrong argument type {} (expected Proc/Method/UnboundMethod)", nat_llvm_unpack(source).klass()->inspect_module());
-        case MethodBodyError::SingletonOwner:
-            env->raise("TypeError", "can't bind singleton method to a different class");
-        case MethodBodyError::ClassOwner:
-            env->raise("TypeError", "bind argument must be a subclass of {}", owner->inspect_module());
-        }
-        NAT_UNREACHABLE();
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_define_block_body(Env *env, uint64_t receiver, SymbolObject *name, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         return nat_llvm_pack(nat_llvm_unpack(receiver).as_module()->define_method(env, name, block));
@@ -1174,14 +1124,6 @@ extern "C" Rust::Status nat_rust_validate_constant_name(Env *env, SymbolObject *
         if (!name->is_constant_name())
             env->raise_name_error(name, "wrong constant name {}", name->string());
         return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_constant_not_defined(Env *env, uint64_t owner, SymbolObject *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        auto *module = nat_llvm_unpack(owner).as_module();
-        env->raise_name_error(name, "constant {}::{} not defined", module->inspect_module(), name->string());
     },
         native_exception, payload);
 }

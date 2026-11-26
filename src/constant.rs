@@ -86,9 +86,6 @@ extern "C" {
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_constant_module(value: Value) -> *mut c_void;
-    fn nat_rust_invalid_constant_namespace(
-        env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_assign_constant_locked(
         env: *mut c_void, owner: Value, name: *mut c_void, value: Value,
         native_exception: *mut c_void, payload: *mut u64,
@@ -114,13 +111,6 @@ extern "C" {
         name: *mut c_void,
         operation: ConstantMutation,
         deprecated: *mut bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_constant_not_defined(
-        env: *mut c_void,
-        owner: Value,
-        name: *mut c_void,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -278,7 +268,7 @@ pub(crate) unsafe extern "C" fn nat_rust_read_compiled_constant(
                 unsafe { nat_rust_constant_namespace_class(namespace) }
             } else {
                 let status = unsafe {
-                    nat_rust_invalid_constant_namespace(env, namespace, native_exception, &mut result)
+                    invalid_constant_namespace(env, namespace, native_exception, &mut result)
                 };
                 return read_value_outcome(status, result).map(Some);
             }
@@ -658,7 +648,7 @@ pub(crate) unsafe extern "C" fn nat_rust_assign_compiled_constant(
 ) -> Status {
     let owner = if strict && namespace.to_bits() != main.to_bits() {
         if unsafe { nat_rust_constant_module(namespace) }.is_null() {
-            return unsafe { nat_rust_invalid_constant_namespace(env, namespace, native_exception, payload) };
+            return unsafe { invalid_constant_namespace(env, namespace, native_exception, payload) };
         }
         namespace
     } else if !strict && !scope.is_null() {
@@ -725,7 +715,7 @@ pub(crate) unsafe extern "C" fn nat_rust_apply_constant_mutation(
         unsafe { nat_rust_const_table_get(table, name) }
     };
     if constant.is_null() {
-        return unsafe { nat_rust_constant_not_defined(env, owner, name, native_exception, payload) };
+        return unsafe { constant_not_defined(env, owner, name, native_exception, payload) };
     }
     let data = unsafe { &mut *nat_rust_constant_data(constant).cast::<ConstantData>() };
     let value = match operation {
@@ -1059,4 +1049,20 @@ unsafe fn run_constant_autoload(
         read_outcome(status, detail)?;
     }
     result.map(|_| true)
+}
+
+unsafe fn invalid_constant_namespace(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = raise(env, c"TypeError", &[Part::Inspect(value), Part::Text(b" is not a class/module")], native_exception);
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+unsafe fn constant_not_defined(env: *mut c_void, owner: Value, name: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::Part;
+    let outcome = {
+        let name = Value::from_bits(name as u64);
+        let parts = [Part::Text(b"constant "), Part::Display(owner), Part::Text(b"::"), Part::Display(name), Part::Text(b" not defined")];
+        crate::errors::raise_name_error(env, name, &parts, native_exception)
+    };
+    unsafe { crate::write_value_outcome(outcome, payload) }
 }

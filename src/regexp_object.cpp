@@ -161,15 +161,6 @@ extern "C" Rust::Status nat_rust_regexp_conversion(Env *env, uint64_t argument, 
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_regexp_conversion_error(Env *env, uint64_t argument, uint64_t converted, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        auto source = nat_llvm_unpack(argument).klass()->inspect_module();
-        auto result = nat_llvm_unpack(converted).klass()->inspect_module();
-        env->raise("TypeError", "can't convert {} to Regexp ({}#to_regexp gives {})", source, source, result);
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_regexp_union_array(Env *env, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         return nat_llvm_pack(ArrayObject::try_convert(env, nat_llvm_unpack(argument)));
@@ -198,15 +189,6 @@ extern "C" Rust::Status nat_rust_regexp_union_compile(Env *env, uint64_t source,
         string->set_encoding(encoding);
         string->freeze();
         return nat_llvm_pack(RegexpObject::create(env, string, options));
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_regexp_union_encoding_error(Env *env, const EncodingObject *left, const EncodingObject *right, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        if (!right)
-            env->raise("ArgumentError", "ASCII incompatible encoding: {}", left->name()->string());
-        env->raise("ArgumentError", "incompatible encodings: {} and {}", left->name()->string(), right->name()->string());
     },
         native_exception, payload);
 }

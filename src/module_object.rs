@@ -316,11 +316,6 @@ extern "C" {
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_cvar_singleton_scope(module: *mut c_void) -> bool;
-    fn nat_rust_raise_top_level_cvar(
-        env: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_class_variable_name(
         env: *mut c_void,
         name: Value,
@@ -333,15 +328,6 @@ extern "C" {
         name: *mut c_void,
         value: Value,
         operation: ClassVariableOperation,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_class_variable_error(
-        env: *mut c_void,
-        receiver: Value,
-        name: *mut c_void,
-        removing: bool,
-        inherited: bool,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -453,14 +439,6 @@ extern "C" {
     fn nat_rust_method_body_inherits(
         receiver: *mut c_void,
         owner: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_method_body_error(
-        env: *mut c_void,
-        source: Value,
-        owner: *mut c_void,
-        error: MethodBodyError,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -924,7 +902,7 @@ pub(crate) unsafe fn define_copied_method(
                 MethodBodyError::ClassOwner
             };
             let status = unsafe {
-                nat_rust_method_body_error(env, Value::NIL, owner, error, native_exception, &mut result)
+                method_body_error(env, Value::NIL, owner, error, native_exception, &mut result)
             };
             return read_value_outcome(status, result);
         }
@@ -970,7 +948,7 @@ pub(crate) unsafe extern "C" fn nat_rust_module_define_method(
 
         let status = if let Some(error) = error {
             unsafe {
-                nat_rust_method_body_error(
+                method_body_error(
                     env, source, ptr::null_mut(), error, native_exception, &mut result,
                 )
             }
@@ -1617,7 +1595,7 @@ pub(crate) unsafe extern "C" fn nat_rust_lexical_cvar(
         let module = loop {
             if scope.is_null() {
                 let mut result = 0;
-                let status = unsafe { nat_rust_raise_top_level_cvar(env, native_exception, &mut result) };
+                let status = unsafe { raise_top_level_cvar(env, native_exception, &mut result) };
                 return read_value_outcome(status, result);
             }
             let (parent, module) = unsafe { lexical_scope::links(scope) };
@@ -1636,7 +1614,7 @@ pub(crate) unsafe extern "C" fn nat_rust_lexical_cvar(
             LexicalClassVariableOperation::Read if owner.is_null() => {
                 let mut result = 0;
                 let status = unsafe {
-                    nat_rust_class_variable_error(
+                    class_variable_error(
                         env, Value::from_bits(module as u64), name, false, false,
                         native_exception, &mut result,
                     )
@@ -1727,7 +1705,7 @@ pub(crate) unsafe extern "C" fn nat_rust_apply_reflected_cvar(
             }
             _ => {
                 let status = unsafe {
-                    nat_rust_class_variable_error(
+                    class_variable_error(
                         env, receiver, name, matches!(operation, ClassVariableOperation::Remove),
                         !owner.is_null(), native_exception, &mut result,
                     )
@@ -2377,3 +2355,44 @@ crate::rust_method::rust_method!(nat_rust_module_const_missing, |env, m, args, _
     let reported = if unsafe { crate::object::nat_rust_value_type(name) } == crate::object::SYMBOL { name } else { name_text };
     raise_name_error(env, message, reported, ne)
 });
+
+unsafe fn raise_top_level_cvar(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = raise(env, c"RuntimeError", &[Part::Text(b"class variable access from toplevel")], native_exception);
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+unsafe fn class_variable_error(env: *mut c_void, receiver: Value, name: *mut c_void, removing: bool, inherited: bool, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::Part;
+    let outcome = {
+        let name = Value::from_bits(name as u64);
+        let parts = if removing && inherited {
+            [Part::Text(b"cannot remove "), Part::Display(name), Part::Text(b" for "), Part::Display(receiver)]
+        } else if removing {
+            [Part::Text(b"class variable "), Part::Display(name), Part::Text(b" not defined for "), Part::Display(receiver)]
+        } else {
+            [Part::Text(b"uninitialized class variable "), Part::Display(name), Part::Text(b" in "), Part::Display(receiver)]
+        };
+        crate::errors::raise_name_error(env, name, &parts, native_exception)
+    };
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+unsafe fn method_body_error(env: *mut c_void, source: Value, owner: *mut c_void, error: MethodBodyError, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = match error {
+        MethodBodyError::Missing => raise(env, c"ArgumentError", &[Part::Text(b"tried to create Proc object without a block")], native_exception),
+        MethodBodyError::Invalid => {
+            let parts = [Part::Text(b"wrong argument type "), Part::ClassOf(source), Part::Text(b" (expected Proc/Method/UnboundMethod)")];
+            raise(env, c"TypeError", &parts, native_exception)
+        }
+        MethodBodyError::SingletonOwner => {
+            raise(env, c"TypeError", &[Part::Text(b"can't bind singleton method to a different class")], native_exception)
+        }
+        MethodBodyError::ClassOwner => {
+            let parts = [Part::Text(b"bind argument must be a subclass of "), Part::Display(Value::from_bits(owner as u64))];
+            raise(env, c"TypeError", &parts, native_exception)
+        }
+    };
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
