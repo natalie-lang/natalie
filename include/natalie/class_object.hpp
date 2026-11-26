@@ -65,6 +65,7 @@ public:
     static ClassObject *bootstrap_basic_object(Env *, ClassObject *);
 
     Type object_type() { return m_class_data.object_type; }
+    void set_object_type(Type type) { m_class_data.object_type = type; }
 
     Value initialize(Env *, Optional<Value>, Block *);
     using AllocFunc = Value (*)(Env *, Value);

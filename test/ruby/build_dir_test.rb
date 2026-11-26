@@ -28,7 +28,7 @@ class BuildDirTest < Minitest::Test
   def test_cached_entrypoint_options_coexist_with_native_dependencies
     Dir.mktmpdir('natalie-llvm-entrypoint-cache') do |dir|
       cache = File.join(dir, 'build')
-      code = "require 'zlib'; Zlib.crc32('llvm-entrypoint'); puts 'cached native entrypoint'; GC.start"
+      code = "require 'socket'; Socket.gethostname; puts 'cached native entrypoint'; GC.start"
       2.times do |attempt|
         stdout, stderr, status = build(cache, '--profile-app', '--print-objects', '-e', code, chdir: dir)
         assert status.success?, stderr

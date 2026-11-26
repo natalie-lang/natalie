@@ -312,4 +312,35 @@ extern "C" void nat_rust_gc_unlock() noexcept {
     g_gc_recursive_mutex.unlock();
 }
 
+extern "C" Rust::Status nat_rust_native_data_class(Env *env, uint64_t klass, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto value = nat_llvm_unpack(klass);
+        auto type = value.as_class_or_raise(env)->object_type();
+        if (type != Object::Type::Object && type != Object::Type::VoidP)
+            env->raise("TypeError", "{} already has a native object type", value.as_class()->inspect_module());
+        value.as_class()->set_object_type(Object::Type::VoidP);
+        return nat_llvm_pack(value);
+    },
+        native_exception, payload);
+}
+
+extern "C" void *nat_rust_native_data(uint64_t object) noexcept {
+    auto value = nat_llvm_unpack(object);
+    return value.is_void_p() ? value.as_void_p()->void_ptr() : nullptr;
+}
+
+extern "C" bool nat_rust_set_native_data(uint64_t object, void *pointer, void (*cleanup)(void *)) noexcept {
+    auto value = nat_llvm_unpack(object);
+    if (!value.is_void_p())
+        return false;
+    auto data = value.as_void_p();
+    data->set_void_ptr(pointer);
+    if (cleanup)
+        data->set_cleanup_fn([cleanup](VoidPObject *object) {
+            if (auto pointer = object->void_ptr())
+                cleanup(pointer);
+        });
+    return true;
+}
+
 }

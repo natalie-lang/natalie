@@ -683,6 +683,10 @@ pub mod ext {
         fn nat_rust_string_length(string: *mut c_void) -> usize;
         fn nat_rust_undump_utf8_encoding() -> *mut c_void;
         fn strlen(text: *const c_char) -> usize;
+        fn nat_rust_native_data_class(env: *mut c_void, klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+        fn nat_rust_native_data(object: Value) -> *mut c_void;
+        fn nat_rust_env_errno(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
+        fn nat_rust_set_native_data(object: Value, pointer: *mut c_void, cleanup: Option<unsafe extern "C" fn(*mut c_void)>) -> bool;
     }
 
     /// The bytes of a String value, which stay valid until the string changes.
@@ -706,6 +710,47 @@ pub mod ext {
             Some(number) => Ok(number),
             None => integer_error(env, c"RangeError", c"bignum too big to convert into 'long'", native_exception),
         }
+    }
+
+    /// Converts an argument to a String with `to_str`, raising TypeError when
+    /// it can't be.
+    pub fn string_argument(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+        crate::value::coerce_value(env, value, crate::value::ValueConversion::String, native_exception)
+    }
+
+    /// Raises the SystemCallError for the current `errno`.
+    pub fn raise_errno<T>(env: *mut c_void, native_exception: *mut c_void) -> RubyResult<T> {
+        let mut detail = 0;
+        let status = unsafe { nat_rust_env_errno(env, native_exception, &mut detail) };
+        read_value_outcome(status, detail)?;
+        integer_error(env, c"SystemCallError", c"unknown error", native_exception)
+    }
+
+    /// A new binary (ASCII-8BIT) String holding a copy of the bytes.
+    pub fn binary_string(bytes: *const u8, length: usize, native_exception: *mut c_void) -> RubyResult<Value> {
+        let bytes = if bytes.is_null() { b"".as_ptr() } else { bytes };
+        string_from_bytes(bytes, length, unsafe { crate::string_object::nat_rust_binary_encoding() }, native_exception)
+    }
+
+    /// Makes instances of `klass` (and its subclasses) native data objects,
+    /// which hold a pointer set with `set_native_data`. Call it before the
+    /// class has subclasses or instances.
+    pub fn native_data_class(env: *mut c_void, klass: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+        let mut detail = 0;
+        let status = unsafe { nat_rust_native_data_class(env, klass, native_exception, &mut detail) };
+        read_value_outcome(status, detail)
+    }
+
+    /// The pointer held by a native data object, or null for any other value.
+    pub fn native_data(object: Value) -> *mut c_void {
+        unsafe { nat_rust_native_data(object) }
+    }
+
+    /// Stores a pointer in a native data object. When the object is
+    /// collected, `cleanup` (if given) runs with the pointer, unless it was
+    /// set back to null. Returns false when `object` isn't native data.
+    pub fn set_native_data(object: Value, pointer: *mut c_void, cleanup: Option<unsafe extern "C" fn(*mut c_void)>) -> bool {
+        unsafe { nat_rust_set_native_data(object, pointer, cleanup) }
     }
 
     /// A new Array holding the given values.

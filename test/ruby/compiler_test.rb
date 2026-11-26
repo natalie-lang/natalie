@@ -667,10 +667,10 @@ class CompilerTest < Minitest::Test
     refute_includes stdout, '#include'
   end
 
-  def test_builtin_zlib_cpp_extension
+  def test_builtin_cpp_extension
     assert_program(
-      'require "natalie/inline"; require "zlib.cpp"; __ld_flags__ "-lz"; module NativeZlib; __bind_static_method__ :crc32, :Zlib_crc32; end; p NativeZlib.crc32("native works")',
-      "2689870241\n",
+      'require "natalie/inline"; require "socket.cpp"; module NativeSocket; __bind_static_method__ :pack, :Socket_pack_sockaddr_un, 1; end; p NativeSocket.pack("/tmp/native").include?("/tmp/native")',
+      "true\n",
     )
   end
 

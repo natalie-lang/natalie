@@ -1,7 +1,5 @@
 require 'natalie/inline'
-
-__function__ 'Env::raise_errno', ['Env *'], 'void'
-require 'zlib.cpp'
+require 'zlib.rs'
 
 __c_include__ '"zlib/zlib.h"'
 
@@ -48,8 +46,8 @@ module Zlib
       raise StreamEnd
     when 2
       raise NeedDict
-    when -1
-      __call__('Env::raise_errno')
+    when String
+      raise Error, num
     when -2
       raise StreamError
     when -3
@@ -65,12 +63,22 @@ module Zlib
     end
   end
 
-  #class << self
-  __bind_static_method__ :adler32, :Zlib_adler32
-  __bind_static_method__ :crc32, :Zlib_crc32
-  __bind_static_method__ :crc_table, :Zlib_crc_table, 0
-  __bind_static_method__ :zlib_version, :Zlib_zlib_version, 0
-  #end
+  def self.adler32(string = nil, checksum = nil)
+    __rust_call__('nat_zlib_adler32', string, checksum)
+  end
+
+  def self.crc32(string = nil, crc = nil)
+    raise TypeError, "wrong argument type #{string.class} (expected String)" unless string.nil? || string.is_a?(String)
+    __rust_call__('nat_zlib_crc32', string, crc)
+  end
+
+  def self.crc_table
+    __rust_call__('nat_zlib_crc_table')
+  end
+
+  def self.zlib_version
+    __rust_call__('nat_zlib_version')
+  end
 
   def self.deflate(...)
     Deflate.deflate(...)
@@ -100,22 +108,57 @@ module Zlib
   end
 
   class ZStream
-    __bind_method__ :adler, :Zlib_ZStream_adler, 0
-    __bind_method__ :avail_in, :Zlib_ZStream_avail_in, 0
-    __bind_method__ :avail_out, :Zlib_ZStream_avail_out, 0
-    __bind_method__ :data_type, :Zlib_ZStream_data_type, 0
+    __rust_call__('nat_zlib_native_class')
 
-    def closed? = @closed
+    def adler = __rust_call__('nat_zlib_stream_field', 0)
+    def avail_in = __rust_call__('nat_zlib_stream_field', 1)
+    def avail_out = __rust_call__('nat_zlib_stream_field', 2)
+    def data_type = __rust_call__('nat_zlib_stream_field', 3)
+
+    def closed? = __rust_call__('nat_zlib_closed')
+
+    def finish = __rust_call__('nat_zlib_output')
+
+    def close
+      __rust_call__('nat_zlib_close')
+    end
   end
 
   class Deflate < ZStream
-    __bind_method__ :initialize, :Zlib_deflate_initialize
-    __bind_method__ :<<, :Zlib_deflate_append, 1
-    __bind_method__ :deflate, :Zlib_deflate_deflate
-    __bind_method__ :set_dictionary, :Zlib_deflate_set_dictionary, 1
-    __bind_method__ :params, :Zlib_deflate_params, 2
-    __bind_method__ :finish, :Zlib_deflate_finish, 0
-    __bind_method__ :close, :Zlib_deflate_close, 0
+    def initialize(
+      level = DEFAULT_COMPRESSION,
+      window_bits = MAX_WBITS,
+      mem_level = DEF_MEM_LEVEL,
+      strategy = DEFAULT_STRATEGY
+    )
+      __rust_call__('nat_zlib_deflate_initialize', level, window_bits, mem_level, strategy)
+    end
+
+    def <<(string)
+      __rust_call__('nat_zlib_deflate', string, nil)
+      self
+    end
+
+    def deflate(string, flush = nil)
+      __rust_call__('nat_zlib_deflate', string, flush)
+    end
+
+    def finish = __rust_call__('nat_zlib_deflate_finish')
+
+    def set_dictionary(dictionary)
+      __rust_call__('nat_zlib_deflate_set_dictionary', dictionary)
+      dictionary
+    end
+
+    # zlib can't change the parameters of a stream that has output, so this
+    # finishes the stream, resets it with the new parameters, and compresses
+    # the original input again.
+    def params(level, strategy)
+      original = Zlib.inflate(finish)
+      __rust_call__('nat_zlib_deflate_reset_params', level, strategy)
+      self << original
+      nil
+    end
 
     class << self
       def deflate(input, level = -1)
@@ -131,11 +174,18 @@ module Zlib
   end
 
   class Inflate < ZStream
-    __bind_method__ :initialize, :Zlib_inflate_initialize
-    __bind_method__ :<<, :Zlib_inflate_append, 1
-    __bind_method__ :inflate, :Zlib_inflate_inflate
-    __bind_method__ :finish, :Zlib_inflate_finish, 0
-    __bind_method__ :close, :Zlib_inflate_close, 0
+    def initialize(window_bits = MAX_WBITS)
+      __rust_call__('nat_zlib_inflate_initialize', window_bits)
+    end
+
+    def <<(string)
+      __rust_call__('nat_zlib_inflate', string, true)
+      self
+    end
+
+    def inflate(string, _flush = nil)
+      __rust_call__('nat_zlib_inflate', string, false)
+    end
 
     class << self
       def inflate(input)

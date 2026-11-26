@@ -226,8 +226,9 @@ When an extension needs a libc record whose layout differs by platform
 copies the fields into a fixed-layout struct for Rust (`src/etc_support.c`
 for Etc). Rust then builds the Ruby values.
 
-The `lib/*.rb` extensions (`socket`, `openssl`, `zlib`, `ffi`, `yaml`, ...)
-still use the C++ macros and sidecars.
+The `lib/*.rb` extensions `socket`, `openssl`, `ffi`, `yaml`, and `linenoise`
+still use the C++ macros and sidecars. `syslog` and `zlib` are Rust
+extensions.
 
 The next phase is roadmap steps 3-5: moving object storage behind Rust-owned
 data blocks. `StringObject`'s `TM::String` is the largest remaining one; its
@@ -292,12 +293,21 @@ See `test/support/rust_extension/greeter.rs` and `lib/syslog.rs`.
   `natalie_runtime::rust_call!`. Widen `ext` as extensions need more; keep
   everything else crate-private.
 - Extension files start with `#![no_std]`.
+- An extension keeps per-object native state in a native data object, like
+  MRI's typed data, instead of in instance variables. Call
+  `ext::native_data_class(env, klass, ne)` on the base class before it has
+  subclasses (they inherit it), then `set_native_data(object, pointer,
+  Some(cleanup))` in `initialize` and `native_data(object)` to read it back.
+  The collector runs `cleanup` when the object is freed. Keep only native
+  memory there, since the collector doesn't trace through the pointer:
+  `lib/zlib.rs` keeps its output in a malloc'd buffer and copies it into a
+  new String when Ruby asks for it. These objects can't be `dup`ed.
 
 Only programs linked by `compile_to_binary` link extensions so far; shared
 objects and relocatable output don't yet.
 
 The current `.cpp` extensions are `lib/ffi.cpp`,
-`linenoise.cpp`, `openssl.cpp`, `socket.cpp`, `yaml.cpp`, and `zlib.cpp`. Move
+`linenoise.cpp`, `openssl.cpp`, `socket.cpp`, and `yaml.cpp`. Move
 each to a `.rs` extension, or into the runtime itself when it's core
 behavior. `ffi.cpp` has to keep the FFI path the
 self-hosted compiler uses to call LLVM working.

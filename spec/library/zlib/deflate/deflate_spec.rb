@@ -55,12 +55,10 @@ describe "Zlib::Deflate#deflate" do
     zipped = @deflator.deflate data, Zlib::FINISH
     @deflator.finish
 
-    NATFIXME 'Large data still breaks', exception: SpecFailedException do
-      zipped.should == ([120, 156, 237, 193, 1, 1, 0, 0] +
-                        [0, 128, 144, 254, 175, 238, 8, 10] +
-                        Array.new(31, 0) +
-                        [24, 128, 0, 0, 1]).pack('C*')
-    end
+    zipped.should == ([120, 156, 237, 193, 1, 1, 0, 0] +
+                      [0, 128, 144, 254, 175, 238, 8, 10] +
+                      Array.new(31, 0) +
+                      [24, 128, 0, 0, 1]).pack('C*')
   end
 
   it "has a binary encoding" do

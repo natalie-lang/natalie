@@ -22,6 +22,11 @@ public:
         return new VoidPObject { ptr, cleanup_fn };
     }
 
+    static VoidPObject *create(ClassObject *klass) {
+        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+        return new VoidPObject { klass };
+    }
+
     using CleanupFnPtr = std::function<void(VoidPObject *)>;
 
     virtual ~VoidPObject() override {
@@ -37,8 +42,12 @@ public:
     void set_void_ptr(void *ptr) { m_void_ptr = ptr; }
 
     Optional<CleanupFnPtr> cleanup_fn() { return m_cleanup_fn; }
+    void set_cleanup_fn(CleanupFnPtr cleanup_fn) { m_cleanup_fn = cleanup_fn; }
 
 private:
+    VoidPObject(ClassObject *klass)
+        : Object { Object::Type::VoidP, klass } { }
+
     VoidPObject(void *ptr)
         : Object { Object::Type::VoidP, GlobalEnv::the()->Object() }
         , m_void_ptr { ptr } { }
