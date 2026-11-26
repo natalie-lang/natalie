@@ -64,6 +64,8 @@ extern "C" uint64_t nat_llvm_object_class() {
     return nat_llvm_pack(GlobalEnv::the()->Object());
 }
 
+extern "C" Rust::Status nat_rust_hash_merge(Env *, Block *, HashObject *, bool, const Args *, size_t, std::exception_ptr *, uint64_t *) noexcept;
+
 extern "C" Rust::Status nat_llvm_const_checked(Env *env, uint64_t namespace_bits, uint64_t self_bits, const char *name, int strict, int raise, uint64_t *payload) {
     auto search = strict ? Object::ConstLookupSearchMode::Strict : Object::ConstLookupSearchMode::NotStrict;
     auto failure = raise ? Object::ConstLookupFailureMode::Raise : Object::ConstLookupFailureMode::ConstMissing;
@@ -768,7 +770,8 @@ extern "C" Rust::Status nat_llvm_hash_merge_checked(Env *env, uint64_t hash, uin
     }
 
     std::exception_ptr native_exception;
-    auto status = HashObject::merge_in_place_checked(env, nat_llvm_unpack(hash), { value }, nullptr, &native_exception, payload);
+    Args args { value };
+    auto status = nat_rust_hash_merge(env, nullptr, nat_llvm_unpack(hash).as_hash(), true, &args, args.size(), &native_exception, payload);
     if (status == Rust::Status::NativeException)
         std::rethrow_exception(native_exception);
     return status;

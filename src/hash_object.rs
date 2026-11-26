@@ -1778,3 +1778,55 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_fetch_values(
     };
     unsafe { write_value_outcome(result, payload) }
 }
+
+extern "C" {
+    fn nat_rust_hash_iteration_handle(hash: Value, handle: *mut HashIterationHandle);
+    fn nat_rust_fiber_recursion_slot() -> *mut c_void;
+}
+
+fn iteration_handle(hash: Value) -> HashIterationHandle {
+    let mut handle = HashIterationHandle { owner: core::ptr::null_mut(), head: core::ptr::null(), depth: core::ptr::null_mut(), data_offset: 0 };
+    unsafe { nat_rust_hash_iteration_handle(hash, &mut handle) };
+    handle
+}
+
+fn hash_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = call(&mut detail);
+    crate::read_value_outcome(status, detail)
+}
+
+fn traverse_method(env: *mut c_void, hash: Value, block: *mut c_void, traversal: HashTraversal, ne: *mut c_void) -> RubyResult<Value> {
+    let handle = iteration_handle(hash);
+    hash_outcome(|p| unsafe { nat_rust_hash_iterate(env, block, &handle, traversal, ne, p) })
+}
+
+fn recursion_slot() -> *mut *const RecursionFrame {
+    unsafe { nat_rust_fiber_recursion_slot() }.cast()
+}
+
+crate::rust_method::rust_method!(nat_rust_hash_each, |env, h, _, _, b, ne| traverse_method(env, h, b, HashTraversal::Each, ne));
+crate::rust_method::rust_method!(nat_rust_hash_delete_if, |env, h, _, _, b, ne| traverse_method(env, h, b, HashTraversal::DeleteIf, ne));
+crate::rust_method::rust_method!(nat_rust_hash_keep_if, |env, h, _, _, b, ne| traverse_method(env, h, b, HashTraversal::KeepIf, ne));
+crate::rust_method::rust_method!(nat_rust_hash_hash, |env, h, _, _, _, ne| {
+    let handle = iteration_handle(h);
+    hash_outcome(|p| unsafe { nat_rust_hash_digest(env, &handle, recursion_slot(), ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_hash_value_p, |env, h, args, _, _, ne| {
+    let handle = iteration_handle(h);
+    let found = hash_outcome(|p| unsafe { nat_rust_hash_has_value(env, &handle, args.get(0), ne, p) })?;
+    Ok(Value::from_bool(found.is_truthy()))
+});
+crate::rust_method::rust_method!(nat_rust_hash_inspect_method, |env, h, _, _, _, ne| {
+    let handle = iteration_handle(h);
+    hash_outcome(|p| unsafe { nat_rust_hash_inspect(env, &handle, recursion_slot(), ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_hash_fetch_values_method, |env, h, args, _, b, ne| {
+    hash_outcome(|p| unsafe { nat_rust_hash_fetch_values(env, b, ne, h.to_bits() as *mut c_void, args.frame(), args.len(), p) })
+});
+crate::rust_method::rust_method!(nat_rust_hash_merge_method, |env, h, args, _, b, ne| {
+    hash_outcome(|p| unsafe { nat_rust_hash_merge(env, b, h.to_bits() as *mut c_void, false, args.frame(), args.len(), ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_hash_update, |env, h, args, _, b, ne| {
+    hash_outcome(|p| unsafe { nat_rust_hash_merge(env, b, h.to_bits() as *mut c_void, true, args.frame(), args.len(), ne, p) })
+});

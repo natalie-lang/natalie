@@ -451,14 +451,6 @@ extern "C" Rust::Status nat_rust_hash_render_inspection(Env *env, uint64_t bits,
         native_exception, payload);
 }
 
-Value HashObject::inspect(Env *env) {
-    auto handle = HashIterationHandle::from(this);
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_hash_inspect(env, &handle, FiberObject::current()->recursion_slot(), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 String HashObject::dbg_inspect(int indent) const {
     auto str = String::format("<HashObject {h} size={} {", this, size());
     size_t index = 0;
@@ -646,38 +638,19 @@ extern "C" Rust::Status nat_rust_hash_delete_key(Env *env, HashObject *hash, uin
         native_exception, payload);
 }
 
-static Rust::Status traverse_hash(Env *env, Value self, const Args &args, Block *block, HashTraversal traversal, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 0);
-        auto handle = HashIterationHandle::from(self.as_hash());
-        return nat_rust_hash_iterate(env, block, &handle, traversal, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status HashObject::each_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return traverse_hash(env, self, args, block, HashTraversal::Each, native_exception, payload);
-}
-
-Rust::Status HashObject::delete_if_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return traverse_hash(env, self, args, block, HashTraversal::DeleteIf, native_exception, payload);
-}
-
-Rust::Status HashObject::keep_if_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return traverse_hash(env, self, args, block, HashTraversal::KeepIf, native_exception, payload);
-}
-
 Value HashObject::delete_if(Env *env, Block *block) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
-    auto status = delete_if_checked(env, this, {}, block, &native_exception, &payload);
+    auto handle = HashIterationHandle::from(this);
+    auto status = nat_rust_hash_iterate(env, block, &handle, HashTraversal::DeleteIf, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value HashObject::keep_if(Env *env, Block *block) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
-    auto status = keep_if_checked(env, this, {}, block, &native_exception, &payload);
+    auto handle = HashIterationHandle::from(this);
+    auto status = nat_rust_hash_iterate(env, block, &handle, HashTraversal::KeepIf, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
@@ -722,10 +695,6 @@ Rust::Status HashObject::fetch_checked(Env *env, Value self, Args &&args, Block 
         return fetch_hash(env, self.as_hash(), args[0], args.maybe_at(1), block, native_exception, payload);
     },
         native_exception, payload);
-}
-
-Rust::Status HashObject::fetch_values_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return nat_rust_hash_fetch_values(env, block, native_exception, self.as_hash(), &args, args.size(), payload);
 }
 
 extern "C" Rust::Status nat_rust_hash_collect_entries(Env *, const HashIterationHandle *, ArrayObject *, bool keys, std::exception_ptr *, uint64_t *) noexcept;
@@ -809,27 +778,11 @@ extern "C" Rust::Status nat_rust_hash_redundant_component(Env *env, HashObject *
     return Rust::capture([&] { return owner->eql(env, nat_llvm_unpack(bits)); }, native_exception, payload);
 }
 
-Value HashObject::hash(Env *env) {
-    auto handle = HashIterationHandle::from(this);
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_hash_digest(env, &handle, FiberObject::current()->recursion_slot(), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 bool HashObject::has_key(Env *env, Value key) {
     return get(env, key).has_value();
 }
 
 extern "C" Rust::Status nat_rust_hash_has_value(Env *, const HashIterationHandle *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
-
-bool HashObject::has_value(Env *env, Value value) {
-    auto handle = HashIterationHandle::from(this);
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_hash_has_value(env, &handle, nat_llvm_pack(value), &native_exception, &payload);
-    return Rust::unwrap(status, payload, native_exception) != 0;
-}
 
 extern "C" Rust::Status nat_rust_hash_duplicate(Env *env, HashObject *hash, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] { return nat_llvm_pack(hash->duplicate(env)); }, native_exception, payload);
@@ -843,14 +796,6 @@ extern "C" Rust::Status nat_rust_hash_merge_source(Env *env, uint64_t argument, 
         return Rust::Status::Ok;
     },
         native_exception, payload);
-}
-
-Rust::Status HashObject::merge_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return nat_rust_hash_merge(env, block, self.as_hash(), false, &args, args.size(), native_exception, payload);
-}
-
-Rust::Status HashObject::merge_in_place_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return nat_rust_hash_merge(env, block, self.as_hash(), true, &args, args.size(), native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_hash_select_keys(Env *, const HashIterationHandle *, HashObject *, const Args *, size_t, bool except, std::exception_ptr *, uint64_t *) noexcept;
@@ -898,4 +843,8 @@ Value HashObject::compact_in_place(Env *env) {
         return this;
     return Value::nil();
 }
+extern "C" void nat_rust_hash_iteration_handle(HashObject *hash, HashIterationHandle *handle) noexcept {
+    *handle = HashIterationHandle::from(hash);
+}
+
 }

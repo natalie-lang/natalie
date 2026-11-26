@@ -146,9 +146,7 @@ public:
     Value compare_by_identity(Env *);
     bool is_comparing_by_identity() const;
     Value delete_if(Env *, Block *);
-    static Rust::Status delete_if_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value delete_key(Env *, Value, Block *);
-    static Rust::Status each_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     bool eq(Env *, Value);
     bool eql(Env *, Value);
     bool gte(Env *, Value);
@@ -158,17 +156,10 @@ public:
     Value except(Env *, Args &&);
     Value fetch(Env *, Value, Optional<Value> = {}, Block * = nullptr);
     static Rust::Status fetch_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status fetch_values_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    Value hash(Env *);
     bool has_key(Env *, Value);
-    bool has_value(Env *, Value);
     Value initialize(Env *, Optional<Value>, Optional<Value> = {}, Block * = nullptr);
-    Value inspect(Env *);
     Value keep_if(Env *, Block *);
-    static Rust::Status keep_if_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value keys(Env *);
-    static Rust::Status merge_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status merge_in_place_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value ref(Env *, Value);
     static Rust::Status ref_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value refeq(Env *, Value, Value);
