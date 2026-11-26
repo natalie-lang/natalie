@@ -106,7 +106,6 @@ unsafe extern "C" fn nat_rust_trace_literal_strings(
 // Keep this in sync with StringIteration in string_object.hpp.
 #[repr(u8)]
 #[derive(Clone, Copy)]
-#[allow(dead_code)] // The native method wrappers select the mode.
 enum StringIteration {
     Byte,
     Character,
@@ -1373,7 +1372,6 @@ unsafe extern "C" fn nat_rust_partition_string(
 // Keep this in sync with TrimSide in string_object.cpp.
 #[repr(u8)]
 #[derive(Clone, Copy)]
-#[allow(dead_code)] // The native method wrappers select the side.
 enum TrimSide {
     Both,
     Left,
@@ -3331,7 +3329,6 @@ unsafe extern "C" fn nat_rust_string_setbyte(
 // Keep these tags in sync with string_object.cpp.
 #[repr(u8)]
 #[derive(Clone, Copy)]
-#[allow(dead_code)] // The native wrappers select the alignment.
 enum StringAlignment {
     Left,
     Center,
@@ -3701,7 +3698,6 @@ fn append_string_with_encoding(
 // Keep these tags and option bits in sync with string_object.cpp.
 #[repr(u8)]
 #[derive(Clone, Copy)]
-#[allow(dead_code)]
 enum StringCase {
     Upper,
     Lower,
@@ -5873,3 +5869,90 @@ crate::rust_method::rust_method!(nat_rust_string_match_p, |env, s, args, _, _, n
 crate::rust_method::rust_method!(nat_rust_string_initialize_copy, |env, s, args, _, _, ne| {
     string_outcome(|p| unsafe { nat_rust_replace_string(env, string_pointer(s), args.get(0), ne, p) })
 });
+
+fn case_method(env: *mut c_void, string: Value, args: &crate::rust_method::MethodArgs, operation: StringCase, inplace: bool, ne: *mut c_void) -> RubyResult<Value> {
+    let count = args.len().min(2) as u8;
+    let first = if args.len() > 0 { args.get(0) } else { Value::NIL };
+    let second = if args.len() > 1 { args.get(1) } else { Value::NIL };
+    string_outcome(|p| unsafe { nat_rust_convert_string_case(env, string_pointer(string), first, second, count, operation, inplace, ne, p) })
+}
+
+fn pad_method(env: *mut c_void, string: Value, args: &crate::rust_method::MethodArgs, alignment: StringAlignment, ne: *mut c_void) -> RubyResult<Value> {
+    let (padding, supplied) = second_argument(args);
+    string_outcome(|p| unsafe { nat_rust_pad_string(env, string_pointer(string), args.get(0), padding, supplied, alignment, ne, p) })
+}
+
+fn end_method(env: *mut c_void, string: Value, args: &crate::rust_method::MethodArgs, chop: bool, inplace: bool, ne: *mut c_void) -> RubyResult<Value> {
+    let (separator, supplied) = first_argument(args);
+    string_outcome(|p| unsafe { nat_rust_remove_string_end(env, string_pointer(string), separator, supplied, chop, inplace, ne, p) })
+}
+
+fn iterate_method(env: *mut c_void, string: Value, block: *mut c_void, mode: StringIteration, collect: bool, ne: *mut c_void) -> RubyResult<Value> {
+    string_outcome(|p| unsafe { nat_rust_iterate_string(env, string_pointer(string), block, mode, collect, ne, p) })
+}
+
+fn trim_method(env: *mut c_void, string: Value, side: TrimSide, inplace: bool, ne: *mut c_void) -> RubyResult<Value> {
+    string_outcome(|p| unsafe { nat_rust_trim_string(env, string_pointer(string), side, inplace, ne, p) })
+}
+
+fn affix_method(env: *mut c_void, string: Value, affix: Value, suffix: bool, inplace: bool, ne: *mut c_void) -> RubyResult<Value> {
+    string_outcome(|p| unsafe { nat_rust_delete_string_affix(env, string_pointer(string), affix, suffix, inplace, ne, p) })
+}
+
+fn translate_method(env: *mut c_void, string: Value, args: &crate::rust_method::MethodArgs, squeeze: bool, inplace: bool, ne: *mut c_void) -> RubyResult<Value> {
+    string_outcome(|p| unsafe { nat_rust_translate_string(env, string_pointer(string), args.get(0), args.get(1), squeeze, inplace, ne, p) })
+}
+
+macro_rules! string_case {
+    ($export:ident, $operation:expr, $inplace:expr) => {
+        crate::rust_method::rust_method!($export, |env, s, args, _, _, ne| case_method(env, s, &args, $operation, $inplace, ne));
+    };
+}
+
+string_case!(nat_rust_string_upcase, StringCase::Upper, false);
+string_case!(nat_rust_string_upcase_bang, StringCase::Upper, true);
+string_case!(nat_rust_string_downcase, StringCase::Lower, false);
+string_case!(nat_rust_string_downcase_bang, StringCase::Lower, true);
+string_case!(nat_rust_string_capitalize, StringCase::Title, false);
+string_case!(nat_rust_string_capitalize_bang, StringCase::Title, true);
+string_case!(nat_rust_string_swapcase, StringCase::Swap, false);
+string_case!(nat_rust_string_swapcase_bang, StringCase::Swap, true);
+crate::rust_method::rust_method!(nat_rust_string_ljust, |env, s, args, _, _, ne| pad_method(env, s, &args, StringAlignment::Left, ne));
+crate::rust_method::rust_method!(nat_rust_string_rjust, |env, s, args, _, _, ne| pad_method(env, s, &args, StringAlignment::Right, ne));
+crate::rust_method::rust_method!(nat_rust_string_center, |env, s, args, _, _, ne| pad_method(env, s, &args, StringAlignment::Center, ne));
+crate::rust_method::rust_method!(nat_rust_string_chomp, |env, s, args, _, _, ne| end_method(env, s, &args, false, false, ne));
+crate::rust_method::rust_method!(nat_rust_string_chomp_bang, |env, s, args, _, _, ne| end_method(env, s, &args, false, true, ne));
+crate::rust_method::rust_method!(nat_rust_string_chop, |env, s, args, _, _, ne| end_method(env, s, &args, true, false, ne));
+crate::rust_method::rust_method!(nat_rust_string_chop_bang, |env, s, args, _, _, ne| end_method(env, s, &args, true, true, ne));
+crate::rust_method::rust_method!(nat_rust_string_bytes_method, |env, s, _, _, b, ne| iterate_method(env, s, b, StringIteration::Byte, true, ne));
+crate::rust_method::rust_method!(nat_rust_string_chars_method, |env, s, _, _, b, ne| iterate_method(env, s, b, StringIteration::Character, true, ne));
+crate::rust_method::rust_method!(nat_rust_string_codepoints, |env, s, _, _, b, ne| iterate_method(env, s, b, StringIteration::Codepoint, true, ne));
+crate::rust_method::rust_method!(nat_rust_string_each_byte, |env, s, _, _, b, ne| iterate_method(env, s, b, StringIteration::Byte, false, ne));
+crate::rust_method::rust_method!(nat_rust_string_each_char, |env, s, _, _, b, ne| iterate_method(env, s, b, StringIteration::Character, false, ne));
+crate::rust_method::rust_method!(nat_rust_string_each_codepoint, |env, s, _, _, b, ne| iterate_method(env, s, b, StringIteration::EachCodepoint, false, ne));
+crate::rust_method::rust_method!(nat_rust_string_each_grapheme_cluster, |env, s, _, _, b, ne| iterate_method(env, s, b, StringIteration::Grapheme, false, ne));
+crate::rust_method::rust_method!(nat_rust_string_grapheme_clusters, |env, s, _, _, b, ne| iterate_method(env, s, b, StringIteration::Grapheme, true, ne));
+crate::rust_method::rust_method!(nat_rust_string_lstrip, |env, s, _, _, _, ne| trim_method(env, s, TrimSide::Left, false, ne));
+crate::rust_method::rust_method!(nat_rust_string_lstrip_bang, |env, s, _, _, _, ne| trim_method(env, s, TrimSide::Left, true, ne));
+crate::rust_method::rust_method!(nat_rust_string_rstrip, |env, s, _, _, _, ne| trim_method(env, s, TrimSide::Right, false, ne));
+crate::rust_method::rust_method!(nat_rust_string_rstrip_bang, |env, s, _, _, _, ne| trim_method(env, s, TrimSide::Right, true, ne));
+crate::rust_method::rust_method!(nat_rust_string_strip, |env, s, _, _, _, ne| trim_method(env, s, TrimSide::Both, false, ne));
+crate::rust_method::rust_method!(nat_rust_string_strip_bang, |env, s, _, _, _, ne| trim_method(env, s, TrimSide::Both, true, ne));
+crate::rust_method::rust_method!(nat_rust_string_reverse, |env, s, _, _, _, ne| string_outcome(|p| unsafe { nat_rust_reverse_string(env, string_pointer(s), false, ne, p) }));
+crate::rust_method::rust_method!(nat_rust_string_reverse_bang, |env, s, _, _, _, ne| string_outcome(|p| unsafe { nat_rust_reverse_string(env, string_pointer(s), true, ne, p) }));
+crate::rust_method::rust_method!(nat_rust_string_delete_prefix, |env, s, args, _, _, ne| affix_method(env, s, args.get(0), false, false, ne));
+crate::rust_method::rust_method!(nat_rust_string_delete_prefix_bang, |env, s, args, _, _, ne| affix_method(env, s, args.get(0), false, true, ne));
+crate::rust_method::rust_method!(nat_rust_string_delete_suffix, |env, s, args, _, _, ne| affix_method(env, s, args.get(0), true, false, ne));
+crate::rust_method::rust_method!(nat_rust_string_delete_suffix_bang, |env, s, args, _, _, ne| affix_method(env, s, args.get(0), true, true, ne));
+crate::rust_method::rust_method!(nat_rust_string_partition, |env, s, args, _, _, ne| {
+    let caller = unsafe { crate::env::caller_environment(env) };
+    string_outcome(|p| unsafe { nat_rust_partition_string(env, caller, string_pointer(s), args.get(0), false, ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_string_rpartition, |env, s, args, _, _, ne| {
+    let caller = unsafe { crate::env::caller_environment(env) };
+    string_outcome(|p| unsafe { nat_rust_partition_string(env, caller, string_pointer(s), args.get(0), true, ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_string_tr, |env, s, args, _, _, ne| translate_method(env, s, &args, false, false, ne));
+crate::rust_method::rust_method!(nat_rust_string_tr_bang, |env, s, args, _, _, ne| translate_method(env, s, &args, false, true, ne));
+crate::rust_method::rust_method!(nat_rust_string_tr_s, |env, s, args, _, _, ne| translate_method(env, s, &args, true, false, ne));
+crate::rust_method::rust_method!(nat_rust_string_tr_s_bang, |env, s, args, _, _, ne| translate_method(env, s, &args, true, true, ne));

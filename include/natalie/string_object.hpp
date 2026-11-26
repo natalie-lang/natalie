@@ -223,15 +223,6 @@ public:
     StringView next_char(size_t *) const;
     StringView next_char(Env *, size_t *) const;
 
-    Value each_char(Env *, Block *);
-    Value chars(Env *, Block * = nullptr);
-
-    Value each_codepoint(Env *, Block *);
-    Value codepoints(Env *, Block *);
-
-    Value each_grapheme_cluster(Env *, Block *);
-    Value grapheme_clusters(Env *, Block *);
-
     Value each_line(Env *, Optional<Value> = {}, Optional<Value> = {}, Block * = nullptr);
     Value lines(Env *, Optional<Value> = {}, Optional<Value> = {}, Block * = nullptr);
 
@@ -318,19 +309,12 @@ public:
 
     Value add(Env *, Value) const;
     Value append_as_bytes(Env *, Args &&);
-    Value bytes(Env *, Block *);
     Value byteslice(Env *, Value, Optional<Value> = {});
     Value bytesplice(Env *, Args &&);
     StringObject *capitalize(Env *, Optional<Value>, Optional<Value>);
-    Value capitalize_in_place(Env *, Optional<Value>, Optional<Value>);
     Value casecmp(Env *, Value);
     Value is_casecmp(Env *, Value);
-    Value center(Env *, Value, Optional<Value>);
     Value chr(Env *);
-    Value chomp(Env *, Optional<Value>) const;
-    Value chomp_in_place(Env *, Optional<Value> = {});
-    Value chop(Env *) const;
-    Value chop_in_place(Env *);
     Value clear(Env *);
     Value cmp(Env *, Value);
     Value concat(Env *env, Args &&args);
@@ -338,33 +322,17 @@ public:
     Value crypt(Env *, Value);
     Value delete_str(Env *, Args &&);
     Value delete_in_place(Env *, Args &&);
-    Value delete_prefix(Env *, Value);
-    Value delete_prefix_in_place(Env *, Value);
-    Value delete_suffix(Env *, Value);
-    Value delete_suffix_in_place(Env *, Value);
     StringObject *downcase(Env *, Optional<Value> = {}, Optional<Value> = {});
-    Value downcase_in_place(Env *, Optional<Value> = {}, Optional<Value> = {});
     Value dump(Env *);
-    Value each_byte(Env *, Block *);
     Value encode(Env *, Optional<Value> = {});
     bool eq(Env *, Value arg);
     bool include(Env *, Value);
     bool include(const char *) const;
     bool include(Env *, nat_int_t) const;
     Value insert(Env *, Value, Value);
-    Value ljust(Env *, Value, Optional<Value>) const;
-    Value lstrip(Env *) const;
-    Value lstrip_in_place(Env *);
     Value mul(Env *, Value) const;
     Value ord(Env *) const;
-    Value partition(Env *, Value);
-    Value rpartition(Env *, Value);
     Value prepend(Env *, Args &&);
-    Value reverse(Env *);
-    Value reverse_in_place(Env *);
-    Value rjust(Env *, Value, Optional<Value>) const;
-    Value rstrip(Env *) const;
-    Value rstrip_in_place(Env *);
     size_t char_count(Env *) const;
     Value scan(Env *, Value, Block * = nullptr);
     Value scrub(Env *, Optional<Value>, Block *);
@@ -374,20 +342,14 @@ public:
     Value split(Env *, Optional<Value>, Optional<Value> = {}, Block * = nullptr);
     Value squeeze(Env *env, Args &&selectors);
     Value squeeze_in_place(Env *env, Args &&selectors);
-    Value strip(Env *) const;
-    Value strip_in_place(Env *);
     StringObject *swapcase(Env *, Optional<Value>, Optional<Value>);
-    Value swapcase_in_place(Env *, Optional<Value>, Optional<Value>);
-    Value tr(Env *, Value, Value) const;
-    Value tr_in_place(Env *, Value, Value);
-    Value tr_s(Env *, Value, Value) const;
-    Value tr_s_in_place(Env *, Value, Value);
     static Value try_convert(Env *, Value);
     Value undump(Env *) const;
     Value unpack(Env *, Value, Optional<Value> = {}) const;
     Value unpack1(Env *, Value, Optional<Value> = {}) const;
     StringObject *upcase(Env *, Optional<Value> = {}, Optional<Value> = {});
-    Value upcase_in_place(Env *, Optional<Value> = {}, Optional<Value> = {});
+    Value downcase_in_place(Env *, Optional<Value> = {}, Optional<Value> = {});
+    Value delete_prefix(Env *, Value);
 
     unsigned char at(size_t index) const {
         return m_string.at(index);

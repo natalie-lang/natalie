@@ -149,37 +149,6 @@ extern "C" Rust::Status nat_rust_collect_array_element(uint64_t array, uint64_t 
         native_exception, payload);
 }
 
-static Value iterate_string(Env *env, StringObject *string, Block *block, StringIteration mode, bool collect) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_iterate_string(env, string, block, mode, collect, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value StringObject::each_char(Env *env, Block *block) {
-    return iterate_string(env, this, block, StringIteration::Character, false);
-}
-
-Value StringObject::chars(Env *env, Block *block) {
-    return iterate_string(env, this, block, StringIteration::Character, true);
-}
-
-Value StringObject::each_codepoint(Env *env, Block *block) {
-    return iterate_string(env, this, block, StringIteration::EachCodepoint, false);
-}
-
-Value StringObject::codepoints(Env *env, Block *block) {
-    return iterate_string(env, this, block, StringIteration::Codepoint, true);
-}
-
-Value StringObject::each_grapheme_cluster(Env *env, Block *block) {
-    return iterate_string(env, this, block, StringIteration::Grapheme, false);
-}
-
-Value StringObject::grapheme_clusters(Env *env, Block *block) {
-    return iterate_string(env, this, block, StringIteration::Grapheme, true);
-}
-
 // Keep these tags in sync with string_object.rs.
 enum class StringAlignment : uint8_t {
     Left,
@@ -237,17 +206,6 @@ extern "C" Rust::Status nat_rust_string_build_error(Env *env, StringBuildError e
 
 extern "C" Rust::Status nat_rust_pad_string(Env *, const StringObject *, uint64_t, uint64_t, bool, StringAlignment, std::exception_ptr *, uint64_t *) noexcept;
 
-static Value pad_string(Env *env, const StringObject *string, Value width, Optional<Value> padding, StringAlignment alignment) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_pad_string(env, string, nat_llvm_pack(width), nat_llvm_pack(padding.value_or(Value::nil())), padding.has_value(), alignment, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value StringObject::center(Env *env, Value width, Optional<Value> padding) {
-    return pad_string(env, this, width, padding, StringAlignment::Center);
-}
-
 extern "C" Rust::Status nat_rust_remove_string_end(Env *, StringObject *, uint64_t, bool, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_chomp_separator(Env *env, uint64_t argument, bool supplied, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -268,21 +226,6 @@ extern "C" Rust::Status nat_rust_validate_string_affix(Env *env, StringObject *s
 
 extern "C" const char *nat_rust_string_bytes(StringObject *string) noexcept {
     return string->c_str();
-}
-
-static Value remove_string_end(Env *env, const StringObject *string, Optional<Value> separator, bool chop, bool inplace) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_remove_string_end(env, const_cast<StringObject *>(string), nat_llvm_pack(separator.value_or(Value::nil())), separator.has_value(), chop, inplace, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value StringObject::chomp(Env *env, Optional<Value> record_separator) const {
-    return remove_string_end(env, this, record_separator, false, false);
-}
-
-Value StringObject::chomp_in_place(Env *env, Optional<Value> record_separator) {
-    return remove_string_end(env, this, record_separator, false, true);
 }
 
 extern "C" Rust::Status nat_rust_first_string_character(const StringObject *, std::exception_ptr *, uint64_t *) noexcept;
@@ -310,29 +253,6 @@ extern "C" Rust::Status nat_rust_append_translated_codepoint(StringObject *outpu
         return Rust::Status::Ok;
     },
         native_exception, payload);
-}
-
-static Value translate_string(Env *env, const StringObject *string, Value from, Value to, bool squeeze, bool inplace) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_translate_string(env, string, nat_llvm_pack(from), nat_llvm_pack(to), squeeze, inplace, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value StringObject::tr(Env *env, Value from, Value to) const {
-    return translate_string(env, this, from, to, false, false);
-}
-
-Value StringObject::tr_in_place(Env *env, Value from, Value to) {
-    return translate_string(env, this, from, to, false, true);
-}
-
-Value StringObject::tr_s(Env *env, Value from, Value to) const {
-    return translate_string(env, this, from, to, true, false);
-}
-
-Value StringObject::tr_s_in_place(Env *env, Value from, Value to) {
-    return translate_string(env, this, from, to, true, true);
 }
 
 extern "C" Rust::Status nat_rust_quote_string(Env *, const StringObject *, bool, std::exception_ptr *, uint64_t *) noexcept;
@@ -803,14 +723,6 @@ Value StringObject::prepend(Env *env, Args &&args) {
 }
 
 extern "C" Rust::Status nat_rust_binary_string(const StringObject *, std::exception_ptr *, uint64_t *) noexcept;
-
-Value StringObject::bytes(Env *env, Block *block) {
-    return iterate_string(env, this, block, StringIteration::Byte, true);
-}
-
-Value StringObject::each_byte(Env *env, Block *block) {
-    return iterate_string(env, this, block, StringIteration::Byte, false);
-}
 
 size_t StringObject::char_count(Env *) const {
     return nat_rust_string_character_count(this);
@@ -1552,10 +1464,6 @@ Value StringObject::lines(Env *env, Optional<Value> separator, Optional<Value> c
     return string_lines(env, this, separator, chomp, block, true);
 }
 
-Value StringObject::ljust(Env *env, Value width, Optional<Value> padding) const {
-    return pad_string(env, this, width, padding, StringAlignment::Left);
-}
-
 // Keep this in sync with TrimSide in string_object.rs.
 enum class TrimSide : uint8_t {
     Both,
@@ -1607,41 +1515,6 @@ extern "C" Rust::Status nat_rust_string_trim_codepoint(Env *env, StringObject *s
 extern "C" void nat_rust_truncate_string(StringObject *string, size_t length) noexcept {
     string->truncate(length);
     string->force_validity(StringObject::Validity::Unknown);
-}
-
-static Value trim_string(Env *env, const StringObject *string, TrimSide side, bool inplace) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_trim_string(env, const_cast<StringObject *>(string), side, inplace, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value StringObject::strip(Env *env) const {
-    return trim_string(env, this, TrimSide::Both, false);
-}
-
-Value StringObject::strip_in_place(Env *env) {
-    return trim_string(env, this, TrimSide::Both, true);
-}
-
-Value StringObject::lstrip(Env *env) const {
-    return trim_string(env, this, TrimSide::Left, false);
-}
-
-Value StringObject::lstrip_in_place(Env *env) {
-    return trim_string(env, this, TrimSide::Left, true);
-}
-
-Value StringObject::rjust(Env *env, Value width, Optional<Value> padding) const {
-    return pad_string(env, this, width, padding, StringAlignment::Right);
-}
-
-Value StringObject::rstrip(Env *env) const {
-    return trim_string(env, this, TrimSide::Right, false);
-}
-
-Value StringObject::rstrip_in_place(Env *env) {
-    return trim_string(env, this, TrimSide::Right, true);
 }
 
 Value StringObject::casecmp(Env *env, Value other) {
@@ -1775,16 +1648,8 @@ StringObject *StringObject::capitalize(Env *env, Optional<Value> first, Optional
     return convert_string_case(env, this, first, second, StringCase::Title, false).as_string();
 }
 
-Value StringObject::capitalize_in_place(Env *env, Optional<Value> first, Optional<Value> second) {
-    return convert_string_case(env, this, first, second, StringCase::Title, true);
-}
-
 StringObject *StringObject::downcase(Env *env, Optional<Value> first, Optional<Value> second) {
     return convert_string_case(env, this, first, second, StringCase::Lower, false).as_string();
-}
-
-Value StringObject::downcase_in_place(Env *env, Optional<Value> first, Optional<Value> second) {
-    return convert_string_case(env, this, first, second, StringCase::Lower, true);
 }
 
 Value StringObject::dump(Env *env) {
@@ -1795,16 +1660,8 @@ StringObject *StringObject::upcase(Env *env, Optional<Value> first, Optional<Val
     return convert_string_case(env, this, first, second, StringCase::Upper, false).as_string();
 }
 
-Value StringObject::upcase_in_place(Env *env, Optional<Value> first, Optional<Value> second) {
-    return convert_string_case(env, this, first, second, StringCase::Upper, true);
-}
-
 StringObject *StringObject::swapcase(Env *env, Optional<Value> first, Optional<Value> second) {
     return convert_string_case(env, this, first, second, StringCase::Swap, false).as_string();
-}
-
-Value StringObject::swapcase_in_place(Env *env, Optional<Value> first, Optional<Value> second) {
-    return convert_string_case(env, this, first, second, StringCase::Swap, true);
 }
 
 extern "C" Rust::Status nat_rust_unary_string(Env *, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
@@ -1835,21 +1692,6 @@ extern "C" EncodingObject *nat_rust_ascii_encoding() noexcept {
 }
 
 extern "C" Rust::Status nat_rust_reverse_string(Env *, StringObject *, bool, std::exception_ptr *, uint64_t *) noexcept;
-
-static Value reverse_string(Env *env, StringObject *string, bool inplace) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_reverse_string(env, string, inplace, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value StringObject::reverse(Env *env) {
-    return reverse_string(env, this, false);
-}
-
-Value StringObject::reverse_in_place(Env *env) {
-    return reverse_string(env, this, true);
-}
 
 extern "C" bool nat_rust_string_ascii_only(const StringObject *) noexcept;
 extern "C" bool nat_rust_string_encoding_validity(const StringObject *, StringObject::Validity *) noexcept;
@@ -2022,30 +1864,6 @@ static Value delete_string_affix(Env *env, StringObject *string, Value affix, bo
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Value StringObject::delete_prefix(Env *env, Value val) {
-    return delete_string_affix(env, this, val, false, false);
-}
-
-Value StringObject::delete_prefix_in_place(Env *env, Value val) {
-    return delete_string_affix(env, this, val, false, true);
-}
-
-Value StringObject::delete_suffix(Env *env, Value val) {
-    return delete_string_affix(env, this, val, true, false);
-}
-
-Value StringObject::delete_suffix_in_place(Env *env, Value val) {
-    return delete_string_affix(env, this, val, true, true);
-}
-
-Value StringObject::chop(Env *env) const {
-    return remove_string_end(env, this, {}, true, false);
-}
-
-Value StringObject::chop_in_place(Env *env) {
-    return remove_string_end(env, this, {}, true, true);
-}
-
 extern "C" Rust::Status nat_rust_partition_string(Env *, Env *, StringObject *, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" bool nat_rust_value_is_regexp(uint64_t value) noexcept {
@@ -2056,21 +1874,6 @@ extern "C" size_t nat_rust_match_byte_span(uint64_t value, size_t *end) noexcept
     auto match = nat_llvm_unpack(value).as_match_data();
     *end = match->end_byte_index(0);
     return match->beg_byte_index(0);
-}
-
-static Value partition_string(Env *env, StringObject *string, Value separator, bool reverse) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_partition_string(env, env->caller(), string, nat_llvm_pack(separator), reverse, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value StringObject::partition(Env *env, Value separator) {
-    return partition_string(env, this, separator, false);
-}
-
-Value StringObject::rpartition(Env *env, Value separator) {
-    return partition_string(env, this, separator, true);
 }
 
 extern "C" Rust::Status nat_rust_sum_string_bytes(Env *, const StringObject *, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
@@ -2084,6 +1887,14 @@ Value StringObject::try_convert(Env *env, Value value) {
     uint64_t payload = 0;
     auto status = nat_rust_string_try_convert(env, nat_llvm_pack(value), &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
+Value StringObject::downcase_in_place(Env *env, Optional<Value> first, Optional<Value> second) {
+    return convert_string_case(env, this, first, second, StringCase::Lower, true);
+}
+
+Value StringObject::delete_prefix(Env *env, Value val) {
+    return delete_string_affix(env, this, val, false, false);
 }
 
 }
