@@ -37,6 +37,9 @@ module Natalie
                   env = &file_env;
                   return nat_llvm_unpack(#{llvm_entrypoint}(env, nat_llvm_pack(self)));
               }
+              extern "C" void nat_init_#{library_initializer}(Env *env, uint64_t self) {
+                  init_#{library_initializer}(env, nat_llvm_unpack(self));
+              }
             CPP
           end
 

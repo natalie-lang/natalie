@@ -16,12 +16,12 @@ module LibNat
   extend FFI::Library
   ffi_lib LIBNAT_PATH
 
-  attach_function :libnat_init, %i[pointer pointer], :pointer
+  attach_function :nat_init_libnat, %i[pointer pointer], :pointer
 
   def self.init
     env = FFI::Pointer.from_env
     self_ptr = to_ptr
-    libnat_init(env, self_ptr)
+    nat_init_libnat(env, self_ptr)
   end
 end
 

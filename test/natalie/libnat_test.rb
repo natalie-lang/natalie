@@ -13,11 +13,11 @@ module LibNat
   extend FFI::Library
   ffi_lib "build/libnat.#{RbConfig::CONFIG['SOEXT']}"
 
-  attach_function :libnat_init, %i[pointer pointer], :pointer
+  attach_function :nat_init_libnat, %i[pointer pointer], :pointer
 
   def self.init
     env = FFI::Pointer.from_env
-    libnat_init(env, FFI::Pointer.new(:pointer, self.object_id))
+    nat_init_libnat(env, FFI::Pointer.new(:pointer, self.object_id))
   end
 
   def self.parse(code, path)
