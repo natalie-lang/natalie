@@ -96,21 +96,6 @@ void ArrayObject::visit_children(Visitor &visitor) const {
     Rust::unwrap(status, payload, native_exception);
 }
 
-Value ArrayObject::compact(Env *) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    auto *copy = ArrayObject::create();
-    nat_rust_array_storage_copy_non_nil(&m_vector, &copy->m_vector);
-    return copy;
-}
-
-Value ArrayObject::compact_in_place(Env *env) {
-    assert_not_frozen(env);
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    if (nat_rust_array_storage_compact(&m_vector))
-        return this;
-    return Value::nil();
-}
-
 Value ArrayObject::reverse(Env *env) {
     auto *copy = ArrayObject::create(m_vector);
     return copy->reverse_in_place(env);
@@ -120,22 +105,6 @@ Value ArrayObject::reverse_in_place(Env *env) {
     assert_not_frozen(env);
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     nat_rust_array_storage_reverse(&m_vector);
-    return this;
-}
-
-Value ArrayObject::rotate(Env *env, Optional<Value> value) {
-    auto count = value ? IntegerMethods::convert_to_nat_int_t(env, value.value()) : 1;
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    auto *copy = ArrayObject::create(m_vector);
-    nat_rust_array_storage_rotate(&copy->m_vector, count);
-    return copy;
-}
-
-Value ArrayObject::rotate_in_place(Env *env, Optional<Value> value) {
-    auto count = value ? IntegerMethods::convert_to_nat_int_t(env, value.value()) : 1;
-    assert_not_frozen(env);
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    nat_rust_array_storage_rotate(&m_vector, count);
     return this;
 }
 
@@ -236,22 +205,6 @@ Value ArrayObject::last() {
     return nat_llvm_unpack(nat_rust_array_storage_at(&m_vector, -1));
 }
 
-Value ArrayObject::first(Env *env, Optional<Value> count) {
-    if (!count)
-        return first();
-    return copy_portion(array_count(env, count.value(), "negative array size"), ArrayPortion::First);
-}
-
-Value ArrayObject::last(Env *env, Optional<Value> count) {
-    if (!count)
-        return last();
-    return copy_portion(array_count(env, count.value(), "negative array size"), ArrayPortion::Last);
-}
-
-Value ArrayObject::drop(Env *env, Value count) {
-    return copy_portion(array_count(env, count, "attempt to drop negative size"), ArrayPortion::Drop);
-}
-
 static Value take_array_at(Env *env, ArrayObject *array, ArrayStorage &storage, int64_t index) {
     std::unique_lock<std::recursive_mutex> lock(g_gc_recursive_mutex);
     uint64_t value;
@@ -271,11 +224,6 @@ Value ArrayObject::shift() {
     return take_array_at(nullptr, this, m_vector, 0);
 }
 
-Value ArrayObject::delete_at(Env *env, Value index) {
-    auto offset = IntegerMethods::convert_to_nat_int_t(env, index);
-    return take_array_at(env, this, m_vector, offset);
-}
-
 Value ArrayObject::take_end(Env *env, Optional<Value> count, bool front) {
     assert_not_frozen(env);
     if (!count)
@@ -292,14 +240,6 @@ Value ArrayObject::take_end(Env *env, Optional<Value> count, bool front) {
         NAT_UNREACHABLE();
     }
     return result;
-}
-
-Value ArrayObject::pop(Env *env, Optional<Value> count) {
-    return take_end(env, count, false);
-}
-
-Value ArrayObject::shift(Env *env, Optional<Value> count) {
-    return take_end(env, count, true);
 }
 
 Value ArrayObject::ref(Env *env, Value index, Optional<Value> length) {
@@ -374,45 +314,6 @@ Value ArrayObject::refeq(Env *env, Value index, Value size_or_value, Optional<Va
     }
     check_assignment(env, this, status, start, width, length);
     return value;
-}
-
-static Value insert_array_args(Env *env, ArrayObject *array, ArrayStorage &storage, int64_t index, const Args &args, size_t skip) {
-    auto count = args.size() - skip;
-    if (count == 0)
-        return array;
-
-    ArrayAssignmentResult status;
-    size_t length;
-    {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        // Coercion can relocate the fiber's argument stack. Borrow it only
-        // once we're ready to copy, with no Ruby callbacks in between.
-        auto *values = args.data() + skip;
-#ifdef NAT_GC_GUARD
-        for (size_t i = 0; i < count; ++i)
-            NAT_GC_GUARD_VALUE(values[i]);
-#endif
-        length = storage.size();
-        status = nat_rust_array_storage_insert_args(&storage, index, values, count, array->is_frozen());
-    }
-    check_assignment(env, array, status, index, 0, length + 1);
-    return array;
-}
-
-Value ArrayObject::insert(Env *env, Args &&args) {
-    assert_not_frozen(env);
-    auto index = IntegerMethods::convert_to_nat_int_t(env, args[0]);
-    return insert_array_args(env, this, m_vector, index, args, 1);
-}
-
-Value ArrayObject::unshift(Env *env, Args &&args) {
-    assert_not_frozen(env);
-    return insert_array_args(env, this, m_vector, 0, args, 0);
-}
-
-Value ArrayObject::push(Env *env, Args &&args) {
-    assert_not_frozen(env);
-    return insert_array_args(env, this, m_vector, -1, args, 0);
 }
 
 enum class SequenceSliceResult : uint8_t {
@@ -529,7 +430,7 @@ Value ArrayObject::slice(Env *env, Value index_obj, Optional<Value> length, bool
         return slice_sequence(env, index_obj);
 
     if (!remove)
-        return at(env, index_obj);
+        return nat_llvm_unpack(nat_rust_array_storage_at(&m_vector, IntegerMethods::convert_to_nat_int_t(env, index_obj)));
 
     auto offset = IntegerMethods::convert_to_nat_int_t(env, index_obj);
     return take_array_at(env, this, m_vector, offset);
@@ -537,11 +438,6 @@ Value ArrayObject::slice(Env *env, Value index_obj, Optional<Value> length, bool
 
 nat_int_t ArrayObject::_resolve_index(nat_int_t index) const {
     return nat_rust_array_resolve_index(size(), index);
-}
-
-Value ArrayObject::at(Env *env, Value index) {
-    auto offset = IntegerMethods::convert_to_nat_int_t(env, index);
-    return nat_llvm_unpack(nat_rust_array_storage_at(&m_vector, offset));
 }
 
 // Keep this descriptor on the native stack so the collector sees the
