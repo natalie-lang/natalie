@@ -19,7 +19,6 @@ namespace Thread {
     namespace Backtrace {
         class LocationObject;
     }
-    class MutexObject;
 };
 class ArrayObject;
 class Backtrace;

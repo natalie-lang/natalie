@@ -450,11 +450,6 @@ Thread::Backtrace::LocationObject *Value::as_thread_backtrace_location() const {
     return reinterpret_cast<Thread::Backtrace::LocationObject *>(m_value);
 }
 
-Thread::MutexObject *Value::as_thread_mutex() const {
-    assert(is_thread_mutex());
-    return reinterpret_cast<Thread::MutexObject *>(m_value);
-}
-
 UnboundMethodObject *Value::as_unbound_method() const {
     assert(is_unbound_method());
     return reinterpret_cast<UnboundMethodObject *>(m_value);

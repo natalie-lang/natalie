@@ -96,7 +96,7 @@ subsystems move.
    `crate::env::StackEnv` is an `Env` on the Rust stack with the C++ layout;
    `Kernel#catch` runs its block in one.
 
-   Complex, Rational, IO::Buffer, Encoding::Converter, Binding, File::Stat, Random, Time, Dir, and ThreadGroup have no C++ class: Rust allocates them (`object::allocate_object`,
+   Complex, Rational, IO::Buffer, Encoding::Converter, Binding, File::Stat, Random, Time, Dir, ThreadGroup, and Thread::Mutex have no C++ class: Rust allocates them (`object::allocate_object`,
    which calls `Heap::allocate` and initializes the header), writes its
    payload after the 48-byte header, and provides the `allocate`/copy entries
    in object.cpp's tables (`nat_rust_construct_complex`,

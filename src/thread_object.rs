@@ -803,9 +803,10 @@ pub(crate) unsafe extern "C" fn nat_rust_thread_sleep(
     unsafe { crate::write_value_outcome(sleep(env, timeout, mutex, ne), payload) }
 }
 
-// Thread::Mutex state, shared with the native MutexObject, which owns the
-// pthread mutex and marks the owner. The owner fields change only through
-// the bridges, which also keep the owning thread's mutex set in step.
+// A Thread::Mutex is an object header, this state, and the pthread mutex
+// that `lock` points to. Rust lays the object out itself; there's no C++
+// class. The owner fields change only in record_owner and release, which
+// also keep the owning thread's mutex set in step.
 #[repr(C)]
 struct MutexState {
     lock: *mut c_void,
@@ -813,9 +814,74 @@ struct MutexState {
     fiber: Value,
 }
 
+const MUTEX_STATE_OFFSET: usize = 48;
+const MUTEX_LOCK_OFFSET: usize = MUTEX_STATE_OFFSET + core::mem::size_of::<MutexState>();
+// thread_object.cpp checks that pthread_mutex_t fits.
+const PTHREAD_MUTEX_SIZE: usize = 64;
+const MUTEX_SIZE: usize = MUTEX_LOCK_OFFSET + PTHREAD_MUTEX_SIZE;
+const THREAD_MUTEX: c_int = 37;
+
+/// Thread::Mutex.allocate.
+///
+/// # Safety
+///
+/// `klass` must be a live class and the outcome slots writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_construct_mutex(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    extern "C" {
+        fn pthread_mutex_init(mutex: *mut c_void, attributes: *const c_void) -> c_int;
+    }
+    let outcome = crate::object::allocate_object(klass.to_bits() as *mut c_void, THREAD_MUTEX, MUTEX_SIZE, native_exception).map(|cell| {
+        let mutex = Value::from_bits(cell as u64);
+        let lock = cell.cast::<u8>().wrapping_add(MUTEX_LOCK_OFFSET).cast::<c_void>();
+        unsafe { pthread_mutex_init(lock, core::ptr::null()) };
+        mutex_state(mutex).lock = lock;
+        mutex
+    });
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+pub(crate) unsafe fn trace_mutex_payload(object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let state = mutex_state(Value::from_bits(object as u64));
+    let status = unsafe { crate::nat_rust_visit_value(visitor, state.thread, native_exception, payload) };
+    if !matches!(status, Status::Ok) {
+        return status;
+    }
+    unsafe { crate::nat_rust_visit_value(visitor, state.fiber, native_exception, payload) }
+}
+
+/// Releases a mutex held by a dying thread without the owner checks.
+///
+/// # Safety
+///
+/// `mutex` must be a live Thread::Mutex.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_mutex_unlock_without_checks(mutex: Value) {
+    unsafe { pthread_mutex_unlock(mutex_state(mutex).lock) };
+}
+
+fn record_owner(mutex: Value) {
+    let _lock = crate::gc::GcLock::new();
+    let state = mutex_state(mutex);
+    state.thread = unsafe { nat_rust_thread_current() };
+    unsafe { nat_rust_thread_add_mutex(state.thread, mutex) };
+    state.fiber = unsafe { nat_rust_fiber_current() };
+}
+
+fn release(mutex: Value) {
+    let _lock = crate::gc::GcLock::new();
+    let state = mutex_state(mutex);
+    unsafe { pthread_mutex_unlock(state.lock) };
+    if state.thread.to_bits() != 0 {
+        unsafe { nat_rust_thread_remove_mutex(state.thread, mutex) };
+    }
+    state.thread = Value::from_bits(0);
+    state.fiber = Value::from_bits(0);
+}
+
 extern "C" {
-    fn nat_rust_mutex_record_owner(mutex: Value);
-    fn nat_rust_mutex_release(mutex: Value);
+    fn nat_rust_thread_add_mutex(thread: Value, mutex: Value);
+    fn nat_rust_thread_remove_mutex(thread: Value, mutex: Value);
     fn nat_rust_fiber_current() -> Value;
     fn pthread_mutex_trylock(mutex: *mut c_void) -> c_int;
     fn nanosleep(request: *const Timespec, remaining: *mut Timespec) -> c_int;
@@ -829,7 +895,7 @@ fn try_lock(mutex: Value) -> bool {
     if unsafe { pthread_mutex_trylock(mutex_state(mutex).lock) } != 0 {
         return false;
     }
-    unsafe { nat_rust_mutex_record_owner(mutex) };
+    record_owner(mutex);
     true
 }
 
@@ -884,7 +950,7 @@ fn unlock_mutex(env: *mut c_void, mutex: Value, ne: Ne) -> RubyResult<Value> {
     if owner.to_bits() != 0 && !owner.is_nil() && owner.to_bits() != unsafe { nat_rust_thread_current() }.to_bits() {
         return integer_error(env, c"ThreadError", c"Attempt to unlock a mutex which is locked by another thread/fiber", ne);
     }
-    unsafe { nat_rust_mutex_release(mutex) };
+    release(mutex);
     Ok(mutex)
 }
 
@@ -1058,9 +1124,8 @@ crate::rust_method::rust_method!(nat_rust_thread_list, |_, _, _, _, _, ne| {
     Ok(result)
 });
 
-// object_layout.cpp checks this offset.
 unsafe fn mutex_state_address(mutex: Value) -> *mut MutexState {
-    (mutex.to_bits() as *const u8).wrapping_add(112) as *mut MutexState
+    (mutex.to_bits() as *const u8).wrapping_add(MUTEX_STATE_OFFSET) as *mut MutexState
 }
 
 // object_layout.cpp checks this offset.

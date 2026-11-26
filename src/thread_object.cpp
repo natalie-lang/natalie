@@ -9,7 +9,6 @@
 
 extern "C" bool nat_rust_thread_global_abort_on_exception() noexcept;
 extern "C" bool nat_rust_thread_default_report_on_exception() noexcept;
-#include "natalie/thread/mutex_object.hpp"
 #include "natalie/thread_object.hpp"
 
 struct SavedThreadContext {
@@ -343,13 +342,29 @@ void ThreadObject::remove_from_list(ThreadObject *thread) {
     s_list.remove(i);
 }
 
-void ThreadObject::add_mutex(Thread::MutexObject *mutex) {
+static_assert(sizeof(pthread_mutex_t) <= 64, "update PTHREAD_MUTEX_SIZE in thread_object.rs");
+
+extern "C" void nat_rust_mutex_unlock_without_checks(uint64_t) noexcept;
+
+extern "C" void nat_rust_thread_add_mutex(ThreadObject *thread, Object *mutex) noexcept {
+    thread->add_mutex(mutex);
+}
+
+extern "C" void nat_rust_thread_remove_mutex(ThreadObject *thread, Object *mutex) noexcept {
+    thread->remove_mutex(mutex);
+}
+
+extern "C" FiberObject *nat_rust_fiber_current() noexcept {
+    return FiberObject::current();
+}
+
+void ThreadObject::add_mutex(Object *mutex) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
     m_mutexes.set(mutex);
 }
 
-void ThreadObject::remove_mutex(Thread::MutexObject *mutex) {
+void ThreadObject::remove_mutex(Object *mutex) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
     m_mutexes.remove(mutex);
@@ -359,7 +374,7 @@ void ThreadObject::unlock_mutexes() const {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
     for (auto pair : m_mutexes)
-        pair.first->unlock_without_checks();
+        nat_rust_mutex_unlock_without_checks(nat_llvm_pack(pair.first));
 }
 
 void ThreadObject::visit_children(Visitor &visitor) const {
@@ -715,7 +730,7 @@ void ThreadObject::deliver_current_pending(Env *env, CheckpointKind kind) {
     Rust::unwrap(status, payload, native_exception);
 }
 
-Value ThreadObject::sleep(Env *env, float timeout, Thread::MutexObject *mutex_to_unlock) {
+Value ThreadObject::sleep(Env *env, float timeout, Object *mutex_to_unlock) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
     auto mutex = mutex_to_unlock ? Value(mutex_to_unlock) : Value::nil();

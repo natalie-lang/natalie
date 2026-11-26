@@ -74,6 +74,7 @@ extern "C" Rust::Status nat_rust_construct_random(uint64_t, std::exception_ptr *
 extern "C" Rust::Status nat_rust_construct_time(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_construct_dir(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_construct_thread_group(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_construct_mutex(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_time_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_random_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_complex_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
@@ -128,7 +129,7 @@ static constexpr auto native_cell_allocators = [] {
     add(Type::Thread, construct_cell<ThreadObject>);
     add(Type::ThreadBacktraceLocation, construct_cell_with_new<Thread::Backtrace::LocationObject>);
     add(Type::ThreadGroup, nat_rust_construct_thread_group);
-    add(Type::ThreadMutex, construct_cell_with_new<Thread::MutexObject>);
+    add(Type::ThreadMutex, nat_rust_construct_mutex);
     add(Type::Time, nat_rust_construct_time);
     add(Type::VoidP, construct_cell<VoidPObject>);
     return table;

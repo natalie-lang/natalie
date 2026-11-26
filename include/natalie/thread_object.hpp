@@ -154,7 +154,7 @@ public:
 
     void join_native();
 
-    Value sleep(Env *, float, Thread::MutexObject * = nullptr);
+    Value sleep(Env *, float, Object * = nullptr);
 
     void set_value(Value value) { m_value = value; }
     Value value() const { return m_value.value_or(Value::nil()); }
@@ -172,8 +172,8 @@ public:
         return m_status == Status::Dead && !m_thread.joinable();
     }
 
-    void add_mutex(Thread::MutexObject *mutex);
-    void remove_mutex(Thread::MutexObject *mutex);
+    void add_mutex(Object *mutex);
+    void remove_mutex(Object *mutex);
 
     void unlock_mutexes() const;
 
@@ -300,7 +300,7 @@ private:
 
     bool m_sleeping { false };
 
-    TM::Hashmap<Thread::MutexObject *> m_mutexes {};
+    TM::Hashmap<Object *> m_mutexes {};
 
     Value m_fiber_scheduler { Value::nil() };
 

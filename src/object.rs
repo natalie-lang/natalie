@@ -59,6 +59,7 @@ const RANDOM: c_int = 29;
 const BINDING: c_int = 3;
 const DIR: c_int = 6;
 const THREAD_GROUP: c_int = 36;
+const THREAD_MUTEX: c_int = 37;
 pub(crate) const ENCODING_CONVERTER: c_int = 8;
 
 impl ObjectData {
@@ -1102,6 +1103,7 @@ unsafe extern "C" fn nat_rust_trace_object_payload(
         TIME => unsafe { crate::time_object::trace_payload(object, visitor, native_exception, payload) },
         DIR => unsafe { crate::dir_object::trace_payload(object, visitor, native_exception, payload) },
         THREAD_GROUP => unsafe { crate::thread_group_object::trace_payload(object, visitor, native_exception, payload) },
+        THREAD_MUTEX => unsafe { crate::thread_object::trace_mutex_payload(object, visitor, native_exception, payload) },
         BINDING => unsafe { crate::env::trace_binding_payload(object, visitor, native_exception, payload) },
         _ => Status::Ok,
     }
