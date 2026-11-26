@@ -157,10 +157,12 @@ Value ArrayObject::add(Env *env, Value other) {
     return result;
 }
 
+static Value join_with(Env *, ArrayObject *, Value);
+
 Value ArrayObject::multiply(Env *env, Value factor) {
     auto separator = StringObject::try_convert(env, factor);
     if (separator.is_string())
-        return join(env, separator);
+        return join_with(env, this, separator);
 
     auto times = array_count(env, factor, "negative argument");
     std::unique_lock<std::recursive_mutex> lock(g_gc_recursive_mutex);
@@ -699,17 +701,6 @@ extern "C" Rust::Status nat_rust_array_values_append(Env *env, const ArrayHandle
         native_exception, payload);
 }
 
-Value ArrayObject::values_at(Env *env, Args &&args) {
-    auto *result = ArrayObject::create(args.size());
-    ArrayHandle source { this, &m_vector };
-    ArrayHandle destination { result, &result->m_vector };
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_array_values_at(env, &native_exception, &source, &destination, &args, args.size(), &payload);
-    Rust::unwrap(status, payload, native_exception);
-    return result;
-}
-
 extern "C" Rust::Status nat_rust_array_fill(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t value, uint64_t start, uint64_t length, bool allow_range, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_array_fill_operand(Env *env, uint64_t start, bool allow_range, ArrayOperand *output, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -808,6 +799,14 @@ extern "C" Rust::Status nat_rust_array_hash(Env *, const ArrayHandle *, const Re
 
 extern "C" Rust::Status nat_rust_array_join(Env *, const ArrayHandle *, uint64_t separator, const RecursionFrame **, std::exception_ptr *, uint64_t *) noexcept;
 
+static Value join_with(Env *env, ArrayObject *array, Value separator) {
+    auto handle = ArrayHandle::from(array);
+    std::exception_ptr native_exception;
+    uint64_t payload;
+    auto status = nat_rust_array_join(env, &handle, nat_llvm_pack(separator), FiberObject::current()->recursion_slot(), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
 extern "C" Rust::Status nat_rust_array_join_separator(Env *env, uint64_t bits, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         auto separator = nat_llvm_unpack(bits);
@@ -876,14 +875,6 @@ extern "C" Rust::Status nat_rust_array_join_recursive(Env *env, std::exception_p
         native_exception, payload);
 }
 
-Value ArrayObject::join(Env *env, Optional<Value> joiner) {
-    auto handle = ArrayHandle::from(this);
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_array_join(env, &handle, nat_llvm_pack(joiner.value_or(Value::nil())), FiberObject::current()->recursion_slot(), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 extern "C" Rust::Status nat_rust_array_inspect(Env *, const ArrayHandle *, const RecursionFrame **, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_array_inspect_item(Env *env, uint64_t bits, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -902,14 +893,6 @@ extern "C" Rust::Status nat_rust_array_inspect_item(Env *env, uint64_t bits, std
         native_exception, payload);
 }
 
-Value ArrayObject::inspect(Env *env) {
-    auto handle = ArrayHandle::from(this);
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_array_inspect(env, &handle, FiberObject::current()->recursion_slot(), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 extern "C" Rust::Status nat_rust_array_redundant_hash_item(Env *env, ArrayObject *array, uint64_t bits, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         auto item = nat_llvm_unpack(bits);
@@ -917,14 +900,6 @@ extern "C" Rust::Status nat_rust_array_redundant_hash_item(Env *env, ArrayObject
         return item.is_array() && array->size() == item.as_array()->size() && array->eql(env, item);
     },
         native_exception, payload);
-}
-
-Value ArrayObject::hash(Env *env) {
-    auto handle = ArrayHandle::from(this);
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_array_hash(env, &handle, FiberObject::current()->recursion_slot(), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 static bool compare_equal(Env *env, const ArrayHandle &left, const ArrayHandle &right, bool strict) {
@@ -1170,29 +1145,6 @@ extern "C" Rust::Status nat_rust_array_assert_mutable(Env *env, ArrayObject *arr
         native_exception, payload);
 }
 
-static Value array_extreme(Env *env, const ArrayHandle &array, Optional<Value> count, Block *block, bool maximum) {
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_array_extreme(env, block, &native_exception, &array, nat_llvm_pack(count.value_or(Value::nil())), maximum, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value ArrayObject::min(Env *env, Optional<Value> count, Block *block) {
-    return array_extreme(env, ArrayHandle::from(this), count, block, false);
-}
-
-Value ArrayObject::max(Env *env, Optional<Value> count, Block *block) {
-    return array_extreme(env, ArrayHandle::from(this), count, block, true);
-}
-
-Value ArrayObject::minmax(Env *env, Block *block) {
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    ArrayHandle handle { this, &m_vector };
-    auto status = nat_rust_array_minmax(env, block, &native_exception, &handle, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 static void sort_array(Env *env, Block *block, const ArrayHandle &copy) {
     std::exception_ptr native_exception;
     uint64_t payload;
@@ -1276,13 +1228,6 @@ extern "C" Rust::Status nat_rust_array_product_size_error(Env *env, std::excepti
 }
 
 extern "C" Rust::Status nat_rust_array_product(Env *, uint64_t receiver, const Args *, size_t count, Block *, std::exception_ptr *, uint64_t *) noexcept;
-
-Value ArrayObject::product(Env *env, Args &&args, Block *block) {
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_array_product(env, nat_llvm_pack(this), &args, args.size(), block, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
 
 extern "C" bool nat_rust_array_handle_from_value(uint64_t operand, ArrayHandle *handle) noexcept {
     auto value = nat_llvm_unpack(operand);

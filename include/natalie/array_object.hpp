@@ -145,27 +145,20 @@ public:
     Value first(Env *, Optional<Value>);
     Value flatten(Env *, Optional<Value>);
     Value flatten_in_place(Env *, Optional<Value>);
-    Value hash(Env *);
     bool include(Env *, Value);
     Value index(Env *, Optional<Value>, Block *);
     Value initialize_copy(Env *, Value);
-    Value inspect(Env *);
     Value insert(Env *, Args &&);
     Value intersection(Env *, Value);
     Value intersection(Env *, Args &&);
     bool intersects(Env *, Value);
-    Value join(Env *, Optional<Value>);
     Value last(Env *, Optional<Value>);
     Value ltlt(Env *, Value);
-    Value max(Env *, Optional<Value>, Block *);
-    Value min(Env *, Optional<Value>, Block *);
-    Value minmax(Env *, Block *);
     Value multiply(Env *, Value);
     Value none(Env *, Args &&, Block *);
     Value one(Env *, Args &&, Block *);
     Value pack(Env *, Value, Optional<Value>);
     Value pop(Env *, Optional<Value>);
-    Value product(Env *, Args &&, Block *);
     Value push(Env *, Args &&);
     Value rassoc(Env *, Value);
     Value ref(Env *, Value, Optional<Value> = {});
@@ -187,7 +180,6 @@ public:
     Value uniq_in_place(Env *, Block *);
     Value unshift(Env *, Args &&);
     Value to_h(Env *, Block *);
-    Value values_at(Env *, Args &&);
     Value zip(Env *, Args &&, Block *);
 
     virtual void visit_children(Visitor &) const override final;

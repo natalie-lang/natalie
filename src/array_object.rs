@@ -2598,3 +2598,51 @@ crate::rust_method::rust_method!(nat_rust_array_fetch_values_method, |env, array
     let handle = array_handle(array);
     array_outcome(|payload| unsafe { nat_rust_array_fetch_values(env, block, ne, &handle, args.frame(), args.len(), payload) })
 });
+
+extern "C" {
+    fn nat_rust_fiber_recursion_slot() -> *mut c_void;
+}
+
+fn recursion_slot() -> *mut *const RecursionFrame {
+    unsafe { nat_rust_fiber_recursion_slot() }.cast()
+}
+
+fn optional_argument(args: &crate::rust_method::MethodArgs) -> Value {
+    if args.len() > 0 { args.get(0) } else { Value::NIL }
+}
+
+crate::rust_method::rust_method!(nat_rust_array_max, |env, array, args, _, block, ne| {
+    let handle = array_handle(array);
+    array_outcome(|payload| unsafe { nat_rust_array_extreme(env, block, ne, &handle, optional_argument(&args), true, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_array_min, |env, array, args, _, block, ne| {
+    let handle = array_handle(array);
+    array_outcome(|payload| unsafe { nat_rust_array_extreme(env, block, ne, &handle, optional_argument(&args), false, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_array_minmax_method, |env, array, _, _, block, ne| {
+    let handle = array_handle(array);
+    array_outcome(|payload| unsafe { nat_rust_array_minmax(env, block, ne, &handle, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_array_inspect_method, |env, array, _, _, _, ne| {
+    let handle = array_handle(array);
+    array_outcome(|payload| unsafe { nat_rust_array_inspect(env, &handle, recursion_slot(), ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_array_join_method, |env, array, args, _, _, ne| {
+    let handle = array_handle(array);
+    array_outcome(|payload| unsafe { nat_rust_array_join(env, &handle, optional_argument(&args), recursion_slot(), ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_array_hash_method, |env, array, _, _, _, ne| {
+    let handle = array_handle(array);
+    array_outcome(|payload| unsafe { nat_rust_array_hash(env, &handle, recursion_slot(), ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_array_product_method, |env, array, args, _, block, ne| {
+    array_outcome(|payload| unsafe { nat_rust_array_product(env, array, args.frame(), args.len(), block, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_array_values_at_method, |env, array, args, _, _, ne| {
+    let source = array_handle(array);
+    let (destination, result) = ArrayHandle::create(args.len(), ne)?;
+    let mut detail = 0;
+    let status = unsafe { nat_rust_array_values_at(env, ne, &source, &destination, args.frame(), args.len(), &mut detail) };
+    crate::read_outcome(status, detail)?;
+    Ok(result)
+});
