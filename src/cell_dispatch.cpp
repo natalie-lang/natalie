@@ -66,8 +66,6 @@ static decltype(auto) with_concrete_cell(Cell *cell, Function &&function) {
         return function(static_cast<HashObject *>(object));
     case ObjectType::Io:
         return function(static_cast<IoObject *>(object));
-    case ObjectType::IoBuffer:
-        return function(static_cast<IoBufferObject *>(object));
     case ObjectType::MatchData:
         return function(static_cast<MatchDataObject *>(object));
     case ObjectType::Method:
@@ -110,33 +108,37 @@ static decltype(auto) with_concrete_cell(Cell *cell, Function &&function) {
     }
 }
 
-extern "C" Rust::Status nat_rust_trace_complex_object(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
-extern "C" Rust::Status nat_rust_trace_rational_object(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_trace_object_payload(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" void nat_rust_drop_object_payload(Cell *) noexcept;
+
+// Rust lays out these objects itself: an object header followed by a
+// payload that Rust traces and releases.
+static bool has_rust_payload(const Cell *cell) {
+    if (cell->cell_kind() != CellKind::Object)
+        return false;
+    switch (static_cast<const Object *>(cell)->type()) {
+    case ObjectType::Complex:
+    case ObjectType::IoBuffer:
+    case ObjectType::Rational:
+        return true;
+    default:
+        return false;
+    }
+}
 
 void cell_visit_children(const Cell *cell, Cell::Visitor &visitor) {
     with_concrete_cell(const_cast<Cell *>(cell), [&](auto *concrete) { concrete->visit_children(visitor); });
-    // Rust lays out these objects itself, after the header traced above.
-    if (cell->cell_kind() != CellKind::Object)
+    if (!has_rust_payload(cell))
         return;
-    using TracePayload = Rust::Status (*)(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
-    TracePayload trace = nullptr;
-    switch (static_cast<const Object *>(cell)->type()) {
-    case ObjectType::Complex:
-        trace = nat_rust_trace_complex_object;
-        break;
-    case ObjectType::Rational:
-        trace = nat_rust_trace_rational_object;
-        break;
-    default:
-        return;
-    }
     std::exception_ptr native_exception;
     uint64_t payload = 0;
-    auto status = trace(cell, &visitor, &native_exception, &payload);
+    auto status = nat_rust_trace_object_payload(cell, &visitor, &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
 }
 
 void cell_destroy(Cell *cell) {
+    if (has_rust_payload(cell))
+        nat_rust_drop_object_payload(cell);
     with_concrete_cell(cell, [](auto *concrete) {
         using Concrete = std::remove_pointer_t<decltype(concrete)>;
         concrete->~Concrete();

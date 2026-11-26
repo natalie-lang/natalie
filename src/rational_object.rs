@@ -50,12 +50,11 @@ unsafe extern "C" fn nat_rust_copy_rational_object(_: *mut c_void, source: Value
     unsafe { write_value_outcome(new_rational(fraction.numerator, fraction.denominator, native_exception), payload) }
 }
 
-/// Traces a Rational's payload; cell_dispatch.cpp traces the header.
+/// Traces a Rational's payload.
 ///
 /// # Safety
 /// The object and visitor must be live, and the outcome slots must be writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_trace_rational_object(
+pub(crate) unsafe fn trace_payload(
     object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     let fraction = unsafe { &*rational_data(object) };

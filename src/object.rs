@@ -54,6 +54,7 @@ pub(crate) const COMPLEX: c_int = 5;
 const ENCODING: c_int = 7;
 const MATCH_DATA: c_int = 22;
 const THREAD_BACKTRACE_LOCATION: c_int = 35;
+pub(crate) const IO_BUFFER: c_int = 21;
 
 impl ObjectData {
     fn new(klass: *mut c_void, object_type: c_int) -> Self {
@@ -1071,4 +1072,35 @@ pub(crate) fn allocate_object(klass: *mut c_void, object_type: c_int, size: usiz
 /// The header of a heap object.
 pub(crate) fn object_header(object: *const c_void) -> *mut ObjectData {
     object_data(object).cast_mut()
+}
+
+// Objects whose layout Rust owns: an object header followed by a payload.
+// cell_dispatch.cpp traces and destroys the header and calls these for the
+// payload of the types it lists in has_rust_payload().
+
+/// # Safety
+///
+/// `object` must be a live object of a type with a Rust payload, and the
+/// visitor and outcome slots valid.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_trace_object_payload(
+    object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let value = Value::from_bits(object as u64);
+    match unsafe { nat_rust_value_type(value) } {
+        COMPLEX => unsafe { crate::complex_object::trace_payload(object, visitor, native_exception, payload) },
+        RATIONAL => unsafe { crate::rational_object::trace_payload(object, visitor, native_exception, payload) },
+        IO_BUFFER => unsafe { crate::io_buffer_object::trace_payload(object, visitor, native_exception, payload) },
+        _ => Status::Ok,
+    }
+}
+
+/// # Safety
+///
+/// `object` must be an object being destroyed by the collector.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_drop_object_payload(object: *mut c_void) {
+    if unsafe { nat_rust_value_type(Value::from_bits(object as u64)) } == IO_BUFFER {
+        unsafe { crate::io_buffer_object::drop_payload(object) };
+    }
 }

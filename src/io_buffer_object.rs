@@ -56,7 +56,6 @@ extern "C" {
     #[cfg_attr(target_os = "macos", link_name = "__error")]
     #[cfg_attr(not(target_os = "macos"), link_name = "__errno_location")]
     fn errno_location() -> *mut c_int;
-    fn nat_rust_io_buffer_source_is_string(source: *mut c_void) -> bool;
     fn nat_rust_env_errno(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn abort() -> !;
 }
@@ -106,7 +105,7 @@ fn release(state: &mut BufferState) {
 }
 
 fn source_span(source: *mut c_void) -> Option<(*const u8, usize)> {
-    if unsafe { nat_rust_io_buffer_source_is_string(source) } {
+    if unsafe { crate::object::is_string(Value::from_bits(source as u64)) } {
         return Some(unsafe { (crate::string_object::string_bytes_address(source), crate::string_object::string_length_at(source)) });
     }
     let parent = state_of(Value::from_bits(source as u64));
@@ -862,15 +861,32 @@ rust_method!(nat_rust_io_buffer_and_bang, |env, receiver, args, _, _, ne| combin
 rust_method!(nat_rust_io_buffer_or_bang, |env, receiver, args, _, _, ne| combine_into(env, receiver, Some(args.get(0)), 1, true, ne));
 rust_method!(nat_rust_io_buffer_xor_bang, |env, receiver, args, _, _, ne| combine_into(env, receiver, Some(args.get(0)), 2, true, ne));
 
-/// # Safety
-///
-/// The state belongs to a live IO::Buffer being destroyed.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_io_buffer_release(state: *mut BufferState) {
-    release(unsafe { &mut *state });
+// An IO::Buffer is an object header followed by its BufferState. Rust lays
+// the object out itself; there's no C++ class.
+const BUFFER_STATE_OFFSET: usize = 48;
+const BUFFER_SIZE: usize = BUFFER_STATE_OFFSET + core::mem::size_of::<BufferState>();
+
+unsafe fn io_buffer_state(buffer: Value) -> *mut BufferState {
+    (buffer.to_bits() as *const u8).wrapping_add(BUFFER_STATE_OFFSET) as *mut BufferState
 }
 
-// object_layout.cpp checks this offset.
-unsafe fn io_buffer_state(buffer: Value) -> *mut BufferState {
-    (buffer.to_bits() as *const u8).wrapping_add(48) as *mut BufferState
+/// IO::Buffer.allocate. The state starts zeroed: no memory and no source.
+///
+/// # Safety
+///
+/// `klass` must be a live class and the outcome slots writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_construct_io_buffer(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = crate::object::allocate_object(klass.to_bits() as *mut c_void, crate::object::IO_BUFFER, BUFFER_SIZE, native_exception)
+        .map(|cell| Value::from_bits(cell as u64));
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let source = unsafe { (*io_buffer_state(Value::from_bits(object as u64))).source };
+    unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(source as u64), native_exception, payload) }
+}
+
+pub(crate) unsafe fn drop_payload(object: *mut c_void) {
+    release(unsafe { &mut *io_buffer_state(Value::from_bits(object as u64)) });
 }

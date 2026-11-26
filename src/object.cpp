@@ -67,6 +67,7 @@ Object::~Object() {
 using ConstructCell = Rust::Status (*)(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_construct_complex(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_construct_io_buffer(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_complex_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_rational_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
@@ -107,7 +108,7 @@ static constexpr auto native_cell_allocators = [] {
     add(Type::FileStat, construct_cell<FileStatObject>);
     add(Type::Hash, construct_cell<HashObject>);
     add(Type::Io, construct_cell<IoObject>);
-    add(Type::IoBuffer, construct_cell<IoBufferObject>);
+    add(Type::IoBuffer, nat_rust_construct_io_buffer);
     add(Type::MatchData, construct_cell<MatchDataObject>);
     add(Type::Module, construct_cell<ModuleObject>);
     add(Type::Object, construct_cell<Object>);

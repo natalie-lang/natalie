@@ -86,12 +86,11 @@ extern "C" fn nat_llvm_complex(imaginary: Value) -> Value {
     }
 }
 
-/// Traces a Complex's payload; cell_dispatch.cpp traces the header.
+/// Traces a Complex's payload.
 ///
 /// # Safety
 /// The object and visitor must be live, and the outcome slots must be writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_trace_complex_object(
+pub(crate) unsafe fn trace_payload(
     object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     let data = unsafe { &*complex_data(object) };

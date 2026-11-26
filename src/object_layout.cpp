@@ -13,7 +13,6 @@ struct ObjectLayout {
     static_assert(offsetof(Block, m_references) == 8);
     static_assert(offsetof(GlobalVariableInfo, m_data) == 8);
     static_assert(offsetof(IClassObject, m_data) == 184);
-    static_assert(offsetof(IoBufferObject, m_state) == 48);
     static_assert(offsetof(LexicalScope, m_data) == 8);
     static_assert(offsetof(IoObject, m_state) == 48);
     static_assert(offsetof(RandomObject, m_state) == 48);
