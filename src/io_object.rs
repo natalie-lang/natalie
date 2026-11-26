@@ -1478,7 +1478,7 @@ fn find_encoding(env: *mut c_void, value: Value, ne: Ne) -> RubyResult<*mut c_vo
 
 // IO#set_encoding(external, internal). Passing nil alone resets to the
 // default encodings, and "ext:int" names both.
-fn set_encoding(
+pub(crate) fn set_encoding(
     env: *mut c_void, receiver: Value, external: Option<Value>, internal: Option<Value>, ne: Ne,
 ) -> RubyResult<Value> {
     let mut external_value = external.unwrap_or(Value::NIL);
@@ -2242,3 +2242,16 @@ unsafe fn io_reopen(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keyw
 }
 
 rust_method!(nat_rust_io_reopen, io_reopen);
+
+// Records a freshly opened descriptor's access mode for File#initialize.
+pub(crate) fn set_open_state(receiver: Value, flags: c_int) {
+    state_of(receiver).fmode = fmode_from_flags(flags);
+}
+
+pub(crate) fn set_descriptor(receiver: Value, fd: c_int, path: Option<Value>) {
+    let state = state_of(receiver);
+    state.fileno = fd;
+    if let Some(path) = path {
+        state.path = path.to_bits() as *mut c_void;
+    }
+}

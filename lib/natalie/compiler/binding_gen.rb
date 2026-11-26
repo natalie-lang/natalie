@@ -673,11 +673,11 @@ gen.binding('Fiber', 'storage', 'FiberObject', 'storage', argc: 0, pass_env: tru
 gen.binding('Fiber', 'storage=', 'FiberObject', 'set_storage', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
 gen.binding('Fiber', 'to_s', 'FiberObject', 'inspect', argc: 0, pass_env: true, pass_block: false, aliases: ['inspect'], return_type: :Value)
 
-gen.static_binding_as_class_method('File', 'absolute_path', 'FileObject', 'absolute_path', argc: 1..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('File', 'expand_path', 'FileObject', 'expand_path', argc: 1..2, pass_env: true, pass_block: false, return_type: :Value)
+gen.rust_binding('File', 'absolute_path', 'nat_rust_file_absolute_path', argc: 1..2, ruby_method_type: :class)
+gen.rust_binding('File', 'expand_path', 'nat_rust_file_expand_path', argc: 1..2, ruby_method_type: :class)
 # NATFIXME: realdirpath is subtly different from realpath and should bind to a unique function
 
-gen.binding('File', 'initialize', 'FileObject', 'initialize', argc: :any, pass_env: true, pass_block: true, return_type: :Value)
+gen.rust_binding('File', 'initialize', 'nat_rust_file_initialize', argc: 1..3, kwargs: true, pass_block: true, visibility: :private)
 
 gen.binding('File::Stat', 'initialize', 'FileStatObject', 'initialize', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
 

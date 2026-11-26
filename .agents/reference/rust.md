@@ -861,6 +861,12 @@ self-hosted compiler uses to call LLVM working.
   fills a C-layout `OpenOptions`. The C++ `ioutil::flags_struct` only holds
   that result for `IO#initialize`, `File#initialize`, `IO.pipe`, and
   `IO.read`.
+- `File#initialize`, `File.absolute_path`, and `File.expand_path` bind
+  straight to Rust in `src/file_object.rs`. `File.new` parses its options with
+  `ioutil::parse_open_options` and opens a path with `open(2)`, or checks an
+  Integer descriptor against the mode with `fdopen`. C++ callers (`tempfile.cpp`,
+  `Kernel#__dir__`) reach the same code through `FileObject::initialize` and
+  `FileObject::expand_path`.
 - The `File` path syscalls (`access` checks, links, `rename`, `mkfifo`,
   `chmod`/`chown` and their descriptor forms, `umask`, `readlink`,
   `realpath`, `truncate`, `unlink`, `flock`, `utime`, `lutime`) are Ruby in

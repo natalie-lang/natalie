@@ -159,17 +159,6 @@ fn expand_path(
     Ok(string)
 }
 
-/// # Safety
-///
-/// The environment and path strings stay live. The directory is null when
-/// absent. Both outcome slots must be writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_expand_path(
-    env: *mut c_void, path: *mut c_void, directory: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
-) -> Status {
-    unsafe { write_value_outcome(expand_path(env, path, directory, native_exception), payload) }
-}
-
 extern "C" {
     fn stat(path: *const c_char, buffer: *mut c_void) -> core::ffi::c_int;
     fn lstat(path: *const c_char, buffer: *mut c_void) -> core::ffi::c_int;
@@ -543,4 +532,119 @@ pub(crate) fn descriptor_stat(env: *mut c_void, fd: core::ffi::c_int, native_exc
         Some(code) => raise_errno(env, None, code, native_exception),
         None => Ok(result),
     }
+}
+
+extern "C" {
+    fn fdopen(fd: core::ffi::c_int, mode: *const c_char) -> *mut c_void;
+    fn open(path: *const c_char, flags: core::ffi::c_int, ...) -> core::ffi::c_int;
+    fn nat_rust_env_warn_message(env: *mut c_void, message: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+}
+
+// File.new(path_or_fd, mode = nil, perm = 0666, **options).
+unsafe fn file_initialize(
+    env: *mut c_void, receiver: Value, args: crate::rust_method::MethodArgs, keywords: crate::rust_method::Keywords,
+    block: *mut c_void, ne: *mut c_void,
+) -> RubyResult<Value> {
+    let mut options = crate::ioutil::empty_options();
+    let kwargs = keywords.get(0).unwrap_or(Value::NIL);
+    crate::ioutil::parse_open_options(env, args.get(1), kwargs, &mut options, ne)?;
+    let permissions = if args.get(2).is_nil() { 0o666 } else { int_argument(env, args.get(2), ne)? };
+    let target = args.get(0);
+    if unsafe { nat_rust_file_value_is_integer(target) } {
+        let fd = int_argument(env, target, ne)? as core::ffi::c_int;
+        let mode = if args.get(1).is_nil() {
+            crate::format_start(c"r", ne)?
+        } else {
+            if !unsafe { nat_rust_file_value_is_string(args.get(1)) } {
+                return crate::value::conversion_error(env, args.get(1), c"String", crate::value::ConversionError::Implicit, ne);
+            }
+            args.get(1)
+        };
+        let mode = c_path(env, mode, ne)?;
+        // fdopen checks that the descriptor allows the mode. The FILE is
+        // never used or closed, so the descriptor stays with this File.
+        if unsafe { fdopen(fd, mode.data.cast()) }.is_null() {
+            let code = unsafe { errno_location().read() } as i64;
+            return raise_errno(env, None, code, ne);
+        }
+        crate::io_object::set_descriptor(receiver, fd, None);
+    } else {
+        let path = path_argument(env, target, ne)?;
+        let file = c_path(env, path, ne)?;
+        let fd = unsafe { open(file.data.cast(), options.flags, permissions as core::ffi::c_uint) };
+        if fd == -1 {
+            let code = unsafe { errno_location().read() } as i64;
+            return raise_errno(env, Some(path), code, ne);
+        }
+        crate::io_object::set_descriptor(receiver, fd, Some(path));
+    }
+    crate::io_object::set_open_state(receiver, options.flags);
+    let external = if options.external_encoding.is_null() { Value::NIL } else { Value::from_bits(options.external_encoding as u64) };
+    let internal = if options.internal_encoding.is_null() { Value::NIL } else { Value::from_bits(options.internal_encoding as u64) };
+    crate::io_object::set_encoding(env, receiver, Some(external), Some(internal), ne)?;
+    if !block.is_null() {
+        let message = crate::format_start(c"File::new() does not take block; use File::open() instead", ne)?;
+        let mut detail = 0;
+        let status = unsafe { nat_rust_env_warn_message(env, message, ne, &mut detail) };
+        crate::read_outcome(status, detail)?;
+    }
+    Ok(Value::NIL)
+}
+
+fn absolute_path(env: *mut c_void, path: Value, directory: Value, ne: *mut c_void) -> RubyResult<Value> {
+    let path = path_argument(env, path, ne)?;
+    let (bytes, length) = bytes_of(path.to_bits() as *mut c_void);
+    if length > 0 && at(bytes, 0) == b'/' {
+        return Ok(path);
+    }
+    if directory.is_nil() && length == 1 && at(bytes, 0) == b'~' {
+        return Ok(path);
+    }
+    let directory = if directory.is_nil() {
+        let dir = crate::top_level_constant(env, c"Dir", ne)?;
+        crate::send_with_arguments(env, dir, c"pwd", &[], ne)?
+    } else {
+        directory
+    };
+    let file = crate::top_level_constant(env, c"File", ne)?;
+    crate::send_with_arguments(env, file, c"join", &[directory, path], ne)
+}
+
+// File.expand_path(path, dir = nil). The path's encoding must match the
+// default external encoding, or both must be ASCII-compatible.
+fn expand_path_checked(env: *mut c_void, path: Value, directory: Value, ne: *mut c_void) -> RubyResult<Value> {
+    let path = path_argument(env, path, ne)?;
+    let directory = if directory.is_nil() { directory } else { path_argument(env, directory, ne)? };
+    let encoding_class = crate::top_level_constant(env, c"Encoding", ne)?;
+    let default_external = crate::send_with_arguments(env, encoding_class, c"default_external", &[], ne)?;
+    let encoding = crate::send_with_arguments(env, path, c"encoding", &[], ne)?;
+    let ascii_compatible = |encoding| crate::send_with_arguments(env, encoding, c"ascii_compatible?", &[], ne).map(|value| value.is_truthy());
+    let compatible =
+        default_external.to_bits() == encoding.to_bits() || (ascii_compatible(default_external)? && ascii_compatible(encoding)?);
+    if !compatible {
+        let message = crate::format_start(c"incompatible character encodings: ", ne)?;
+        crate::send_with_arguments(env, message, c"<<", &[crate::send_with_arguments(env, encoding, c"to_s", &[], ne)?], ne)?;
+        crate::send_with_arguments(env, message, c"<<", &[crate::format_start(c" and ", ne)?], ne)?;
+        crate::send_with_arguments(env, message, c"<<", &[crate::send_with_arguments(env, default_external, c"to_s", &[], ne)?], ne)?;
+        let name = crate::value::intern_method_name(c"CompatibilityError", ne)?;
+        let class = crate::send_with_arguments(env, encoding_class, c"const_get", &[name], ne)?;
+        let exception = crate::send_with_arguments(env, class, c"new", &[message], ne)?;
+        return unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) };
+    }
+    let directory = if directory.is_nil() { core::ptr::null_mut() } else { directory.to_bits() as *mut c_void };
+    expand_path(env, path.to_bits() as *mut c_void, directory, ne)
+}
+
+crate::rust_method::rust_method!(nat_rust_file_initialize, file_initialize);
+crate::rust_method::rust_method!(nat_rust_file_absolute_path, |env, _, args, _, _, ne| absolute_path(env, args.get(0), args.get(1), ne));
+crate::rust_method::rust_method!(nat_rust_file_expand_path, |env, _, args, _, _, ne| expand_path_checked(env, args.get(0), args.get(1), ne));
+
+/// # Safety
+///
+/// The environment and values are live. Both outcome slots are writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_file_expand_path_operation(
+    env: *mut c_void, path: Value, directory: Value, ne: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(expand_path_checked(env, path, directory, ne), payload) }
 }

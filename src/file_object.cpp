@@ -18,50 +18,16 @@
 
 namespace Natalie {
 
+extern "C" Rust::Status nat_rust_file_initialize(Env *, uint64_t, const Args *, const Rust::Keyword *, Block *, std::exception_ptr *, uint64_t *) noexcept;
+
 Value FileObject::initialize(Env *env, Args &&args, Block *block) {
     auto kwargs = args.pop_keyword_hash();
-    args.ensure_argc_between(env, 1, 3);
-    auto filename = args.at(0);
-    auto flags_obj = args.at(1, Value::nil());
-    auto perm = args.at(2, Value::nil());
-    const ioutil::flags_struct flags { env, flags_obj, kwargs };
-    const auto modenum = ioutil::perm_to_mode(env, perm);
-
-    if (filename.is_integer()) { // passing in a number uses fd number
-        int fileno = IntegerMethods::convert_to_int(env, filename);
-        String flags_str = String('r');
-        if (!flags_obj.is_nil()) {
-            flags_obj.assert_type(env, Object::Type::String, "String");
-            flags_str = flags_obj.as_string()->string();
-        }
-        // NATFIXME: Rewrite fdopen to use fcntl(fileno, F_GETFL), parse flags and match
-        FILE *fptr = ::fdopen(fileno, flags_str.c_str());
-        if (fptr == nullptr) env->raise_errno();
-        set_fileno(fileno); // NOLINT: We should close fptr without closing the fileno
-    } else {
-        filename = ioutil::convert_using_to_path(env, filename);
-        int fileno = ::open(filename.as_string()->c_str(), flags.flags(), modenum);
-        if (fileno == -1) env->raise_errno();
-        set_fileno(fileno);
-        set_path(filename.as_string());
-    }
-    set_fmode(fmode_from_oflags(flags.flags()));
-    set_encoding(env, flags.external_encoding(), flags.internal_encoding());
-    if (block)
-        env->warn("File::new() does not take block; use File::open() instead");
+    const Rust::Keyword keywords[] = { Rust::Keyword { nat_llvm_pack(kwargs ? Value(kwargs) : Value::nil()), kwargs != nullptr } };
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_file_initialize(env, nat_llvm_pack(this), &args, keywords, block, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
     return this;
-}
-
-Value FileObject::absolute_path(Env *env, Value path, Optional<Value> dir_arg) {
-    path = ioutil::convert_using_to_path(env, path);
-    if (path.as_string()->start_with(env, { StringObject::create("/") }))
-        return path;
-    if ((!dir_arg || dir_arg->is_nil()) && path.as_string()->eq(env, StringObject::create("~")))
-        return path;
-
-    auto File = GlobalEnv::the()->Object()->const_fetch("File"_s);
-    auto dir = dir_arg && !dir_arg->is_nil() ? dir_arg.value() : GlobalEnv::the()->Object()->const_fetch("Dir"_s).send(env, "pwd"_s);
-    return File.send(env, "join"_s, { dir, path });
 }
 
 // Returns HOME or the passwd entry for the current user when the name is
@@ -83,22 +49,12 @@ extern "C" const char *nat_rust_home_directory(const char *user, size_t length, 
     return pw->pw_dir;
 }
 
-extern "C" Rust::Status nat_rust_expand_path(Env *, StringObject *, StringObject *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_file_expand_path_operation(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 Value FileObject::expand_path(Env *env, Value path, Optional<Value> dir_arg) {
-    auto *path_string = ioutil::convert_using_to_path(env, path);
-    StringObject *directory = nullptr;
-    if (dir_arg && !dir_arg->is_nil())
-        directory = ioutil::convert_using_to_path(env, dir_arg.value());
-
-    auto default_external = EncodingObject::default_external();
-    auto target_encoding = path_string->encoding();
-    if (!default_external->is_compatible_with(target_encoding))
-        target_encoding->raise_compatibility_error(env, default_external);
-
     std::exception_ptr native_exception;
     uint64_t payload = 0;
-    auto status = nat_rust_expand_path(env, path_string, directory, &native_exception, &payload);
+    auto status = nat_rust_file_expand_path_operation(env, nat_llvm_pack(path), nat_llvm_pack(dir_arg.value_or(Value::nil())), &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 

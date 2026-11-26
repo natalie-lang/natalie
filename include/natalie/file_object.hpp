@@ -25,7 +25,6 @@ public:
 
     Value initialize(Env *, Args &&, Block *);
 
-    static Value absolute_path(Env *env, Value path, Optional<Value> dir = {});
     static Value expand_path(Env *env, Value path, Optional<Value> dir = {});
 
     static void build_constants(Env *env, ModuleObject *);
