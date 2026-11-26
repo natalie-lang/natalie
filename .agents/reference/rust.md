@@ -157,6 +157,14 @@ frame-local globals (`$~`, `$_`) must hand the caller's frame to the shared
 implementation with `crate::env::caller_environment(env)`; sending the Ruby
 method from Rust would set them in the wrong frame (see `Symbol#start_with?`).
 
+Binding conversion progress is tracked by counting `gen.rust_binding` lines
+against the remaining `gen.binding`/`static_binding_*` lines in
+`binding_gen.rb`. Classes whose storage still lives in C++ (Hash's key list,
+`Method`, Proc's native blocks) need their storage moved before their
+bindings can drop the C++ wrappers. When converting, carry `aliases:` and
+`visibility:` over from the old line (`Rational#marshal_dump` must stay
+private).
+
 Rust code that needs the collector's recursive lock (what native code takes
 with `g_gc_recursive_mutex`) holds a `crate::gc::GcLock` for the scope, as
 `Class#superclass` does while it walks the ancestor chain.
