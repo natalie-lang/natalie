@@ -1897,4 +1897,15 @@ Value StringObject::delete_prefix(Env *env, Value val) {
     return delete_string_affix(env, this, val, false, false);
 }
 
+static Value remove_string_end(Env *env, const StringObject *string, Optional<Value> separator, bool chop, bool inplace) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_remove_string_end(env, const_cast<StringObject *>(string), nat_llvm_pack(separator.value_or(Value::nil())), separator.has_value(), chop, inplace, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
+Value StringObject::chomp_in_place(Env *env, Optional<Value> record_separator) {
+    return remove_string_end(env, this, record_separator, false, true);
+}
+
 }

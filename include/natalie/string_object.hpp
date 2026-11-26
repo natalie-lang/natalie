@@ -350,6 +350,7 @@ public:
     StringObject *upcase(Env *, Optional<Value> = {}, Optional<Value> = {});
     Value downcase_in_place(Env *, Optional<Value> = {}, Optional<Value> = {});
     Value delete_prefix(Env *, Value);
+    Value chomp_in_place(Env *, Optional<Value> = {});
 
     unsigned char at(size_t index) const {
         return m_string.at(index);
