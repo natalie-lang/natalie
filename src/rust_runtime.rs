@@ -87,9 +87,6 @@ pub enum RubyExit {
 pub type RubyResult<T> = Result<T, RubyExit>;
 
 extern "C" {
-    fn nat_rust_box_complex(
-        real: Value, imaginary: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_box_rational(
         numerator: Value, denominator: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -422,11 +419,7 @@ pub(crate) fn try_coerce_operands(
     Ok(read_outcome(status, detail)? != 0)
 }
 
-pub(crate) fn box_complex(real: Value, imaginary: Value, native_exception: *mut c_void) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_box_complex(real, imaginary, native_exception, &mut detail) };
-    read_value_outcome(status, detail)
-}
+pub(crate) use crate::complex_object::box_complex;
 
 // The caller supplies a reduced fraction with a positive denominator.
 fn box_rational(numerator: Value, denominator: Value, native_exception: *mut c_void) -> RubyResult<Value> {

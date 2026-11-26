@@ -66,6 +66,9 @@ Object::~Object() {
 
 using ConstructCell = Rust::Status (*)(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
+extern "C" Rust::Status nat_rust_construct_complex(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_copy_complex_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
 // Keep the layout in sync with NativeCellAllocator in src/object.rs.
 struct NativeCellAllocator {
     ConstructCell construct;
@@ -92,7 +95,7 @@ static constexpr auto native_cell_allocators = [] {
     };
     add(Type::Array, construct_cell<ArrayObject>);
     add(Type::Class, construct_cell<ClassObject>);
-    add(Type::Complex, construct_cell<ComplexObject>);
+    add(Type::Complex, nat_rust_construct_complex);
     add(Type::Dir, construct_cell<DirObject>);
     add(Type::EncodingConverter, construct_cell_with_new<EncodingConverterObject>);
     add(Type::Enumerator, construct_cell<Object>);
@@ -805,7 +808,7 @@ static constexpr auto native_cell_copiers = [] {
     auto add = [&](Type type, CopyCell copy) { table[static_cast<size_t>(type)] = copy; };
     add(Type::Array, copy_cell<ArrayObject>);
     add(Type::Class, copy_cell<ClassObject>);
-    add(Type::Complex, copy_cell<ComplexObject>);
+    add(Type::Complex, nat_rust_copy_complex_object);
     add(Type::Exception, copy_cell<ExceptionObject>);
     add(Type::Float, copy_cell<FloatObject>);
     add(Type::Hash, copy_cell_with_env<HashObject>);

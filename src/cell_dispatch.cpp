@@ -44,8 +44,6 @@ static decltype(auto) with_concrete_cell(Cell *cell, Function &&function) {
         if (static_cast<ClassObject *>(object)->is_iclass_node())
             return function(static_cast<IClassObject *>(object));
         return function(static_cast<ClassObject *>(object));
-    case ObjectType::Complex:
-        return function(static_cast<ComplexObject *>(object));
     case ObjectType::Dir:
         return function(static_cast<DirObject *>(object));
     case ObjectType::Encoding:
@@ -114,8 +112,17 @@ static decltype(auto) with_concrete_cell(Cell *cell, Function &&function) {
     }
 }
 
+extern "C" Rust::Status nat_rust_trace_complex_object(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
+
 void cell_visit_children(const Cell *cell, Cell::Visitor &visitor) {
     with_concrete_cell(const_cast<Cell *>(cell), [&](auto *concrete) { concrete->visit_children(visitor); });
+    // Rust lays out these objects itself, after the header traced above.
+    if (cell->cell_kind() == CellKind::Object && static_cast<const Object *>(cell)->type() == ObjectType::Complex) {
+        std::exception_ptr native_exception;
+        uint64_t payload = 0;
+        auto status = nat_rust_trace_complex_object(cell, &visitor, &native_exception, &payload);
+        Rust::unwrap(status, payload, native_exception);
+    }
 }
 
 void cell_destroy(Cell *cell) {

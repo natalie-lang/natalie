@@ -171,7 +171,6 @@ public:
     ArrayObject *as_array() const;
     BindingObject *as_binding() const;
     ClassObject *as_class() const;
-    ComplexObject *as_complex() const;
     DirObject *as_dir() const;
     EncodingObject *as_encoding() const;
     ExceptionObject *as_exception() const;

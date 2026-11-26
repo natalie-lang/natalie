@@ -132,6 +132,7 @@ enum class BuiltinClass : uint32_t {
     Nil,
     True,
     False,
+    Complex,
 };
 
 extern "C" ClassObject *nat_rust_builtin_class(BuiltinClass type) noexcept {
@@ -145,6 +146,8 @@ extern "C" ClassObject *nat_rust_builtin_class(BuiltinClass type) noexcept {
         return global->Object()->const_fetch("TrueClass"_s).as_class();
     case BuiltinClass::False:
         return global->Object()->const_fetch("FalseClass"_s).as_class();
+    case BuiltinClass::Complex:
+        return global->Object()->const_fetch("Complex"_s).as_class();
     }
     NAT_UNREACHABLE();
 }
@@ -366,11 +369,6 @@ ModuleObject *Value::as_module() const {
 ClassObject *Value::as_class() const {
     assert(is_class());
     return reinterpret_cast<ClassObject *>(m_value);
-}
-
-ComplexObject *Value::as_complex() const {
-    assert(is_complex());
-    return reinterpret_cast<ComplexObject *>(m_value);
 }
 
 DirObject *Value::as_dir() const {

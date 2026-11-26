@@ -26,7 +26,6 @@ class Backtrace;
 class BindingObject;
 class Block;
 class ClassObject;
-class ComplexObject;
 class DirObject;
 class EncodingConverterObject;
 class EncodingObject;

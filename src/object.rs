@@ -50,7 +50,7 @@ pub(crate) const THREAD: c_int = 34;
 pub(crate) const STRING: c_int = 32;
 pub(crate) const SYMBOL: c_int = 33;
 pub(crate) const TIME: c_int = 38;
-const COMPLEX: c_int = 5;
+pub(crate) const COMPLEX: c_int = 5;
 const ENCODING: c_int = 7;
 const MATCH_DATA: c_int = 22;
 const THREAD_BACKTRACE_LOCATION: c_int = 35;
@@ -271,7 +271,8 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_builtin_class(builtin: BuiltinClass) -> *mut c_void;
+    pub(crate) fn nat_rust_builtin_class(builtin: BuiltinClass) -> *mut c_void;
+    fn nat_rust_heap_allocate(size: usize) -> *mut u8;
     fn nat_rust_ancestor_contains_locked(root: *mut c_void, sought: *mut c_void) -> bool;
     fn nat_rust_native_cell_copiers(count: *mut usize) -> *const Option<CopyCell>;
     fn nat_rust_copy_instance_variables(
@@ -364,11 +365,12 @@ pub(crate) unsafe extern "C" fn nat_rust_method_alias(
 
 // Keep these tags in sync with src/value.cpp.
 #[repr(u32)]
-enum BuiltinClass {
+pub(crate) enum BuiltinClass {
     Integer,
     Nil,
     True,
     False,
+    Complex,
 }
 
 // Every object's header follows the Cell fields; object.cpp checks the
@@ -1050,4 +1052,22 @@ type_predicates! {
     is_string => STRING;
     is_symbol => SYMBOL;
     is_thread => THREAD;
+}
+
+/// Allocates a heap object of `size` bytes whose header has the given class
+/// and type, for object families Rust lays out itself. The rest of the cell
+/// is zeroed; the caller writes its payload before any Ruby code runs.
+pub(crate) fn allocate_object(klass: *mut c_void, object_type: c_int, size: usize, native_exception: *mut c_void) -> RubyResult<*mut u8> {
+    let _lock = crate::gc::GcLock::new();
+    let cell = unsafe { nat_rust_heap_allocate(size) };
+    if cell.is_null() {
+        return crate::errors::raise(core::ptr::null_mut(), c"NoMemoryError", &[crate::errors::Part::Text(b"failed to allocate memory")], native_exception);
+    }
+    unsafe { nat_rust_init_object_data(object_data(cell.cast()).cast_mut(), klass, object_type) };
+    Ok(cell)
+}
+
+/// The header of a heap object.
+pub(crate) fn object_header(object: *const c_void) -> *mut ObjectData {
+    object_data(object).cast_mut()
 }

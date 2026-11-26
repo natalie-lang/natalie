@@ -22,10 +22,6 @@ extern "C" uint64_t nat_llvm_rational(Env *env, uint64_t numerator, uint64_t den
     return nat_llvm_pack(RationalObject::create(env, nat_llvm_unpack(numerator).to_int(env), nat_llvm_unpack(denominator).to_int(env)));
 }
 
-extern "C" uint64_t nat_llvm_complex(uint64_t imaginary) {
-    return nat_llvm_pack(ComplexObject::create(Value::integer(0), nat_llvm_unpack(imaginary)));
-}
-
 extern "C" Rust::Status nat_rust_load_string_literal(Env *, const char *, uint64_t, const char *, int, StringObject **, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_create_literal_string(Env *env, const char *bytes, uint64_t size, const char *encoding_name, int status, std::exception_ptr *native_exception, uint64_t *payload) noexcept {

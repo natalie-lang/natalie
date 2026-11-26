@@ -96,6 +96,14 @@ subsystems move.
    `crate::env::StackEnv` is an `Env` on the Rust stack with the C++ layout;
    `Kernel#catch` runs its block in one.
 
+   Complex has no C++ class: Rust allocates it (`object::allocate_object`,
+   which calls `Heap::allocate` and initializes the header), writes its
+   payload after the 48-byte header, and provides the `allocate`/copy entries
+   in object.cpp's tables (`nat_rust_construct_complex`,
+   `nat_rust_copy_complex_object`). cell_dispatch.cpp destroys it as a plain
+   Object and traces its payload through `nat_rust_trace_complex_object`.
+   Move other small families the same way.
+
 5. **Finish the runtime and its platform services.** Port the remaining
    object families and builtins, then remove their C++ adapters. Move thread
    and fiber machinery, IO and process integration, and FFI in compatible

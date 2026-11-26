@@ -99,13 +99,6 @@ extern "C" Status nat_rust_box_rational(uint64_t numerator, uint64_t denominator
         native_exception, payload);
 }
 
-extern "C" Status nat_rust_box_complex(uint64_t real, uint64_t imaginary, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return capture([&] {
-        return nat_llvm_pack(ComplexObject::create(nat_llvm_unpack(real), nat_llvm_unpack(imaginary)));
-    },
-        native_exception, payload);
-}
-
 extern "C" Status nat_rust_string_create(const char *text, bool ascii, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return capture([&] { return nat_llvm_pack(ascii ? StringObject::create(text, Encoding::US_ASCII) : StringObject::create(text)); }, native_exception, payload);
 }
@@ -349,6 +342,14 @@ extern "C" void *nat_rust_new_value_cell() noexcept {
 
 extern "C" void nat_rust_gc_reset_lock_after_fork() noexcept {
     new (&g_gc_recursive_mutex) std::recursive_mutex;
+}
+
+extern "C" void *nat_rust_heap_allocate(size_t size) noexcept {
+    try {
+        return Heap::the().allocate(size);
+    } catch (const std::bad_alloc &) {
+        return nullptr;
+    }
 }
 
 }
