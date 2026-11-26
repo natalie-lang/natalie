@@ -205,6 +205,15 @@ Remaining C++ bindings (7) each wait on an object family move:
   the minicoro/pthread entry points and the stack bookkeeping the collector
   depends on.
 
+Core `src/*.rb` files call Rust through `__rust_call__` (`rust_call!`
+exports). The one remaining C++ inline use in `src/` is `process.rb`'s
+`__constant__` declarations: about 50 platform constants (`CLOCK_*`,
+`RLIMIT_*`, `PRIO_*`) whose values come from C headers with an `#ifdef`
+guard in the native sidecar. Moving them needs those values at build time
+without C++, for example a generated table compiled by the C toolchain.
+The `lib/*.rb` extensions (`socket`, `openssl`, `zlib`, `ffi`, `yaml`, ...)
+still use the C++ macros and sidecars.
+
 The next phase is roadmap steps 3-5: moving object storage behind Rust-owned
 data blocks. `StringObject`'s `TM::String` is the largest remaining one; its
 `string()` accessor has about 160 callers across `src/`, `lib/` extensions,
