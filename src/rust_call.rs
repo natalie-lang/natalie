@@ -54,3 +54,34 @@ macro_rules! rust_call {
 }
 
 pub(crate) use rust_call;
+
+fn rbconfig_populate_sizes(env: *mut c_void, _: Value, args: CallArgs, ne: *mut c_void) -> crate::RubyResult<Value> {
+    use core::ffi::{c_char, c_double, c_float, c_int, c_long, c_short};
+    use core::mem::size_of;
+    let (sizes, limits) = (args.get(0), args.get(1));
+    let store = |hash: Value, key: &core::ffi::CStr, value: i64| -> crate::RubyResult<()> {
+        let key = crate::format_start(key, ne)?;
+        let value = crate::integer_methods::box_integer_magnitude(value.unsigned_abs(), value < 0, ne)?;
+        crate::send_with_arguments(env, hash, c"[]=", &[key, value], ne)?;
+        Ok(())
+    };
+    store(sizes, c"double", size_of::<c_double>() as i64)?;
+    store(sizes, c"float", size_of::<c_float>() as i64)?;
+    store(sizes, c"int", size_of::<c_int>() as i64)?;
+    store(sizes, c"long", size_of::<c_long>() as i64)?;
+    store(sizes, c"short", size_of::<c_short>() as i64)?;
+    store(sizes, c"void*", size_of::<*const c_void>() as i64)?;
+    store(limits, c"CHAR_MIN", c_char::MIN as i64)?;
+    store(limits, c"CHAR_MAX", c_char::MAX as i64)?;
+    store(limits, c"SHRT_MIN", c_short::MIN as i64)?;
+    store(limits, c"SHRT_MAX", c_short::MAX as i64)?;
+    store(limits, c"INT_MIN", c_int::MIN as i64)?;
+    store(limits, c"INT_MAX", c_int::MAX as i64)?;
+    store(limits, c"LONG_MIN", c_long::MIN as i64)?;
+    store(limits, c"LONG_MAX", c_long::MAX as i64)?;
+    store(limits, c"FIXNUM_MIN", (c_long::MIN >> 1) as i64)?;
+    store(limits, c"FIXNUM_MAX", (c_long::MAX >> 1) as i64)?;
+    Ok(Value::NIL)
+}
+
+rust_call!(nat_rust_rbconfig_populate_sizes, rbconfig_populate_sizes);

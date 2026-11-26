@@ -1,16 +1,25 @@
 # frozen_string_literal: true
 
-require 'natalie/inline'
 require 'etc' # For Dir.tmp fallback to Etc.systmpdir
-require 'tmpdir.cpp'
 require 'fileutils'
 
 class Dir
-  __bind_static_method__ :create_tmpdir, :Dir_mktmpdir
-  __bind_static_method__ :tmpdir, :Dir_tmpdir
+  def self.tmpdir
+    ENV['TMPDIR']&.b || Etc.systmpdir
+  end
 
   def self.mktmpdir(*args)
-    path = create_tmpdir(*args)
+    raise ArgumentError, 'TODO: Support arguments' unless args.empty?
+
+    base = tmpdir
+    path = nil
+    loop do
+      path = File.join(base, Random.urandom(6).unpack1('H*'))
+      Dir.mkdir(path, 0o700)
+      break
+    rescue Errno::EEXIST
+      next
+    end
     return path unless block_given?
 
     begin
@@ -18,9 +27,5 @@ class Dir
     ensure
       FileUtils.rm_rf(path)
     end
-  end
-
-  class << self
-    private :create_tmpdir
   end
 end

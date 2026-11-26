@@ -1,11 +1,8 @@
 require 'natalie/inline'
-require_relative 'sizeof.cpp'
-
-__function__ 'RbConfig_populate_sizes', ['Env *', 'Value'], 'void'
 
 module RbConfig
   SIZEOF = {}
   LIMITS = {}
 
-  __call__('RbConfig_populate_sizes', self)
+  __rust_call__('nat_rust_rbconfig_populate_sizes', SIZEOF, LIMITS)
 end
