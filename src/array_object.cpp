@@ -66,46 +66,11 @@ String ArrayObject::dbg_inspect(int indent) const {
     return str;
 }
 
-// Keep these tags in sync with src/array_packer.rs.
-enum class PackError : uint8_t {
-    TooFewArguments,
-    NilString,
-    NotString,
-    ShortPointerBuffer,
-    UnicodeRange,
-    NegativeCompression,
-    OutsideString,
-};
-
 enum class PackEncoding : uint8_t {
     Unchanged,
     Utf8,
     Ascii,
 };
-
-extern "C" Rust::Status nat_rust_pack_error(Env *env, PackError error, uint64_t value, int64_t detail, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        auto object = nat_llvm_unpack(value);
-        switch (error) {
-        case PackError::TooFewArguments:
-            env->raise("ArgumentError", "too few arguments");
-        case PackError::NilString:
-            env->raise("TypeError", "no implicit conversion of nil into String");
-        case PackError::NotString:
-            env->raise("TypeError", "no implicit conversion of {} into String", object.klass()->inspect_module());
-        case PackError::ShortPointerBuffer:
-            env->raise("ArgumentError", "too short buffer for P({} for {})", object.integer().to_nat_int_t(), detail);
-        case PackError::UnicodeRange:
-            env->raise("RangeError", "pack(U): value out of range");
-        case PackError::NegativeCompression:
-            env->raise("ArgumentError", "can't compress negative numbers");
-        case PackError::OutsideString:
-            env->raise("ArgumentError", "X outside of string");
-        }
-        NAT_UNREACHABLE();
-    },
-        native_exception, payload);
-}
 
 extern "C" Rust::Status nat_rust_pack_finish(Env *env, StringObject *buffer, const char *bytes, size_t length, PackEncoding encoding, uint64_t associates, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {

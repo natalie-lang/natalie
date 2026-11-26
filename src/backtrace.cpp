@@ -47,13 +47,6 @@ extern "C" Rust::Status nat_rust_read_caller_arguments(Env *env, uint64_t start_
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_negative_caller_argument(Env *env, int64_t value, bool length, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("ArgumentError", length ? "negative size ({})" : "negative level ({})", value);
-    },
-        native_exception, payload);
-}
-
 Backtrace::Backtrace() {
     nat_rust_init_backtrace(m_data);
 }

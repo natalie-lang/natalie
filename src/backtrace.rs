@@ -58,13 +58,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_negative_caller_argument(
-        env: *mut c_void,
-        value: i64,
-        length: bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_append_backtrace_item(
         output: *mut c_void,
         file: *const c_char,
@@ -129,12 +122,12 @@ pub(crate) unsafe extern "C" fn nat_rust_select_caller(
     if !arguments.range {
         if arguments.start < 0 {
             return unsafe {
-                nat_rust_negative_caller_argument(env, arguments.start, false, native_exception, payload)
+                negative_caller_argument(env, arguments.start, false, native_exception, payload)
             };
         }
         if arguments.end < 0 {
             return unsafe {
-                nat_rust_negative_caller_argument(env, arguments.end, true, native_exception, payload)
+                negative_caller_argument(env, arguments.end, true, native_exception, payload)
             };
         }
     }
@@ -311,3 +304,12 @@ fn caller_frames(env: *mut c_void, args: &crate::rust_method::MethodArgs, locati
 
 crate::rust_method::rust_method!(nat_rust_kernel_caller, |env, _, args, _, _, ne| caller_frames(env, &args, false, ne));
 crate::rust_method::rust_method!(nat_rust_kernel_caller_locations, |env, _, args, _, _, ne| caller_frames(env, &args, true, ne));
+
+unsafe fn negative_caller_argument(env: *mut c_void, value: i64, length: bool, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = {
+        let label: &[u8] = if length { b"negative size (" } else { b"negative level (" };
+        raise(env, c"ArgumentError", &[Part::Text(label), Part::Integer(value), Part::Text(b")")], native_exception)
+    };
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}

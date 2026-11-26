@@ -202,9 +202,6 @@ extern "C" {
     fn abort() -> !;
     fn memcpy(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
     fn nat_rust_rational_data(value: Value) -> *const RationalData;
-    fn nat_rust_rational_coercion_error(
-        env: *mut c_void, other: Value, inspect_literals: bool, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 pub(crate) fn rational_parts(value: Value) -> Option<(Value, Value)> {
@@ -224,7 +221,7 @@ fn rational_coercion_error(
     env: *mut c_void, other: Value, inspect_literals: bool, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
     let mut detail = 0;
-    let status = unsafe { nat_rust_rational_coercion_error(env, other, inspect_literals, native_exception, &mut detail) };
+    let status = unsafe { rational_coercion_error_status(env, other, inspect_literals, native_exception, &mut detail) };
     read_value_outcome(status, detail)
 }
 
@@ -553,3 +550,12 @@ crate::rust_method::rust_method!(nat_rust_rational_to_f, |env, rational, _, _, _
 crate::rust_method::rust_method!(nat_rust_rational_marshal_dump, |env, rational, _, _, _, ne| unary(env, rational, RationalUnary::MarshalDump, ne));
 crate::rust_method::rust_method!(nat_rust_rational_inspect, |env, rational, _, _, _, ne| unary(env, rational, RationalUnary::Inspect, ne));
 crate::rust_method::rust_method!(nat_rust_rational_to_s, |env, rational, _, _, _, ne| unary(env, rational, RationalUnary::ToString, ne));
+
+unsafe fn rational_coercion_error_status(env: *mut c_void, other: Value, inspect_literals: bool, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = {
+        let description = if inspect_literals { Part::DescribeSymbol(other) } else { Part::ClassOf(other) };
+        raise(env, c"TypeError", &[description, Part::Text(b" can't be coerced into Rational")], native_exception)
+    };
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}

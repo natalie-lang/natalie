@@ -5,7 +5,7 @@
 use crate::{
     rust_call::rust_call,
     rust_method::{rust_method, Keywords, MethodArgs},
-    array_packer::nat_rust_pack_argument_error,
+    array_packer::pack_argument_error_status,
     assert_not_frozen,
     byte_buffer::Bytes,
     env::raise_prepared,
@@ -223,7 +223,7 @@ fn read_length(env: *mut c_void, length: Value, native_exception: *mut c_void) -
         message.extend(b" given");
         let mut detail = 0;
         let status = unsafe {
-            nat_rust_pack_argument_error(env, message.data.cast(), message.length, native_exception, &mut detail)
+            pack_argument_error_status(env, message.data.cast(), message.length, native_exception, &mut detail)
         };
         crate::read_outcome(status, detail)?;
     }
@@ -1049,7 +1049,7 @@ unsafe fn io_pread(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywo
     if count < 0 {
         let message = b"negative string size (or size too big)";
         let mut detail = 0;
-        let status = unsafe { nat_rust_pack_argument_error(env, message.as_ptr().cast(), message.len(), ne, &mut detail) };
+        let status = unsafe { pack_argument_error_status(env, message.as_ptr().cast(), message.len(), ne, &mut detail) };
         return crate::read_value_outcome(status, detail);
     }
     let buffer = args.get(2);

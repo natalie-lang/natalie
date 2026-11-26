@@ -396,7 +396,6 @@ extern "C" {
     fn nat_rust_create_symbol_proc(
         symbol: Value, arity: c_int, parameters: *const ParamDescriptor, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_symbol_proc_no_receiver(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
 
 /// # Safety
@@ -424,7 +423,7 @@ unsafe extern "C" fn nat_rust_call_symbol_proc(
     let outcome = (|| {
         let Some((receiver, tail)) = unsafe { Args::split_first(args, native_exception) }? else {
             let mut detail = 0;
-            let status = unsafe { nat_rust_symbol_proc_no_receiver(env, native_exception, &mut detail) };
+            let status = unsafe { symbol_proc_no_receiver(env, native_exception, &mut detail) };
             return read_value_outcome(status, detail);
         };
         unsafe { forward_send(env, receiver, name, &tail, block, true, native_exception) }
@@ -579,3 +578,9 @@ crate::rust_method::rust_method!(nat_rust_symbol_name_method, |_, symbol, _, _, 
     let _lock = crate::gc::GcLock::new();
     status_value(|payload| unsafe { nat_rust_symbol_name(symbol_pointer(symbol), nat_rust_symbol_name_cache(symbol), ne, payload) })
 });
+
+unsafe fn symbol_proc_no_receiver(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = raise(env, c"ArgumentError", &[Part::Text(b"no receiver given")], native_exception);
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}

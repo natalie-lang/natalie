@@ -4,7 +4,7 @@
 use crate::{
     array_object::{array_pair, ArrayHandle},
     rust_call::{rust_call, CallArgs},
-    array_packer::nat_rust_pack_argument_error,
+    array_packer::pack_argument_error_status,
     byte_buffer::Bytes,
     read_outcome, read_value_outcome,
     value::{coerce_value, ValueConversion},
@@ -47,7 +47,7 @@ fn c_string(env: *mut c_void, value: Value, kind: &[u8], native_exception: *mut 
             message.extend(b": contains null byte");
             let mut detail = 0;
             let status = unsafe {
-                nat_rust_pack_argument_error(env, message.data.cast(), message.length, native_exception, &mut detail)
+                pack_argument_error_status(env, message.data.cast(), message.length, native_exception, &mut detail)
             };
             read_outcome(status, detail)?;
         }

@@ -24,9 +24,6 @@ extern "C" {
     fn malloc(size: usize) -> *mut c_void;
     fn free(address: *mut c_void);
     fn nat_rust_value_is_integer(value: Value) -> bool;
-    fn nat_rust_random_error(
-        env: *mut c_void, error: RandomError, value: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 impl MersenneTwister {
@@ -212,7 +209,7 @@ enum RandomError {
 
 fn random_error(env: *mut c_void, error: RandomError, value: Value, native_exception: *mut c_void) -> RubyResult<Value> {
     let mut detail = 0;
-    let status = unsafe { nat_rust_random_error(env, error, value, native_exception, &mut detail) };
+    let status = unsafe { random_error_status(env, error, value, native_exception, &mut detail) };
     read_value_outcome(status, detail)
 }
 
@@ -503,4 +500,15 @@ crate::rust_method::rust_method!(nat_rust_random_seed, |_, random, _, _, _, _| O
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_random_seed_from_entropy(random: Value) {
     reseed(random, new_seed());
+}
+
+unsafe fn random_error_status(env: *mut c_void, error: RandomError, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = match error {
+        RandomError::InvalidArgument => raise(env, c"ArgumentError", &[Part::Text(b"invalid argument - "), Part::Inspect(value)], native_exception),
+        RandomError::InvalidArgumentText => raise(env, c"ArgumentError", &[Part::Text(b"invalid argument - "), Part::Display(value)], native_exception),
+        RandomError::BadRange => raise(env, c"ArgumentError", &[Part::Text(b"bad value for range")], native_exception),
+        RandomError::NegativeSize => raise(env, c"ArgumentError", &[Part::Text(b"negative string size (or size too big)")], native_exception),
+    };
+    unsafe { crate::write_value_outcome(outcome, payload) }
 }

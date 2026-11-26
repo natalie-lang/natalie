@@ -68,17 +68,6 @@ TM::String RationalObject::dbg_inspect(int) const {
     return TM::String::format("<RationalObject {h} {}/{}>", this, nat_llvm_unpack(numerator).integer().to_string(), nat_llvm_unpack(denominator).integer().to_string());
 }
 
-extern "C" Rust::Status nat_rust_rational_coercion_error(Env *env, uint64_t value, bool inspect_literals, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        auto other = nat_llvm_unpack(value);
-        auto description = inspect_literals && (other.is_nil() || other.is_true() || other.is_false() || other.is_symbol())
-            ? other.inspected(env)
-            : other.klass()->inspect_module();
-        env->raise("TypeError", "{} can't be coerced into Rational", description);
-    },
-        native_exception, payload);
-}
-
 static Value rational_arithmetic(Env *env, Value self, Value other, RationalOperation operation) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;

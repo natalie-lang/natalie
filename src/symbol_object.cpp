@@ -125,13 +125,6 @@ extern "C" Rust::Status nat_rust_create_symbol_proc(uint64_t symbol, int arity, 
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_symbol_proc_no_receiver(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("ArgumentError", "no receiver given");
-    },
-        native_exception, payload);
-}
-
 ProcObject *SymbolObject::to_proc(Env *) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;

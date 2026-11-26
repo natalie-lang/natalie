@@ -164,15 +164,9 @@ extern "C" {
     fn nat_rust_value_is_string(value: Value) -> bool;
     fn nat_rust_bignum_words(value: Value, count: *mut usize, negative: *mut bool) -> *const u32;
     fn nat_rust_collect_array_element(array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    pub(crate) fn nat_rust_pack_argument_error(
-        env: *mut c_void, message: *const c_char, length: usize, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     pub(crate) fn nat_rust_unknown_pack_directive(
         env: *mut c_void, directives: *mut c_void, directive: i8, unpack: bool,
         native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_pack_error(
-        env: *mut c_void, error: PackError, value: Value, detail: i64, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_pack_finish(
         env: *mut c_void, buffer: *mut c_void, bytes: *const u8, length: usize, encoding: PackEncoding,
@@ -186,7 +180,7 @@ const POINTER_SIZE: usize = core::mem::size_of::<usize>();
 pub(crate) fn pack_argument_error(env: *mut c_void, message: &[u8], native_exception: *mut c_void) -> RubyResult<Value> {
     let mut detail = 0;
     let status = unsafe {
-        nat_rust_pack_argument_error(env, message.as_ptr().cast(), message.len(), native_exception, &mut detail)
+        pack_argument_error_status(env, message.as_ptr().cast(), message.len(), native_exception, &mut detail)
     };
     read_value_outcome(status, detail)
 }
@@ -547,7 +541,7 @@ struct Packer {
 impl Packer {
     fn error(&self, error: PackError, value: Value, detail: i64) -> RubyResult<Value> {
         let mut result = 0;
-        let status = unsafe { nat_rust_pack_error(self.env, error, value, detail, self.native_exception, &mut result) };
+        let status = unsafe { pack_error(self.env, error, value, detail, self.native_exception, &mut result) };
         read_value_outcome(status, result)
     }
 
@@ -833,3 +827,28 @@ crate::rust_method::rust_method!(nat_rust_array_pack_method, |env, array, args, 
     let status = unsafe { nat_rust_array_pack(env, array, directives.to_bits() as *mut c_void, buffer.to_bits() as *mut c_void, ne, &mut detail) };
     crate::read_value_outcome(status, detail)
 });
+
+unsafe fn pack_error(env: *mut c_void, error: PackError, value: Value, detail: i64, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = match error {
+        PackError::TooFewArguments => raise(env, c"ArgumentError", &[Part::Text(b"too few arguments")], native_exception),
+        PackError::NilString => raise(env, c"TypeError", &[Part::Text(b"no implicit conversion of nil into String")], native_exception),
+        PackError::NotString => {
+            raise(env, c"TypeError", &[Part::Text(b"no implicit conversion of "), Part::ClassOf(value), Part::Text(b" into String")], native_exception)
+        }
+        PackError::ShortPointerBuffer => {
+            let parts = [Part::Text(b"too short buffer for P("), Part::Display(value), Part::Text(b" for "), Part::Integer(detail), Part::Text(b")")];
+            raise(env, c"ArgumentError", &parts, native_exception)
+        }
+        PackError::UnicodeRange => raise(env, c"RangeError", &[Part::Text(b"pack(U): value out of range")], native_exception),
+        PackError::NegativeCompression => raise(env, c"ArgumentError", &[Part::Text(b"can't compress negative numbers")], native_exception),
+        PackError::OutsideString => raise(env, c"ArgumentError", &[Part::Text(b"X outside of string")], native_exception),
+    };
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+pub(crate) unsafe fn pack_argument_error_status(env: *mut c_void, message: *const c_char, length: usize, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = raise(env, c"ArgumentError", &[Part::Bytes(message.cast(), length)], native_exception);
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}

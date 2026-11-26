@@ -4,7 +4,7 @@ use crate::{
     rust_call::rust_call,
     args::{nat_rust_argument_value, Args},
     array_object::ArrayHandle,
-    array_packer::nat_rust_pack_argument_error,
+    array_packer::pack_argument_error_status,
     byte_buffer::Bytes,
     read_outcome, read_value_outcome, responds_to, send_with_arguments, send_without_arguments,
     value::{coerce_value, ValueConversion},
@@ -31,7 +31,7 @@ extern "C" {
 fn argument_error(env: *mut c_void, message: &[u8], native_exception: *mut c_void) -> RubyResult<()> {
     let mut detail = 0;
     let status = unsafe {
-        nat_rust_pack_argument_error(env, message.as_ptr().cast(), message.len(), native_exception, &mut detail)
+        pack_argument_error_status(env, message.as_ptr().cast(), message.len(), native_exception, &mut detail)
     };
     read_outcome(status, detail).map(|_| ())
 }
@@ -132,7 +132,7 @@ fn environment(env: *mut c_void, hash: Value, native_exception: *mut c_void) -> 
             append(&mut message, name_bytes, name_length);
             let mut detail = 0;
             let status = unsafe {
-                nat_rust_pack_argument_error(env, message.data.cast(), message.length, native_exception, &mut detail)
+                pack_argument_error_status(env, message.data.cast(), message.length, native_exception, &mut detail)
             };
             read_outcome(status, detail)?;
         }

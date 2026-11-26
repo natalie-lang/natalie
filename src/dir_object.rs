@@ -2,7 +2,7 @@
 // encoding live in the C++ DirObject so the collector can see them.
 
 use crate::{
-    array_packer::nat_rust_pack_argument_error,
+    array_packer::pack_argument_error_status,
     rust_call::rust_call,
     integer_methods::integer_error,
     read_value_outcome,
@@ -75,7 +75,7 @@ fn c_path(env: *mut c_void, path: Value, native_exception: *mut c_void) -> RubyR
             let message = b"path name contains null byte";
             let mut detail = 0;
             let status = unsafe {
-                nat_rust_pack_argument_error(env, message.as_ptr().cast(), message.len(), native_exception, &mut detail)
+                pack_argument_error_status(env, message.as_ptr().cast(), message.len(), native_exception, &mut detail)
             };
             read_value_outcome(status, detail)?;
         }

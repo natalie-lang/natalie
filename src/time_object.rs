@@ -1,7 +1,7 @@
 // Time: construction, argument normalization, arithmetic, and formatting.
 
 use crate::{
-    array_packer::{nat_rust_pack_argument_error, pack_argument_error},
+    array_packer::{pack_argument_error_status, pack_argument_error},
     byte_buffer::Bytes,
     kernel_module::kernel_integer,
     read_outcome, responds_to, send_operation, send_with_arguments, send_without_arguments,
@@ -16,9 +16,6 @@ extern "C" {
     fn nat_rust_string_length(string: *mut c_void) -> usize;
     fn nat_rust_value_is_string(value: Value) -> bool;
     fn nat_rust_value_is_integer(value: Value) -> bool;
-    fn nat_rust_time_exact_number_error(
-        env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 const HOUR: i64 = 3600;
@@ -159,7 +156,7 @@ fn normalize_timezone(
                 }
                 let mut detail = 0;
                 let status = unsafe {
-                    nat_rust_pack_argument_error(env, message.data.cast(), message.length, native_exception, &mut detail)
+                    pack_argument_error_status(env, message.data.cast(), message.length, native_exception, &mut detail)
                 };
                 read_outcome(status, detail).map(|_| 0)
             }
@@ -198,7 +195,7 @@ fn normalize_timezone(
         };
     }
     let mut detail = 0;
-    let status = unsafe { nat_rust_time_exact_number_error(env, value, native_exception, &mut detail) };
+    let status = unsafe { time_exact_number_error(env, value, native_exception, &mut detail) };
     read_outcome(status, detail).map(|_| 0)
 }
 
@@ -388,7 +385,7 @@ fn rational(env: *mut c_void, numerator: Value, denominator: Value, ne: Ne) -> R
 
 fn exact_number_error<T>(env: *mut c_void, value: Value, ne: Ne) -> RubyResult<T> {
     let mut detail = 0;
-    let status = unsafe { nat_rust_time_exact_number_error(env, value, ne, &mut detail) };
+    let status = unsafe { time_exact_number_error(env, value, ne, &mut detail) };
     read_outcome(status, detail)?;
     unreachable_result()
 }
@@ -1097,3 +1094,9 @@ fn date_strftime(env: *mut c_void, date: Value, args: crate::rust_call::CallArgs
 }
 
 crate::rust_call::rust_call!(nat_rust_date_strftime, date_strftime);
+
+unsafe fn time_exact_number_error(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = raise(env, c"TypeError", &[Part::Text(b"can't convert "), Part::ClassOf(value), Part::Text(b" into an exact number")], native_exception);
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}

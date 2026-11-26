@@ -779,10 +779,6 @@ extern "C" void nat_rust_finish_undump(StringObject *result, size_t length, Enco
     result->force_validity(StringObject::Validity::Unknown);
 }
 
-extern "C" Rust::Status nat_rust_pack_argument_error(Env *env, const char *message, size_t length, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status { env->raise("ArgumentError", String(message, length)); }, native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_unknown_pack_directive(Env *env, StringObject *directives, signed char directive, bool unpack, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status {
         unsigned char byte = static_cast<unsigned char>(directive);

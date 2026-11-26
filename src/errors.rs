@@ -23,6 +23,8 @@ pub(crate) enum Part<'a> {
     DescribeSymbol(Value),
     /// A NUL-terminated string.
     CPointer(*const core::ffi::c_char),
+    /// UTF-8 bytes at an address.
+    Bytes(*const u8, usize),
     Integer(i64),
 }
 
@@ -34,6 +36,9 @@ pub(crate) fn message(env: *mut c_void, parts: &[Part], native_exception: *mut c
                 crate::string_object::string_from_bytes(bytes.as_ptr(), bytes.len(), crate::string_object::utf8_encoding(), native_exception)?
             }
             Part::CText(text) => crate::format_start(text, native_exception)?,
+            Part::Bytes(bytes, length) => {
+                crate::string_object::string_from_bytes(*bytes, *length, crate::string_object::utf8_encoding(), native_exception)?
+            }
             Part::CPointer(text) => crate::ext::string_from_c_str(*text, native_exception)?,
             Part::Inspect(value) => send_with_arguments(env, *value, c"inspect", &[], native_exception)?,
             Part::Display(value) => send_with_arguments(env, *value, c"to_s", &[], native_exception)?,

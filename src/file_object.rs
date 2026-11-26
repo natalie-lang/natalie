@@ -3,7 +3,7 @@
 use crate::{
     rust_call::{rust_call, CallArgs},
     value::{coerce_value, ValueConversion},
-    array_packer::{nat_rust_pack_argument_error, pack_argument_error},
+    array_packer::{pack_argument_error_status, pack_argument_error},
     byte_buffer::Bytes,
     string_object::allocate_sized_string,
     read_outcome, write_value_outcome, RubyResult, Status, Value,
@@ -67,7 +67,7 @@ fn push_expanded_tilde(
         message.extend(b" doesn't exist");
         let mut detail = 0;
         let status = unsafe {
-            nat_rust_pack_argument_error(env, message.data.cast(), message.length, native_exception, &mut detail)
+            pack_argument_error_status(env, message.data.cast(), message.length, native_exception, &mut detail)
         };
         read_outcome(status, detail)?;
     }
