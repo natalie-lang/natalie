@@ -83,6 +83,10 @@ extern "C" {
     ) -> Status;
     fn read(fd: c_int, buffer: *mut c_void, count: usize) -> isize;
     fn lseek(fd: c_int, offset: i64, whence: c_int) -> i64;
+    fn close(fd: c_int) -> c_int;
+    fn nat_rust_thread_wake_all();
+    fn nat_rust_io_close_process(env: *mut c_void, io: Value, result: *mut c_int, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_io_value_is_io(value: Value) -> bool;
     fn nat_rust_io_set_string_bytes(string: Value, bytes: *const u8, length: usize);
     fn nat_rust_value_is_string(value: Value) -> bool;
     fn nat_rust_value_is_integer(value: Value) -> bool;
@@ -1317,3 +1321,124 @@ rust_method!(nat_rust_io_tell, io_tell);
 rust_method!(nat_rust_io_set_pos, io_set_pos);
 rust_method!(nat_rust_io_rewind, io_rewind);
 rust_method!(nat_rust_io_stat, io_stat);
+
+const F_SETFD: c_int = 2;
+const STDERR_FILENO: c_int = 2;
+
+fn close_io(env: *mut c_void, receiver: Value, ne: Ne) -> RubyResult<Value> {
+    let state = state_of(receiver);
+    if state.closed || !state.autoclose {
+        return Ok(Value::NIL);
+    }
+    state.closed = true;
+    if state.fileno >= 0 && state.fileno <= STDERR_FILENO {
+        return Ok(Value::NIL);
+    }
+    // A thread blocked reading this descriptor must not keep using it.
+    unsafe { nat_rust_thread_wake_all() };
+    let result = if !state.fileptr.is_null() && state.pid > 0 {
+        let mut detail = 0;
+        let mut result: c_int = 0;
+        let status = unsafe { nat_rust_io_close_process(env, receiver, &mut result, ne, &mut detail) };
+        crate::read_outcome(status, detail)?;
+        result
+    } else {
+        unsafe { close(state.fileno) }
+    };
+    if result == -1 {
+        raise_errno(env, errno(), ne)?;
+    }
+    state_of(receiver).fileno = -1;
+    Ok(Value::NIL)
+}
+
+fn set_binmode(env: *mut c_void, receiver: Value, ne: Ne) -> RubyResult<Value> {
+    let state = open_state(env, receiver, ne)?;
+    state.external_encoding = unsafe { nat_rust_binary_encoding() };
+    state.internal_encoding = core::ptr::null_mut();
+    Ok(receiver)
+}
+
+fn set_close_on_exec(env: *mut c_void, receiver: Value, value: Value, ne: Ne) -> RubyResult<Value> {
+    let fd = open_state(env, receiver, ne)?.fileno;
+    let flags = unsafe { fcntl(fd, F_GETFD) };
+    if flags < 0 {
+        raise_errno(env, errno(), ne)?;
+    }
+    let wanted = if value.is_truthy() { flags | FD_CLOEXEC } else { flags & !FD_CLOEXEC };
+    if unsafe { fcntl(fd, F_SETFD, wanted) } < 0 {
+        raise_errno(env, errno(), ne)?;
+    }
+    Ok(value)
+}
+
+fn set_autoclose(env: *mut c_void, receiver: Value, value: Value, ne: Ne) -> RubyResult<Value> {
+    open_state(env, receiver, ne)?.autoclose = value.is_truthy();
+    Ok(value)
+}
+
+fn set_nonblock(env: *mut c_void, receiver: Value, enable: bool, ne: Ne) -> RubyResult<Value> {
+    let fd = state_of(receiver).fileno;
+    let flags = unsafe { fcntl(fd, F_GETFL) };
+    if flags < 0 {
+        raise_errno(env, errno(), ne)?;
+    }
+    let wanted = if enable { flags | O_NONBLOCK } else { flags & !O_NONBLOCK };
+    if wanted != flags && unsafe { fcntl(fd, F_SETFL, wanted) } < 0 {
+        raise_errno(env, errno(), ne)?;
+    }
+    Ok(Value::NIL)
+}
+
+// The IO itself, the result of a to_io conversion, or nil.
+fn try_convert(env: *mut c_void, value: Value, ne: Ne) -> RubyResult<Value> {
+    if unsafe { nat_rust_io_value_is_io(value) } {
+        return Ok(value);
+    }
+    if !crate::responds_to(env, value, c"to_io", ne)? {
+        return Ok(Value::NIL);
+    }
+    let io = send_with_arguments(env, value, c"to_io", &[], ne)?;
+    if unsafe { nat_rust_io_value_is_io(io) } {
+        return Ok(io);
+    }
+    crate::value::conversion_error(env, value, c"IO", crate::value::ConversionError::BadResult(c"to_io", io), ne)
+}
+
+rust_method!(nat_rust_io_close, |env, receiver, _, _, _, ne| close_io(env, receiver, ne));
+rust_method!(nat_rust_io_closed, |_, receiver, _, _, _, _| Ok(Value::from_bool(state_of(receiver).closed)));
+rust_method!(nat_rust_io_fileno, |env, receiver, _, _, _, ne| Ok(Value::from_fixnum(open_state(env, receiver, ne)?.fileno as i64)));
+rust_method!(nat_rust_io_to_io, |_, receiver, _, _, _, _| Ok(receiver));
+rust_method!(nat_rust_io_path, |env, receiver, _, _, _, ne| {
+    let path = state_of(receiver).path;
+    if path.is_null() {
+        return Ok(Value::NIL);
+    }
+    send_with_arguments(env, Value::from_bits(path as u64), c"dup", &[], ne)
+});
+rust_method!(nat_rust_io_binmode, |env, receiver, _, _, _, ne| set_binmode(env, receiver, ne));
+rust_method!(nat_rust_io_set_close_on_exec, |env, receiver, args, _, _, ne| set_close_on_exec(env, receiver, args.get(0), ne));
+rust_method!(nat_rust_io_set_autoclose, |env, receiver, args, _, _, ne| set_autoclose(env, receiver, args.get(0), ne));
+rust_method!(nat_rust_io_try_convert, |env, _, args, _, _, ne| try_convert(env, args.get(0), ne));
+
+// Entry points for C++ code that still calls these IoObject operations.
+macro_rules! io_operation {
+    ($export:ident, |$env:ident, $receiver:ident, $value:ident, $ne:ident| $body:expr) => {
+        /// # Safety
+        ///
+        /// The environment and IO are live. Both outcome slots are writable.
+        #[no_mangle]
+        pub(crate) unsafe extern "C" fn $export(
+            $env: *mut c_void, $receiver: Value, $value: Value, $ne: *mut c_void, payload: *mut u64,
+        ) -> Status {
+            unsafe { crate::write_value_outcome($body, payload) }
+        }
+    };
+}
+
+io_operation!(nat_rust_io_close_operation, |env, receiver, _value, ne| close_io(env, receiver, ne));
+io_operation!(nat_rust_io_binmode_operation, |env, receiver, _value, ne| set_binmode(env, receiver, ne));
+io_operation!(nat_rust_io_close_on_exec_operation, |env, receiver, value, ne| set_close_on_exec(env, receiver, value, ne));
+io_operation!(nat_rust_io_autoclose_operation, |env, receiver, value, ne| set_autoclose(env, receiver, value, ne));
+io_operation!(nat_rust_io_nonblock_operation, |env, receiver, value, ne| set_nonblock(env, receiver, value.is_truthy(), ne));
+io_operation!(nat_rust_io_try_convert_operation, |env, _receiver, value, ne| try_convert(env, value, ne));

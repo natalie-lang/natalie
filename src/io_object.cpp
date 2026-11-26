@@ -225,17 +225,43 @@ ssize_t IoObject::blocking_read(Env *env, void *buf, int count) const {
     }
 }
 
+extern "C" Rust::Status nat_rust_io_close_operation(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_io_binmode_operation(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_io_close_on_exec_operation(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_io_autoclose_operation(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_io_nonblock_operation(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_io_try_convert_operation(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
+extern "C" void nat_rust_thread_wake_all() noexcept {
+    ThreadObject::wake_all();
+}
+
+extern "C" bool nat_rust_io_value_is_io(uint64_t value) noexcept {
+    return nat_llvm_unpack(value).is_io();
+}
+
+extern "C" Rust::Status nat_rust_io_close_process(Env *env, IoObject *io, int *result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        auto *state = io->state();
+        *result = pclose2(state->fileptr, state->pid);
+        set_status_object(env, state->pid, *result);
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
 Value IoObject::autoclose(Env *env, Value value) {
-    raise_if_closed(env);
-    m_state.autoclose = value.is_truthy();
-    return value;
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_io_autoclose_operation(env, nat_llvm_pack(this), nat_llvm_pack(value), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value IoObject::binmode(Env *env) {
-    raise_if_closed(env);
-    m_state.external_encoding = EncodingObject::get(Encoding::ASCII_8BIT);
-    m_state.internal_encoding = nullptr;
-    return this;
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_io_binmode_operation(env, nat_llvm_pack(this), nat_llvm_pack(Value::nil()), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value IoObject::copy_stream(Env *env, Value src, Value dst, Optional<Value> src_length, Optional<Value> src_offset) {
@@ -298,54 +324,18 @@ int IoObject::write(Env *env, Value obj) {
     return total_written;
 }
 
-Value IoObject::get_path() const {
-    if (m_state.path == nullptr)
-        return Value::nil();
-    return StringObject::create(*m_state.path);
-}
-
 Value IoObject::close(Env *env) {
-    if (m_state.closed || !m_state.autoclose)
-        return Value::nil();
-
-    m_state.closed = true;
-
-    if (m_state.fileno == STDIN_FILENO || m_state.fileno == STDOUT_FILENO || m_state.fileno == STDERR_FILENO)
-        return Value::nil();
-
-    // Wake up all threads in case one is blocking on a read to this fd.
-    // It is undefined behavior on Linux to continue a read() or select()
-    // on a closed file descriptor.
-    ThreadObject::wake_all();
-
-    int result;
-    if (m_state.fileptr && m_state.pid > 0) {
-        result = pclose2(m_state.fileptr, m_state.pid);
-        set_status_object(env, m_state.pid, result);
-    } else {
-        result = ::close(m_state.fileno);
-    }
-    if (result == -1)
-        env->raise_errno();
-
-    m_state.fileno = -1;
-
-    return Value::nil();
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_io_close_operation(env, nat_llvm_pack(this), nat_llvm_pack(Value::nil()), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value IoObject::set_close_on_exec(Env *env, Value value) {
-    raise_if_closed(env);
-    int flags = ::fcntl(m_state.fileno, F_GETFD);
-    if (flags < 0)
-        env->raise_errno();
-    if (value.is_truthy()) {
-        flags |= FD_CLOEXEC;
-    } else {
-        flags &= ~FD_CLOEXEC;
-    }
-    if (::fcntl(m_state.fileno, F_SETFD, flags) < 0)
-        env->raise_errno();
-    return value;
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_io_close_on_exec_operation(env, nat_llvm_pack(this), nat_llvm_pack(value), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 Value IoObject::set_encoding(Env *env, Optional<EncodingObject *> ext_arg, Optional<EncodingObject *> int_arg) {
     auto e = ext_arg && ext_arg.value() ? Value(ext_arg.value()) : Value::nil();
@@ -412,22 +402,10 @@ Value IoObject::set_encoding(Env *env, Optional<Value> ext_arg, Optional<Value> 
 }
 
 void IoObject::set_nonblock(Env *env, bool enable) const {
-    auto flags = ::fcntl(fileno(), F_GETFL);
-    if (flags < 0)
-        env->raise_errno();
-    if (enable) {
-        if (!(flags & O_NONBLOCK)) {
-            flags |= O_NONBLOCK;
-            if (::fcntl(fileno(), F_SETFL, flags) < 0)
-                env->raise_errno();
-        }
-    } else {
-        if (flags & O_NONBLOCK) {
-            flags &= ~O_NONBLOCK;
-            if (::fcntl(fileno(), F_SETFL, flags) < 0)
-                env->raise_errno();
-        }
-    }
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_io_nonblock_operation(env, nat_llvm_pack(const_cast<IoObject *>(this)), nat_llvm_pack(bool_object(enable)), &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
 }
 
 Value IoObject::sysopen(Env *env, Value path, Optional<Value> flags_obj, Optional<Value> perm) {
@@ -444,19 +422,10 @@ IoObject *IoObject::to_io(Env *env) {
 }
 
 Value IoObject::try_convert(Env *env, Value val) {
-    if (val.is_io()) {
-        return val;
-    } else if (val.respond_to(env, "to_io"_s)) {
-        auto io = val.send(env, "to_io"_s);
-        if (!io.is_io())
-            env->raise(
-                "TypeError", "can't convert {} to IO ({}#to_io gives {})",
-                val.klass()->inspect_module(),
-                val.klass()->inspect_module(),
-                io.klass()->inspect_module());
-        return io;
-    }
-    return Value::nil();
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_io_try_convert_operation(env, nat_llvm_pack(Value::nil()), nat_llvm_pack(val), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value IoObject::wait(Env *env, Args &&args) {

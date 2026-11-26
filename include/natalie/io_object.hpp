@@ -157,7 +157,6 @@ public:
 
     static Value write_file(Env *, Args &&);
 
-    Value get_path() const;
     void set_path(StringObject *path) { m_state.path = path; }
     void set_path(String path) { m_state.path = StringObject::create(path); }
 
