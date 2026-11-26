@@ -74,10 +74,7 @@ public:
 
     static EncodingObject *onig_encoding_to_ruby_encoding(OnigEncoding encoding);
     static OnigEncoding ruby_encoding_to_onig_encoding(NonNullPtr<const EncodingObject> encoding);
-    static Value last_match(Env *, Optional<Value>);
     static Value quote(Env *, Value);
-    static Value try_convert(Env *, Value);
-    static Value regexp_union(Env *, Args &&);
 
     static Value literal(Env *env, const char *pattern, int options = 0, EncodingObject *encoding = nullptr) {
         auto regex = new RegexpObject(env, pattern, options, encoding);
@@ -100,29 +97,10 @@ public:
     EncodingObject *encoding() const;
     int options() const;
 
-    int options(Env *) const;
-
     bool operator==(const RegexpObject &other) const;
 
-    bool casefold(Env *) const;
-
-    bool eq(Env *env, Value other) const;
-
-    bool eqeqeq(Env *, Value);
-    Value tilde(Env *);
-
-    bool is_fixed_encoding() const;
-
-    bool has_match(Env *env, Value, Optional<Value>);
-    Value initialize(Env *, Value, Optional<Value>);
-    Value inspect(Env *env);
-    Value eqtilde(Env *env, Value);
-    Value match(Env *env, Value, Optional<Value> = {}, Block * = nullptr);
     Value match_at_byte_offset(Env *env, StringObject *, size_t, bool reverse = false);
-    Value named_captures(Env *) const;
     Value names(Env *) const;
-    Value source(Env *env) const;
-    Value to_s(Env *env) const;
 
     virtual String dbg_inspect(int indent = 0) const override;
 

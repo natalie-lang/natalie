@@ -57,32 +57,10 @@ int RegexpObject::options() const {
     return nat_rust_regexp_options(m_data);
 }
 
-extern "C" Rust::Status nat_rust_regexp_read_options(Env *, const void *, bool, std::exception_ptr *, uint64_t *) noexcept;
-
-static uint64_t read_regexp_options(Env *env, const void *state, bool casefold) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    const auto status = nat_rust_regexp_read_options(env, state, casefold, &native_exception, &payload);
-    return Rust::unwrap(status, payload, native_exception);
-}
-
-int RegexpObject::options(Env *env) const {
-    return static_cast<int>(read_regexp_options(env, m_data, false));
-}
-
-bool RegexpObject::casefold(Env *env) const {
-    return read_regexp_options(env, m_data, true);
-}
-
 extern "C" EncodingObject *nat_rust_regexp_encoding(const void *) noexcept;
-extern "C" bool nat_rust_regexp_fixed_encoding(const void *) noexcept;
 
 EncodingObject *RegexpObject::encoding() const {
     return nat_rust_regexp_encoding(m_data);
-}
-
-bool RegexpObject::is_fixed_encoding() const {
-    return nat_rust_regexp_fixed_encoding(m_data);
 }
 
 void RegexpObject::visit_children(Visitor &visitor) const {
@@ -165,15 +143,6 @@ OnigEncoding RegexpObject::ruby_encoding_to_onig_encoding(NonNullPtr<const Encod
     return ONIG_ENCODING_ASCII;
 }
 
-extern "C" Rust::Status nat_rust_regexp_last_match(Env *, Env *, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
-
-Value RegexpObject::last_match(Env *env, Optional<Value> ref) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    const auto status = nat_rust_regexp_last_match(env, env->caller(), nat_llvm_pack(ref.value_or(Value::nil())), ref.has_value(), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 extern "C" Rust::Status nat_rust_regexp_quote(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 Value RegexpObject::quote(Env *env, Value string) {
@@ -242,23 +211,6 @@ extern "C" Rust::Status nat_rust_regexp_union_encoding_error(Env *env, const Enc
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_regexp_try_convert(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
-extern "C" Rust::Status nat_rust_regexp_union(Env *, const Args *, size_t, std::exception_ptr *, uint64_t *) noexcept;
-
-Value RegexpObject::try_convert(Env *env, Value value) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    const auto status = nat_rust_regexp_try_convert(env, nat_llvm_pack(value), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value RegexpObject::regexp_union(Env *env, Args &&args) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    const auto status = nat_rust_regexp_union(env, &args, args.size(), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 // Keep these tags in sync with regexp_object.rs.
 enum class OptionError : uint8_t {
     Unknown,
@@ -300,15 +252,6 @@ extern "C" Rust::Status nat_rust_regexp_assert_mutable(Env *env, uint64_t regexp
         return Rust::Status::Ok;
     },
         native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_regexp_initialize(void *, Env *, uint64_t, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
-
-Value RegexpObject::initialize(Env *env, Value source, Optional<Value> option) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    const auto status = nat_rust_regexp_initialize(m_data, env, nat_llvm_pack(this), nat_llvm_pack(source), nat_llvm_pack(option.value_or(Value::nil())), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 // Keep these tags in sync with regexp_object.rs.
@@ -450,31 +393,7 @@ extern "C" bool nat_rust_regexp_valid_group(const regex_t *regexp, const OnigUCh
     return true;
 }
 
-extern "C" Rust::Status nat_rust_render_regexp(Env *, const void *, EncodingObject *, bool, std::exception_ptr *, uint64_t *) noexcept;
-
-static Value render_regexp(Env *env, const void *state, EncodingObject *encoding, bool inspect) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    const auto status = nat_rust_render_regexp(env, state, encoding, inspect, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value RegexpObject::inspect(Env *env) {
-    if (!is_initialized())
-        return KernelModule::inspect(env, this);
-    return render_regexp(env, m_data, encoding(), true);
-}
-
 // Keep these tags in sync with regexp_object.rs.
-enum class MatchOperation : uint8_t {
-    Match,
-    Predicate,
-    CaseEqual,
-    Index,
-    LastLine,
-};
-
-extern "C" Rust::Status nat_rust_regexp_match(Env *, Env *, uint64_t, uint64_t, uint64_t, bool, MatchOperation, Block *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_regexp_match_at_byte_offset(Env *, Env *, uint64_t, StringObject *, size_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_regexp_case_input(Env *env, uint64_t subject, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -523,38 +442,11 @@ extern "C" Rust::Status nat_rust_regexp_search_error(Env *env, ssize_t error, st
         native_exception, payload);
 }
 
-static Value regexp_match(Env *env, RegexpObject *pattern, Value subject, Optional<Value> start, Block *block, MatchOperation operation) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_regexp_match(env, env->caller(), nat_llvm_pack(pattern), nat_llvm_pack(subject), nat_llvm_pack(start.value_or(Value::nil())), start.has_value(), operation, block, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value RegexpObject::match(Env *env, Value other, Optional<Value> start, Block *block) {
-    return regexp_match(env, this, other, start, block, MatchOperation::Match);
-}
-
-bool RegexpObject::eqeqeq(Env *env, Value other) {
-    return regexp_match(env, this, other, {}, nullptr, MatchOperation::CaseEqual).is_truthy();
-}
-
-Value RegexpObject::eqtilde(Env *env, Value other) {
-    return regexp_match(env, this, other, {}, nullptr, MatchOperation::Index);
-}
-
-Value RegexpObject::tilde(Env *env) {
-    return regexp_match(env, this, Value::nil(), {}, nullptr, MatchOperation::LastLine);
-}
-
 Value RegexpObject::match_at_byte_offset(Env *env, StringObject *string, size_t offset, bool reverse) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
     auto status = nat_rust_regexp_match_at_byte_offset(env, env->caller(), nat_llvm_pack(this), string, offset, reverse, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-bool RegexpObject::has_match(Env *env, Value other, Optional<Value> start) {
-    return regexp_match(env, this, other, start, nullptr, MatchOperation::Predicate).is_truthy();
 }
 
 extern "C" EncodingObject *nat_rust_onig_to_ruby_encoding(OnigEncoding encoding) noexcept {
@@ -577,30 +469,15 @@ static Value collect_captures(Env *env, const RegexpObject *regexp, const void *
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Value RegexpObject::named_captures(Env *env) const {
-    return collect_captures(env, this, m_data, true);
-}
-
 Value RegexpObject::names(Env *env) const {
     return collect_captures(env, this, m_data, false);
 }
 
 extern "C" bool nat_rust_regexp_equal(const RegexpObject *, const void *, const RegexpObject *, const void *) noexcept;
-extern "C" Rust::Status nat_rust_regexp_equal_checked(Env *, const RegexpObject *, const void *, const RegexpObject *, const void *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_regexp_hash(Env *, const void *, std::exception_ptr *, uint64_t *) noexcept;
 
 bool RegexpObject::operator==(const RegexpObject &other) const {
     return nat_rust_regexp_equal(this, m_data, &other, other.m_data);
-}
-
-bool RegexpObject::eq(Env *env, Value other) const {
-    if (!other.is_regexp())
-        return false;
-    const auto *regexp = other.as_regexp();
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    const auto status = nat_rust_regexp_equal_checked(env, this, m_data, regexp, regexp->m_data, &native_exception, &payload);
-    return Rust::unwrap(status, payload, native_exception);
 }
 
 Value RegexpObject::hash(Env *env) {
@@ -610,22 +487,12 @@ Value RegexpObject::hash(Env *env) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-extern "C" Rust::Status nat_rust_regexp_source(Env *, const RegexpObject *, const void *, std::exception_ptr *, uint64_t *) noexcept;
-
-Value RegexpObject::source(Env *env) const {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    const auto status = nat_rust_regexp_source(env, this, m_data, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value RegexpObject::to_s(Env *env) const {
-    assert_initialized(env);
-    return render_regexp(env, m_data, encoding(), false);
-}
-
 String RegexpObject::dbg_inspect(int indent) const {
     return String::format("<RegexpObject {h} regex=/{}/>", this, pattern() ? pattern()->string() : String {});
+}
+
+extern "C" Rust::Status nat_rust_default_inspect(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(KernelModule::inspect(env, nat_llvm_unpack(value))); }, native_exception, payload);
 }
 
 }

@@ -1423,7 +1423,7 @@ extern "C" {
 
 // Keep these tags in sync with regexp_object.cpp.
 #[repr(u8)]
-#[allow(dead_code)] // The native wrappers select the operation.
+#[derive(Clone, Copy)]
 pub(crate) enum MatchOperation {
     Match,
     Predicate,
@@ -1553,3 +1553,140 @@ pub(crate) fn regexp_match(
         _ => Ok(result),
     }
 }
+
+extern "C" {
+    fn nat_rust_default_inspect(env: *mut c_void, value: Value, ne: *mut c_void, payload: *mut u64) -> Status;
+}
+
+fn regexp_state(regexp: Value) -> *mut RegexpState {
+    unsafe { nat_rust_regexp_state(regexp.to_bits() as *const c_void) }.cast_mut()
+}
+
+fn regexp_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = call(&mut detail);
+    crate::read_value_outcome(status, detail)
+}
+
+fn match_with(
+    env: *mut c_void, regexp: Value, args: &crate::rust_method::MethodArgs, operation: MatchOperation, block: *mut c_void, ne: *mut c_void,
+) -> RubyResult<Value> {
+    let subject = if args.len() > 0 { args.get(0) } else { Value::NIL };
+    let supplied = args.len() > 1;
+    let position = if supplied { args.get(1) } else { Value::NIL };
+    // The caller's frame receives $~.
+    let caller = unsafe { crate::env::caller_environment(env) };
+    regexp_outcome(|payload| unsafe {
+        nat_rust_regexp_match(env, caller, regexp, subject, position, supplied, operation, block, ne, payload)
+    })
+}
+
+fn render(env: *mut c_void, regexp: Value, inspect: bool, ne: *mut c_void) -> RubyResult<Value> {
+    let state = regexp_state(regexp);
+    let encoding = unsafe { nat_rust_regexp_encoding(state) };
+    regexp_outcome(|payload| unsafe { nat_rust_render_regexp(env, state, encoding, inspect, ne, payload) })
+}
+
+fn is_initialized(regexp: Value) -> bool {
+    !unsafe { (*regexp_state(regexp)).compiled }.is_null()
+}
+
+crate::rust_method::rust_method!(nat_rust_regexp_compile, |env, class, args, _, _, ne| {
+    let regexp = crate::send_with_arguments(env, class, c"allocate", &[], ne)?;
+    if args.len() > 1 {
+        crate::send_with_arguments(env, regexp, c"initialize", &[args.get(0), args.get(1)], ne)?;
+    } else {
+        crate::send_with_arguments(env, regexp, c"initialize", &[args.get(0)], ne)?;
+    }
+    Ok(regexp)
+});
+crate::rust_method::rust_method!(nat_rust_regexp_escape, |env, _, args, _, _, ne| {
+    regexp_outcome(|payload| unsafe { nat_rust_regexp_quote(env, args.get(0), ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_regexp_last_match_method, |env, _, args, _, _, ne| {
+    let supplied = args.len() > 0;
+    let key = if supplied { args.get(0) } else { Value::NIL };
+    let caller = unsafe { crate::env::caller_environment(env) };
+    regexp_outcome(|payload| unsafe { nat_rust_regexp_last_match(env, caller, key, supplied, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_regexp_try_convert_method, |env, _, args, _, _, ne| {
+    regexp_outcome(|payload| unsafe { nat_rust_regexp_try_convert(env, args.get(0), ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_regexp_union_method, |env, _, args, _, _, ne| {
+    regexp_outcome(|payload| unsafe { nat_rust_regexp_union(env, args.frame(), args.len(), ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_regexp_case_equal, |env, regexp, args, _, _, ne| {
+    match_with(env, regexp, &args, MatchOperation::CaseEqual, core::ptr::null_mut(), ne).map(|value| Value::from_bool(value.is_truthy()))
+});
+crate::rust_method::rust_method!(nat_rust_regexp_match_operator, |env, regexp, args, _, _, ne| {
+    match_with(env, regexp, &args, MatchOperation::Index, core::ptr::null_mut(), ne)
+});
+crate::rust_method::rust_method!(nat_rust_regexp_tilde, |env, regexp, args, _, _, ne| {
+    match_with(env, regexp, &args, MatchOperation::LastLine, core::ptr::null_mut(), ne)
+});
+crate::rust_method::rust_method!(nat_rust_regexp_match_method, |env, regexp, args, _, block, ne| {
+    match_with(env, regexp, &args, MatchOperation::Match, block, ne)
+});
+crate::rust_method::rust_method!(nat_rust_regexp_match_p, |env, regexp, args, _, _, ne| {
+    match_with(env, regexp, &args, MatchOperation::Predicate, core::ptr::null_mut(), ne).map(|value| Value::from_bool(value.is_truthy()))
+});
+crate::rust_method::rust_method!(nat_rust_regexp_casefold_p, |env, regexp, _, _, _, ne| {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_regexp_read_options(env, regexp_state(regexp), true, ne, &mut detail) };
+    Ok(Value::from_bool(crate::read_outcome(status, detail)? != 0))
+});
+crate::rust_method::rust_method!(nat_rust_regexp_options_method, |env, regexp, _, _, _, ne| {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_regexp_read_options(env, regexp_state(regexp), false, ne, &mut detail) };
+    Ok(Value::from_fixnum(crate::read_outcome(status, detail)? as i32 as i64))
+});
+crate::rust_method::rust_method!(nat_rust_regexp_encoding_method, |_, regexp, _, _, _, _| {
+    Ok(Value::from_bits(unsafe { nat_rust_regexp_encoding(regexp_state(regexp)) } as u64))
+});
+crate::rust_method::rust_method!(nat_rust_regexp_eql, |env, regexp, args, _, _, ne| {
+    extern "C" {
+        fn nat_rust_value_is_regexp(value: Value) -> bool;
+    }
+    let other = args.get(0);
+    if !unsafe { nat_rust_value_is_regexp(other) } {
+        return Ok(Value::from_bool(false));
+    }
+    let mut detail = 0;
+    let status = unsafe {
+        nat_rust_regexp_equal_checked(
+            env, regexp.to_bits() as *const c_void, regexp_state(regexp), other.to_bits() as *const c_void, regexp_state(other), ne, &mut detail,
+        )
+    };
+    Ok(Value::from_bool(crate::read_outcome(status, detail)? != 0))
+});
+crate::rust_method::rust_method!(nat_rust_regexp_fixed_encoding_p, |_, regexp, _, _, _, _| {
+    Ok(Value::from_bool(unsafe { nat_rust_regexp_fixed_encoding(regexp_state(regexp)) }))
+});
+crate::rust_method::rust_method!(nat_rust_regexp_hash_method, |env, regexp, _, _, _, ne| {
+    regexp_outcome(|payload| unsafe { nat_rust_regexp_hash(env, regexp_state(regexp), ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_regexp_initialize_method, |env, regexp, args, _, _, ne| {
+    let option = if args.len() > 1 { args.get(1) } else { Value::NIL };
+    regexp_outcome(|payload| unsafe { nat_rust_regexp_initialize(regexp_state(regexp), env, regexp, args.get(0), option, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_regexp_inspect, |env, regexp, _, _, _, ne| {
+    if !is_initialized(regexp) {
+        return regexp_outcome(|payload| unsafe { nat_rust_default_inspect(env, regexp, ne, payload) });
+    }
+    render(env, regexp, true, ne)
+});
+crate::rust_method::rust_method!(nat_rust_regexp_named_captures, |env, regexp, _, _, _, ne| {
+    regexp_outcome(|payload| unsafe { nat_rust_regexp_captures(env, regexp.to_bits() as *const c_void, regexp_state(regexp), true, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_regexp_names, |env, regexp, _, _, _, ne| {
+    regexp_outcome(|payload| unsafe { nat_rust_regexp_captures(env, regexp.to_bits() as *const c_void, regexp_state(regexp), false, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_regexp_source_method, |env, regexp, _, _, _, ne| {
+    regexp_outcome(|payload| unsafe { nat_rust_regexp_source(env, regexp.to_bits() as *const c_void, regexp_state(regexp), ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_regexp_to_s, |env, regexp, _, _, _, ne| {
+    if !is_initialized(regexp) {
+        return crate::integer_methods::integer_error(env, c"TypeError", c"uninitialized Regexp", ne);
+    }
+    render(env, regexp, false, ne)
+});
