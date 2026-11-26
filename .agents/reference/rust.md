@@ -177,6 +177,17 @@ bindings can drop the C++ wrappers. When converting, carry `aliases:` and
 `visibility:` over from the old line (`Rational#marshal_dump` must stay
 private).
 
+Hash adapters reach the C++ `HashObject` fields through small bridges in
+`hash_object.cpp` (`nat_rust_hash_iteration_handle`, `nat_rust_hash_table_handle`,
+`nat_rust_hash_table_of`, `nat_rust_hash_defaults_of`). `HashTableHandle` is
+the friend that exposes private fields to those bridges. Methods that still
+insert or remove keys (`[]=`, `delete`, `replace`, `initialize`, `Hash.[]`)
+stay in C++ until `HashKey` allocation moves to Rust.
+
+When a C++ helper still has internal callers but its binding moves, prefer
+pointing the C++ helper at the new Rust export (as `ArrayObject::try_convert`
+calls `nat_rust_array_try_convert`) over keeping two implementations.
+
 Rust code that needs the collector's recursive lock (what native code takes
 with `g_gc_recursive_mutex`) holds a `crate::gc::GcLock` for the scope, as
 `Class#superclass` does while it walks the ancestor chain.
