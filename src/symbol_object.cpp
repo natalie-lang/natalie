@@ -43,14 +43,6 @@ SymbolObject *SymbolObject::intern(const String &name, EncodingObject *encoding)
     return intern(name.c_str(), name.size(), encoding);
 }
 
-ArrayObject *SymbolObject::all_symbols(Env *) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_all_symbols(&native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_array();
-}
-
 void SymbolObject::visit_all_symbols(Visitor &visitor) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     std::exception_ptr native_exception;
@@ -157,6 +149,10 @@ Value SymbolObject::name(Env *) const {
     uint64_t payload = 0;
     auto status = nat_rust_symbol_name(this, &m_string, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
+extern "C" StringObject **nat_rust_symbol_name_cache(const SymbolObject *symbol) noexcept {
+    return symbol->name_cache();
 }
 
 }

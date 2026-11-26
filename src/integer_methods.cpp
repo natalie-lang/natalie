@@ -237,27 +237,6 @@ extern "C" uint32_t nat_rust_integer_magnitude_bits(uint64_t number, bool *negat
     return static_cast<uint32_t>(width);
 }
 
-Value IntegerMethods::coerce(Env *env, Value self, Value arg) {
-    ArrayObject *ary = ArrayObject::create();
-    if (arg.is_integer()) {
-        ary->push(arg);
-        ary->push(self);
-    } else if (arg.is_string()) {
-        ary->push(self.send(env, "Float"_s, { arg }));
-        ary->push(self.send(env, "to_f"_s));
-    } else {
-        if (!arg.is_nil() && !arg.is_float() && arg.respond_to(env, "to_f"_s)) {
-            arg = arg.send(env, "to_f"_s);
-        }
-        if (!arg.is_float())
-            env->raise("TypeError", "can't convert {} into Float", arg.inspected(env));
-
-        ary->push(arg);
-        ary->push(self.send(env, "to_f"_s));
-    }
-    return ary;
-}
-
 // Keep these tags in sync with integer_methods.rs.
 enum class CharacterEncoding : uint8_t {
     Ascii,

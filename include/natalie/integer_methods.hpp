@@ -58,13 +58,11 @@ public:
     static Value to_f(Integer self);
     static Value sub(Env *, Integer, Value);
     static Value div(Env *, Integer, Value);
-    static Value coerce(Env *, Value, Value);
     static Value chr(Env *, Integer, Optional<Value> = {});
     static Value numerator(Integer self) { return self; }
     static Value ord(Integer self) { return self; }
     static Value denominator() { return Value::integer(1); }
 
-    static bool neq(Env *env, Value self, Value other) { return self.send(env, "=="_s, { other }).is_falsey(); }
     static bool is_bignum(const Integer self) { return self.is_bignum(); }
     static bool is_fixnum(const Integer self) { return self.is_fixnum(); }
 

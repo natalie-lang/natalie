@@ -32,7 +32,6 @@ public:
     static SymbolObject *intern(const char *, size_t, EncodingObject * = nullptr);
     static SymbolObject *intern(const String &, EncodingObject * = nullptr);
 
-    static ArrayObject *all_symbols(Env *);
     StringObject *to_s(Env *);
     SymbolObject *to_sym(Env *env) { return this; }
     StringObject *inspect(Env *);
@@ -68,6 +67,7 @@ public:
     }
 
     static void visit_all_symbols(Visitor &);
+    StringObject **name_cache() const { return &m_string; }
 
 private:
     friend Rust::Status nat_rust_create_interned_symbol(const char *, size_t, EncodingObject *, NameType, const char **, std::exception_ptr *, uint64_t *) noexcept;

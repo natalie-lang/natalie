@@ -24,7 +24,6 @@ public:
     static Value cur_callee(Env *env);
     static Value Integer(Env *env, Value value, Optional<Value> base, Optional<Value> exception);
     static Value Integer(Env *env, Value value, nat_int_t base = 0, bool exception = true);
-    static bool is_nil(Value value) { return value.is_nil(); }
     static Value Float(Env *env, Value value, bool exception = true);
     static Value gets(Env *env);
     static Value get_usage(Env *env);

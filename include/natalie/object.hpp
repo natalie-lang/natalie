@@ -167,8 +167,6 @@ public:
 
     static nat_int_t object_id(const Value self) { return self.object_id(); }
 
-    static Value itself(Value self) { return self; }
-
     String pointer_id() const {
         char buf[100]; // ought to be enough for anybody ;-)
         snprintf(buf, 100, "%p", this);

@@ -2285,3 +2285,40 @@ crate::rust_method::rust_method!(nat_rust_integer_ref_method, |env, number, args
 });
 crate::rust_method::rust_method!(nat_rust_integer_self, |_, number, _, _, _, _| Ok(number));
 crate::rust_method::rust_method!(nat_rust_integer_denominator, |_, _, _, _, _, _| Ok(Value::from_fixnum(1)));
+
+crate::rust_method::rust_method!(nat_rust_integer_neq, |env, integer, args, _, _, ne| {
+    let equal = crate::send_with_arguments(env, integer, c"==", &[args.get(0)], ne)?;
+    Ok(Value::from_bool(!equal.is_truthy()))
+});
+crate::rust_method::rust_method!(nat_rust_integer_coerce, |env, integer, args, _, _, ne| {
+    use crate::object::{nat_rust_value_type, FLOAT, INTEGER, STRING};
+    let mut other = args.get(0);
+    let other_type = unsafe { nat_rust_value_type(other) };
+    let pair = if other_type == INTEGER {
+        [other, integer]
+    } else if other_type == STRING {
+        [crate::send_with_arguments(env, integer, c"Float", &[other], ne)?, crate::send_with_arguments(env, integer, c"to_f", &[], ne)?]
+    } else {
+        if !other.is_nil() && other_type != FLOAT && crate::responds_to(env, other, c"to_f", ne)? {
+            other = crate::send_with_arguments(env, other, c"to_f", &[], ne)?;
+        }
+        if unsafe { nat_rust_value_type(other) } != FLOAT {
+            let message = crate::format_start(c"can't convert ", ne)?;
+            let inspected = crate::send_with_arguments(env, other, c"inspect", &[], ne)?;
+            crate::send_with_arguments(env, message, c"<<", &[inspected], ne)?;
+            crate::send_with_arguments(env, message, c"<<", &[crate::format_start(c" into Float", ne)?], ne)?;
+            let class = crate::top_level_constant(env, c"TypeError", ne)?;
+            let exception = crate::send_with_arguments(env, class, c"new", &[message], ne)?;
+            return unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) };
+        }
+        [other, crate::send_with_arguments(env, integer, c"to_f", &[], ne)?]
+    };
+    let (handle, result) = crate::array_object::ArrayHandle::create(2, ne)?;
+    let _lock = crate::gc::GcLock::new();
+    let mut index = 0;
+    while let Some(&value) = pair.get(index) {
+        unsafe { handle.push_locked(value) };
+        index = index.wrapping_add(1);
+    }
+    Ok(result)
+});

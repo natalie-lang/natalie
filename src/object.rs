@@ -915,3 +915,11 @@ pub(crate) unsafe extern "C" fn nat_rust_object_new(
     })();
     unsafe { write_value_outcome(outcome, payload) }
 }
+
+crate::rust_method::rust_method!(nat_rust_object_nil_p, |_, object, _, _, _, _| Ok(Value::from_bool(object.is_nil())));
+crate::rust_method::rust_method!(nat_rust_object_itself, |_, object, _, _, _, _| Ok(object));
+crate::rust_method::rust_method!(nat_rust_class_new_instance, |env, class, args, _, block, ne| {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_object_new(env, class, args.frame().cast_mut(), block, ne, &mut detail) };
+    crate::read_value_outcome(status, detail)
+});

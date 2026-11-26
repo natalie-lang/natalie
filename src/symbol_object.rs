@@ -566,3 +566,16 @@ crate::rust_method::rust_method!(nat_rust_symbol_start_with_p, |env, symbol, arg
         nat_rust_has_string_affix(env, caller, string.to_bits() as *mut c_void, args.frame(), args.len(), false, ne, payload)
     })
 });
+
+extern "C" {
+    fn nat_rust_symbol_name_cache(symbol: Value) -> *mut *mut c_void;
+}
+
+crate::rust_method::rust_method!(nat_rust_symbol_all_symbols, |_, _, _, _, _, ne| {
+    let _lock = crate::gc::GcLock::new();
+    status_value(|payload| unsafe { nat_rust_all_symbols(ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_symbol_name_method, |_, symbol, _, _, _, ne| {
+    let _lock = crate::gc::GcLock::new();
+    status_value(|payload| unsafe { nat_rust_symbol_name(symbol_pointer(symbol), nat_rust_symbol_name_cache(symbol), ne, payload) })
+});
