@@ -391,6 +391,7 @@ pub(crate) enum BuiltinClass {
     Proc,
     ArithmeticSequence,
     Object,
+    Float,
 }
 
 // Every object's header follows the Cell fields; object.cpp checks the

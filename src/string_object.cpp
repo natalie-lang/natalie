@@ -677,7 +677,7 @@ extern "C" Rust::Status nat_rust_complex_polar(Env *env, uint64_t magnitude, uin
 extern "C" Rust::Status nat_rust_string_to_float(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_box_string_float(const char *text, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] { return nat_llvm_pack(FloatObject::create(strtod(text, nullptr))); }, native_exception, payload);
+    return Rust::capture([&] { return nat_llvm_pack(float_new(strtod(text, nullptr))); }, native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_parse_string_rational(Env *, const StringObject *, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
@@ -1135,12 +1135,7 @@ void StringObject::append(unsigned int i) {
 }
 
 void StringObject::append(double d) {
-    auto f = FloatObject::create(d);
-    m_string.append(f->to_s().as_string()->string());
-}
-
-void StringObject::append(const FloatObject *f) {
-    m_string.append(f->to_s().as_string()->string());
+    m_string.append(float_to_s(d).as_string()->string());
 }
 
 void StringObject::append(const String &str) {
@@ -1174,7 +1169,7 @@ void StringObject::append(Value val) {
         append("false");
         break;
     case Type::Float:
-        append(val.as_float());
+        append(float_value(val));
         break;
     case Type::Nil:
         append("nil");

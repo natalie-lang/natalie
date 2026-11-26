@@ -15,7 +15,7 @@ extern "C" uint64_t nat_llvm_integer(const char *digits) {
 }
 
 extern "C" uint64_t nat_llvm_float(double number) {
-    return nat_llvm_pack(FloatObject::create(number));
+    return nat_llvm_pack(float_new(number));
 }
 
 extern "C" Rust::Status nat_rust_load_string_literal(Env *, const char *, uint64_t, const char *, int, StringObject **, std::exception_ptr *, uint64_t *) noexcept;

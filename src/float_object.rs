@@ -197,23 +197,73 @@ impl FloatOperation {
     }
 }
 
+// A Float is an object header followed by its f64. Rust lays the object out
+// itself; there's no C++ class.
+const FLOAT_VALUE_OFFSET: usize = 48;
+const FLOAT_SIZE: usize = FLOAT_VALUE_OFFSET + core::mem::size_of::<f64>();
+
+fn float_slot(value: Value) -> *mut f64 {
+    (value.to_bits() as *mut u8).wrapping_add(FLOAT_VALUE_OFFSET).cast()
+}
+
+fn allocate_float(klass: *mut c_void, number: f64, native_exception: *mut c_void) -> RubyResult<Value> {
+    let cell = crate::object::allocate_object(klass, crate::object::FLOAT, FLOAT_SIZE, native_exception)?;
+    let float = Value::from_bits(cell as u64);
+    unsafe { float_slot(float).write(number) };
+    Ok(float)
+}
+
+/// # Safety
+///
+/// The outcome slots must be writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_new_float(number: f64, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { crate::write_value_outcome(box_float(number, native_exception), payload) }
+}
+
+/// The number in a Float.
+///
+/// # Safety
+///
+/// `value` must be a live Float.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_float_value(value: Value) -> f64 {
+    unsafe { float_slot(value).read() }
+}
+
+/// A copy of a Float, for dup and clone.
+///
+/// # Safety
+///
+/// `source` must be a live Float and the outcome slots writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_copy_float_object(_: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let klass = crate::object::real_class(source).to_bits() as *mut c_void;
+    let number = unsafe { float_slot(source).read() };
+    unsafe { crate::write_value_outcome(allocate_float(klass, number, native_exception), payload) }
+}
+
+fn read_float(value: Value, number: &mut f64) -> bool {
+    if unsafe { crate::object::nat_rust_value_type(value) } != crate::object::FLOAT {
+        return false;
+    }
+    *number = unsafe { float_slot(value).read() };
+    true
+}
+
 extern "C" {
-    fn nat_rust_box_float(number: f64, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_read_float(value: Value, number: *mut f64) -> bool;
     fn nat_rust_float_operand_type_error(
         env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
 }
 
 pub(crate) fn box_float(number: f64, native_exception: *mut c_void) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_box_float(number, native_exception, &mut detail) };
-    read_value_outcome(status, detail)
+    allocate_float(unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Float) }, number, native_exception)
 }
 
 pub(crate) fn float_operand(value: Value) -> Option<f64> {
     let mut number = 0.0;
-    unsafe { nat_rust_read_float(value, &mut number) }.then_some(number)
+    read_float(value, &mut number).then_some(number)
 }
 
 fn float_arithmetic(
@@ -958,7 +1008,7 @@ crate::rust_method::rust_method!(nat_rust_float_round, |env, f, args, keywords, 
 });
 crate::rust_method::rust_method!(nat_rust_float_to_s, |_, f, _, _, _, ne| {
     let mut number = 0.0;
-    unsafe { nat_rust_read_float(f, &mut number) };
+    read_float(f, &mut number);
     format_float(number, FloatFormat::Display, ne)
 });
 

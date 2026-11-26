@@ -207,7 +207,6 @@ public:
     void append(long int);
     void append(unsigned int);
     void append(double);
-    void append(const FloatObject *);
     void append(const String &);
     void append(const StringView &);
     void append(const StringObject *);

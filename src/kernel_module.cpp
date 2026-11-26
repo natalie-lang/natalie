@@ -102,7 +102,7 @@ extern "C" Rust::Status nat_rust_integer_conversion_error(Env *env, IntegerConve
         case IntegerConversionError::InvalidBaseResult:
             env->raise("TypeError", "can't convert {} to Integer ({}#to_int gives {})", type, type, nat_llvm_unpack(converted).klass()->inspect_module());
         case IntegerConversionError::FloatBaseRange: {
-            double number = value.as_float()->to_double();
+            double number = float_value(value);
             char text[40];
             if (std::isnan(number))
                 env->raise("RangeError", "float NaN out of range of integer");
@@ -230,7 +230,7 @@ extern "C" Rust::Status nat_rust_loop_enumerator(Env *env, uint64_t receiver, st
     return Rust::capture_status([&] {
         auto self = nat_llvm_unpack(receiver);
         auto infinity_fn = [](Env *env, Value, Args &&, Block *) -> Value {
-            return FloatObject::positive_infinity(env);
+            return float_new(std::numeric_limits<double>::infinity());
         };
         auto size_block = Block::create(*env, self, infinity_fn, 0);
         Rust::CheckedExit exit;

@@ -173,7 +173,6 @@ public:
     ExceptionObject *as_exception() const;
     FiberObject *as_fiber() const;
     FileObject *as_file() const;
-    FloatObject *as_float() const;
     HashObject *as_hash() const;
     IoObject *as_io() const;
     ModuleObject *as_module() const;
@@ -189,13 +188,12 @@ public:
     ClassObject *as_class_or_raise(Env *) const;
     EncodingObject *as_encoding_or_raise(Env *) const;
     ExceptionObject *as_exception_or_raise(Env *) const;
-    FloatObject *as_float_or_raise(Env *) const;
     HashObject *as_hash_or_raise(Env *) const;
     ModuleObject *as_module_or_raise(Env *) const;
     StringObject *as_string_or_raise(Env *) const;
 
     ArrayObject *to_ary(Env *env);
-    FloatObject *to_f(Env *env);
+    Value to_f(Env *env);
     HashObject *to_hash(Env *env);
     IoObject *to_io(Env *env);
     Integer to_int(Env *env);

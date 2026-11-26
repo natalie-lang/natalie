@@ -22,7 +22,7 @@ extern "C" Rust::Status nat_rust_integer_text_string(const char *bytes, size_t l
 }
 
 Value IntegerMethods::to_f(Integer self) {
-    return FloatObject::create(self.to_double());
+    return float_new(self.to_double());
 }
 
 // Keep the ABI tags in sync with integer_methods.rs.

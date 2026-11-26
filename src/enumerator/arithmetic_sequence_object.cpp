@@ -29,8 +29,8 @@ extern "C" Rust::Status nat_rust_arithmetic_sequence_initialize(Env *env, uint64
 extern "C" Rust::Status nat_rust_progression_box(Env *env, double input, bool integer, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         if (!integer && input == std::numeric_limits<double>::infinity())
-            return nat_llvm_pack(FloatObject::positive_infinity(env));
-        Value value = FloatObject::create(input);
+            return nat_llvm_pack(float_new(std::numeric_limits<double>::infinity()));
+        Value value = float_new(input);
         return integer ? nat_llvm_pack(value.to_int(env)) : nat_llvm_pack(value);
     },
         native_exception, payload);

@@ -8,7 +8,7 @@ namespace Natalie::Rust {
 
 extern "C" Status nat_rust_numeric_double(Env *env, uint64_t input, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return capture([&] {
-        auto value = nat_llvm_unpack(input).to_f(env)->to_double();
+        auto value = float_value(nat_llvm_unpack(input).to_f(env));
         uint64_t bits;
         static_assert(sizeof(bits) == sizeof(value));
         memcpy(&bits, &value, sizeof(bits));
@@ -86,10 +86,6 @@ extern "C" Status nat_rust_zero_division(Env *env, std::exception_ptr *native_ex
         env->raise("ZeroDivisionError", "divided by 0");
     },
         native_exception, payload);
-}
-
-extern "C" Status nat_rust_box_float(double number, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return capture([&] { return nat_llvm_pack(FloatObject::create(number)); }, native_exception, payload);
 }
 
 extern "C" Status nat_rust_string_create(const char *text, bool ascii, std::exception_ptr *native_exception, uint64_t *payload) noexcept {

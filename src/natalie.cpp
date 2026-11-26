@@ -107,7 +107,7 @@ Env *build_top_env() {
     global_env->set_Float(Float);
     Object->const_set("Float"_s, Float);
     Float->include_once(env, Comparable);
-    FloatObject::build_constants(env, Float);
+    build_float_constants(Float);
 
     ClassObject *Rational = Numeric->subclass(env, "Rational", Object::Type::Rational);
     global_env->set_Rational(Rational);
@@ -115,8 +115,8 @@ Env *build_top_env() {
 
     ModuleObject *Math = ModuleObject::create("Math");
     Object->const_set("Math"_s, Math);
-    Math->const_set("E"_s, FloatObject::create(M_E));
-    Math->const_set("PI"_s, FloatObject::create(M_PI));
+    Math->const_set("E"_s, float_new(M_E));
+    Math->const_set("PI"_s, float_new(M_PI));
 
     ModuleObject *Signal = ModuleObject::create("Signal");
     Object->const_set("Signal"_s, Signal);

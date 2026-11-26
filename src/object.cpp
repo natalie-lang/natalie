@@ -84,6 +84,7 @@ extern "C" Rust::Status nat_rust_construct_proc(uint64_t, std::exception_ptr *, 
 extern "C" Rust::Status nat_rust_construct_arithmetic_sequence(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_construct_void_p(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_proc_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_copy_float_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_construct_backtrace_location(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_time_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_random_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
@@ -831,7 +832,7 @@ static constexpr auto native_cell_copiers = [] {
     add(Type::Class, copy_cell<ClassObject>);
     add(Type::Complex, nat_rust_copy_complex_object);
     add(Type::Exception, copy_cell<ExceptionObject>);
-    add(Type::Float, copy_cell<FloatObject>);
+    add(Type::Float, nat_rust_copy_float_object);
     add(Type::Hash, copy_cell_with_env<HashObject>);
     add(Type::MatchData, nat_rust_copy_match_data);
     add(Type::Module, copy_cell<ModuleObject>);
@@ -1039,7 +1040,7 @@ bool Object::equal(Value self, Value other) {
 
     // We still need the pointer compare for the identical NaN equality
     if (self.is_float() && other.is_float())
-        return self == other.object() || self.as_float()->to_double() == other.as_float()->to_double();
+        return self == other.object() || float_value(self) == float_value(other);
 
     return other == self;
 }

@@ -50,8 +50,6 @@ static decltype(auto) with_concrete_cell(Cell *cell, Function &&function) {
         return function(static_cast<FiberObject *>(object));
     case ObjectType::File:
         return function(static_cast<FileObject *>(object));
-    case ObjectType::Float:
-        return function(static_cast<FloatObject *>(object));
     case ObjectType::Hash:
         return function(static_cast<HashObject *>(object));
     case ObjectType::Io:

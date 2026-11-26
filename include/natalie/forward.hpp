@@ -22,7 +22,6 @@ class ExceptionObject;
 class FalseMethods;
 class FiberObject;
 class FileObject;
-class FloatObject;
 class GlobalEnv;
 class HashObject;
 class IClassObject;

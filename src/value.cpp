@@ -144,6 +144,7 @@ enum class BuiltinClass : uint32_t {
     Proc,
     ArithmeticSequence,
     Object,
+    Float,
 };
 
 extern "C" ClassObject *nat_rust_builtin_class(BuiltinClass type) noexcept {
@@ -165,6 +166,8 @@ extern "C" ClassObject *nat_rust_builtin_class(BuiltinClass type) noexcept {
         return global->Binding();
     case BuiltinClass::FileStat:
         return global->Object()->const_fetch("File"_s).as_class()->const_fetch("Stat"_s).as_class();
+    case BuiltinClass::Float:
+        return global->Float();
     case BuiltinClass::Object:
         return global->Object();
     case BuiltinClass::ArithmeticSequence:
@@ -404,11 +407,6 @@ FiberObject *Value::as_fiber() const {
     return reinterpret_cast<FiberObject *>(m_value);
 }
 
-FloatObject *Value::as_float() const {
-    assert(is_float());
-    return reinterpret_cast<FloatObject *>(m_value);
-}
-
 HashObject *Value::as_hash() const {
     assert(is_hash());
     return reinterpret_cast<HashObject *>(m_value);
@@ -488,12 +486,6 @@ ExceptionObject *Value::as_exception_or_raise(Env *env) const {
     return reinterpret_cast<ExceptionObject *>(m_value);
 }
 
-FloatObject *Value::as_float_or_raise(Env *env) const {
-    if (!is_float())
-        env->raise("TypeError", "{} can't be coerced into Float", klass()->inspect_module());
-    return reinterpret_cast<FloatObject *>(m_value);
-}
-
 HashObject *Value::as_hash_or_raise(Env *env) const {
     if (!is_hash())
         env->raise("TypeError", "{} can't be coerced into Hash", klass()->inspect_module());
@@ -567,8 +559,8 @@ ArrayObject *Value::to_ary(Env *env) {
     return coerce_value(env, *this, ValueConversion::Array).as_array();
 }
 
-FloatObject *Value::to_f(Env *env) {
-    return coerce_value(env, *this, ValueConversion::Float).as_float();
+Value Value::to_f(Env *env) {
+    return coerce_value(env, *this, ValueConversion::Float);
 }
 
 HashObject *Value::to_hash(Env *env) {
