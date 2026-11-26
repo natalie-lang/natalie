@@ -97,7 +97,6 @@ public:
     Value default_value();
 
     Value compact(Env *);
-    Value compact_in_place(Env *);
 
     class iterator {
     public:
@@ -140,7 +139,6 @@ public:
         return iterator { nullptr, this };
     }
 
-    Value compare_by_identity(Env *);
     bool is_comparing_by_identity() const;
     Value delete_if(Env *, Block *);
     Value delete_key(Env *, Value, Block *);
@@ -152,7 +150,6 @@ public:
     Value ref(Env *, Value);
     Value refeq(Env *, Value, Value);
     Value replace(Env *, Value);
-    Value rehash(Env *);
     Value values(Env *);
 
     Value to_hash() { return this; }

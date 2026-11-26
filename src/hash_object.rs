@@ -1912,3 +1912,77 @@ crate::rust_method::rust_method!(nat_rust_hash_compare_by_identity_p, |_, h, _, 
     Ok(Value::from_bool(unsafe { nat_rust_hash_table_compares_by_identity(nat_rust_hash_table_of(h).cast()) }))
 });
 crate::rust_method::rust_method!(nat_rust_hash_to_hash, |_, h, _, _, _, _| Ok(h));
+
+extern "C" {
+    fn nat_rust_hash_table_handle(hash: Value, handle: *mut c_void);
+    fn nat_rust_hash_new_with_identity(compare_by_identity: bool, native_exception: *mut c_void, payload: *mut u64) -> Status;
+}
+
+fn table_handle(hash: Value) -> HashTableHandle {
+    let mut handle = HashTableHandle { owner: core::ptr::null_mut(), table: core::ptr::null_mut(), head: core::ptr::null_mut(), iteration_depth: core::ptr::null() };
+    unsafe { nat_rust_hash_table_handle(hash, (&mut handle as *mut HashTableHandle).cast()) };
+    handle
+}
+
+fn compares_by_identity(hash: Value) -> bool {
+    unsafe { nat_rust_hash_table_compares_by_identity(nat_rust_hash_table_of(hash).cast()) }
+}
+
+fn iterating(hash: Value) -> bool {
+    let depth = unsafe { table_handle(hash).iteration_depth.read() };
+    depth > 0
+}
+
+fn rebuild_hash(env: *mut c_void, hash: Value, compare_by_identity: bool, ne: *mut c_void) -> RubyResult<Value> {
+    let _lock = crate::gc::GcLock::new();
+    let scratch = hash_outcome(|p| unsafe { nat_rust_hash_new_with_identity(compare_by_identity, ne, p) })?;
+    let source = iteration_handle(hash);
+    let receiver = table_handle(hash);
+    let staged = table_handle(scratch);
+    hash_outcome(|p| unsafe { nat_rust_hash_rebuild(env, &source, &receiver, &staged, ne, p) })?;
+    Ok(hash)
+}
+
+crate::rust_method::rust_method!(nat_rust_hash_clear, |env, h, _, _, _, ne| {
+    crate::assert_not_frozen(env, h, ne)?;
+    let _lock = crate::gc::GcLock::new();
+    let handle = table_handle(h);
+    unsafe {
+        let head = handle.head.read();
+        if !head.is_null() {
+            nat_rust_hash_clear_links(head, handle.data_offset());
+        }
+        nat_rust_hash_table_clear(handle.table);
+        handle.head.write(core::ptr::null_mut());
+    }
+    Ok(h)
+});
+crate::rust_method::rust_method!(nat_rust_hash_compact_bang, |env, h, _, _, _, ne| {
+    crate::assert_not_frozen(env, h, ne)?;
+    let _lock = crate::gc::GcLock::new();
+    let handle = table_handle(h);
+    Ok(if unsafe { nat_rust_hash_compact_in_place(&handle) } { h } else { Value::NIL })
+});
+crate::rust_method::rust_method!(nat_rust_hash_compare_by_identity, |env, h, _, _, _, ne| {
+    crate::assert_not_frozen(env, h, ne)?;
+    if compares_by_identity(h) {
+        return Ok(h);
+    }
+    if iterating(h) {
+        return crate::integer_methods::integer_error(env, c"RuntimeError", c"compare_by_identity during iteration", ne);
+    }
+    rebuild_hash(env, h, true, ne)
+});
+crate::rust_method::rust_method!(nat_rust_hash_rehash, |env, h, _, _, _, ne| {
+    crate::assert_not_frozen(env, h, ne)?;
+    if iterating(h) {
+        return crate::integer_methods::integer_error(env, c"RuntimeError", c"rehash during iteration", ne);
+    }
+    rebuild_hash(env, h, compares_by_identity(h), ne)
+});
+crate::rust_method::rust_method!(nat_rust_hash_set_default_method, |env, h, args, _, _, ne| {
+    crate::assert_not_frozen(env, h, ne)?;
+    let value = args.get(0);
+    unsafe { nat_rust_hash_set_default(nat_rust_hash_defaults_of(h).cast_mut().cast(), value) };
+    Ok(value)
+});
