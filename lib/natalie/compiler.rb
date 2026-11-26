@@ -64,6 +64,7 @@ module Natalie
         required_rust_files: {
         },
         native_constants: [],
+        ld_flags: [],
         c_includes: [],
         required_ruby_files: {
         },

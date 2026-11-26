@@ -522,6 +522,7 @@ module Natalie
           return transform_rust_call(node, args, used:) if message == :__rust_call__
           return transform_constant_macro(node, used:) if message == :__constant__
           return transform_c_include_macro(node, used:) if message == :__c_include__
+          return transform_ld_flags_macro(node, used:) if message == :__ld_flags__
 
           instructions = []
           args[1..].reverse_each { |arg| instructions << transform_expression(arg, used: true) } if message == :__call__
@@ -2969,6 +2970,20 @@ module Natalie
         ]
         instructions << PopInstruction.new unless used
         instructions
+      end
+
+      # `__ld_flags__ '-lz'` adds linker flags for the program. They're recorded
+      # here so a library that only needs to link against something doesn't
+      # need a native sidecar.
+      def transform_ld_flags_macro(node, used:)
+        args = node.arguments&.arguments || []
+        unless args.size == 1 && args.first.is_a?(::Prism::StringNode)
+          raise CompileError, '__ld_flags__ takes a string literal'
+        end
+
+        flags = (@compiler_context[:ld_flags] ||= [])
+        flags << args.first.unescaped unless flags.include?(args.first.unescaped)
+        used ? [PushNilInstruction.new] : []
       end
 
       # `__c_include__ '<header.h>'` adds a header to the C sidecar that
