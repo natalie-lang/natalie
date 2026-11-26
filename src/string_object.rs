@@ -212,12 +212,7 @@ unsafe extern "C" fn nat_rust_iterate_string(
 }
 
 extern "C" {
-    fn nat_rust_reverse_string_match(env: *mut c_void, pattern: Value, subject: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_string_compile_match_pattern(env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_string_send_regexp_match(
-        env: *mut c_void, pattern: Value, string: Value, position: Value, supplied: bool,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_scan_pattern(env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_scan_element(
         env: *mut c_void, value: Value, end: *mut usize, empty: *mut bool, native_exception: *mut c_void, payload: *mut u64,
@@ -280,7 +275,7 @@ pub(crate) fn string_match_index(
         return crate::errors::raise(env, c"TypeError", &[crate::errors::Part::Text(b"type mismatch: String given")], native_exception);
     }
     let mut detail = 0;
-    let status = unsafe { nat_rust_reverse_string_match(env, pattern, subject, native_exception, &mut detail) };
+    let status = unsafe { reverse_string_match(env, pattern, subject, native_exception, &mut detail) };
     read_value_outcome(status, detail)
 }
 
@@ -300,7 +295,7 @@ pub(crate) fn dispatch_regexp_match(
     let caller = unsafe { caller_environment(env) };
     let mut detail = 0;
     let status = unsafe {
-        nat_rust_string_send_regexp_match(
+        string_send_regexp_match(
             caller, pattern, subject, position.unwrap_or(Value::NIL), position.is_some(), native_exception, &mut detail,
         )
     };
@@ -3621,9 +3616,6 @@ extern "C" {
         receiver: *mut c_void, operand: *mut c_void, encoding: *mut c_void,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_interpolation_to_s(
-        env: *mut c_void, part: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_interpolation_default_string(
         env: *mut c_void, part: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -3642,7 +3634,7 @@ unsafe extern "C" fn nat_rust_interpolate_string(
         let mut fragment = part;
         if !unsafe { nat_rust_value_is_string(fragment) } {
             let mut detail = 0;
-            let status = unsafe { nat_rust_interpolation_to_s(env, part, native_exception, &mut detail) };
+            let status = unsafe { interpolation_to_s(env, part, native_exception, &mut detail) };
             fragment = read_value_outcome(status, detail)?;
             if !unsafe { nat_rust_value_is_string(fragment) } {
                 let status = unsafe { nat_rust_interpolation_default_string(env, part, native_exception, &mut detail) };
@@ -4910,9 +4902,6 @@ extern "C" {
         env: *mut c_void, source: *mut c_void, target: Value, exclusive: Value, has_exclusive: bool,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_string_upto_successor(
-        env: *mut c_void, current: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     pub(crate) fn nat_rust_ascii_encoding() -> *mut c_void;
 }
 
@@ -5022,7 +5011,7 @@ fn iterate_ascii_bytes(
 
 fn upto_successor(env: *mut c_void, string: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
     let mut detail = 0;
-    let status = unsafe { nat_rust_string_upto_successor(env, string, native_exception, &mut detail) };
+    let status = unsafe { string_upto_successor(env, string, native_exception, &mut detail) };
     read_value_outcome(status, detail)
 }
 
@@ -6220,3 +6209,27 @@ crate::rust_method::rust_method!(nat_rust_string_crypt, |env, s, args, _, _, ne|
 crate::rust_call::rust_call!(nat_rust_cgi_to_str, |env, _, args, ne| {
     crate::value::coerce_value(env, args.get(0), crate::value::ValueConversion::StringLiteralError, ne)
 });
+
+unsafe fn interpolation_to_s(env: *mut c_void, part: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = crate::send_with_arguments(env, part, c"to_s", &[], native_exception);
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+unsafe fn reverse_string_match(env: *mut c_void, pattern: Value, subject: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = crate::send_with_arguments(env, pattern, c"=~", &[subject], native_exception);
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+unsafe fn string_send_regexp_match(env: *mut c_void, pattern: Value, string: Value, position: Value, supplied: bool, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = if supplied {
+        crate::send_with_arguments(env, pattern, c"match", &[string, position], native_exception)
+    } else {
+        crate::send_with_arguments(env, pattern, c"match", &[string], native_exception)
+    };
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+unsafe fn string_upto_successor(env: *mut c_void, current: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = crate::send_with_arguments(env, Value::from_bits(current as u64), c"succ", &[], native_exception);
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}

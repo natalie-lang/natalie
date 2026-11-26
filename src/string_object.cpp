@@ -420,13 +420,6 @@ extern "C" Rust::Status nat_rust_append_compatible_string(StringObject *receiver
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_interpolation_to_s(Env *env, uint64_t part, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(nat_llvm_unpack(part).send(env, "to_s"_s));
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_interpolation_default_string(Env *env, uint64_t part, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         return nat_llvm_pack(KernelModule::inspect(env, nat_llvm_unpack(part)));
@@ -465,25 +458,9 @@ extern "C" Rust::Status nat_rust_string_match_index(Env *, uint64_t, uint64_t, s
 extern "C" Rust::Status nat_rust_match_string(Env *, uint64_t, uint64_t, uint64_t, bool, Block *, bool, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_string_try_convert(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_reverse_string_match(Env *env, uint64_t pattern, uint64_t subject, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(nat_llvm_unpack(pattern).send(env, "=~"_s, { nat_llvm_unpack(subject) }));
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_string_compile_match_pattern(Env *env, uint64_t source, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         return nat_llvm_pack(RegexpObject::create(env, nat_llvm_unpack(source).as_string()));
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_string_send_regexp_match(Env *env, uint64_t pattern, uint64_t subject, uint64_t position, bool supplied, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto regexp = nat_llvm_unpack(pattern);
-        auto string = nat_llvm_unpack(subject);
-        return nat_llvm_pack(supplied ? regexp.send(env, "match"_s, { string, nat_llvm_unpack(position) }) : regexp.send(env, "match"_s, { string }));
     },
         native_exception, payload);
 }
@@ -1083,13 +1060,6 @@ extern "C" Rust::Status nat_rust_string_upto_enumerator(Env *env, StringObject *
     return Rust::capture([&] {
         auto other = nat_llvm_unpack(target);
         return nat_llvm_pack(has_exclusive ? source->send(env, "enum_for"_s, { "upto"_s, other, nat_llvm_unpack(exclusive) }) : source->send(env, "enum_for"_s, { "upto"_s, other }));
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_string_upto_successor(Env *env, StringObject *current, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(current->send(env, "succ"_s));
     },
         native_exception, payload);
 }

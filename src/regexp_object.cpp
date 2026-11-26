@@ -152,15 +152,6 @@ Value RegexpObject::quote(Env *env, Value string) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-extern "C" Rust::Status nat_rust_regexp_conversion(Env *env, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto value = nat_llvm_unpack(argument);
-        auto to_regexp = "to_regexp"_s;
-        return nat_llvm_pack(value.respond_to(env, to_regexp) ? value.send(env, to_regexp) : Value::nil());
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_regexp_union_array(Env *env, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         return nat_llvm_pack(ArrayObject::try_convert(env, nat_llvm_unpack(argument)));
