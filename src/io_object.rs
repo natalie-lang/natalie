@@ -98,8 +98,6 @@ extern "C" {
     fn nat_rust_thread_wake_all();
     fn nat_rust_io_close_process(env: *mut c_void, io: Value, result: *mut c_int, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_io_set_string_bytes(string: Value, bytes: *const u8, length: usize);
-    fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
-    fn nat_rust_string_length(string: *mut c_void) -> usize;
 }
 
 fn errno_value() -> Value {
@@ -112,7 +110,7 @@ fn errno() -> c_int {
 
 fn string_span(string: Value) -> (*const u8, usize) {
     let pointer = string.to_bits() as *mut c_void;
-    unsafe { (nat_rust_string_bytes(pointer), nat_rust_string_length(pointer)) }
+    unsafe { (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) }
 }
 
 fn check_open(env: *mut c_void, state: &IoState, native_exception: *mut c_void) -> RubyResult<()> {
@@ -695,7 +693,7 @@ unsafe fn io_fcntl(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywo
     let result = if value.is_nil() {
         unsafe { fcntl(fd, command) }
     } else if unsafe { crate::object::is_string(value) } {
-        unsafe { fcntl(fd, command, nat_rust_string_bytes(value.to_bits() as *mut c_void) as *const c_char) }
+        unsafe { fcntl(fd, command, crate::string_object::string_bytes_address(value.to_bits() as *mut c_void) as *const c_char) }
     } else {
         let number = native_int(env, value, ne)? as c_int;
         unsafe { fcntl(fd, command, number) }

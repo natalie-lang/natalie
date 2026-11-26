@@ -13,8 +13,6 @@ use crate::{
 use core::ffi::c_void;
 
 extern "C" {
-    fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
-    fn nat_rust_string_length(string: *mut c_void) -> usize;
     fn nat_rust_collect_array_element(array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_unpack_pointer(
         env: *mut c_void, source: *mut c_void, pointer: usize, length: i32, limited: bool,
@@ -70,11 +68,11 @@ struct Unpacker {
 
 impl Unpacker {
     fn bytes(&self) -> *const u8 {
-        unsafe { nat_rust_string_bytes(self.source) }
+        unsafe { crate::string_object::string_bytes_address(self.source) }
     }
 
     fn length(&self) -> usize {
-        unsafe { nat_rust_string_length(self.source) }
+        unsafe { crate::string_object::string_length_at(self.source) }
     }
 
     fn at_end(&self) -> bool {
@@ -673,7 +671,7 @@ pub(crate) unsafe extern "C" fn nat_rust_string_unpack(
             first: None,
             array: Value::NIL,
         };
-        let mut parser = unsafe { Directives::new(nat_rust_string_bytes(directives), nat_rust_string_length(directives)) };
+        let mut parser = unsafe { Directives::new(crate::string_object::string_bytes_address(directives), crate::string_object::string_length_at(directives)) };
         while let Some(token) = parser.next_token() {
             unpacker.unpack_token(directives, &token)?;
             if single && unpacker.first.is_some() {

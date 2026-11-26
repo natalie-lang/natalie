@@ -972,10 +972,9 @@ fn format_double(env: *mut c_void, _: Value, args: crate::rust_call::CallArgs, n
     extern "C" {
         fn snprintf(buffer: *mut core::ffi::c_char, size: usize, format: *const core::ffi::c_char, ...) -> core::ffi::c_int;
         fn strlen(text: *const core::ffi::c_char) -> usize;
-        fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
         fn nat_rust_undump_utf8_encoding() -> *mut c_void;
     }
-    let format = unsafe { nat_rust_string_bytes(args.get(0).to_bits() as *mut c_void) }.cast::<core::ffi::c_char>();
+    let format = unsafe { crate::string_object::string_bytes_address(args.get(0).to_bits() as *mut c_void) }.cast::<core::ffi::c_char>();
     let mut number = float_operand(args.get(1)).unwrap_or(0.0);
     let mut buffer = [0 as core::ffi::c_char; 100];
     let mut written = unsafe { snprintf(buffer.as_mut_ptr(), buffer.len(), format, number) };

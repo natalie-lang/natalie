@@ -38,8 +38,6 @@ extern "C" {
     fn chdir(path: *const c_char) -> c_int;
     fn getcwd(buffer: *mut c_char, size: usize) -> *mut c_char;
     fn strlen(text: *const c_char) -> usize;
-    fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
-    fn nat_rust_string_length(string: *mut c_void) -> usize;
     fn nat_rust_env_errno(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_home_directory(user: *const u8, length: usize, found: *mut bool) -> *const c_char;
     fn nat_rust_dir_set_state(directory: Value, path: Value, encoding: Value);
@@ -64,7 +62,7 @@ fn zero_or_errno(env: *mut c_void, result: c_int, native_exception: *mut c_void)
 fn c_path(env: *mut c_void, path: Value, native_exception: *mut c_void) -> RubyResult<crate::byte_buffer::Bytes> {
     let path = coerce_value(env, path, ValueConversion::String, native_exception)?;
     let pointer = path.to_bits() as *mut c_void;
-    let (bytes, length) = unsafe { (nat_rust_string_bytes(pointer), nat_rust_string_length(pointer)) };
+    let (bytes, length) = unsafe { (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) };
     let mut copy = crate::byte_buffer::Bytes::new();
     let mut index = 0;
     while index < length {
@@ -211,7 +209,7 @@ fn operate(
                 (core::ptr::null(), 0)
             } else {
                 let pointer = first.to_bits() as *mut c_void;
-                unsafe { (nat_rust_string_bytes(pointer), nat_rust_string_length(pointer)) }
+                unsafe { (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) }
             };
             let mut found = false;
             let home = unsafe { nat_rust_home_directory(bytes, length, &mut found) };

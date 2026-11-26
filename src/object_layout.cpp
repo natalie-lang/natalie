@@ -25,6 +25,8 @@ struct ObjectLayout {
     static_assert(offsetof(TimeObject, m_state) == 48);
     static_assert(offsetof(Thread::MutexObject, m_state) == 112);
     static_assert(offsetof(EncodingConverterObject, m_state) == 48);
+    static_assert(offsetof(StringObject, m_string) == 48);
+    static_assert(TM::String::bytes_offset() == 0 && TM::String::length_offset() == 8);
 #pragma GCC diagnostic pop
 };
 

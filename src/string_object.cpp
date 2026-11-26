@@ -64,10 +64,6 @@ using Rust::StringIteration;
 
 extern "C" Rust::Status nat_rust_iterate_string(Env *, StringObject *, Block *, StringIteration, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" size_t nat_rust_string_length(StringObject *string) noexcept {
-    return string->length();
-}
-
 extern "C" int nat_rust_string_byte_at(StringObject *string, size_t offset) noexcept {
     return offset < string->length() ? static_cast<unsigned char>(string->c_str()[offset]) : -1;
 }
@@ -201,10 +197,6 @@ extern "C" Rust::Status nat_rust_validate_string_affix(Env *env, StringObject *s
         return nat_llvm_pack(bool_object(!require_valid || affix->valid_encoding()));
     },
         native_exception, payload);
-}
-
-extern "C" const char *nat_rust_string_bytes(StringObject *string) noexcept {
-    return string->c_str();
 }
 
 extern "C" Rust::Status nat_rust_first_string_character(const StringObject *, std::exception_ptr *, uint64_t *) noexcept;

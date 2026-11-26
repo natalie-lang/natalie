@@ -1465,8 +1465,6 @@ crate::rust_method::rust_method!(nat_rust_kernel_is_a, |env, object, args, _, _,
 crate::rust_method::rust_method!(nat_rust_kernel_inspect, |env, object, _, _, _, ne| default_inspect(env, object, ne));
 crate::rust_method::rust_method!(nat_rust_kernel_hash, |env, object, _, _, _, ne| {
     extern "C" {
-        fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
-        fn nat_rust_string_length(string: *mut c_void) -> usize;
     }
     use crate::object::{nat_rust_value_type, INTEGER, STRING, SYMBOL};
     let text = match unsafe { nat_rust_value_type(object) } {
@@ -1475,7 +1473,7 @@ crate::rust_method::rust_method!(nat_rust_kernel_hash, |env, object, _, _, _, ne
         _ => crate::send_with_arguments(env, object, c"inspect", &[], ne)?,
     };
     let pointer = text.to_bits() as *mut c_void;
-    let digest = unsafe { djb2(nat_rust_string_bytes(pointer), nat_rust_string_length(pointer)) };
+    let digest = unsafe { djb2(crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) };
     Ok(Value::from_fixnum(digest as i64))
 });
 

@@ -58,8 +58,6 @@ extern "C" {
     fn nat_rust_encoding_number(encoding: *const c_void) -> usize;
     fn nat_rust_converter_default_internal() -> *mut c_void;
     fn nat_rust_converter_find_encoding(env: *mut c_void, value: Value, by_name: bool, ne: Ne, payload: *mut u64) -> Status;
-    fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
-    fn nat_rust_string_length(string: *mut c_void) -> usize;
     fn nat_rust_string_encoding(string: *mut c_void) -> *mut c_void;
     fn nat_rust_set_string_encoding(string: *mut c_void, encoding: *mut c_void);
     fn nat_rust_truncate_string(string: *mut c_void, length: usize);
@@ -109,12 +107,12 @@ fn copy_bytes(output: &mut Bytes, bytes: *const u8, length: usize) {
 
 fn read_string(string: *mut c_void, output: &mut Bytes) {
     if !string.is_null() {
-        copy_bytes(output, unsafe { nat_rust_string_bytes(string) }, unsafe { nat_rust_string_length(string) });
+        copy_bytes(output, unsafe { crate::string_object::string_bytes_address(string) }, unsafe { crate::string_object::string_length_at(string) });
     }
 }
 
 fn string_length(string: *mut c_void) -> usize {
-    if string.is_null() { 0 } else { unsafe { nat_rust_string_length(string) } }
+    if string.is_null() { 0 } else { unsafe { crate::string_object::string_length_at(string) } }
 }
 
 fn new_string(bytes: *const u8, length: usize, encoding: *mut c_void, ne: Ne) -> RubyResult<Value> {
@@ -582,7 +580,7 @@ unsafe fn converter_primitive_convert(
             let length = string_length(pointer(source));
             let mut rest = Bytes::new();
             if consumed < length {
-                copy_bytes(&mut rest, unsafe { nat_rust_string_bytes(pointer(source)) }.wrapping_add(consumed), length.wrapping_sub(consumed));
+                copy_bytes(&mut rest, unsafe { crate::string_object::string_bytes_address(pointer(source)) }.wrapping_add(consumed), length.wrapping_sub(consumed));
             }
             let remaining = new_string(rest.data, rest.length, unsafe { nat_rust_string_encoding(pointer(source)) }, ne)?;
             replace_contents(env, source, remaining, ne)?;

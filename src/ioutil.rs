@@ -114,13 +114,11 @@ use core::ffi::{c_void, CStr};
 extern "C" {
     fn nat_rust_env_warn_message(env: *mut c_void, message: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_ensure_no_extra_keywords(env: *mut c_void, kwargs: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
-    fn nat_rust_string_length(string: *mut c_void) -> usize;
 }
 
 fn string_bytes(string: Value) -> (*const u8, usize) {
     let pointer = string.to_bits() as *mut c_void;
-    unsafe { (nat_rust_string_bytes(pointer), nat_rust_string_length(pointer)) }
+    unsafe { (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) }
 }
 
 // The options for opening a stream, parsed from a mode argument and the

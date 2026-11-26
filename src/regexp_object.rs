@@ -291,8 +291,8 @@ fn initialization_options(env: *mut c_void, option: Value, native_exception: *mu
     }
     if unsafe { crate::object::is_string(option) } {
         let string = option.to_bits() as *mut c_void;
-        let length = unsafe { nat_rust_string_length(string) };
-        let bytes = unsafe { &*core::ptr::slice_from_raw_parts(nat_rust_string_bytes(string), length) };
+        let length = unsafe { crate::string_object::string_length_at(string) };
+        let bytes = unsafe { &*core::ptr::slice_from_raw_parts(crate::string_object::string_bytes_address(string), length) };
         if bytes.iter().any(|&byte| byte == 0) {
             return option_error(env, option, OptionError::NullByte, native_exception);
         }
@@ -402,10 +402,10 @@ unsafe extern "C" fn nat_rust_compile_regexp(
         }
         let mut detail = 0;
         let mut pattern = snapshot_pattern(pattern, null_mut(), native_exception)?;
-        let length = unsafe { nat_rust_string_length(pattern) };
+        let length = unsafe { crate::string_object::string_length_at(pattern) };
         let mut pattern_encoding = PatternEncoding { fixed: options & FIXED_ENCODING != 0, non_ascii_unicode: false };
         let prepared = {
-            let input = unsafe { &*core::ptr::slice_from_raw_parts(nat_rust_string_bytes(pattern), length) };
+            let input = unsafe { &*core::ptr::slice_from_raw_parts(crate::string_object::string_bytes_address(pattern), length) };
             PatternBuffer::prepare(input, &mut pattern_encoding)
         }.or_else(|error| pattern_error(env, pattern, error, native_exception))?;
 
@@ -572,7 +572,7 @@ unsafe extern "C" fn nat_rust_regexp_source(
         let mut detail = 0;
         let status = unsafe {
             nat_rust_regexp_text(
-                nat_rust_string_bytes(pattern), nat_rust_string_length(pattern), encoding, native_exception, &mut detail,
+                crate::string_object::string_bytes_address(pattern), crate::string_object::string_length_at(pattern), encoding, native_exception, &mut detail,
             )
         };
         // The frozen pattern owns the bytes until the new String has copied them.
@@ -604,10 +604,10 @@ unsafe extern "C" fn nat_rust_regexp_equal(
     }
     let left_pattern = left_state.pattern.cast_mut();
     let right_pattern = right_state.pattern.cast_mut();
-    let length = unsafe { nat_rust_string_length(left_pattern) };
-    length == unsafe { nat_rust_string_length(right_pattern) }
+    let length = unsafe { crate::string_object::string_length_at(left_pattern) };
+    length == unsafe { crate::string_object::string_length_at(right_pattern) }
         && unsafe {
-            memcmp(nat_rust_string_bytes(left_pattern).cast(), nat_rust_string_bytes(right_pattern).cast(), length) == 0
+            memcmp(crate::string_object::string_bytes_address(left_pattern).cast(), crate::string_object::string_bytes_address(right_pattern).cast(), length) == 0
         }
 }
 
@@ -644,8 +644,8 @@ unsafe extern "C" fn nat_rust_regexp_hash(
             return pattern_error(env, null_mut(), PatternError::Uninitialized, native_exception);
         }
         let pattern = state.pattern.cast_mut();
-        let length = unsafe { nat_rust_string_length(pattern) };
-        let bytes = unsafe { &*core::ptr::slice_from_raw_parts(nat_rust_string_bytes(pattern), length) };
+        let length = unsafe { crate::string_object::string_length_at(pattern) };
+        let bytes = unsafe { &*core::ptr::slice_from_raw_parts(crate::string_object::string_bytes_address(pattern), length) };
         let mut digest = 5381u32;
         for &byte in bytes {
             // Preserve the existing djb2 hash over native char values.
@@ -972,7 +972,7 @@ pub(crate) unsafe extern "C" fn nat_rust_regexp_quote(
         let mut detail = 0;
         let status = unsafe { nat_rust_regexp_match_input(env, argument, native_exception, &mut detail) };
         let string = read_outcome(status, detail)? as *mut c_void;
-        let length = unsafe { nat_rust_string_length(string) };
+        let length = unsafe { crate::string_object::string_length_at(string) };
         let buffer = PatternBuffer::new(length, 2, 1)
             .or_else(|error| pattern_error(env, string, error, native_exception))?;
         let mut output = PatternOutput(buffer.start);
@@ -981,7 +981,7 @@ pub(crate) unsafe extern "C" fn nat_rust_regexp_quote(
         let mut offset = 0;
         while offset < length {
             let start = offset;
-            let bytes = unsafe { nat_rust_string_bytes(string).add(start) };
+            let bytes = unsafe { crate::string_object::string_bytes_address(string).add(start) };
             let first = unsafe { bytes.read() };
             let character = if ascii_bytes && first.is_ascii() {
                 offset = offset.wrapping_add(1);
@@ -1110,10 +1110,10 @@ unsafe extern "C" fn nat_rust_render_regexp(
     let outcome = (|| {
         let (pattern, compiled, options) = unsafe { ((*state).pattern, (*state).compiled, (*state).options) };
         let pattern = pattern.cast_mut();
-        let length = unsafe { nat_rust_string_length(pattern) };
+        let length = unsafe { crate::string_object::string_length_at(pattern) };
         let buffer = PatternBuffer::new(length, 4, 32)
             .or_else(|error| pattern_error(env, pattern, error, native_exception))?;
-        let bytes = unsafe { &*core::ptr::slice_from_raw_parts(nat_rust_string_bytes(pattern), length) };
+        let bytes = unsafe { &*core::ptr::slice_from_raw_parts(crate::string_object::string_bytes_address(pattern), length) };
         let ascii_compatible = unsafe { nat_rust_regexp_ascii_compatible(encoding) };
         let mut output = PatternOutput(buffer.start);
         if inspect {
@@ -1179,7 +1179,7 @@ fn search_region(
     if compiled.is_null() {
         return pattern_error(env, null_mut(), PatternError::Uninitialized, native_exception);
     }
-    let length = unsafe { nat_rust_string_length(string) };
+    let length = unsafe { crate::string_object::string_length_at(string) };
     if offset > length {
         return Ok(MISMATCH);
     }
@@ -1188,7 +1188,7 @@ fn search_region(
     let subject = PatternBuffer::new(length, 1, 1)
         .or_else(|error| pattern_error(env, pattern.cast_mut(), error, native_exception))?;
     unsafe {
-        memcpy(subject.start.cast(), nat_rust_string_bytes(string).cast(), length);
+        memcpy(subject.start.cast(), crate::string_object::string_bytes_address(string).cast(), length);
         subject.start.add(length).write(0);
     }
     let mut temporary = RegexpState::empty();
@@ -1224,7 +1224,7 @@ fn search_region(
 pub(crate) fn is_empty_pattern(env: *mut c_void, regexp: Value, native_exception: *mut c_void) -> RubyResult<bool> {
     check_initialized(env, regexp, native_exception)?;
     let state = unsafe { &*regexp_state_address(regexp.to_bits() as *const c_void) };
-    Ok(unsafe { nat_rust_string_length(state.pattern.cast_mut()) } == 0)
+    Ok(unsafe { crate::string_object::string_length_at(state.pattern.cast_mut()) } == 0)
 }
 
 // The fixed prefix of OnigRegion. Builds with capture history have
@@ -1380,8 +1380,6 @@ extern "C" {
     fn nat_rust_collect_array_element(
         array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
-    fn nat_rust_string_length(string: *mut c_void) -> usize;
     fn nat_rust_string_encoding(string: *mut c_void) -> *mut c_void;
     fn nat_rust_regexp_snapshot(
         pattern: *mut c_void, encoding: *mut c_void, native_exception: *mut c_void, payload: *mut u64,

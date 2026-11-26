@@ -31,6 +31,8 @@ namespace Rust {
 extern "C" Rust::Status nat_rust_next_string_element(Env *, StringObject *, Rust::StringIteration, size_t *, std::exception_ptr *, uint64_t *) noexcept;
 
 class StringObject : public Object {
+    friend struct ObjectLayout;
+
 public:
     enum class Chilled {
         None,

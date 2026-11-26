@@ -104,7 +104,6 @@ extern "C" {
     fn nat_rust_copy_match_region(region: *const c_void) -> *mut c_void;
     fn nat_rust_match_capture_count(matched: *const c_void) -> usize;
     pub(crate) fn nat_rust_match_subject(matched: *const c_void) -> *mut c_void;
-    fn nat_rust_string_length(string: *mut c_void) -> usize;
     fn nat_rust_match_capture_span(matched: *const c_void, index: usize, end: *mut isize) -> isize;
     fn nat_rust_match_inputs_equal(left: *const c_void, right: *const c_void) -> bool;
     fn nat_rust_match_hash_inputs(
@@ -549,7 +548,7 @@ pub(crate) fn surrounding_capture(
     let subject = unsafe { nat_rust_match_subject(matched) };
     let (start, length) = if after {
         let start = end as usize;
-        let size = unsafe { nat_rust_string_length(subject) };
+        let size = unsafe { crate::string_object::string_length_at(subject) };
         (start, size.wrapping_sub(start))
     } else {
         (0, begin as usize)

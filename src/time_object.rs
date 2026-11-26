@@ -12,8 +12,6 @@ use crate::{
 use core::ffi::{c_char, c_int, c_long, c_void, CStr};
 
 extern "C" {
-    fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
-    fn nat_rust_string_length(string: *mut c_void) -> usize;
 }
 
 const HOUR: i64 = 3600;
@@ -22,7 +20,7 @@ const DAY: i64 = 24 * HOUR;
 
 fn string_bytes(string: Value) -> (*const u8, usize) {
     let pointer = string.to_bits() as *mut c_void;
-    unsafe { (nat_rust_string_bytes(pointer), nat_rust_string_length(pointer)) }
+    unsafe { (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) }
 }
 
 fn byte_at(bytes: *const u8, length: usize, index: usize) -> u8 {
@@ -1062,8 +1060,6 @@ pub(crate) unsafe extern "C" fn nat_rust_time_format(
 fn date_strftime(env: *mut c_void, date: Value, args: crate::rust_call::CallArgs, ne: Ne) -> RubyResult<Value> {
     extern "C" {
         fn nat_rust_value_encoding(env: *mut c_void, value: Value) -> *mut c_void;
-        fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
-        fn nat_rust_string_length(string: *mut c_void) -> usize;
     }
     let format = args.get(0);
     if !unsafe { crate::object::is_string(format) } {
@@ -1086,7 +1082,7 @@ fn date_strftime(env: *mut c_void, date: Value, args: crate::rust_call::CallArgs
     time.yday = day(c"yday")?.wrapping_sub(1);
     let pointer = format.to_bits() as *mut c_void;
     let encoding = unsafe { nat_rust_value_encoding(env, format) };
-    format_time(&time, unsafe { nat_rust_string_bytes(pointer) }, unsafe { nat_rust_string_length(pointer) }, encoding, ne)
+    format_time(&time, unsafe { crate::string_object::string_bytes_address(pointer) }, unsafe { crate::string_object::string_length_at(pointer) }, encoding, ne)
 }
 
 crate::rust_call::rust_call!(nat_rust_date_strftime, date_strftime);

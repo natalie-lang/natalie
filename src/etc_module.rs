@@ -43,7 +43,6 @@ extern "C" {
     fn strlen(text: *const c_char) -> usize;
     fn nat_rust_env_errno(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_undump_utf8_encoding() -> *mut c_void;
-    fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
     #[cfg(target_os = "macos")]
     fn __error() -> *mut c_int;
     #[cfg(not(target_os = "macos"))]
@@ -84,7 +83,7 @@ fn string_argument(env: *mut c_void, value: Value, ne: *mut c_void) -> RubyResul
     if !unsafe { crate::object::is_string(value) } {
         crate::implicit_conversion_error(env, value, c"String", ne)?;
     }
-    Ok(unsafe { nat_rust_string_bytes(value.to_bits() as *mut c_void) }.cast())
+    Ok(unsafe { crate::string_object::string_bytes_address(value.to_bits() as *mut c_void) }.cast())
 }
 
 fn build(env: *mut c_void, etc: Value, class: &core::ffi::CStr, fields: &[(&core::ffi::CStr, Value)], ne: *mut c_void) -> RubyResult<Value> {

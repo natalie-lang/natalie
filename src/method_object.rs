@@ -140,8 +140,6 @@ extern "C" {
     fn nat_rust_method_line(method: *const c_void) -> usize;
     fn nat_rust_method_body_owner(method: *mut c_void, is_class: *mut bool, is_singleton: *mut bool) -> *mut c_void;
     fn nat_rust_unbound_method_create(module: Value, method: *const c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
-    fn nat_rust_string_length(string: *mut c_void) -> usize;
 }
 
 fn method_text(method: *const c_void, kind: u8, ne: *mut c_void) -> crate::RubyResult<Value> {
@@ -166,7 +164,7 @@ fn joined(env: *mut c_void, parts: &[Value], ne: *mut c_void) -> crate::RubyResu
 crate::rust_method::rust_method!(nat_rust_method_object_hash, |_, method, _, _, _, ne| {
     let name = method_text(parts(method).method, METHOD_ORIGINAL_NAME, ne)?;
     let pointer = name.to_bits() as *mut c_void;
-    let digest = unsafe { crate::kernel_module::djb2(nat_rust_string_bytes(pointer), nat_rust_string_length(pointer)) };
+    let digest = unsafe { crate::kernel_module::djb2(crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) };
     Ok(Value::from_fixnum(digest as i64))
 });
 crate::rust_method::rust_method!(nat_rust_method_object_source_location, |_, method, _, _, _, ne| {

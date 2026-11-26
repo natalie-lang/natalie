@@ -680,8 +680,6 @@ pub mod ext {
     };
 
     extern "C" {
-        fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
-        fn nat_rust_string_length(string: *mut c_void) -> usize;
         fn nat_rust_undump_utf8_encoding() -> *mut c_void;
         fn strlen(text: *const c_char) -> usize;
         fn nat_rust_native_data_class(env: *mut c_void, klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
@@ -697,7 +695,7 @@ pub mod ext {
     /// The bytes of a String value, which stay valid until the string changes.
     pub fn string_bytes(string: Value) -> (*const u8, usize) {
         let pointer = string.to_bits() as *mut c_void;
-        unsafe { (nat_rust_string_bytes(pointer), nat_rust_string_length(pointer)) }
+        unsafe { (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) }
     }
 
     /// A new UTF-8 String copied from a NUL-terminated C string.

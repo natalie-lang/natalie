@@ -587,6 +587,10 @@ public:
      */
     const char *c_str() const { return m_str ? m_str : ""; }
 
+    // Natalie's Rust runtime reads the byte pointer and length directly.
+    static constexpr size_t bytes_offset() { return offsetof(String, m_str); }
+    static constexpr size_t length_offset() { return offsetof(String, m_length); }
+
     /**
      * Returns the number of bytes in the String.
      *

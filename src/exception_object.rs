@@ -586,8 +586,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_string_length(string: *mut c_void) -> usize;
-    fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
 }
 
 fn class_name(exception: Value, native_exception: *mut c_void) -> RubyResult<(Value, ExceptionClassName)> {
@@ -607,7 +605,7 @@ fn expect_string(env: *mut c_void, value: Value, native_exception: *mut c_void) 
 // Returns the byte length and whether the string contains a newline.
 fn scan_string(string: Value) -> (usize, bool) {
     let pointer = string.to_bits() as *mut c_void;
-    let (bytes, length) = unsafe { (nat_rust_string_bytes(pointer), nat_rust_string_length(pointer)) };
+    let (bytes, length) = unsafe { (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) };
     let mut index = 0;
     while index < length {
         if unsafe { bytes.wrapping_add(index).read() } == b'\n' {

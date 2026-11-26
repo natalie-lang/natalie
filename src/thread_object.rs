@@ -45,8 +45,6 @@ extern "C" {
     fn nat_rust_thread_attributes(thread: Value) -> *mut ThreadAttributes;
     fn nat_rust_thread_status(thread: Value) -> u8;
     fn nat_rust_thread_storage(thread: Value, create: bool) -> *mut c_void;
-    fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
-    fn nat_rust_string_length(string: *mut c_void) -> usize;
     fn strlen(text: *const c_char) -> usize;
     fn pthread_self() -> usize;
     fn pthread_getschedparam(thread: usize, policy: *mut c_int, param: *mut SchedParam) -> c_int;
@@ -141,8 +139,8 @@ fn set_name(env: *mut c_void, thread: Value, name: Value, ne: Ne) -> RubyResult<
         return Ok(name);
     }
     let string = coerce_value(env, name, ValueConversion::String, ne)?;
-    let bytes = unsafe { nat_rust_string_bytes(string.to_bits() as *mut c_void) };
-    let length = unsafe { nat_rust_string_length(string.to_bits() as *mut c_void) };
+    let bytes = unsafe { crate::string_object::string_bytes_address(string.to_bits() as *mut c_void) };
+    let length = unsafe { crate::string_object::string_length_at(string.to_bits() as *mut c_void) };
     if unsafe { strlen(bytes.cast()) } != length {
         return integer_error(env, c"ArgumentError", c"string contains null byte", ne);
     }

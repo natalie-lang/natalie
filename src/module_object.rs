@@ -2236,8 +2236,6 @@ crate::rust_method::rust_method!(nat_rust_main_include, |env, main, args, _, _, 
 
 extern "C" {
     fn nat_rust_value_encoding(env: *mut c_void, value: Value) -> *mut c_void;
-    fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
-    fn nat_rust_string_length(string: *mut c_void) -> usize;
 }
 
 fn query_constant(env: *mut c_void, receiver: Value, name: Value, inherit: bool, defined_only: bool, ne: *mut c_void) -> RubyResult<Value> {
@@ -2248,10 +2246,10 @@ fn query_constant(env: *mut c_void, receiver: Value, name: Value, inherit: bool,
     // Callbacks during lookup may mutate the caller's string, so walk a private copy.
     let source_pointer = source.to_bits() as *mut c_void;
     let text = unsafe {
-        crate::string_object::string_from_bytes(nat_rust_string_bytes(source_pointer), nat_rust_string_length(source_pointer), nat_rust_value_encoding(env, source), ne)
+        crate::string_object::string_from_bytes(crate::string_object::string_bytes_address(source_pointer), crate::string_object::string_length_at(source_pointer), nat_rust_value_encoding(env, source), ne)
     }?;
     let pointer = text.to_bits() as *mut c_void;
-    let (bytes, length) = unsafe { (nat_rust_string_bytes(pointer), nat_rust_string_length(pointer)) };
+    let (bytes, length) = unsafe { (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) };
     let object = crate::top_level_constant(env, c"Object", ne)?;
     let basic_object = crate::top_level_constant(env, c"BasicObject", ne)?;
     let result = module_outcome(|p| unsafe {

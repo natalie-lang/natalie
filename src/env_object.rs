@@ -18,8 +18,6 @@ extern "C" {
     fn setenv(name: *const c_char, value: *const c_char, overwrite: c_int) -> c_int;
     fn unsetenv(name: *const c_char) -> c_int;
     fn strlen(text: *const c_char) -> usize;
-    fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
-    fn nat_rust_string_length(string: *mut c_void) -> usize;
     fn nat_rust_collect_array_element(array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_env_string(bytes: *const u8, length: usize, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_env_errno(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
@@ -35,7 +33,7 @@ fn create_string(bytes: *const u8, length: usize, native_exception: *mut c_void)
 fn c_string(env: *mut c_void, value: Value, kind: &[u8], native_exception: *mut c_void) -> RubyResult<(Value, Bytes)> {
     let string = coerce_value(env, value, ValueConversion::String, native_exception)?;
     let pointer = string.to_bits() as *mut c_void;
-    let (bytes, length) = unsafe { (nat_rust_string_bytes(pointer), nat_rust_string_length(pointer)) };
+    let (bytes, length) = unsafe { (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) };
     let mut copy = Bytes::new();
     let mut index = 0;
     while index < length {

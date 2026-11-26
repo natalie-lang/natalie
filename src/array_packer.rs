@@ -159,8 +159,6 @@ fn next_token(directives: &mut Directives) -> Option<PackToken> {
 
 
 extern "C" {
-    fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
-    fn nat_rust_string_length(string: *mut c_void) -> usize;
     fn nat_rust_bignum_words(value: Value, count: *mut usize, negative: *mut bool) -> *const u32;
     fn nat_rust_collect_array_element(array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     pub(crate) fn nat_rust_unknown_pack_directive(
@@ -609,7 +607,7 @@ impl Packer {
         let (bytes, length) = match string {
             Some(string) => {
                 let pointer = string.to_bits() as *mut c_void;
-                unsafe { (nat_rust_string_bytes(pointer), nat_rust_string_length(pointer)) }
+                unsafe { (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) }
             }
             None => (b"".as_ptr(), 0),
         };
@@ -772,13 +770,13 @@ pub(crate) unsafe extern "C" fn nat_rust_array_pack(
             associates: Value::NIL,
             native_exception,
         };
-        let (existing, existing_length) = unsafe { (nat_rust_string_bytes(buffer), nat_rust_string_length(buffer)) };
+        let (existing, existing_length) = unsafe { (crate::string_object::string_bytes_address(buffer), crate::string_object::string_length_at(buffer)) };
         let mut offset = 0;
         while offset < existing_length {
             packer.output.push(unsafe { existing.wrapping_add(offset).read() });
             offset = offset.wrapping_add(1);
         }
-        let mut parser = unsafe { Directives::new(nat_rust_string_bytes(directives), nat_rust_string_length(directives)) };
+        let mut parser = unsafe { Directives::new(crate::string_object::string_bytes_address(directives), crate::string_object::string_length_at(directives)) };
         while let Some(token) = parser.next_token() {
             packer.pack_token(directives, &token)?;
         }
@@ -803,7 +801,7 @@ crate::rust_method::rust_method!(nat_rust_array_pack_method, |env, array, args, 
     if !unsafe { crate::object::is_string(directives) } {
         directives = crate::value::coerce_value(env, directives, crate::value::ValueConversion::String, ne)?;
     }
-    if unsafe { nat_rust_string_length(directives.to_bits() as *mut c_void) } == 0 {
+    if unsafe { crate::string_object::string_length_at(directives.to_bits() as *mut c_void) } == 0 {
         return string_from_bytes(b"".as_ptr(), 0, unsafe { nat_rust_ascii_encoding() }, ne);
     }
     let buffer = match keywords.get(0) {

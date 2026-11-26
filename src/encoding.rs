@@ -859,8 +859,6 @@ pub(crate) unsafe extern "C" fn nat_rust_encoding_expected_byte_count(
 }
 
 extern "C" {
-    fn nat_rust_string_bytes(string: *mut core::ffi::c_void) -> *const u8;
-    fn nat_rust_string_length(string: *mut core::ffi::c_void) -> usize;
     fn nat_rust_string_encoding(string: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
     fn nat_rust_encoding_number(encoding: *const core::ffi::c_void) -> usize;
 }
@@ -877,8 +875,8 @@ struct StringBytes {
 unsafe fn string_bytes(string: *mut core::ffi::c_void) -> StringBytes {
     unsafe {
         StringBytes {
-            bytes: nat_rust_string_bytes(string),
-            length: nat_rust_string_length(string),
+            bytes: crate::string_object::string_bytes_address(string),
+            length: crate::string_object::string_length_at(string),
             encoding: nat_rust_encoding_number(nat_rust_string_encoding(string)),
         }
     }
@@ -975,10 +973,10 @@ pub(crate) unsafe fn compatible_string_encodings(
 ) -> *mut core::ffi::c_void {
     use crate::string_object::nat_rust_string_ascii_only as ascii_only;
     let (first_encoding, second_encoding) = unsafe { (nat_rust_string_encoding(first), nat_rust_string_encoding(second)) };
-    if first_encoding == second_encoding || unsafe { nat_rust_string_length(second) } == 0 {
+    if first_encoding == second_encoding || unsafe { crate::string_object::string_length_at(second) } == 0 {
         return first_encoding;
     }
-    if unsafe { nat_rust_string_length(first) } == 0 {
+    if unsafe { crate::string_object::string_length_at(first) } == 0 {
         return if is_ascii_compatible(encoding_number(first_encoding)) && unsafe { ascii_only(second) } {
             first_encoding
         } else {
@@ -1032,7 +1030,7 @@ pub(crate) unsafe extern "C" fn nat_rust_compatible_value_encodings(
     if first_string && second_string {
         return as_value(unsafe { compatible_string_encodings(pointer(first), pointer(second)) });
     }
-    if second_string && unsafe { nat_rust_string_length(pointer(second)) } == 0 {
+    if second_string && unsafe { crate::string_object::string_length_at(pointer(second)) } == 0 {
         return as_value(first_encoding);
     }
     if !is_ascii_compatible(encoding_number(first_encoding)) || !is_ascii_compatible(encoding_number(second_encoding)) {
@@ -1267,8 +1265,6 @@ mod methods {
         fn nat_rust_encoding_default(kind: u8) -> *mut c_void;
         fn nat_rust_encoding_set_default(kind: u8, encoding: *mut c_void);
         fn nl_langinfo(item: core::ffi::c_int) -> *const c_char;
-        fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
-        fn nat_rust_string_length(string: *mut c_void) -> usize;
         fn strlen(text: *const c_char) -> usize;
     }
 
@@ -1394,7 +1390,7 @@ mod methods {
         }
         let text = crate::value::coerce_value(env, name, crate::value::ValueConversion::String, ne)?;
         let pointer = text.to_bits() as *mut c_void;
-        let (bytes, length) = unsafe { (nat_rust_string_bytes(pointer), nat_rust_string_length(pointer)) };
+        let (bytes, length) = unsafe { (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) };
         let specials: [(&CStr, u8); 4] =
             [(c"internal", INTERNAL), (c"external", EXTERNAL), (c"locale", LOCALE), (c"filesystem", FILESYSTEM)];
         let mut special = 0;

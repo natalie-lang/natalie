@@ -56,8 +56,6 @@ extern "C" {
     #[cfg_attr(target_os = "macos", link_name = "__error")]
     #[cfg_attr(not(target_os = "macos"), link_name = "__errno_location")]
     fn errno_location() -> *mut c_int;
-    fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
-    fn nat_rust_string_length(string: *mut c_void) -> usize;
     fn nat_rust_io_buffer_source_is_string(source: *mut c_void) -> bool;
     fn nat_rust_env_errno(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn abort() -> !;
@@ -65,7 +63,7 @@ extern "C" {
 
 fn string_span(string: Value) -> (*const u8, usize) {
     let pointer = string.to_bits() as *mut c_void;
-    unsafe { (nat_rust_string_bytes(pointer), nat_rust_string_length(pointer)) }
+    unsafe { (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) }
 }
 
 fn page_size() -> usize {
@@ -109,7 +107,7 @@ fn release(state: &mut BufferState) {
 
 fn source_span(source: *mut c_void) -> Option<(*const u8, usize)> {
     if unsafe { nat_rust_io_buffer_source_is_string(source) } {
-        return Some(unsafe { (nat_rust_string_bytes(source), nat_rust_string_length(source)) });
+        return Some(unsafe { (crate::string_object::string_bytes_address(source), crate::string_object::string_length_at(source)) });
     }
     let parent = state_of(Value::from_bits(source as u64));
     if parent.base.is_null() {
@@ -422,8 +420,8 @@ unsafe fn buffer_string(env: *mut c_void, receiver: Value, args: MethodArgs, _: 
 fn attach_string(buffer: Value, string: Value, flags: u32) {
     let state = state_of(buffer);
     let pointer = string.to_bits() as *mut c_void;
-    state.base = unsafe { nat_rust_string_bytes(pointer) } as *mut u8;
-    state.size = unsafe { nat_rust_string_length(pointer) };
+    state.base = unsafe { crate::string_object::string_bytes_address(pointer) } as *mut u8;
+    state.size = unsafe { crate::string_object::string_length_at(pointer) };
     state.flags = flags;
     state.source = pointer;
 }

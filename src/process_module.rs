@@ -21,8 +21,6 @@ extern "C" {
         pid: *mut c_int, file: *const c_char, actions: *const c_void, attributes: *const c_void,
         argv: *const *const c_char, envp: *const *const c_char,
     ) -> c_int;
-    fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
-    fn nat_rust_string_length(string: *mut c_void) -> usize;
     fn nat_rust_collect_array_element(array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_raise_errno_code(env: *mut c_void, code: c_int, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
@@ -43,7 +41,7 @@ fn raise_errno(env: *mut c_void, code: c_int, native_exception: *mut c_void) -> 
 
 fn string_bytes(string: Value) -> (*const u8, usize) {
     let pointer = string.to_bits() as *mut c_void;
-    unsafe { (nat_rust_string_bytes(pointer), nat_rust_string_length(pointer)) }
+    unsafe { (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) }
 }
 
 fn contains(bytes: *const u8, length: usize, wanted: u8) -> bool {
