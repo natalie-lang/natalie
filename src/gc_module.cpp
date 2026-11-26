@@ -1,23 +1,8 @@
-#include "natalie/gc_module.hpp"
+#include "natalie.hpp"
 #include "natalie/args.hpp"
 #include "natalie/rust_runtime.hpp"
 
 namespace Natalie {
-
-bool GCModule::disable() {
-    return !Heap::the().gc_disable();
-}
-
-bool GCModule::enable() {
-    return !Heap::the().gc_enable();
-}
-
-Value GCModule::dump() {
-    Heap::the().dump();
-    return Value::nil();
-}
-
-extern "C" Rust::Status nat_rust_gc_start(Env *, const Args *, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_gc_validate_start(Env *env, const Args *args, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
@@ -39,12 +24,16 @@ extern "C" Rust::Status nat_rust_gc_collect_explicit(std::exception_ptr *native_
         native_exception, payload);
 }
 
-Value GCModule::start(Env *env, Args &&args) {
-    std::exception_ptr native_exception;
-    uint64_t payload = NIL_VALUE;
-    auto status = nat_rust_gc_start(env, &args, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    return Value::nil();
+extern "C" bool nat_rust_heap_set_enabled(bool enabled) noexcept {
+    return enabled ? Heap::the().gc_enable() : Heap::the().gc_disable();
+}
+
+extern "C" void nat_rust_heap_dump() noexcept {
+    Heap::the().dump();
+}
+
+extern "C" size_t nat_rust_heap_total_allocations() noexcept {
+    return Heap::the().total_allocations();
 }
 
 }

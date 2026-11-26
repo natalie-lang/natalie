@@ -70,3 +70,6 @@ pub(crate) unsafe extern "C" fn nat_rust_signal_name(
 ) -> Status {
     unsafe { write_value_outcome(signal_name(env, signal, native_exception), payload) }
 }
+
+crate::rust_method::rust_method!(nat_rust_signal_list_method, |env, _, _, _, _, ne| signal_list(env, ne));
+crate::rust_method::rust_method!(nat_rust_signal_signame, |env, _, args, _, _, ne| signal_name(env, args.get(0), ne));

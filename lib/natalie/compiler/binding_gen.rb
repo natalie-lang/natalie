@@ -734,11 +734,11 @@ gen.rust_binding('Float', 'to_s', 'nat_rust_float_to_s', argc: 0, aliases: ['ins
 gen.rust_binding('Float', 'truncate', 'nat_rust_float_truncate', argc: 0..1)
 gen.rust_binding('Float', 'zero?', 'nat_rust_float_zero_p', argc: 0)
 
-gen.static_binding_as_class_method('GC', 'enable', 'GCModule', 'enable', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('GC', 'disable', 'GCModule', 'disable', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('GC', 'dump', 'GCModule', 'dump', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('GC', 'print_stats', 'GCModule', 'print_stats', argc: 0, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('GC', 'start', 'GCModule', 'start', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
+gen.rust_binding('GC', 'enable', 'nat_rust_gc_enable', argc: 0, ruby_method_type: :class)
+gen.rust_binding('GC', 'disable', 'nat_rust_gc_disable', argc: 0, ruby_method_type: :class)
+gen.rust_binding('GC', 'dump', 'nat_rust_gc_dump', argc: 0, ruby_method_type: :class)
+gen.rust_binding('GC', 'print_stats', 'nat_rust_gc_print_stats', argc: 0, ruby_method_type: :class)
+gen.rust_binding('GC', 'start', 'nat_rust_gc_start_method', argc: :any, ruby_method_type: :class)
 
 gen.static_binding_as_class_method('Hash', '[]', 'HashObject', 'square_new', argc: :any, pass_env: true, pass_block: false, pass_klass: true, return_type: :Value)
 gen.static_binding_as_class_method('Hash', 'ruby2_keywords_hash?', 'HashObject', 'is_ruby2_keywords_hash', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
@@ -1223,8 +1223,8 @@ gen.rust_binding('Regexp', 'options', 'nat_rust_regexp_options_method', argc: 0)
 gen.rust_binding('Regexp', 'source', 'nat_rust_regexp_source_method', argc: 0)
 gen.rust_binding('Regexp', 'to_s', 'nat_rust_regexp_to_s', argc: 0)
 
-gen.module_function_binding('Signal', 'list', 'SignalModule', 'list', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
-gen.module_function_binding('Signal', 'signame', 'SignalModule', 'signame', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
+gen.rust_binding('Signal', 'list', 'nat_rust_signal_list_method', argc: 0, module_function: true, visibility: :private)
+gen.rust_binding('Signal', 'signame', 'nat_rust_signal_signame', argc: 1, module_function: true, visibility: :private)
 
 gen.rust_binding('String', '*', 'nat_rust_string_mul', argc: 1)
 gen.rust_binding('String', '+', 'nat_rust_string_add', argc: 1)

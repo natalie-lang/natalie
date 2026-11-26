@@ -1,4 +1,4 @@
-use crate::Status;
+use crate::{Status, Value};
 use core::{
     ffi::{c_int, c_void},
     mem::size_of,
@@ -1104,3 +1104,27 @@ impl Drop for GcLock {
         unsafe { nat_rust_gc_unlock() };
     }
 }
+
+extern "C" {
+    fn nat_rust_heap_set_enabled(enabled: bool) -> bool;
+    fn nat_rust_heap_dump();
+    fn nat_rust_heap_total_allocations() -> usize;
+    fn printf(format: *const core::ffi::c_char, ...) -> core::ffi::c_int;
+}
+
+crate::rust_method::rust_method!(nat_rust_gc_enable, |_, _, _, _, _, _| Ok(Value::from_bool(!unsafe { nat_rust_heap_set_enabled(true) })));
+crate::rust_method::rust_method!(nat_rust_gc_disable, |_, _, _, _, _, _| Ok(Value::from_bool(!unsafe { nat_rust_heap_set_enabled(false) })));
+crate::rust_method::rust_method!(nat_rust_gc_dump, |_, _, _, _, _, _| {
+    unsafe { nat_rust_heap_dump() };
+    Ok(Value::NIL)
+});
+crate::rust_method::rust_method!(nat_rust_gc_print_stats, |_, _, _, _, _, _| {
+    unsafe { printf(c"allocations: %zu\n".as_ptr(), nat_rust_heap_total_allocations()) };
+    Ok(Value::from_bool(true))
+});
+crate::rust_method::rust_method!(nat_rust_gc_start_method, |env, _, args, _, _, ne| {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_gc_start(env, args.frame(), ne, &mut detail) };
+    crate::read_outcome(status, detail)?;
+    Ok(Value::NIL)
+});
