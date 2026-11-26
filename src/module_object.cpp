@@ -1618,4 +1618,8 @@ void ModuleObject::visit_children(Visitor &visitor) const {
     }
 }
 
+extern "C" Rust::Status nat_rust_module_inspect_string(ModuleObject *module, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(StringObject::create(module->inspect_module())); }, native_exception, payload);
+}
+
 }

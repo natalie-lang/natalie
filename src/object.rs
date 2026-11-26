@@ -30,7 +30,7 @@ const COLLECTED: c_int = 0;
 // Object type discriminants checked in object.cpp.
 pub(crate) const ARRAY: c_int = 1;
 const BIGINT: c_int = 2;
-const CLASS: c_int = 4;
+pub(crate) const CLASS: c_int = 4;
 pub(crate) const EXCEPTION: c_int = 12;
 pub(crate) const ARITHMETIC_SEQUENCE: c_int = 10;
 pub(crate) const FLOAT: c_int = 17;
@@ -923,3 +923,7 @@ crate::rust_method::rust_method!(nat_rust_class_new_instance, |env, class, args,
     let status = unsafe { nat_rust_object_new(env, class, args.frame().cast_mut(), block, ne, &mut detail) };
     crate::read_value_outcome(status, detail)
 });
+
+pub(crate) fn real_class(value: Value) -> Value {
+    Value::from_bits(class_of(value, unsafe { heap_data(value).as_ref() }) as u64)
+}

@@ -1429,3 +1429,89 @@ crate::rust_method::rust_method!(nat_rust_basic_object_equal_p, |_, object, args
     let status = unsafe { nat_rust_catch_tags_equal(object, args.get(0), ne, &mut detail) };
     Ok(Value::from_bool(crate::read_outcome(status, detail)? != 0))
 });
+
+fn hex_text(number: u64, ne: *mut c_void) -> RubyResult<Value> {
+    let mut digits = [0u8; 16];
+    let mut count: usize = 0;
+    let mut rest = number;
+    loop {
+        if let Some(slot) = digits.get_mut(count) {
+            *slot = *b"0123456789abcdef".get((rest & 0xf) as usize).unwrap_or(&b'0');
+        }
+        count = count.wrapping_add(1);
+        rest >>= 4;
+        if rest == 0 {
+            break;
+        }
+    }
+    let mut text = crate::byte_buffer::Bytes::new();
+    text.push(b'0');
+    text.push(b'x');
+    while count > 0 {
+        count = count.wrapping_sub(1);
+        text.push(digits.get(count).copied().unwrap_or(b'0'));
+    }
+    crate::string_object::string_from_bytes(text.data, text.length, unsafe { crate::string_object::nat_rust_ascii_encoding() }, ne)
+}
+
+fn default_inspect(env: *mut c_void, object: Value, ne: *mut c_void) -> RubyResult<Value> {
+    extern "C" {
+        fn nat_rust_module_inspect_string(module: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    }
+    let object_type = unsafe { crate::object::nat_rust_value_type(object) };
+    if object_type == crate::object::MODULE || object_type == crate::object::CLASS {
+        let name = crate::send_with_arguments(env, object, c"name", &[], ne)?;
+        if !name.is_nil() {
+            return Ok(name);
+        }
+    }
+    let mut detail = 0;
+    let status = unsafe { nat_rust_module_inspect_string(crate::object::real_class(object), ne, &mut detail) };
+    let class_name = crate::read_value_outcome(status, detail)?;
+    let text = crate::format_start(c"#<", ne)?;
+    crate::send_with_arguments(env, text, c"<<", &[class_name], ne)?;
+    crate::send_with_arguments(env, text, c"<<", &[crate::format_start(c":", ne)?], ne)?;
+    crate::send_with_arguments(env, text, c"<<", &[hex_text(object.to_bits(), ne)?], ne)?;
+    crate::send_with_arguments(env, text, c"<<", &[crate::format_start(c">", ne)?], ne)?;
+    Ok(text)
+}
+
+fn djb2(bytes: *const u8, length: usize) -> u32 {
+    let mut hash: u64 = 5381;
+    let mut index = 0;
+    while index < length {
+        let byte = unsafe { bytes.add(index).read() } as i8 as i64 as u64;
+        hash = (hash << 5).wrapping_add(hash).wrapping_add(byte);
+        index = index.wrapping_add(1);
+    }
+    hash as u32
+}
+
+crate::rust_method::rust_method!(nat_rust_kernel_object_id, |_, object, _, _, _, ne| {
+    let bits = object.to_bits() as i64;
+    crate::integer_methods::box_integer_magnitude(bits.unsigned_abs(), bits < 0, ne)
+});
+crate::rust_method::rust_method!(nat_rust_kernel_is_a, |env, object, args, _, _, ne| {
+    let module = args.get(0);
+    let module_type = unsafe { crate::object::nat_rust_value_type(module) };
+    if module_type != crate::object::MODULE && module_type != crate::object::CLASS {
+        return crate::integer_methods::integer_error(env, c"TypeError", c"class or module required", ne);
+    }
+    Ok(Value::from_bool(unsafe { crate::object::nat_rust_value_is_a(object, module) }))
+});
+crate::rust_method::rust_method!(nat_rust_kernel_inspect, |env, object, _, _, _, ne| default_inspect(env, object, ne));
+crate::rust_method::rust_method!(nat_rust_kernel_hash, |env, object, _, _, _, ne| {
+    extern "C" {
+        fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
+        fn nat_rust_string_length(string: *mut c_void) -> usize;
+    }
+    use crate::object::{nat_rust_value_type, INTEGER, STRING, SYMBOL};
+    let text = match unsafe { nat_rust_value_type(object) } {
+        INTEGER | SYMBOL => crate::send_with_arguments(env, object, c"to_s", &[], ne)?,
+        STRING => object,
+        _ => crate::send_with_arguments(env, object, c"inspect", &[], ne)?,
+    };
+    let pointer = text.to_bits() as *mut c_void;
+    let digest = unsafe { djb2(nat_rust_string_bytes(pointer), nat_rust_string_length(pointer)) };
+    Ok(Value::from_fixnum(digest as i64))
+});

@@ -37,7 +37,6 @@ public:
     static Value define_singleton_method(Env *env, Value self, Value name, Optional<Value> arg_block, Block *block);
     static Rust::Status define_singleton_method_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value dup(Env *env, Value self);
-    static Value hash(Env *env, Value self);
     static Value inspect(Env *env, Value self);
     static bool is_a(Env *env, Value self, Value module);
     static Value method(Env *env, Value self, Value name);

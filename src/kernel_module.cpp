@@ -388,24 +388,6 @@ Value KernelModule::dup(Env *env, Value self) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Value KernelModule::hash(Env *env, Value self) {
-    switch (self.type()) {
-    case Object::Type::Integer:
-        return Value::integer(HashKeyHandler<TM::String>::hash(self.integer().to_string()));
-    // NOTE: string "foo" and symbol :foo will get the same hash.
-    // That's probably ok, but maybe worth revisiting.
-    case Object::Type::String:
-        return Value::integer(HashKeyHandler<TM::String>::hash(self.as_string()->string()));
-    case Object::Type::Symbol:
-        return Value::integer(HashKeyHandler<TM::String>::hash(self.as_symbol()->string()));
-    default: {
-        StringObject *inspected = self.send(env, "inspect"_s).as_string();
-        nat_int_t hash_value = HashKeyHandler<TM::String>::hash(inspected->string());
-        return Value::integer(hash_value);
-    }
-    }
-}
-
 Value KernelModule::inspect(Env *env, Value value) {
     if (value.is_module() && value.as_module()->name())
         return StringObject::create(value.as_module()->name().value());
