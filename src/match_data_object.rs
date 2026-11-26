@@ -6,105 +6,214 @@ use crate::{
     append_hash, box_hash, nat_rust_visit_cell, read_outcome, read_value_outcome,
     nat_rust_string_append_parts, nat_rust_string_create,
     string_object::{byte_character_index, byte_character_span, byte_span_character_count, coerce_string_index, copy_string_span, range_endpoints},
-    write_outcome, write_value_outcome, Block, RubyResult, Status, Value,
+    write_value_outcome, Block, RubyResult, Status, Value,
 };
 use core::ffi::{c_char, c_int, c_void};
 use core::ptr::null_mut;
 
-// Keep the size and alignment in sync with MatchDataObject::m_data.
+// A MatchData is an object header followed by this state. Rust lays the
+// object out itself; there's no C++ class. The state owns the region.
 #[repr(C)]
 struct MatchDataState {
-    region: *mut c_void,
+    region: *mut OnigRegion,
     subject: *mut c_void,
     regexp: *mut c_void,
 }
 
-const _: () = assert!(core::mem::size_of::<MatchDataState>() == 24);
-const _: () = assert!(core::mem::align_of::<MatchDataState>() == 8);
+// The leading fields of Onigmo's OnigRegion.
+#[repr(C)]
+struct OnigRegion {
+    allocated: c_int,
+    num_regs: c_int,
+    beg: *mut isize,
+    end: *mut isize,
+}
 
-impl Drop for MatchDataState {
-    fn drop(&mut self) {
-        if !self.region.is_null() {
-            unsafe { onig_region_free(self.region, 1) };
+const MATCH_DATA_OFFSET: usize = 48;
+const MATCH_DATA_SIZE: usize = MATCH_DATA_OFFSET + core::mem::size_of::<MatchDataState>();
+const MATCH_DATA: c_int = 22;
+
+fn state_of(matched: *const c_void) -> *mut MatchDataState {
+    matched.cast::<u8>().wrapping_add(MATCH_DATA_OFFSET).cast_mut().cast()
+}
+
+fn allocate_match_data(klass: *mut c_void, state: MatchDataState, ne: *mut c_void) -> RubyResult<Value> {
+    let cell = match crate::object::allocate_object(klass, MATCH_DATA, MATCH_DATA_SIZE, ne) {
+        Ok(cell) => cell,
+        Err(error) => {
+            if !state.region.is_null() {
+                unsafe { onig_region_free(state.region.cast(), 1) };
+            }
+            return Err(error);
         }
-    }
+    };
+    unsafe { state_of(cell.cast()).write(state) };
+    Ok(Value::from_bits(cell as u64))
 }
 
+/// MatchData.allocate.
+///
 /// # Safety
 ///
-/// The caller supplies fresh or empty inline storage and transfers ownership
-/// of a non-null region. The subject and regexp are traced as Ruby cells.
+/// `klass` must be a live class and the outcome slots writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_init_match_data(
-    state: *mut MatchDataState, region: *mut c_void, subject: *mut c_void, regexp: *mut c_void,
-) {
-    unsafe { state.write(MatchDataState { region, subject, regexp }) };
+unsafe extern "C" fn nat_rust_construct_match_data(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let state = MatchDataState { region: null_mut(), subject: null_mut(), regexp: null_mut() };
+    unsafe { write_value_outcome(allocate_match_data(klass.to_bits() as *mut c_void, state, native_exception), payload) }
 }
 
+/// A new MatchData that takes ownership of `region`. The subject is a frozen
+/// string the caller won't change.
+///
 /// # Safety
 ///
-/// The destination is fresh storage and the source remains live.
+/// The region, subject, and regexp must be live and the outcome slots
+/// writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_clone_match_data(destination: *mut MatchDataState, source: *const MatchDataState) -> bool {
-    let source = unsafe { &*source };
-    let mut region = null_mut();
-    if !source.region.is_null() {
-        region = unsafe { nat_rust_copy_match_region(source.region) };
-        if region.is_null() {
-            return false;
-        }
-    }
-    unsafe { nat_rust_init_match_data(destination, region, source.subject, source.regexp) };
-    true
-}
-
-#[no_mangle]
-unsafe extern "C" fn nat_rust_drop_match_data(state: *mut MatchDataState) {
-    unsafe { state.drop_in_place() };
-}
-
-#[no_mangle]
-unsafe extern "C" fn nat_rust_match_data_region(state: *const MatchDataState) -> *mut c_void {
-    unsafe { (*state).region }
-}
-
-#[no_mangle]
-unsafe extern "C" fn nat_rust_match_data_subject(state: *const MatchDataState) -> *mut c_void {
-    unsafe { (*state).subject }
-}
-
-#[no_mangle]
-unsafe extern "C" fn nat_rust_match_data_regexp(state: *const MatchDataState) -> *mut c_void {
-    unsafe { (*state).regexp }
-}
-
-/// # Safety
-///
-/// The visitor may trace the cells in the live state and write the outcome.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_trace_match_data(
-    state: *const MatchDataState, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+unsafe extern "C" fn nat_rust_new_match_data(
+    region: *mut c_void, subject: *mut c_void, regexp: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
-    let state = unsafe { &*state };
+    let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::MatchData) };
+    let state = MatchDataState { region: region.cast(), subject, regexp };
+    unsafe { write_value_outcome(allocate_match_data(klass, state, native_exception), payload) }
+}
+
+/// A copy of a MatchData with its own region, for dup and clone.
+///
+/// # Safety
+///
+/// `source` must be a live MatchData and the outcome slots writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_copy_match_data(env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
     let outcome = (|| {
-        for child in &[state.subject, state.regexp] {
-            if !child.is_null() {
-                let mut detail = 0;
-                let status = unsafe { nat_rust_visit_cell(visitor, *child, native_exception, &mut detail) };
-                read_outcome(status, detail)?;
+        let original = unsafe { &*state_of(match_pointer(source)) };
+        let mut region = null_mut();
+        if !original.region.is_null() {
+            region = unsafe { nat_rust_copy_match_region(original.region.cast()) };
+            if region.is_null() {
+                return crate::errors::raise(env, c"NoMemoryError", &[crate::errors::Part::Text(b"failed to allocate memory")], native_exception);
             }
         }
-        Ok(0)
+        let state = MatchDataState { region: region.cast(), subject: original.subject, regexp: original.regexp };
+        let copy = allocate_match_data(core::ptr::null_mut(), state, native_exception)?;
+        unsafe {
+            crate::object::nat_rust_copy_object_data(
+                crate::object::object_header(copy.to_bits() as *const c_void),
+                crate::object::object_header(source.to_bits() as *const c_void),
+            )
+        };
+        Ok(copy)
     })();
-    unsafe { write_outcome(outcome, payload) }
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+pub(crate) unsafe fn drop_payload(object: *mut c_void) {
+    let state = unsafe { &mut *state_of(object) };
+    if !state.region.is_null() {
+        unsafe { onig_region_free(state.region.cast(), 1) };
+        state.region = null_mut();
+    }
+}
+
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let state = unsafe { &*state_of(object) };
+    let children = [state.subject, state.regexp];
+    let mut index = 0;
+    while let Some(&child) = children.get(index) {
+        if !child.is_null() {
+            let status = unsafe { nat_rust_visit_cell(visitor, child, native_exception, payload) };
+            if !matches!(status, Status::Ok) {
+                return status;
+            }
+        }
+        index = index.wrapping_add(1);
+    }
+    Status::Ok
+}
+
+/// # Safety
+///
+/// `matched` must be a live MatchData.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_match_data_region(matched: *const c_void) -> *mut c_void {
+    unsafe { (*state_of(matched)).region.cast() }
+}
+
+/// # Safety
+///
+/// `matched` must be a live MatchData.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_match_data_subject(matched: *const c_void) -> *mut c_void {
+    unsafe { (*state_of(matched)).subject }
+}
+
+/// # Safety
+///
+/// `matched` must be a live MatchData.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_match_data_regexp(matched: *const c_void) -> *mut c_void {
+    unsafe { (*state_of(matched)).regexp }
+}
+
+pub(crate) unsafe fn nat_rust_match_capture_count(matched: *const c_void) -> usize {
+    let region = unsafe { (*state_of(matched)).region };
+    if region.is_null() { 0 } else { unsafe { (*region).num_regs as usize } }
+}
+
+pub(crate) unsafe fn nat_rust_match_subject(matched: *const c_void) -> *mut c_void {
+    unsafe { (*state_of(matched)).subject }
+}
+
+// The byte offsets of a capture, or -1 for both when the index is past the
+// last group.
+unsafe fn nat_rust_match_capture_span(matched: *const c_void, index: usize, end: *mut isize) -> isize {
+    if index >= unsafe { nat_rust_match_capture_count(matched) } {
+        unsafe { end.write(-1) };
+        return -1;
+    }
+    let region = unsafe { &*(*state_of(matched)).region };
+    unsafe {
+        end.write(region.end.wrapping_add(index).read());
+        region.beg.wrapping_add(index).read()
+    }
+}
+
+unsafe fn nat_rust_match_regexp(matched: *const c_void) -> Value {
+    let regexp = unsafe { (*state_of(matched)).regexp };
+    if regexp.is_null() { Value::NIL } else { Value::from_bits(regexp as u64) }
+}
+
+/// The capture at `index`, as `$~[index]` reads it.
+pub(crate) fn match_group(matched: Value, index: i64, native_exception: *mut c_void) -> RubyResult<Value> {
+    let pointer = match_pointer(matched);
+    single_capture(pointer, unsafe { nat_rust_match_capture_count(pointer) }, index, native_exception)
+}
+
+pub(crate) fn match_group_count(matched: Value) -> usize {
+    unsafe { nat_rust_match_capture_count(match_pointer(matched)) }
+}
+
+/// The byte span of the whole match.
+pub(crate) fn match_byte_span(matched: Value) -> (usize, usize) {
+    let mut end = 0;
+    let begin = unsafe { nat_rust_match_capture_span(match_pointer(matched), 0, &mut end) };
+    (begin as usize, end as usize)
+}
+
+/// What String#scan yields for a match: its captures, or the whole match
+/// when there are none.
+pub(crate) fn scan_result(matched: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    let pointer = match_pointer(matched);
+    let count = unsafe { nat_rust_match_capture_count(pointer) };
+    if count > 1 {
+        return capture_array(pointer, 1, count.wrapping_sub(1), native_exception);
+    }
+    single_capture(pointer, count, 0, native_exception)
 }
 
 extern "C" {
     fn onig_region_free(region: *mut c_void, free_self: c_int);
     fn nat_rust_copy_match_region(region: *const c_void) -> *mut c_void;
-    fn nat_rust_match_capture_count(matched: *const c_void) -> usize;
-    pub(crate) fn nat_rust_match_subject(matched: *const c_void) -> *mut c_void;
-    fn nat_rust_match_capture_span(matched: *const c_void, index: usize, end: *mut isize) -> isize;
     fn nat_rust_match_inputs_equal(left: *const c_void, right: *const c_void) -> bool;
     fn nat_rust_match_hash_inputs(
         env: *mut c_void, matched: *const c_void, regexp_digest: *mut i64,
@@ -125,7 +234,6 @@ extern "C" {
     fn nat_rust_collect_array_element(
         array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_match_regexp(matched: *const c_void) -> Value;
     fn nat_rust_match_append_capture_number(
         output: Value, number: usize, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;

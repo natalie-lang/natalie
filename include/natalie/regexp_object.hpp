@@ -107,16 +107,14 @@ public:
 
     void visit_children(Visitor &visitor) const;
 
+    regex_t *compiled() const;
+
 private:
     RegexpObject();
     RegexpObject(ClassObject *klass);
     RegexpObject(Env *, const RegexpObject &);
     RegexpObject(Env *, const StringObject *, int = 0, EncodingObject * = nullptr);
     RegexpObject(Env *, const String, int = 0, EncodingObject * = nullptr);
-
-    friend MatchDataObject;
-
-    regex_t *compiled() const;
 
     // Inline Rust RegexpState.
     alignas(8) std::byte m_data[24];

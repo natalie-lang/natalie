@@ -140,6 +140,7 @@ enum class BuiltinClass : uint32_t {
     Range,
     Method,
     UnboundMethod,
+    MatchData,
 };
 
 extern "C" ClassObject *nat_rust_builtin_class(BuiltinClass type) noexcept {
@@ -161,6 +162,8 @@ extern "C" ClassObject *nat_rust_builtin_class(BuiltinClass type) noexcept {
         return global->Binding();
     case BuiltinClass::FileStat:
         return global->Object()->const_fetch("File"_s).as_class()->const_fetch("Stat"_s).as_class();
+    case BuiltinClass::MatchData:
+        return global->Object()->const_fetch("MatchData"_s).as_class();
     case BuiltinClass::Method:
         return global->Object()->const_fetch("Method"_s).as_class();
     case BuiltinClass::UnboundMethod:
@@ -417,11 +420,6 @@ FileObject *Value::as_file() const {
     return reinterpret_cast<FileObject *>(m_value);
 }
 
-MatchDataObject *Value::as_match_data() const {
-    assert(is_match_data());
-    return reinterpret_cast<MatchDataObject *>(m_value);
-}
-
 ProcObject *Value::as_proc() const {
     assert(is_proc());
     return reinterpret_cast<ProcObject *>(m_value);
@@ -506,12 +504,6 @@ HashObject *Value::as_hash_or_raise(Env *env) const {
     if (!is_hash())
         env->raise("TypeError", "{} can't be coerced into Hash", klass()->inspect_module());
     return reinterpret_cast<HashObject *>(m_value);
-}
-
-MatchDataObject *Value::as_match_data_or_raise(Env *env) const {
-    if (!is_match_data())
-        env->raise("TypeError", "{} can't be coerced into MatchData", klass()->inspect_module());
-    return reinterpret_cast<MatchDataObject *>(m_value);
 }
 
 ModuleObject *Value::as_module_or_raise(Env *env) const {

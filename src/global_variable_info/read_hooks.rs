@@ -1,7 +1,7 @@
 use crate::{
     env::{current_exception, nat_rust_env_last_match},
     exception_object::nat_rust_exception_backtrace,
-    read_value_outcome, RubyResult, Status, Value,
+    read_value_outcome, RubyResult, Value,
 };
 use core::ffi::{c_int, c_void};
 use core::ptr::null_mut;
@@ -24,14 +24,6 @@ pub(super) enum ReadHook {
 
 extern "C" {
     fn getpid() -> c_int;
-    fn nat_rust_global_match_part(
-        env: *mut c_void, matched: Value, part: ReadHook,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_global_match_count(matched: Value) -> c_int;
-    fn nat_rust_global_match_group(
-        matched: Value, group: c_int, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 impl ReadHook {
@@ -64,21 +56,22 @@ impl ReadHook {
                 if matches!(self, Self::LastCapture) {
                     return last_capture(matched, native_exception).map(Some);
                 }
-                let mut detail = 0;
-                let status = unsafe { nat_rust_global_match_part(env, matched, self, native_exception, &mut detail) };
-                read_value_outcome(status, detail).map(Some)
+                let pointer = matched.to_bits() as *const c_void;
+                match self {
+                    Self::PreMatch => crate::match_data_object::surrounding_capture(pointer, false, native_exception).map(Some),
+                    Self::PostMatch => crate::match_data_object::surrounding_capture(pointer, true, native_exception).map(Some),
+                    _ => crate::match_data_object::match_group(matched, 0, native_exception).map(Some),
+                }
             }
         }
     }
 }
 
 fn last_capture(matched: Value, native_exception: *mut c_void) -> RubyResult<Value> {
-    let mut group = unsafe { nat_rust_global_match_count(matched) };
+    let mut group = crate::match_data_object::match_group_count(matched);
     while group > 1 {
         group = group.wrapping_sub(1);
-        let mut detail = 0;
-        let status = unsafe { nat_rust_global_match_group(matched, group, native_exception, &mut detail) };
-        let capture = read_value_outcome(status, detail)?;
+        let capture = crate::match_data_object::match_group(matched, group as i64, native_exception)?;
         if !capture.is_nil() {
             return Ok(capture);
         }

@@ -387,7 +387,7 @@ bool Env::has_last_match() {
     return present;
 }
 
-void Env::set_last_match(MatchDataObject *match) {
+void Env::set_last_match(Object *match) {
     nat_rust_env_set_last_match(this, nat_llvm_pack(match ? Value(match) : Value::nil()));
 }
 

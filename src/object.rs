@@ -387,6 +387,7 @@ pub(crate) enum BuiltinClass {
     Range,
     Method,
     UnboundMethod,
+    MatchData,
 }
 
 // Every object's header follows the Cell fields; object.cpp checks the
@@ -1113,6 +1114,7 @@ unsafe extern "C" fn nat_rust_trace_object_payload(
         THREAD_BACKTRACE_LOCATION => unsafe { crate::backtrace_location::trace_payload(object, visitor, native_exception, payload) },
         RANGE => unsafe { crate::range_object::trace_payload(object, visitor, native_exception, payload) },
         METHOD | UNBOUND_METHOD => unsafe { crate::method_object::trace_payload(object, visitor, native_exception, payload) },
+        MATCH_DATA => unsafe { crate::match_data_object::trace_payload(object, visitor, native_exception, payload) },
         BINDING => unsafe { crate::env::trace_binding_payload(object, visitor, native_exception, payload) },
         _ => Status::Ok,
     }
@@ -1128,6 +1130,7 @@ unsafe extern "C" fn nat_rust_drop_object_payload(object: *mut c_void) {
         RANDOM => unsafe { crate::random_object::drop_payload(object) },
         TIME => unsafe { crate::time_object::drop_payload(object) },
         DIR => unsafe { crate::dir_object::drop_payload(object) },
+        MATCH_DATA => unsafe { crate::match_data_object::drop_payload(object) },
         _ => {}
     }
 }

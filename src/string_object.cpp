@@ -469,17 +469,6 @@ extern "C" Rust::Status nat_rust_scan_pattern(Env *env, uint64_t argument, std::
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_scan_element(Env *env, uint64_t value, size_t *end, bool *empty, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto match = nat_llvm_unpack(value).as_match_data();
-        env->set_last_match(match);
-        *end = match->end_byte_index(0);
-        *empty = match->is_empty();
-        return nat_llvm_pack(match->has_captures() ? match->captures(env) : match->to_s(env));
-    },
-        native_exception, payload);
-}
-
 extern "C" bool nat_rust_string_valid_encoding(StringObject *string) noexcept {
     return string->valid_encoding();
 }
@@ -1217,12 +1206,6 @@ static Value delete_string_affix(Env *env, StringObject *string, Value affix, bo
 }
 
 extern "C" Rust::Status nat_rust_partition_string(Env *, Env *, StringObject *, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" size_t nat_rust_match_byte_span(uint64_t value, size_t *end) noexcept {
-    auto match = nat_llvm_unpack(value).as_match_data();
-    *end = match->end_byte_index(0);
-    return match->beg_byte_index(0);
-}
 
 extern "C" Rust::Status nat_rust_sum_string_bytes(Env *, const StringObject *, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 

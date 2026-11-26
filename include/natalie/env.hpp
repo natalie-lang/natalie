@@ -173,7 +173,7 @@ public:
     Value last_match();
     void share_match_scope(Env *captured);
     bool has_last_match();
-    void set_last_match(MatchDataObject *match);
+    void set_last_match(Object *match);
 
     void build_vars(size_t);
 

@@ -213,9 +213,6 @@ unsafe extern "C" fn nat_rust_iterate_string(
 extern "C" {
     fn nat_rust_string_compile_match_pattern(env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_scan_pattern(env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_scan_element(
-        env: *mut c_void, value: Value, end: *mut usize, empty: *mut bool, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 pub(crate) fn try_convert_string(env: *mut c_void, argument: Value, native_exception: *mut c_void) -> RubyResult<Value> {
@@ -527,8 +524,7 @@ unsafe extern "C" fn nat_rust_substitute_string(
                 break;
             }
             last = matched;
-            let mut end = 0;
-            let begin = unsafe { nat_rust_match_byte_span(matched, &mut end) };
+            let (begin, end) = crate::match_data_object::match_byte_span(matched);
             if !global && !inplace {
                 // Non-mutating sub works from the original string even if the callback edits it.
                 source = unsafe { nat_rust_match_subject(matched.to_bits() as *const c_void) };
@@ -599,9 +595,11 @@ unsafe extern "C" fn nat_rust_scan_string(
                 break;
             }
             last = matched;
-            let mut empty = false;
-            let status = unsafe { nat_rust_scan_element(env, matched, &mut offset, &mut empty, native_exception, &mut detail) };
-            let element = read_value_outcome(status, detail)?;
+            unsafe { nat_rust_env_set_last_match(env, matched) };
+            let (begin, end) = crate::match_data_object::match_byte_span(matched);
+            offset = end;
+            let empty = begin == end;
+            let element = crate::match_data_object::scan_result(matched, native_exception)?;
             match &mut destination {
                 IterationDestination::Block(block) => {
                     block.run(&[element])?;
@@ -630,7 +628,6 @@ unsafe extern "C" fn nat_rust_scan_string(
 }
 
 extern "C" {
-    fn nat_rust_match_byte_span(value: Value, end: *mut usize) -> usize;
     fn memmem(haystack: *const c_void, haystack_len: usize, needle: *const c_void, needle_len: usize) -> *const u8;
     fn nat_rust_check_search_regexp(
         env: *mut c_void, string: *mut c_void, pattern: Value, native_exception: *mut c_void, payload: *mut u64,
@@ -1282,10 +1279,7 @@ unsafe extern "C" fn nat_rust_index_string(
             let status = unsafe { nat_rust_check_search_regexp(env, string, needle, native_exception, &mut detail) };
             read_outcome(status, detail)?;
             let matched = match_at_byte_offset(env, caller, needle, string, start, reverse, native_exception)?;
-            (!matched.is_nil()).then(|| {
-                let mut end = 0;
-                unsafe { nat_rust_match_byte_span(matched, &mut end) }
-            })
+            (!matched.is_nil()).then(|| crate::match_data_object::match_byte_span(matched).0)
         } else {
             let separator = coerce_value(env, needle, ValueConversion::StringLiteralError, native_exception)?;
             let separator = separator.to_bits() as *mut c_void;
@@ -1322,8 +1316,7 @@ unsafe extern "C" fn nat_rust_partition_string(
             if matched.is_nil() {
                 None
             } else {
-                let mut end = 0;
-                let begin = unsafe { nat_rust_match_byte_span(matched, &mut end) };
+                let (begin, end) = crate::match_data_object::match_byte_span(matched);
                 Some((begin.min(end), end))
             }
         } else {

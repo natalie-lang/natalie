@@ -31,7 +31,6 @@ class HashObject;
 class IClassObject;
 class IoObject;
 class KernelModule;
-class MatchDataObject;
 class Method;
 class ModuleObject;
 struct ParamDescriptor;

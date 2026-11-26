@@ -58,8 +58,6 @@ static decltype(auto) with_concrete_cell(Cell *cell, Function &&function) {
         return function(static_cast<HashObject *>(object));
     case ObjectType::Io:
         return function(static_cast<IoObject *>(object));
-    case ObjectType::MatchData:
-        return function(static_cast<MatchDataObject *>(object));
     case ObjectType::Module:
         return function(static_cast<ModuleObject *>(object));
     case ObjectType::Proc:
@@ -98,6 +96,7 @@ static bool has_rust_payload(const Cell *cell) {
     case ObjectType::Dir:
     case ObjectType::EncodingConverter:
     case ObjectType::IoBuffer:
+    case ObjectType::MatchData:
     case ObjectType::Method:
     case ObjectType::Random:
     case ObjectType::Range:

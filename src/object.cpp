@@ -78,6 +78,8 @@ extern "C" Rust::Status nat_rust_construct_mutex(uint64_t, std::exception_ptr *,
 extern "C" Rust::Status nat_rust_construct_range(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_range_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_unbound_method(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_construct_match_data(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_copy_match_data(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_construct_backtrace_location(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_time_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_random_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
@@ -122,7 +124,7 @@ static constexpr auto native_cell_allocators = [] {
     add(Type::Hash, construct_cell<HashObject>);
     add(Type::Io, construct_cell<IoObject>);
     add(Type::IoBuffer, nat_rust_construct_io_buffer);
-    add(Type::MatchData, construct_cell<MatchDataObject>);
+    add(Type::MatchData, nat_rust_construct_match_data);
     add(Type::Module, construct_cell<ModuleObject>);
     add(Type::Object, construct_cell<Object>);
     add(Type::Proc, construct_cell<ProcObject>, true);
@@ -827,7 +829,7 @@ static constexpr auto native_cell_copiers = [] {
     add(Type::Exception, copy_cell<ExceptionObject>);
     add(Type::Float, copy_cell<FloatObject>);
     add(Type::Hash, copy_cell_with_env<HashObject>);
-    add(Type::MatchData, copy_cell<MatchDataObject>);
+    add(Type::MatchData, nat_rust_copy_match_data);
     add(Type::Module, copy_cell<ModuleObject>);
     add(Type::Object, copy_cell<Object>);
     add(Type::Proc, copy_cell<ProcObject>);

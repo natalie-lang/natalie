@@ -177,7 +177,6 @@ public:
     FloatObject *as_float() const;
     HashObject *as_hash() const;
     IoObject *as_io() const;
-    MatchDataObject *as_match_data() const;
     ModuleObject *as_module() const;
     ProcObject *as_proc() const;
     Value range_begin() const;
@@ -195,7 +194,6 @@ public:
     ExceptionObject *as_exception_or_raise(Env *) const;
     FloatObject *as_float_or_raise(Env *) const;
     HashObject *as_hash_or_raise(Env *) const;
-    MatchDataObject *as_match_data_or_raise(Env *) const;
     ModuleObject *as_module_or_raise(Env *) const;
     StringObject *as_string_or_raise(Env *) const;
 

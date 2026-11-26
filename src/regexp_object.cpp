@@ -395,9 +395,20 @@ extern "C" Rust::Status nat_rust_regexp_match_input(Env *env, uint64_t subject, 
         native_exception, payload);
 }
 
+extern "C" Rust::Status nat_rust_new_match_data(OnigRegion *, StringObject *, RegexpObject *, std::exception_ptr *, uint64_t *) noexcept;
+
 extern "C" Rust::Status nat_rust_regexp_match_result(RegexpObject *regexp, const StringObject *string, OnigRegion *region, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
-        return nat_llvm_pack(MatchDataObject::create(region, string, regexp));
+        auto *subject = const_cast<StringObject *>(string);
+        if (!subject->is_frozen()) {
+            subject = StringObject::create(string->klass());
+            subject->set_str(string->c_str(), string->bytesize());
+            subject->set_encoding(string->encoding());
+            subject->freeze();
+        }
+        uint64_t match = 0;
+        auto status = nat_rust_new_match_data(region, subject, regexp, native_exception, &match);
+        return Rust::unwrap(status, match, *native_exception);
     },
         native_exception, payload);
 }

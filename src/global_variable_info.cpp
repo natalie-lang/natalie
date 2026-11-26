@@ -15,34 +15,6 @@ extern "C" void nat_rust_install_global_read_hook(void *, ReadGlobalHook) noexce
 extern "C" void nat_rust_install_global_write_hook(void *, WriteGlobalHook) noexcept;
 extern "C" Status nat_rust_visit_global_data(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Status nat_rust_global_match_part(Env *env, uint64_t matched, ReadGlobalHook part, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto *match = nat_llvm_unpack(matched).as_match_data();
-        switch (part) {
-        case ReadGlobalHook::PreMatch:
-            return nat_llvm_pack(match->pre_match(env));
-        case ReadGlobalHook::PostMatch:
-            return nat_llvm_pack(match->post_match(env));
-        case ReadGlobalHook::WholeMatch:
-            return nat_llvm_pack(match->to_s(env));
-        default:
-            abort();
-        }
-    },
-        native_exception, payload);
-}
-
-extern "C" int nat_rust_global_match_count(uint64_t matched) noexcept {
-    return static_cast<int>(nat_llvm_unpack(matched).as_match_data()->size());
-}
-
-extern "C" Status nat_rust_global_match_group(uint64_t matched, int group, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(nat_llvm_unpack(matched).as_match_data()->group(group));
-    },
-        native_exception, payload);
-}
-
 extern "C" void nat_rust_global_set_verbose(bool verbose) noexcept {
     GlobalEnv::the()->set_verbose(verbose);
 }
