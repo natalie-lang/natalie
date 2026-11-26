@@ -678,11 +678,6 @@ extern "C" bool nat_rust_thread_is_kill_exception(uint64_t exception) noexcept {
     return klass && nat_llvm_unpack(exception).klass() == klass;
 }
 
-extern "C" uint64_t nat_rust_thread_terminal_exception(ThreadObject *thread) noexcept {
-    auto exception = thread->terminal_exception();
-    return nat_llvm_pack(exception ? Value(exception) : Value::nil());
-}
-
 extern "C" void nat_rust_thread_set_terminal_exception(ThreadObject *thread, uint64_t exception) noexcept {
     auto value = nat_llvm_unpack(exception);
     thread->set_terminal_exception(value.is_nil() ? nullptr : value.as_exception());

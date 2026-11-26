@@ -51,6 +51,8 @@ struct FiberAttributes {
 };
 
 class FiberObject : public Object {
+    friend struct ObjectLayout;
+
 public:
     enum class Status {
         Created,

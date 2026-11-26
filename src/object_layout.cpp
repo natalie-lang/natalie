@@ -30,6 +30,9 @@ struct ObjectLayout {
     static_assert(offsetof(StringObject, m_encoding) == 72 && sizeof(NonNullPtr<EncodingObject>) == 8);
     static_assert(offsetof(StringObject, m_chilled) == 80 && sizeof(StringObject::Chilled) == 4);
     static_assert(offsetof(EncodingObject, m_num) == 72 && sizeof(Encoding) == 8);
+    static_assert(offsetof(FiberObject, m_status) == 152 && sizeof(FiberObject::Status) == 4);
+    static_assert(offsetof(FiberObject, m_previous_fiber) == 184);
+    static_assert(offsetof(ThreadObject, m_terminal_exception) == 104 && sizeof(std::atomic<ExceptionObject *>) == 8);
 #pragma GCC diagnostic pop
 };
 

@@ -309,16 +309,7 @@ extern "C" FiberAttributes *nat_rust_fiber_attributes(FiberObject *fiber) noexce
     return fiber->attributes();
 }
 
-extern "C" uint64_t nat_rust_fiber_previous(FiberObject *fiber) noexcept {
-    auto previous = fiber->previous_fiber();
-    return nat_llvm_pack(previous ? Value(previous) : Value::nil());
-}
-
 // 0 = created, 1 = resumed, 2 = suspended, 3 = terminated.
-extern "C" uint8_t nat_rust_fiber_status(FiberObject *fiber) noexcept {
-    return static_cast<uint8_t>(fiber->status_value());
-}
-
 extern "C" bool nat_rust_fiber_scheduler_is_relevant() noexcept {
     return FiberObject::scheduler_is_relevant();
 }

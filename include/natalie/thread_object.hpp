@@ -49,6 +49,8 @@ struct ThreadAttributes {
 };
 
 class ThreadObject : public Object {
+    friend struct ObjectLayout;
+
 public:
     enum class Status {
         // 'Created' is an internal state we use to track a thread

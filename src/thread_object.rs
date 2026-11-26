@@ -368,7 +368,6 @@ extern "C" {
     fn nat_rust_thread_set_aborting(thread: Value);
     fn nat_rust_thread_kill_exception(env: *mut c_void) -> Value;
     fn nat_rust_thread_is_kill_exception(exception: Value) -> bool;
-    fn nat_rust_thread_terminal_exception(thread: Value) -> Value;
     fn nat_rust_thread_set_terminal_exception(thread: Value, exception: Value);
     fn nat_rust_thread_set_sleeping(sleeping: bool);
     fn nat_rust_thread_wake_all();
@@ -502,7 +501,7 @@ impl Drop for Delivering {
 // Throws a parked ThreadKillError, or the first queued exception whose mask
 // timing allows delivery at this checkpoint.
 fn deliver_pending(env: *mut c_void, thread: Value, checkpoint: Checkpoint, ne: Ne) -> RubyResult<()> {
-    let terminal = unsafe { nat_rust_thread_terminal_exception(thread) };
+    let terminal = unsafe { crate::thread_object::thread_terminal_exception(thread) };
     if !terminal.is_nil() && unsafe { nat_rust_thread_is_kill_exception(terminal) } {
         unsafe { nat_rust_thread_set_terminal_exception(thread, Value::NIL) };
         return raise_value(env, terminal, ne);
@@ -1010,7 +1009,7 @@ fn thread_join(env: *mut c_void, thread: Value, ne: Ne) -> RubyResult<Value> {
         return integer_error(env, c"ThreadError", c"Target thread must not be main thread", ne);
     }
     unsafe { nat_rust_thread_join_native(thread) };
-    let terminal = unsafe { nat_rust_thread_terminal_exception(thread) };
+    let terminal = unsafe { crate::thread_object::thread_terminal_exception(thread) };
     if !terminal.is_nil() {
         return raise_value(env, terminal, ne);
     }
@@ -1062,4 +1061,9 @@ crate::rust_method::rust_method!(nat_rust_thread_list, |_, _, _, _, _, ne| {
 // object_layout.cpp checks this offset.
 unsafe fn mutex_state_address(mutex: Value) -> *mut MutexState {
     (mutex.to_bits() as *const u8).wrapping_add(112) as *mut MutexState
+}
+
+// object_layout.cpp checks this offset.
+pub(crate) unsafe fn thread_terminal_exception(thread: Value) -> Value {
+    unsafe { let exception = *((thread.to_bits() as *const u8).wrapping_add(104) as *const u64); if exception == 0 { Value::NIL } else { Value::from_bits(exception) } }
 }
