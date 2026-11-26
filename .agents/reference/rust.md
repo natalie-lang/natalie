@@ -226,8 +226,8 @@ When an extension needs a libc record whose layout differs by platform
 copies the fields into a fixed-layout struct for Rust (`src/etc_support.c`
 for Etc). Rust then builds the Ruby values.
 
-The `lib/*.rb` extensions `openssl` and `ffi` still use the C++ macros and
-sidecars. `syslog`, `zlib`, `yaml`, `linenoise`, and `socket` are Rust
+The `lib/*.rb` extension `ffi` still uses the C++ macros and sidecars.
+`syslog`, `zlib`, `yaml`, `linenoise`, `socket`, and `openssl` are Rust
 extensions. `test/support/cpp_extension/doubler.cpp` keeps the `.cpp`
 extension path covered by the compiler and build-cache tests.
 
@@ -319,17 +319,17 @@ C frames, and return it once the library call returns.
 for errno and flag values. Its calls return nil when they would block, and
 `lib/socket.rb` waits with `IO#wait_readable` and retries, so blocked
 threads show as sleeping and can be killed.
+`lib/openssl.rs` keeps each OpenSSL handle in a native data object (BN,
+Cipher, Digest, PKey, X509 Certificate/Name/Store, SSLContext, SSLSocket);
+`lib/openssl_support.c` wraps the OpenSSL calls that are header macros.
 `lib/yaml_support.c` wraps libyaml's parser and emitter for `lib/yaml.rs`;
 `lib/yaml.rb` maps Ruby values to YAML events and tokens back to values.
 
 Only programs linked by `compile_to_binary` link extensions so far; shared
 objects and relocatable output don't yet.
 
-The current `.cpp` extensions are `lib/ffi.cpp`,
-and `openssl.cpp`. Move
-each to a `.rs` extension, or into the runtime itself when it's core
-behavior. `ffi.cpp` has to keep the FFI path the
-self-hosted compiler uses to call LLVM working.
+The last `.cpp` extension is `lib/ffi.cpp`. Its port has to keep the FFI
+path the self-hosted compiler uses to call LLVM working.
 
 ## Build and layout
 
