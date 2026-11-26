@@ -1,6 +1,7 @@
 require 'digest'
 require 'fileutils'
 require 'shellwords'
+require_relative 'native_build'
 
 module Natalie
   class Compiler
@@ -10,6 +11,8 @@ module Natalie
     # toolchain, and run once. Results are cached by the program's source and
     # the compiler, so each set is probed once per machine.
     class ConstantProbe
+      include NativeBuild::PkgConfig
+
       ROOT_DIR = File.expand_path('../../..', __dir__)
       CACHE_DIR = File.join(ROOT_DIR, 'build', 'constant_probes')
 
@@ -36,7 +39,8 @@ module Natalie
 
       Constant = Struct.new(:name, :type, :macro)
 
-      def initialize
+      def initialize(compiler_context)
+        @compiler_context = compiler_context
         @files = {}
       end
 
@@ -91,6 +95,7 @@ module Natalie
       end
 
       def probe(constants, flags)
+        flags = [*flags, *native_include_flags]
         source = probe_source(constants)
         key = Digest::SHA256.hexdigest([source, *flags, compiler_identity, RUBY_PLATFORM].join("\0"))
         cached = File.join(CACHE_DIR, "#{key}.txt")
@@ -101,6 +106,7 @@ module Natalie
       def probe_source(constants)
         headers = SYSTEM_HEADERS.map { |header| "#include <#{header}>" }
         VENDORED_HEADERS.each { |header, path| headers << "#include \"#{header}\"" if File.file?(path) }
+        headers.concat(native_extension_headers)
         lines = ['#define _GNU_SOURCE', '#define _DARWIN_C_SOURCE', *headers, '', 'int main(void) {']
         constants.each do |constant|
           format, cast = constant.type == 'bigint' ? ['%llu', 'unsigned long long'] : ['%lld', 'long long']
@@ -145,6 +151,42 @@ module Natalie
         raise CompileError, "The constant probe didn't report #{missing.join(', ')}" unless missing.empty?
 
         values
+      end
+
+      # C headers included by the program's `.cpp` extensions, which define
+      # the constants those extensions declare (OpenSSL's, for example). The
+      # preprocessor conditionals around them are kept so platform guards
+      # still apply. Natalie and C++ standard headers are skipped.
+      def native_extension_headers
+        @compiler_context
+          .fetch(:required_cpp_files, {})
+          .keys
+          .flat_map do |path|
+            File
+              .readlines(path, chomp: true)
+              .filter_map do |line|
+                next line.strip if line.match?(/\A\s*#\s*(if|ifdef|ifndef|elif|else|endif)\b/)
+
+                match = line.match(/\A\s*#\s*include\s*([<"])([^>"]+)[>"]/)
+                next unless match
+
+                delimiter, header = match.captures
+                next if header.start_with?('natalie') || !header.end_with?('.h')
+
+                if delimiter == '<'
+                  "#include <#{header}>"
+                else
+                  "#include \"#{File.expand_path(header, File.dirname(path))}\""
+                end
+              end
+          end
+      end
+
+      # The include and define flags the native sidecar would compile with.
+      def native_include_flags
+        flags = Shellwords.split(ENV.fetch('NAT_CXX_FLAGS', ''))
+        package_compile_flags.each { |package_flags| flags.concat(Shellwords.split(package_flags.to_s)) }
+        flags.grep(/\A-[DUI]/)
       end
 
       def c_compiler

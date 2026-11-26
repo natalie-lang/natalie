@@ -213,8 +213,11 @@ is skipped as with the old `#ifdef`), compiles it with `cc`, runs it, and
 caches the output under `build/constant_probes/` keyed by the program, the
 file's `__cxx_flags__` preprocessor flags, the C compiler, and the platform.
 Pass1 then compiles each constant to an ordinary `const_set`. The probe
-includes a fixed list of system headers plus the vendored `zlib/zlib.h`; add
-headers to `ConstantProbe::SYSTEM_HEADERS` for new users. It runs the probe
+includes a fixed list of system headers, the vendored `zlib/zlib.h`, and the
+C `#include` lines (with their `#if` guards) from the program's required
+`.cpp` extensions, and compiles with the same pkg-config and `NAT_CXX_FLAGS`
+include flags the sidecar uses. Add headers to
+`ConstantProbe::SYSTEM_HEADERS` for users without a `.cpp` file. It runs the probe
 on the build machine, so cross-compiling would need a compile-only variant
 that reads values out of an object file.
 

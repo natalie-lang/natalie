@@ -2944,7 +2944,7 @@ module Natalie
       end
 
       def transform_constant_macro(node, used:)
-        @constant_probe ||= ConstantProbe.new
+        @constant_probe ||= ConstantProbe.new(@compiler_context)
         value = @constant_probe.value_for(@file, node)
         return used ? [PushNilInstruction.new] : [] if value.nil?
 
