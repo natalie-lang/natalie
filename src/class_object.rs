@@ -14,6 +14,7 @@ pub(crate) struct ClassData {
     object_type: c_int,
     singleton: bool,
     initialized: bool,
+    iclass: bool,
     allocation_hook: *mut c_void,
 }
 
@@ -23,6 +24,7 @@ const _: () = assert!(core::mem::offset_of!(ClassData, attached_object) == 0);
 const _: () = assert!(core::mem::offset_of!(ClassData, object_type) == 8);
 const _: () = assert!(core::mem::offset_of!(ClassData, singleton) == 12);
 const _: () = assert!(core::mem::offset_of!(ClassData, initialized) == 13);
+const _: () = assert!(core::mem::offset_of!(ClassData, iclass) == 14);
 const _: () = assert!(core::mem::offset_of!(ClassData, allocation_hook) == 16);
 
 /// # Safety
@@ -56,6 +58,7 @@ pub(crate) unsafe extern "C" fn nat_rust_init_class_data(
             object_type,
             singleton: false,
             initialized: false,
+            iclass: false,
             allocation_hook: ptr::null_mut(),
         })
     };
@@ -79,6 +82,7 @@ pub(crate) unsafe extern "C" fn nat_rust_copy_class_data(
             object_type: source.object_type,
             singleton: source.singleton,
             initialized: source.initialized,
+            iclass: false,
             allocation_hook: ptr::null_mut(),
         })
     };

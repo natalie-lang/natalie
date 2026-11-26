@@ -36,7 +36,7 @@ public:
     SymbolObject *to_sym(Env *env) { return this; }
     StringObject *inspect(Env *);
 
-    virtual ProcObject *to_proc(Env *) override;
+    ProcObject *to_proc(Env *);
 
     using NameType = SymbolNameType;
 

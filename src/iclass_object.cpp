@@ -13,6 +13,7 @@ IClassObject::IClassObject(ModuleObject *wrapped, ClassObject *super, ModuleObje
     // allocated during early bootstrap before Class is wired up. The bogus -1
     // klass marker is replaced below if Class is available.
     set_klass(GlobalEnv::the() ? GlobalEnv::the()->Class() : nullptr);
+    mark_iclass_node();
     nat_rust_init_iclass(m_data, wrapped, includer);
     set_superclass_DANGEROUSLY(super);
 }

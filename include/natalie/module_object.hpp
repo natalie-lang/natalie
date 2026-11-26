@@ -80,21 +80,21 @@ public:
 
     Constant *get_constant(SymbolObject *, ModuleObject **found_in_module);
 
-    // Virtual accessors that an IClassObject overrides to forward to its wrapped module.
-    // For all non-iclass modules these return the module's own storage.
-    virtual const Rust::MethodTable *methods_table() const { return m_methods; }
+    // An IClassObject forwards these to its wrapped module. For all other
+    // modules they return the module's own storage.
+    const Rust::MethodTable *methods_table() const;
     ArrayObject *snapshot_method_names(uint32_t visibility_mask) const;
-    virtual Rust::Constants *&constants_table() { return m_constants; }
-    virtual const Rust::Constants *constants_table() const { return m_constants; }
-    virtual Rust::ClassVariables *&class_vars_table() { return m_class_vars; }
-    virtual const Rust::ClassVariables *class_vars_table() const { return m_class_vars; }
+    Rust::Constants *&constants_table();
+    const Rust::Constants *constants_table() const;
+    Rust::ClassVariables *&class_vars_table();
+    const Rust::ClassVariables *class_vars_table() const;
 
     // For iclasses, returns the wrapped module; otherwise returns `this`. Use this
     // when reporting the owner of a method or constant to user code so that iclasses
     // never leak.
-    virtual ModuleObject *defined_class() { return this; }
+    ModuleObject *defined_class();
 
-    virtual bool is_iclass() const { return false; }
+    bool is_iclass() const;
     Constant *find_constant_in_class_hierarchy(SymbolObject *, bool include_object, ModuleObject **);
 
     Optional<Value> const_get(SymbolObject *) const;
@@ -115,7 +115,7 @@ public:
     Optional<String> name() const;
     void set_name(String name);
 
-    virtual ClassObject *superclass(Env *) { return chain_super(); }
+    ClassObject *superclass(Env *);
     void set_superclass_DANGEROUSLY(ClassObject *superclass) { set_chain_super(superclass); }
 
     // Raw next-node pointer for walks that need to traverse iclass nodes (find_method,
@@ -133,8 +133,8 @@ public:
 
     ModuleObject *owner() const;
 
-    virtual Optional<Value> cvar_get_maybe(Env *, SymbolObject *) override;
-    virtual Value cvar_set(Env *, SymbolObject *, Value) override;
+    Optional<Value> cvar_get_maybe(Env *, SymbolObject *);
+    Value cvar_set(Env *, SymbolObject *, Value);
 
     // For a singleton class of a class/module, returns the attached object so
     // class variables track the lexical scope rather than landing on the singleton.
@@ -158,15 +158,15 @@ public:
     bool is_subclass_of(ModuleObject *);
 
     String inspect_module() const;
-    virtual String backtrace_name() const;
+    String backtrace_name() const;
 
-    Value private_method(Env *, Args &&) override;
-    Value protected_method(Env *, Args &&) override;
+    Value private_method(Env *, Args &&);
+    Value protected_method(Env *, Args &&);
     Value public_method(Env *, Args &&);
     Value private_class_method(Env *, Args &&);
     Value public_class_method(Env *, Args &&);
     void set_method_visibility(Env *, SymbolObject *, MethodVisibility);
-    Value module_function(Env *, Args &&) override;
+    Value module_function(Env *, Args &&);
 
     Value remove_method(Env *, Args &&);
     Value undef_method(Env *, Args &&);

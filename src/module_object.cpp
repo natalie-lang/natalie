@@ -871,7 +871,43 @@ String ModuleObject::inspect_module() const {
     return format_module_name(this, true).value();
 }
 
+const Rust::MethodTable *ModuleObject::methods_table() const {
+    return is_iclass() ? static_cast<const IClassObject *>(this)->IClassObject::methods_table() : m_methods;
+}
+
+Rust::Constants *&ModuleObject::constants_table() {
+    return is_iclass() ? static_cast<IClassObject *>(this)->IClassObject::constants_table() : m_constants;
+}
+
+const Rust::Constants *ModuleObject::constants_table() const {
+    return is_iclass() ? static_cast<const IClassObject *>(this)->IClassObject::constants_table() : m_constants;
+}
+
+Rust::ClassVariables *&ModuleObject::class_vars_table() {
+    return is_iclass() ? static_cast<IClassObject *>(this)->IClassObject::class_vars_table() : m_class_vars;
+}
+
+const Rust::ClassVariables *ModuleObject::class_vars_table() const {
+    return is_iclass() ? static_cast<const IClassObject *>(this)->IClassObject::class_vars_table() : m_class_vars;
+}
+
+ModuleObject *ModuleObject::defined_class() {
+    return is_iclass() ? static_cast<IClassObject *>(this)->wrapped_module() : this;
+}
+
+bool ModuleObject::is_iclass() const {
+    return type() == Type::Class && static_cast<const ClassObject *>(this)->is_iclass_node();
+}
+
+ClassObject *ModuleObject::superclass(Env *env) {
+    if (type() == Type::Class)
+        return static_cast<ClassObject *>(this)->ClassObject::superclass(env);
+    return chain_super();
+}
+
 String ModuleObject::backtrace_name() const {
+    if (type() == Type::Class)
+        return static_cast<const ClassObject *>(this)->ClassObject::backtrace_name();
     auto local_name = name();
     if (!local_name)
         return inspect_module();

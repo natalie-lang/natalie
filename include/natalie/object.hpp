@@ -132,8 +132,8 @@ public:
 
     Value cvar_get(Env *, SymbolObject *);
     Value cvar_get_or_raise(Env *, SymbolObject *);
-    virtual Optional<Value> cvar_get_maybe(Env *, SymbolObject *);
-    virtual Value cvar_set(Env *, SymbolObject *, Value);
+    Optional<Value> cvar_get_maybe(Env *, SymbolObject *);
+    Value cvar_set(Env *, SymbolObject *, Value);
 
     static SymbolObject *define_method(Env *, Value, SymbolObject *, MethodFnPtr, int, int = 0, const ParamDescriptor * = nullptr);
     static SymbolObject *define_method(Env *, Value, SymbolObject *, Block *);
@@ -144,9 +144,9 @@ public:
     static SymbolObject *define_singleton_method(Env *, Value, SymbolObject *, Block *);
     static SymbolObject *undefine_singleton_method(Env *, Value, SymbolObject *);
 
-    virtual Value private_method(Env *, Args &&);
-    virtual Value protected_method(Env *, Args &&);
-    virtual Value module_function(Env *, Args &&);
+    Value private_method(Env *, Args &&);
+    Value protected_method(Env *, Args &&);
+    Value module_function(Env *, Args &&);
 
     void private_method(Env *, SymbolObject *);
     void protected_method(Env *, SymbolObject *);
@@ -185,7 +185,7 @@ public:
     const char *defined(Env *, SymbolObject *, bool);
     Value defined_obj(Env *, SymbolObject *, bool = false);
 
-    virtual ProcObject *to_proc(Env *);
+    ProcObject *to_proc(Env *);
 
     bool is_main_object() const { return this == GlobalEnv::the()->main_obj(); }
 

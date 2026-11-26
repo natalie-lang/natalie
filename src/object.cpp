@@ -512,10 +512,14 @@ Value Object::cvar_get_or_raise(Env *env, SymbolObject *name) {
 }
 
 Optional<Value> Object::cvar_get_maybe(Env *env, SymbolObject *name) {
+    if (Value(this).is_module())
+        return static_cast<ModuleObject *>(this)->ModuleObject::cvar_get_maybe(env, name);
     return klass()->cvar_get_maybe(env, name);
 }
 
 Value Object::cvar_set(Env *env, SymbolObject *name, Value val) {
+    if (Value(this).is_module())
+        return static_cast<ModuleObject *>(this)->ModuleObject::cvar_set(env, name, val);
     return klass()->cvar_set(env, name, val);
 }
 
@@ -659,6 +663,8 @@ void Object::module_function(Env *env, SymbolObject *name) {
 }
 
 Value Object::private_method(Env *env, Args &&args) {
+    if (Value(this).is_module())
+        return static_cast<ModuleObject *>(this)->ModuleObject::private_method(env, std::move(args));
     if (!is_main_object()) {
         printf("tried to call private_method on something that has no methods\n");
         abort();
@@ -667,6 +673,8 @@ Value Object::private_method(Env *env, Args &&args) {
 }
 
 Value Object::protected_method(Env *env, Args &&args) {
+    if (Value(this).is_module())
+        return static_cast<ModuleObject *>(this)->ModuleObject::protected_method(env, std::move(args));
     if (!is_main_object()) {
         printf("tried to call protected_method on something that has no methods\n");
         abort();
@@ -675,6 +683,8 @@ Value Object::protected_method(Env *env, Args &&args) {
 }
 
 Value Object::module_function(Env *env, Args &&args) {
+    if (Value(this).is_module())
+        return static_cast<ModuleObject *>(this)->ModuleObject::module_function(env, std::move(args));
     printf("tried to call module_function on something that isn't a module\n");
     abort();
 }
@@ -926,6 +936,16 @@ Value Object::defined_obj(Env *env, SymbolObject *name, bool strict) {
 }
 
 ProcObject *Object::to_proc(Env *env) {
+    switch (type()) {
+    case Type::Proc:
+        return static_cast<ProcObject *>(this);
+    case Type::Method:
+        return static_cast<MethodObject *>(this)->MethodObject::to_proc(env);
+    case Type::Symbol:
+        return static_cast<SymbolObject *>(this)->SymbolObject::to_proc(env);
+    default:
+        break;
+    }
     auto to_proc_symbol = "to_proc"_s;
     if (respond_to(env, to_proc_symbol)) {
         auto result = send(env, to_proc_symbol);

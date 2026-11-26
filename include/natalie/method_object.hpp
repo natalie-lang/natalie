@@ -17,7 +17,7 @@ public:
     Value receiver() const { return m_object; }
     SymbolObject *missing_name() const { return m_method_missing_name; }
 
-    virtual ProcObject *to_proc(Env *env) override;
+    ProcObject *to_proc(Env *env);
 
     Value call(Env *, Args &&, Block *);
 

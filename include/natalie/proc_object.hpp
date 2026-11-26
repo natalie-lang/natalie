@@ -44,7 +44,7 @@ public:
     nat_int_t break_point() const { return m_break_point; }
     bool is_lambda() { return m_block->is_lambda(); }
 
-    virtual ProcObject *to_proc(Env *) override {
+    ProcObject *to_proc(Env *) {
         return this;
     }
 

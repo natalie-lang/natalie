@@ -17,10 +17,7 @@ class IClassObject : public ClassObject {
 public:
     static IClassObject *create(ModuleObject *wrapped, ClassObject *super, ModuleObject *includer);
 
-    bool is_iclass() const override { return true; }
-
     ModuleObject *wrapped_module() const;
-    ModuleObject *defined_class() override { return wrapped_module(); }
 
     // The origin iclass for prepend wraps a real class (the class whose own
     // methods got displaced by the prepend). All other iclasses wrap a Module.
@@ -29,11 +26,11 @@ public:
         return wrapped && wrapped->type() == Object::Type::Class;
     }
 
-    const Rust::MethodTable *methods_table() const override;
-    Rust::Constants *&constants_table() override;
-    const Rust::Constants *constants_table() const override;
-    Rust::ClassVariables *&class_vars_table() override;
-    const Rust::ClassVariables *class_vars_table() const override;
+    const Rust::MethodTable *methods_table() const;
+    Rust::Constants *&constants_table();
+    const Rust::Constants *constants_table() const;
+    Rust::ClassVariables *&class_vars_table();
+    const Rust::ClassVariables *class_vars_table() const;
 
     void visit_children(Visitor &) const override;
 

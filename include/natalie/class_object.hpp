@@ -19,6 +19,7 @@ namespace Rust {
         ObjectType object_type;
         bool singleton;
         bool initialized;
+        bool iclass;
         void *allocation_hook;
     };
 }
@@ -40,7 +41,7 @@ public:
         return new ClassObject(other);
     }
 
-    ClassObject *superclass(Env *) override;
+    ClassObject *superclass(Env *);
     Rust::Status superclass_checked(Env *, std::exception_ptr *, uint64_t *) noexcept;
 
     ClassObject *subclass(Env *env, const char *name) {
@@ -73,6 +74,8 @@ public:
     void set_alloc_func(AllocFunc func) { m_class_data.allocation_hook = reinterpret_cast<void *>(func); }
 
     bool is_singleton() const { return m_class_data.singleton; }
+    bool is_iclass_node() const { return m_class_data.iclass; }
+    void mark_iclass_node() { m_class_data.iclass = true; }
     void set_is_singleton(bool is_singleton) { m_class_data.singleton = is_singleton; }
 
     // For a singleton class, the object/class/module it is the singleton of.
@@ -83,7 +86,7 @@ public:
 
     virtual void visit_children(Visitor &) const override;
 
-    virtual String backtrace_name() const override final;
+    String backtrace_name() const;
 
     virtual TM::String dbg_inspect(int indent = 0) const override {
         return TM::String::format("<ClassObject {h} name=\"{}\">", this, name().value_or("none"));
