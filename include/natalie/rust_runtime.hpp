@@ -102,7 +102,6 @@ struct Keyword {
 uint64_t unwrap(Status status, uint64_t payload, const std::exception_ptr &native_exception);
 
 Status dig_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-Status dir_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 Status io_buffer_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 Status file_stat_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 Status file_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;

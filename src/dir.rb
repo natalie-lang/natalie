@@ -1,7 +1,7 @@
+require 'natalie/inline'
+
 class Dir
   class << self
-    private :__dir
-
     def open(path, encoding: nil)
       dir = new(path, encoding:)
       return dir unless block_given?
@@ -31,31 +31,31 @@ class Dir
       if no_path
         path = ENV['HOME'] || ENV['LOGDIR'] || raise(ArgumentError, 'HOME/LOGDIR not set')
       else
-        path = __path(path)
+        path = __rust_call__('nat_rust_dir_path_argument', path)
       end
       previous = pwd
-      __dir(12, path)
+      __rust_call__('nat_rust_dir_chdir', path)
       return 0 unless block_given?
       begin
         yield path
       ensure
-        __dir(12, previous)
+        __rust_call__('nat_rust_dir_chdir', previous)
       end
     end
 
-    def chroot(path) = __dir(8, __path(path))
-    def mkdir(path, mode = 0o777) = __dir(9, __path(path), mode)
-    def rmdir(path) = __dir(10, __path(path))
+    def chroot(path) = __rust_call__('nat_rust_dir_chroot', path)
+    def mkdir(path, mode = 0o777) = __rust_call__('nat_rust_dir_mkdir', path, mode)
+    def rmdir(path) = __rust_call__('nat_rust_dir_rmdir', path)
     alias delete rmdir
     alias unlink rmdir
-    def pwd = __dir(11)
+    def pwd = __rust_call__('nat_rust_dir_pwd')
     alias getwd pwd
     def exist?(path) = File.directory?(path)
 
     def home(user = nil)
-      return __dir(13) if user.nil?
+      return __rust_call__('nat_rust_dir_home') if user.nil?
       raise TypeError, "no implicit conversion of #{user.class} into String" unless user.is_a?(String)
-      __dir(13, user) || raise(ArgumentError, "user #{user} doesn't exist")
+      __rust_call__('nat_rust_dir_home', user) || raise(ArgumentError, "user #{user} doesn't exist")
     end
 
     def empty?(path)
@@ -65,15 +65,6 @@ class Dir
       children(path).empty?
     end
 
-    def __path(path)
-      path = path.to_path if !path.is_a?(String) && path.respond_to?(:to_path)
-      path = path.to_str if !path.is_a?(String) && path.respond_to?(:to_str)
-      unless path.is_a?(String)
-        raise TypeError, "no implicit conversion of #{path.nil? ? 'nil' : path.class} into String"
-      end
-      path
-    end
-    private :__path
     # FIXME: we accept multiple patterns, but really this breaks if the patterns aren't very similar
     # e.g. combining "/foo/**/*.rb" with "./*.rb" is going to break.
     # We should run through the recurse process for each pattern I think.
@@ -158,28 +149,27 @@ class Dir
   end
 
   def initialize(path, encoding: nil)
-    path = Dir.send(:__path, path)
     encoding = encoding.nil? ? Encoding.find('filesystem') : Encoding.find(encoding)
-    __dir(0, path.dup, encoding)
+    __rust_call__('nat_rust_dir_open', path, encoding)
   end
 
-  def read = __dir(1)
-  def tell = __dir(2)
+  def read = __rust_call__('nat_rust_dir_read')
+  def tell = __rust_call__('nat_rust_dir_tell')
   alias pos tell
-  def rewind = __dir(3)
+  def rewind = __rust_call__('nat_rust_dir_rewind')
 
   def seek(position)
-    __dir(4, position)
+    __rust_call__('nat_rust_dir_seek', position)
     self
   end
 
   def pos=(position)
-    __dir(4, position)
+    __rust_call__('nat_rust_dir_seek', position)
   end
 
-  def close = __dir(5)
-  def fileno = __dir(6)
-  def path = __dir(7)
+  def close = __rust_call__('nat_rust_dir_close')
+  def fileno = __rust_call__('nat_rust_dir_fileno')
+  def path = __rust_call__('nat_rust_dir_get_path')
   alias to_path path
 
   def inspect = "#<#{self.class}:#{path}>"
@@ -204,6 +194,4 @@ class Dir
 
   def entries = each.to_a
   def children = each_child.to_a
-
-  private :__dir
 end

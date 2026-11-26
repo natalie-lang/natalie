@@ -860,11 +860,13 @@ self-hosted compiler uses to call LLVM working.
   as an Integer for Ruby to raise. `readable?`, `writable?`, and
   `executable?` check the effective ids with `faccessat(AT_EACCESS)`; the
   `_real?` forms check the real ids.
-- `Dir` is Ruby in `src/dir.rb` over `Dir.__dir`/`Dir#__dir`, implemented in
-  `src/dir_object.rs` with `opendir`/`readdir` and friends. The C++
+- `Dir` is Ruby in `src/dir.rb` over `__rust_call__` into `src/dir_object.rs`
+  (`nat_rust_dir_open`, `read`, `seek`, `chdir`, `home`, and the rest), which
+  wraps `opendir`/`readdir` and friends. Path arguments go through
+  `path_argument` (`to_path`, then `to_str`), which `File` can share. The C++
   `DirObject` only stores the `DIR *`, path, and encoding for the collector
-  and closes the handle in its destructor. `dirent.d_name` is at offset 21
-  on macOS and 19 on glibc.
+  and closes the handle in its destructor. `dirent.d_name` is at offset 21 on
+  macOS and 19 on glibc.
 - `File::Stat` keeps `struct stat` in the C++ `FileStatObject`, which only
   exposes raw fields through the private `__field(index)`. Every method,
   plus `File.atime`/`ctime`/`mtime` and `File#size`, is Ruby in `src/file.rb`.

@@ -3,11 +3,12 @@
 
 use crate::{
     array_packer::nat_rust_pack_argument_error,
+    rust_call::rust_call,
     integer_methods::integer_error,
     read_value_outcome,
     string_object::{string_from_bytes, utf8_encoding},
     value::{coerce_value, ValueConversion},
-    write_value_outcome, RubyResult, Status, Value,
+    RubyResult, Status, Value,
 };
 use core::ffi::{c_char, c_int, c_long, c_void};
 
@@ -25,6 +26,7 @@ const PATH_LIMIT: usize = 4096;
 
 extern "C" {
     fn opendir(path: *const c_char) -> *mut c_void;
+    fn nat_rust_value_is_string(value: Value) -> bool;
     fn closedir(directory: *mut c_void) -> c_int;
     fn readdir(directory: *mut c_void) -> *const u8;
     fn telldir(directory: *mut c_void) -> c_long;
@@ -96,10 +98,7 @@ fn c_string(text: *const c_char, native_exception: *mut c_void) -> RubyResult<Va
     string_from_bytes(text.cast(), unsafe { strlen(text) }, utf8_encoding(), native_exception)
 }
 
-// Keep these tags in sync with src/dir.rb.
-#[repr(u8)]
-#[allow(dead_code)] // The native binding selects the operation.
-pub(crate) enum DirOperation {
+enum DirOperation {
     Open,
     Read,
     Tell,
@@ -114,6 +113,7 @@ pub(crate) enum DirOperation {
     Pwd,
     Chdir,
     Home,
+    PathArgument,
 }
 
 fn operate(
@@ -122,7 +122,10 @@ fn operate(
 ) -> RubyResult<Value> {
     use DirOperation::*;
     match operation {
+        PathArgument => path_argument(env, first, native_exception),
         Open => {
+            let first = path_argument(env, first, native_exception)?;
+            let first = crate::send_with_arguments(env, first, c"dup", &[], native_exception)?;
             let path = c_path(env, first, native_exception)?;
             let handle = unsafe { opendir(path.data.cast()) };
             if handle.is_null() {
@@ -181,17 +184,17 @@ fn operate(
         }
         Path => Ok(unsafe { nat_rust_dir_path(receiver) }),
         Chroot => {
-            let path = c_path(env, first, native_exception)?;
+            let path = c_path(env, path_argument(env, first, native_exception)?, native_exception)?;
             zero_or_errno(env, unsafe { chroot(path.data.cast()) }, native_exception)
         }
         Mkdir => {
-            let path = c_path(env, first, native_exception)?;
+            let path = c_path(env, path_argument(env, first, native_exception)?, native_exception)?;
             let mode = coerce_value(env, second, ValueConversion::Integer, native_exception)?;
             let mode = mode.as_fixnum().unwrap_or(0o777) as Mode;
             zero_or_errno(env, unsafe { mkdir(path.data.cast(), mode) }, native_exception)
         }
         Rmdir => {
-            let path = c_path(env, first, native_exception)?;
+            let path = c_path(env, path_argument(env, first, native_exception)?, native_exception)?;
             zero_or_errno(env, unsafe { rmdir(path.data.cast()) }, native_exception)
         }
         Pwd => {
@@ -202,7 +205,7 @@ fn operate(
             c_string(buffer.as_ptr(), native_exception)
         }
         Chdir => {
-            let path = c_path(env, first, native_exception)?;
+            let path = c_path(env, path_argument(env, first, native_exception)?, native_exception)?;
             zero_or_errno(env, unsafe { chdir(path.data.cast()) }, native_exception)
         }
         Home => {
@@ -222,14 +225,27 @@ fn operate(
     }
 }
 
-/// # Safety
-///
-/// The environment, receiver, and values are live. Both outcome slots are
-/// writable. Instance operations require a Dir receiver.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_dir_operation(
-    env: *mut c_void, receiver: Value, operation: DirOperation, first: Value, second: Value,
-    native_exception: *mut c_void, payload: *mut u64,
-) -> Status {
-    unsafe { write_value_outcome(operate(env, receiver, operation, first, second, native_exception), payload) }
+// A path argument as MRI converts one: `to_path` first, then `to_str`.
+pub(crate) fn path_argument(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    let mut value = value;
+    if !unsafe { nat_rust_value_is_string(value) } && crate::responds_to(env, value, c"to_path", native_exception)? {
+        value = crate::send_with_arguments(env, value, c"to_path", &[], native_exception)?;
+    }
+    coerce_value(env, value, ValueConversion::String, native_exception)
 }
+
+rust_call!(nat_rust_dir_open, |env, receiver, args, ne| operate(env, receiver, DirOperation::Open, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_dir_read, |env, receiver, args, ne| operate(env, receiver, DirOperation::Read, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_dir_tell, |env, receiver, args, ne| operate(env, receiver, DirOperation::Tell, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_dir_rewind, |env, receiver, args, ne| operate(env, receiver, DirOperation::Rewind, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_dir_seek, |env, receiver, args, ne| operate(env, receiver, DirOperation::Seek, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_dir_close, |env, receiver, args, ne| operate(env, receiver, DirOperation::Close, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_dir_fileno, |env, receiver, args, ne| operate(env, receiver, DirOperation::Fileno, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_dir_get_path, |env, receiver, args, ne| operate(env, receiver, DirOperation::Path, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_dir_chroot, |env, receiver, args, ne| operate(env, receiver, DirOperation::Chroot, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_dir_mkdir, |env, receiver, args, ne| operate(env, receiver, DirOperation::Mkdir, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_dir_rmdir, |env, receiver, args, ne| operate(env, receiver, DirOperation::Rmdir, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_dir_pwd, |env, receiver, args, ne| operate(env, receiver, DirOperation::Pwd, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_dir_chdir, |env, receiver, args, ne| operate(env, receiver, DirOperation::Chdir, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_dir_home, |env, receiver, args, ne| operate(env, receiver, DirOperation::Home, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_dir_path_argument, |env, receiver, args, ne| operate(env, receiver, DirOperation::PathArgument, args.get(0), args.get(1), ne));

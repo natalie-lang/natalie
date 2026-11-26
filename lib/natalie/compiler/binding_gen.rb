@@ -495,8 +495,6 @@ gen.binding('Array', 'delete', 'ArrayObject', 'delete_item', argc: 1, pass_env: 
 gen.binding('Array', 'delete_at', 'ArrayObject', 'delete_at', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
 gen.static_binding_as_instance_method('Array', 'delete_if', 'ArrayObject', 'delete_if_checked', argc: 0, pass_env: true, pass_block: true, return_type: :checked)
 gen.binding('Array', 'difference', 'ArrayObject', 'difference', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.static_binding_as_class_method('Dir', '__dir', 'Rust', 'dir_checked', argc: 1..3, pass_env: true, pass_block: false, return_type: :checked)
-gen.static_binding_as_instance_method('Dir', '__dir', 'Rust', 'dir_checked', argc: 1..3, pass_env: true, pass_block: false, return_type: :checked)
 gen.static_binding_as_class_method('IO::Buffer', '__buffer', 'Rust', 'io_buffer_checked', argc: :any, pass_env: true, pass_block: false, return_type: :checked)
 gen.static_binding_as_instance_method('IO::Buffer', '__buffer', 'Rust', 'io_buffer_checked', argc: :any, pass_env: true, pass_block: false, return_type: :checked)
 gen.static_binding_as_class_method('File', '__stat', 'Rust', 'file_stat_checked', argc: 3, pass_env: true, pass_block: false, return_type: :checked)
