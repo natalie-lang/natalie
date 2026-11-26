@@ -2267,8 +2267,13 @@ extern "C" {
 fn query_constant(env: *mut c_void, receiver: Value, name: Value, inherit: bool, defined_only: bool, ne: *mut c_void) -> RubyResult<Value> {
     let is_symbol = unsafe { crate::object::nat_rust_value_type(name) } == crate::object::SYMBOL;
     let name = if is_symbol { name } else { crate::value::coerce_value(env, name, crate::value::ValueConversion::String, ne)? };
-    let text = if is_symbol { crate::send_with_arguments(env, name, c"to_s", &[], ne)? } else { name };
+    let source = if is_symbol { crate::send_with_arguments(env, name, c"to_s", &[], ne)? } else { name };
     let encoding = unsafe { nat_rust_value_encoding(env, name) };
+    // Callbacks during lookup may mutate the caller's string, so walk a private copy.
+    let source_pointer = source.to_bits() as *mut c_void;
+    let text = unsafe {
+        crate::string_object::string_from_bytes(nat_rust_string_bytes(source_pointer), nat_rust_string_length(source_pointer), encoding, ne)
+    }?;
     let pointer = text.to_bits() as *mut c_void;
     let (bytes, length) = unsafe { (nat_rust_string_bytes(pointer), nat_rust_string_length(pointer)) };
     let object = crate::top_level_constant(env, c"Object", ne)?;
