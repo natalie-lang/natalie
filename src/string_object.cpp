@@ -409,29 +409,6 @@ extern "C" Rust::Status nat_rust_check_search_regexp(Env *env, const StringObjec
         native_exception, payload);
 }
 
-static Value index_string(Env *env, const StringObject *string, Value needle, Optional<Value> offset, bool reverse, bool characters) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_index_string(env, env->caller(), string, nat_llvm_pack(needle), nat_llvm_pack(offset.value_or(Value::nil())), offset.has_value(), reverse, characters, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value StringObject::byteindex(Env *env, Value needle, Optional<Value> offset) const {
-    return index_string(env, this, needle, offset, false, false);
-}
-
-Value StringObject::byterindex(Env *env, Value needle, Optional<Value> offset) const {
-    return index_string(env, this, needle, offset, true, false);
-}
-
-Value StringObject::index(Env *env, Value needle, Optional<Value> offset) const {
-    return index_string(env, this, needle, offset, false, true);
-}
-
-Value StringObject::rindex(Env *env, Value needle, Optional<Value> offset) const {
-    return index_string(env, this, needle, offset, true, true);
-}
-
 extern "C" Rust::Status nat_rust_initialize_string(Env *, StringObject *, uint64_t, bool, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_replace_string(Env *, StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
@@ -457,8 +434,11 @@ Rust::Status StringObject::initialize_checked(Env *env, Value self, Args &&args,
         native_exception, payload);
 }
 
+static Value concat_strings(Env *, StringObject *, Args &, bool);
+
 Value StringObject::ltlt(Env *env, Value arg) {
-    concat(env, { arg });
+    Args args { arg };
+    concat_strings(env, this, args, false);
     return this;
 }
 
@@ -532,17 +512,6 @@ extern "C" Rust::Status nat_rust_check_string_comparison_method(Env *env, uint64
         native_exception, payload);
 }
 
-static Value compare_strings(Env *env, StringObject *string, Value other, StringComparison operation) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_compare_strings(env, string, nat_llvm_pack(other), operation, FiberObject::current()->recursion_slot(), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value StringObject::cmp(Env *env, Value other) {
-    return compare_strings(env, this, other, StringComparison::Order);
-}
-
 bool StringObject::eql(Value other) const {
     return nat_rust_string_eql(this, nat_llvm_pack(other));
 }
@@ -580,10 +549,6 @@ static Value concat_strings(Env *env, StringObject *receiver, Args &args, bool p
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Value StringObject::concat(Env *env, Args &&args) {
-    return concat_strings(env, this, args, false);
-}
-
 // Keep these tags in sync with string_object.rs.
 enum class SelectorOperation : uint8_t {
     Count,
@@ -618,17 +583,6 @@ extern "C" Rust::Status nat_rust_missing_string_selectors(Env *env, std::excepti
         native_exception, payload);
 }
 
-static Value select_string_characters(Env *env, StringObject *string, const Args &arguments, SelectorOperation operation, bool inplace) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_select_string_characters(env, string, &arguments, arguments.size(), operation, inplace, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value StringObject::count(Env *env, Args &&args) {
-    return select_string_characters(env, this, args, SelectorOperation::Count, false);
-}
-
 Value StringObject::crypt(Env *env, Value salt) {
     for (const auto c : *this) {
         if (c == '\0')
@@ -646,18 +600,6 @@ Value StringObject::crypt(Env *env, Value salt) {
         env->raise_errno();
 
     return StringObject::create(crypted);
-}
-
-Value StringObject::delete_str(Env *env, Args &&selectors) {
-    return select_string_characters(env, this, selectors, SelectorOperation::Delete, false);
-}
-
-Value StringObject::delete_in_place(Env *env, Args &&selectors) {
-    return select_string_characters(env, this, selectors, SelectorOperation::Delete, true);
-}
-
-bool StringObject::eq(Env *env, Value other) {
-    return compare_strings(env, this, other, StringComparison::Equal).is_truthy();
 }
 
 extern "C" Rust::Status nat_rust_string_match_index(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
@@ -716,10 +658,6 @@ Value StringObject::ord(Env *env) const {
     uint64_t payload = 0;
     auto status = nat_rust_string_ord(env, this, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value StringObject::prepend(Env *env, Args &&args) {
-    return concat_strings(env, this, args, true);
 }
 
 extern "C" Rust::Status nat_rust_binary_string(const StringObject *, std::exception_ptr *, uint64_t *) noexcept;
@@ -817,10 +755,6 @@ static Value scrub_string(Env *env, StringObject *string, Optional<Value> replac
     uint64_t payload = 0;
     auto status = nat_rust_scrub_string(env, string, nat_llvm_pack(replacement.value_or(Value::nil())), block, inplace, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value StringObject::scrub(Env *env, Optional<Value> replacement_arg, Block *block) {
-    return scrub_string(env, this, replacement_arg, block, false);
 }
 
 Value StringObject::scrub_in_place(Env *env, Optional<Value> replacement_arg, Block *block) {
@@ -1074,29 +1008,6 @@ extern "C" Rust::Status nat_rust_replace_string_contents(Env *env, StringObject 
         return nat_llvm_pack(receiver);
     },
         native_exception, payload);
-}
-
-static Value substitute_string(Env *env, StringObject *string, Value pattern, Optional<Value> replacement, Block *block, bool global, bool inplace) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_substitute_string(env, env->caller(), string, nat_llvm_pack(pattern), nat_llvm_pack(replacement.value_or(Value::nil())), replacement.has_value(), block, global, inplace, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value StringObject::sub(Env *env, Value find, Optional<Value> replacement, Block *block) {
-    return substitute_string(env, this, find, replacement, block, false, false);
-}
-
-Value StringObject::sub_in_place(Env *env, Value find, Optional<Value> replacement, Block *block) {
-    return substitute_string(env, this, find, replacement, block, false, true);
-}
-
-Value StringObject::gsub(Env *env, Value find, Optional<Value> replacement, Block *block) {
-    return substitute_string(env, this, find, replacement, block, true, false);
-}
-
-Value StringObject::gsub_in_place(Env *env, Value find, Optional<Value> replacement, Block *block) {
-    return substitute_string(env, this, find, replacement, block, true, true);
 }
 
 extern "C" Rust::Status nat_rust_string_getbyte(Env *, const StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
@@ -1374,14 +1285,6 @@ Value StringObject::split(Env *env, Optional<Value> separator, Optional<Value> l
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Value StringObject::squeeze(Env *env, Args &&selectors) {
-    return select_string_characters(env, this, selectors, SelectorOperation::Squeeze, false);
-}
-
-Value StringObject::squeeze_in_place(Env *env, Args &&selectors) {
-    return select_string_characters(env, this, selectors, SelectorOperation::Squeeze, true);
-}
-
 extern "C" Rust::Status nat_rust_string_includes(Env *, const StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 bool StringObject::include(Env *env, Value arg) {
@@ -1449,21 +1352,6 @@ extern "C" Rust::Status nat_rust_line_break_character(EncodingObject *encoding, 
         native_exception, payload);
 }
 
-static Value string_lines(Env *env, StringObject *string, Optional<Value> separator, Optional<Value> chomp, Block *block, bool collect) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_string_lines(env, string, nat_llvm_pack(separator.value_or(Value::nil())), separator.has_value(), nat_llvm_pack(chomp.value_or(Value::nil())), block, collect, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value StringObject::each_line(Env *env, Optional<Value> separator, Optional<Value> chomp, Block *block) {
-    return string_lines(env, this, separator, chomp, block, false);
-}
-
-Value StringObject::lines(Env *env, Optional<Value> separator, Optional<Value> chomp, Block *block) {
-    return string_lines(env, this, separator, chomp, block, true);
-}
-
 // Keep this in sync with TrimSide in string_object.rs.
 enum class TrimSide : uint8_t {
     Both,
@@ -1515,14 +1403,6 @@ extern "C" Rust::Status nat_rust_string_trim_codepoint(Env *env, StringObject *s
 extern "C" void nat_rust_truncate_string(StringObject *string, size_t length) noexcept {
     string->truncate(length);
     string->force_validity(StringObject::Validity::Unknown);
-}
-
-Value StringObject::casecmp(Env *env, Value other) {
-    return compare_strings(env, this, other, StringComparison::AsciiCase);
-}
-
-Value StringObject::is_casecmp(Env *env, Value other) {
-    return compare_strings(env, this, other, StringComparison::FoldCase);
 }
 
 // Keep these tags in sync with string_object.rs.
@@ -1650,10 +1530,6 @@ StringObject *StringObject::capitalize(Env *env, Optional<Value> first, Optional
 
 StringObject *StringObject::downcase(Env *env, Optional<Value> first, Optional<Value> second) {
     return convert_string_case(env, this, first, second, StringCase::Lower, false).as_string();
-}
-
-Value StringObject::dump(Env *env) {
-    return quote_string(env, this, true);
 }
 
 StringObject *StringObject::upcase(Env *env, Optional<Value> first, Optional<Value> second) {

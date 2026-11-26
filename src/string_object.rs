@@ -3761,7 +3761,6 @@ fn case_options(operation: StringCase, first: Value, second: Value, count: u8) -
 // Keep these tags in sync with string_object.cpp.
 #[repr(u8)]
 #[derive(Clone, Copy)]
-#[allow(dead_code)]
 enum StringComparison {
     Order,
     Equal,
@@ -4069,7 +4068,6 @@ fn convert_string_case(
 // Keep these tags in sync with string_object.cpp.
 #[repr(u8)]
 #[derive(Clone, Copy)]
-#[allow(dead_code)]
 enum SelectorOperation {
     Count,
     Delete,
@@ -5956,3 +5954,75 @@ crate::rust_method::rust_method!(nat_rust_string_tr, |env, s, args, _, _, ne| tr
 crate::rust_method::rust_method!(nat_rust_string_tr_bang, |env, s, args, _, _, ne| translate_method(env, s, &args, false, true, ne));
 crate::rust_method::rust_method!(nat_rust_string_tr_s, |env, s, args, _, _, ne| translate_method(env, s, &args, true, false, ne));
 crate::rust_method::rust_method!(nat_rust_string_tr_s_bang, |env, s, args, _, _, ne| translate_method(env, s, &args, true, true, ne));
+
+extern "C" {
+    fn nat_rust_fiber_recursion_slot() -> *mut c_void;
+}
+
+fn index_method(env: *mut c_void, string: Value, args: &crate::rust_method::MethodArgs, reverse: bool, characters: bool, ne: *mut c_void) -> RubyResult<Value> {
+    let (offset, supplied) = second_argument(args);
+    let caller = unsafe { crate::env::caller_environment(env) };
+    string_outcome(|p| unsafe { nat_rust_index_string(env, caller, string_pointer(string), args.get(0), offset, supplied, reverse, characters, ne, p) })
+}
+
+fn compare_method(env: *mut c_void, string: Value, other: Value, operation: StringComparison, ne: *mut c_void) -> RubyResult<Value> {
+    let slot = unsafe { nat_rust_fiber_recursion_slot() }.cast::<*const RecursionFrame>();
+    string_outcome(|p| unsafe { nat_rust_compare_strings(env, string_pointer(string), other, operation, slot, ne, p) })
+}
+
+fn select_method(env: *mut c_void, string: Value, args: &crate::rust_method::MethodArgs, operation: SelectorOperation, inplace: bool, ne: *mut c_void) -> RubyResult<Value> {
+    string_outcome(|p| unsafe { nat_rust_select_string_characters(env, string_pointer(string), args.frame(), args.len(), operation, inplace, ne, p) })
+}
+
+fn substitute_method(
+    env: *mut c_void, string: Value, args: &crate::rust_method::MethodArgs, block: *mut c_void, global: bool, inplace: bool, ne: *mut c_void,
+) -> RubyResult<Value> {
+    let (replacement, supplied) = second_argument(args);
+    let caller = unsafe { crate::env::caller_environment(env) };
+    string_outcome(|p| unsafe {
+        nat_rust_substitute_string(env, caller, string_pointer(string), args.get(0), replacement, supplied, block, global, inplace, ne, p)
+    })
+}
+
+fn lines_method(
+    env: *mut c_void, string: Value, args: &crate::rust_method::MethodArgs, keywords: &crate::rust_method::Keywords, block: *mut c_void, collect: bool,
+    ne: *mut c_void,
+) -> RubyResult<Value> {
+    let (separator, supplied) = first_argument(args);
+    let chomp = keywords.get(0).unwrap_or(Value::NIL);
+    string_outcome(|p| unsafe { nat_rust_string_lines(env, string_pointer(string), separator, supplied, chomp, block, collect, ne, p) })
+}
+
+crate::rust_method::rust_method!(nat_rust_string_dump, |env, s, _, _, _, ne| string_outcome(|p| unsafe { nat_rust_quote_string(env, string_pointer(s), true, ne, p) }));
+crate::rust_method::rust_method!(nat_rust_string_index, |env, s, args, _, _, ne| index_method(env, s, &args, false, true, ne));
+crate::rust_method::rust_method!(nat_rust_string_rindex, |env, s, args, _, _, ne| index_method(env, s, &args, true, true, ne));
+crate::rust_method::rust_method!(nat_rust_string_byteindex, |env, s, args, _, _, ne| index_method(env, s, &args, false, false, ne));
+crate::rust_method::rust_method!(nat_rust_string_byterindex, |env, s, args, _, _, ne| index_method(env, s, &args, true, false, ne));
+crate::rust_method::rust_method!(nat_rust_string_cmp, |env, s, args, _, _, ne| compare_method(env, s, args.get(0), StringComparison::Order, ne));
+crate::rust_method::rust_method!(nat_rust_string_eq, |env, s, args, _, _, ne| {
+    compare_method(env, s, args.get(0), StringComparison::Equal, ne).map(|value| Value::from_bool(value.is_truthy()))
+});
+crate::rust_method::rust_method!(nat_rust_string_eql_method, |_, s, args, _, _, _| Ok(Value::from_bool(unsafe { nat_rust_string_eql(string_pointer(s), args.get(0)) })));
+crate::rust_method::rust_method!(nat_rust_string_casecmp, |env, s, args, _, _, ne| compare_method(env, s, args.get(0), StringComparison::AsciiCase, ne));
+crate::rust_method::rust_method!(nat_rust_string_casecmp_p, |env, s, args, _, _, ne| compare_method(env, s, args.get(0), StringComparison::FoldCase, ne));
+crate::rust_method::rust_method!(nat_rust_string_concat, |env, s, args, _, _, ne| {
+    string_outcome(|p| unsafe { nat_rust_concat_strings(env, string_pointer(s), args.frame(), args.len(), false, ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_string_prepend, |env, s, args, _, _, ne| {
+    string_outcome(|p| unsafe { nat_rust_concat_strings(env, string_pointer(s), args.frame(), args.len(), true, ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_string_count, |env, s, args, _, _, ne| select_method(env, s, &args, SelectorOperation::Count, false, ne));
+crate::rust_method::rust_method!(nat_rust_string_delete, |env, s, args, _, _, ne| select_method(env, s, &args, SelectorOperation::Delete, false, ne));
+crate::rust_method::rust_method!(nat_rust_string_delete_bang, |env, s, args, _, _, ne| select_method(env, s, &args, SelectorOperation::Delete, true, ne));
+crate::rust_method::rust_method!(nat_rust_string_squeeze, |env, s, args, _, _, ne| select_method(env, s, &args, SelectorOperation::Squeeze, false, ne));
+crate::rust_method::rust_method!(nat_rust_string_squeeze_bang, |env, s, args, _, _, ne| select_method(env, s, &args, SelectorOperation::Squeeze, true, ne));
+crate::rust_method::rust_method!(nat_rust_string_scrub, |env, s, args, _, block, ne| {
+    let (replacement, _) = first_argument(&args);
+    string_outcome(|p| unsafe { nat_rust_scrub_string(env, string_pointer(s), replacement, block, false, ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_string_sub, |env, s, args, _, block, ne| substitute_method(env, s, &args, block, false, false, ne));
+crate::rust_method::rust_method!(nat_rust_string_sub_bang, |env, s, args, _, block, ne| substitute_method(env, s, &args, block, false, true, ne));
+crate::rust_method::rust_method!(nat_rust_string_gsub, |env, s, args, _, block, ne| substitute_method(env, s, &args, block, true, false, ne));
+crate::rust_method::rust_method!(nat_rust_string_gsub_bang, |env, s, args, _, block, ne| substitute_method(env, s, &args, block, true, true, ne));
+crate::rust_method::rust_method!(nat_rust_string_lines_method, |env, s, args, keywords, block, ne| lines_method(env, s, &args, &keywords, block, true, ne));
+crate::rust_method::rust_method!(nat_rust_string_each_line, |env, s, args, keywords, block, ne| lines_method(env, s, &args, &keywords, block, false, ne));

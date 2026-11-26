@@ -223,9 +223,6 @@ public:
     StringView next_char(size_t *) const;
     StringView next_char(Env *, size_t *) const;
 
-    Value each_line(Env *, Optional<Value> = {}, Optional<Value> = {}, Block * = nullptr);
-    Value lines(Env *, Optional<Value> = {}, Optional<Value> = {}, Block * = nullptr);
-
     SymbolObject *to_symbol(Env *) const;
     Value to_sym(Env *) const;
 
@@ -278,13 +275,6 @@ public:
     StringObject *successive(Env *);
     StringObject *successive_in_place(Env *);
 
-    Value byteindex(Env *, Value, Optional<Value> = {}) const;
-    Value byterindex(Env *, Value, Optional<Value> = {}) const;
-
-    Value index(Env *, Value, Optional<Value>) const;
-
-    Value rindex(Env *, Value, Optional<Value> = {}) const;
-
     void truncate(size_t length) {
         m_string.truncate(length);
     }
@@ -301,47 +291,30 @@ public:
     bool end_with(Env *, Args &&) const;
     bool is_empty() const { return m_string.is_empty(); }
 
-    Value gsub(Env *, Value, Optional<Value> = {}, Block *block = nullptr);
-    Value gsub_in_place(Env *, Value, Optional<Value> = {}, Block *block = nullptr);
     Value getbyte(Env *, Value) const;
-    Value sub(Env *, Value, Optional<Value> = {}, Block *block = nullptr);
-    Value sub_in_place(Env *, Value, Optional<Value> = {}, Block *block = nullptr);
 
     Value add(Env *, Value) const;
     Value append_as_bytes(Env *, Args &&);
     Value byteslice(Env *, Value, Optional<Value> = {});
     Value bytesplice(Env *, Args &&);
     StringObject *capitalize(Env *, Optional<Value>, Optional<Value>);
-    Value casecmp(Env *, Value);
-    Value is_casecmp(Env *, Value);
     Value chr(Env *);
     Value clear(Env *);
-    Value cmp(Env *, Value);
-    Value concat(Env *env, Args &&args);
-    Value count(Env *env, Args &&args);
     Value crypt(Env *, Value);
-    Value delete_str(Env *, Args &&);
-    Value delete_in_place(Env *, Args &&);
     StringObject *downcase(Env *, Optional<Value> = {}, Optional<Value> = {});
-    Value dump(Env *);
     Value encode(Env *, Optional<Value> = {});
-    bool eq(Env *, Value arg);
     bool include(Env *, Value);
     bool include(const char *) const;
     bool include(Env *, nat_int_t) const;
     Value insert(Env *, Value, Value);
     Value mul(Env *, Value) const;
     Value ord(Env *) const;
-    Value prepend(Env *, Args &&);
     size_t char_count(Env *) const;
     Value scan(Env *, Value, Block * = nullptr);
-    Value scrub(Env *, Optional<Value>, Block *);
     Value scrub_in_place(Env *, Optional<Value>, Block *);
     Value setbyte(Env *, Value, Value);
     Value size(Env *) const;
     Value split(Env *, Optional<Value>, Optional<Value> = {}, Block * = nullptr);
-    Value squeeze(Env *env, Args &&selectors);
-    Value squeeze_in_place(Env *env, Args &&selectors);
     StringObject *swapcase(Env *, Optional<Value>, Optional<Value>);
     static Value try_convert(Env *, Value);
     Value undump(Env *) const;
