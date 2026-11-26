@@ -2646,3 +2646,34 @@ crate::rust_method::rust_method!(nat_rust_array_values_at_method, |env, array, a
     crate::read_outcome(status, detail)?;
     Ok(result)
 });
+
+fn bsearch_method(env: *mut c_void, array: Value, block: *mut c_void, return_index: bool, ne: *mut c_void) -> RubyResult<Value> {
+    if block.is_null() {
+        let name = if return_index { c"bsearch_index" } else { c"bsearch" };
+        let method = crate::value::intern_method_name(name, ne)?;
+        return crate::send_with_arguments(env, array, c"enum_for", &[method], ne);
+    }
+    let handle = array_handle(array);
+    array_outcome(|payload| unsafe { nat_rust_array_bsearch(env, block, ne, &handle, return_index, payload) })
+}
+
+fn association_method(env: *mut c_void, array: Value, needle: Value, column: usize, ne: *mut c_void) -> RubyResult<Value> {
+    let handle = array_handle(array);
+    array_outcome(|payload| unsafe { nat_rust_array_find_association(env, ne, &handle, needle, column, payload) })
+}
+
+crate::rust_method::rust_method!(nat_rust_array_bsearch_method, |env, array, _, _, block, ne| bsearch_method(env, array, block, false, ne));
+crate::rust_method::rust_method!(nat_rust_array_bsearch_index, |env, array, _, _, block, ne| bsearch_method(env, array, block, true, ne));
+crate::rust_method::rust_method!(nat_rust_array_assoc, |env, array, args, _, _, ne| association_method(env, array, args.get(0), 0, ne));
+crate::rust_method::rust_method!(nat_rust_array_rassoc, |env, array, args, _, _, ne| association_method(env, array, args.get(0), 1, ne));
+crate::rust_method::rust_method!(nat_rust_array_delete_method, |env, array, args, _, block, ne| {
+    let handle = array_handle(array);
+    array_outcome(|payload| unsafe { nat_rust_array_delete(env, block, ne, &handle, args.get(0), payload) })
+});
+crate::rust_method::rust_method!(nat_rust_array_intersect_p, |env, array, args, _, _, ne| {
+    let other = crate::value::coerce_value(env, args.get(0), crate::value::ValueConversion::Array, ne)?;
+    let (left, right) = (array_handle(array), array_handle(other));
+    let mut detail = 0;
+    let status = unsafe { nat_rust_array_intersects(env, ne, &left, &right, &mut detail) };
+    Ok(Value::from_bool(crate::read_outcome(status, detail)? != 0))
+});

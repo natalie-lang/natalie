@@ -125,9 +125,6 @@ public:
     Value add(Env *, Value);
     Value any(Env *, Args &&, Block *);
     Value at(Env *, Value);
-    Value assoc(Env *, Value);
-    Value bsearch(Env *, Block *);
-    Value bsearch_index(Env *, Block *);
     Value cmp(Env *, Value);
     Value clear(Env *);
     Value compact(Env *);
@@ -135,7 +132,6 @@ public:
     Value concat(Env *, Args &&);
     Value cycle(Env *, Optional<Value>, Block *);
     Value delete_at(Env *, Value);
-    Value delete_item(Env *, Value, Block *);
     Value difference(Env *, Args &&);
     Value drop(Env *, Value);
     bool eq(Env *, Value);
@@ -151,7 +147,6 @@ public:
     Value insert(Env *, Args &&);
     Value intersection(Env *, Value);
     Value intersection(Env *, Args &&);
-    bool intersects(Env *, Value);
     Value last(Env *, Optional<Value>);
     Value ltlt(Env *, Value);
     Value multiply(Env *, Value);
@@ -160,7 +155,6 @@ public:
     Value pack(Env *, Value, Optional<Value>);
     Value pop(Env *, Optional<Value>);
     Value push(Env *, Args &&);
-    Value rassoc(Env *, Value);
     Value ref(Env *, Value, Optional<Value> = {});
     Value refeq(Env *, Value, Value, Optional<Value> = {});
     Value reverse(Env *);

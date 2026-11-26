@@ -961,21 +961,6 @@ extern "C" Rust::Status nat_rust_array_association_row(Env *env, uint64_t item, 
         native_exception, payload);
 }
 
-static Value find_association(Env *env, const ArrayHandle &array, Value needle, size_t column) {
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_array_find_association(env, &native_exception, &array, nat_llvm_pack(needle), column, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value ArrayObject::assoc(Env *env, Value needle) {
-    return find_association(env, { this, &m_vector }, needle, 0);
-}
-
-Value ArrayObject::rassoc(Env *env, Value needle) {
-    return find_association(env, { this, &m_vector }, needle, 1);
-}
-
 Value ArrayObject::find_index(Env *env, Optional<Value> object, Block *block, bool search_reverse) {
     if (object && block)
         env->warn("given block not used");
@@ -1002,32 +987,6 @@ Value ArrayObject::rindex(Env *env, Optional<Value> object, Block *block) {
     if (!block && !object)
         return send(env, "enum_for"_s, { "rindex"_s });
     return find_index(env, object, block, true);
-}
-
-Value ArrayObject::delete_item(Env *env, Value target, Block *block) {
-    ArrayHandle handle { this, &m_vector };
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_array_delete(env, block, &native_exception, &handle, nat_llvm_pack(target), &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-static Value bsearch_array(Env *env, Block *block, const ArrayHandle &array, bool return_index) {
-    if (!block)
-        return array.owner->send(env, "enum_for"_s, { return_index ? "bsearch_index"_s : "bsearch"_s });
-
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_array_bsearch(env, block, &native_exception, &array, return_index, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value ArrayObject::bsearch(Env *env, Block *block) {
-    return bsearch_array(env, block, { this, &m_vector }, false);
-}
-
-Value ArrayObject::bsearch_index(Env *env, Block *block) {
-    return bsearch_array(env, block, { this, &m_vector }, true);
 }
 
 extern "C" Rust::Status nat_rust_array_index_to_i64(Env *env, uint64_t index, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -1331,15 +1290,6 @@ Value ArrayObject::intersection(Env *env, Args &&args) {
     if (args.size() == 0)
         return copy;
     return intersect_arrays(env, ArrayHandle::from(copy), nullptr, &args, args.size());
-}
-
-bool ArrayObject::intersects(Env *env, Value other) {
-    auto right = ArrayHandle::from(other.to_ary(env));
-    auto left = ArrayHandle::from(this);
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_array_intersects(env, &native_exception, &left, &right, &payload);
-    return Rust::unwrap(status, payload, native_exception) != 0;
 }
 
 using FlattenPath = TM::Hashmap<ArrayObject *>;
