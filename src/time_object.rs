@@ -1074,13 +1074,7 @@ fn date_strftime(env: *mut c_void, date: Value, args: crate::rust_call::CallArgs
     }
     let format = args.get(0);
     if !unsafe { nat_rust_value_is_string(format) } {
-        let message = crate::format_start(c"wrong argument type ", ne)?;
-        let class = crate::send_with_arguments(env, format, c"class", &[], ne)?;
-        crate::send_with_arguments(env, message, c"<<", &[crate::send_with_arguments(env, class, c"inspect", &[], ne)?], ne)?;
-        crate::send_with_arguments(env, message, c"<<", &[crate::format_start(c" (expected String)", ne)?], ne)?;
-        let error = crate::top_level_constant(env, c"TypeError", ne)?;
-        let exception = crate::send_with_arguments(env, error, c"new", &[message], ne)?;
-        return unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) };
+        return crate::implicit_conversion_error(env, format, c"String", ne);
     }
     let field = |name: &core::ffi::CStr| -> RubyResult<c_int> {
         let ivar = crate::value::intern_method_name(name, ne)?;

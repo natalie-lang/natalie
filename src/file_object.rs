@@ -659,13 +659,7 @@ crate::rust_method::rust_method!(nat_rust_file_stat_initialize, |env, object, ar
         path = crate::send_with_arguments(env, path, c"to_path", &[], ne)?;
     }
     if !unsafe { nat_rust_value_is_string(path) } {
-        let message = crate::format_start(c"wrong argument type ", ne)?;
-        let class = crate::send_with_arguments(env, path, c"class", &[], ne)?;
-        crate::send_with_arguments(env, message, c"<<", &[crate::send_with_arguments(env, class, c"inspect", &[], ne)?], ne)?;
-        crate::send_with_arguments(env, message, c"<<", &[crate::format_start(c" (expected String)", ne)?], ne)?;
-        let error = crate::top_level_constant(env, c"TypeError", ne)?;
-        let exception = crate::send_with_arguments(env, error, c"new", &[message], ne)?;
-        return unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) };
+        return crate::implicit_conversion_error(env, path, c"String", ne);
     }
     let (bytes, length) = bytes_of(path.to_bits() as *mut c_void);
     let mut copy = Bytes::new();

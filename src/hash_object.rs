@@ -2037,7 +2037,7 @@ crate::rust_method::rust_method!(nat_rust_hash_set_default_proc_method, |env, h,
         proc = crate::send_with_arguments(env, value, c"to_proc", &[], ne)?;
     }
     if unsafe { crate::object::nat_rust_value_type(proc) } != crate::object::PROC {
-        let message = crate::format_start(c"wrong argument type ", ne)?;
+        let message = crate::format_start(c"wrong default_proc type ", ne)?;
         let class = crate::send_with_arguments(env, proc, c"class", &[], ne)?;
         crate::send_with_arguments(env, message, c"<<", &[crate::send_with_arguments(env, class, c"inspect", &[], ne)?], ne)?;
         crate::send_with_arguments(env, message, c"<<", &[crate::format_start(c" (expected Proc)", ne)?], ne)?;

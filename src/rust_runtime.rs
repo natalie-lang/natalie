@@ -644,3 +644,21 @@ fn elements_equal(
     }
     Ok(compare_elements(env, native_exception, left, right, comparison)?.is_truthy())
 }
+
+// Raises "no implicit conversion of X into Y", the message for a value of the
+// wrong type where an implicit conversion was expected.
+pub(crate) fn implicit_conversion_error(env: *mut c_void, value: Value, expected: &CStr, native_exception: *mut c_void) -> RubyResult<Value> {
+    let name = if value.is_nil() {
+        format_start(c"nil", native_exception)?
+    } else {
+        let class = send_with_arguments(env, value, c"class", &[], native_exception)?;
+        send_with_arguments(env, class, c"inspect", &[], native_exception)?
+    };
+    let message = format_start(c"no implicit conversion of ", native_exception)?;
+    send_with_arguments(env, message, c"<<", &[name], native_exception)?;
+    send_with_arguments(env, message, c"<<", &[format_start(c" into ", native_exception)?], native_exception)?;
+    send_with_arguments(env, message, c"<<", &[format_start(expected, native_exception)?], native_exception)?;
+    let error = top_level_constant(env, c"TypeError", native_exception)?;
+    let exception = send_with_arguments(env, error, c"new", &[message], native_exception)?;
+    unsafe { env::raise_prepared(env, exception.to_bits(), native_exception) }
+}
