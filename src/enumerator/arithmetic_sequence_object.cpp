@@ -133,18 +133,6 @@ Rust::Status ArithmeticSequenceObject::iterate_checked(Env *env, Block *block, V
         native_exception, payload);
 }
 
-Rust::Status ArithmeticSequenceObject::each_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 0);
-        if (!block) {
-            *payload = nat_llvm_pack(self);
-            return Rust::Status::Ok;
-        }
-        return self.as_enumerator_arithmetic_sequence()->iterate_checked(env, block, Value::nil(), native_exception, payload);
-    },
-        native_exception, payload);
-}
-
 Value ArithmeticSequenceObject::enum_block(Env *env, Value self, Args &&args, Block *) {
     auto yielder = args.at(0);
     std::exception_ptr native_exception;
@@ -168,35 +156,7 @@ extern "C" void nat_rust_progression_identity(uint64_t value, ProgressionIdentit
 extern "C" Rust::Status nat_rust_arithmetic_sequence_equal(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_arithmetic_sequence_hash(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
-Rust::Status ArithmeticSequenceObject::eq_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 1);
-        return nat_rust_arithmetic_sequence_equal(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status ArithmeticSequenceObject::hash_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 0);
-        return nat_rust_arithmetic_sequence_hash(env, nat_llvm_pack(self), native_exception, payload);
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_arithmetic_sequence_inspect(Env *, uint64_t, uint64_t, uint64_t, uint64_t, bool, uint64_t range_method, const RecursionFrame **, std::exception_ptr *, uint64_t *) noexcept;
-
-Rust::Status ArithmeticSequenceObject::inspect_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 0);
-        auto *sequence = self.as_enumerator_arithmetic_sequence();
-        Value method = Value::nil();
-        if (sequence->m_origin == Origin::Range)
-            method = StringObject::create(sequence->m_range_origin_method);
-        return nat_rust_arithmetic_sequence_inspect(env, nat_llvm_pack(self), nat_llvm_pack(sequence->m_begin), nat_llvm_pack(sequence->m_end), nat_llvm_pack(sequence->m_step), sequence->m_exclude_end, nat_llvm_pack(method), FiberObject::current()->recursion_slot(), native_exception, payload);
-    },
-        native_exception, payload);
-}
 
 enum class ProgressionLastError : uint8_t {
     Endless,
@@ -221,22 +181,23 @@ extern "C" Rust::Status nat_rust_progression_last_error(Env *env, ProgressionLas
 
 extern "C" Rust::Status nat_rust_arithmetic_sequence_last(Env *, ArithmeticSequenceObject *, uint64_t, uint64_t, uint64_t, bool, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-Rust::Status ArithmeticSequenceObject::last_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 0, 1);
-        auto *sequence = self.as_enumerator_arithmetic_sequence();
-        auto requested = args.maybe_at(0);
-        return nat_rust_arithmetic_sequence_last(env, sequence, nat_llvm_pack(sequence->m_begin), nat_llvm_pack(sequence->m_end), nat_llvm_pack(sequence->step()), sequence->m_exclude_end, nat_llvm_pack(requested.value_or(Value::nil())), requested.has_value(), native_exception, payload);
-    },
-        native_exception, payload);
+struct SequenceFields {
+    uint64_t begin;
+    uint64_t end;
+    uint64_t step;
+    uint64_t raw_step;
+    bool exclusive;
+};
+
+extern "C" void nat_rust_arithmetic_sequence_fields(ArithmeticSequenceObject *sequence, SequenceFields *fields) noexcept {
+    *fields = { nat_llvm_pack(sequence->begin()), nat_llvm_pack(sequence->end()), nat_llvm_pack(sequence->step()), nat_llvm_pack(sequence->raw_step()), sequence->exclude_end() };
 }
 
-Rust::Status ArithmeticSequenceObject::size_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 0);
-        auto *sequence = self.as_enumerator_arithmetic_sequence();
-        return nat_rust_arithmetic_sequence_size(env, sequence, nat_llvm_pack(sequence->m_begin), nat_llvm_pack(sequence->m_end), nat_llvm_pack(sequence->step()), native_exception, payload);
-    },
-        native_exception, payload);
+extern "C" Rust::Status nat_rust_arithmetic_sequence_range_method(ArithmeticSequenceObject *sequence, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(sequence->range_origin_method()); }, native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_arithmetic_sequence_iterate(Env *env, ArithmeticSequenceObject *sequence, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return sequence->iterate_checked(env, block, Value::nil(), native_exception, payload);
 }
 };

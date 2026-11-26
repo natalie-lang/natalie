@@ -555,3 +555,68 @@ unsafe extern "C" fn nat_rust_iterate_arithmetic_sequence(
     };
     unsafe { write_value_outcome(outcome.map(|_| Value::NIL), payload) }
 }
+
+#[repr(C)]
+struct SequenceFields {
+    begin: Value,
+    end: Value,
+    step: Value,
+    raw_step: Value,
+    exclusive: bool,
+}
+
+extern "C" {
+    fn nat_rust_arithmetic_sequence_fields(sequence: Value, fields: *mut SequenceFields);
+    fn nat_rust_arithmetic_sequence_range_method(sequence: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_arithmetic_sequence_iterate(env: *mut c_void, sequence: Value, block: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_fiber_recursion_slot() -> *mut c_void;
+}
+
+fn fields(sequence: Value) -> SequenceFields {
+    let mut fields = SequenceFields { begin: Value::NIL, end: Value::NIL, step: Value::NIL, raw_step: Value::NIL, exclusive: false };
+    unsafe { nat_rust_arithmetic_sequence_fields(sequence, &mut fields) };
+    fields
+}
+
+fn sequence_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = call(&mut detail);
+    crate::read_value_outcome(status, detail)
+}
+
+fn sequence_pointer(sequence: Value) -> *mut c_void {
+    sequence.to_bits() as *mut c_void
+}
+
+crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_begin, |_, s, _, _, _, _| Ok(fields(s).begin));
+crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_end, |_, s, _, _, _, _| Ok(fields(s).end));
+crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_step, |_, s, _, _, _, _| Ok(fields(s).step));
+crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_exclude_end_p, |_, s, _, _, _, _| Ok(Value::from_bool(fields(s).exclusive)));
+crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_eq, |env, s, args, _, _, ne| {
+    sequence_outcome(|p| unsafe { nat_rust_arithmetic_sequence_equal(env, s, args.get(0), ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_hash_method, |env, s, _, _, _, ne| {
+    sequence_outcome(|p| unsafe { nat_rust_arithmetic_sequence_hash(env, s, ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_inspect_method, |env, s, _, _, _, ne| {
+    let method = sequence_outcome(|p| unsafe { nat_rust_arithmetic_sequence_range_method(s, ne, p) })?;
+    let raw = fields(s);
+    let slot: *mut *const RecursionFrame = unsafe { nat_rust_fiber_recursion_slot() }.cast();
+    sequence_outcome(|p| unsafe { nat_rust_arithmetic_sequence_inspect(env, s, raw.begin, raw.end, raw.raw_step, raw.exclusive, method, slot, ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_last_method, |env, s, args, _, _, ne| {
+    let raw = fields(s);
+    let has_count = args.len() > 0;
+    let requested = if has_count { args.get(0) } else { Value::NIL };
+    sequence_outcome(|p| unsafe { nat_rust_arithmetic_sequence_last(env, sequence_pointer(s), raw.begin, raw.end, raw.step, raw.exclusive, requested, has_count, ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_size_method, |env, s, _, _, _, ne| {
+    let raw = fields(s);
+    sequence_outcome(|p| unsafe { nat_rust_arithmetic_sequence_size(env, sequence_pointer(s), raw.begin, raw.end, raw.step, ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_each, |env, s, _, _, b, ne| {
+    if b.is_null() {
+        return Ok(s);
+    }
+    sequence_outcome(|p| unsafe { nat_rust_arithmetic_sequence_iterate(env, s, b, ne, p) })
+});

@@ -28,15 +28,16 @@ public:
     }
 
     Value begin() const { return m_begin; }
-    static Rust::Status each_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value end() const { return m_end; }
-    static Rust::Status eq_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     bool exclude_end() const { return m_exclude_end; }
-    static Rust::Status hash_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     bool has_step() { return !m_step.is_nil(); }
-    static Rust::Status inspect_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status last_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status size_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    Value raw_step() const { return m_step; }
+    Value range_origin_method() const {
+        if (m_origin == Origin::Range)
+            return StringObject::create(m_range_origin_method);
+        return Value::nil();
+    }
+    Rust::Status iterate_checked(Env *, Block *, Value yielder, std::exception_ptr *, uint64_t *) noexcept;
     Value step() {
         if (has_step())
             return m_step;
@@ -75,7 +76,6 @@ private:
     }
     bool calculate_ascending(Env *);
     Integer calculate_step_count(Env *);
-    Rust::Status iterate_checked(Env *, Block *, Value yielder, std::exception_ptr *, uint64_t *) noexcept;
     Integer step_count(Env *env) {
         if (!m_step_count.has_value())
             m_step_count = calculate_step_count(env);
