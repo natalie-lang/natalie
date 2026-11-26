@@ -55,10 +55,8 @@ pub(crate) struct ConverterState {
 
 extern "C" {
     fn nat_rust_encoding_object(number: usize) -> *mut c_void;
-    fn nat_rust_encoding_number(encoding: *const c_void) -> usize;
     fn nat_rust_converter_default_internal() -> *mut c_void;
     fn nat_rust_converter_find_encoding(env: *mut c_void, value: Value, by_name: bool, ne: Ne, payload: *mut u64) -> Status;
-    fn nat_rust_string_encoding(string: *mut c_void) -> *mut c_void;
     fn nat_rust_set_string_encoding(string: *mut c_void, encoding: *mut c_void);
     fn nat_rust_truncate_string(string: *mut c_void, length: usize);
     fn nat_rust_replace_string_contents(
@@ -85,7 +83,7 @@ fn encoding_object(number: usize) -> *mut c_void {
 }
 
 fn number_of(encoding: *mut c_void) -> usize {
-    unsafe { nat_rust_encoding_number(encoding) }
+    unsafe { crate::string_object::encoding_number(encoding) }
 }
 
 fn is_ascii_compatible(encoding: *mut c_void) -> bool {
@@ -254,7 +252,7 @@ fn default_replacement(destination: usize, ne: Ne) -> RubyResult<*mut c_void> {
 // Converts a whole string to the converter's output encoding, without
 // decorators or replacement.
 fn transcode_string(env: *mut c_void, converter: Value, string: *mut c_void, ne: Ne) -> RubyResult<Result<Bytes, DirectOutcome>> {
-    let source = number_of(unsafe { nat_rust_string_encoding(string) });
+    let source = number_of(unsafe { crate::string_object::string_encoding(string) });
     let destination = output_encoding(number_of(state_of(converter).destination));
     let mut input = Bytes::new();
     read_string(string, &mut input);
@@ -582,7 +580,7 @@ unsafe fn converter_primitive_convert(
             if consumed < length {
                 copy_bytes(&mut rest, unsafe { crate::string_object::string_bytes_address(pointer(source)) }.wrapping_add(consumed), length.wrapping_sub(consumed));
             }
-            let remaining = new_string(rest.data, rest.length, unsafe { nat_rust_string_encoding(pointer(source)) }, ne)?;
+            let remaining = new_string(rest.data, rest.length, unsafe { crate::string_object::string_encoding(pointer(source)) }, ne)?;
             replace_contents(env, source, remaining, ne)?;
         }
     }
@@ -802,7 +800,7 @@ fn encode_in_place(
         let internal = unsafe { nat_rust_converter_default_internal() };
         value(if internal.is_null() { encoding_object(UTF_8) } else { internal })
     });
-    let source_value = source.unwrap_or_else(|| value(unsafe { nat_rust_string_encoding(pointer(string)) }));
+    let source_value = source.unwrap_or_else(|| value(unsafe { crate::string_object::string_encoding(pointer(string)) }));
     let options = encode_options(env, kwargs, destination_value, ne)?;
     let source = find_encoding(env, source_value, true, ne)?;
     let destination = find_encoding(env, destination_value, true, ne)?;

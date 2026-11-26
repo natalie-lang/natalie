@@ -25,6 +25,8 @@ enum CaseMapType : uint8_t {
 using namespace TM;
 
 class EncodingObject : public Object {
+    friend struct ObjectLayout;
+
 public:
     EncodingObject();
 

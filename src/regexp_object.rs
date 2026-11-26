@@ -410,7 +410,7 @@ unsafe extern "C" fn nat_rust_compile_regexp(
         }.or_else(|error| pattern_error(env, pattern, error, native_exception))?;
 
         let no_encoding = options & NO_ENCODING != 0;
-        let source_encoding = unsafe { nat_rust_string_encoding(pattern) };
+        let source_encoding = unsafe { crate::string_object::string_encoding(pattern) };
         if no_encoding {
             let binary = unsafe { nat_rust_regexp_ascii_encoding(true) };
             if !unsafe { nat_rust_regexp_pattern_is_ascii(pattern) } {
@@ -530,7 +530,7 @@ fn regexp_encoding(state: &RegexpState) -> *mut c_void {
     if state.has_fixed_encoding() && encoding == unsafe { nat_rust_regexp_ascii_encoding(false) } {
         // Onigmo uses its single-byte ASCII engine for binary regexps.
         let binary = unsafe { nat_rust_regexp_ascii_encoding(true) };
-        if unsafe { nat_rust_string_encoding(state.pattern.cast_mut()) } == binary {
+        if unsafe { crate::string_object::string_encoding(state.pattern.cast_mut()) } == binary {
             return binary;
         }
     }
@@ -874,7 +874,7 @@ fn union_part(
         let status = unsafe { nat_rust_regexp_quote(env, argument, native_exception, &mut detail) };
         let text = read_value_outcome(status, detail)?;
         let string = text.to_bits() as *mut c_void;
-        return Ok((text, unsafe { nat_rust_string_encoding(string) }, !unsafe { nat_rust_regexp_pattern_is_ascii(string) }));
+        return Ok((text, unsafe { crate::string_object::string_encoding(string) }, !unsafe { nat_rust_regexp_pattern_is_ascii(string) }));
     }
     check_initialized(env, regexp, native_exception)?;
     let owner = regexp.to_bits() as *const c_void;
@@ -976,7 +976,7 @@ pub(crate) unsafe extern "C" fn nat_rust_regexp_quote(
         let buffer = PatternBuffer::new(length, 2, 1)
             .or_else(|error| pattern_error(env, string, error, native_exception))?;
         let mut output = PatternOutput(buffer.start);
-        let encoding = unsafe { nat_rust_string_encoding(string) };
+        let encoding = unsafe { crate::string_object::string_encoding(string) };
         let ascii_bytes = unsafe { nat_rust_regexp_quote_uses_ascii_bytes(encoding) };
         let mut offset = 0;
         while offset < length {
@@ -1193,7 +1193,7 @@ fn search_region(
     }
     let mut temporary = RegexpState::empty();
     let compiled = if flags & FIXED_ENCODING == 0
-        && unsafe { nat_rust_string_encoding(string) != regexp_encoding(&*state) }
+        && unsafe { crate::string_object::string_encoding(string) != regexp_encoding(&*state) }
     {
         let mut detail = 0;
         let status = unsafe {
@@ -1380,7 +1380,6 @@ extern "C" {
     fn nat_rust_collect_array_element(
         array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_string_encoding(string: *mut c_void) -> *mut c_void;
     fn nat_rust_regexp_snapshot(
         pattern: *mut c_void, encoding: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;

@@ -315,7 +315,6 @@ struct Timespec {
 
 extern "C" {
     fn nat_rust_time_allocate(class: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_string_encoding(string: *mut c_void) -> *mut c_void;
     fn nat_rust_encoding_object(number: usize) -> *mut c_void;
     fn clock_gettime(clock: c_int, time: *mut Timespec) -> c_int;
     fn tzset();
@@ -998,7 +997,7 @@ fn time_to_s(time: Value, ne: Ne) -> RubyResult<Value> {
 fn time_strftime(env: *mut c_void, time: Value, format: Value, ne: Ne) -> RubyResult<Value> {
     let format = coerce_value(env, format, ValueConversion::String, ne)?;
     let (bytes, length) = string_bytes(format);
-    let encoding = unsafe { nat_rust_string_encoding(format.to_bits() as *mut c_void) };
+    let encoding = unsafe { crate::string_object::string_encoding(format.to_bits() as *mut c_void) };
     format_time(&state_of(time).time, bytes, length, encoding, ne)
 }
 

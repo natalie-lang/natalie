@@ -859,8 +859,6 @@ pub(crate) unsafe extern "C" fn nat_rust_encoding_expected_byte_count(
 }
 
 extern "C" {
-    fn nat_rust_string_encoding(string: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
-    fn nat_rust_encoding_number(encoding: *const core::ffi::c_void) -> usize;
 }
 
 struct StringBytes {
@@ -877,7 +875,7 @@ unsafe fn string_bytes(string: *mut core::ffi::c_void) -> StringBytes {
         StringBytes {
             bytes: crate::string_object::string_bytes_address(string),
             length: crate::string_object::string_length_at(string),
-            encoding: nat_rust_encoding_number(nat_rust_string_encoding(string)),
+            encoding: crate::string_object::encoding_number(crate::string_object::string_encoding(string)),
         }
     }
 }
@@ -945,7 +943,7 @@ extern "C" {
 const US_ASCII: usize = 2;
 
 fn encoding_number(encoding: *mut core::ffi::c_void) -> usize {
-    unsafe { nat_rust_encoding_number(encoding) }
+    unsafe { crate::string_object::encoding_number(encoding) }
 }
 
 /// The encoding that can hold text in both encodings, or null.
@@ -972,7 +970,7 @@ pub(crate) unsafe fn compatible_string_encodings(
     first: *mut core::ffi::c_void, second: *mut core::ffi::c_void,
 ) -> *mut core::ffi::c_void {
     use crate::string_object::nat_rust_string_ascii_only as ascii_only;
-    let (first_encoding, second_encoding) = unsafe { (nat_rust_string_encoding(first), nat_rust_string_encoding(second)) };
+    let (first_encoding, second_encoding) = unsafe { (crate::string_object::string_encoding(first), crate::string_object::string_encoding(second)) };
     if first_encoding == second_encoding || unsafe { crate::string_object::string_length_at(second) } == 0 {
         return first_encoding;
     }
@@ -1261,7 +1259,6 @@ mod methods {
 
     extern "C" {
         fn nat_rust_encoding_object(number: usize) -> *mut c_void;
-        fn nat_rust_encoding_number(encoding: *const c_void) -> usize;
         fn nat_rust_encoding_default(kind: u8) -> *mut c_void;
         fn nat_rust_encoding_set_default(kind: u8, encoding: *mut c_void);
         fn nl_langinfo(item: core::ffi::c_int) -> *const c_char;
@@ -1274,7 +1271,7 @@ mod methods {
     const CODESET: core::ffi::c_int = 14;
 
     fn number_of(encoding: Value) -> usize {
-        unsafe { nat_rust_encoding_number(encoding.to_bits() as *const c_void) }
+        unsafe { crate::string_object::encoding_number(encoding.to_bits() as *const c_void) }
     }
 
     fn encoding(number: usize) -> Value {

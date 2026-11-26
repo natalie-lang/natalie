@@ -13,7 +13,6 @@ use core::ffi::{c_char, c_void};
 extern "C" {
     fn getcwd(buffer: *mut c_char, size: usize) -> *mut c_char;
     fn strlen(text: *const c_char) -> usize;
-    fn nat_rust_string_encoding(string: *mut c_void) -> *mut c_void;
     fn nat_rust_home_directory(user: *const u8, length: usize, found: *mut bool) -> *const c_char;
 }
 
@@ -147,7 +146,7 @@ fn expand_path(
         return pack_argument_error(env, b"error expanding path", native_exception);
     }
 
-    let encoding = unsafe { nat_rust_string_encoding(path) };
+    let encoding = unsafe { crate::string_object::string_encoding(path) };
     let (string, bytes) = allocate_sized_string(normalized.length, encoding, native_exception)?;
     let mut index = 0;
     while index < normalized.length {

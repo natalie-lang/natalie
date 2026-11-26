@@ -165,10 +165,6 @@ extern "C" int nat_rust_encoding_expected_byte_count(size_t, const char *, size_
 
 static_assert(static_cast<size_t>(Encoding::UTF_8) == 3 && static_cast<size_t>(Encoding::UTF_16BE) == 7 && static_cast<size_t>(Encoding::UTF_32) == 54 && static_cast<size_t>(Encoding::BIG5) == 57);
 
-extern "C" size_t nat_rust_encoding_number(const EncodingObject *encoding) noexcept {
-    return static_cast<size_t>(encoding->num());
-}
-
 bool EncodingObject::is_ascii_compatible() const {
     return nat_rust_encoding_property(static_cast<size_t>(m_num), EncodingProperty::AsciiCompatible);
 }

@@ -152,10 +152,6 @@ enum class StringAlignment : uint8_t {
     Right,
 };
 
-extern "C" EncodingObject *nat_rust_string_encoding(StringObject *string) noexcept {
-    return string->encoding();
-}
-
 extern "C" size_t nat_rust_string_character_count(const StringObject *) noexcept;
 
 extern "C" Rust::Status nat_rust_compatible_string_encoding(Env *env, StringObject *string, StringObject *padding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -384,10 +380,6 @@ extern "C" bool nat_rust_string_eql(const StringObject *, uint64_t) noexcept;
 
 extern "C" bool nat_rust_strings_are_compatible(const StringObject *left, const StringObject *right) noexcept {
     return EncodingObject::compatible(left, right) != nullptr;
-}
-
-extern "C" size_t nat_rust_string_encoding_index(const StringObject *string) noexcept {
-    return static_cast<size_t>(string->encoding()->num());
 }
 
 extern "C" Rust::Status nat_rust_check_string_comparison_method(Env *env, uint64_t argument, bool order, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -1037,10 +1029,6 @@ StringObject *StringObject::swapcase(Env *env, Optional<Value> first, Optional<V
 }
 
 extern "C" Rust::Status nat_rust_unary_string(Env *, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" bool nat_rust_string_is_chilled(const StringObject *string) noexcept {
-    return string->is_chilled();
-}
 
 extern "C" Rust::Status nat_rust_string_upto(Env *, StringObject *, uint64_t, uint64_t, bool, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
