@@ -124,7 +124,6 @@ public:
     Value none(Env *, Args &&, Block *);
     Value one(Env *, Args &&, Block *);
     Value ref(Env *, Value, Optional<Value> = {});
-    Value refeq(Env *, Value, Value, Optional<Value> = {});
     static Value try_convert(Env *, Value);
     Value sum(Env *, Args &&, Block *);
     Value to_h(Env *, Block *);

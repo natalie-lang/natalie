@@ -208,63 +208,6 @@ extern "C" bool nat_rust_array_assignment_range(size_t, int64_t, int64_t, bool i
 extern "C" ArrayAssignmentResult nat_rust_array_storage_splice(ArrayStorage *, int64_t start, int64_t width, const ArrayStorage *replacement, uint64_t value, bool frozen) noexcept;
 extern "C" ArrayAssignmentResult nat_rust_array_storage_insert_args(ArrayStorage *, int64_t index, const Value *, size_t count, bool frozen) noexcept;
 
-static void check_assignment(Env *env, ArrayObject *array, ArrayAssignmentResult status, int64_t index, int64_t width, size_t minimum_magnitude) {
-    switch (status) {
-    case ArrayAssignmentResult::Ok:
-        return;
-    case ArrayAssignmentResult::NegativeLength:
-        env->raise("IndexError", "negative length ({})", width);
-    case ArrayAssignmentResult::StartOutOfRange:
-        env->raise("IndexError", "index {} too small for array; minimum: -{}", index, minimum_magnitude);
-    case ArrayAssignmentResult::IndexTooLarge:
-        env->raise("IndexError", "index {} too big", index);
-    case ArrayAssignmentResult::ArrayTooLarge:
-        env->raise("ArgumentError", "array size too big");
-    case ArrayAssignmentResult::Frozen:
-        array->assert_not_frozen(env);
-        break;
-    }
-    NAT_UNREACHABLE();
-}
-
-Value ArrayObject::refeq(Env *env, Value index, Value size_or_value, Optional<Value> replacement) {
-    assert_not_frozen(env);
-    auto value = replacement.value_or(size_or_value);
-    int64_t start;
-    int64_t width = 1;
-    bool splice = replacement.has_value();
-    if (!splice && index.is_range()) {
-        auto original_size = size();
-        auto *range = index.as_range();
-        auto begin = range->begin();
-        auto end = range->end();
-        auto offset = begin.is_nil() ? 0 : IntegerMethods::convert_to_nat_int_t(env, begin);
-        auto stop = end.is_nil() ? -1 : IntegerMethods::convert_to_nat_int_t(env, end);
-        if (!nat_rust_array_assignment_range(original_size, offset, stop, end.is_nil() || !range->exclude_end(), &start, &width))
-            env->raise("RangeError", "{} out of range", index.inspected(env));
-        splice = true;
-    } else {
-        start = IntegerMethods::convert_to_nat_int_t(env, index);
-        if (splice)
-            width = IntegerMethods::convert_to_nat_int_t(env, size_or_value);
-    }
-
-    auto converted = splice ? try_convert(env, value) : Value::nil();
-    // Keep the converted array's cell visible to GC while acquiring the lock.
-    auto *volatile rhs_owner = converted.is_array() ? converted.as_array() : nullptr;
-    ArrayAssignmentResult status;
-    size_t length;
-    {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        length = size();
-        auto *owner = rhs_owner;
-        auto *rhs = owner ? &owner->m_vector : nullptr;
-        status = nat_rust_array_storage_splice(&m_vector, start, width, rhs, nat_llvm_pack(value), is_frozen());
-    }
-    check_assignment(env, this, status, start, width, length);
-    return value;
-}
-
 enum class SequenceSliceResult : uint8_t {
     Invalid = 0,
     Valid = 1,

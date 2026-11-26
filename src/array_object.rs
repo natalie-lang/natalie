@@ -3368,3 +3368,73 @@ crate::rust_method::rust_method!(nat_rust_array_square_new, |_, class, args, _, 
     }
     Ok(result)
 });
+
+fn check_assignment(
+    env: *mut c_void, array: Value, status: crate::array_storage::AssignmentResult, index: i64, width: i64, minimum: usize, ne: *mut c_void,
+) -> RubyResult<()> {
+    use crate::array_storage::AssignmentResult;
+    match status {
+        AssignmentResult::Ok => Ok(()),
+        AssignmentResult::NegativeLength => {
+            let parts = [crate::format_start(c"negative length (", ne)?, integer_text(width, ne)?, crate::format_start(c")", ne)?];
+            index_error(env, &parts, ne).map(|_| ())
+        }
+        AssignmentResult::StartOutOfRange => {
+            let parts = [
+                crate::format_start(c"index ", ne)?,
+                integer_text(index, ne)?,
+                crate::format_start(c" too small for array; minimum: -", ne)?,
+                Value::from_fixnum(minimum as i64),
+            ];
+            index_error(env, &parts, ne).map(|_| ())
+        }
+        AssignmentResult::IndexTooLarge => {
+            let parts = [crate::format_start(c"index ", ne)?, integer_text(index, ne)?, crate::format_start(c" too big", ne)?];
+            index_error(env, &parts, ne).map(|_| ())
+        }
+        AssignmentResult::ArrayTooLarge => crate::integer_methods::integer_error(env, c"ArgumentError", c"array size too big", ne),
+        AssignmentResult::Frozen => crate::assert_not_frozen(env, array, ne),
+    }
+}
+
+crate::rust_method::rust_method!(nat_rust_array_refeq, |env, array, args, _, _, ne| {
+    crate::assert_not_frozen(env, array, ne)?;
+    let index = args.get(0);
+    let has_replacement = args.len() == 3;
+    let value = if has_replacement { args.get(2) } else { args.get(1) };
+    let mut splice = has_replacement;
+    let mut width: i64 = 1;
+    let start: i64;
+    let range = if splice { None } else { crate::range_object::range_endpoints(index) };
+    if let Some((begin, end, exclusive)) = range {
+        let size = array_handle(array).len();
+        let offset = if begin.is_nil() { 0 } else { native_index(env, begin, ne)? };
+        let stop = if end.is_nil() { -1 } else { native_index(env, end, ne)? };
+        let mut resolved = 0;
+        if !unsafe { crate::array_storage::nat_rust_array_assignment_range(size, offset, stop, end.is_nil() || !exclusive, &mut resolved, &mut width) } {
+            let inspected = crate::send_with_arguments(env, index, c"inspect", &[], ne)?;
+            let message = crate::send_with_arguments(env, inspected, c"+", &[crate::format_start(c" out of range", ne)?], ne)?;
+            let error = crate::top_level_constant(env, c"RangeError", ne)?;
+            let exception = crate::send_with_arguments(env, error, c"new", &[message], ne)?;
+            return unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) };
+        }
+        start = resolved;
+        splice = true;
+    } else {
+        start = native_index(env, index, ne)?;
+        if splice {
+            width = native_index(env, args.get(1), ne)?;
+        }
+    }
+    let converted = if splice { try_convert_array(env, value, ne)? } else { Value::NIL };
+    let replacement = if converted.is_nil() { core::ptr::null() } else { storage_of(converted).cast_const() };
+    let frozen = unsafe { crate::object::nat_rust_value_is_frozen(array) };
+    let (status, length) = {
+        let _lock = crate::gc::GcLock::new();
+        let storage = storage_of(array);
+        let length = unsafe { (*storage).len() };
+        (unsafe { crate::array_storage::nat_rust_array_storage_splice(storage, start, width, replacement, value, frozen) }, length)
+    };
+    check_assignment(env, array, status, start, width, length, ne)?;
+    Ok(value)
+});
