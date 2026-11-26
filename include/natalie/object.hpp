@@ -34,8 +34,6 @@ extern "C" {
 }
 
 extern "C" Rust::Status nat_rust_access_ivar(Env *, Object *, SymbolObject *, uint64_t, Rust::IvarOperation, std::exception_ptr *, uint64_t *) noexcept;
-extern "C" void *nat_rust_singleton_object_data(ClassObject *) noexcept;
-extern "C" const void *nat_rust_read_object_data(const Object *) noexcept;
 
 class Object : public Cell {
 public:
@@ -218,8 +216,6 @@ protected:
 
 private:
     friend Rust::Status nat_rust_access_ivar(Env *, Object *, SymbolObject *, uint64_t, Rust::IvarOperation, std::exception_ptr *, uint64_t *) noexcept;
-    friend void *nat_rust_singleton_object_data(ClassObject *) noexcept;
-    friend const void *nat_rust_read_object_data(const Object *) noexcept;
 
     Rust::ObjectData m_data;
 };

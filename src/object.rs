@@ -132,7 +132,7 @@ pub(crate) unsafe extern "C" fn nat_rust_freeze_object_data(mut data: *mut Objec
         if current.singleton_class.is_null() {
             break;
         }
-        data = unsafe { nat_rust_singleton_object_data(current.singleton_class) }.cast();
+        data = object_data(current.singleton_class).cast_mut();
     }
 }
 
@@ -156,7 +156,6 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_object_data(
 }
 
 extern "C" {
-    fn nat_rust_singleton_object_data(singleton: *mut c_void) -> *mut c_void;
 }
 
 #[repr(C)]
@@ -272,7 +271,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_read_object_data(object: *const c_void) -> *const c_void;
     fn nat_rust_builtin_class(builtin: BuiltinClass) -> *mut c_void;
     fn nat_rust_ancestor_contains_locked(root: *mut c_void, sought: *mut c_void) -> bool;
     fn nat_rust_native_cell_copiers(count: *mut usize) -> *const Option<CopyCell>;
@@ -373,10 +371,18 @@ enum BuiltinClass {
     False,
 }
 
+// Every object's header follows the Cell fields; object.cpp checks the
+// offset.
+const OBJECT_DATA_OFFSET: usize = 8;
+
+fn object_data(object: *const c_void) -> *const ObjectData {
+    object.cast::<u8>().wrapping_add(OBJECT_DATA_OFFSET).cast()
+}
+
 fn heap_data(value: Value) -> *const ObjectData {
     let bits = value.to_bits();
     if bits != 0 && bits & 7 == 0 {
-        unsafe { nat_rust_read_object_data(bits as *const c_void) }.cast()
+        object_data(bits as *const c_void)
     } else {
         core::ptr::null()
     }

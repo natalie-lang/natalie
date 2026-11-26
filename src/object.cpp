@@ -24,6 +24,11 @@ extern "C" Rust::Status nat_rust_access_ivar_table(Env *, Rust::InstanceVariable
 
 Object::Object()
     : Cell { CellKind::Object } {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+    // src/object.rs reads ObjectData at this offset.
+    static_assert(offsetof(Object, m_data) == 8);
+#pragma GCC diagnostic pop
     nat_rust_init_object_data(&m_data, GlobalEnv::the()->Object(), Type::Object);
 }
 
@@ -776,10 +781,6 @@ static_assert(static_cast<int>(ObjectType::MatchData) == 22 && static_cast<int>(
 static_assert(static_cast<int>(ObjectType::Io) == 20 && static_cast<int>(ObjectType::File) == 15 && static_cast<int>(ObjectType::Thread) == 34);
 static_assert(static_cast<int>(ObjectType::Regexp) == 31 && static_cast<int>(ObjectType::Integer) == 19);
 
-extern "C" const void *nat_rust_read_object_data(const Object *object) noexcept {
-    return &object->m_data;
-}
-
 using CopyCell = Rust::Status (*)(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 template <typename CellType>
@@ -959,10 +960,6 @@ ProcObject *Object::to_proc(Env *env) {
     } else {
         env->raise("TypeError", "no implicit conversion of {} into Proc", klass()->inspect_module());
     }
-}
-
-extern "C" void *nat_rust_singleton_object_data(ClassObject *klass) noexcept {
-    return &klass->m_data;
 }
 
 void Object::freeze() {
