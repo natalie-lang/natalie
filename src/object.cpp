@@ -180,10 +180,6 @@ Value Object::allocate(Env *env, Value klass, Args &&args, Block *block) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Value Object::initialize(Env *env, Value self) {
-    return Value::nil();
-}
-
 SymbolObject *Object::to_instance_variable_name(Env *env, Value name) {
     SymbolObject *symbol = name.to_symbol(env, Value::Conversion::Strict); // TypeError if not Symbol/String
 
@@ -1173,10 +1169,6 @@ bool Object::equal(Value self, Value other) {
         return self == other.object() || self.as_float()->to_double() == other.as_float()->to_double();
 
     return other == self;
-}
-
-bool Object::neq(Env *env, Value self, Value other) {
-    return self.send(env, "=="_s, { other }).is_falsey();
 }
 
 String Object::dbg_inspect(int indent) const {

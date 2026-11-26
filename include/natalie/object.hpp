@@ -202,13 +202,7 @@ public:
     void freeze();
     bool is_frozen() const { return type() == Type::Float || m_data.frozen; }
 
-    static bool not_truthy(Value self) {
-        return self.is_falsey();
-    }
-
-    static bool eq(Env *, Value self, Value other) { return other == self; }
     static bool equal(Value, Value);
-    static bool neq(Env *env, Value self, Value other);
 
     static Value instance_eval(Env *, Value, Args &&, Block *);
     static Value instance_exec(Env *, Value, Args &&, Block *);

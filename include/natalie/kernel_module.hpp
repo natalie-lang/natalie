@@ -15,7 +15,6 @@ public:
     // module functions
     static Value at_exit(Env *env, Block *block);
     static Value binding(Env *env);
-    static bool block_given(Env *env, Block *block) { return !!block; }
     static Value caller(Env *env, Optional<Value> start = {}, Optional<Value> length = {});
     static Value caller_locations(Env *env, Optional<Value> start = {}, Optional<Value> length = {});
     static Rust::Status catch_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
@@ -35,28 +34,14 @@ public:
 
     // instance methods (mixed into Object)
 
-    static bool equal(Value self, Value other) {
-        return other == self;
-    }
-
-    static Value freeze_obj(Env *env, Value self) {
-        if (self.is_frozen())
-            return self;
-
-        self->freeze();
-        return self;
-    }
-
     static Value define_singleton_method(Env *env, Value self, Value name, Optional<Value> arg_block, Block *block);
     static Rust::Status define_singleton_method_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value dup(Env *env, Value self);
     static Value hash(Env *env, Value self);
     static Value inspect(Env *env, Value self);
     static bool is_a(Env *env, Value self, Value module);
-    static bool is_frozen(Value self) { return self.is_frozen(); }
     static Value method(Env *env, Value self, Value name);
     static Value methods(Env *env, Value self, Optional<Value> regular_val);
-    static bool neqtilde(Env *env, Value self, Value other);
     static Value private_methods(Env *env, Value self, Optional<Value> recur = {});
     static Value protected_methods(Env *env, Value self, Optional<Value> recur = {});
     static Value public_methods(Env *env, Value self, Optional<Value> recur = {});

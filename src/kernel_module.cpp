@@ -521,10 +521,6 @@ Value KernelModule::methods(Env *env, Value self, Optional<Value> regular_val) {
         return ArrayObject::create();
 }
 
-bool KernelModule::neqtilde(Env *env, Value self, Value other) {
-    return self.send(env, "=~"_s, { other }).is_falsey();
-}
-
 Value KernelModule::private_methods(Env *env, Value self, Optional<Value> recur) {
     if (self->singleton_class())
         return self->singleton_class()->private_instance_methods(env, Value::True());

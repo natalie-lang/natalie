@@ -1397,3 +1397,35 @@ crate::rust_method::rust_method!(nat_rust_kernel_ivars, |env, receiver, args, _,
 crate::rust_method::rust_method!(nat_rust_kernel_remove_ivar, |env, receiver, args, _, _, ne| {
     ivar_method(env, receiver, &args, crate::instance_variables::IvarOperation::Remove, ne)
 });
+
+crate::rust_method::rust_method!(nat_rust_basic_object_not, |_, object, _, _, _, _| Ok(Value::from_bool(!object.is_truthy())));
+crate::rust_method::rust_method!(nat_rust_basic_object_identical, |_, object, args, _, _, _| {
+    Ok(Value::from_bool(object.to_bits() == args.get(0).to_bits()))
+});
+crate::rust_method::rust_method!(nat_rust_basic_object_neq, |env, object, args, _, _, ne| {
+    let equal = crate::send_with_arguments(env, object, c"==", &[args.get(0)], ne)?;
+    Ok(Value::from_bool(!equal.is_truthy()))
+});
+crate::rust_method::rust_method!(nat_rust_basic_object_initialize, |_, _, _, _, _, _| Ok(Value::NIL));
+crate::rust_method::rust_method!(nat_rust_kernel_not_match, |env, object, args, _, _, ne| {
+    let matched = crate::send_with_arguments(env, object, c"=~", &[args.get(0)], ne)?;
+    Ok(Value::from_bool(!matched.is_truthy()))
+});
+crate::rust_method::rust_method!(nat_rust_kernel_frozen_p, |_, object, _, _, _, _| {
+    Ok(Value::from_bool(unsafe { crate::object::nat_rust_value_is_frozen(object) }))
+});
+crate::rust_method::rust_method!(nat_rust_kernel_freeze, |_, object, _, _, _, _| {
+    if !unsafe { crate::object::nat_rust_value_is_frozen(object) } {
+        unsafe { crate::object::nat_rust_freeze_value(object) };
+    }
+    Ok(object)
+});
+crate::rust_method::rust_method!(nat_rust_kernel_block_given_p, |_, _, _, _, block, _| Ok(Value::from_bool(!block.is_null())));
+crate::rust_method::rust_method!(nat_rust_basic_object_equal_p, |_, object, args, _, _, ne| {
+    extern "C" {
+        fn nat_rust_catch_tags_equal(tag: Value, candidate: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    }
+    let mut detail = 0;
+    let status = unsafe { nat_rust_catch_tags_equal(object, args.get(0), ne, &mut detail) };
+    Ok(Value::from_bool(crate::read_outcome(status, detail)? != 0))
+});
