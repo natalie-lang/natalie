@@ -794,8 +794,6 @@ gen.binding('IO', 'internal_encoding', 'IoObject', 'internal_encoding', argc: 0,
 gen.binding('IO', 'path', 'IoObject', 'get_path', argc: 0, pass_env: false, pass_block: false, aliases: ['to_path'], return_type: :Value)
 gen.binding('IO', 'pos=', 'IoObject', 'set_pos', argc: 1, pass_env: true, pass_block: false, return_type: :int)
 gen.binding('IO', 'read', 'IoObject', 'read', argc: 0..2, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'read_nonblock', 'IoObject', 'read_nonblock', argc: 1..2, kwargs: [:exception], pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'readpartial', 'IoObject', 'readpartial', argc: 1..2, pass_env: true, pass_block: false, return_type: :Value)
 gen.binding('IO', 'reopen', 'IoObject', 'reopen', argc: 1..2, pass_env: true, pass_block: false, return_type: :Value)
 gen.binding('IO', 'rewind', 'IoObject', 'rewind', argc: 0, pass_env: true, pass_block: false, return_type: :int)
 gen.binding('IO', 'seek', 'IoObject', 'seek', argc: 1..2, pass_env: true, pass_block: false, return_type: :Value)

@@ -128,6 +128,7 @@ public:
     Value initialize(Env *, Args &&, Block * = nullptr);
     bool is_closed() const { return m_state.closed; }
     IoState *state() { return &m_state; }
+    ssize_t blocking_read(Env *env, void *buf, int count) const;
     IoReadBuffer read_buffer() { return IoReadBuffer { m_state.read_buffer }; }
     bool is_nonblock(Env *) const;
     static Value pipe(Env *, ClassObject *, Optional<Value>, Optional<Value>, Block *);
@@ -149,8 +150,6 @@ public:
     static Value sysopen(Env *, Value, Optional<Value> = {}, Optional<Value> = {});
     Value read(Env *, Optional<Value>, Optional<Value> = {});
     static Value read_file(Env *, Args &&);
-    Value read_nonblock(Env *, Value, Optional<Value> = {}, Optional<Value> = {});
-    Value readpartial(Env *, Value, Optional<Value> = {});
     Value reopen(Env *, Value, Optional<Value> = {});
     int rewind(Env *);
     int set_pos(Env *, Value);
@@ -220,10 +219,6 @@ private:
     static const nat_int_t WAIT_READABLE = 1;
     static const nat_int_t WAIT_PRIORITY = 2;
     static const nat_int_t WAIT_WRITABLE = 4;
-
-    ssize_t blocking_read(Env *env, void *buf, int count) const;
-    size_t partial_read_prologue(Env *env, Value count, Optional<Value> outbuf_arg, StringObject **outbuf_out);
-    Optional<Value> drain_read_buffer(Env *env, size_t count, StringObject *outbuf);
 
     IoState m_state;
 };

@@ -12,6 +12,7 @@ use crate::{
 };
 use core::ffi::{c_char, c_int, c_void};
 
+const FMODE_READABLE: c_int = 0x1;
 const FMODE_SYNC: c_int = 0x4;
 const F_GETFD: c_int = 1;
 const F_GETFL: c_int = 3;
@@ -68,6 +69,11 @@ extern "C" {
     fn errno_location() -> *mut c_int;
     fn nat_rust_io_state(io: Value) -> *mut IoState;
     fn nat_rust_io_read_buffer(io: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_io_blocking_read(
+        env: *mut c_void, io: Value, buffer: *mut u8, count: usize, result: *mut isize, native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+    fn read(fd: c_int, buffer: *mut c_void, count: usize) -> isize;
     fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
     fn nat_rust_string_length(string: *mut c_void) -> usize;
 }
@@ -314,6 +320,33 @@ unsafe fn operate(env: *mut c_void, receiver: Value, args: *const c_void, native
                 crate::array_object::array_pair(string, Value::from_fixnum(result as i64), native_exception)?
             }
         }
+        28 => {
+            let count = integer(argument(1)) as usize;
+            let (string, bytes) =
+                crate::string_object::allocate_sized_string(count, unsafe { nat_rust_binary_encoding() }, native_exception)?;
+            let result = if argument(2).is_truthy() {
+                let state = unsafe { &mut *nat_rust_io_state(receiver) };
+                let flags = unsafe { fcntl(state.fileno, F_GETFL) };
+                if flags >= 0 && flags & O_NONBLOCK == 0 {
+                    unsafe { fcntl(state.fileno, F_SETFL, flags | O_NONBLOCK) };
+                }
+                unsafe { read(state.fileno, bytes.cast(), count) }
+            } else {
+                let mut result: isize = 0;
+                let mut detail = 0;
+                let status = unsafe {
+                    nat_rust_io_blocking_read(env, receiver, bytes, count, &mut result, native_exception, &mut detail)
+                };
+                crate::read_outcome(status, detail)?;
+                result
+            };
+            if result < 0 {
+                errno_value()
+            } else {
+                crate::array_object::array_pair(string, Value::from_fixnum(result as i64), native_exception)?
+            }
+        }
+        29 => Value::from_bool(state.fmode & FMODE_READABLE != 0),
         25 => match byte_index(argument(1), argument(2), integer(argument(3)) as usize) {
             Some(offset) => Value::from_fixnum(offset as i64),
             None => Value::NIL,

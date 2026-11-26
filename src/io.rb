@@ -204,6 +204,44 @@ class IO
     line.force_encoding(encoding)
   end
 
+  def __partial_read_prologue(count, buffer)
+    count = Integer.try_convert(count) || raise(TypeError, "no implicit conversion of #{count.class} into Integer")
+    raise ArgumentError, "negative length #{count} given" if count.negative?
+    unless buffer.nil?
+      buffer = String.try_convert(buffer) || raise(TypeError, "no implicit conversion of #{buffer.class} into String")
+      raise FrozenError.new("can't modify frozen String: #{buffer.inspect}", receiver: buffer) if buffer.frozen?
+    end
+    __check_open
+    raise IOError, 'not opened for reading' unless __io(29)
+    [count, buffer]
+  end
+
+  def __drain_read_buffer(count, buffer)
+    pending = __io(24)
+    return nil if pending.empty?
+    taken = pending.byteslice(0, count)
+    pending.replace(pending.byteslice(taken.bytesize..))
+    return taken if buffer.nil?
+    buffer.replace(taken.force_encoding(buffer.encoding))
+  end
+
+  def __empty_read(buffer)
+    return String.new(encoding: Encoding::BINARY) if buffer.nil?
+    buffer.clear
+    buffer
+  end
+
+  def __partial_result(string, length, buffer)
+    string = string.byteslice(0, length)
+    return string if buffer.nil?
+    buffer.replace(string.force_encoding(buffer.encoding))
+  end
+
+  def __read_failed(errno)
+    raise IOError, 'not opened for reading' if @read_closed || !__io(12)
+    raise SystemCallError.exception(errno)
+  end
+
   def __write_failed(errno)
     raise IOError, 'not opened for writing' if @write_closed || !__io(23)
     raise SystemCallError.exception(errno)
@@ -382,6 +420,42 @@ class IO
     return string.force_encoding(Encoding::UTF_8) if buffer.nil?
     buffer = String.try_convert(buffer) || raise(TypeError, "no implicit conversion of #{buffer.class} into String")
     buffer.replace(string.force_encoding(buffer.encoding))
+  end
+
+  def readpartial(count, buffer = nil)
+    count, buffer = __partial_read_prologue(count, buffer)
+    buffered = __drain_read_buffer(count, buffer)
+    return buffered if buffered
+    return __empty_read(buffer) if count.zero?
+    string, length = __io(28, count, false)
+    __read_failed(-string) if string.is_a?(Integer)
+    if length.zero?
+      buffer&.clear
+      raise EOFError, 'end of file reached'
+    end
+    __partial_result(string, length, buffer)
+  end
+
+  def read_nonblock(count, buffer = nil, exception: true)
+    count, buffer = __partial_read_prologue(count, buffer)
+    buffered = __drain_read_buffer(count, buffer)
+    return buffered if buffered
+    return __empty_read(buffer) if count.zero?
+    string, length = __io(28, count, true)
+    if string.is_a?(Integer)
+      errno = -string
+      if errno == Errno::EAGAIN::Errno
+        return :wait_readable if exception == false
+        raise IO::EAGAINWaitReadable
+      end
+      __read_failed(errno)
+    end
+    if length.zero?
+      return nil if exception == false
+      buffer&.clear
+      raise EOFError, 'end of file reached'
+    end
+    __partial_result(string, length, buffer)
   end
 
   def <<(object)
