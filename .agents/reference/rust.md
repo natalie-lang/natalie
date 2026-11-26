@@ -921,7 +921,7 @@ self-hosted compiler uses to call LLVM working.
   `advise`, `pid`, `lineno`, `lineno=`, `autoclose?`, `binmode?`, `sync`,
   `sync=`, `inspect`, `close`, `closed?`, `fileno`, `to_io`, `path`,
   `binmode`, `autoclose=`, `close_on_exec=`, `external_encoding`,
-  `internal_encoding`, `set_encoding`, `initialize`, `dup`, `IO.pipe`,
+  `internal_encoding`, `set_encoding`, `initialize`, `dup`, `reopen`, `IO.pipe`,
   `IO.popen`, and `IO.try_convert`. C++ code
   that still calls `IoObject::close`, `binmode`, `set_close_on_exec`,
   `autoclose`, `set_nonblock`, `set_encoding`, `initialize`, or `try_convert`

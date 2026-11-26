@@ -2,17 +2,19 @@
 
 #[cfg(target_os = "macos")]
 mod open_flags {
-    pub(super) const CREATE: i32 = 0x200;
-    pub(super) const TRUNCATE: i32 = 0x400;
+    pub(crate) const CREATE: i32 = 0x200;
+    pub(crate) const TRUNCATE: i32 = 0x400;
     pub(super) const APPEND: i32 = 0x8;
 }
 
 #[cfg(not(target_os = "macos"))]
 mod open_flags {
-    pub(super) const CREATE: i32 = 0x40;
-    pub(super) const TRUNCATE: i32 = 0x200;
+    pub(crate) const CREATE: i32 = 0x40;
+    pub(crate) const TRUNCATE: i32 = 0x200;
     pub(super) const APPEND: i32 = 0x400;
 }
+
+pub(crate) use open_flags::{CREATE, TRUNCATE};
 
 const READ_ONLY: i32 = 0;
 const WRITE_ONLY: i32 = 1;
@@ -98,9 +100,9 @@ fn parse(bytes: *const u8, length: usize, mode: &mut AccessMode) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-const CLOSE_ON_EXEC: i32 = 0x0100_0000;
+pub(crate) const CLOSE_ON_EXEC: i32 = 0x0100_0000;
 #[cfg(not(target_os = "macos"))]
-const CLOSE_ON_EXEC: i32 = 0x0008_0000;
+pub(crate) const CLOSE_ON_EXEC: i32 = 0x0008_0000;
 
 use crate::{
     send_with_arguments as send,

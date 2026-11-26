@@ -124,6 +124,7 @@ public:
     int fileno(Env *) const;
     bool is_closed() const { return m_state.closed; }
     IoState *state() { return &m_state; }
+    void adopt_class(Object *other) { set_klass(other->klass()); }
     IoReadBuffer read_buffer() { return IoReadBuffer { m_state.read_buffer }; }
     Value set_close_on_exec(Env *, Value);
     Value set_encoding(Env *, Optional<EncodingObject *>, Optional<EncodingObject *>);
@@ -136,7 +137,6 @@ public:
         FMODE_SYNC = 0x4,
     };
     void set_nonblock(Env *, bool) const;
-    Value reopen(Env *, Value, Optional<Value> = {});
     void select_read(Env *env) const;
     IoObject *to_io(Env *);
     static Value try_convert(Env *, Value);

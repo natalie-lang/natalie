@@ -94,6 +94,10 @@ void IoObject::select_read(Env *env) const {
     Rust::unwrap(status, payload, native_exception);
 }
 
+extern "C" void nat_rust_io_adopt_class(IoObject *io, Object *other) noexcept {
+    io->adopt_class(other);
+}
+
 extern "C" void nat_rust_thread_wake_all() noexcept {
     ThreadObject::wake_all();
 }
@@ -192,108 +196,6 @@ Value IoObject::try_convert(Env *env, Value val) {
 // This is a variant of gets that raises EOFError
 // NATFIXME: Add arguments when those features are
 //  added to IOObject::gets()
-Value IoObject::reopen(Env *env, Value first, Optional<Value> second) {
-    if (second || (!first.is_io() && !first.respond_to(env, "to_io"_s))) {
-        // path form (rb_io_reopen)
-        Value path = ioutil::convert_using_to_path(env, first);
-        const bool was_open = m_state.fileno >= 0 && !m_state.closed;
-
-        int oflags;
-        if (second) {
-            const ioutil::flags_struct flags { env, second.value_or(Value::nil()), nullptr };
-            oflags = flags.flags();
-        } else if (was_open) {
-            // No mode given: derive from current fd's open flags. Mirrors MRI's
-            // rb_io_fmode_oflags: write-only adds O_CREAT|O_TRUNC, read-write
-            // adds only O_CREAT. fcntl returns access/status bits but not
-            // O_CREAT/O_TRUNC (those are open-time only), so we add them back.
-            oflags = ::fcntl(m_state.fileno, F_GETFL);
-            if (oflags < 0)
-                env->raise_errno();
-            oflags |= O_CLOEXEC;
-            if (flags_is_writable(oflags) && !flags_is_readable(oflags))
-                oflags |= O_CREAT | O_TRUNC;
-            else if (flags_is_writable(oflags))
-                oflags |= O_CREAT;
-        } else {
-            oflags = O_RDONLY | O_CLOEXEC;
-        }
-
-        const auto new_fd = ::open(path.as_string()->c_str(), oflags, 0666);
-        if (new_fd < 0)
-            env->raise_errno();
-
-        if (was_open) {
-            if (::dup2(new_fd, m_state.fileno) < 0) {
-                const int saved_errno = errno;
-                ::close(new_fd);
-                errno = saved_errno;
-                env->raise_errno();
-            }
-            ::close(new_fd);
-        } else {
-            m_state.fileno = new_fd;
-        }
-
-        m_state.closed = false;
-        read_buffer().clear();
-        set_fmode(fmode_from_oflags(oflags));
-        m_state.path = path.as_string();
-
-        // POSIX dup2 clears FD_CLOEXEC on the destination fd; MRI documents
-        // that reopen always sets close-on-exec true on non-STDIO objects.
-        if (m_state.fileno > STDERR_FILENO)
-            set_close_on_exec(env, Value::True());
-    } else {
-        // io form (io_reopen)
-        Value converted = IoObject::try_convert(env, first);
-        auto other_io = converted.as_io();
-        if (other_io != this) {
-            if (other_io->is_closed() || m_state.closed)
-                env->raise("IOError", "closed stream");
-
-            // Capture other's user-visible read position (OS pos minus the
-            // unread bytes already buffered in its read buffer) before we
-            // swap fds. For non-seekable fds (pipes, sockets) lseek returns
-            // -1 and we skip the post-dup2 seek, matching MRI.
-            off_t pos = -1;
-            if (other_io->fmode_readable()) {
-                pos = ::lseek(other_io->fileno(), 0, SEEK_CUR);
-                if (pos >= 0)
-                    pos -= static_cast<off_t>(other_io->read_buffer().size());
-            }
-
-            m_state.fmode = other_io->m_state.fmode;
-            set_klass(other_io->klass());
-            if (other_io->m_state.path)
-                m_state.path = other_io->m_state.path;
-
-            const int other_fileno = other_io->fileno();
-            if (m_state.fileno != other_fileno) {
-                if (::dup2(other_fileno, m_state.fileno) < 0)
-                    env->raise_errno();
-                if (m_state.fileno > STDERR_FILENO)
-                    set_close_on_exec(env, Value::True());
-
-                // Mirror MRI's io_seek(fptr, pos) + io_seek(orig, pos): seek
-                // the shared fd to other's user-visible position and clear
-                // both per-instance read buffers (io_seek invokes
-                // flush_before_seek). After this, subsequent reads from
-                // either IO advance the shared OS position; each IO's read
-                // buffer starts empty.
-                if (pos >= 0) {
-                    if (::lseek(m_state.fileno, pos, SEEK_SET) < 0)
-                        env->raise_errno();
-                    read_buffer().clear();
-                    other_io->read_buffer().clear();
-                }
-            }
-        }
-    }
-
-    return this;
-}
-
 void IoObject::build_constants(Env *, ClassObject *klass) {
     klass->const_set("SEEK_SET"_s, Value::integer(SEEK_SET));
     klass->const_set("SEEK_CUR"_s, Value::integer(SEEK_CUR));

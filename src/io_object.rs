@@ -87,6 +87,9 @@ extern "C" {
     fn nat_rust_thread_set_sleeping(sleeping: bool);
     fn nat_rust_thread_deliver_blocking(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn dup(fd: c_int) -> c_int;
+    fn dup2(fd: c_int, target: c_int) -> c_int;
+    fn open(path: *const c_char, flags: c_int, ...) -> c_int;
+    fn nat_rust_io_adopt_class(io: Value, other: Value);
     fn pipe(descriptors: *mut c_int) -> c_int;
     fn nat_rust_env_warn_message(env: *mut c_void, message: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_io_open_process(
@@ -2119,3 +2122,123 @@ pub(crate) unsafe extern "C" fn nat_rust_io_select_read_operation(
 ) -> Status {
     unsafe { crate::write_value_outcome(select_read(env, receiver, ne).map(|_| Value::NIL), payload) }
 }
+
+const O_CREAT_FLAG: c_int = crate::ioutil::CREATE;
+const O_TRUNC_FLAG: c_int = crate::ioutil::TRUNCATE;
+
+fn path_c_string(path: Value) -> Bytes {
+    let (bytes, length) = string_span(path);
+    let mut copy = Bytes::new();
+    append_raw(&mut copy, bytes, length);
+    copy.push(0);
+    copy
+}
+
+// IO#reopen(path, mode = nil): reopens this stream's descriptor on a file.
+fn reopen_path(env: *mut c_void, receiver: Value, path: Value, mode: Option<Value>, ne: Ne) -> RubyResult<Value> {
+    let path = crate::dir_object::path_argument(env, path, ne)?;
+    let state = state_of(receiver);
+    let was_open = state.fileno >= 0 && !state.closed;
+    let flags = if let Some(mode) = mode {
+        let mut options = crate::ioutil::empty_options();
+        crate::ioutil::parse_open_options(env, mode, Value::NIL, &mut options, ne)?;
+        options.flags
+    } else if was_open {
+        // fcntl doesn't report the open-time O_CREAT and O_TRUNC, so add them
+        // back as MRI's rb_io_fmode_oflags does.
+        let mut flags = unsafe { fcntl(state.fileno, F_GETFL) };
+        if flags < 0 {
+            return raise_errno(env, errno(), ne);
+        }
+        flags |= crate::ioutil::CLOSE_ON_EXEC;
+        if writable_flags(flags) && !readable_flags(flags) {
+            flags |= O_CREAT_FLAG | O_TRUNC_FLAG;
+        } else if writable_flags(flags) {
+            flags |= O_CREAT_FLAG;
+        }
+        flags
+    } else {
+        O_RDONLY | crate::ioutil::CLOSE_ON_EXEC
+    };
+    let file = path_c_string(path);
+    let new_fd = unsafe { open(file.data.cast(), flags, 0o666 as core::ffi::c_uint) };
+    if new_fd < 0 {
+        return raise_errno(env, errno(), ne);
+    }
+    let state = state_of(receiver);
+    if was_open {
+        if unsafe { dup2(new_fd, state.fileno) } < 0 {
+            let code = errno();
+            unsafe { close(new_fd) };
+            return raise_errno(env, code, ne);
+        }
+        unsafe { close(new_fd) };
+    } else {
+        state.fileno = new_fd;
+    }
+    state.closed = false;
+    clear_pending(receiver);
+    let state = state_of(receiver);
+    state.fmode = fmode_from_flags(flags);
+    state.path = path.to_bits() as *mut c_void;
+    // dup2 clears FD_CLOEXEC, and reopen always sets it on non-standard
+    // streams.
+    if state.fileno > STDERR_FILENO {
+        set_close_on_exec(env, receiver, Value::from_bool(true), ne)?;
+    }
+    Ok(receiver)
+}
+
+// IO#reopen(other_io): shares another stream's descriptor and class.
+fn reopen_io(env: *mut c_void, receiver: Value, other: Value, ne: Ne) -> RubyResult<Value> {
+    let other = try_convert(env, other, ne)?;
+    if other.to_bits() == receiver.to_bits() {
+        return Ok(receiver);
+    }
+    if state_of(other).closed || state_of(receiver).closed {
+        return integer_error(env, c"IOError", c"closed stream", ne);
+    }
+    // The other stream's visible position is its descriptor position less
+    // what it has read ahead. Pipes and sockets can't seek, so lseek fails
+    // and the position is left alone, as in MRI.
+    let mut position: i64 = -1;
+    if state_of(other).fmode & FMODE_READABLE != 0 {
+        position = unsafe { lseek(state_of(other).fileno, 0, SEEK_CUR) };
+        if position >= 0 {
+            position = position.wrapping_sub(pending_length(other));
+        }
+    }
+    state_of(receiver).fmode = state_of(other).fmode;
+    unsafe { nat_rust_io_adopt_class(receiver, other) };
+    if !state_of(other).path.is_null() {
+        state_of(receiver).path = state_of(other).path;
+    }
+    let (fd, other_fd) = (state_of(receiver).fileno, state_of(other).fileno);
+    if fd != other_fd {
+        if unsafe { dup2(other_fd, fd) } < 0 {
+            return raise_errno(env, errno(), ne);
+        }
+        if fd > STDERR_FILENO {
+            set_close_on_exec(env, receiver, Value::from_bool(true), ne)?;
+        }
+        if position >= 0 {
+            if unsafe { lseek(fd, position, SEEK_SET) } < 0 {
+                return raise_errno(env, errno(), ne);
+            }
+            clear_pending(receiver);
+            clear_pending(other);
+        }
+    }
+    Ok(receiver)
+}
+
+unsafe fn io_reopen(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    let first = args.get(0);
+    if args.len() > 1 || !(unsafe { nat_rust_io_value_is_io(first) } || crate::responds_to(env, first, c"to_io", ne)?) {
+        let mode = if args.len() > 1 { Some(args.get(1)) } else { None };
+        return reopen_path(env, receiver, first, mode, ne);
+    }
+    reopen_io(env, receiver, first, ne)
+}
+
+rust_method!(nat_rust_io_reopen, io_reopen);
