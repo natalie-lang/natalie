@@ -97,6 +97,25 @@ existing debug and sanitizer checks when moving code they exercise. Treat the
 sequence as a dependency guide and adjust it when a port exposes a different
 boundary.
 
+## Ruby-visible surface
+
+Don't add Ruby methods, constants, or instance variables that MRI doesn't
+have, private ones included, to hold port logic. Helpers like
+`__partial_read_prologue`, `__drain_read_buffer`, or a cached `@__fields`
+show up in `private_instance_methods`, `instance_variables`, `respond_to?`
+with `true`, and backtraces, and MRI has none of them. Follow the shape of
+MRI's own Ruby-side code (for example `../ruby/io.rb`): a public method calls
+one native primitive, and argument checks, buffering, and error selection
+live in Rust behind that primitive. Prefer binding the public method
+directly to a Rust function. When a Ruby wrapper is needed for keyword
+arguments or a block, keep it to that single primitive call. A primitive
+still has to be a private method today, because Natalie has no Rust
+counterpart to MRI's `Primitive`, so keep those few and name them after
+what they do, not with opcode numbers. Some earlier ports in `src/io.rb`,
+`src/file.rb`, `src/dir.rb`, and `src/io/buffer.rb` still define Ruby
+helpers and numbered `__io`-style operations. Fold them into Rust as those
+files are revisited.
+
 ## Build and layout
 
 - `src/rust_runtime.rs` is the root of the `no_std` runtime crate that Rake
