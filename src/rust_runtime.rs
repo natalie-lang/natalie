@@ -753,6 +753,23 @@ pub mod ext {
         unsafe { nat_rust_set_native_data(object, pointer, cleanup) }
     }
 
+    /// The length of an Array, or None for any other value.
+    pub fn array_length(array: Value) -> Option<usize> {
+        crate::array_object::ArrayHandle::from_value(array).map(|array| array.len())
+    }
+
+    /// The element of an Array at `index`, or None when it's out of range or
+    /// `array` isn't an Array.
+    pub fn array_get(array: Value, index: usize) -> Option<Value> {
+        crate::array_object::ArrayHandle::from_value(array)?.get(index)
+    }
+
+    /// A new String in the default (UTF-8) encoding holding a copy of the bytes.
+    pub fn utf8_string(bytes: *const u8, length: usize, native_exception: *mut c_void) -> RubyResult<Value> {
+        let bytes = if bytes.is_null() { b"".as_ptr() } else { bytes };
+        string_from_bytes(bytes, length, unsafe { nat_rust_undump_utf8_encoding() }, native_exception)
+    }
+
     /// A new Array holding the given values.
     pub fn new_array(values: &[Value], native_exception: *mut c_void) -> RubyResult<Value> {
         let (handle, array) = crate::array_object::ArrayHandle::create(values.len(), native_exception)?;

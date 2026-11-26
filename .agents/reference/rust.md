@@ -226,8 +226,8 @@ When an extension needs a libc record whose layout differs by platform
 copies the fields into a fixed-layout struct for Rust (`src/etc_support.c`
 for Etc). Rust then builds the Ruby values.
 
-The `lib/*.rb` extensions `socket`, `openssl`, `ffi`, `yaml`, and `linenoise`
-still use the C++ macros and sidecars. `syslog` and `zlib` are Rust
+The `lib/*.rb` extensions `socket`, `openssl`, `ffi`, and `linenoise` still
+use the C++ macros and sidecars. `syslog`, `zlib`, and `yaml` are Rust
 extensions.
 
 The next phase is roadmap steps 3-5: moving object storage behind Rust-owned
@@ -303,11 +303,19 @@ See `test/support/rust_extension/greeter.rs` and `lib/syslog.rs`.
   `lib/zlib.rs` keeps its output in a malloc'd buffer and copies it into a
   new String when Ruby asks for it. These objects can't be `dup`ed.
 
+When an extension needs a library whose structs are awkward to mirror in
+Rust, put flat wrappers in a C file next to it and `require 'name.c'`.
+`LlvmBackend#c_extension_objects` compiles it with `cc -c` and the same
+include flags as the `__constant__` sidecar, caches the object under
+`build_dir/c_extensions`, and links it with the Rust objects.
+`lib/yaml_support.c` wraps libyaml's parser and emitter for `lib/yaml.rs`;
+`lib/yaml.rb` maps Ruby values to YAML events and tokens back to values.
+
 Only programs linked by `compile_to_binary` link extensions so far; shared
 objects and relocatable output don't yet.
 
 The current `.cpp` extensions are `lib/ffi.cpp`,
-`linenoise.cpp`, `openssl.cpp`, `socket.cpp`, and `yaml.cpp`. Move
+`linenoise.cpp`, `openssl.cpp`, and `socket.cpp`. Move
 each to a `.rs` extension, or into the runtime itself when it's core
 behavior. `ffi.cpp` has to keep the FFI path the
 self-hosted compiler uses to call LLVM working.
