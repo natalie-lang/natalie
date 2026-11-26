@@ -88,9 +88,10 @@ subsystems move.
    `__inline__`, and the rest). They compile away and never appear as Ruby
    methods. Give them Rust counterparts, starting with `__rust_call__` (and a
    `__rust_inline__` if a port needs one), and move each C++ use over as its
-   callee moves to Rust. Decide how `require 'extension.cpp'` users migrate
-   before removing the C++ sidecar path. If compatibility is needed, give it
-   a defined boundary and verify that core Natalie builds and runs
+   callee moves to Rust. `require 'extension.cpp'` users migrate to
+   `require 'extension.rs'` (see "Rust extensions" below), one library at a
+   time, before the C++ sidecar path is removed. If compatibility is needed,
+   give it a defined boundary and verify that core Natalie builds and runs
    independently of it. The finish line is
    a core build and ordinary Ruby programs that require neither a C++ compiler
    nor a C++ runtime. C dependencies such as Prism and Onigmo are a separate
@@ -172,6 +173,44 @@ arguments as nil. `src/env.rb` is the first user (`nat_rust_env_get`,
 Use `__rust_call__` when Ruby code still decides control flow, such as ENV's
 Hash-like methods, and only needs a native operation. Use `gen.rust_binding`
 when the whole method moves to Rust.
+
+### Rust extensions
+
+Decision: `require 'extension.rs'` replaces `require 'extension.cpp'` and
+works the same way. Not implemented yet. Today `load_cpp_file` in
+`lib/natalie/compiler/macro_expander.rb` checks that the file defines
+`Value init_<name>(Env *env, Value self)`, includes it in the generated C++
+sidecar, and `native_extensions.rb` calls `init_<name>(env, self)` before the
+Ruby body runs. The Rust version follows the same shape:
+
+- Add `.rs` to `EXTENSIONS_TO_TRY`, record the file in a
+  `required_rust_files` table alongside `required_cpp_files`, and require it
+  once per program.
+- Compile the file with `rustc` (`panic=abort`, matching the runtime's
+  edition and target flags) into an object, link it with the program, and
+  cache it like other compiled units.
+- The file exports `nat_rust_init_<name>(env, self, native_exception,
+  payload) -> Status` with `#[no_mangle] extern "C"`. Startup calls it at the
+  point where `init_<name>` runs now, and Ruby exits go through the same
+  checked `Status` and payload as every other Rust call, never a C++ throw.
+- Inside the extension, define methods with the same tools the runtime uses
+  (`rust_method!` for method bodies, `rust_call!` for `__rust_call__`
+  targets) and register them from the init function.
+
+What has to exist first: the runtime builds as one crate whose types and
+macros are crate-private, so a separately compiled extension can't use
+`Value`, `RubyResult`, `rust_call!`, or `rust_method!`. Before the first
+`.rs` extension, publish an extension API: build the runtime (or a small
+API crate that re-exports the stable parts) as an rlib, and compile
+extensions with `--extern` against it. Don't have extensions redeclare
+runtime `extern "C"` functions by hand.
+
+The current `.cpp` extensions are `lib/date.cpp`, `etc.cpp`, `ffi.cpp`,
+`linenoise.cpp`, `openssl.cpp`, `securerandom.cpp`, `socket.cpp`,
+`syslog.cpp`, `tempfile.cpp`, `tmpdir.cpp`, `yaml.cpp`, and `zlib.cpp`. Move
+each to a `.rs` file once the extension path exists, or into the runtime
+itself when it's core behavior. `ffi.cpp` has to keep the FFI path the
+self-hosted compiler uses to call LLVM working.
 
 ## Build and layout
 

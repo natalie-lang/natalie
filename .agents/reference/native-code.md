@@ -43,7 +43,9 @@ end
 See "Rust calls from native macros" in `rust.md`.
 
 Extension files follow the existing `Value init_basename(Env *env, Value self)`
-convention. Initialization runs before the Ruby body, so use a helper call at
+convention. `require 'extension.rs'` is planned to replace `.cpp` extensions
+with the same shape and a Rust `nat_rust_init_basename` export. See "Rust
+extensions" in `rust.md`. Initialization runs before the Ruby body, so use a helper call at
 the appropriate Ruby execution point for work that depends on Ruby constants
 or locals being initialized. Runtime helpers can instead live in `src/` with
 declarations in `include/natalie/`.
