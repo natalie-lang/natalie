@@ -4,49 +4,50 @@ require 'syslog.rs'
 module Syslog
   VERSION = '0.3.0'.freeze
 
-  # These values match <syslog.h> on macOS and glibc. LOG_CONSOLE, LOG_NTP,
-  # and LOG_SECURITY exist only on the BSDs, so they aren't defined here.
   module Option
-    LOG_PID = 0x01
-    LOG_CONS = 0x02
-    LOG_ODELAY = 0x04
-    LOG_NDELAY = 0x08
-    LOG_NOWAIT = 0x10
-    LOG_PERROR = 0x20
+    __constant__('LOG_PID', 'int')
+    __constant__('LOG_CONS', 'int')
+    __constant__('LOG_ODELAY', 'int')
+    __constant__('LOG_NDELAY', 'int')
+    __constant__('LOG_NOWAIT', 'int')
+    __constant__('LOG_PERROR', 'int')
   end
 
   module Facility
-    LOG_KERN = 0 << 3
-    LOG_USER = 1 << 3
-    LOG_MAIL = 2 << 3
-    LOG_DAEMON = 3 << 3
-    LOG_AUTH = 4 << 3
-    LOG_SYSLOG = 5 << 3
-    LOG_LPR = 6 << 3
-    LOG_NEWS = 7 << 3
-    LOG_UUCP = 8 << 3
-    LOG_CRON = 9 << 3
-    LOG_AUTHPRIV = 10 << 3
-    LOG_FTP = 11 << 3
-    LOG_LOCAL0 = 16 << 3
-    LOG_LOCAL1 = 17 << 3
-    LOG_LOCAL2 = 18 << 3
-    LOG_LOCAL3 = 19 << 3
-    LOG_LOCAL4 = 20 << 3
-    LOG_LOCAL5 = 21 << 3
-    LOG_LOCAL6 = 22 << 3
-    LOG_LOCAL7 = 23 << 3
+    __constant__('LOG_AUTH', 'int')
+    __constant__('LOG_AUTHPRIV', 'int')
+    __constant__('LOG_CONSOLE', 'int')
+    __constant__('LOG_CRON', 'int')
+    __constant__('LOG_DAEMON', 'int')
+    __constant__('LOG_FTP', 'int')
+    __constant__('LOG_KERN', 'int')
+    __constant__('LOG_LPR', 'int')
+    __constant__('LOG_MAIL', 'int')
+    __constant__('LOG_NEWS', 'int')
+    __constant__('LOG_NTP', 'int')
+    __constant__('LOG_SECURITY', 'int')
+    __constant__('LOG_SYSLOG', 'int')
+    __constant__('LOG_USER', 'int')
+    __constant__('LOG_UUCP', 'int')
+    __constant__('LOG_LOCAL0', 'int')
+    __constant__('LOG_LOCAL1', 'int')
+    __constant__('LOG_LOCAL2', 'int')
+    __constant__('LOG_LOCAL3', 'int')
+    __constant__('LOG_LOCAL4', 'int')
+    __constant__('LOG_LOCAL5', 'int')
+    __constant__('LOG_LOCAL6', 'int')
+    __constant__('LOG_LOCAL7', 'int')
   end
 
   module Level
-    LOG_EMERG = 0
-    LOG_ALERT = 1
-    LOG_CRIT = 2
-    LOG_ERR = 3
-    LOG_WARNING = 4
-    LOG_NOTICE = 5
-    LOG_INFO = 6
-    LOG_DEBUG = 7
+    __constant__('LOG_EMERG', 'int')
+    __constant__('LOG_ALERT', 'int')
+    __constant__('LOG_CRIT', 'int')
+    __constant__('LOG_ERR', 'int')
+    __constant__('LOG_WARNING', 'int')
+    __constant__('LOG_NOTICE', 'int')
+    __constant__('LOG_INFO', 'int')
+    __constant__('LOG_DEBUG', 'int')
   end
 
   module Macros

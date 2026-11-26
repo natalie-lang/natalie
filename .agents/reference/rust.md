@@ -206,13 +206,18 @@ Remaining C++ bindings (7) each wait on an object family move:
   depends on.
 
 Core `src/*.rb` files call Rust only through `__rust_call__` (`rust_call!`
-exports); none use the C++ inline macros. Platform constants that come from
-C headers are collected by a plain C file compiled with the C toolchain
-(`src/platform_constants.c`, one NULL-terminated table per module) and
-defined from Rust (`nat_rust_define_process_constants`,
-`nat_rust_define_fcntl_constants`). Add a table there for other
-`__constant__` users. The file defines `_GNU_SOURCE` so glibc exposes the
-same names the C++ sidecar saw.
+exports). `__constant__('NAME', 'int', 'MACRO')` no longer needs the C++
+sidecar: `Compiler::ConstantProbe` collects every `__constant__` in a file,
+writes one C program that prints each value (or `undefined`, so the constant
+is skipped as with the old `#ifdef`), compiles it with `cc`, runs it, and
+caches the output under `build/constant_probes/` keyed by the program, the
+file's `__cxx_flags__` preprocessor flags, the C compiler, and the platform.
+Pass1 then compiles each constant to an ordinary `const_set`. The probe
+includes a fixed list of system headers plus the vendored `zlib/zlib.h`; add
+headers to `ConstantProbe::SYSTEM_HEADERS` for new users. It runs the probe
+on the build machine, so cross-compiling would need a compile-only variant
+that reads values out of an object file.
+
 When an extension needs a libc record whose layout differs by platform
 (`struct passwd`, `struct group`, `struct utsname`), a C shim in `src/`
 copies the fields into a fixed-layout struct for Rust (`src/etc_support.c`
