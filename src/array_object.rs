@@ -1231,12 +1231,12 @@ pub(crate) unsafe extern "C" fn nat_rust_array_concat(
 // object pointer. The collector recognizes cell starts, not interior pointers.
 #[repr(C)]
 pub(crate) struct ArrayHandle {
-    owner: *mut c_void,
-    storage: *mut ArrayStorage,
+    pub(crate) owner: *mut c_void,
+    pub(crate) storage: *mut ArrayStorage,
 }
 
 impl ArrayHandle {
-    fn null() -> Self {
+    pub(crate) fn null() -> Self {
         Self { owner: core::ptr::null_mut(), storage: core::ptr::null_mut() }
     }
 
@@ -1249,7 +1249,7 @@ impl ArrayHandle {
         Ok((handle, read_value_outcome(status, payload)?))
     }
 
-    fn copy(&self, native_exception: *mut c_void) -> RubyResult<Self> {
+    pub(crate) fn copy(&self, native_exception: *mut c_void) -> RubyResult<Self> {
         let mut copy = Self::null();
         let mut payload = 0;
         let status = unsafe { nat_rust_array_copy(self, &mut copy, native_exception, &mut payload) };

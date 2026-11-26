@@ -22,21 +22,23 @@ public:
         : Object { Object::Type::ThreadGroup, klass } { }
 
     Value add(Env *, Value);
-    Value enclose();
-    bool is_enclosed() const { return m_enclosed; }
-    ArrayObject *list();
 
     static void initialize_default();
     static ThreadGroupObject *get_default() { return m_default; }
 
     virtual void visit_children(Visitor &) const override final;
 
-private:
-    static inline std::mutex m_mutex;
+    // Shared with ThreadGroupState in src/thread_group_object.rs.
+    struct State {
+        uint64_t threads;
+        bool enclosed;
+    };
 
+    State *state() { return &m_state; }
+
+private:
     static inline ThreadGroupObject *m_default { nullptr };
-    Vector<ThreadObject *> m_threads;
-    bool m_enclosed { false };
+    State m_state { NIL_VALUE, false };
 };
 
 }

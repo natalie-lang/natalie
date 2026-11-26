@@ -1382,7 +1382,7 @@ gen.rust_binding('Thread', 'abort_on_exception', 'nat_rust_thread_abort_on_excep
 gen.rust_binding('Thread', 'abort_on_exception=', 'nat_rust_thread_set_abort_on_exception', argc: 1)
 gen.rust_binding('Thread', 'alive?', 'nat_rust_thread_alive_p', argc: 0)
 gen.rust_binding('Thread', 'fetch', 'nat_rust_thread_fetch', argc: 1..2, pass_block: true)
-gen.binding('Thread', 'group', 'ThreadObject', 'group', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
+gen.rust_binding('Thread', 'group', 'nat_rust_thread_group_method', argc: 0)
 gen.binding('Thread', 'initialize', 'ThreadObject', 'initialize', argc: :any, pass_env: true, pass_block: true, return_type: :Value)
 gen.rust_binding('Thread', 'join', 'nat_rust_thread_join', argc: 0)
 gen.rust_binding('Thread', 'key?', 'nat_rust_thread_key_p', argc: 1)
@@ -1407,10 +1407,10 @@ gen.rust_binding('Thread', 'to_s', 'nat_rust_thread_to_s', argc: 0, aliases: ['i
 gen.rust_binding('Thread', 'value', 'nat_rust_thread_value_method', argc: 0)
 gen.rust_binding('Thread', 'wakeup', 'nat_rust_thread_wakeup', argc: 0)
 
-gen.binding('ThreadGroup', 'add', 'ThreadGroupObject', 'add', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('ThreadGroup', 'enclose', 'ThreadGroupObject', 'enclose', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
-gen.binding('ThreadGroup', 'enclosed?', 'ThreadGroupObject', 'is_enclosed', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
-gen.binding('ThreadGroup', 'list', 'ThreadGroupObject', 'list', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
+gen.rust_binding('ThreadGroup', 'add', 'nat_rust_thread_group_add_method', argc: 1)
+gen.rust_binding('ThreadGroup', 'enclose', 'nat_rust_thread_group_enclose', argc: 0)
+gen.rust_binding('ThreadGroup', 'enclosed?', 'nat_rust_thread_group_enclosed_p', argc: 0)
+gen.rust_binding('ThreadGroup', 'list', 'nat_rust_thread_group_list', argc: 0)
 
 gen.undefine_singleton_method('ThreadBacktraceLocation', 'new')
 gen.rust_binding('Thread::Backtrace::Location', 'absolute_path', 'nat_rust_backtrace_location_absolute_path', argc: 0)

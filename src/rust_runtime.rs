@@ -57,6 +57,7 @@ mod string_object;
 mod string_unpacker;
 mod symbol_object;
 mod throw_catch_exception;
+mod thread_group_object;
 mod thread_object;
 mod time_object;
 mod value;

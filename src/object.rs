@@ -46,6 +46,7 @@ pub(crate) const RATIONAL: c_int = 30;
 pub(crate) const PROC: c_int = 27;
 pub(crate) const RANGE: c_int = 28;
 pub(crate) const REGEXP: c_int = 31;
+pub(crate) const THREAD: c_int = 34;
 pub(crate) const STRING: c_int = 32;
 pub(crate) const SYMBOL: c_int = 33;
 pub(crate) const TIME: c_int = 38;
