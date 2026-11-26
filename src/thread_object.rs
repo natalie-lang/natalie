@@ -1044,3 +1044,22 @@ rust_method!(nat_rust_thread_value_method, |env, thread, _, _, _, ne| {
     thread_join(env, thread, ne)?;
     Ok(unsafe { nat_rust_thread_value(thread) })
 });
+
+crate::rust_method::rust_method!(nat_rust_thread_list, |_, _, _, _, _, ne| {
+    extern "C" {
+        fn nat_rust_thread_list_size() -> usize;
+        fn nat_rust_thread_list_at(index: usize) -> Value;
+    }
+    let _lock = crate::gc::GcLock::new();
+    let count = unsafe { nat_rust_thread_list_size() };
+    let (handle, result) = crate::array_object::ArrayHandle::create(count, ne)?;
+    let mut index = 0;
+    while index < count {
+        let thread = unsafe { nat_rust_thread_list_at(index) };
+        if !matches!(unsafe { nat_rust_thread_status(thread) }, DEAD | DEAD_BY_EXCEPTION) {
+            unsafe { handle.push_locked(thread) };
+        }
+        index = index.wrapping_add(1);
+    }
+    Ok(result)
+});

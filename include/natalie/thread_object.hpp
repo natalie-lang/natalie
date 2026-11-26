@@ -225,7 +225,6 @@ public:
     static bool i_am_main() { return tl_current_thread == s_main; }
 
     static TM::Vector<ThreadObject *> &list() { return s_list; }
-    static Value list(Env *);
 
     static bool all_launched();
     static bool all_suspended_except_main();

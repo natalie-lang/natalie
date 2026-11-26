@@ -1365,7 +1365,7 @@ gen.rust_binding('Thread', 'abort_on_exception=', 'nat_rust_thread_set_global_ab
 gen.rust_binding('Thread', 'current', 'nat_rust_thread_current_method', argc: 0, ruby_method_type: :class)
 gen.rust_binding('Thread', 'kill', 'nat_rust_thread_class_kill', argc: 1, ruby_method_type: :class)
 gen.rust_binding('Thread', 'exit', 'nat_rust_thread_exit', argc: 0, ruby_method_type: :class)
-gen.static_binding_as_class_method('Thread', 'list', 'ThreadObject', 'list', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
+gen.rust_binding('Thread', 'list', 'nat_rust_thread_list', argc: 0, ruby_method_type: :class)
 gen.rust_binding('Thread', 'main', 'nat_rust_thread_main_method', argc: 0, ruby_method_type: :class)
 gen.rust_binding('Thread', 'pass', 'nat_rust_thread_pass', argc: 0, ruby_method_type: :class)
 gen.rust_binding('Thread', 'report_on_exception', 'nat_rust_thread_default_report_on_exception_method', argc: 0, ruby_method_type: :class)

@@ -284,14 +284,12 @@ void ThreadObject::join_native() {
 // Throws a queued/terminal exception or returns Value::nil() if nothing was
 // deliverable. Callers in throw paths can ignore the return value.
 // Example code: https://en.cppreference.com/w/cpp/thread/thread/native_handle
-Value ThreadObject::list(Env *env) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    auto ary = ArrayObject::create(s_list.size());
-    for (auto thread : s_list) {
-        if (thread->m_status != ThreadObject::Status::Dead)
-            ary->push(thread);
-    }
-    return ary;
+extern "C" size_t nat_rust_thread_list_size() noexcept {
+    return ThreadObject::list().size();
+}
+
+extern "C" uint64_t nat_rust_thread_list_at(size_t index) noexcept {
+    return nat_llvm_pack(ThreadObject::list().at(index));
 }
 
 void ThreadObject::add_to_list(ThreadObject *thread) {
