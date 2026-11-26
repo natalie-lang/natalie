@@ -346,17 +346,6 @@ static String successive_string(const String &source, const EncodingObject *enco
     return result;
 }
 
-StringObject *StringObject::successive(Env *env) {
-    return StringObject::create(successive_string(m_string, encoding()), m_encoding);
-}
-
-StringObject *StringObject::successive_in_place(Env *env) {
-    assert_not_frozen(env);
-    m_string = successive_string(m_string, encoding());
-    force_validity(Validity::Unknown);
-    return this;
-}
-
 StringObject *StringObject::to_s() {
     if (klass() == GlobalEnv::the()->String()) {
         return this;
@@ -507,25 +496,6 @@ extern "C" Rust::Status nat_rust_missing_string_selectors(Env *env, std::excepti
         native_exception, payload);
 }
 
-Value StringObject::crypt(Env *env, Value salt) {
-    for (const auto c : *this) {
-        if (c == '\0')
-            env->raise("ArgumentError", "string contains null byte");
-    }
-
-    const auto salt_str = salt.to_str(env);
-
-    // Use the null terminated length of the string
-    if (strlen(salt_str->c_str()) < 2)
-        env->raise("ArgumentError", "salt too short (need >=2 bytes)");
-
-    auto crypted = ::crypt(c_str(), salt_str->c_str());
-    if (!crypted)
-        env->raise_errno();
-
-    return StringObject::create(crypted);
-}
-
 extern "C" Rust::Status nat_rust_string_match_index(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_match_string(Env *, uint64_t, uint64_t, uint64_t, bool, Block *, bool, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_string_try_convert(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
@@ -606,8 +576,6 @@ extern "C" Rust::Status nat_rust_scan_element(Env *env, uint64_t value, size_t *
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_scrub_string(Env *, StringObject *, uint64_t, Block *, bool, std::exception_ptr *, uint64_t *) noexcept;
-
 extern "C" bool nat_rust_string_valid_encoding(StringObject *string) noexcept {
     return string->valid_encoding();
 }
@@ -660,25 +628,6 @@ extern "C" Rust::Status nat_rust_append_string_span(StringObject *output, String
         native_exception, payload);
 }
 
-static Value scrub_string(Env *env, StringObject *string, Optional<Value> replacement, Block *block, bool inplace) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_scrub_string(env, string, nat_llvm_pack(replacement.value_or(Value::nil())), block, inplace, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value StringObject::scrub_in_place(Env *env, Optional<Value> replacement_arg, Block *block) {
-    auto result = scrub_string(env, this, replacement_arg, block, true);
-    if (!result.is_nil()) {
-        assert_not_frozen(env);
-        auto *scrubbed = result.as_string();
-        m_string = std::move(scrubbed->m_string);
-        m_encoding = scrubbed->m_encoding;
-        m_validity = Validity::Unknown;
-    }
-    return this;
-}
-
 extern "C" Rust::Status nat_rust_string_setbyte(Env *, StringObject *, uint64_t, uint64_t, size_t *, uint8_t *, bool *, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_coerce_string_byte(Env *env, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -687,21 +636,6 @@ extern "C" Rust::Status nat_rust_coerce_string_byte(Env *env, uint64_t argument,
         return static_cast<uint64_t>((value & Integer { 255 }).to_nat_int_t());
     },
         native_exception, payload);
-}
-
-Value StringObject::setbyte(Env *env, Value index, Value value) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    size_t offset = 0;
-    uint8_t byte = 0;
-    bool apply = false;
-    auto status = nat_rust_string_setbyte(env, this, nat_llvm_pack(index), nat_llvm_pack(value), &offset, &byte, &apply, &native_exception, &payload);
-    auto result = nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-    if (apply) {
-        m_string[offset] = static_cast<char>(byte);
-        m_validity = Validity::Unknown;
-    }
-    return result;
 }
 
 extern "C" Rust::Status nat_rust_string_encode_operation(Env *, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
@@ -1617,6 +1551,14 @@ Value StringObject::ord(Env *env) const {
 
 extern "C" StringObject::Validity *nat_rust_string_validity_cache(StringObject *string) noexcept {
     return string->validity_cache();
+}
+
+extern "C" Rust::Status nat_rust_string_successor(StringObject *string, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(StringObject::create(successive_string(string->string(), string->encoding()), string->encoding())); }, native_exception, payload);
+}
+
+extern "C" void nat_rust_string_store_byte(StringObject *string, size_t offset, uint8_t byte) noexcept {
+    string->set_byte(offset, byte);
 }
 
 }

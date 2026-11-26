@@ -6149,3 +6149,63 @@ crate::rust_method::rust_method!(nat_rust_string_initialize_method, |env, s, arg
     let capacity = keywords.get(1).unwrap_or(Value::NIL);
     string_outcome(|p| unsafe { nat_rust_initialize_string(env, string_pointer(s), source, has_source, encoding, capacity, ne, p) })
 });
+
+extern "C" {
+    fn nat_rust_string_successor(string: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_string_store_byte(string: *mut c_void, offset: usize, byte: u8);
+    fn nat_rust_env_errno(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn crypt(key: *const core::ffi::c_char, salt: *const core::ffi::c_char) -> *mut core::ffi::c_char;
+    fn strlen(text: *const core::ffi::c_char) -> usize;
+}
+
+fn replace_contents(env: *mut c_void, string: Value, result: Value, ne: *mut c_void) -> RubyResult<Value> {
+    string_outcome(|p| unsafe { nat_rust_replace_string_contents(env, string_pointer(string), string_pointer(result), ne, p) })
+}
+
+crate::rust_method::rust_method!(nat_rust_string_succ, |_, s, _, _, _, ne| {
+    string_outcome(|p| unsafe { nat_rust_string_successor(string_pointer(s), ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_string_succ_bang, |env, s, _, _, _, ne| {
+    crate::assert_not_frozen(env, s, ne)?;
+    let next = string_outcome(|p| unsafe { nat_rust_string_successor(string_pointer(s), ne, p) })?;
+    replace_contents(env, s, next, ne)
+});
+crate::rust_method::rust_method!(nat_rust_string_scrub_bang, |env, s, args, _, block, ne| {
+    let replacement = if args.len() > 0 { args.get(0) } else { Value::NIL };
+    let result = string_outcome(|p| unsafe { nat_rust_scrub_string(env, string_pointer(s), replacement, block, true, ne, p) })?;
+    if !result.is_nil() {
+        replace_contents(env, s, result, ne)?;
+    }
+    Ok(s)
+});
+crate::rust_method::rust_method!(nat_rust_string_setbyte_method, |env, s, args, _, _, ne| {
+    let (mut offset, mut byte, mut apply) = (0usize, 0u8, false);
+    let result = string_outcome(|p| unsafe {
+        nat_rust_string_setbyte(env, string_pointer(s), args.get(0), args.get(1), &mut offset, &mut byte, &mut apply, ne, p)
+    })?;
+    if apply {
+        unsafe { nat_rust_string_store_byte(string_pointer(s), offset, byte) };
+    }
+    Ok(result)
+});
+crate::rust_method::rust_method!(nat_rust_string_crypt, |env, s, args, _, _, ne| {
+    let bytes = unsafe { nat_rust_string_bytes(string_pointer(s)) };
+    let length = byte_length(s);
+    let mut index = 0;
+    while index < length {
+        if unsafe { bytes.add(index).read() } == 0 {
+            return crate::integer_methods::integer_error(env, c"ArgumentError", c"string contains null byte", ne);
+        }
+        index = index.wrapping_add(1);
+    }
+    let salt = crate::value::coerce_value(env, args.get(0), crate::value::ValueConversion::String, ne)?;
+    let salt_bytes = unsafe { nat_rust_string_bytes(string_pointer(salt)) }.cast::<core::ffi::c_char>();
+    if unsafe { strlen(salt_bytes) } < 2 {
+        return crate::integer_methods::integer_error(env, c"ArgumentError", c"salt too short (need >=2 bytes)", ne);
+    }
+    let crypted = unsafe { crypt(bytes.cast(), salt_bytes) };
+    if crypted.is_null() {
+        return string_outcome(|p| unsafe { nat_rust_env_errno(env, ne, p) });
+    }
+    string_from_bytes(crypted.cast(), unsafe { strlen(crypted) }, unsafe { nat_rust_undump_utf8_encoding() }, ne)
+});

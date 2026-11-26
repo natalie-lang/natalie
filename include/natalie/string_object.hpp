@@ -180,6 +180,10 @@ public:
 
     EncodingObject *encoding() const { return m_encoding.ptr(); }
     Validity *validity_cache() const { return &m_validity; }
+    void set_byte(size_t offset, uint8_t byte) {
+        m_string[offset] = static_cast<char>(byte);
+        m_validity = Validity::Unknown;
+    }
     void set_encoding(EncodingObject *encoding) { m_encoding = encoding; }
     bool is_ascii_only() const;
     void assert_compatible_string(Env *, const StringObject *) const;
@@ -273,9 +277,6 @@ public:
         return m_string != str;
     }
 
-    StringObject *successive(Env *);
-    StringObject *successive_in_place(Env *);
-
     void truncate(size_t length) {
         m_string.truncate(length);
     }
@@ -289,12 +290,9 @@ public:
 
     StringObject *capitalize(Env *, Optional<Value>, Optional<Value>);
     Value clear(Env *);
-    Value crypt(Env *, Value);
     StringObject *downcase(Env *, Optional<Value> = {}, Optional<Value> = {});
     Value encode(Env *, Optional<Value> = {});
     size_t char_count(Env *) const;
-    Value scrub_in_place(Env *, Optional<Value>, Block *);
-    Value setbyte(Env *, Value, Value);
     StringObject *swapcase(Env *, Optional<Value>, Optional<Value>);
     static Value try_convert(Env *, Value);
     StringObject *upcase(Env *, Optional<Value> = {}, Optional<Value> = {});
