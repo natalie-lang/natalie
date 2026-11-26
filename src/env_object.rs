@@ -1,9 +1,9 @@
-// The process environment primitives behind ENV (`Primitive.env_*`). The
-// rest of ENV is Ruby in src/env.rb.
+// The process environment functions behind ENV, called from src/env.rb
+// with `__rust_call__`.
 
 use crate::{
     array_object::{array_pair, ArrayHandle},
-    primitive::{primitive, PrimitiveArgs},
+    rust_call::{rust_call, CallArgs},
     array_packer::nat_rust_pack_argument_error,
     byte_buffer::Bytes,
     read_outcome, read_value_outcome,
@@ -94,12 +94,12 @@ fn pairs(native_exception: *mut c_void) -> RubyResult<Value> {
     }
 }
 
-fn env_get(env: *mut c_void, _: Value, args: PrimitiveArgs, native_exception: *mut c_void) -> RubyResult<Value> {
+fn env_get(env: *mut c_void, _: Value, args: CallArgs, native_exception: *mut c_void) -> RubyResult<Value> {
     let (_, name) = c_string(env, args.get(0), b"name", native_exception)?;
     lookup(&name, native_exception)
 }
 
-fn env_set(env: *mut c_void, _: Value, args: PrimitiveArgs, native_exception: *mut c_void) -> RubyResult<Value> {
+fn env_set(env: *mut c_void, _: Value, args: CallArgs, native_exception: *mut c_void) -> RubyResult<Value> {
     let (_, name) = c_string(env, args.get(0), b"name", native_exception)?;
     let value = args.get(1);
     if value.is_nil() {
@@ -115,7 +115,7 @@ fn env_set(env: *mut c_void, _: Value, args: PrimitiveArgs, native_exception: *m
     Ok(value)
 }
 
-fn env_delete(env: *mut c_void, _: Value, args: PrimitiveArgs, native_exception: *mut c_void) -> RubyResult<Value> {
+fn env_delete(env: *mut c_void, _: Value, args: CallArgs, native_exception: *mut c_void) -> RubyResult<Value> {
     let (_, name) = c_string(env, args.get(0), b"name", native_exception)?;
     let previous = lookup(&name, native_exception)?;
     if !previous.is_nil() {
@@ -124,16 +124,16 @@ fn env_delete(env: *mut c_void, _: Value, args: PrimitiveArgs, native_exception:
     Ok(previous)
 }
 
-fn env_name(env: *mut c_void, _: Value, args: PrimitiveArgs, native_exception: *mut c_void) -> RubyResult<Value> {
+fn env_name(env: *mut c_void, _: Value, args: CallArgs, native_exception: *mut c_void) -> RubyResult<Value> {
     coerce_value(env, args.get(0), ValueConversion::String, native_exception)
 }
 
-fn env_pairs(_: *mut c_void, _: Value, _: PrimitiveArgs, native_exception: *mut c_void) -> RubyResult<Value> {
+fn env_pairs(_: *mut c_void, _: Value, _: CallArgs, native_exception: *mut c_void) -> RubyResult<Value> {
     pairs(native_exception)
 }
 
-primitive!(nat_rust_primitive_env_get, env_get);
-primitive!(nat_rust_primitive_env_set, env_set);
-primitive!(nat_rust_primitive_env_delete, env_delete);
-primitive!(nat_rust_primitive_env_name, env_name);
-primitive!(nat_rust_primitive_env_pairs, env_pairs);
+rust_call!(nat_rust_env_get, env_get);
+rust_call!(nat_rust_env_set, env_set);
+rust_call!(nat_rust_env_delete, env_delete);
+rust_call!(nat_rust_env_name, env_name);
+rust_call!(nat_rust_env_pairs, env_pairs);

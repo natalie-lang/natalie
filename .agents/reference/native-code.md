@@ -26,6 +26,22 @@ interrupts. Assign returned values explicitly in Ruby; a helper returning
 `void` produces Ruby `nil`. Other supported return types are `Value` and
 `double`; explicit argument types are `Value`, `double`, `int`, and `bool`.
 
+For a helper implemented in Rust, export it with `rust_call!` from
+`src/rust_call.rs` and call it with `__rust_call__`. It needs no
+`__function__` declaration because every Rust callee shares one signature
+(environment, `self`, positional arguments). Ruby exits it raises propagate
+through the caller like any other call:
+
+```ruby
+require 'natalie/inline'
+
+def [](name)
+  __rust_call__('nat_rust_env_get', name)
+end
+```
+
+See "Rust calls from native macros" in `rust.md`.
+
 Extension files follow the existing `Value init_basename(Env *env, Value self)`
 convention. Initialization runs before the Ruby body, so use a helper call at
 the appropriate Ruby execution point for work that depends on Ruby constants

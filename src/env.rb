@@ -1,21 +1,23 @@
+require 'natalie/inline'
+
 class << ENV
   def [](name)
-    Primitive.env_get(name)
+    __rust_call__('nat_rust_env_get', name)
   end
 
   def []=(name, value)
-    Primitive.env_set(name, value)
+    __rust_call__('nat_rust_env_set', name, value)
   end
   alias store []=
 
   def assoc(name)
-    name = Primitive.env_name(name)
-    value = Primitive.env_get(name)
+    name = __rust_call__('nat_rust_env_name', name)
+    value = __rust_call__('nat_rust_env_get', name)
     value && [name, value]
   end
 
   def clear
-    Primitive.env_pairs.each { |name, _| Primitive.env_delete(name) }
+    __rust_call__('nat_rust_env_pairs').each { |name, _| __rust_call__('nat_rust_env_delete', name) }
     self
   end
 
@@ -25,7 +27,7 @@ class << ENV
   end
 
   def delete(name)
-    value = Primitive.env_delete(name)
+    value = __rust_call__('nat_rust_env_delete', name)
     return value unless value.nil?
     return yield(name) if block_given?
     nil
@@ -61,7 +63,7 @@ class << ENV
   end
 
   def empty?
-    Primitive.env_pairs.empty?
+    __rust_call__('nat_rust_env_pairs').empty?
   end
 
   def except(*names)
@@ -73,7 +75,7 @@ class << ENV
   def fetch(name, *default)
     raise ArgumentError, "wrong number of arguments (given #{default.size + 1}, expected 1..2)" if default.size > 1
     raise TypeError, "no implicit conversion of #{name.nil? ? 'nil' : name.class} into String" unless name.is_a?(String)
-    value = Primitive.env_get(name)
+    value = __rust_call__('nat_rust_env_get', name)
     return value unless value.nil?
     if block_given?
       warn('block supersedes default value argument', uplevel: 1) unless default.empty?
@@ -90,7 +92,7 @@ class << ENV
   alias value? has_value?
 
   def include?(name)
-    !Primitive.env_get(name).nil?
+    !__rust_call__('nat_rust_env_get', name).nil?
   end
   alias has_key? include?
   alias member? include?
@@ -111,8 +113,8 @@ class << ENV
   end
 
   def key(value)
-    value = Primitive.env_name(value)
-    Primitive.env_pairs.each { |name, candidate| return name if candidate == value }
+    value = __rust_call__('nat_rust_env_name', value)
+    __rust_call__('nat_rust_env_pairs').each { |name, candidate| return name if candidate == value }
     nil
   end
 
@@ -121,7 +123,7 @@ class << ENV
   end
 
   def size
-    Primitive.env_pairs.size
+    __rust_call__('nat_rust_env_pairs').size
   end
   alias length size
 
@@ -184,32 +186,30 @@ class << ENV
   alias filter! select!
 
   def shift
-    name, value = Primitive.env_pairs.first
+    name, value = __rust_call__('nat_rust_env_pairs').first
     return nil if name.nil?
-    Primitive.env_delete(name)
+    __rust_call__('nat_rust_env_delete', name)
     [name, value]
   end
 
   def slice(*names)
     names.each_with_object({}) do |name, result|
-      value = Primitive.env_get(name)
+      value = __rust_call__('nat_rust_env_get', name)
       result[name] = value unless value.nil?
     end
   end
 
   def to_hash
-    Primitive
-      .env_pairs
-      .each_with_object({}) do |(name, value), hash|
-        if block_given?
-          pair = yield(name, value)
-          pair = pair.to_ary if !pair.is_a?(Array) && pair.respond_to?(:to_ary)
-          raise TypeError, "wrong element type #{pair.class} (expected array)" unless pair.is_a?(Array)
-          raise ArgumentError, "element has wrong array length (expected 2, was #{pair.size})" unless pair.size == 2
-          name, value = pair
-        end
-        hash[name] = value
+    __rust_call__('nat_rust_env_pairs').each_with_object({}) do |(name, value), hash|
+      if block_given?
+        pair = yield(name, value)
+        pair = pair.to_ary if !pair.is_a?(Array) && pair.respond_to?(:to_ary)
+        raise TypeError, "wrong element type #{pair.class} (expected array)" unless pair.is_a?(Array)
+        raise ArgumentError, "element has wrong array length (expected 2, was #{pair.size})" unless pair.size == 2
+        name, value = pair
       end
+      hash[name] = value
+    end
   end
   alias to_h to_hash
 
@@ -231,7 +231,7 @@ class << ENV
     hash = to_hash
     names = hash.keys
     return nil if hash.public_send(method, &block).nil?
-    names.each { |name| Primitive.env_delete(name) unless hash.key?(name) }
+    names.each { |name| __rust_call__('nat_rust_env_delete', name) unless hash.key?(name) }
     self
   end
 end

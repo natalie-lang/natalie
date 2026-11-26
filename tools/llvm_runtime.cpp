@@ -833,13 +833,13 @@ enum class LexicalClassVariableOperation : uint32_t {
     Write,
 };
 
-using RustPrimitive = Rust::Status (*)(Env *, uint64_t, const uint64_t *, size_t, std::exception_ptr *, uint64_t *) noexcept;
+using RustCallable = Rust::Status (*)(Env *, uint64_t, const uint64_t *, size_t, std::exception_ptr *, uint64_t *) noexcept;
 
-// Calls a `Primitive.name` function from compiled prelude code. Compiled
-// code has no slot for a C++ exception, so one is rethrown here.
-extern "C" Rust::Status nat_llvm_rust_primitive_checked(Env *env, uint64_t self, RustPrimitive primitive, const uint64_t *args, size_t argc, uint64_t *payload) {
+// Calls the Rust function named by a `__rust_call__` macro. Compiled code
+// has no slot for a C++ exception, so one is rethrown here.
+extern "C" Rust::Status nat_llvm_rust_call_checked(Env *env, uint64_t self, RustCallable function, const uint64_t *args, size_t argc, uint64_t *payload) {
     std::exception_ptr native_exception;
-    auto status = primitive(env, self, args, argc, &native_exception, payload);
+    auto status = function(env, self, args, argc, &native_exception, payload);
     if (status == Rust::Status::NativeException)
         std::rethrow_exception(native_exception);
     return status;

@@ -72,6 +72,7 @@ module Natalie
         __inline__
         __internal_inline_code__
         __ld_flags__
+        __rust_call__
       ].freeze
 
       # pass used: true to leave the final result on the stack
@@ -515,20 +516,9 @@ module Natalie
         message = node.name
         args = node.arguments&.arguments || []
 
-        if rust_primitive_call_node?(node)
-          if node.block ||
-               args.any? { |arg|
-                 arg.is_a?(Prism::SplatNode) || arg.is_a?(Prism::KeywordHashNode) || arg.is_a?(Prism::BlockArgumentNode)
-               }
-            raise CompileError, "Primitive.#{message} takes only positional arguments"
-          end
-          instructions = args.map { |arg| transform_expression(arg, used: true) }
-          instructions << RustPrimitiveInstruction.new(message, argc: args.size)
-          instructions << PopInstruction.new unless used
-          return instructions
-        end
-
         if is_inline_macro_call_node?(node)
+          return transform_rust_call(node, args, used:) if message == :__rust_call__
+
           instructions = []
           args[1..].reverse_each { |arg| instructions << transform_expression(arg, used: true) } if message == :__call__
           instructions << InlineCppInstruction.new(node)
@@ -2951,14 +2941,19 @@ module Natalie
           (node.arguments.nil? || node.arguments.arguments.empty?)
       end
 
-      PRELUDE_DIR = File.expand_path('../../../src', __dir__) + '/'
-
-      # MRI's builtin syntax. Only the core prelude in src/ may use it, so a
-      # user constant named Primitive keeps its ordinary meaning.
-      def rust_primitive_call_node?(node)
-        receiver = node.receiver
-        receiver.is_a?(Prism::ConstantReadNode) && receiver.name == :Primitive &&
-          File.expand_path(@file.path).start_with?(PRELUDE_DIR)
+      def transform_rust_call(node, args, used:)
+        unless args.first.is_a?(Prism::StringNode)
+          raise CompileError, '__rust_call__ needs a string literal naming the Rust function'
+        end
+        function = args.first.unescaped
+        rest = args.drop(1)
+        if node.block || rest.any? { |arg| arg.is_a?(Prism::SplatNode) || arg.is_a?(Prism::KeywordHashNode) }
+          raise CompileError, '__rust_call__ takes only positional arguments'
+        end
+        instructions = rest.map { |arg| transform_expression(arg, used: true) }
+        instructions << RustCallInstruction.new(function, argc: rest.size)
+        instructions << PopInstruction.new unless used
+        instructions
       end
 
       def is_inline_macro_call_node?(node)

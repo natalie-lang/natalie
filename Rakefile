@@ -500,11 +500,11 @@ file 'build/rust_runtime.rs.o' => %w[
        src/method_object.rs
        src/module_object.rs
        src/object.rs
-       src/primitive.rs
        src/proc_object.rs
        src/process_module.rs
        src/range_object.rs
        src/random_object.rs
+       src/rust_call.rs
        src/rust_method.rs
        src/rational_object.rs
        src/regexp_object.rs

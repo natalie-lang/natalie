@@ -83,10 +83,15 @@ subsystems move.
 6. **Retire the C++ build and extension paths.** Move startup, initializers,
    native registration, and the linker driver off C++. Exercise normal
    executables, relocatable objects, shared libraries, the REPL, cached
-   builds, and self-hosting with the Rust runtime. Decide how existing
-   `require 'extension.cpp'` users migrate before removing the C++ sidecar
-   path. If compatibility is needed, give it a defined boundary and verify
-   that core Natalie builds and runs independently of it. The finish line is
+   builds, and self-hosting with the Rust runtime. Keep the native macros
+   enabled by `require 'natalie/inline'` (`__call__`, `__function__`,
+   `__inline__`, and the rest). They compile away and never appear as Ruby
+   methods. Give them Rust counterparts, starting with `__rust_call__` (and a
+   `__rust_inline__` if a port needs one), and move each C++ use over as its
+   callee moves to Rust. Decide how `require 'extension.cpp'` users migrate
+   before removing the C++ sidecar path. If compatibility is needed, give it
+   a defined boundary and verify that core Natalie builds and runs
+   independently of it. The finish line is
    a core build and ordinary Ruby programs that require neither a C++ compiler
    nor a C++ runtime. C dependencies such as Prism and Onigmo are a separate
    decision.
@@ -106,7 +111,8 @@ show up in `private_instance_methods`, `instance_variables`, `respond_to?`
 with `true`, and backtraces, and MRI has none of them. Follow the shape of
 MRI's own Ruby-side code (for example `../ruby/io.rb`): a public method calls
 one native function, and argument checks, buffering, and error selection
-live in Rust. Use one of the two bridges below. Some earlier ports in
+live in Rust. Use one of the two bridges below: a Rust method binding, or
+`__rust_call__` from Ruby that has `require 'natalie/inline'`. Some earlier ports in
 `src/io.rb`, `src/file.rb`, `src/dir.rb`, `src/process.rb`, and
 `src/io/buffer.rb` still define Ruby helpers and numbered `__name(n, ...)`
 methods. Move them onto these bridges as those files are revisited.
@@ -138,31 +144,34 @@ and export it with `rust_method!(rust_function, body)` from
 `src/io_object.rs` use it. Prefer this over the older pattern of a
 `Rust::name_checked` trampoline hand-written in `src/rust_runtime.cpp`.
 
-### Primitive calls from the prelude
+### Rust calls from native macros
 
-The core prelude in `src/` can call Rust directly with MRI's builtin
-syntax, `Primitive.name(arg, ...)`. MRI has no prose docs for this. Its
-implementation is `../ruby/tool/mk_builtin_loader.rb` and `../ruby/builtin.h`.
-Pass1 recognizes `Primitive` as a receiver only in files under `src/`, so a
-user constant named `Primitive` keeps its ordinary meaning. Calls take
-positional arguments only, with no splats, keywords, or blocks.
+Ruby code that has `require 'natalie/inline'` can call an exported Rust
+function with `__rust_call__('nat_rust_name', arg, ...)`, the Rust
+counterpart of `__call__` (see `native-code.md`). Like the other native
+macros, it compiles away: no Ruby method is defined, so nothing shows up in
+`methods`, `respond_to?`, or backtraces. Without the require, the name is an
+ordinary (undefined) method call. The first argument must be a string literal,
+and the rest are positional, with no splats, keywords, or blocks.
 
-`RustPrimitiveInstruction` compiles the call into
-`nat_llvm_rust_primitive_checked(env, self, @nat_rust_primitive_name, args,
-argc, outcome)`, a checked call whose Ruby exits propagate like any other.
-That adapter in `tools/llvm_runtime.cpp` rethrows native C++ exceptions,
-because compiled code has no slot for one. No Ruby method is defined.
+`RustCallInstruction` compiles the macro into
+`nat_llvm_rust_call_checked(env, self, @nat_rust_name, args, argc, outcome)`,
+a checked call whose Ruby exits propagate like any other. That adapter in
+`tools/llvm_runtime.cpp` rethrows native C++ exceptions, because compiled
+code has no slot for one. The IR declares each named function once per
+module.
 
 On the Rust side, write a body
-`fn(env, receiver, PrimitiveArgs, native_exception) -> RubyResult<Value>` and
-export it with `primitive!(nat_rust_primitive_name, body)` from
-`src/primitive.rs`. `receiver` is `self` at the call site.
-`PrimitiveArgs::get` reads missing arguments as nil. `src/env_object.rs` is
-the first user (`Primitive.env_get`, `env_set`, `env_delete`, `env_name`,
-`env_pairs`).
+`fn(env, receiver, CallArgs, native_exception) -> RubyResult<Value>` and
+export it with `rust_call!(nat_rust_name, body)` from `src/rust_call.rs`.
+`receiver` is `self` at the call site, and `CallArgs::get` reads missing
+arguments as nil. `src/env.rb` is the first user (`nat_rust_env_get`,
+`nat_rust_env_set`, `nat_rust_env_delete`, `nat_rust_env_name`,
+`nat_rust_env_pairs` in `src/env_object.rs`).
 
-Use a primitive when Ruby code in the prelude still decides control flow,
-such as ENV's Hash-like methods, and only needs a native operation.
+Use `__rust_call__` when Ruby code still decides control flow, such as ENV's
+Hash-like methods, and only needs a native operation. Use `gen.rust_binding`
+when the whole method moves to Rust.
 
 ## Build and layout
 
@@ -874,8 +883,8 @@ such as ENV's Hash-like methods, and only needs a native operation.
 - `IO#puts`, `print`, `putc`, and `<<` are Ruby in `src/io.rb` and dispatch
   to `write`, as MRI does. `$_`, `$,`, and `$\` are ordinary globals, so Ruby
   methods read the same values the C++ helpers did.
-- `ENV` is a plain object whose methods live in `src/env.rb`. They call
-  `Primitive.env_*`, which `src/env_object.rs` implements over `getenv`,
+- `ENV` is a plain object whose methods live in `src/env.rb`. They use
+  `__rust_call__` into `src/env_object.rs`, which wraps `getenv`,
   `setenv`, `unsetenv`, and `environ`, rejecting names and values with NUL
   bytes.
 - `src/byte_buffer.rs` is a growable byte buffer outside the Ruby heap for

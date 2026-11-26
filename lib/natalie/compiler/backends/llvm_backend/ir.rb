@@ -88,7 +88,7 @@ module Natalie
           declare i1 @nat_rust_is_block_redo(i32, i64, i64)
           declare i64 @nat_llvm_run_entry(ptr, i64, ptr, i64)
           declare i32 @nat_llvm_cvar_get_checked(ptr, ptr, i32, ptr)
-          declare i32 @nat_llvm_rust_primitive_checked(ptr, i64, ptr, ptr, i64, ptr)
+          declare i32 @nat_llvm_rust_call_checked(ptr, i64, ptr, ptr, i64, ptr)
           declare i32 @nat_llvm_cvar_set_checked(ptr, ptr, i64, ptr)
           declare i64 @nat_llvm_alias_global(ptr, i64, i64)
           declare i32 @nat_llvm_undef_method_checked(ptr, i64, i64, ptr)
@@ -332,10 +332,10 @@ module Natalie
           jump_token([@source_path, key])
         end
 
-        def rust_primitive(name)
-          @shared[:rust_primitives] ||= {}
-          @shared[:rust_primitives][name] ||= begin
-            function = "@nat_rust_primitive_#{name}"
+        def rust_function(name)
+          @shared[:rust_functions] ||= {}
+          @shared[:rust_functions][name] ||= begin
+            function = "@#{name}"
             @globals << "declare i32 #{function}(ptr, i64, ptr, i64, ptr, ptr)"
             function
           end
