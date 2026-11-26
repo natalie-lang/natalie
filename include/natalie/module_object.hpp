@@ -146,9 +146,6 @@ public:
 
     ModuleObject *owner() const;
 
-    Value included_modules(Env *);
-    bool does_include_module(Env *, Value);
-
     virtual Optional<Value> cvar_get_maybe(Env *, SymbolObject *) override;
     virtual Value cvar_set(Env *, SymbolObject *, Value) override;
 
@@ -181,7 +178,6 @@ public:
     Value protected_instance_methods(Env *, Optional<Value>);
     Value public_instance_methods(Env *, Optional<Value>);
 
-    ArrayObject *ancestors(Env *);
     bool ancestors_includes(Env *, ModuleObject *);
     bool is_subclass_of(ModuleObject *);
 
@@ -211,16 +207,6 @@ public:
     Value remove_method(Env *, Args &&);
     Value undef_method(Env *, Args &&);
     Value ruby2_keywords(Env *, Value);
-
-    bool eqeqeq(Env *env, Value other) {
-        return other.is_a(env, this);
-    }
-
-    Value lt(Env *, Value);
-    Value lte(Env *, Value);
-    Value gt(Env *, Value);
-    Value gte(Env *, Value);
-    Value cmp(Env *, Value);
 
     virtual void visit_children(Visitor &) const override;
 

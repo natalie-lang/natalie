@@ -1913,3 +1913,72 @@ crate::rust_method::rust_method!(nat_rust_module_autoload_p, |env, m, args, _, _
 crate::rust_method::rust_method!(nat_rust_module_const_set, |env, m, args, _, _, ne| {
     module_outcome(|payload| unsafe { crate::constant::nat_rust_assign_reflected_constant(env, m, args.get(0), args.get(1), ne, payload) })
 });
+
+fn is_module(value: Value) -> bool {
+    matches!(unsafe { crate::object::nat_rust_value_type(value) }, crate::object::MODULE | crate::object::CLASS)
+}
+
+fn module_pointer(module: Value) -> *mut c_void {
+    module.to_bits() as *mut c_void
+}
+
+fn ancestry_method(env: *mut c_void, module: Value, other: Value, reverse: bool, allow_equal: bool, ne: *mut c_void) -> RubyResult<Value> {
+    if !is_module(other) {
+        return crate::integer_methods::integer_error(env, c"TypeError", c"compared with non class/module", ne);
+    }
+    let _lock = crate::gc::GcLock::new();
+    let (left, right) = if reverse { (other, module) } else { (module, other) };
+    let relation = unsafe { nat_rust_compare_ancestors(module_pointer(left), module_pointer(right)) };
+    Ok(match relation {
+        AncestorRelation::Unrelated => Value::NIL,
+        AncestorRelation::Descendant => Value::from_bool(true),
+        AncestorRelation::Same => Value::from_bool(allow_equal),
+        AncestorRelation::Ancestor => Value::from_bool(false),
+    })
+}
+
+fn collect_ancestor_modules(module: Value, included_only: bool, ne: *mut c_void) -> RubyResult<Value> {
+    let _lock = crate::gc::GcLock::new();
+    let (_, result) = crate::array_object::ArrayHandle::create(0, ne)?;
+    let mut detail = 0;
+    let status = unsafe { nat_rust_collect_ancestors(module_pointer(module), result.to_bits() as *mut c_void, included_only, ne, &mut detail) };
+    crate::read_outcome(status, detail)?;
+    Ok(result)
+}
+
+crate::rust_method::rust_method!(nat_rust_module_lt, |env, m, args, _, _, ne| ancestry_method(env, m, args.get(0), false, false, ne));
+crate::rust_method::rust_method!(nat_rust_module_lte, |env, m, args, _, _, ne| ancestry_method(env, m, args.get(0), false, true, ne));
+crate::rust_method::rust_method!(nat_rust_module_gt, |env, m, args, _, _, ne| ancestry_method(env, m, args.get(0), true, false, ne));
+crate::rust_method::rust_method!(nat_rust_module_gte, |env, m, args, _, _, ne| ancestry_method(env, m, args.get(0), true, true, ne));
+crate::rust_method::rust_method!(nat_rust_module_cmp, |_, m, args, _, _, _| {
+    let other = args.get(0);
+    if !is_module(other) {
+        return Ok(Value::NIL);
+    }
+    let _lock = crate::gc::GcLock::new();
+    Ok(match unsafe { nat_rust_compare_ancestors(module_pointer(m), module_pointer(other)) } {
+        AncestorRelation::Unrelated => Value::NIL,
+        relation => Value::from_fixnum(relation as i64),
+    })
+});
+crate::rust_method::rust_method!(nat_rust_module_case_equal, |_, m, args, _, _, _| {
+    Ok(Value::from_bool(unsafe { crate::object::nat_rust_value_is_a(args.get(0), m) }))
+});
+crate::rust_method::rust_method!(nat_rust_module_ancestors, |_, m, _, _, _, ne| collect_ancestor_modules(m, false, ne));
+crate::rust_method::rust_method!(nat_rust_module_included_modules, |_, m, _, _, _, ne| collect_ancestor_modules(m, true, ne));
+crate::rust_method::rust_method!(nat_rust_module_include_p, |env, m, args, _, _, ne| {
+    let sought = args.get(0);
+    if unsafe { crate::object::nat_rust_value_type(sought) } != crate::object::MODULE {
+        let message = crate::format_start(c"wrong argument type ", ne)?;
+        let class = crate::send_with_arguments(env, sought, c"class", &[], ne)?;
+        crate::send_with_arguments(env, message, c"<<", &[crate::send_with_arguments(env, class, c"inspect", &[], ne)?], ne)?;
+        crate::send_with_arguments(env, message, c"<<", &[crate::format_start(c" (expected Module)", ne)?], ne)?;
+        let error = crate::top_level_constant(env, c"TypeError", ne)?;
+        let exception = crate::send_with_arguments(env, error, c"new", &[message], ne)?;
+        return unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) };
+    }
+    let _lock = crate::gc::GcLock::new();
+    let ancestry = unsafe { nat_rust_module_ancestry(module_pointer(m)) }.cast::<ModuleAncestry>();
+    let next = unsafe { nat_rust_module_chain_next(ancestry) };
+    Ok(Value::from_bool(sought.to_bits() != m.to_bits() && unsafe { nat_rust_ancestors_include(next, module_pointer(sought)) }))
+});

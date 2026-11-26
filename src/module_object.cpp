@@ -1017,59 +1017,9 @@ Value ModuleObject::constants(Env *, Optional<Value> inherit) const {
     return result;
 }
 
-static ArrayObject *collect_ancestor_modules(ModuleObject *receiver, bool included_only) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    auto ancestors = ArrayObject::create();
-    std::exception_ptr native_exception;
-    uint64_t payload = NIL_VALUE;
-    auto status = nat_rust_collect_ancestors(receiver, ancestors, included_only, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    return ancestors;
-}
-
-ArrayObject *ModuleObject::ancestors(Env *) {
-    return collect_ancestor_modules(this, false);
-}
-
 bool ModuleObject::ancestors_includes(Env *, ModuleObject *module) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     return nat_rust_ancestors_include(this, module);
-}
-
-static Value compare_module_ancestry(Env *env, ModuleObject *self, Value other, bool reverse, bool allow_equal) {
-    if (!other.is_module())
-        env->raise("TypeError", "compared with non class/module");
-    auto other_mod = other.as_module();
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    auto relation = reverse ? nat_rust_compare_ancestors(other_mod, self) : nat_rust_compare_ancestors(self, other_mod);
-    if (relation == AncestorRelation::Unrelated) return Value::nil();
-    return relation == AncestorRelation::Descendant || (allow_equal && relation == AncestorRelation::Same)
-        ? Value::True()
-        : Value::False();
-}
-
-Value ModuleObject::lt(Env *env, Value other) {
-    return compare_module_ancestry(env, this, other, /*reverse=*/false, /*allow_equal=*/false);
-}
-
-Value ModuleObject::lte(Env *env, Value other) {
-    return compare_module_ancestry(env, this, other, /*reverse=*/false, /*allow_equal=*/true);
-}
-
-Value ModuleObject::gt(Env *env, Value other) {
-    return compare_module_ancestry(env, this, other, /*reverse=*/true, /*allow_equal=*/false);
-}
-
-Value ModuleObject::gte(Env *env, Value other) {
-    return compare_module_ancestry(env, this, other, /*reverse=*/true, /*allow_equal=*/true);
-}
-
-Value ModuleObject::cmp(Env *, Value other) {
-    if (!other.is_module()) return Value::nil();
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    auto relation = nat_rust_compare_ancestors(this, other.as_module());
-    if (relation == AncestorRelation::Unrelated) return Value::nil();
-    return Value::integer(static_cast<int8_t>(relation));
 }
 
 bool ModuleObject::is_subclass_of(ModuleObject *other) {
@@ -1204,18 +1154,6 @@ enum class AttributeOperation : uint32_t {
 };
 
 extern "C" Rust::Status nat_rust_define_attributes(Env *, uint64_t, const Args *, size_t, AttributeOperation, std::exception_ptr *, uint64_t *) noexcept;
-
-Value ModuleObject::included_modules(Env *) {
-    return collect_ancestor_modules(this, true);
-}
-
-bool ModuleObject::does_include_module(Env *env, Value module) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    module.assert_type(env, Object::Type::Module, "Module");
-    auto *sought = module.as_module();
-    return sought != this && nat_rust_ancestors_include(chain_super(), sought);
-}
 
 extern "C" Rust::Status nat_rust_define_method_name(Env *env, uint64_t name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
