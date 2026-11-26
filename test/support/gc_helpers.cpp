@@ -55,27 +55,18 @@ void GC_check_disabled_scope() {
 
 struct FailedMark { };
 
-class MarkFailureProbe : public Object {
-public:
-    void visit_children(Visitor &visitor) const override {
-        if (m_visits++ == 0)
-            throw FailedMark {};
-        Object::visit_children(visitor);
-    }
-
-    size_t visits() const { return m_visits; }
-
-private:
-    mutable size_t m_visits { 0 };
-};
-
 void GC_check_failed_mark() {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     auto &heap = Heap::the();
     auto object_class = GlobalEnv::the()->Object();
     auto name = "GCMarkFailureProbe"_s;
     auto probe = heap.with_gc_disabled([&] {
-        auto probe = new MarkFailureProbe();
+        auto probe = VoidPObject::create(static_cast<void *>(nullptr));
+        probe->set_visit_fn([visits = std::make_shared<size_t>(0)](auto *object, auto &) {
+            if ((*visits)++ == 0)
+                throw FailedMark {};
+            const_cast<VoidPObject *>(object)->set_void_ptr(reinterpret_cast<void *>(*visits));
+        });
         object_class->const_set(name, probe);
         return probe;
     });
@@ -88,5 +79,5 @@ void GC_check_failed_mark() {
     }
     assert(caught);
     heap.collect();
-    assert(probe->visits() > 1);
+    assert(reinterpret_cast<uintptr_t>(probe->void_ptr()) > 1);
 }

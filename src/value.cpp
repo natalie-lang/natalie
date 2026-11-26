@@ -671,7 +671,7 @@ String Value::dbg_inspect(int indent) const {
         return "true";
     if (is_false())
         return "false";
-    return object()->dbg_inspect(indent);
+    return cell_dbg_inspect(object(), indent);
 }
 
 #undef PROFILED_SEND

@@ -1200,7 +1200,7 @@ void StringObject::append(Value val) {
     switch (val.type()) {
     case Type::Array:
     case Type::Hash:
-        append(val->dbg_inspect());
+        append(val.dbg_inspect());
         break;
     case Type::False:
         append("false");
@@ -1224,7 +1224,7 @@ void StringObject::append(Value val) {
         append("true");
         break;
     default:
-        append(val->dbg_inspect());
+        append(val.dbg_inspect());
     }
 }
 

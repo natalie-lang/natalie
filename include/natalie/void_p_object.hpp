@@ -42,6 +42,16 @@ public:
     void set_void_ptr(void *ptr) { m_void_ptr = ptr; }
 
     Optional<CleanupFnPtr> cleanup_fn() { return m_cleanup_fn; }
+
+    // Traces Ruby values that the native pointer refers to.
+    using VisitFnPtr = std::function<void(const VoidPObject *, Visitor &)>;
+    void set_visit_fn(VisitFnPtr visit_fn) { m_visit_fn = visit_fn; }
+
+    void visit_children(Visitor &visitor) const {
+        Object::visit_children(visitor);
+        if (m_visit_fn)
+            m_visit_fn.value()(this, visitor);
+    }
     void set_cleanup_fn(CleanupFnPtr cleanup_fn) { m_cleanup_fn = cleanup_fn; }
 
 private:
@@ -59,6 +69,7 @@ private:
 
     void *m_void_ptr { nullptr };
     Optional<CleanupFnPtr> m_cleanup_fn;
+    Optional<VisitFnPtr> m_visit_fn;
 };
 
 }
