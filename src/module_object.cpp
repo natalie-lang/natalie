@@ -918,35 +918,6 @@ extern "C" Rust::Status nat_rust_reflected_method_visibility(MethodList *list, S
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_collect_method_names(MethodList *, ModuleObject *, bool include_super, uint8_t visibility, ArrayObject *, std::exception_ptr *, uint64_t *) noexcept;
-
-static Value collect_method_names(Env *env, ModuleObject *module, Optional<Value> inherit, uint8_t visibility) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    auto *result = ArrayObject::create();
-    MethodList list { env, module };
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_collect_method_names(&list, module, !inherit || inherit->is_truthy(), visibility, result, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    return result;
-}
-
-Value ModuleObject::instance_methods(Env *env, Optional<Value> inherit) {
-    return collect_method_names(env, this, inherit, ReflectedPublic | ReflectedProtected);
-}
-
-Value ModuleObject::private_instance_methods(Env *env, Optional<Value> inherit) {
-    return collect_method_names(env, this, inherit, ReflectedPrivate);
-}
-
-Value ModuleObject::protected_instance_methods(Env *env, Optional<Value> inherit) {
-    return collect_method_names(env, this, inherit, ReflectedProtected);
-}
-
-Value ModuleObject::public_instance_methods(Env *env, Optional<Value> inherit) {
-    return collect_method_names(env, this, inherit, ReflectedPublic);
-}
-
 extern "C" Rust::Status nat_rust_collect_ancestors(ModuleObject *, ArrayObject *, bool included_only, std::exception_ptr *, uint64_t *) noexcept;
 
 // Keep these tags in sync with AncestorRelation in src/module_object.rs.
@@ -985,19 +956,6 @@ Value ModuleObject::nesting(Env *env) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
     auto status = nat_rust_collect_nesting(scope, result, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    return result;
-}
-
-extern "C" Rust::Status nat_rust_collect_constant_names(const ModuleObject *, const ModuleObject *object_boundary, bool inherit, ArrayObject *, std::exception_ptr *, uint64_t *) noexcept;
-
-Value ModuleObject::constants(Env *, Optional<Value> inherit) const {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    const ModuleObject *volatile owner = this;
-    auto *result = ArrayObject::create();
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_collect_constant_names(owner, GlobalEnv::the()->Object(), !inherit || inherit->is_truthy(), result, &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
     return result;
 }

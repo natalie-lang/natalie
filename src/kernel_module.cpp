@@ -424,42 +424,6 @@ Value KernelModule::method(Env *env, Value self, Value name) {
     return MethodObject::create(self, method_info.method());
 }
 
-Value KernelModule::methods(Env *env, Value self, Optional<Value> regular_val) {
-    bool regular = regular_val ? regular_val->is_truthy() : true;
-    if (regular) {
-        if (self->singleton_class()) {
-            return self->singleton_class()->instance_methods(env, Value::True());
-        } else {
-            return self.klass()->instance_methods(env, Value::True());
-        }
-    }
-    if (self->singleton_class())
-        return self->singleton_class()->instance_methods(env, Value::False());
-    else
-        return ArrayObject::create();
-}
-
-Value KernelModule::private_methods(Env *env, Value self, Optional<Value> recur) {
-    if (self->singleton_class())
-        return self->singleton_class()->private_instance_methods(env, Value::True());
-    else
-        return self.klass()->private_instance_methods(env, recur);
-}
-
-Value KernelModule::protected_methods(Env *env, Value self, Optional<Value> recur) {
-    if (self->singleton_class())
-        return self->singleton_class()->protected_instance_methods(env, Value::True());
-    else
-        return self.klass()->protected_instance_methods(env, recur);
-}
-
-Value KernelModule::public_methods(Env *env, Value self, Optional<Value> recur) {
-    if (self.singleton_class())
-        return self.singleton_class()->public_instance_methods(env, Value::True());
-    else
-        return self.klass()->public_instance_methods(env, recur);
-}
-
 extern "C" Rust::Status nat_rust_take_send_name(Env *env, Args *args, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         args->ensure_argc_at_least(env, 1);

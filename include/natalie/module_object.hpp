@@ -112,7 +112,6 @@ public:
     Value const_set(SymbolObject *, Block *, StringObject *);
 
     void remove_const(SymbolObject *);
-    Value constants(Env *, Optional<Value>) const;
     Value const_missing(Env *, Value);
 
     void make_method_alias(Env *, SymbolObject *, SymbolObject *);
@@ -166,11 +165,6 @@ public:
 
     Value instance_method(Env *, Value);
     Value public_instance_method(Env *, Value);
-
-    Value instance_methods(Env *, Optional<Value>);
-    Value private_instance_methods(Env *, Optional<Value>);
-    Value protected_instance_methods(Env *, Optional<Value>);
-    Value public_instance_methods(Env *, Optional<Value>);
 
     bool ancestors_includes(Env *, ModuleObject *);
     bool is_subclass_of(ModuleObject *);

@@ -32,10 +32,6 @@ public:
     static Value inspect(Env *env, Value self);
     static bool is_a(Env *env, Value self, Value module);
     static Value method(Env *env, Value self, Value name);
-    static Value methods(Env *env, Value self, Optional<Value> regular_val);
-    static Value private_methods(Env *env, Value self, Optional<Value> recur = {});
-    static Value protected_methods(Env *env, Value self, Optional<Value> recur = {});
-    static Value public_methods(Env *env, Value self, Optional<Value> recur = {});
     static Value singleton_methods(Env *env, Value self, Optional<Value> recur);
 };
 

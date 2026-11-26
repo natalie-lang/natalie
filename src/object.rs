@@ -984,3 +984,12 @@ crate::rust_method::rust_method!(nat_rust_kernel_clone, |env, object, _, keyword
     let freeze = keywords.get(0).unwrap_or(Value::NIL);
     outcome(|p| unsafe { nat_rust_object_clone(env, object, freeze, ne, p) })
 });
+
+pub(crate) fn existing_singleton_class(value: Value) -> Option<Value> {
+    let data = unsafe { heap_data(value).as_ref() };
+    if matches!(value_type(value, data), NIL | TRUE | FALSE) {
+        return None;
+    }
+    let singleton = existing_singleton(value, data);
+    if singleton.is_null() { None } else { Some(Value::from_bits(singleton as u64)) }
+}

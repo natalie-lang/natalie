@@ -2021,3 +2021,57 @@ crate::rust_method::rust_method!(nat_rust_main_define_method, |env, main, args, 
     module_outcome(|p| unsafe { nat_rust_module_define_method(env, class, args.get(0), source, has_source, block, ne, p) })
 });
 crate::rust_method::rust_method!(nat_rust_main_to_s, |_, _, _, _, _, ne| crate::format_start(c"main", ne));
+
+#[repr(C)]
+struct MethodList {
+    env: *mut c_void,
+    receiver: *mut c_void,
+}
+
+pub(crate) const REFLECT_PRIVATE: u8 = 1;
+pub(crate) const REFLECT_PROTECTED: u8 = 2;
+pub(crate) const REFLECT_PUBLIC: u8 = 4;
+
+fn include_inherited(inherit: Option<Value>) -> bool {
+    inherit.map_or(true, |value| value.is_truthy())
+}
+
+pub(crate) fn collect_names(env: *mut c_void, module: Value, include_super: bool, mask: u8, ne: *mut c_void) -> RubyResult<Value> {
+    let _lock = crate::gc::GcLock::new();
+    let (_, result) = crate::array_object::ArrayHandle::create(0, ne)?;
+    let mut list = MethodList { env, receiver: module_pointer(module) };
+    let mut detail = 0;
+    let status = unsafe {
+        nat_rust_collect_method_names((&mut list as *mut MethodList).cast(), module_pointer(module), include_super, mask, result.to_bits() as *mut c_void, ne, &mut detail)
+    };
+    crate::read_outcome(status, detail)?;
+    Ok(result)
+}
+
+fn optional(args: &crate::rust_method::MethodArgs) -> Option<Value> {
+    if args.len() > 0 { Some(args.get(0)) } else { None }
+}
+
+crate::rust_method::rust_method!(nat_rust_module_instance_methods, |env, m, args, _, _, ne| {
+    collect_names(env, m, include_inherited(optional(&args)), REFLECT_PUBLIC | REFLECT_PROTECTED, ne)
+});
+crate::rust_method::rust_method!(nat_rust_module_private_instance_methods, |env, m, args, _, _, ne| {
+    collect_names(env, m, include_inherited(optional(&args)), REFLECT_PRIVATE, ne)
+});
+crate::rust_method::rust_method!(nat_rust_module_protected_instance_methods, |env, m, args, _, _, ne| {
+    collect_names(env, m, include_inherited(optional(&args)), REFLECT_PROTECTED, ne)
+});
+crate::rust_method::rust_method!(nat_rust_module_public_instance_methods, |env, m, args, _, _, ne| {
+    collect_names(env, m, include_inherited(optional(&args)), REFLECT_PUBLIC, ne)
+});
+crate::rust_method::rust_method!(nat_rust_module_constants, |env, m, args, _, _, ne| {
+    let object = crate::top_level_constant(env, c"Object", ne)?;
+    let _lock = crate::gc::GcLock::new();
+    let (_, result) = crate::array_object::ArrayHandle::create(0, ne)?;
+    let mut detail = 0;
+    let status = unsafe {
+        nat_rust_collect_constant_names(module_pointer(m), module_pointer(object), include_inherited(optional(&args)), result.to_bits() as *mut c_void, ne, &mut detail)
+    };
+    crate::read_outcome(status, detail)?;
+    Ok(result)
+});

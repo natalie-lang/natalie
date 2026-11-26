@@ -1544,3 +1544,38 @@ crate::rust_method::rust_method!(nat_rust_kernel_define_singleton_method, |env, 
     let status = unsafe { nat_rust_define_singleton_method(env, object, args.get(0), source, has_source, block, ne, &mut detail) };
     crate::read_value_outcome(status, detail)
 });
+
+fn method_list(env: *mut c_void, object: Value, recur: Option<Value>, mask: u8, ne: *mut c_void) -> RubyResult<Value> {
+    use crate::module_object::collect_names;
+    match crate::object::existing_singleton_class(object) {
+        Some(singleton) => collect_names(env, singleton, true, mask, ne),
+        None => collect_names(env, crate::object::real_class(object), recur.map_or(true, |value| value.is_truthy()), mask, ne),
+    }
+}
+
+fn first_argument(args: &crate::rust_method::MethodArgs) -> Option<Value> {
+    if args.len() > 0 { Some(args.get(0)) } else { None }
+}
+
+crate::rust_method::rust_method!(nat_rust_kernel_methods, |env, object, args, _, _, ne| {
+    use crate::module_object::{collect_names, REFLECT_PROTECTED, REFLECT_PUBLIC};
+    let regular = first_argument(&args).map_or(true, |value| value.is_truthy());
+    let singleton = crate::object::existing_singleton_class(object);
+    if regular {
+        let module = singleton.unwrap_or_else(|| crate::object::real_class(object));
+        return collect_names(env, module, true, REFLECT_PUBLIC | REFLECT_PROTECTED, ne);
+    }
+    match singleton {
+        Some(singleton) => collect_names(env, singleton, false, REFLECT_PUBLIC | REFLECT_PROTECTED, ne),
+        None => Ok(crate::array_object::ArrayHandle::create(0, ne)?.1),
+    }
+});
+crate::rust_method::rust_method!(nat_rust_kernel_private_methods, |env, object, args, _, _, ne| {
+    method_list(env, object, first_argument(&args), crate::module_object::REFLECT_PRIVATE, ne)
+});
+crate::rust_method::rust_method!(nat_rust_kernel_protected_methods, |env, object, args, _, _, ne| {
+    method_list(env, object, first_argument(&args), crate::module_object::REFLECT_PROTECTED, ne)
+});
+crate::rust_method::rust_method!(nat_rust_kernel_public_methods, |env, object, args, _, _, ne| {
+    method_list(env, object, first_argument(&args), crate::module_object::REFLECT_PUBLIC, ne)
+});
