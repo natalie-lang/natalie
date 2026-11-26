@@ -688,3 +688,11 @@ pub(crate) unsafe extern "C" fn nat_rust_dig(
     })();
     unsafe { write_value_outcome(result, payload) }
 }
+
+crate::rust_method::rust_method!(nat_rust_dig_method, |env, receiver, args, _, _, ne| {
+    let name = crate::value::intern_method_name(c"dig", ne)?;
+    let is_array = unsafe { crate::object::nat_rust_value_type(receiver) } == crate::object::ARRAY;
+    let mut detail = 0;
+    let status = unsafe { nat_rust_dig(env, receiver, is_array, name.to_bits() as *mut c_void, args.frame().cast_mut(), ne, &mut detail) };
+    crate::read_value_outcome(status, detail)
+});

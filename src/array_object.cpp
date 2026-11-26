@@ -141,32 +141,6 @@ extern "C" Rust::Status nat_rust_pack_finish(Env *env, StringObject *buffer, con
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_array_pack(Env *, uint64_t, StringObject *, StringObject *, std::exception_ptr *, uint64_t *) noexcept;
-
-Value ArrayObject::pack(Env *env, Value directives, Optional<Value> buffer_arg) {
-    if (!directives.is_string())
-        directives = directives.to_str(env);
-
-    if (directives.as_string()->is_empty())
-        return StringObject::create("", Encoding::US_ASCII);
-
-    StringObject *buffer;
-    if (buffer_arg) {
-        auto value = buffer_arg.value();
-        if (!value.is_string())
-            env->raise("TypeError", "buffer must be String, not {}", value.klass()->inspect_module());
-        if (value.is_frozen())
-            env->raise("FrozenError", "can't modify frozen String: {}", value.inspected(env));
-        buffer = value.as_string();
-    } else {
-        buffer = StringObject::create("", Encoding::ASCII_8BIT);
-    }
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_array_pack(env, nat_llvm_pack(this), directives.as_string(), buffer, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 Value ArrayObject::cycle(Env *env, Optional<Value> count, Block *block) {
     // FIXME: delegating to Enumerable#cycle like this does not have the same semantics as MRI,
     // i.e. one can override Enumerable#cycle in MRI and it won't affect Array#cycle.

@@ -262,16 +262,6 @@ bool Value::respond_to(Env *env, SymbolObject *name, bool include_all) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).is_truthy();
 }
 
-extern "C" Rust::Status nat_rust_dig(Env *, uint64_t, bool is_array, SymbolObject *, Args *, std::exception_ptr *, uint64_t *) noexcept;
-
-Rust::Status Rust::dig_checked(Env *env, Value receiver, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return capture_status([&] {
-        args.ensure_argc_at_least(env, 1);
-        return nat_rust_dig(env, nat_llvm_pack(receiver), receiver.is_array(), "dig"_s, &args, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
 extern "C" uint64_t nat_rust_dig_take_key(Env *env, Args *args, bool *has_more) noexcept {
     auto key = args->shift(env, true);
     *has_more = args->size() != 0;

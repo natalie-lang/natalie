@@ -132,7 +132,6 @@ public:
     Value initialize_copy(Env *, Value);
     Value none(Env *, Args &&, Block *);
     Value one(Env *, Args &&, Block *);
-    Value pack(Env *, Value, Optional<Value>);
     Value ref(Env *, Value, Optional<Value> = {});
     Value refeq(Env *, Value, Value, Optional<Value> = {});
     Value slice_in_place(Env *, Value, Optional<Value>);

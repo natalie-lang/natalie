@@ -803,3 +803,33 @@ pub(crate) unsafe extern "C" fn nat_rust_array_pack(
     })();
     unsafe { write_value_outcome(outcome, payload) }
 }
+
+crate::rust_method::rust_method!(nat_rust_array_pack_method, |env, array, args, keywords, _, ne| {
+    use crate::string_object::{nat_rust_ascii_encoding, nat_rust_binary_encoding, string_from_bytes};
+    let mut directives = args.get(0);
+    if !unsafe { nat_rust_value_is_string(directives) } {
+        directives = crate::value::coerce_value(env, directives, crate::value::ValueConversion::String, ne)?;
+    }
+    if unsafe { nat_rust_string_length(directives.to_bits() as *mut c_void) } == 0 {
+        return string_from_bytes(b"".as_ptr(), 0, unsafe { nat_rust_ascii_encoding() }, ne);
+    }
+    let buffer = match keywords.get(0) {
+        Some(buffer) => {
+            if !unsafe { nat_rust_value_is_string(buffer) } {
+                let message = crate::format_start(c"buffer must be String, not ", ne)?;
+                let class = crate::send_with_arguments(env, buffer, c"class", &[], ne)?;
+                let name = crate::send_with_arguments(env, class, c"inspect", &[], ne)?;
+                crate::send_with_arguments(env, message, c"<<", &[name], ne)?;
+                let error = crate::top_level_constant(env, c"TypeError", ne)?;
+                let exception = crate::send_with_arguments(env, error, c"new", &[message], ne)?;
+                return unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) };
+            }
+            crate::assert_not_frozen(env, buffer, ne)?;
+            buffer
+        }
+        None => string_from_bytes(b"".as_ptr(), 0, unsafe { nat_rust_binary_encoding() }, ne)?,
+    };
+    let mut detail = 0;
+    let status = unsafe { nat_rust_array_pack(env, array, directives.to_bits() as *mut c_void, buffer.to_bits() as *mut c_void, ne, &mut detail) };
+    crate::read_value_outcome(status, detail)
+});
