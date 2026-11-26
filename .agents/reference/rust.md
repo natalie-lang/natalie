@@ -196,17 +196,19 @@ mutate arguments, throw, or run GC mid-call; spec files rarely do. For
 example, `const_get` has to walk a private copy of the path because
 `const_missing` can replace the caller's string.
 
-Remaining C++ bindings (35) need their backing object family moved first:
-- `Env`/`Backtrace`/`GlobalEnv`: `Kernel#caller`, `caller_locations`,
-  `binding`, `__method__`, `__callee__`, `global_variables`, `catch`,
-  `Module.nesting`, `Binding#source_location`.
-- Native `Block` creation from C++ lambdas: `Proc#<<`, `>>`,
-  `ruby2_keywords`, `initialize`; `Method#<<`, `>>`, `to_proc`;
-  `Module#ruby2_keywords`.
-- Mixin splicing through `IClassObject`: `append_features`,
-  `prepend_features`, `extend_object`; `const_missing`.
-- Thread/Fiber/ThreadGroup storage and entry points, and `File::Stat`'s
-  embedded `struct stat`.
+Remaining C++ bindings (7) each wait on an object family move:
+- `Kernel#catch` builds a stack `Env` with a catch tag; Rust can't construct
+  an `Env` yet.
+- `Method#to_proc` and `Proc#ruby2_keywords` create native `Block`s around
+  C++ lambdas (`Block::create` with a checked function pointer).
+- `Fiber#initialize`, `#resume`, `Fiber.yield`, and `Thread#initialize` are
+  the minicoro/pthread entry points and the stack bookkeeping the collector
+  depends on.
+
+The next phase is roadmap steps 3-5: moving object storage behind Rust-owned
+data blocks. `StringObject`'s `TM::String` is the largest remaining one; its
+`string()` accessor has about 160 callers across `src/`, `lib/` extensions,
+and `tools/`.
 
 Rust code that needs the collector's recursive lock (what native code takes
 with `g_gc_recursive_mutex`) holds a `crate::gc::GcLock` for the scope, as
