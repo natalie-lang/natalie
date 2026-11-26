@@ -40,7 +40,7 @@ public:
     }
 
     Value initialize(Env *, Value);
-    Value field(Env *, Value) const;
+    Value field(nat_int_t) const;
     struct stat *buffer() { return &fstatus; }
 
 private:

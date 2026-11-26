@@ -497,8 +497,6 @@ gen.static_binding_as_instance_method('Array', 'delete_if', 'ArrayObject', 'dele
 gen.binding('Array', 'difference', 'ArrayObject', 'difference', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
 gen.static_binding_as_class_method('IO::Buffer', '__buffer', 'Rust', 'io_buffer_checked', argc: :any, pass_env: true, pass_block: false, return_type: :checked)
 gen.static_binding_as_instance_method('IO::Buffer', '__buffer', 'Rust', 'io_buffer_checked', argc: :any, pass_env: true, pass_block: false, return_type: :checked)
-gen.static_binding_as_class_method('File', '__stat', 'Rust', 'file_stat_checked', argc: 3, pass_env: true, pass_block: false, return_type: :checked)
-gen.static_binding_as_class_method('File', '__file', 'Rust', 'file_checked', argc: :any, pass_env: true, pass_block: false, return_type: :checked)
 gen.static_binding_as_instance_method('IO', '__io', 'Rust', 'io_checked', argc: :any, pass_env: true, pass_block: false, return_type: :checked)
 gen.static_binding_as_instance_method('Array', 'dig', 'Rust', 'dig_checked', argc: :any, pass_env: true, pass_block: false, return_type: :checked)
 gen.binding('Array', 'drop', 'ArrayObject', 'drop', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
@@ -681,7 +679,6 @@ gen.static_binding_as_class_method('File', 'expand_path', 'FileObject', 'expand_
 gen.binding('File', 'initialize', 'FileObject', 'initialize', argc: :any, pass_env: true, pass_block: true, return_type: :Value)
 
 gen.binding('File::Stat', 'initialize', 'FileStatObject', 'initialize', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('File::Stat', '__field', 'FileStatObject', 'field', argc: 1, pass_env: true, pass_block: false, visibility: :private, return_type: :Value)
 
 
 gen.undefine_singleton_method('Float', 'new')

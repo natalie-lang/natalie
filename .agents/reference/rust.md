@@ -855,11 +855,12 @@ self-hosted compiler uses to call LLVM working.
 - The `File` path syscalls (`access` checks, links, `rename`, `mkfifo`,
   `chmod`/`chown` and their descriptor forms, `umask`, `readlink`,
   `realpath`, `truncate`, `unlink`, `flock`, `utime`, `lutime`) are Ruby in
-  `src/file.rb` over `File.__file(operation, ...)` in `src/file_object.rs`.
-  Ruby converts every argument first. Operations return nil, or the errno
-  as an Integer for Ruby to raise. `readable?`, `writable?`, and
-  `executable?` check the effective ids with `faccessat(AT_EACCESS)`; the
-  `_real?` forms check the real ids.
+  `src/file.rb` over `__rust_call__` into `src/file_object.rs`
+  (`nat_rust_file_chmod`, `nat_rust_file_flock`, and the rest). Rust converts
+  path arguments with `dir_object::path_argument`, checks C int and uid/gid
+  ranges, and raises `SystemCallError.exception(path, errno)` itself.
+  `readable?`, `writable?`, and `executable?` check the effective ids with
+  `faccessat(AT_EACCESS)`; the `_real?` forms check the real ids.
 - `Dir` is Ruby in `src/dir.rb` over `__rust_call__` into `src/dir_object.rs`
   (`nat_rust_dir_open`, `read`, `seek`, `chdir`, `home`, and the rest), which
   wraps `opendir`/`readdir` and friends. Path arguments go through
@@ -868,13 +869,13 @@ self-hosted compiler uses to call LLVM working.
   and closes the handle in its destructor. `dirent.d_name` is at offset 21 on
   macOS and 19 on glibc.
 - `File::Stat` keeps `struct stat` in the C++ `FileStatObject`, which only
-  exposes raw fields through the private `__field(index)`. Every method,
-  plus `File.atime`/`ctime`/`mtime` and `File#size`, is Ruby in `src/file.rb`.
-  `File.__stat(target, descriptor, follow)` in `src/file_object.rs` fills a
-  new `File::Stat` with `stat`, `lstat`, or `fstat` without knowing the struct
-  layout. It returns the errno as an Integer on failure, so `File.stat`,
-  `File.lstat`, and the `File`/`FileTest` predicates in Ruby either raise
-  `SystemCallError.exception(path, errno)` or treat it as missing.
+  exposes raw fields to Rust through `nat_rust_stat_field`. Every method is
+  Ruby in `src/file.rb`, reading fields with
+  `__rust_call__('nat_rust_file_stat_field', index)`. `nat_rust_file_stat`,
+  `lstat`, `object_stat` (paths or IO-like objects), and their `_quiet` forms
+  fill a new `File::Stat` with `stat`, `lstat`, or `fstat` without knowing
+  the struct layout. The quiet forms return nil on failure for the `File` and
+  `FileTest` predicates.
 - `Process` is Ruby in `src/process.rb` over `__rust_call__` into
   `src/process_module.rs` (`nat_rust_process_pid`, `set_user_ids`,
   `getrlimit`, `kill`, `wait`, `fork`, and the rest). Rust resolves user and

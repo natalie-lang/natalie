@@ -1,3 +1,5 @@
+require 'natalie/inline'
+
 class File
   SEPARATOR = '/'.freeze
   Separator = SEPARATOR
@@ -178,122 +180,77 @@ class File
   class << self
     alias fnmatch? fnmatch
   end
-  def self.stat(path) = __stat_path(path, follow: true, quiet: false)
-  def self.lstat(path) = __stat_path(path, follow: false, quiet: false)
-
-  def self.size(path)
-    io = __io_for(path)
-    return __checked_stat(__stat(io.fileno, true, true), nil).size if io
-    stat(path).size
-  end
-
-  def self.exist?(path) = !__stat_path(path).nil?
-  def self.file?(path) = __stat_path(path)&.file? || false
-  def self.directory?(path) = __object_stat(path)&.directory? || false
-  def self.symlink?(path) = __stat_path(path, follow: false)&.symlink? || false
-  def self.blockdev?(path) = __stat_path(path)&.blockdev? || false
-  def self.chardev?(path) = __stat_path(path)&.chardev? || false
-  def self.setuid?(path) = __stat_path(path)&.setuid? || false
-  def self.setgid?(path) = __stat_path(path)&.setgid? || false
-  def self.sticky?(path) = __stat_path(path)&.sticky? || false
-  def self.owned?(path) = __stat_path(path)&.owned? || false
-  def self.zero?(path) = __stat_path(path)&.zero? || false
+  def self.stat(path) = __rust_call__('nat_rust_file_stat', path)
+  def self.lstat(path) = __rust_call__('nat_rust_file_lstat', path)
+  def self.size(path) = __rust_call__('nat_rust_file_object_stat', path).size
+  def self.exist?(path) = !__rust_call__('nat_rust_file_stat_quiet', path).nil?
+  def self.file?(path) = __rust_call__('nat_rust_file_stat_quiet', path)&.file? || false
+  def self.directory?(path) = __rust_call__('nat_rust_file_object_stat_quiet', path)&.directory? || false
+  def self.symlink?(path) = __rust_call__('nat_rust_file_lstat_quiet', path)&.symlink? || false
+  def self.blockdev?(path) = __rust_call__('nat_rust_file_stat_quiet', path)&.blockdev? || false
+  def self.chardev?(path) = __rust_call__('nat_rust_file_stat_quiet', path)&.chardev? || false
+  def self.setuid?(path) = __rust_call__('nat_rust_file_stat_quiet', path)&.setuid? || false
+  def self.setgid?(path) = __rust_call__('nat_rust_file_stat_quiet', path)&.setgid? || false
+  def self.sticky?(path) = __rust_call__('nat_rust_file_stat_quiet', path)&.sticky? || false
+  def self.owned?(path) = __rust_call__('nat_rust_file_stat_quiet', path)&.owned? || false
+  def self.zero?(path) = __rust_call__('nat_rust_file_stat_quiet', path)&.zero? || false
   def self.empty?(path) = zero?(path)
-  def self.size?(path) = __object_stat(path)&.size?
-  def self.world_readable?(path) = __stat_path(path)&.world_readable?
-  def self.world_writable?(path) = __stat_path(path)&.world_writable?
+  def self.size?(path) = __rust_call__('nat_rust_file_object_stat_quiet', path)&.size?
+  def self.world_readable?(path) = __rust_call__('nat_rust_file_stat_quiet', path)&.world_readable?
+  def self.world_writable?(path) = __rust_call__('nat_rust_file_stat_quiet', path)&.world_writable?
+  def self.pipe?(path) = __rust_call__('nat_rust_file_string_stat_quiet', path)&.pipe? || false
+  def self.socket?(path) = __rust_call__('nat_rust_file_string_stat_quiet', path)&.socket? || false
   def self.ftype(path) = lstat(path).ftype
 
-  def self.pipe?(path)
-    __string_argument(path)
-    __stat_path(path)&.pipe? || false
-  end
-
-  def self.socket?(path)
-    __string_argument(path)
-    __stat_path(path)&.socket? || false
-  end
-
   def self.grpowned?(path)
-    stat = __stat_path(path)
+    stat = __rust_call__('nat_rust_file_stat_quiet', path)
     return false unless stat
     stat.gid == Process.egid || Process.groups.include?(stat.gid)
   end
 
   def self.identical?(path1, path2)
-    stat1 = __stat_path(path1)
-    stat2 = __stat_path(path2)
+    stat1 = __rust_call__('nat_rust_file_stat_quiet', path1)
+    stat2 = __rust_call__('nat_rust_file_stat_quiet', path2)
     !stat1.nil? && !stat2.nil? && stat1.dev == stat2.dev && stat1.ino == stat2.ino
   end
 
-  def self.path(path) = __path(path)
-  def self.absolute_path?(path) = __path(path).start_with?('/')
-  def self.readable?(path) = __file(0, __path(path), 4, true)
-  def self.readable_real?(path) = __file(0, __path(path), 4, false)
-  def self.writable?(path) = __file(0, __path(path), 2, true)
-  def self.writable_real?(path) = __file(0, __path(path), 2, false)
-  def self.executable?(path) = __file(0, __path(path), 1, true)
-  def self.executable_real?(path) = __file(0, __path(path), 1, false)
-
-  def self.symlink(from, to)
-    __checked(__file(1, __path(from), __path(to)))
-    0
-  end
-
-  def self.rename(from, to)
-    __checked(__file(2, __path(from), __path(to)))
-    0
-  end
-
-  def self.link(from, to)
-    __checked(__file(3, __path(from), __path(to)))
-    0
-  end
-
-  def self.mkfifo(path, mode = 0o666)
-    raise TypeError, "no implicit conversion of #{mode.class} into Integer" unless mode.is_a?(Integer)
-    __checked(__file(4, __path(path), mode))
-    0
-  end
+  def self.path(path) = __rust_call__('nat_rust_file_path', path)
+  def self.absolute_path?(path) = __rust_call__('nat_rust_file_path', path).start_with?('/')
+  def self.readable?(path) = __rust_call__('nat_rust_file_access', path, 4, true)
+  def self.readable_real?(path) = __rust_call__('nat_rust_file_access', path, 4, false)
+  def self.writable?(path) = __rust_call__('nat_rust_file_access', path, 2, true)
+  def self.writable_real?(path) = __rust_call__('nat_rust_file_access', path, 2, false)
+  def self.executable?(path) = __rust_call__('nat_rust_file_access', path, 1, true)
+  def self.executable_real?(path) = __rust_call__('nat_rust_file_access', path, 1, false)
+  def self.symlink(from, to) = __rust_call__('nat_rust_file_symlink', from, to)
+  def self.rename(from, to) = __rust_call__('nat_rust_file_rename', from, to)
+  def self.link(from, to) = __rust_call__('nat_rust_file_link', from, to)
+  def self.mkfifo(path, mode = 0o666) = __rust_call__('nat_rust_file_mkfifo', path, mode)
+  def self.readlink(path) = __rust_call__('nat_rust_file_readlink', path)
+  def self.realpath(path, dir = nil) = __rust_call__('nat_rust_file_realpath', path, dir)
+  def self.realdirpath(path, dir = nil) = __rust_call__('nat_rust_file_realpath', path, dir)
+  def self.truncate(path, length) = __rust_call__('nat_rust_file_truncate', path, length)
 
   def self.chmod(mode, *paths)
-    mode = __int(mode)
-    paths.each { |path| __checked(__file(5, __path(path), mode)) }
+    mode = __rust_call__('nat_rust_file_int', mode)
+    paths.each { |path| __rust_call__('nat_rust_file_chmod', path, mode) }
     paths.size
   end
 
   def self.chown(uid, gid, *paths)
-    uid = __owner_id(uid)
-    gid = __owner_id(gid)
-    paths.each { |path| __checked(__file(7, __path(path), uid, gid)) }
+    uid = __rust_call__('nat_rust_file_owner_id', uid)
+    gid = __rust_call__('nat_rust_file_owner_id', gid)
+    paths.each { |path| __rust_call__('nat_rust_file_chown', path, uid, gid) }
     paths.size
   end
 
   def self.umask(*args)
     raise ArgumentError, "wrong number of arguments (given #{args.size}, expected 0..1)" if args.size > 1
-    return __file(9, __int(args.first)) unless args.empty?
-    mask = __file(9, 0)
-    __file(9, mask)
-    mask
-  end
-
-  def self.readlink(path) = __checked(__file(10, __path(path)))
-
-  def self.realpath(path, dir = nil)
-    path = __path(path)
-    path = "#{__path(dir)}/#{path}" unless dir.nil?
-    __checked(__file(11, path))
-  end
-
-  def self.realdirpath(path, dir = nil) = realpath(path, dir)
-
-  def self.truncate(path, length)
-    __checked(__file(12, __path(path), __int(length)))
-    0
+    __rust_call__('nat_rust_file_umask', args.first)
   end
 
   def self.unlink(*paths)
-    paths.each { |path| __checked(__file(14, __path(path))) }
+    paths.each { |path| __rust_call__('nat_rust_file_unlink', path) }
     paths.size
   end
 
@@ -306,7 +263,7 @@ class File
         time = Time.at(time) unless time.is_a?(Time)
         [time.to_i, time.usec]
       end
-    paths.each { |path| __checked(__file(16, __path(path), *times, true)) }
+    paths.each { |path| __rust_call__('nat_rust_file_utime', path, times[0], times[1], times[2], times[3], true) }
     paths.size
   end
 
@@ -327,166 +284,50 @@ class File
           raise TypeError, "can't convert #{time.class} into time"
         end
       end
-    paths.each { |path| __checked(__file(16, __path(path), *times, false)) }
+    paths.each { |path| __rust_call__('nat_rust_file_utime', path, times[0], times[1], times[2], times[3], false) }
     paths.size
   end
 
-  def self.__checked(result)
-    raise SystemCallError.exception(result) if result.is_a?(Integer)
-    result
-  end
+  def self.atime(path) = __rust_call__('nat_rust_file_object_stat', path).atime
+  def self.ctime(path) = __rust_call__('nat_rust_file_object_stat', path).ctime
+  def self.mtime(path) = __rust_call__('nat_rust_file_object_stat', path).mtime
 
-  def self.__integer(value)
-    return value if value.is_a?(Integer)
-    return value.to_int if value.respond_to?(:to_int)
-    raise TypeError, 'no implicit conversion from nil to integer' if value.nil?
-    raise TypeError, "no implicit conversion of #{value.class} into Integer"
-  end
-
-  def self.__int(value)
-    number = __integer(value)
-    raise RangeError, "bignum too big to convert into 'long'" if number.bit_length > 63
-    raise RangeError, "integer #{number} too small to convert to 'int'" if number < -(2**31)
-    raise RangeError, "integer #{number} too big to convert to 'int'" if number > (2**31) - 1
-    number
-  end
-
-  def self.__owner_id(value)
-    return -1 if value.nil?
-    id = __integer(value)
-    raise RangeError, "integer #{id} too small to convert to 'unsigned int'" if id < -(2**31)
-    raise RangeError, "integer #{id} too big to convert to 'unsigned int'" if id > (2**32) - 1
-    id
-  end
-
-  def self.__path(path)
-    path = path.to_path if !path.is_a?(String) && path.respond_to?(:to_path)
-    if !path.is_a?(String) && path.respond_to?(:to_str)
-      converted = path.to_str
-      unless converted.is_a?(String)
-        raise TypeError, "can't convert #{path.class} to String (#{path.class}#to_str gives #{converted.class})"
-      end
-      path = converted
-    end
-    __string_argument(path)
-    path
-  end
-
-  def self.__string_argument(path)
-    return if path.is_a?(String)
-    raise TypeError, 'no implicit conversion from nil to string' if path.nil?
-    raise TypeError, "no implicit conversion of #{path.class} into String"
-  end
-
-  def self.__checked_stat(result, path)
-    return result unless result.is_a?(Integer)
-    raise path ? SystemCallError.exception(path, result) : SystemCallError.exception(result)
-  end
-
-  def self.__stat_path(path, follow: true, quiet: true)
-    path = __path(path)
-    result = __stat(path, false, follow)
-    return(result.is_a?(Integer) ? nil : result) if quiet
-    __checked_stat(result, path)
-  end
-
-  def self.__io_for(path)
-    return path if path.is_a?(IO)
-    path.to_io if path.respond_to?(:to_io)
-  end
-
-  def self.__object_stat(path)
-    io = __io_for(path)
-    return __stat_path(path) unless io
-    result = __stat(io.fileno, true, true)
-    result.is_a?(Integer) ? nil : result
-  end
-
-  private_class_method :__file,
-                       :__checked,
-                       :__integer,
-                       :__owner_id,
-                       :__stat,
-                       :__path,
-                       :__string_argument,
-                       :__checked_stat,
-                       :__stat_path,
-                       :__io_for,
-                       :__object_stat
-
-  def self.atime(path) = __stat_for(path).atime
-  def self.ctime(path) = __stat_for(path).ctime
-  def self.mtime(path) = __stat_for(path).mtime
-
-  def self.__stat_for(path)
-    path.is_a?(IO) ? path.stat : File.stat(path)
-  end
-  private_class_method :__stat_for
-
-  def chmod(mode)
-    File.__send__(:__checked, File.__send__(:__file, 6, fileno, File.__send__(:__int, mode)))
-    0
-  end
-
-  def chown(uid, gid)
-    uid = File.__send__(:__owner_id, uid)
-    gid = File.__send__(:__owner_id, gid)
-    File.__send__(:__checked, File.__send__(:__file, 8, fileno, uid, gid))
-    0
-  end
-
-  def truncate(length)
-    File.__send__(:__checked, File.__send__(:__file, 13, fileno, File.__send__(:__int, length)))
-    0
-  end
-
-  def flock(operation)
-    operation = File.__send__(:__integer, operation)
-    while true
-      result = File.__send__(:__file, 15, fileno, operation)
-      return 0 if result.nil?
-      return false if result == Errno::EWOULDBLOCK::Errno
-      raise SystemCallError.exception(result) unless result == Errno::EINTR::Errno
-    end
-  end
-
+  def chmod(mode) = __rust_call__('nat_rust_file_fchmod', mode)
+  def chown(uid, gid) = __rust_call__('nat_rust_file_fchown', uid, gid)
+  def truncate(length) = __rust_call__('nat_rust_file_ftruncate', length)
+  def flock(operation) = __rust_call__('nat_rust_file_flock', operation)
   def lstat = File.lstat(path)
-
-  def atime = __open_stat.atime
-  def ctime = __open_stat.ctime
-  def mtime = __open_stat.mtime
-  def size = __open_stat.size
-
-  private
-
-  def __open_stat
-    raise IOError, 'closed stream' if closed?
-    stat
-  end
+  def atime = __rust_call__('nat_rust_file_open_stat').atime
+  def ctime = __rust_call__('nat_rust_file_open_stat').ctime
+  def mtime = __rust_call__('nat_rust_file_open_stat').mtime
+  def size = __rust_call__('nat_rust_file_open_stat').size
 
   class Stat
-    def mode = __field(0)
-    def uid = __field(1)
-    def gid = __field(2)
-    def size = __field(3)
-    def dev = __field(4)
-    def dev_major = __field(5)
-    def dev_minor = __field(6)
-    def rdev = __field(7)
-    def rdev_major = __field(8)
-    def rdev_minor = __field(9)
-    def ino = __field(10)
-    def nlink = __field(11)
-    def blksize = __field(12)
-    def blocks = __field(13)
-    def atime = Time.at(__field(14), __field(15), :nanosecond)
-    def mtime = Time.at(__field(16), __field(17), :nanosecond)
-    def ctime = Time.at(__field(18), __field(19), :nanosecond)
+    def mode = __rust_call__('nat_rust_file_stat_field', 0)
+    def uid = __rust_call__('nat_rust_file_stat_field', 1)
+    def gid = __rust_call__('nat_rust_file_stat_field', 2)
+    def size = __rust_call__('nat_rust_file_stat_field', 3)
+    def dev = __rust_call__('nat_rust_file_stat_field', 4)
+    def dev_major = __rust_call__('nat_rust_file_stat_field', 5)
+    def dev_minor = __rust_call__('nat_rust_file_stat_field', 6)
+    def rdev = __rust_call__('nat_rust_file_stat_field', 7)
+    def rdev_major = __rust_call__('nat_rust_file_stat_field', 8)
+    def rdev_minor = __rust_call__('nat_rust_file_stat_field', 9)
+    def ino = __rust_call__('nat_rust_file_stat_field', 10)
+    def nlink = __rust_call__('nat_rust_file_stat_field', 11)
+    def blksize = __rust_call__('nat_rust_file_stat_field', 12)
+    def blocks = __rust_call__('nat_rust_file_stat_field', 13)
+    def atime =
+      Time.at(__rust_call__('nat_rust_file_stat_field', 14), __rust_call__('nat_rust_file_stat_field', 15), :nanosecond)
+    def mtime =
+      Time.at(__rust_call__('nat_rust_file_stat_field', 16), __rust_call__('nat_rust_file_stat_field', 17), :nanosecond)
+    def ctime =
+      Time.at(__rust_call__('nat_rust_file_stat_field', 18), __rust_call__('nat_rust_file_stat_field', 19), :nanosecond)
 
     def birthtime
-      seconds = __field(20)
+      seconds = __rust_call__('nat_rust_file_stat_field', 20)
       raise NotImplementedError, 'birthtime() function is unimplemented' if seconds.nil?
-      Time.at(seconds, __field(21), :nanosecond)
+      Time.at(seconds, __rust_call__('nat_rust_file_stat_field', 21), :nanosecond)
     end
 
     def ftype

@@ -15,8 +15,8 @@ Value FileStatObject::initialize(Env *env, Value path) {
 
 // The raw stat fields, in the order src/file.rb reads them. Birth time is
 // nil where the platform doesn't record it.
-Value FileStatObject::field(Env *env, Value index) const {
-    switch (IntegerMethods::convert_to_nat_int_t(env, index)) {
+Value FileStatObject::field(nat_int_t index) const {
+    switch (index) {
     case 0:
         return Value::integer(fstatus.st_mode);
     case 1:
@@ -74,6 +74,10 @@ extern "C" Rust::Status nat_rust_create_file_stat(std::exception_ptr *native_exc
 
 extern "C" struct stat *nat_rust_file_stat_buffer(FileStatObject *stat) noexcept {
     return stat->buffer();
+}
+
+extern "C" uint64_t nat_rust_stat_field(FileStatObject *stat, int64_t index) noexcept {
+    return nat_llvm_pack(stat->field(index));
 }
 
 }
