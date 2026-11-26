@@ -237,7 +237,7 @@ module Natalie
       def link(objects)
         puts 'linking...' if @compiler.build_dir && !@compiler.build_quietly?
         NativeBuild::Linker.new(
-          in_paths: objects + rust_extension_objects,
+          in_paths: objects + rust_extension_objects + c_extension_objects,
           out_path: @compiler.out_path,
           compiler: @compiler,
           compiler_context: @compiler_context,
@@ -277,6 +277,30 @@ module Natalie
 
         File.rename(temporary, object)
         [object]
+      end
+
+      def c_extension_objects
+        files = @compiler_context.fetch(:required_c_files, [])
+        return [] if files.empty?
+
+        directory = File.join(@compiler.build_dir || Dir.tmpdir, 'c_extensions')
+        FileUtils.mkdir_p(directory)
+        flags = native_constant_flags
+        version = `#{c_compiler.shelljoin} --version 2>&1`
+        files.map do |path|
+          key = Digest::SHA256.hexdigest([File.read(path), *flags, version].join("\0"))
+          object = File.join(directory, "#{File.basename(path, '.c')}-#{key[0, 16]}.o")
+          unless File.file?(object)
+            temporary = "#{object}.#{Process.pid}"
+            command = [*c_compiler, '-c', '-fPIC', *flags, path, '-o', temporary]
+            puts command.shelljoin if @compiler.debug == 'cc-cmd'
+            output = `#{command.shelljoin} 2>&1`
+            raise CompileError, "Could not compile #{path}:\n#{output}" unless $?.success?
+
+            File.rename(temporary, object)
+          end
+          object
+        end
       end
 
       def native_constant_source

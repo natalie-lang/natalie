@@ -306,6 +306,7 @@ module Natalie
       def load_file(path, require_once:, location:)
         return load_cpp_file(path, require_once: require_once, location: location) if path =~ /\.cpp$/
         return load_rust_file(path) if path =~ /\.rs$/
+        return load_c_file(path) if path =~ /\.c$/
 
         raise "Expected an absolute path, but got: #{path.inspect}" unless File.absolute_path?(path)
 
@@ -324,6 +325,15 @@ module Natalie
         return Prism.false_node(location: nil) if @compiler_context[:required_rust_files][path]
 
         @compiler_context[:required_rust_files][path] = File.basename(path, '.rs')
+        Prism.true_node(location: nil)
+      end
+
+      # A C file holds glue a Rust extension needs, such as code that reads a
+      # library's structs. The backend compiles and links it.
+      def load_c_file(path)
+        return Prism.false_node(location: nil) if @compiler_context[:required_c_files].include?(path)
+
+        @compiler_context[:required_c_files] << path
         Prism.true_node(location: nil)
       end
 

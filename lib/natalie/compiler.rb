@@ -63,6 +63,7 @@ module Natalie
         },
         required_rust_files: {
         },
+        required_c_files: [],
         native_constants: [],
         ld_flags: [],
         c_includes: [],
