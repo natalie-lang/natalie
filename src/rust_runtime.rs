@@ -112,6 +112,7 @@ extern "C" {
     fn nat_rust_global_get(
         env: *mut c_void, name: *const c_char, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
+    fn nat_rust_global_set(env: *mut c_void, name: *const c_char, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_numeric_double(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_string_create(
         text: *const c_char,
@@ -370,6 +371,12 @@ pub(crate) fn top_level_constant(env: *mut c_void, name: &CStr, native_exception
 pub(crate) fn read_global(env: *mut c_void, name: &CStr, native_exception: *mut c_void) -> RubyResult<Value> {
     let mut detail = 0;
     let status = unsafe { nat_rust_global_get(env, name.as_ptr(), native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+pub(crate) fn write_global(env: *mut c_void, name: &CStr, value: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_global_set(env, name.as_ptr(), value, native_exception, &mut detail) };
     read_value_outcome(status, detail)
 }
 

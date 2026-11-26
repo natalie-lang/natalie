@@ -896,36 +896,32 @@ self-hosted compiler uses to call LLVM working.
   go through `String#unpack1` and `Array#pack`. Prelude class bodies run in
   alphabetical file order, so `src/io/buffer.rb` can't use methods defined in
   later files such as `numeric.rb` or `kernel.rb` at load time.
-- `IoObject` keeps its fields, except the read buffer, in a C-layout
-  `IoState` that `src/io_object.rs` mirrors. `IO#__io(operation, ...)` reads
-  and updates that state and makes descriptor calls (`fcntl`, `fsync`,
-  `fdatasync`, `isatty`, `posix_fadvise`). `fcntl`, `fsync`, `fdatasync`,
-  `close_on_exec?`, `isatty`, `advise`, `pid`, `lineno`, `autoclose?`,
-  `binmode?`, `sync`, and `inspect` are Ruby in `src/io.rb`. Failures come
-  back as the negated errno. `IoState.closed` is a `std::atomic<bool>` in C++
-  and a plain `bool` in Rust: `AtomicBool::load` and `ptr::read_volatile` pull
-  in panic paths in debug builds.
-- The IO read-ahead buffer is a binary `StringObject` in `IoState.read_buffer`
-  (C++ reaches it through the `IoReadBuffer` proxy). `IO#__io(24)` returns
-  it, so `gets`, `readline`, `getc`, `getbyte`, `each_byte`, `ungetc`,
-  `ungetbyte`, `eof?`, `sysread`, and `pread` are Ruby in `src/io.rb`. They
-  read through `__read`, a private alias of the native `read`, so subclass
-  overrides of `read` don't change them. `__io(25)` finds a separator by
-  bytes, ignoring encodings.
-- `IO#read`, `IO#readpartial`, and `IO#read_nonblock` bind straight to Rust
-  through `gen.rust_binding`, with `read_nonblock` taking `kwargs:
-  [:exception]`. Rust converts the arguments, drains the read-ahead buffer,
-  chooses the error (`IOError`, `EOFError`, `IO::EAGAINWaitReadable`,
-  `Errno`), and fills the caller's buffer while keeping its encoding. Blocking
-  reads go through the C++ `blocking_read`, which waits in `select_read` so
-  thread interrupts still arrive.
-- `IO#write` binds straight to Rust (`gen.rust_binding`), which stringifies each
-  argument, writes all bytes (retrying `EINTR` and `EAGAIN`), and calls the
-  private Ruby `__write_failed(errno)` to choose between `IOError` and
-  `Errno`. `syswrite`, `write_nonblock`, and `pwrite` are Ruby over `__io`.
-- `IO#puts`, `print`, `putc`, and `<<` are Ruby in `src/io.rb` and dispatch
-  to `write`, as MRI does. `$_`, `$,`, and `$\` are ordinary globals, so Ruby
-  methods read the same values the C++ helpers did.
+- `IoObject` keeps its fields in a C-layout `IoState` that
+  `src/io_object.rs` mirrors. `IoState.closed` is a `std::atomic<bool>` in
+  C++ and a plain `bool` in Rust: `AtomicBool::load` and `ptr::read_volatile`
+  pull in panic paths in debug builds.
+- These IO methods bind straight to Rust with `gen.rust_binding`: `read`,
+  `readpartial`, `read_nonblock`, `write`, `syswrite`, `write_nonblock`,
+  `pwrite`, `pread`, `sysread`, `gets`, `readline`, `getc`, `getbyte`,
+  `readbyte`, `each_byte`, `ungetc`, `ungetbyte`, `eof?`, `puts`, `print`,
+  `putc`, `<<`, `fcntl`, `fsync`, `fdatasync`, `close_on_exec?`, `isatty`,
+  `advise`, `pid`, `lineno`, `lineno=`, `autoclose?`, `binmode?`, `sync`,
+  `sync=`, and `inspect`. `chomp:` and `exception:` arrive as binding
+  keywords. Rust converts arguments, chooses the error (`IOError`,
+  `EOFError`, `IO::EAGAINWaitReadable`/`WaitWritable`, `Errno`), and fills
+  caller buffers while keeping their encoding.
+- The read-ahead buffer is a binary `StringObject` in `IoState.read_buffer`
+  (C++ reaches it through the `IoReadBuffer` proxy). Line reads search it by
+  bytes, ignoring encodings, and a limit that splits a character reads up to
+  16 more bytes to finish it. Strings read from the stream use
+  `IO#external_encoding`, which falls back to the default external encoding.
+- Blocking reads go through the C++ `blocking_read`, which waits in
+  `select_read` so thread interrupts still arrive. `write` retries `EINTR`
+  and `EAGAIN` until every byte is written.
+- `puts`, `print`, `putc`, and `<<` call `write` dynamically, as MRI does,
+  and read `$_`, `$,`, and `$\` as globals. `puts` prints a recursive array
+  as `[...]` and falls back to `Kernel#to_s` when `to_s` doesn't return a
+  String.
 - `ENV` is a plain object whose methods live in `src/env.rb`. They use
   `__rust_call__` into `src/env_object.rs`, which wraps `getenv`,
   `setenv`, `unsetenv`, and `environ`, rejecting names and values with NUL

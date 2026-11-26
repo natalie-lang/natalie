@@ -3,20 +3,20 @@
 // encodings and path.
 
 use crate::{
-    args::{nat_rust_argument_value, Args},
     rust_method::{rust_method, Keywords, MethodArgs},
     array_packer::nat_rust_pack_argument_error,
     assert_not_frozen,
     byte_buffer::Bytes,
     env::raise_prepared,
     integer_methods::integer_error,
+    read_global,
     send_with_arguments,
     string_object::string_from_bytes,
     top_level_constant,
     value::intern_method_name,
     string_object::nat_rust_binary_encoding,
     value::{coerce_value, ValueConversion},
-    write_value_outcome, RubyResult, Status, Value,
+    RubyResult, Status, Value,
 };
 use core::ffi::{c_char, c_int, c_void};
 
@@ -83,16 +83,16 @@ extern "C" {
     ) -> Status;
     fn read(fd: c_int, buffer: *mut c_void, count: usize) -> isize;
     fn nat_rust_io_set_string_bytes(string: Value, bytes: *const u8, length: usize);
+    fn nat_rust_value_is_string(value: Value) -> bool;
+    fn nat_rust_value_is_integer(value: Value) -> bool;
+    fn nat_rust_io_value_is_symbol(value: Value) -> bool;
+    fn nat_rust_io_value_is_array(value: Value) -> bool;
     fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
     fn nat_rust_string_length(string: *mut c_void) -> usize;
 }
 
 fn errno_value() -> Value {
     Value::from_fixnum((unsafe { errno_location().read() } as i64).wrapping_neg())
-}
-
-fn integer(value: Value) -> i64 {
-    value.as_fixnum().unwrap_or(0)
 }
 
 fn errno() -> c_int {
@@ -414,7 +414,7 @@ unsafe fn write_objects(env: *mut c_void, receiver: Value, args: MethodArgs, nat
             let state = unsafe { &mut *nat_rust_io_state(receiver) };
             let result = write_all(state.fileno, bytes, length);
             if result < 0 {
-                send_with_arguments(env, receiver, c"__write_failed", &[Value::from_fixnum(result.wrapping_neg())], native_exception)?;
+                write_failed(env, receiver, result.wrapping_neg() as c_int, native_exception)?;
             }
             if state.fmode & FMODE_SYNC != 0 {
                 unsafe { fsync(state.fileno) };
@@ -426,154 +426,6 @@ unsafe fn write_objects(env: *mut c_void, receiver: Value, args: MethodArgs, nat
     Ok(Value::from_fixnum(total))
 }
 
-// Operations return nil or a result on success and the negated errno on
-// failure, for Ruby to raise. Predicates return booleans.
-unsafe fn operate(env: *mut c_void, receiver: Value, args: *const c_void, native_exception: *mut c_void) -> RubyResult<Value> {
-    let argument = |index: usize| unsafe {
-        if index < Args::count(args) { nat_rust_argument_value(args, index) } else { Value::NIL }
-    };
-    let state = unsafe { &mut *nat_rust_io_state(receiver) };
-    let fd = state.fileno;
-    let result = match integer(argument(0)) {
-        0 => Value::from_bool(state.closed),
-        1 => Value::from_fixnum(fd as i64),
-        2 => {
-            if state.path.is_null() { Value::NIL } else { Value::from_bits(state.path as u64) }
-        }
-        3 => {
-            let command = integer(argument(1)) as c_int;
-            let value = argument(2);
-            let result = unsafe {
-                if value.is_nil() {
-                    fcntl(fd, command)
-                } else if integer(argument(3)) == 1 {
-                    let bytes = nat_rust_string_bytes(value.to_bits() as *mut c_void);
-                    fcntl(fd, command, bytes as *const c_char)
-                } else {
-                    fcntl(fd, command, integer(value) as c_int)
-                }
-            };
-            if result < 0 { errno_value() } else { Value::from_fixnum(result as i64) }
-        }
-        4 => {
-            if unsafe { fsync(fd) } < 0 { errno_value() } else { Value::NIL }
-        }
-        5 => {
-            #[cfg(not(target_os = "macos"))]
-            if unsafe { fdatasync(fd) } < 0 {
-                return Ok(errno_value());
-            }
-            Value::NIL
-        }
-        6 => {
-            let flags = unsafe { fcntl(fd, F_GETFD) };
-            if flags < 0 { errno_value() } else { Value::from_bool(flags & FD_CLOEXEC != 0) }
-        }
-        9 => Value::from_bool(unsafe { isatty(fd) } == 1),
-        10 => {
-            #[cfg(not(target_os = "macos"))]
-            {
-                let (advice, offset, length) = (integer(argument(1)) as c_int, integer(argument(2)), integer(argument(3)));
-                let result = unsafe { posix_fadvise(fd, offset, length, advice) };
-                if result != 0 {
-                    return Ok(Value::from_fixnum((result as i64).wrapping_neg()));
-                }
-            }
-            Value::NIL
-        }
-        11 => {
-            if state.pid == -1 { Value::NIL } else { Value::from_fixnum(state.pid as i64) }
-        }
-        12 => Value::from_bool(unsafe { fcntl(fd, F_GETFL) } & O_ACCMODE != O_WRONLY),
-        13 => Value::from_fixnum(state.lineno as i64),
-        14 => {
-            state.lineno = integer(argument(1)) as c_int;
-            Value::NIL
-        }
-        15 => Value::from_bool(state.autoclose),
-        16 => {
-            state.autoclose = argument(1).is_truthy();
-            Value::NIL
-        }
-        17 => Value::from_bool(state.external_encoding == unsafe { nat_rust_binary_encoding() }),
-        18 => Value::from_bool(state.fmode & FMODE_SYNC != 0),
-        19 => {
-            if argument(1).is_truthy() {
-                state.fmode |= FMODE_SYNC;
-            } else {
-                state.fmode &= !FMODE_SYNC;
-            }
-            Value::NIL
-        }
-        20 => {
-            let string = coerce_value(env, argument(1), ValueConversion::Stringify, native_exception)?;
-            let state = unsafe { &mut *nat_rust_io_state(receiver) };
-            single_write(state.fileno, string, true)
-        }
-        21 => {
-            let string = coerce_value(env, argument(1), ValueConversion::Stringify, native_exception)?;
-            let state = unsafe { &mut *nat_rust_io_state(receiver) };
-            let flags = unsafe { fcntl(state.fileno, F_GETFL) };
-            if flags < 0 {
-                return Ok(errno_value());
-            }
-            if flags & O_NONBLOCK == 0 && unsafe { fcntl(state.fileno, F_SETFL, flags | O_NONBLOCK) } < 0 {
-                return Ok(errno_value());
-            }
-            single_write(state.fileno, string, false)
-        }
-        22 => {
-            let string = coerce_value(env, argument(1), ValueConversion::Stringify, native_exception)?;
-            let state = unsafe { &mut *nat_rust_io_state(receiver) };
-            let (bytes, length) = string_span(string);
-            let result = unsafe { pwrite(state.fileno, bytes.cast(), length, integer(argument(2))) };
-            if result < 0 { errno_value() } else { Value::from_fixnum(result as i64) }
-        }
-        23 => Value::from_bool(unsafe { fcntl(fd, F_GETFL) } & O_ACCMODE != O_RDONLY),
-        24 => {
-            let mut detail = 0;
-            let status = unsafe { nat_rust_io_read_buffer(receiver, native_exception, &mut detail) };
-            crate::read_value_outcome(status, detail)?
-        }
-        26 => {
-            let mut available: c_int = 0;
-            if unsafe { ioctl(fd, FIONREAD, &mut available as *mut c_int) } < 0 {
-                errno_value()
-            } else {
-                Value::from_fixnum(available as i64)
-            }
-        }
-        27 => {
-            let count = integer(argument(1)) as usize;
-            let (string, bytes) =
-                crate::string_object::allocate_sized_string(count, unsafe { nat_rust_binary_encoding() }, native_exception)?;
-            let state = unsafe { &mut *nat_rust_io_state(receiver) };
-            let result = unsafe { pread(state.fileno, bytes.cast(), count, integer(argument(2))) };
-            if result < 0 {
-                errno_value()
-            } else {
-                crate::array_object::array_pair(string, Value::from_fixnum(result as i64), native_exception)?
-            }
-        }
-        25 => match byte_index(argument(1), argument(2), integer(argument(3)) as usize) {
-            Some(offset) => Value::from_fixnum(offset as i64),
-            None => Value::NIL,
-        },
-        _ => Value::NIL,
-    };
-    Ok(result)
-}
-
-/// # Safety
-///
-/// The receiver is a live IO and the native argument frame is live. Both
-/// outcome slots are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_io_operation(
-    env: *mut c_void, receiver: Value, args: *const c_void, native_exception: *mut c_void, payload: *mut u64,
-) -> Status {
-    unsafe { write_value_outcome(operate(env, receiver, args, native_exception), payload) }
-}
 
 unsafe fn io_read(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void, ne: *mut c_void) -> RubyResult<Value> {
     unsafe { read_io(env, receiver, args, ne) }
@@ -601,3 +453,759 @@ rust_method!(nat_rust_io_read, io_read);
 rust_method!(nat_rust_io_readpartial, io_readpartial);
 rust_method!(nat_rust_io_read_nonblock, io_read_nonblock);
 rust_method!(nat_rust_io_write, io_write);
+
+fn state_of<'a>(receiver: Value) -> &'a mut IoState {
+    unsafe { &mut *nat_rust_io_state(receiver) }
+}
+
+fn open_state<'a>(env: *mut c_void, receiver: Value, ne: *mut c_void) -> RubyResult<&'a mut IoState> {
+    let state = state_of(receiver);
+    check_open(env, state, ne)?;
+    Ok(state)
+}
+
+// Open, and readable by its descriptor's access mode.
+fn reading_state<'a>(env: *mut c_void, receiver: Value, ne: *mut c_void) -> RubyResult<&'a mut IoState> {
+    let state = open_state(env, receiver, ne)?;
+    if unsafe { fcntl(state.fileno, F_GETFL) } & O_ACCMODE == O_WRONLY {
+        return integer_error(env, c"IOError", c"not opened for reading", ne);
+    }
+    Ok(state)
+}
+
+fn native_long(env: *mut c_void, value: Value, ne: *mut c_void) -> RubyResult<i64> {
+    let integer = coerce_value(env, value, ValueConversion::Integer, ne)?;
+    match integer.as_fixnum() {
+        Some(number) => Ok(number),
+        None => integer_error(env, c"RangeError", c"bignum too big to convert into 'long'", ne),
+    }
+}
+
+// An Integer argument that must fit a C int, as MRI's NUM2INT checks.
+fn native_int(env: *mut c_void, value: Value, ne: *mut c_void) -> RubyResult<i64> {
+    let number = native_long(env, value, ne)?;
+    if number < i32::MIN as i64 {
+        return integer_error(env, c"RangeError", c"integer too small to convert to 'int'", ne);
+    }
+    if number > i32::MAX as i64 {
+        return integer_error(env, c"RangeError", c"integer too big to convert to 'int'", ne);
+    }
+    Ok(number)
+}
+
+fn write_failed(env: *mut c_void, receiver: Value, code: c_int, ne: *mut c_void) -> RubyResult<Value> {
+    let name = intern_method_name(c"@write_closed", ne)?;
+    let write_closed = send_with_arguments(env, receiver, c"instance_variable_get", &[name], ne)?;
+    let state = state_of(receiver);
+    if write_closed.is_truthy() || unsafe { fcntl(state.fileno, F_GETFL) } & O_ACCMODE == O_RDONLY {
+        return integer_error(env, c"IOError", c"not opened for writing", ne);
+    }
+    raise_errno(env, code, ne)
+}
+
+fn pending_buffer(receiver: Value, ne: *mut c_void) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_io_read_buffer(receiver, ne, &mut detail) };
+    crate::read_value_outcome(status, detail)
+}
+
+fn pending_is_empty(receiver: Value) -> bool {
+    let state = state_of(receiver);
+    state.read_buffer.is_null() || string_span(Value::from_bits(state.read_buffer as u64)).1 == 0
+}
+
+fn prepend_pending(receiver: Value, bytes: *const u8, length: usize, ne: *mut c_void) -> RubyResult<()> {
+    let pending = pending_buffer(receiver, ne)?;
+    let (old, old_length) = string_span(pending);
+    let mut combined = Bytes::new();
+    append_raw(&mut combined, bytes, length);
+    append_raw(&mut combined, old, old_length);
+    unsafe { nat_rust_io_set_string_bytes(pending, combined.data, combined.length) };
+    Ok(())
+}
+
+// Up to `count` bytes, from the read-ahead buffer first.
+fn read_bytes(env: *mut c_void, receiver: Value, count: usize, ne: *mut c_void) -> RubyResult<Bytes> {
+    let mut output = Bytes::new();
+    drain_pending(receiver, &mut output, count);
+    if output.length < count {
+        let wanted = count.wrapping_sub(output.length);
+        if let Err(code) = read_once(env, receiver, &mut output, wanted, false, ne)? {
+            read_failed(env, receiver, code, ne)?;
+        }
+    }
+    Ok(output)
+}
+
+// The encoding of strings read from the stream. IO#external_encoding falls
+// back to the default external encoding.
+fn read_encoding(env: *mut c_void, receiver: Value, ne: *mut c_void) -> RubyResult<*mut c_void> {
+    let encoding = send_with_arguments(env, receiver, c"external_encoding", &[], ne)?;
+    if encoding.is_nil() {
+        return Ok(crate::string_object::utf8_encoding());
+    }
+    Ok(encoding.to_bits() as *mut c_void)
+}
+
+fn find_bytes(haystack: &Bytes, pattern: *const u8, pattern_length: usize) -> Option<usize> {
+    if pattern_length > haystack.length {
+        return None;
+    }
+    let mut offset = 0;
+    while offset <= haystack.length.wrapping_sub(pattern_length) {
+        let mut matched: usize = 0;
+        while matched < pattern_length
+            && unsafe { haystack.data.wrapping_add(offset.wrapping_add(matched)).read() }
+                == unsafe { pattern.wrapping_add(matched).read() }
+        {
+            matched = matched.wrapping_add(1);
+        }
+        if matched == pattern_length {
+            return Some(offset);
+        }
+        offset = offset.wrapping_add(1);
+    }
+    None
+}
+
+fn valid_in_encoding(env: *mut c_void, line: &Bytes, encoding: *mut c_void, ne: *mut c_void) -> RubyResult<bool> {
+    let candidate = string_from_bytes(line.data, line.length, encoding, ne)?;
+    Ok(send_with_arguments(env, candidate, c"valid_encoding?", &[], ne)?.is_truthy())
+}
+
+// One line, as IO#gets reads it, without touching lineno, $., or $_.
+fn read_line(
+    env: *mut c_void, receiver: Value, separator: Value, limit: Option<i64>, chomp: bool, ne: *mut c_void,
+) -> RubyResult<Value> {
+    let encoding = read_encoding(env, receiver, ne)?;
+    if separator.is_nil() {
+        let contents = match limit {
+            Some(limit) => read_bytes(env, receiver, limit.max(0) as usize, ne)?,
+            None => {
+                let mut output = Bytes::new();
+                drain_pending(receiver, &mut output, usize::MAX);
+                loop {
+                    match read_once(env, receiver, &mut output, READ_CHUNK, false, ne)? {
+                        Err(code) => return read_failed(env, receiver, code, ne),
+                        Ok(0) => break,
+                        Ok(_) => {}
+                    }
+                }
+                output
+            }
+        };
+        if contents.length == 0 && limit != Some(0) {
+            return Ok(Value::NIL);
+        }
+        return string_from_bytes(contents.data, contents.length, encoding, ne);
+    }
+
+    if limit == Some(0) {
+        return string_from_bytes(core::ptr::null(), 0, encoding, ne);
+    }
+    let (pattern, pattern_length) = string_span(separator);
+    let chunk_size = limit.map_or(1024, |limit| limit.max(0) as usize);
+    let mut line = Bytes::new();
+    let mut found;
+    loop {
+        let pending = pending_buffer(receiver, ne)?;
+        if byte_index(pending, separator, 0).is_some() {
+            let (bytes, length) = string_span(pending);
+            append_raw(&mut line, bytes, length);
+            unsafe { nat_rust_io_set_string_bytes(pending, core::ptr::null(), 0) };
+        } else {
+            let chunk = read_bytes(env, receiver, chunk_size, ne)?;
+            if chunk.length == 0 {
+                if line.length == 0 {
+                    return Ok(Value::NIL);
+                }
+                found = None;
+                break;
+            }
+            append_raw(&mut line, chunk.data, chunk.length);
+        }
+        found = find_bytes(&line, pattern, pattern_length);
+        if limit.is_some() || found.is_some() {
+            break;
+        }
+    }
+
+    // A limit that splits a character reads up to 16 more bytes to finish it.
+    if limit.is_some() && found.is_none() {
+        let mut extra: usize = 0;
+        while extra < 16 && !valid_in_encoding(env, &line, encoding, ne)? {
+            let byte = read_bytes(env, receiver, 1, ne)?;
+            if byte.length == 0 {
+                break;
+            }
+            append_raw(&mut line, byte.data, byte.length);
+            extra = extra.wrapping_add(1);
+        }
+    }
+
+    let mut length = line.length;
+    if let Some(index) = found {
+        let end = index.wrapping_add(pattern_length);
+        prepend_pending(receiver, line.data.wrapping_add(end), line.length.wrapping_sub(end), ne)?;
+        length = if chomp { index } else { end };
+    }
+    string_from_bytes(line.data, length, encoding, ne)
+}
+
+// gets and readline take (separator = $/, limit = nil), where a lone Integer
+// is the limit and an empty separator means paragraphs.
+fn line_arguments(env: *mut c_void, args: MethodArgs, ne: *mut c_void) -> RubyResult<(Value, Option<i64>)> {
+    let mut separator = read_global(env, c"$/", ne)?;
+    let mut limit = args.get(1);
+    if args.len() > 0 {
+        let value = args.get(0);
+        if value.is_nil() {
+            separator = Value::NIL;
+        } else if value.as_fixnum().is_some() || crate::responds_to(env, value, c"to_int", ne)? {
+            limit = value;
+        } else {
+            separator = coerce_value(env, value, ValueConversion::String, ne)?;
+            if string_span(separator).1 == 0 {
+                separator = crate::format_start(c"\n\n", ne)?;
+            }
+        }
+    }
+    let limit = if limit.is_nil() { None } else { Some(native_long(env, limit, ne)?) };
+    Ok((separator, limit))
+}
+
+type Ne = *mut c_void;
+
+unsafe fn io_fcntl(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    let fd = open_state(env, receiver, ne)?.fileno;
+    let command = native_int(env, args.get(0), ne)? as c_int;
+    let value = args.get(1);
+    let result = if value.is_nil() {
+        unsafe { fcntl(fd, command) }
+    } else if unsafe { nat_rust_value_is_string(value) } {
+        unsafe { fcntl(fd, command, nat_rust_string_bytes(value.to_bits() as *mut c_void) as *const c_char) }
+    } else {
+        let number = native_int(env, value, ne)? as c_int;
+        unsafe { fcntl(fd, command, number) }
+    };
+    if result < 0 {
+        return raise_errno(env, errno(), ne);
+    }
+    Ok(Value::from_fixnum(result as i64))
+}
+
+unsafe fn io_fsync(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    let fd = open_state(env, receiver, ne)?.fileno;
+    if unsafe { fsync(fd) } < 0 {
+        return raise_errno(env, errno(), ne);
+    }
+    Ok(Value::from_fixnum(0))
+}
+
+unsafe fn io_fdatasync(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    let _fd = open_state(env, receiver, ne)?.fileno;
+    #[cfg(not(target_os = "macos"))]
+    if unsafe { fdatasync(_fd) } < 0 {
+        return raise_errno(env, errno(), ne);
+    }
+    Ok(Value::from_fixnum(0))
+}
+
+unsafe fn io_close_on_exec(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    let fd = open_state(env, receiver, ne)?.fileno;
+    let flags = unsafe { fcntl(fd, F_GETFD) };
+    if flags < 0 {
+        return raise_errno(env, errno(), ne);
+    }
+    Ok(Value::from_bool(flags & FD_CLOEXEC != 0))
+}
+
+unsafe fn io_isatty(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    let fd = open_state(env, receiver, ne)?.fileno;
+    Ok(Value::from_bool(unsafe { isatty(fd) } == 1))
+}
+
+// In POSIX_FADV_* order on Linux.
+const ADVICE: [&core::ffi::CStr; 6] = [c"normal", c"random", c"sequential", c"willneed", c"dontneed", c"noreuse"];
+
+unsafe fn io_advise(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    let _fd = open_state(env, receiver, ne)?.fileno;
+    let advice = args.get(0);
+    if !unsafe { nat_rust_io_value_is_symbol(advice) } {
+        return crate::value::conversion_error(env, advice, c"Symbol", crate::value::ConversionError::Implicit, ne);
+    }
+    let offset = if args.len() > 1 { native_long(env, args.get(1), ne)? } else { 0 };
+    let length = if args.len() > 2 { native_long(env, args.get(2), ne)? } else { 0 };
+    let mut index: usize = 0;
+    while let Some(name) = ADVICE.get(index) {
+        if intern_method_name(name, ne)?.to_bits() == advice.to_bits() {
+            break;
+        }
+        index = index.wrapping_add(1);
+    }
+    if index >= ADVICE.len() {
+        let inspected = send_with_arguments(env, advice, c"inspect", &[], ne)?;
+        let message = crate::format_start(c"Unsupported advice: ", ne)?;
+        send_with_arguments(env, message, c"<<", &[inspected], ne)?;
+        let class = top_level_constant(env, c"NotImplementedError", ne)?;
+        let exception = send_with_arguments(env, class, c"new", &[message], ne)?;
+        return unsafe { raise_prepared(env, exception.to_bits(), ne) };
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let result = unsafe { posix_fadvise(_fd, offset, length, index as c_int) };
+        if result != 0 {
+            return raise_errno(env, result, ne);
+        }
+    }
+    let _ = (offset, length);
+    Ok(Value::NIL)
+}
+
+unsafe fn io_pid(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    let state = state_of(receiver);
+    if state.pid == -1 {
+        return Ok(Value::NIL);
+    }
+    check_open(env, state, ne)?;
+    Ok(Value::from_fixnum(state.pid as i64))
+}
+
+unsafe fn io_lineno(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    Ok(Value::from_fixnum(reading_state(env, receiver, ne)?.lineno as i64))
+}
+
+unsafe fn io_set_lineno(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    reading_state(env, receiver, ne)?;
+    let number = native_int(env, args.get(0), ne)?;
+    state_of(receiver).lineno = number as c_int;
+    Ok(args.get(0))
+}
+
+unsafe fn io_autoclose(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    Ok(Value::from_bool(open_state(env, receiver, ne)?.autoclose))
+}
+
+unsafe fn io_binmode_p(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    let state = open_state(env, receiver, ne)?;
+    Ok(Value::from_bool(state.external_encoding == unsafe { nat_rust_binary_encoding() }))
+}
+
+unsafe fn io_sync(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    Ok(Value::from_bool(open_state(env, receiver, ne)?.fmode & FMODE_SYNC != 0))
+}
+
+unsafe fn io_set_sync(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    let state = open_state(env, receiver, ne)?;
+    if args.get(0).is_truthy() {
+        state.fmode |= FMODE_SYNC;
+    } else {
+        state.fmode &= !FMODE_SYNC;
+    }
+    Ok(args.get(0))
+}
+
+unsafe fn io_inspect(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    let state = state_of(receiver);
+    let class = send_with_arguments(env, receiver, c"class", &[], ne)?;
+    let class_name = send_with_arguments(env, class, c"inspect", &[], ne)?;
+    let output = crate::format_start(c"#<", ne)?;
+    let append = |text: Value| send_with_arguments(env, output, c"<<", &[text], ne);
+    append(class_name)?;
+    append(crate::format_start(c":", ne)?)?;
+    if !state.path.is_null() {
+        append(Value::from_bits(state.path as u64))?;
+        if state.closed {
+            append(crate::format_start(c" (closed)", ne)?)?;
+        }
+    } else if state.closed {
+        append(crate::format_start(c"(closed)", ne)?)?;
+    } else {
+        let mut text = Bytes::new();
+        text.extend(b"fd ");
+        push_decimal(&mut text, state.fileno as i64);
+        append(binary_string(text.data, text.length, ne)?)?;
+    }
+    append(crate::format_start(c">", ne)?)?;
+    Ok(output)
+}
+
+unsafe fn io_syswrite(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    open_state(env, receiver, ne)?;
+    let string = coerce_value(env, args.get(0), ValueConversion::Stringify, ne)?;
+    let state = state_of(receiver);
+    let result = single_write(state.fileno, string, true);
+    if let Some(number) = result.as_fixnum().filter(|number| *number < 0) {
+        return write_failed(env, receiver, number.wrapping_neg() as c_int, ne);
+    }
+    if state.fmode & FMODE_SYNC != 0 {
+        unsafe { fsync(state.fileno) };
+    }
+    Ok(result)
+}
+
+// Keywords: exception.
+unsafe fn io_write_nonblock(
+    env: *mut c_void, receiver: Value, args: MethodArgs, keywords: Keywords, _: *mut c_void, ne: Ne,
+) -> RubyResult<Value> {
+    open_state(env, receiver, ne)?;
+    let string = coerce_value(env, args.get(0), ValueConversion::Stringify, ne)?;
+    let state = state_of(receiver);
+    let flags = unsafe { fcntl(state.fileno, F_GETFL) };
+    if flags >= 0 && flags & O_NONBLOCK == 0 {
+        unsafe { fcntl(state.fileno, F_SETFL, flags | O_NONBLOCK) };
+    }
+    let result = single_write(state.fileno, string, false);
+    let Some(code) = result.as_fixnum().filter(|number| *number < 0).map(|number| number.wrapping_neg() as c_int) else {
+        return Ok(result);
+    };
+    if code == EAGAIN {
+        if !keywords.get(0).map_or(true, |value| value.is_truthy()) {
+            return intern_method_name(c"wait_writable", ne);
+        }
+        return raise_named(env, c"EAGAINWaitWritable", &[], ne);
+    }
+    write_failed(env, receiver, code, ne)
+}
+
+unsafe fn io_pwrite(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    let fd = open_state(env, receiver, ne)?.fileno;
+    if unsafe { fcntl(fd, F_GETFL) } & O_ACCMODE == O_RDONLY {
+        return integer_error(env, c"IOError", c"not opened for writing", ne);
+    }
+    let offset = native_long(env, args.get(1), ne)?;
+    let string = coerce_value(env, args.get(0), ValueConversion::Stringify, ne)?;
+    let (bytes, length) = string_span(string);
+    let result = unsafe { pwrite(state_of(receiver).fileno, bytes.cast(), length, offset) };
+    if result < 0 {
+        return raise_errno(env, errno(), ne);
+    }
+    Ok(Value::from_fixnum(result as i64))
+}
+
+// Keywords: chomp. Updates lineno, $., and $_.
+unsafe fn io_gets(env: *mut c_void, receiver: Value, args: MethodArgs, keywords: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    open_state(env, receiver, ne)?;
+    let chomp = keywords.get(0).is_some_and(|value| value.is_truthy());
+    let (separator, limit) = line_arguments(env, args, ne)?;
+    let line = read_line(env, receiver, separator, limit, chomp, ne)?;
+    if !line.is_nil() {
+        let state = state_of(receiver);
+        state.lineno = state.lineno.wrapping_add(1);
+        crate::write_global(env, c"$.", Value::from_fixnum(state.lineno as i64), ne)?;
+    }
+    crate::write_global(env, c"$_", line, ne)?;
+    Ok(line)
+}
+
+unsafe fn io_readline(env: *mut c_void, receiver: Value, args: MethodArgs, keywords: Keywords, block: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    let line = unsafe { io_gets(env, receiver, args, keywords, block, ne) }?;
+    if line.is_nil() {
+        return end_of_file(env, ne);
+    }
+    Ok(line)
+}
+
+unsafe fn io_getc(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    open_state(env, receiver, ne)?;
+    let separator = read_global(env, c"$/", ne)?;
+    let line = read_line(env, receiver, separator, Some(1024), false, ne)?;
+    if line.is_nil() {
+        return Ok(line);
+    }
+    let character = send_with_arguments(env, line, c"chr", &[], ne)?;
+    let (bytes, length) = string_span(line);
+    let used = string_span(character).1;
+    prepend_pending(receiver, bytes.wrapping_add(used), length.wrapping_sub(used), ne)?;
+    Ok(character)
+}
+
+unsafe fn io_getbyte(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    open_state(env, receiver, ne)?;
+    let byte = read_bytes(env, receiver, 1, ne)?;
+    if byte.length == 0 {
+        return Ok(Value::NIL);
+    }
+    Ok(Value::from_fixnum(unsafe { byte.data.read() } as i64))
+}
+
+unsafe fn io_readbyte(env: *mut c_void, receiver: Value, args: MethodArgs, keywords: Keywords, block: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    let byte = unsafe { io_getbyte(env, receiver, args, keywords, block, ne) }?;
+    if byte.is_nil() {
+        return end_of_file(env, ne);
+    }
+    Ok(byte)
+}
+
+unsafe fn io_each_byte(env: *mut c_void, receiver: Value, args: MethodArgs, keywords: Keywords, block: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    if block.is_null() {
+        let name = intern_method_name(c"each_byte", ne)?;
+        return send_with_arguments(env, receiver, c"enum_for", &[name], ne);
+    }
+    let mut runner = unsafe { crate::Block::new(env, block, ne) };
+    loop {
+        let byte = unsafe { io_getbyte(env, receiver, args, keywords, core::ptr::null_mut(), ne) }?;
+        if byte.is_nil() {
+            return Ok(receiver);
+        }
+        runner.run(&[byte])?;
+    }
+}
+
+fn unget_bytes(env: *mut c_void, receiver: Value, value: Value, ne: Ne) -> RubyResult<Value> {
+    reading_state(env, receiver, ne)?;
+    if value.is_nil() {
+        return Ok(Value::NIL);
+    }
+    if unsafe { nat_rust_value_is_integer(value) } {
+        let byte = match value.as_fixnum() {
+            Some(number) if number <= 0xff => (number & 0xff) as u8,
+            _ => 0xff,
+        };
+        prepend_pending(receiver, &byte, 1, ne)?;
+    } else {
+        let string = coerce_value(env, value, ValueConversion::String, ne)?;
+        let (bytes, length) = string_span(string);
+        prepend_pending(receiver, bytes, length, ne)?;
+    }
+    Ok(Value::NIL)
+}
+
+unsafe fn io_ungetbyte(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    unget_bytes(env, receiver, args.get(0), ne)
+}
+
+// An Integer is a codepoint in the external encoding.
+unsafe fn io_ungetc(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    let value = args.get(0);
+    if !unsafe { nat_rust_value_is_integer(value) } {
+        let string = coerce_value(env, value, ValueConversion::String, ne)?;
+        return unget_bytes(env, receiver, string, ne);
+    }
+    reading_state(env, receiver, ne)?;
+    let encoding = state_of(receiver).external_encoding;
+    let encoding = if encoding.is_null() {
+        let class = top_level_constant(env, c"Encoding", ne)?;
+        send_with_arguments(env, class, c"default_external", &[], ne)?
+    } else {
+        Value::from_bits(encoding as u64)
+    };
+    let character = send_with_arguments(env, value, c"chr", &[encoding], ne)?;
+    let (bytes, length) = string_span(character);
+    prepend_pending(receiver, bytes, length, ne)?;
+    Ok(Value::NIL)
+}
+
+unsafe fn io_eof(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    let fd = reading_state(env, receiver, ne)?.fileno;
+    if !pending_is_empty(receiver) {
+        return Ok(Value::from_bool(false));
+    }
+    let mut available: c_int = 0;
+    if unsafe { ioctl(fd, FIONREAD, &mut available as *mut c_int) } < 0 {
+        return raise_errno(env, errno(), ne);
+    }
+    Ok(Value::from_bool(available == 0))
+}
+
+unsafe fn io_sysread(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    let count = read_length(env, args.get(0), ne)?;
+    let buffer = args.get(1);
+    if count == 0 && !buffer.is_nil() {
+        return Ok(buffer);
+    }
+    if !pending_is_empty(receiver) {
+        return integer_error(env, c"IOError", c"sysread for buffered IO", ne);
+    }
+    let result = unsafe { read_io(env, receiver, args, ne) }?;
+    if result.is_nil() {
+        return end_of_file(env, ne);
+    }
+    Ok(result)
+}
+
+unsafe fn io_pread(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    reading_state(env, receiver, ne)?;
+    let count = native_long(env, args.get(0), ne)?;
+    if count < 0 {
+        let message = b"negative string size (or size too big)";
+        let mut detail = 0;
+        let status = unsafe { nat_rust_pack_argument_error(env, message.as_ptr().cast(), message.len(), ne, &mut detail) };
+        return crate::read_value_outcome(status, detail);
+    }
+    let buffer = args.get(2);
+    if count == 0 && !buffer.is_nil() {
+        return Ok(buffer);
+    }
+    let offset = native_long(env, args.get(1), ne)?;
+    let buffer = if buffer.is_nil() { buffer } else { coerce_value(env, buffer, ValueConversion::String, ne)? };
+    let mut output = Bytes::new();
+    let mut index: usize = 0;
+    while index < count as usize {
+        output.push(0);
+        index = index.wrapping_add(1);
+    }
+    let result = unsafe { pread(state_of(receiver).fileno, output.data.cast(), count as usize, offset) };
+    if result < 0 {
+        return raise_errno(env, errno(), ne);
+    }
+    if result == 0 && count != 0 {
+        return end_of_file(env, ne);
+    }
+    if buffer.is_nil() {
+        return string_from_bytes(output.data, result as usize, crate::string_object::utf8_encoding(), ne);
+    }
+    unsafe { nat_rust_io_set_string_bytes(buffer, output.data, result as usize) };
+    Ok(buffer)
+}
+
+// print, puts, putc, and << call `write` dynamically, as MRI does.
+fn dynamic_write(env: *mut c_void, receiver: Value, value: Value, ne: Ne) -> RubyResult<Value> {
+    send_with_arguments(env, receiver, c"write", &[value], ne)
+}
+
+unsafe fn io_append(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    dynamic_write(env, receiver, args.get(0), ne)?;
+    Ok(receiver)
+}
+
+unsafe fn io_print(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    if args.len() == 0 {
+        let line = read_global(env, c"$_", ne)?;
+        dynamic_write(env, receiver, line, ne)?;
+    } else {
+        let separator = read_global(env, c"$,", ne)?;
+        let mut index = 0;
+        while index < args.len() {
+            if index > 0 && !separator.is_nil() {
+                dynamic_write(env, receiver, separator, ne)?;
+            }
+            dynamic_write(env, receiver, args.get(index), ne)?;
+            index = index.wrapping_add(1);
+        }
+    }
+    let record = read_global(env, c"$\\", ne)?;
+    if !record.is_nil() {
+        dynamic_write(env, receiver, record, ne)?;
+    }
+    Ok(Value::NIL)
+}
+
+// A String writes its first character; anything else writes its low byte.
+unsafe fn io_putc(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    open_state(env, receiver, ne)?;
+    let value = args.get(0);
+    let character = if unsafe { nat_rust_value_is_string(value) } {
+        send_with_arguments(env, value, c"[]", &[Value::from_fixnum(0)], ne)?
+    } else {
+        let code = native_long(env, value, ne)?;
+        send_with_arguments(env, Value::from_fixnum(code & 0xff), c"chr", &[], ne)?
+    };
+    dynamic_write(env, receiver, character, ne)?;
+    Ok(value)
+}
+
+fn puts_string(env: *mut c_void, receiver: Value, string: Value, ne: Ne) -> RubyResult<()> {
+    dynamic_write(env, receiver, string, ne)?;
+    let (bytes, length) = string_span(string);
+    if length == 0 || unsafe { bytes.wrapping_add(length.wrapping_sub(1)).read() } != b'\n' {
+        dynamic_write(env, receiver, crate::format_start(c"\n", ne)?, ne)?;
+    }
+    Ok(())
+}
+
+// `seen` holds the arrays being printed, so a recursive one prints [...].
+fn puts_object(env: *mut c_void, receiver: Value, object: Value, seen: &mut Bytes, ne: Ne) -> RubyResult<()> {
+    if unsafe { nat_rust_value_is_string(object) } {
+        return puts_string(env, receiver, object, ne);
+    }
+    if unsafe { nat_rust_io_value_is_array(object) } || crate::responds_to(env, object, c"to_ary", ne)? {
+        let array = coerce_value(env, object, ValueConversion::Array, ne)?;
+        let bits = array.to_bits().to_le_bytes();
+        let mut offset = 0;
+        while offset < seen.length {
+            let mut matches = true;
+            let mut index: usize = 0;
+            while index < 8 {
+                let byte = unsafe { seen.data.wrapping_add(offset.wrapping_add(index)).read() };
+                if Some(&byte) != bits.get(index) {
+                    matches = false;
+                }
+                index = index.wrapping_add(1);
+            }
+            if matches {
+                return puts_string(env, receiver, crate::format_start(c"[...]", ne)?, ne);
+            }
+            offset = offset.wrapping_add(8);
+        }
+        let mark = seen.length;
+        let mut index: usize = 0;
+        while let Some(&byte) = bits.get(index) {
+            seen.push(byte);
+            index = index.wrapping_add(1);
+        }
+        let mut item = 0;
+        while let Some(value) = crate::array_object::ArrayHandle::from_value(array).and_then(|handle| handle.get(item)) {
+            puts_object(env, receiver, value, seen, ne)?;
+            item = item.wrapping_add(1);
+        }
+        seen.truncate(mark);
+        return Ok(());
+    }
+    let string = send_with_arguments(env, object, c"to_s", &[], ne)?;
+    if unsafe { nat_rust_value_is_string(string) } {
+        return puts_string(env, receiver, string, ne);
+    }
+    let kernel = top_level_constant(env, c"Kernel", ne)?;
+    let name = intern_method_name(c"to_s", ne)?;
+    let method = send_with_arguments(env, kernel, c"instance_method", &[name], ne)?;
+    let string = send_with_arguments(env, method, c"bind_call", &[object], ne)?;
+    puts_string(env, receiver, string, ne)
+}
+
+unsafe fn io_puts(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    if args.len() == 0 {
+        dynamic_write(env, receiver, crate::format_start(c"\n", ne)?, ne)?;
+        return Ok(Value::NIL);
+    }
+    let mut seen = Bytes::new();
+    let mut index = 0;
+    while index < args.len() {
+        puts_object(env, receiver, args.get(index), &mut seen, ne)?;
+        index = index.wrapping_add(1);
+    }
+    Ok(Value::NIL)
+}
+
+rust_method!(nat_rust_io_fcntl, io_fcntl);
+rust_method!(nat_rust_io_fsync, io_fsync);
+rust_method!(nat_rust_io_fdatasync, io_fdatasync);
+rust_method!(nat_rust_io_close_on_exec, io_close_on_exec);
+rust_method!(nat_rust_io_isatty, io_isatty);
+rust_method!(nat_rust_io_advise, io_advise);
+rust_method!(nat_rust_io_pid, io_pid);
+rust_method!(nat_rust_io_lineno, io_lineno);
+rust_method!(nat_rust_io_set_lineno, io_set_lineno);
+rust_method!(nat_rust_io_autoclose, io_autoclose);
+rust_method!(nat_rust_io_binmode_p, io_binmode_p);
+rust_method!(nat_rust_io_sync, io_sync);
+rust_method!(nat_rust_io_set_sync, io_set_sync);
+rust_method!(nat_rust_io_inspect, io_inspect);
+rust_method!(nat_rust_io_syswrite, io_syswrite);
+rust_method!(nat_rust_io_write_nonblock, io_write_nonblock);
+rust_method!(nat_rust_io_pwrite, io_pwrite);
+rust_method!(nat_rust_io_gets, io_gets);
+rust_method!(nat_rust_io_readline, io_readline);
+rust_method!(nat_rust_io_getc, io_getc);
+rust_method!(nat_rust_io_getbyte, io_getbyte);
+rust_method!(nat_rust_io_readbyte, io_readbyte);
+rust_method!(nat_rust_io_each_byte, io_each_byte);
+rust_method!(nat_rust_io_ungetbyte, io_ungetbyte);
+rust_method!(nat_rust_io_ungetc, io_ungetc);
+rust_method!(nat_rust_io_eof, io_eof);
+rust_method!(nat_rust_io_sysread, io_sysread);
+rust_method!(nat_rust_io_pread, io_pread);
+rust_method!(nat_rust_io_append, io_append);
+rust_method!(nat_rust_io_print, io_print);
+rust_method!(nat_rust_io_putc, io_putc);
+rust_method!(nat_rust_io_puts, io_puts);

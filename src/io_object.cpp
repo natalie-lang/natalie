@@ -959,4 +959,12 @@ extern "C" void nat_rust_io_set_string_bytes(StringObject *string, const char *b
     string->set_str(std::move(copy));
 }
 
+extern "C" bool nat_rust_io_value_is_symbol(uint64_t value) noexcept {
+    return nat_llvm_unpack(value).is_symbol();
+}
+
+extern "C" bool nat_rust_io_value_is_array(uint64_t value) noexcept {
+    return nat_llvm_unpack(value).is_array();
+}
+
 }

@@ -130,6 +130,10 @@ extern "C" Status nat_rust_global_get(Env *env, const char *name, std::exception
     return capture([&] { return nat_llvm_pack(env->global_get(SymbolObject::intern(name))); }, native_exception, payload);
 }
 
+extern "C" Status nat_rust_global_set(Env *env, const char *name, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return capture([&] { return nat_llvm_pack(env->global_set(SymbolObject::intern(name), nat_llvm_unpack(value))); }, native_exception, payload);
+}
+
 extern "C" Status nat_rust_string_append_parts(uint64_t output, const char *prefix, uint64_t fragment, const char *suffix, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return capture_status([&] {
         auto *string = nat_llvm_unpack(output).as_string();
@@ -290,16 +294,6 @@ Status io_buffer_checked(Env *env, Value self, Args &&args, Block *, std::except
     return capture_status([&] {
         args.ensure_argc_at_least(env, 1);
         return nat_rust_io_buffer_operation(env, nat_llvm_pack(self), &args, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-extern "C" Status nat_rust_io_operation(Env *, uint64_t, const Args *, std::exception_ptr *, uint64_t *) noexcept;
-
-Status io_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return capture_status([&] {
-        args.ensure_argc_at_least(env, 1);
-        return nat_rust_io_operation(env, nat_llvm_pack(self), &args, native_exception, payload);
     },
         native_exception, payload);
 }

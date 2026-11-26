@@ -103,7 +103,6 @@ uint64_t unwrap(Status status, uint64_t payload, const std::exception_ptr &nativ
 
 Status dig_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 Status io_buffer_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-Status io_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 Value dispatch_send(Env *, Value receiver, SymbolObject *, Args &&, Block *, MethodVisibility, const Value *caller, CheckedExit *);
 
 }
