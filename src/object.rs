@@ -934,3 +934,53 @@ pub(crate) fn singleton_or_class(value: Value) -> Value {
     let singleton = existing_singleton(value, data);
     Value::from_bits(if singleton.is_null() { class_of(value, data) } else { singleton } as u64)
 }
+
+extern "C" {
+    fn nat_rust_block_self(block: *mut c_void) -> Value;
+}
+
+fn argument_count_error(env: *mut c_void, given: usize, expected: &core::ffi::CStr, ne: *mut c_void) -> RubyResult<Value> {
+    let message = crate::format_start(c"wrong number of arguments (given ", ne)?;
+    let count = crate::send_with_arguments(env, Value::from_fixnum(given as i64), c"to_s", &[], ne)?;
+    crate::send_with_arguments(env, message, c"<<", &[count], ne)?;
+    crate::send_with_arguments(env, message, c"<<", &[crate::format_start(c", expected ", ne)?], ne)?;
+    crate::send_with_arguments(env, message, c"<<", &[crate::format_start(expected, ne)?], ne)?;
+    crate::send_with_arguments(env, message, c"<<", &[crate::format_start(c")", ne)?], ne)?;
+    let class = crate::top_level_constant(env, c"ArgumentError", ne)?;
+    let exception = crate::send_with_arguments(env, class, c"new", &[message], ne)?;
+    unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) }
+}
+
+fn outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = call(&mut detail);
+    crate::read_value_outcome(status, detail)
+}
+
+crate::rust_method::rust_method!(nat_rust_basic_object_instance_eval, |env, object, args, _, block, ne| {
+    if block.is_null() {
+        if args.len() >= 1 && args.len() <= 3 {
+            return crate::integer_methods::integer_error(env, c"ArgumentError", c"Natalie only supports instance_eval with a block", ne);
+        }
+        return argument_count_error(env, args.len(), c"1..3", ne);
+    }
+    if args.len() != 0 {
+        return argument_count_error(env, args.len(), c"0", ne);
+    }
+    let original = unsafe { nat_rust_block_self(block) };
+    outcome(|p| unsafe { nat_rust_instance_evaluate(env, object, original, core::ptr::null_mut(), block, ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_basic_object_instance_exec, |env, object, args, _, block, ne| {
+    if block.is_null() {
+        return crate::integer_methods::integer_error(env, c"LocalJumpError", c"no block given", ne);
+    }
+    let original = unsafe { nat_rust_block_self(block) };
+    outcome(|p| unsafe { nat_rust_instance_evaluate(env, object, original, args.frame().cast_mut(), block, ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_kernel_singleton_class, |env, object, _, _, _, ne| {
+    outcome(|p| unsafe { nat_rust_singleton_class(env, object, ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_kernel_clone, |env, object, _, keywords, _, ne| {
+    let freeze = keywords.get(0).unwrap_or(Value::NIL);
+    outcome(|p| unsafe { nat_rust_object_clone(env, object, freeze, ne, p) })
+});

@@ -1999,3 +1999,25 @@ crate::rust_method::rust_method!(nat_rust_module_to_s, |_, m, _, _, _, ne| {
     crate::read_value_outcome(status, detail)
 });
 crate::rust_method::rust_method!(nat_rust_module_mixin_notification, |_, _, _, _, _, _| Ok(Value::NIL));
+
+crate::rust_method::rust_method!(nat_rust_module_initialize_method, |env, m, _, _, block, ne| {
+    module_outcome(|p| unsafe { nat_rust_module_initialize(env, m, block, ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_module_define_method_method, |env, m, args, _, block, ne| {
+    let has_source = args.len() == 2;
+    let source = if has_source { args.get(1) } else { Value::NIL };
+    module_outcome(|p| unsafe { nat_rust_module_define_method(env, m, args.get(0), source, has_source, block, ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_module_eval_method, |env, m, _, _, block, ne| {
+    module_outcome(|p| unsafe { nat_rust_module_evaluate(env, m, core::ptr::null_mut(), block, ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_module_exec_method, |env, m, args, _, block, ne| {
+    module_outcome(|p| unsafe { nat_rust_module_evaluate(env, m, args.frame().cast_mut(), block, ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_main_define_method, |env, main, args, _, block, ne| {
+    let has_source = args.len() == 2;
+    let source = if has_source { args.get(1) } else { Value::NIL };
+    let class = crate::object::real_class(main);
+    module_outcome(|p| unsafe { nat_rust_module_define_method(env, class, args.get(0), source, has_source, block, ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_main_to_s, |_, _, _, _, _, ne| crate::format_start(c"main", ne));

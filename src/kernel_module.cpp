@@ -315,21 +315,6 @@ extern "C" Rust::Status nat_rust_install_singleton_method(Env *env, uint64_t rec
 
 extern "C" Rust::Status nat_rust_define_singleton_method(Env *, uint64_t receiver, uint64_t name, uint64_t source, bool has_source, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
-Rust::Status KernelModule::define_singleton_method_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 1, 2);
-        return nat_rust_define_singleton_method(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), nat_llvm_pack(args.at(1, Value::nil())), args.size() == 2, block, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Value KernelModule::define_singleton_method(Env *env, Value self, Value name, Optional<Value> arg_block, Block *block) {
-    std::exception_ptr native_exception;
-    uint64_t payload = NIL_VALUE;
-    auto status = nat_rust_define_singleton_method(env, nat_llvm_pack(self), nat_llvm_pack(name), nat_llvm_pack(arg_block.value_or(Value::nil())), arg_block.has_value(), block, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 extern "C" Rust::Status nat_rust_object_dup(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 Value KernelModule::dup(Env *env, Value self) {

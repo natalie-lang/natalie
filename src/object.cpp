@@ -251,14 +251,6 @@ Rust::Status Object::singleton_class_checked(Env *env, Value self, std::exceptio
     return nat_rust_singleton_class(env, nat_llvm_pack(self), native_exception, payload);
 }
 
-Rust::Status Object::singleton_class_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 0);
-        return singleton_class_checked(env, self, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
 ClassObject *Object::singleton_class(Env *env, Value self) {
     std::exception_ptr native_exception;
     uint64_t payload = NIL_VALUE;
@@ -712,14 +704,6 @@ SymbolObject *Object::undefine_method(Env *env, Value self, SymbolObject *name) 
     return name;
 }
 
-Value Object::main_obj_define_method(Env *env, Value name, Optional<Value> proc_or_unbound_method, Block *block) {
-    return klass()->define_method(env, name, proc_or_unbound_method, block);
-}
-
-Value Object::main_obj_inspect(Env *) {
-    return StringObject::create("main");
-}
-
 Value Object::main_obj_private(Env *env, Args &&args) {
     if (args.size() == 0) {
         GlobalEnv::the()->set_top_level_method_visibility(MethodVisibility::Private);
@@ -1003,17 +987,6 @@ extern "C" Rust::Status nat_rust_invoke_initialize_clone(Env *env, uint64_t sour
 
 extern "C" Rust::Status nat_rust_object_clone(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
-Rust::Status Object::clone_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        auto *keywords = args.pop_keyword_hash();
-        auto freeze = keywords ? keywords->remove(env, "freeze"_s).value_or(Value::nil()) : Value::nil();
-        args.ensure_argc_is(env, 0);
-        env->ensure_no_extra_keywords(keywords);
-        return nat_rust_object_clone(env, nat_llvm_pack(self), nat_llvm_pack(freeze), native_exception, payload);
-    },
-        native_exception, payload);
-}
-
 Value Object::clone(Env *env, Optional<Value> freeze_arg) {
     return clone_obj(env, this, freeze_arg);
 }
@@ -1097,41 +1070,6 @@ Optional<Value> Object::instance_eval_original_self() {
             return nat_llvm_unpack(nat_rust_instance_eval_original_self(scope));
     }
     return {};
-}
-
-Rust::Status Object::instance_eval_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        if (!block) {
-            args.ensure_argc_between(env, 1, 3);
-            env->raise("ArgumentError", "Natalie only supports instance_eval with a block");
-        }
-        args.ensure_argc_is(env, 0);
-        return nat_rust_instance_evaluate(env, nat_llvm_pack(self), nat_llvm_pack(block->self()), nullptr, block, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status Object::instance_exec_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        if (!block)
-            env->raise("LocalJumpError", "no block given");
-        return nat_rust_instance_evaluate(env, nat_llvm_pack(self), nat_llvm_pack(block->self()), &args, block, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Value Object::instance_eval(Env *env, Value self, Args &&args, Block *block) {
-    std::exception_ptr native_exception;
-    uint64_t payload = NIL_VALUE;
-    auto status = instance_eval_checked(env, self, std::move(args), block, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value Object::instance_exec(Env *env, Value self, Args &&args, Block *block) {
-    std::exception_ptr native_exception;
-    uint64_t payload = NIL_VALUE;
-    auto status = instance_exec_checked(env, self, std::move(args), block, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 void Object::assert_not_frozen(Env *env) {

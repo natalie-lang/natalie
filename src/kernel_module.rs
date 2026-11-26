@@ -1536,3 +1536,11 @@ crate::rust_method::rust_method!(nat_rust_kernel_at_exit, |env, _, _, _, block, 
     crate::send_with_arguments(env, handlers, c"push", &[proc], ne)?;
     Ok(proc)
 });
+
+crate::rust_method::rust_method!(nat_rust_kernel_define_singleton_method, |env, object, args, _, block, ne| {
+    let has_source = args.len() == 2;
+    let source = if has_source { args.get(1) } else { Value::NIL };
+    let mut detail = 0;
+    let status = unsafe { nat_rust_define_singleton_method(env, object, args.get(0), source, has_source, block, ne, &mut detail) };
+    crate::read_value_outcome(status, detail)
+});

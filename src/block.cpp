@@ -131,4 +131,8 @@ extern "C" Rust::Status nat_rust_run_block_with_args(Env *env, uint64_t receiver
     return block->run_checked(env, std::move(*args), nullptr, native_exception, payload, nat_llvm_unpack(receiver));
 }
 
+extern "C" uint64_t nat_rust_block_self(Block *block) noexcept {
+    return nat_llvm_pack(block->self());
+}
+
 }

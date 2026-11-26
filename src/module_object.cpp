@@ -73,21 +73,6 @@ ModuleObject::~ModuleObject() {
 
 extern "C" Rust::Status nat_rust_module_initialize(Env *, uint64_t self, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
-Rust::Status ModuleObject::initialize_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 0);
-        return nat_rust_module_initialize(env, nat_llvm_pack(self), block, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Value ModuleObject::initialize(Env *env, Block *block) {
-    std::exception_ptr native_exception;
-    uint64_t payload = NIL_VALUE;
-    auto status = nat_rust_module_initialize(env, nat_llvm_pack(this), block, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 extern "C" Rust::Status nat_rust_apply_mixins(Env *, uint64_t target, const Args *, size_t, bool prepend, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_validate_mixin_argument(Env *env, uint64_t bits, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -1235,21 +1220,6 @@ extern "C" Rust::Status nat_rust_define_copied_method(Env *env, uint64_t receive
 
 extern "C" Rust::Status nat_rust_module_define_method(Env *, uint64_t receiver, uint64_t name, uint64_t source, bool has_source, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
-Rust::Status ModuleObject::define_method_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 1, 2);
-        return nat_rust_module_define_method(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), nat_llvm_pack(args.at(1, Value::nil())), args.size() == 2, block, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Value ModuleObject::define_method(Env *env, Value name, Optional<Value> method_arg, Block *block) {
-    std::exception_ptr native_exception;
-    uint64_t payload = NIL_VALUE;
-    auto status = nat_rust_module_define_method(env, nat_llvm_pack(this), nat_llvm_pack(name), nat_llvm_pack(method_arg.value_or(Value::nil())), method_arg.has_value(), block, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 extern "C" Rust::ModuleEvalScope **nat_rust_module_eval_slot() noexcept {
     return FiberObject::current()->module_eval_slot();
 }
@@ -1264,32 +1234,6 @@ extern "C" Rust::Status nat_rust_module_eval_no_block(Env *env, bool eval, std::
 }
 
 extern "C" Rust::Status nat_rust_module_evaluate(Env *, uint64_t receiver, Args *, Block *, std::exception_ptr *, uint64_t *) noexcept;
-
-Rust::Status ModuleObject::module_eval_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 0);
-        return nat_rust_module_evaluate(env, nat_llvm_pack(self), nullptr, block, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status ModuleObject::module_exec_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return nat_rust_module_evaluate(env, nat_llvm_pack(self), &args, block, native_exception, payload);
-}
-
-Value ModuleObject::module_eval(Env *env, Block *block) {
-    std::exception_ptr native_exception;
-    uint64_t payload = NIL_VALUE;
-    auto status = nat_rust_module_evaluate(env, nat_llvm_pack(this), nullptr, block, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value ModuleObject::module_exec(Env *env, Args &&args, Block *block) {
-    std::exception_ptr native_exception;
-    uint64_t payload = NIL_VALUE;
-    auto status = module_exec_checked(env, this, std::move(args), block, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
 
 extern "C" Rust::Status nat_rust_module_set_method_visibility(Env *, uint64_t, const Args *, size_t, uint32_t, bool class_method, std::exception_ptr *, uint64_t *) noexcept;
 

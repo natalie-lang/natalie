@@ -69,9 +69,6 @@ public:
 
     static Value nesting(Env *);
 
-    Value initialize(Env *, Block *);
-    static Rust::Status initialize_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-
     Value include(Env *, Args &&args);
     void include_once(Env *, ModuleObject *);
 
@@ -153,8 +150,6 @@ public:
     ModuleObject *cvar_scope_target();
     ArrayObject *class_variables(Optional<Value> = {});
 
-    Value define_method(Env *, Value, Optional<Value>, Block *);
-    static Rust::Status define_method_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     SymbolObject *define_method(Env *, SymbolObject *, LexicalScope *, MethodFnPtr, int, int, MethodVisibility, const ParamDescriptor * = nullptr, CheckedMethodFnPtr = nullptr);
     SymbolObject *define_method(Env *, SymbolObject *, LexicalScope *, MethodFnPtr, int, int = 0, const ParamDescriptor * = nullptr);
     SymbolObject *define_method(Env *, SymbolObject *, MethodFnPtr, int, int, MethodVisibility, const ParamDescriptor * = nullptr);
@@ -184,11 +179,6 @@ public:
 
     String inspect_module() const;
     virtual String backtrace_name() const;
-
-    Value module_eval(Env *, Block *);
-    Value module_exec(Env *, Args &&, Block *);
-    static Rust::Status module_eval_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status module_exec_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     Value private_method(Env *, Args &&) override;
     Value protected_method(Env *, Args &&) override;

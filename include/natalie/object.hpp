@@ -98,7 +98,6 @@ public:
     ClassObject *singleton_class() const { return m_data.singleton_class; }
     static ClassObject *singleton_class(Env *, Value);
     static Rust::Status singleton_class_checked(Env *, Value, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status singleton_class_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     static ClassObject *subclass(Env *env, Value superklass, const char *name);
 
@@ -145,8 +144,6 @@ public:
     static SymbolObject *define_singleton_method(Env *, Value, SymbolObject *, Block *);
     static SymbolObject *undefine_singleton_method(Env *, Value, SymbolObject *);
 
-    Value main_obj_define_method(Env *, Value, Optional<Value>, Block *);
-    Value main_obj_inspect(Env *);
     Value main_obj_private(Env *, Args &&);
     Value main_obj_protected(Env *, Args &&);
     Value main_obj_public(Env *, Args &&);
@@ -186,7 +183,6 @@ public:
     Value duplicate(Env *) const;
     Value clone(Env *env, Optional<Value> freeze = {});
     static Value clone_obj(Env *env, Value self, Optional<Value> freeze = {});
-    static Rust::Status clone_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     void copy_instance_variables(Value);
 
@@ -204,10 +200,6 @@ public:
 
     static bool equal(Value, Value);
 
-    static Value instance_eval(Env *, Value, Args &&, Block *);
-    static Value instance_exec(Env *, Value, Args &&, Block *);
-    static Rust::Status instance_eval_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status instance_exec_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Optional<Value> instance_eval_original_self();
 
     void assert_not_frozen(Env *);
