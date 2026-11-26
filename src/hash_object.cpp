@@ -23,6 +23,9 @@ struct HashTableHandle {
     static HashTableHandle from(HashObject *hash) {
         return { hash, hash->m_table.data, &hash->m_key_list, &hash->m_iteration_depth };
     }
+
+    static const void *defaults(HashObject *hash) { return &hash->m_default; }
+    static void set_comparing_by_identity(HashObject *hash, bool value) { hash->set_comparing_by_identity(value); }
 };
 struct HashIterationHandle {
     HashObject *owner;
@@ -222,17 +225,6 @@ extern "C" Rust::Status nat_rust_hash_call_default_proc(Env *env, HashObject *ha
         native_exception, payload);
 }
 
-Rust::Status HashObject::get_default_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 0, 1);
-        auto key = args.maybe_at(0);
-        uint64_t argument = key ? nat_llvm_pack(key.value()) : 0;
-        auto *hash = self.as_hash();
-        return nat_rust_hash_get_default(env, hash, hash->m_default, key ? &argument : nullptr, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
 Value HashObject::set_default(Env *env, Value value) {
     assert_not_frozen(env);
     nat_rust_hash_set_default(m_default, nat_llvm_pack(value));
@@ -280,10 +272,6 @@ Value HashObject::clear(Env *env) {
     nat_rust_hash_table_clear(m_table.data);
     m_key_list = nullptr;
     return this;
-}
-
-Value HashObject::default_proc(Env *env) {
-    return nat_llvm_unpack(nat_rust_hash_default_proc(m_default));
 }
 
 void HashObject::set_default_proc(ProcObject *proc) {
@@ -487,14 +475,6 @@ Value HashObject::ref(Env *env, Value key) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Rust::Status HashObject::ref_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 1);
-        return nat_rust_hash_ref(env, self.as_hash(), nat_llvm_pack(args[0]), native_exception, payload);
-    },
-        native_exception, payload);
-}
-
 Value HashObject::refeq(Env *env, Value key, Value val) {
     put(env, key, val);
     return val;
@@ -549,10 +529,6 @@ Value HashObject::delete_key(Env *env, Value key, Block *block) {
         return Value::nil();
 }
 
-Value HashObject::size(Env *env) const {
-    return IntegerMethods::from_size_t(env, size());
-}
-
 extern "C" Rust::Status nat_rust_hash_compare_equal(Env *, const HashIterationHandle *, HashObject *, const RecursionFrame **, bool strict, std::exception_ptr *, uint64_t *) noexcept;
 
 bool HashObject::compare_equal(Env *env, Value other, bool strict) {
@@ -566,42 +542,11 @@ bool HashObject::compare_equal(Env *env, Value other, bool strict) {
     return Rust::unwrap(status, payload, native_exception) != 0;
 }
 
-bool HashObject::eq(Env *env, Value other) {
-    return compare_equal(env, other, false);
-}
-
 bool HashObject::eql(Env *env, Value other) {
     return compare_equal(env, other, true);
 }
 
 extern "C" Rust::Status nat_rust_hash_is_subset(Env *, const HashIterationHandle *, HashObject *, size_t, size_t, bool strict, std::exception_ptr *, uint64_t *) noexcept;
-
-bool HashObject::compare_subset(Env *env, Value other, bool reverse, bool strict) {
-    auto *operand = other.to_hash(env);
-    auto *subset = reverse ? operand : this;
-    auto *superset = reverse ? this : operand;
-    auto handle = HashIterationHandle::from(subset);
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_hash_is_subset(env, &handle, superset, subset->size(), superset->size(), strict, &native_exception, &payload);
-    return Rust::unwrap(status, payload, native_exception) != 0;
-}
-
-bool HashObject::gte(Env *env, Value other) {
-    return compare_subset(env, other, true, false);
-}
-
-bool HashObject::gt(Env *env, Value other) {
-    return compare_subset(env, other, true, true);
-}
-
-bool HashObject::lte(Env *env, Value other) {
-    return compare_subset(env, other, false, false);
-}
-
-bool HashObject::lt(Env *env, Value other) {
-    return compare_subset(env, other, false, true);
-}
 
 enum class HashTraversal : uint8_t {
     Each,
@@ -654,10 +599,6 @@ Value HashObject::keep_if(Env *env, Block *block) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Value HashObject::except(Env *env, Args &&args) {
-    return select_keys(env, args, true);
-}
-
 extern "C" Rust::Status nat_rust_hash_fetch(Env *, Block *, std::exception_ptr *, HashObject *, uint64_t key, const uint64_t *default_value, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_hash_fetch_values(Env *, Block *, std::exception_ptr *, HashObject *, const Args *, size_t count, uint64_t *payload) noexcept;
 
@@ -689,14 +630,6 @@ Value HashObject::fetch(Env *env, Value key, Optional<Value> default_value, Bloc
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Rust::Status HashObject::fetch_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 1, 2);
-        return fetch_hash(env, self.as_hash(), args[0], args.maybe_at(1), block, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_hash_collect_entries(Env *, const HashIterationHandle *, ArrayObject *, bool keys, std::exception_ptr *, uint64_t *) noexcept;
 
 Value HashObject::collect_entries(Env *env, bool keys) {
@@ -707,10 +640,6 @@ Value HashObject::collect_entries(Env *env, bool keys) {
     auto status = nat_rust_hash_collect_entries(env, &handle, result, keys, &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
     return result;
-}
-
-Value HashObject::keys(Env *env) {
-    return collect_entries(env, true);
 }
 
 extern "C" Rust::Status nat_rust_hash_to_h(Env *, Block *, HashObject *, std::exception_ptr *, uint64_t *) noexcept;
@@ -760,14 +689,6 @@ extern "C" Rust::Status nat_rust_hash_store_pair(Env *env, HashObject *destinati
         native_exception, payload);
 }
 
-Rust::Status HashObject::to_h_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 0);
-        return nat_rust_hash_to_h(env, block, self.as_hash(), native_exception, payload);
-    },
-        native_exception, payload);
-}
-
 Value HashObject::values(Env *env) {
     return collect_entries(env, false);
 }
@@ -800,21 +721,6 @@ extern "C" Rust::Status nat_rust_hash_merge_source(Env *env, uint64_t argument, 
 
 extern "C" Rust::Status nat_rust_hash_select_keys(Env *, const HashIterationHandle *, HashObject *, const Args *, size_t, bool except, std::exception_ptr *, uint64_t *) noexcept;
 
-Value HashObject::select_keys(Env *env, const Args &args, bool except) {
-    auto *result = HashObject::create();
-    result->set_comparing_by_identity(is_comparing_by_identity());
-    auto handle = HashIterationHandle::from(this);
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_hash_select_keys(env, &handle, result, &args, args.size(), except, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    return result;
-}
-
-Value HashObject::slice(Env *env, Args &&args) {
-    return select_keys(env, args, false);
-}
-
 void HashObject::visit_children(Visitor &visitor) const {
     Object::visit_children(visitor);
     visitor.visit(m_key_list);
@@ -845,6 +751,23 @@ Value HashObject::compact_in_place(Env *env) {
 }
 extern "C" void nat_rust_hash_iteration_handle(HashObject *hash, HashIterationHandle *handle) noexcept {
     *handle = HashIterationHandle::from(hash);
+}
+
+extern "C" const void *nat_rust_hash_table_of(HashObject *hash) noexcept {
+    return HashTableHandle::from(hash).table;
+}
+
+extern "C" const void *nat_rust_hash_defaults_of(HashObject *hash) noexcept {
+    return HashTableHandle::defaults(hash);
+}
+
+extern "C" Rust::Status nat_rust_hash_new_like(HashObject *hash, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto *result = HashObject::create();
+        HashTableHandle::set_comparing_by_identity(result, hash->is_comparing_by_identity());
+        return nat_llvm_pack(result);
+    },
+        native_exception, payload);
 }
 
 }

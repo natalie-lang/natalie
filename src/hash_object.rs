@@ -1830,3 +1830,85 @@ crate::rust_method::rust_method!(nat_rust_hash_merge_method, |env, h, args, _, b
 crate::rust_method::rust_method!(nat_rust_hash_update, |env, h, args, _, b, ne| {
     hash_outcome(|p| unsafe { nat_rust_hash_merge(env, b, h.to_bits() as *mut c_void, true, args.frame(), args.len(), ne, p) })
 });
+
+extern "C" {
+    fn nat_rust_hash_table_of(hash: Value) -> *const c_void;
+    fn nat_rust_hash_defaults_of(hash: Value) -> *const c_void;
+    fn nat_rust_hash_new_like(hash: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+}
+
+fn hash_len(hash: Value) -> usize {
+    unsafe { nat_rust_hash_table_len(nat_rust_hash_table_of(hash).cast()) }
+}
+
+fn hash_pointer(hash: Value) -> *mut c_void {
+    hash.to_bits() as *mut c_void
+}
+
+fn subset_method(env: *mut c_void, hash: Value, other: Value, reverse: bool, strict: bool, ne: *mut c_void) -> RubyResult<Value> {
+    let operand = crate::value::coerce_value(env, other, crate::value::ValueConversion::Hash, ne)?;
+    let (subset, superset) = if reverse { (operand, hash) } else { (hash, operand) };
+    let handle = iteration_handle(subset);
+    let mut detail = 0;
+    let status = unsafe { nat_rust_hash_is_subset(env, &handle, hash_pointer(superset), hash_len(subset), hash_len(superset), strict, ne, &mut detail) };
+    Ok(Value::from_bool(crate::read_outcome(status, detail)? != 0))
+}
+
+fn equal_method(env: *mut c_void, hash: Value, other: Value, strict: bool, ne: *mut c_void) -> RubyResult<Value> {
+    let other_type = unsafe { crate::object::nat_rust_value_type(other) };
+    if other_type != crate::object::HASH || hash_len(hash) != hash_len(other) {
+        return Ok(Value::from_bool(false));
+    }
+    let handle = iteration_handle(hash);
+    let mut detail = 0;
+    let status = unsafe { nat_rust_hash_compare_equal(env, &handle, hash_pointer(other), recursion_slot(), strict, ne, &mut detail) };
+    Ok(Value::from_bool(crate::read_outcome(status, detail)? != 0))
+}
+
+fn select_method(env: *mut c_void, hash: Value, args: &crate::rust_method::MethodArgs, except: bool, ne: *mut c_void) -> RubyResult<Value> {
+    let result = hash_outcome(|p| unsafe { nat_rust_hash_new_like(hash, ne, p) })?;
+    let handle = iteration_handle(hash);
+    let mut detail = 0;
+    let status = unsafe { nat_rust_hash_select_keys(env, &handle, hash_pointer(result), args.frame(), args.len(), except, ne, &mut detail) };
+    crate::read_outcome(status, detail)?;
+    Ok(result)
+}
+
+fn entries_method(env: *mut c_void, hash: Value, keys: bool, ne: *mut c_void) -> RubyResult<Value> {
+    let (_, result) = crate::array_object::ArrayHandle::create(hash_len(hash), ne)?;
+    let handle = iteration_handle(hash);
+    let mut detail = 0;
+    let status = unsafe { nat_rust_hash_collect_entries(env, &handle, result.to_bits() as *mut c_void, keys, ne, &mut detail) };
+    crate::read_outcome(status, detail)?;
+    Ok(result)
+}
+
+crate::rust_method::rust_method!(nat_rust_hash_lt, |env, h, args, _, _, ne| subset_method(env, h, args.get(0), false, true, ne));
+crate::rust_method::rust_method!(nat_rust_hash_lte, |env, h, args, _, _, ne| subset_method(env, h, args.get(0), false, false, ne));
+crate::rust_method::rust_method!(nat_rust_hash_gt, |env, h, args, _, _, ne| subset_method(env, h, args.get(0), true, true, ne));
+crate::rust_method::rust_method!(nat_rust_hash_gte, |env, h, args, _, _, ne| subset_method(env, h, args.get(0), true, false, ne));
+crate::rust_method::rust_method!(nat_rust_hash_eq, |env, h, args, _, _, ne| equal_method(env, h, args.get(0), false, ne));
+crate::rust_method::rust_method!(nat_rust_hash_eql, |env, h, args, _, _, ne| equal_method(env, h, args.get(0), true, ne));
+crate::rust_method::rust_method!(nat_rust_hash_except, |env, h, args, _, _, ne| select_method(env, h, &args, true, ne));
+crate::rust_method::rust_method!(nat_rust_hash_slice, |env, h, args, _, _, ne| select_method(env, h, &args, false, ne));
+crate::rust_method::rust_method!(nat_rust_hash_keys, |env, h, _, _, _, ne| entries_method(env, h, true, ne));
+crate::rust_method::rust_method!(nat_rust_hash_values, |env, h, _, _, _, ne| entries_method(env, h, false, ne));
+crate::rust_method::rust_method!(nat_rust_hash_fetch_method, |env, h, args, _, b, ne| {
+    let fallback = if args.len() > 1 { Some(args.get(1)) } else { None };
+    let fallback_pointer = fallback.as_ref().map_or(core::ptr::null(), |value| value as *const Value);
+    hash_outcome(|p| unsafe { nat_rust_hash_fetch(env, b, ne, hash_pointer(h), args.get(0), fallback_pointer, p) })
+});
+crate::rust_method::rust_method!(nat_rust_hash_default, |env, h, args, _, _, ne| {
+    let key = if args.len() > 0 { Some(args.get(0)) } else { None };
+    let key_pointer = key.as_ref().map_or(core::ptr::null(), |value| value as *const Value);
+    hash_outcome(|p| unsafe { nat_rust_hash_get_default(env, hash_pointer(h), nat_rust_hash_defaults_of(h).cast(), key_pointer, ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_hash_default_proc_method, |_, h, _, _, _, _| Ok(unsafe { nat_rust_hash_default_proc(nat_rust_hash_defaults_of(h).cast()) }));
+crate::rust_method::rust_method!(nat_rust_hash_to_h_method, |env, h, _, _, b, ne| hash_outcome(|p| unsafe { nat_rust_hash_to_h(env, b, hash_pointer(h), ne, p) }));
+crate::rust_method::rust_method!(nat_rust_hash_ref_method, |env, h, args, _, _, ne| hash_outcome(|p| unsafe { nat_rust_hash_ref(env, hash_pointer(h), args.get(0), ne, p) }));
+crate::rust_method::rust_method!(nat_rust_hash_size, |_, h, _, _, _, _| Ok(Value::from_fixnum(hash_len(h) as i64)));
+crate::rust_method::rust_method!(nat_rust_hash_empty_p, |_, h, _, _, _, _| Ok(Value::from_bool(hash_len(h) == 0)));
+crate::rust_method::rust_method!(nat_rust_hash_compare_by_identity_p, |_, h, _, _, _, _| {
+    Ok(Value::from_bool(unsafe { nat_rust_hash_table_compares_by_identity(nat_rust_hash_table_of(h).cast()) }))
+});
+crate::rust_method::rust_method!(nat_rust_hash_to_hash, |_, h, _, _, _, _| Ok(h));
