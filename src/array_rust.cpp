@@ -96,34 +96,11 @@ void ArrayObject::visit_children(Visitor &visitor) const {
     Rust::unwrap(status, payload, native_exception);
 }
 
-Value ArrayObject::reverse(Env *env) {
-    auto *copy = ArrayObject::create(m_vector);
-    return copy->reverse_in_place(env);
-}
-
-Value ArrayObject::reverse_in_place(Env *env) {
-    assert_not_frozen(env);
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    nat_rust_array_storage_reverse(&m_vector);
-    return this;
-}
-
 static uint64_t array_count(Env *env, Value value, const char *negative_error) {
     auto count = IntegerMethods::convert_to_nat_int_t(env, value);
     if (count < 0)
         env->raise("ArgumentError", negative_error);
     return static_cast<uint64_t>(count);
-}
-
-Value ArrayObject::add(Env *env, Value other) {
-    auto *volatile right = other.to_ary(env);
-    std::unique_lock<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    auto *result = ArrayObject::create();
-    if (!nat_rust_array_storage_concat_copy(&result->m_vector, &m_vector, &right->m_vector)) {
-        lock.unlock();
-        env->raise("ArgumentError", "array size too big");
-    }
-    return result;
 }
 
 static Value join_with(Env *, ArrayObject *, Value);
@@ -458,13 +435,6 @@ Value ArrayObject::initialize_copy(Env *env, Value other) {
     auto *source = other.to_ary(env);
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     nat_rust_array_storage_replace(&m_vector, &source->m_vector);
-    return this;
-}
-
-Value ArrayObject::clear(Env *env) {
-    assert_not_frozen(env);
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    m_vector.clear();
     return this;
 }
 
@@ -805,28 +775,6 @@ static bool compare_equal(Env *env, const ArrayHandle &left, const ArrayHandle &
     return Rust::unwrap(status, payload, native_exception) != 0;
 }
 
-bool ArrayObject::eq(Env *env, Value other) {
-    if (other == this)
-        return true;
-
-    if (!other.is_array()) {
-        return other.send(env, "respond_to?"_s, { "to_ary"_s }).is_truthy()
-            && other.send(env, "=="_s, { this }).is_truthy();
-    }
-    auto right = other.as_array();
-    return compare_equal(env, { this, &m_vector }, { right, &right->m_vector }, false);
-}
-
-bool ArrayObject::eql(Env *env, Value other) {
-    if (other == this)
-        return true;
-    if (!other.is_array())
-        return false;
-
-    auto right = other.as_array();
-    return compare_equal(env, { this, &m_vector }, { right, &right->m_vector }, true);
-}
-
 Value ArrayObject::cmp(Env *env, Value other) {
     Value converted = try_convert(env, other);
     if (converted.is_nil())
@@ -871,18 +819,6 @@ Value ArrayObject::find_index(Env *env, Optional<Value> object, Block *block, bo
 
 bool ArrayObject::include(Env *env, Value item) {
     return !find_index(env, item, nullptr).is_nil();
-}
-
-Value ArrayObject::index(Env *env, Optional<Value> object, Block *block) {
-    if (!block && !object)
-        return send(env, "enum_for"_s, { "index"_s });
-    return find_index(env, object, block);
-}
-
-Value ArrayObject::rindex(Env *env, Optional<Value> object, Block *block) {
-    if (!block && !object)
-        return send(env, "enum_for"_s, { "rindex"_s });
-    return find_index(env, object, block, true);
 }
 
 extern "C" Rust::Status nat_rust_array_index_to_i64(Env *env, uint64_t index, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -1297,6 +1233,16 @@ Value ArrayObject::sort_by_in_place(Env *env, Block *block) {
     Rust::unwrap(status, payload, native_exception);
     install_array_storage(env, receiver, sorted);
     return this;
+}
+
+bool ArrayObject::eql(Env *env, Value other) {
+    if (other == this)
+        return true;
+    if (!other.is_array())
+        return false;
+
+    auto right = other.as_array();
+    return compare_equal(env, { this, &m_vector }, { right, &right->m_vector }, true);
 }
 
 }

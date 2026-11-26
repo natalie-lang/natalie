@@ -2902,3 +2902,109 @@ crate::rust_method::rust_method!(nat_rust_array_rotate_bang, |env, array, args, 
     unsafe { crate::array_storage::nat_rust_array_storage_rotate(storage_of(array), count) };
     Ok(array)
 });
+
+fn is_array(value: Value) -> bool {
+    let object_type = unsafe { crate::object::nat_rust_value_type(value) };
+    object_type == crate::object::ARRAY
+}
+
+fn find_index_method(env: *mut c_void, array: Value, args: &crate::rust_method::MethodArgs, block: *mut c_void, reverse: bool, ne: *mut c_void) -> RubyResult<Value> {
+    if args.len() == 0 && block.is_null() {
+        let name = if reverse { c"rindex" } else { c"index" };
+        let method = crate::value::intern_method_name(name, ne)?;
+        return crate::send_with_arguments(env, array, c"enum_for", &[method], ne);
+    }
+    if args.len() > 0 && !block.is_null() {
+        let message = crate::format_start(c"given block not used", ne)?;
+        extern "C" {
+            fn nat_rust_env_warn_message(env: *mut c_void, message: Value, ne: *mut c_void, payload: *mut u64) -> Status;
+        }
+        let mut detail = 0;
+        let status = unsafe { nat_rust_env_warn_message(env, message, ne, &mut detail) };
+        crate::read_outcome(status, detail)?;
+    }
+    let handle = array_handle(array);
+    let needle = if args.len() > 0 { Some(args.get(0)) } else { None };
+    let needle_pointer = needle.as_ref().map_or(core::ptr::null(), |value| value as *const Value);
+    array_outcome(|payload| unsafe { nat_rust_array_find_index(env, block, ne, &handle, needle_pointer, reverse, payload) })
+}
+
+fn equal_arrays(env: *mut c_void, left: Value, right: Value, strict: bool, ne: *mut c_void) -> RubyResult<bool> {
+    let (left, right) = (array_handle(left), array_handle(right));
+    let mut detail = 0;
+    let status = unsafe { nat_rust_array_compare_equal(env, ne, &left, &right, recursion_slot(), strict, &mut detail) };
+    Ok(crate::read_outcome(status, detail)? != 0)
+}
+
+crate::rust_method::rust_method!(nat_rust_array_add, |env, array, args, _, _, ne| {
+    let other = crate::value::coerce_value(env, args.get(0), crate::value::ValueConversion::Array, ne)?;
+    let (result, value) = new_array(ne)?;
+    let copied = {
+        let _lock = crate::gc::GcLock::new();
+        unsafe { crate::array_storage::nat_rust_array_storage_concat_copy(result.storage, storage_of(array), storage_of(other)) }
+    };
+    if !copied {
+        return crate::integer_methods::integer_error(env, c"ArgumentError", c"array size too big", ne);
+    }
+    Ok(value)
+});
+crate::rust_method::rust_method!(nat_rust_array_reverse, |_, array, _, _, _, ne| {
+    let copy = array_handle(array).copy(ne)?;
+    let _lock = crate::gc::GcLock::new();
+    unsafe { crate::array_storage::nat_rust_array_storage_reverse(copy.storage) };
+    Ok(Value::from_bits(copy.owner as u64))
+});
+crate::rust_method::rust_method!(nat_rust_array_reverse_bang, |env, array, _, _, _, ne| {
+    crate::assert_not_frozen(env, array, ne)?;
+    let _lock = crate::gc::GcLock::new();
+    unsafe { crate::array_storage::nat_rust_array_storage_reverse(storage_of(array)) };
+    Ok(array)
+});
+crate::rust_method::rust_method!(nat_rust_array_clear, |env, array, _, _, _, ne| {
+    crate::assert_not_frozen(env, array, ne)?;
+    let _lock = crate::gc::GcLock::new();
+    unsafe { nat_rust_array_storage_resize(storage_of(array), 0, Value::NIL) };
+    Ok(array)
+});
+crate::rust_method::rust_method!(nat_rust_array_index, |env, array, args, _, block, ne| find_index_method(env, array, &args, block, false, ne));
+crate::rust_method::rust_method!(nat_rust_array_rindex, |env, array, args, _, block, ne| find_index_method(env, array, &args, block, true, ne));
+crate::rust_method::rust_method!(nat_rust_array_include_p, |env, array, args, _, _, ne| {
+    let handle = array_handle(array);
+    let needle = args.get(0);
+    let found = array_outcome(|payload| unsafe { nat_rust_array_find_index(env, core::ptr::null_mut(), ne, &handle, &needle, false, payload) })?;
+    Ok(Value::from_bool(!found.is_nil()))
+});
+crate::rust_method::rust_method!(nat_rust_array_eql, |env, array, args, _, _, ne| {
+    let other = args.get(0);
+    if other.to_bits() == array.to_bits() {
+        return Ok(Value::from_bool(true));
+    }
+    if !is_array(other) {
+        return Ok(Value::from_bool(false));
+    }
+    equal_arrays(env, array, other, true, ne).map(Value::from_bool)
+});
+crate::rust_method::rust_method!(nat_rust_array_eq, |env, array, args, _, _, ne| {
+    let other = args.get(0);
+    if other.to_bits() == array.to_bits() {
+        return Ok(Value::from_bool(true));
+    }
+    if !is_array(other) {
+        let to_ary = crate::value::intern_method_name(c"to_ary", ne)?;
+        let responds = crate::send_with_arguments(env, other, c"respond_to?", &[to_ary], ne)?.is_truthy();
+        return Ok(Value::from_bool(responds && crate::send_with_arguments(env, other, c"==", &[array], ne)?.is_truthy()));
+    }
+    equal_arrays(env, array, other, false, ne).map(Value::from_bool)
+});
+crate::rust_method::rust_method!(nat_rust_array_empty_p, |_, array, _, _, _, _| Ok(Value::from_bool(array_handle(array).len() == 0)));
+crate::rust_method::rust_method!(nat_rust_array_length, |_, array, _, _, _, _| Ok(Value::from_fixnum(array_handle(array).len() as i64)));
+crate::rust_method::rust_method!(nat_rust_array_self, |_, array, _, _, _, _| Ok(array));
+crate::rust_method::rust_method!(nat_rust_array_to_a, |env, array, _, _, _, ne| {
+    let array_class = crate::top_level_constant(env, c"Array", ne)?;
+    let class = crate::send_with_arguments(env, array, c"class", &[], ne)?;
+    if class.to_bits() == array_class.to_bits() {
+        return Ok(array);
+    }
+    let copy = array_handle(array).copy(ne)?;
+    Ok(Value::from_bits(copy.owner as u64))
+});

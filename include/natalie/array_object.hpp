@@ -119,24 +119,20 @@ public:
     ArrayStorage::Iterator end() noexcept { return m_vector.end(); }
 
     bool is_empty() { return m_vector.is_empty(); }
+    bool eql(Env *, Value);
 
     Value initialize(Env *, Optional<Value>, Optional<Value>, Block *);
 
-    Value add(Env *, Value);
     Value any(Env *, Args &&, Block *);
     Value cmp(Env *, Value);
-    Value clear(Env *);
     Value concat(Env *, Args &&);
     Value cycle(Env *, Optional<Value>, Block *);
     Value difference(Env *, Args &&);
-    bool eq(Env *, Value);
-    bool eql(Env *, Value);
     Value fetch(Env *, Value, Optional<Value>, Block *);
     Value fill(Env *, Optional<Value>, Optional<Value>, Optional<Value>, Block *);
     Value flatten(Env *, Optional<Value>);
     Value flatten_in_place(Env *, Optional<Value>);
     bool include(Env *, Value);
-    Value index(Env *, Optional<Value>, Block *);
     Value initialize_copy(Env *, Value);
     Value intersection(Env *, Value);
     Value intersection(Env *, Args &&);
@@ -147,9 +143,6 @@ public:
     Value pack(Env *, Value, Optional<Value>);
     Value ref(Env *, Value, Optional<Value> = {});
     Value refeq(Env *, Value, Value, Optional<Value> = {});
-    Value reverse(Env *);
-    Value reverse_in_place(Env *);
-    Value rindex(Env *, Optional<Value>, Block *);
     Value slice_in_place(Env *, Value, Optional<Value>);
     Value sort(Env *, Block *);
     Value sub(Env *, Value);
