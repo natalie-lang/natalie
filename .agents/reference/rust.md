@@ -205,12 +205,12 @@ Remaining C++ bindings (7) each wait on an object family move:
   the minicoro/pthread entry points and the stack bookkeeping the collector
   depends on.
 
-Core `src/*.rb` files call Rust through `__rust_call__` (`rust_call!`
-exports). The one remaining C++ inline use in `src/` is `process.rb`'s
-`__constant__` declarations: about 50 platform constants (`CLOCK_*`,
-`RLIMIT_*`, `PRIO_*`) whose values come from C headers with an `#ifdef`
-guard in the native sidecar. Moving them needs those values at build time
-without C++, for example a generated table compiled by the C toolchain.
+Core `src/*.rb` files call Rust only through `__rust_call__` (`rust_call!`
+exports); none use the C++ inline macros. Platform constants that come from
+C headers are collected by a plain C file compiled with the C toolchain
+(`src/process_constants.c`, a NULL-terminated table) and defined from Rust
+(`nat_rust_define_process_constants`). Use the same pattern for other
+`__constant__` users.
 The `lib/*.rb` extensions (`socket`, `openssl`, `zlib`, `ffi`, `yaml`, ...)
 still use the C++ macros and sidecars.
 
