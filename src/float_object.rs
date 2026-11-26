@@ -168,9 +168,8 @@ unsafe extern "C" fn nat_rust_format_float(
     unsafe { write_value_outcome(format_float(value, format, native_exception), payload) }
 }
 
-// Keep the ABI tags in sync with float_object.cpp.
 #[repr(u8)]
-#[allow(dead_code)]
+#[derive(Clone, Copy)]
 pub(crate) enum FloatOperation {
     Add,
     Subtract,
@@ -365,9 +364,8 @@ unsafe extern "C" fn nat_rust_compare_float(
     unsafe { write_value_outcome(compare_float(env, left, right, comparison, native_exception), payload) }
 }
 
-// Keep the ABI tags in sync with float_object.cpp.
 #[repr(u8)]
-#[allow(dead_code)]
+#[derive(Clone, Copy)]
 enum FloatUnary {
     Identity,
     Negate,
@@ -875,3 +873,100 @@ unsafe extern "C" fn nat_rust_float_rounding(
 ) -> Status {
     unsafe { write_value_outcome(float_rounding(env, receiver, precision, mode, native_exception), payload) }
 }
+
+extern "C" {
+    fn nat_rust_rounding_mode(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_rounding_precision(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+}
+
+fn float_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = call(&mut detail);
+    crate::read_value_outcome(status, detail)
+}
+
+fn float_binary(env: *mut c_void, float: Value, other: Value, operation: FloatOperation, ne: *mut c_void) -> RubyResult<Value> {
+    float_outcome(|payload| unsafe { nat_rust_float_arithmetic(env, float, other, operation, ne, payload) })
+}
+
+fn float_compare(env: *mut c_void, float: Value, other: Value, comparison: NumericComparison, ne: *mut c_void) -> RubyResult<Value> {
+    float_outcome(|payload| unsafe { nat_rust_compare_float(env, float, other, comparison, ne, payload) })
+}
+
+fn unary_method(env: *mut c_void, float: Value, operation: FloatUnary, ne: *mut c_void) -> RubyResult<Value> {
+    float_outcome(|payload| unsafe { nat_rust_float_unary(env, float, operation, ne, payload) })
+}
+
+fn precision_of(env: *mut c_void, args: &crate::rust_method::MethodArgs, ne: *mut c_void) -> RubyResult<c_int> {
+    if args.len() == 0 {
+        return Ok(0);
+    }
+    let mut detail = 0;
+    let status = unsafe { nat_rust_rounding_precision(env, args.get(0), ne, &mut detail) };
+    Ok(crate::read_outcome(status, detail)? as i64 as c_int)
+}
+
+fn directed(env: *mut c_void, float: Value, args: &crate::rust_method::MethodArgs, mode: DecimalRounding, ne: *mut c_void) -> RubyResult<Value> {
+    let precision = precision_of(env, args, ne)?;
+    float_outcome(|payload| unsafe { nat_rust_float_rounding(env, float, precision, mode, ne, payload) })
+}
+
+crate::rust_method::rust_method!(nat_rust_float_add, |env, f, args, _, _, ne| float_binary(env, f, args.get(0), FloatOperation::Add, ne));
+crate::rust_method::rust_method!(nat_rust_float_sub, |env, f, args, _, _, ne| float_binary(env, f, args.get(0), FloatOperation::Subtract, ne));
+crate::rust_method::rust_method!(nat_rust_float_mul, |env, f, args, _, _, ne| float_binary(env, f, args.get(0), FloatOperation::Multiply, ne));
+crate::rust_method::rust_method!(nat_rust_float_div, |env, f, args, _, _, ne| float_binary(env, f, args.get(0), FloatOperation::Divide, ne));
+crate::rust_method::rust_method!(nat_rust_float_mod, |env, f, args, _, _, ne| {
+    float_outcome(|payload| unsafe { nat_rust_float_modulo(env, f, args.get(0), false, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_float_divmod, |env, f, args, _, _, ne| {
+    float_outcome(|payload| unsafe { nat_rust_float_modulo(env, f, args.get(0), true, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_float_pow, |env, f, args, _, _, ne| {
+    float_outcome(|payload| unsafe { nat_rust_float_power(env, f, args.get(0), ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_float_coerce_method, |env, f, args, _, _, ne| {
+    float_outcome(|payload| unsafe { nat_rust_float_coerce(env, f, args.get(0), ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_float_eq, |env, f, args, _, _, ne| float_compare(env, f, args.get(0), NumericComparison::Equal, ne));
+crate::rust_method::rust_method!(nat_rust_float_eql, |env, f, args, _, _, ne| float_compare(env, f, args.get(0), NumericComparison::Eql, ne));
+crate::rust_method::rust_method!(nat_rust_float_cmp, |env, f, args, _, _, ne| float_compare(env, f, args.get(0), NumericComparison::Order, ne));
+crate::rust_method::rust_method!(nat_rust_float_lt, |env, f, args, _, _, ne| float_compare(env, f, args.get(0), NumericComparison::Less, ne));
+crate::rust_method::rust_method!(nat_rust_float_lte, |env, f, args, _, _, ne| float_compare(env, f, args.get(0), NumericComparison::LessOrEqual, ne));
+crate::rust_method::rust_method!(nat_rust_float_gt, |env, f, args, _, _, ne| float_compare(env, f, args.get(0), NumericComparison::Greater, ne));
+crate::rust_method::rust_method!(nat_rust_float_gte, |env, f, args, _, _, ne| float_compare(env, f, args.get(0), NumericComparison::GreaterOrEqual, ne));
+crate::rust_method::rust_method!(nat_rust_float_identity, |env, f, _, _, _, ne| unary_method(env, f, FloatUnary::Identity, ne));
+crate::rust_method::rust_method!(nat_rust_float_negate, |env, f, _, _, _, ne| unary_method(env, f, FloatUnary::Negate, ne));
+crate::rust_method::rust_method!(nat_rust_float_abs, |env, f, _, _, _, ne| unary_method(env, f, FloatUnary::Absolute, ne));
+crate::rust_method::rust_method!(nat_rust_float_arg, |env, f, _, _, _, ne| unary_method(env, f, FloatUnary::Argument, ne));
+crate::rust_method::rust_method!(nat_rust_float_next_float, |env, f, _, _, _, ne| unary_method(env, f, FloatUnary::Next, ne));
+crate::rust_method::rust_method!(nat_rust_float_prev_float, |env, f, _, _, _, ne| unary_method(env, f, FloatUnary::Previous, ne));
+crate::rust_method::rust_method!(nat_rust_float_finite_p, |env, f, _, _, _, ne| unary_method(env, f, FloatUnary::Finite, ne));
+crate::rust_method::rust_method!(nat_rust_float_infinite_p, |env, f, _, _, _, ne| unary_method(env, f, FloatUnary::Infinite, ne));
+crate::rust_method::rust_method!(nat_rust_float_nan_p, |env, f, _, _, _, ne| unary_method(env, f, FloatUnary::Nan, ne));
+crate::rust_method::rust_method!(nat_rust_float_negative_p, |env, f, _, _, _, ne| unary_method(env, f, FloatUnary::Negative, ne));
+crate::rust_method::rust_method!(nat_rust_float_positive_p, |env, f, _, _, _, ne| unary_method(env, f, FloatUnary::Positive, ne));
+crate::rust_method::rust_method!(nat_rust_float_zero_p, |env, f, _, _, _, ne| unary_method(env, f, FloatUnary::Zero, ne));
+crate::rust_method::rust_method!(nat_rust_float_to_i, |env, f, _, _, _, ne| unary_method(env, f, FloatUnary::ToInteger, ne));
+crate::rust_method::rust_method!(nat_rust_float_to_r, |env, f, _, _, _, ne| unary_method(env, f, FloatUnary::ToRational, ne));
+crate::rust_method::rust_method!(nat_rust_float_numerator, |env, f, _, _, _, ne| unary_method(env, f, FloatUnary::Numerator, ne));
+crate::rust_method::rust_method!(nat_rust_float_denominator, |env, f, _, _, _, ne| unary_method(env, f, FloatUnary::Denominator, ne));
+crate::rust_method::rust_method!(nat_rust_float_floor, |env, f, args, _, _, ne| directed(env, f, &args, DecimalRounding::Floor, ne));
+crate::rust_method::rust_method!(nat_rust_float_ceil, |env, f, args, _, _, ne| directed(env, f, &args, DecimalRounding::Ceil, ne));
+crate::rust_method::rust_method!(nat_rust_float_truncate, |env, f, args, _, _, ne| directed(env, f, &args, DecimalRounding::Truncate, ne));
+crate::rust_method::rust_method!(nat_rust_float_round, |env, f, args, keywords, _, ne| {
+    let precision = precision_of(env, &args, ne)?;
+    let half = keywords.get(0).unwrap_or(Value::NIL);
+    let mut detail = 0;
+    let status = unsafe { nat_rust_rounding_mode(env, half, ne, &mut detail) };
+    let mode = match crate::read_outcome(status, detail)? {
+        4 => DecimalRounding::HalfDown,
+        5 => DecimalRounding::HalfEven,
+        _ => DecimalRounding::HalfUp,
+    };
+    float_outcome(|payload| unsafe { nat_rust_float_rounding(env, f, precision, mode, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_float_to_s, |_, f, _, _, _, ne| {
+    let mut number = 0.0;
+    unsafe { nat_rust_read_float(f, &mut number) };
+    format_float(number, FloatFormat::Display, ne)
+});

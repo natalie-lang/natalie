@@ -32,6 +32,13 @@ Rust::DecimalRounding rounding_mode_from_value(Env *env, Optional<Value> value_a
     env->raise("ArgumentError", "invalid rounding mode: {}", value.to_s(env)->string());
 }
 
+extern "C" Rust::Status nat_rust_rounding_precision(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return static_cast<uint64_t>(static_cast<int64_t>(rounding_precision(env, nat_llvm_unpack(value))));
+    },
+        native_exception, payload);
+}
+
 extern "C" Rust::Status nat_rust_rounding_mode(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         return static_cast<uint64_t>(rounding_mode_from_value(env, nat_llvm_unpack(value)));

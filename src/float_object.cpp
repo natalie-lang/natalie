@@ -18,39 +18,6 @@ extern "C" Rust::Status nat_rust_float_from_decimal_integer(uint64_t quotient, i
         native_exception, payload);
 }
 
-static Rust::Status directed_float_rounding(Env *env, Value self, const Args &args, Rust::DecimalRounding mode, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 0, 1);
-        auto precision = rounding_precision(env, args.maybe_at(0));
-        return nat_rust_float_rounding(env, nat_llvm_pack(self), precision, mode, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status FloatObject::floor_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return directed_float_rounding(env, self, args, Rust::DecimalRounding::Floor, native_exception, payload);
-}
-
-Rust::Status FloatObject::ceil_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return directed_float_rounding(env, self, args, Rust::DecimalRounding::Ceil, native_exception, payload);
-}
-
-Rust::Status FloatObject::truncate_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return directed_float_rounding(env, self, args, Rust::DecimalRounding::Truncate, native_exception, payload);
-}
-
-Rust::Status FloatObject::round_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 0, 1, true);
-        auto *half_key = "half"_s;
-        args.check_keyword_args(env, {}, { half_key }, Args::KeywordRestType::None);
-        auto precision = rounding_precision(env, args.size(false) == 1 ? Optional<Value>(args[0]) : Optional<Value>());
-        auto mode = rounding_mode_from_value(env, args.keyword_arg(env, half_key));
-        return nat_rust_float_rounding(env, nat_llvm_pack(self), precision, mode, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
 Value FloatObject::floor(Env *env, Optional<Value> argument) {
     auto precision = rounding_precision(env, argument);
     std::exception_ptr native_exception;
@@ -156,24 +123,21 @@ static Value float_arithmetic(Env *env, Value left, Value right, FloatOperation 
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-#define NAT_DEFINE_FLOAT_ARITHMETIC_METHOD(name, operation)                                                                                                  \
-    Value FloatObject::name(Env *env, Value rhs) {                                                                                                           \
-        return float_arithmetic(env, this, rhs, FloatOperation::operation);                                                                                  \
-    }                                                                                                                                                        \
-    Rust::Status FloatObject::name##_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept { \
-        return Rust::capture_status([&] {                                                                                                                    \
-            args.ensure_argc_is(env, 1);                                                                                                                     \
-            return nat_rust_float_arithmetic(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), FloatOperation::operation, native_exception, payload);        \
-        },                                                                                                                                                   \
-            native_exception, payload);                                                                                                                      \
-    }
+Value FloatObject::add(Env *env, Value rhs) {
+    return float_arithmetic(env, this, rhs, FloatOperation::Add);
+}
 
-NAT_DEFINE_FLOAT_ARITHMETIC_METHOD(add, Add)
-NAT_DEFINE_FLOAT_ARITHMETIC_METHOD(sub, Subtract)
-NAT_DEFINE_FLOAT_ARITHMETIC_METHOD(mul, Multiply)
-NAT_DEFINE_FLOAT_ARITHMETIC_METHOD(div, Divide)
+Value FloatObject::sub(Env *env, Value rhs) {
+    return float_arithmetic(env, this, rhs, FloatOperation::Subtract);
+}
 
-#undef NAT_DEFINE_FLOAT_ARITHMETIC_METHOD
+Value FloatObject::mul(Env *env, Value rhs) {
+    return float_arithmetic(env, this, rhs, FloatOperation::Multiply);
+}
+
+Value FloatObject::div(Env *env, Value rhs) {
+    return float_arithmetic(env, this, rhs, FloatOperation::Divide);
+}
 
 extern "C" Rust::Status nat_rust_float_modulo(Env *, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
@@ -194,24 +158,7 @@ Value FloatObject::mod(Env *env, Value rhs) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-static Rust::Status float_modulo_checked(Env *env, Value self, Args &&args, bool with_quotient, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 1);
-        return nat_rust_float_modulo(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), with_quotient, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status FloatObject::mod_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return float_modulo_checked(env, self, std::move(args), false, native_exception, payload);
-}
-
-Rust::Status FloatObject::divmod_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return float_modulo_checked(env, self, std::move(args), true, native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_float_power(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
-extern "C" Rust::Status nat_rust_float_coerce(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 Value FloatObject::pow(Env *env, Value rhs) {
     std::exception_ptr native_exception;
@@ -220,79 +167,12 @@ Value FloatObject::pow(Env *env, Value rhs) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Rust::Status FloatObject::pow_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 1);
-        return nat_rust_float_power(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status FloatObject::coerce_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 1);
-        return nat_rust_float_coerce(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-// Keep these tags in sync with float_object.rs.
-enum class FloatUnary : uint8_t {
-    Identity,
-    Negate,
-    Absolute,
-    Argument,
-    Next,
-    Previous,
-    Finite,
-    Infinite,
-    Nan,
-    Negative,
-    Positive,
-    Zero,
-    ToInteger,
-    ToRational,
-    Numerator,
-    Denominator,
-};
-
-extern "C" Rust::Status nat_rust_float_unary(Env *, uint64_t, FloatUnary, std::exception_ptr *, uint64_t *) noexcept;
-
 extern "C" Rust::Status nat_rust_float_argument_pi(std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         return nat_llvm_pack(fetch_nested_const({ "Math"_s, "PI"_s }));
     },
         native_exception, payload);
 }
-
-#define NAT_DEFINE_FLOAT_UNARY_METHOD(name, operation)                                                                                                       \
-    Rust::Status FloatObject::name##_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept { \
-        return Rust::capture_status([&] {                                                                                                                    \
-            args.ensure_argc_is(env, 0);                                                                                                                     \
-            return nat_rust_float_unary(env, nat_llvm_pack(self), FloatUnary::operation, native_exception, payload);                                         \
-        },                                                                                                                                                   \
-            native_exception, payload);                                                                                                                      \
-    }
-
-NAT_DEFINE_FLOAT_UNARY_METHOD(to_f, Identity)
-NAT_DEFINE_FLOAT_UNARY_METHOD(uplus, Identity)
-NAT_DEFINE_FLOAT_UNARY_METHOD(uminus, Negate)
-NAT_DEFINE_FLOAT_UNARY_METHOD(abs, Absolute)
-NAT_DEFINE_FLOAT_UNARY_METHOD(arg, Argument)
-NAT_DEFINE_FLOAT_UNARY_METHOD(next_float, Next)
-NAT_DEFINE_FLOAT_UNARY_METHOD(prev_float, Previous)
-NAT_DEFINE_FLOAT_UNARY_METHOD(is_finite, Finite)
-NAT_DEFINE_FLOAT_UNARY_METHOD(is_infinite, Infinite)
-NAT_DEFINE_FLOAT_UNARY_METHOD(is_nan, Nan)
-NAT_DEFINE_FLOAT_UNARY_METHOD(is_negative, Negative)
-NAT_DEFINE_FLOAT_UNARY_METHOD(is_positive, Positive)
-NAT_DEFINE_FLOAT_UNARY_METHOD(is_zero, Zero)
-NAT_DEFINE_FLOAT_UNARY_METHOD(to_i, ToInteger)
-NAT_DEFINE_FLOAT_UNARY_METHOD(to_r, ToRational)
-NAT_DEFINE_FLOAT_UNARY_METHOD(numerator, Numerator)
-NAT_DEFINE_FLOAT_UNARY_METHOD(denominator, Denominator)
-
-#undef NAT_DEFINE_FLOAT_UNARY_METHOD
 
 extern "C" Rust::Status nat_rust_compare_float(Env *, uint64_t, uint64_t, Rust::NumericComparison, std::exception_ptr *, uint64_t *) noexcept;
 
@@ -341,24 +221,5 @@ bool FloatObject::eq(Env *env, Value other) {
 Value FloatObject::cmp(Env *env, Value other) {
     return compare_float(env, this, other, Rust::NumericComparison::Order);
 }
-
-#define NAT_DEFINE_FLOAT_COMPARISON_METHOD(name, comparison)                                                                                                 \
-    Rust::Status FloatObject::name##_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept { \
-        return Rust::capture_status([&] {                                                                                                                    \
-            args.ensure_argc_is(env, 1);                                                                                                                     \
-            return nat_rust_compare_float(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), Rust::NumericComparison::comparison, native_exception, payload); \
-        },                                                                                                                                                   \
-            native_exception, payload);                                                                                                                      \
-    }
-
-NAT_DEFINE_FLOAT_COMPARISON_METHOD(eq, Equal)
-NAT_DEFINE_FLOAT_COMPARISON_METHOD(eql, Eql)
-NAT_DEFINE_FLOAT_COMPARISON_METHOD(cmp, Order)
-NAT_DEFINE_FLOAT_COMPARISON_METHOD(lt, Less)
-NAT_DEFINE_FLOAT_COMPARISON_METHOD(lte, LessOrEqual)
-NAT_DEFINE_FLOAT_COMPARISON_METHOD(gt, Greater)
-NAT_DEFINE_FLOAT_COMPARISON_METHOD(gte, GreaterOrEqual)
-
-#undef NAT_DEFINE_FLOAT_COMPARISON_METHOD
 
 }
