@@ -1356,3 +1356,44 @@ crate::rust_method::rust_method!(nat_rust_kernel_extend, |env, receiver, args, _
 crate::rust_method::rust_method!(nat_rust_kernel_initialize_copy, |env, receiver, args, _, _, ne| {
     object_operation(env, receiver, &args, KernelObjectOperation::InitializeCopy, ne)
 });
+
+fn ivar_method(
+    env: *mut c_void, receiver: Value, args: &crate::rust_method::MethodArgs, operation: crate::instance_variables::IvarOperation,
+    ne: *mut c_void,
+) -> RubyResult<Value> {
+    let name = if args.len() > 0 { args.get(0) } else { Value::NIL };
+    let value = if args.len() > 1 { args.get(1) } else { Value::NIL };
+    kernel_outcome(|payload| unsafe { crate::instance_variables::nat_rust_reflect_ivar(env, receiver, name, value, operation, ne, payload) })
+}
+
+crate::rust_method::rust_method!(nat_rust_kernel_throw_method, |env, _, args, _, _, ne| {
+    let value = if args.len() > 1 { args.get(1) } else { Value::NIL };
+    kernel_outcome(|payload| unsafe { nat_rust_kernel_throw(env, args.get(0), value, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_kernel_raise_method, |env, _, args, _, _, ne| {
+    kernel_outcome(|payload| unsafe { nat_rust_kernel_raise(env, args.frame().cast_mut(), ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_kernel_dup, |env, receiver, _, _, _, ne| {
+    kernel_outcome(|payload| unsafe { crate::object::nat_rust_object_dup(env, receiver, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_kernel_send, |env, receiver, args, _, block, ne| {
+    kernel_outcome(|payload| unsafe { nat_rust_dynamic_send(env, receiver, args.frame().cast_mut(), block, false, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_kernel_public_send, |env, receiver, args, _, block, ne| {
+    kernel_outcome(|payload| unsafe { nat_rust_dynamic_send(env, receiver, args.frame().cast_mut(), block, true, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_kernel_ivar_defined_p, |env, receiver, args, _, _, ne| {
+    ivar_method(env, receiver, &args, crate::instance_variables::IvarOperation::Defined, ne)
+});
+crate::rust_method::rust_method!(nat_rust_kernel_ivar_get, |env, receiver, args, _, _, ne| {
+    ivar_method(env, receiver, &args, crate::instance_variables::IvarOperation::Get, ne)
+});
+crate::rust_method::rust_method!(nat_rust_kernel_ivar_set, |env, receiver, args, _, _, ne| {
+    ivar_method(env, receiver, &args, crate::instance_variables::IvarOperation::Set, ne)
+});
+crate::rust_method::rust_method!(nat_rust_kernel_ivars, |env, receiver, args, _, _, ne| {
+    ivar_method(env, receiver, &args, crate::instance_variables::IvarOperation::List, ne)
+});
+crate::rust_method::rust_method!(nat_rust_kernel_remove_ivar, |env, receiver, args, _, _, ne| {
+    ivar_method(env, receiver, &args, crate::instance_variables::IvarOperation::Remove, ne)
+});

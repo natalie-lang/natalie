@@ -157,6 +157,11 @@ frame-local globals (`$~`, `$_`) must hand the caller's frame to the shared
 implementation with `crate::env::caller_environment(env)`; sending the Ruby
 method from Rust would set them in the wrong frame (see `Symbol#start_with?`).
 
+`Kernel#respond_to?` and `respond_to_missing?` stay bound to their C++
+`_checked` functions because `value.cpp` compares a method's entry pointer
+against them to detect the default implementation; convert them together
+with that check.
+
 Binding conversion progress is tracked by counting `gen.rust_binding` lines
 against the remaining `gen.binding`/`static_binding_*` lines in
 `binding_gen.rb`. Classes whose storage still lives in C++ (Hash's key list,

@@ -19,6 +19,8 @@ public:
     static Value caller(Env *env, Optional<Value> start = {}, Optional<Value> length = {});
     static Value caller_locations(Env *env, Optional<Value> start = {}, Optional<Value> length = {});
     static Rust::Status catch_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status respond_to_missing_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+    static Rust::Status respond_to_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value cur_callee(Env *env);
     static Value Integer(Env *env, Value value, Optional<Value> base, Optional<Value> exception);
     static Value Integer(Env *env, Value value, nat_int_t base = 0, bool exception = true);
@@ -29,10 +31,8 @@ public:
     static Value global_variables(Env *env);
     static Value lambda(Env *env, Block *block);
     static Value proc(Env *env, Block *block);
-    static Rust::Status raise_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value spawn(Env *, Args &&);
     static Value this_method(Env *env);
-    static Rust::Status throw_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     // instance methods (mixed into Object)
 
@@ -51,13 +51,8 @@ public:
     static Value define_singleton_method(Env *env, Value self, Value name, Optional<Value> arg_block, Block *block);
     static Rust::Status define_singleton_method_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value dup(Env *env, Value self);
-    static Rust::Status dup_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value hash(Env *env, Value self);
     static Value inspect(Env *env, Value self);
-    static Rust::Status instance_variable_defined_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status instance_variable_get_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status instance_variable_set_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status instance_variables_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static bool is_a(Env *env, Value self, Value module);
     static bool is_frozen(Value self) { return self.is_frozen(); }
     static Value method(Env *env, Value self, Value name);
@@ -66,11 +61,6 @@ public:
     static Value private_methods(Env *env, Value self, Optional<Value> recur = {});
     static Value protected_methods(Env *env, Value self, Optional<Value> recur = {});
     static Value public_methods(Env *env, Value self, Optional<Value> recur = {});
-    static Rust::Status public_send_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status remove_instance_variable_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status respond_to_missing_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status respond_to_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status send_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value singleton_methods(Env *env, Value self, Optional<Value> recur);
 };
 

@@ -267,10 +267,6 @@ Value KernelModule::proc(Env *env, Block *block) {
 
 extern "C" Rust::Status nat_rust_kernel_raise(Env *, Args *, std::exception_ptr *, uint64_t *) noexcept;
 
-Rust::Status KernelModule::raise_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return nat_rust_kernel_raise(env, &args, native_exception, payload);
-}
-
 // Keep these tags in sync with kernel_module.rs.
 enum class RationalConversionError : uint8_t {
     NilArgument,
@@ -337,15 +333,6 @@ extern "C" Rust::Status nat_rust_create_uncaught_throw(Env *env, uint64_t tag, u
 
 extern "C" Rust::Status nat_rust_kernel_throw(Env *, uint64_t tag, uint64_t value, std::exception_ptr *, uint64_t *) noexcept;
 
-Rust::Status KernelModule::throw_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 1, 2);
-        auto value = args.at(1, Value::nil());
-        return nat_rust_kernel_throw(env, nat_llvm_pack(args[0]), nat_llvm_pack(value), native_exception, payload);
-    },
-        native_exception, payload);
-}
-
 // Keep these tags in sync with KernelObjectOperation in kernel_module.rs.
 enum class KernelObjectOperation : uint8_t {
     Class,
@@ -393,14 +380,6 @@ Value KernelModule::define_singleton_method(Env *env, Value self, Value name, Op
 }
 
 extern "C" Rust::Status nat_rust_object_dup(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
-
-Rust::Status KernelModule::dup_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 0);
-        return nat_rust_object_dup(env, nat_llvm_pack(self), native_exception, payload);
-    },
-        native_exception, payload);
-}
 
 Value KernelModule::dup(Env *env, Value self) {
     std::exception_ptr native_exception;
@@ -458,39 +437,6 @@ extern "C" Rust::Status nat_rust_check_ivar_mutable(Env *env, uint64_t receiver,
 }
 
 extern "C" Rust::Status nat_rust_reflect_ivar(Env *, uint64_t receiver, uint64_t name, uint64_t value, IvarOperation, std::exception_ptr *, uint64_t *) noexcept;
-
-template <IvarOperation Operation>
-static Rust::Status reflect_ivar(Env *env, Value self, Args &args, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        constexpr size_t argc = Operation == IvarOperation::List ? 0 : Operation == IvarOperation::Set ? 2
-                                                                                                       : 1;
-        args.ensure_argc_is(env, argc);
-        auto name = argc > 0 ? nat_llvm_pack(args[0]) : NIL_VALUE;
-        auto value = argc > 1 ? nat_llvm_pack(args[1]) : NIL_VALUE;
-        return nat_rust_reflect_ivar(env, nat_llvm_pack(self), name, value, Operation, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status KernelModule::instance_variable_defined_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return reflect_ivar<IvarOperation::Defined>(env, self, args, native_exception, payload);
-}
-
-Rust::Status KernelModule::instance_variable_get_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return reflect_ivar<IvarOperation::Get>(env, self, args, native_exception, payload);
-}
-
-Rust::Status KernelModule::instance_variable_set_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return reflect_ivar<IvarOperation::Set>(env, self, args, native_exception, payload);
-}
-
-Rust::Status KernelModule::instance_variables_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return reflect_ivar<IvarOperation::List>(env, self, args, native_exception, payload);
-}
-
-Rust::Status KernelModule::remove_instance_variable_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return reflect_ivar<IvarOperation::Remove>(env, self, args, native_exception, payload);
-}
 
 bool KernelModule::is_a(Env *env, Value self, Value module) {
     if (!module.is_module())
@@ -611,32 +557,7 @@ extern "C" Rust::Status nat_rust_take_send_name(Env *env, Args *args, std::excep
 
 extern "C" Rust::Status nat_rust_dynamic_send(Env *, uint64_t receiver, Args *, Block *, bool public_only, std::exception_ptr *, uint64_t *) noexcept;
 
-Rust::Status KernelModule::public_send_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return nat_rust_dynamic_send(env, nat_llvm_pack(self), &args, block, true, native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_respond_to(Env *, uint64_t receiver, uint64_t name, bool include_all, std::exception_ptr *, uint64_t *) noexcept;
-
-Rust::Status KernelModule::respond_to_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 1, 2);
-        auto include_all = args.at(1, Value::False()).is_truthy();
-        return nat_rust_respond_to(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), include_all, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status KernelModule::respond_to_missing_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        args.ensure_argc_is(env, 2);
-        return nat_llvm_pack(Value::False());
-    },
-        native_exception, payload);
-}
-
-Rust::Status KernelModule::send_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return nat_rust_dynamic_send(env, nat_llvm_pack(self), &args, block, false, native_exception, payload);
-}
 
 Value KernelModule::singleton_methods(Env *env, Value self, Optional<Value> recur_val) {
     bool recur = recur_val ? recur_val->is_truthy() : true;
@@ -656,6 +577,23 @@ Value KernelModule::singleton_methods(Env *env, Value self, Optional<Value> recu
         klass = klass->chain_super();
     } while (klass && (klass->is_singleton() || klass->is_iclass()));
     return result;
+}
+
+Rust::Status KernelModule::respond_to_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        args.ensure_argc_between(env, 1, 2);
+        auto include_all = args.at(1, Value::False()).is_truthy();
+        return nat_rust_respond_to(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), include_all, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+Rust::Status KernelModule::respond_to_missing_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        args.ensure_argc_is(env, 2);
+        return nat_llvm_pack(Value::False());
+    },
+        native_exception, payload);
 }
 
 }
