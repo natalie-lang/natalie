@@ -1,13 +1,7 @@
 #pragma once
 
-#include "natalie/class_object.hpp"
 #include "natalie/forward.hpp"
-#include "natalie/global_env.hpp"
-#include "natalie/macros.hpp"
-#include "natalie/object.hpp"
-#include "natalie/symbol_object.hpp"
-
-#include <atomic>
+#include "natalie/value.hpp"
 
 #ifdef fileno
 #undef fileno
@@ -15,173 +9,18 @@
 
 namespace Natalie {
 
-// Keep this layout in sync with IoState in io_object.rs.
-struct IoState {
-    EncodingObject *external_encoding { nullptr };
-    EncodingObject *internal_encoding { nullptr };
-    StringObject *path { nullptr };
-    StringObject *read_buffer { nullptr };
-    FILE *fileptr { nullptr };
-    int fmode { 0 };
-    int fileno { -1 };
-    int pid { -1 };
-    int lineno { 0 };
-    std::atomic<bool> closed { false };
-    bool autoclose { true };
+// IO and File objects are laid out by src/io_object.rs. These wrap its entry
+// points.
+
+enum IoFMode : int {
+    FMODE_READABLE = 0x1,
+    FMODE_WRITABLE = 0x2,
+    FMODE_SYNC = 0x4,
 };
 
-// Bytes read ahead of the caller, kept in a binary String so Ruby and Rust
-// can reach them through IoState.
-class IoReadBuffer {
-public:
-    explicit IoReadBuffer(StringObject *&string)
-        : m_string { string } { }
+Value io_new_standard_stream(int fileno, int fmode);
+int io_fileno(Value io);
+void build_io_constants(ClassObject *klass);
+void build_file_constants(ModuleObject *file_constants);
 
-    bool is_empty() const { return size() == 0; }
-    size_t size() const { return m_string ? m_string->bytesize() : 0; }
-    const char *c_str() const { return m_string ? m_string->c_str() : ""; }
-    ssize_t find(const String &needle) const { return m_string ? m_string->string().find(needle) : -1; }
-    String copy() const { return String(c_str(), size()); }
-
-    void clear() {
-        if (m_string) m_string->set_str("", 0);
-    }
-
-    void assign(const String &bytes) {
-        String copy = bytes;
-        store(std::move(copy));
-    }
-
-    void consume(size_t count) {
-        store(String(c_str() + count, size() - count));
-    }
-
-    void prepend(const String &bytes) {
-        String combined = bytes;
-        combined.append(c_str(), size());
-        store(std::move(combined));
-    }
-
-    void prepend_char(char c) { prepend(String(1, c)); }
-
-    String take() {
-        auto bytes = copy();
-        clear();
-        return bytes;
-    }
-
-private:
-    void store(String &&bytes) {
-        if (!m_string)
-            m_string = StringObject::create("", Encoding::ASCII_8BIT);
-        m_string->set_str(std::move(bytes));
-    }
-
-    StringObject *&m_string;
-};
-
-class IoObject : public Object {
-    friend struct ObjectLayout;
-
-public:
-    static IoObject *create() {
-        return new IoObject();
-    }
-
-    static IoObject *create(ClassObject *klass) {
-        return new IoObject(klass);
-    }
-
-    static IoObject *create(Type type, ClassObject *klass) {
-        return new IoObject(type, klass);
-    }
-
-    static IoObject *create(int fileno, int fmode) {
-        return new IoObject(fileno, fmode);
-    }
-
-    ~IoObject() {
-        if (m_state.fileno == STDIN_FILENO || m_state.fileno == STDOUT_FILENO || m_state.fileno == STDERR_FILENO)
-            return;
-        if (m_state.autoclose && !m_state.closed && m_state.fileno != -1) {
-            ::close(m_state.fileno);
-            m_state.closed = true;
-            m_state.fileno = -1;
-        }
-    }
-
-    void visit_children(Visitor &visitor) const {
-        Object::visit_children(visitor);
-        visitor.visit(m_state.external_encoding);
-        visitor.visit(m_state.internal_encoding);
-        visitor.visit(m_state.path);
-        visitor.visit(m_state.read_buffer);
-    }
-
-    Value autoclose(Env *, Value);
-    Value initialize(Env *, Args &&, Block * = nullptr);
-    Value binmode(Env *);
-    Value close(Env *);
-    int fileno() const;
-    int fileno(Env *) const;
-    bool is_closed() const { return m_state.closed; }
-    IoState *state() { return &m_state; }
-    void adopt_class(Object *other) { set_klass(other->klass()); }
-    IoReadBuffer read_buffer() { return IoReadBuffer { m_state.read_buffer }; }
-    Value set_close_on_exec(Env *, Value);
-    Value set_encoding(Env *, Optional<EncodingObject *>, Optional<EncodingObject *>);
-    Value set_encoding(Env *, Optional<Value>, Optional<Value> = {});
-    void set_fileno(int fileno) { m_state.fileno = fileno; }
-
-    enum FMode : int {
-        FMODE_READABLE = 0x1,
-        FMODE_WRITABLE = 0x2,
-        FMODE_SYNC = 0x4,
-    };
-    void set_nonblock(Env *, bool) const;
-    void select_read(Env *env) const;
-    IoObject *to_io(Env *);
-    static Value try_convert(Env *, Value);
-
-    void set_path(StringObject *path) { m_state.path = path; }
-    void set_path(String path) { m_state.path = StringObject::create(path); }
-
-    static void build_constants(Env *env, ClassObject *klass);
-
-    TM::String dbg_inspect(int indent = 0) const {
-        return TM::String::format("<IoObject {h} fileno={}>", this, m_state.fileno);
-    }
-
-protected:
-    IoObject()
-        : Object { Object::Type::Io, GlobalEnv::the()->Object()->const_fetch("IO"_s).as_class() } { }
-
-    IoObject(ClassObject *klass)
-        : Object { Object::Type::Io, klass } { }
-
-    IoObject(Type type, ClassObject *klass)
-        : Object { type, klass } { }
-
-    IoObject(int fileno, int fmode)
-        : Object { Object::Type::Io, GlobalEnv::the()->Object()->const_fetch("IO"_s).as_class() } {
-        set_fileno(fileno);
-        set_fmode(fmode);
-    }
-
-    void raise_if_closed(Env *) const;
-
-    static int fmode_from_oflags(int oflags);
-    void set_fmode(int fmode) { m_state.fmode = fmode; }
-
-private:
-    bool fmode_readable() const { return (m_state.fmode & FMODE_READABLE) != 0; }
-    bool fmode_writable() const { return (m_state.fmode & FMODE_WRITABLE) != 0; }
-    bool fmode_sync() const { return (m_state.fmode & FMODE_SYNC) != 0; }
-
-    static const nat_int_t WAIT_READABLE = 1;
-    static const nat_int_t WAIT_PRIORITY = 2;
-    static const nat_int_t WAIT_WRITABLE = 4;
-
-    IoState m_state;
-};
 }

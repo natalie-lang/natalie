@@ -9,7 +9,7 @@ namespace ioutil {
     // execute #to_path.  Otherwise if it has #to_str, then
     // execute #to_str.  Make sure the path or to_path result is a String
     // before continuing.
-    // This is common to many functions in FileObject and Dir
+    // This is common to many functions in File and Dir
     StringObject *convert_using_to_path(Env *env, Value path) {
         if (!path.is_string() && path.respond_to(env, "to_path"_s))
             path = path.send(env, "to_path"_s);
@@ -23,7 +23,7 @@ namespace ioutil {
     // accepts path or string like object for stat
     int object_stat(Env *env, Value io, struct stat *sb) {
         if (io.is_io() || io.respond_to(env, "to_io"_s)) {
-            auto file_desc = io.to_io(env)->fileno();
+            auto file_desc = io_fileno(io.to_io(env));
             return ::fstat(file_desc, sb);
         }
 

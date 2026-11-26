@@ -393,6 +393,7 @@ pub(crate) enum BuiltinClass {
     Object,
     Float,
     Regexp,
+    Io,
 }
 
 // Every object's header follows the Cell fields; object.cpp checks the
@@ -1094,6 +1095,15 @@ pub(crate) fn object_header(object: *const c_void) -> *mut ObjectData {
     object_data(object).cast_mut()
 }
 
+/// Gives `object` the class of `source`, as IO#reopen does.
+///
+/// # Safety
+///
+/// Both objects must be live.
+pub(crate) unsafe fn adopt_class(object: Value, source: Value) {
+    unsafe { (*object_header(object.to_bits() as *const c_void)).klass = (*object_header(source.to_bits() as *const c_void)).klass };
+}
+
 // Objects whose layout Rust owns: an object header followed by a payload.
 // cell_dispatch.cpp traces and destroys the header and calls these for the
 // payload of the types it lists in has_rust_payload().
@@ -1122,6 +1132,7 @@ unsafe extern "C" fn nat_rust_trace_object_payload(
         MATCH_DATA => unsafe { crate::match_data_object::trace_payload(object, visitor, native_exception, payload) },
         PROC => unsafe { crate::proc_object::trace_payload(object, visitor, native_exception, payload) },
         REGEXP => unsafe { crate::regexp_object::trace_payload(object, visitor, native_exception, payload) },
+        IO | FILE => unsafe { crate::io_object::trace_payload(object, visitor, native_exception, payload) },
         ARITHMETIC_SEQUENCE => unsafe { crate::arithmetic_sequence_object::trace_payload(object, visitor, native_exception, payload) },
         BINDING => unsafe { crate::env::trace_binding_payload(object, visitor, native_exception, payload) },
         _ => Status::Ok,
@@ -1140,6 +1151,7 @@ unsafe extern "C" fn nat_rust_drop_object_payload(object: *mut c_void) {
         DIR => unsafe { crate::dir_object::drop_payload(object) },
         MATCH_DATA => unsafe { crate::match_data_object::drop_payload(object) },
         REGEXP => unsafe { crate::regexp_object::drop_payload(object) },
+        IO | FILE => unsafe { crate::io_object::drop_payload(object) },
         crate::void_p_object::VOID_P => unsafe { crate::void_p_object::drop_payload(object) },
         _ => {}
     }

@@ -177,7 +177,7 @@ Env *build_top_env() {
     ClassObject *IO = Object->subclass(env, "IO", Object::Type::Io);
     Object->const_set("IO"_s, IO);
     IO->include_once(env, Enumerable);
-    IoObject::build_constants(env, IO);
+    build_io_constants(IO);
 
     ClassObject *IOBuffer = IO->subclass(env, "Buffer", Object::Type::IoBuffer);
     IO->const_set("Buffer"_s, IOBuffer);
@@ -267,7 +267,7 @@ Env *build_top_env() {
 
     // Build File Constants after Encodings are defined since some
     // strings depend on the encoding.
-    FileObject::build_constants(env, FileConstants);
+    build_file_constants(FileConstants);
 
     // include File::Constants module in File and IO
     File->include_once(env, FileConstants);
@@ -278,18 +278,18 @@ Env *build_top_env() {
     auto main_obj = Object::create();
     GlobalEnv::the()->set_main_obj(main_obj);
 
-    Value _stdin = IoObject::create(STDIN_FILENO, IoObject::FMODE_READABLE);
+    Value _stdin = io_new_standard_stream(STDIN_FILENO, FMODE_READABLE);
     env->global_set("$stdin"_s, _stdin);
     Object->const_set("STDIN"_s, _stdin);
 
-    Value _stdout = IoObject::create(STDOUT_FILENO, IoObject::FMODE_WRITABLE);
+    Value _stdout = io_new_standard_stream(STDOUT_FILENO, FMODE_WRITABLE);
     env->global_set("$stdout"_s, _stdout);
     GlobalEnv::the()->global_set_write_hook(env, "$stdout"_s, Rust::WriteGlobalHook::Stdout);
     env->global_alias("$>"_s, "$stdout"_s);
     Object->const_set("STDOUT"_s, _stdout);
 
     // stderr is unbuffered
-    Value _stderr = IoObject::create(STDERR_FILENO, IoObject::FMODE_WRITABLE | IoObject::FMODE_SYNC);
+    Value _stderr = io_new_standard_stream(STDERR_FILENO, FMODE_WRITABLE | FMODE_SYNC);
     env->global_set("$stderr"_s, _stderr);
     Object->const_set("STDERR"_s, _stderr);
 

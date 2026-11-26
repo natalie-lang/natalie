@@ -18,18 +18,6 @@
 
 namespace Natalie {
 
-extern "C" Rust::Status nat_rust_file_initialize(Env *, uint64_t, const Args *, const Rust::Keyword *, Block *, std::exception_ptr *, uint64_t *) noexcept;
-
-Value FileObject::initialize(Env *env, Args &&args, Block *block) {
-    auto kwargs = args.pop_keyword_hash();
-    const Rust::Keyword keywords[] = { Rust::Keyword { nat_llvm_pack(kwargs ? Value(kwargs) : Value::nil()), kwargs != nullptr } };
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_file_initialize(env, nat_llvm_pack(this), &args, keywords, block, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    return this;
-}
-
 // Returns HOME or the passwd entry for the current user when the name is
 // empty. The result stays valid until the next passwd lookup.
 extern "C" const char *nat_rust_home_directory(const char *user, size_t length, bool *found) noexcept {
@@ -49,15 +37,6 @@ extern "C" const char *nat_rust_home_directory(const char *user, size_t length, 
     return pw->pw_dir;
 }
 
-extern "C" Rust::Status nat_rust_file_expand_path_operation(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
-
-Value FileObject::expand_path(Env *env, Value path, Optional<Value> dir_arg) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_file_expand_path_operation(env, nat_llvm_pack(path), nat_llvm_pack(dir_arg.value_or(Value::nil())), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 // MRI defines these constants differently than the OS does in fnmatch.h
 #define FNM_NOESCAPE 0x01
 #define FNM_PATHNAME 0x02
@@ -67,7 +46,7 @@ Value FileObject::expand_path(Env *env, Value path, Optional<Value> dir_arg) {
 #define FNM_SYSCASE 0
 #define FNM_SHORTNAME 0
 
-void FileObject::build_constants(Env *env, ModuleObject *fcmodule) {
+void build_file_constants(ModuleObject *fcmodule) {
     fcmodule->const_set("APPEND"_s, Value::integer(O_APPEND));
     fcmodule->const_set("RDONLY"_s, Value::integer(O_RDONLY));
     fcmodule->const_set("WRONLY"_s, Value::integer(O_WRONLY));

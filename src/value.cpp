@@ -146,6 +146,7 @@ enum class BuiltinClass : uint32_t {
     Object,
     Float,
     Regexp,
+    Io,
 };
 
 extern "C" ClassObject *nat_rust_builtin_class(BuiltinClass type) noexcept {
@@ -167,6 +168,8 @@ extern "C" ClassObject *nat_rust_builtin_class(BuiltinClass type) noexcept {
         return global->Binding();
     case BuiltinClass::FileStat:
         return global->Object()->const_fetch("File"_s).as_class()->const_fetch("Stat"_s).as_class();
+    case BuiltinClass::Io:
+        return global->Object()->const_fetch("IO"_s).as_class();
     case BuiltinClass::Regexp:
         return global->Regexp();
     case BuiltinClass::Float:
@@ -415,16 +418,6 @@ HashObject *Value::as_hash() const {
     return reinterpret_cast<HashObject *>(m_value);
 }
 
-IoObject *Value::as_io() const {
-    assert(is_io());
-    return reinterpret_cast<IoObject *>(m_value);
-}
-
-FileObject *Value::as_file() const {
-    assert(is_file());
-    return reinterpret_cast<FileObject *>(m_value);
-}
-
 extern "C" const void *nat_rust_range_bounds(uint64_t) noexcept;
 extern "C" uint64_t nat_rust_read_range_begin(const void *) noexcept;
 extern "C" uint64_t nat_rust_read_range_end(const void *) noexcept;
@@ -565,8 +558,8 @@ HashObject *Value::to_hash(Env *env) {
     return coerce_value(env, *this, ValueConversion::Hash).as_hash();
 }
 
-IoObject *Value::to_io(Env *env) {
-    return coerce_value(env, *this, ValueConversion::Io).as_io();
+Value Value::to_io(Env *env) {
+    return coerce_value(env, *this, ValueConversion::Io);
 }
 
 Integer Value::to_int(Env *env) {

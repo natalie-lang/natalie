@@ -172,9 +172,7 @@ public:
     EncodingObject *as_encoding() const;
     ExceptionObject *as_exception() const;
     FiberObject *as_fiber() const;
-    FileObject *as_file() const;
     HashObject *as_hash() const;
-    IoObject *as_io() const;
     ModuleObject *as_module() const;
     Value range_begin() const;
     Value range_end() const;
@@ -194,7 +192,7 @@ public:
     ArrayObject *to_ary(Env *env);
     Value to_f(Env *env);
     HashObject *to_hash(Env *env);
-    IoObject *to_io(Env *env);
+    Value to_io(Env *env);
     Integer to_int(Env *env);
     StringObject *to_s(Env *env);
 

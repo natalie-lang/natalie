@@ -44,7 +44,8 @@ const O_NONBLOCK: c_int = 0x4;
 #[cfg(not(target_os = "macos"))]
 const O_NONBLOCK: c_int = 0x800;
 
-// Keep this layout in sync with IoState in io_object.hpp.
+// An IO or File is an object header followed by its IoState. Rust lays the
+// object out itself; there's no C++ class.
 #[repr(C)]
 pub(crate) struct IoState {
     external_encoding: *mut c_void,
@@ -56,7 +57,6 @@ pub(crate) struct IoState {
     fileno: c_int,
     pid: c_int,
     lineno: c_int,
-    // A std::atomic<bool> in C++, which has the same layout.
     closed: bool,
     autoclose: bool,
 }
@@ -76,7 +76,6 @@ extern "C" {
     #[cfg_attr(target_os = "macos", link_name = "__error")]
     #[cfg_attr(not(target_os = "macos"), link_name = "__errno_location")]
     fn errno_location() -> *mut c_int;
-    fn nat_rust_io_read_buffer(io: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn read(fd: c_int, buffer: *mut c_void, count: usize) -> isize;
     fn lseek(fd: c_int, offset: i64, whence: c_int) -> i64;
     fn close(fd: c_int) -> c_int;
@@ -88,7 +87,6 @@ extern "C" {
     fn dup(fd: c_int) -> c_int;
     fn dup2(fd: c_int, target: c_int) -> c_int;
     fn open(path: *const c_char, flags: c_int, ...) -> c_int;
-    fn nat_rust_io_adopt_class(io: Value, other: Value);
     fn pipe(descriptors: *mut c_int) -> c_int;
     fn nat_rust_env_warn_message(env: *mut c_void, message: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_io_open_process(
@@ -96,7 +94,7 @@ extern "C" {
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_thread_wake_all();
-    fn nat_rust_io_close_process(env: *mut c_void, io: Value, result: *mut c_int, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_io_close_process(env: *mut c_void, fileptr: *mut c_void, pid: c_int, result: *mut c_int, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_io_set_string_bytes(string: Value, bytes: *const u8, length: usize);
 }
 
@@ -514,9 +512,11 @@ fn write_failed(env: *mut c_void, receiver: Value, code: c_int, ne: *mut c_void)
 }
 
 fn pending_buffer(receiver: Value, ne: *mut c_void) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_io_read_buffer(receiver, ne, &mut detail) };
-    crate::read_value_outcome(status, detail)
+    if state_of(receiver).read_buffer.is_null() {
+        let buffer = string_from_bytes(b"".as_ptr(), 0, unsafe { crate::string_object::nat_rust_binary_encoding() }, ne)?;
+        state_of(receiver).read_buffer = buffer.to_bits() as *mut c_void;
+    }
+    Ok(Value::from_bits(state_of(receiver).read_buffer as u64))
 }
 
 fn pending_is_empty(receiver: Value) -> bool {
@@ -1344,7 +1344,7 @@ fn close_io(env: *mut c_void, receiver: Value, ne: Ne) -> RubyResult<Value> {
     let result = if !state.fileptr.is_null() && state.pid > 0 {
         let mut detail = 0;
         let mut result: c_int = 0;
-        let status = unsafe { nat_rust_io_close_process(env, receiver, &mut result, ne, &mut detail) };
+        let status = unsafe { nat_rust_io_close_process(env, state.fileptr, state.pid, &mut result, ne, &mut detail) };
         crate::read_outcome(status, detail)?;
         result
     } else {
@@ -2200,7 +2200,7 @@ fn reopen_io(env: *mut c_void, receiver: Value, other: Value, ne: Ne) -> RubyRes
         }
     }
     state_of(receiver).fmode = state_of(other).fmode;
-    unsafe { nat_rust_io_adopt_class(receiver, other) };
+    unsafe { crate::object::adopt_class(receiver, other) };
     if !state_of(other).path.is_null() {
         state_of(receiver).path = state_of(other).path;
     }
@@ -2247,7 +2247,100 @@ pub(crate) fn set_descriptor(receiver: Value, fd: c_int, path: Option<Value>) {
     }
 }
 
-// object_layout.cpp checks this offset.
+const IO_STATE_OFFSET: usize = 48;
+const IO_SIZE: usize = IO_STATE_OFFSET + core::mem::size_of::<IoState>();
+
 unsafe fn io_state(io: Value) -> *mut IoState {
-    (io.to_bits() as *const u8).wrapping_add(48) as *mut IoState
+    (io.to_bits() as *const u8).wrapping_add(IO_STATE_OFFSET) as *mut IoState
+}
+
+fn allocate_io(klass: *mut c_void, kind: c_int, fileno: c_int, fmode: c_int, ne: *mut c_void) -> RubyResult<Value> {
+    let cell = crate::object::allocate_object(klass, kind, IO_SIZE, ne)?;
+    let io = Value::from_bits(cell as u64);
+    let state = IoState {
+        external_encoding: core::ptr::null_mut(),
+        internal_encoding: core::ptr::null_mut(),
+        path: core::ptr::null_mut(),
+        read_buffer: core::ptr::null_mut(),
+        fileptr: core::ptr::null_mut(),
+        fmode,
+        fileno,
+        pid: -1,
+        lineno: 0,
+        closed: false,
+        autoclose: true,
+    };
+    unsafe { io_state(io).write(state) };
+    Ok(io)
+}
+
+/// IO.allocate.
+///
+/// # Safety
+///
+/// `klass` must be a live class and the outcome slots writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_construct_io(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { crate::write_value_outcome(allocate_io(klass.to_bits() as *mut c_void, crate::object::IO, -1, 0, native_exception), payload) }
+}
+
+/// File.allocate.
+///
+/// # Safety
+///
+/// `klass` must be a live class and the outcome slots writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_construct_file(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { crate::write_value_outcome(allocate_io(klass.to_bits() as *mut c_void, crate::object::FILE, -1, 0, native_exception), payload) }
+}
+
+/// An IO for a standard stream, for startup.
+#[no_mangle]
+extern "C" fn nat_rust_new_standard_io(fileno: c_int, fmode: c_int) -> Value {
+    extern "C" {
+        fn abort() -> !;
+    }
+    let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Io) };
+    match allocate_io(klass, crate::object::IO, fileno, fmode, core::ptr::null_mut()) {
+        Ok(io) => io,
+        Err(_) => unsafe { abort() },
+    }
+}
+
+/// The descriptor of an IO, for native callers.
+///
+/// # Safety
+///
+/// `io` must be a live IO or File.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_io_descriptor(io: Value) -> c_int {
+    state_of(io).fileno
+}
+
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let state = state_of(Value::from_bits(object as u64));
+    let children = [state.external_encoding, state.internal_encoding, state.path, state.read_buffer];
+    let mut index = 0;
+    while let Some(&child) = children.get(index) {
+        let status = unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(child as u64), native_exception, payload) };
+        if !matches!(status, Status::Ok) {
+            return status;
+        }
+        index = index.wrapping_add(1);
+    }
+    Status::Ok
+}
+
+// Closes the descriptor of a collected IO unless it's a standard stream or
+// autoclose is off.
+pub(crate) unsafe fn drop_payload(object: *mut c_void) {
+    let state = state_of(Value::from_bits(object as u64));
+    if state.fileno >= 0 && state.fileno <= STDERR_FILENO {
+        return;
+    }
+    if state.autoclose && !state.closed && state.fileno != -1 {
+        unsafe { close(state.fileno) };
+        state.closed = true;
+        state.fileno = -1;
+    }
 }
