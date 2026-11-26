@@ -10,20 +10,85 @@
 
 namespace Natalie {
 
-ArrayObject::ArrayObject(std::initializer_list<Value> list)
-    : ArrayObject {} {
-    m_vector.set_capacity(list.size());
+extern "C" Rust::Status nat_rust_allocate_array(uint64_t, size_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" void nat_rust_copy_object_header(void *, const void *) noexcept;
+
+ArrayObject *ArrayObject::allocate(ClassObject *klass, size_t capacity) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_allocate_array(nat_llvm_pack(klass), capacity, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_array();
+}
+
+ArrayObject *ArrayObject::create() {
+    return allocate(GlobalEnv::the()->Array(), 10);
+}
+
+ArrayObject *ArrayObject::create(ClassObject *klass) {
+    return allocate(klass, 10);
+}
+
+ArrayObject *ArrayObject::create(size_t initial_capacity) {
+    return allocate(GlobalEnv::the()->Array(), initial_capacity);
+}
+
+ArrayObject *ArrayObject::create(std::initializer_list<Value> list) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    auto *array = allocate(GlobalEnv::the()->Array(), list.size());
     for (auto v : list) {
         NAT_GC_GUARD_VALUE(v);
-        m_vector.push(v);
+        array->storage().push(v);
     }
+    return array;
+}
+
+ArrayObject *ArrayObject::create(const ArrayObject &other) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    auto *array = allocate(other.klass(), 0);
+    nat_rust_copy_object_header(array, &other);
+    array->storage().concat(other.storage());
+    return array;
+}
+
+ArrayObject *ArrayObject::create(size_t argc, const Value *args) {
+    return create(argc, args, GlobalEnv::the()->Array());
+}
+
+ArrayObject *ArrayObject::create(size_t argc, const Value *args, ClassObject *klass) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    auto *array = allocate(klass, argc);
+    for (size_t i = 0; i < argc; i++)
+        array->storage().push(args[i]);
+    return array;
+}
+
+ArrayObject *ArrayObject::create(const Vector<Value> &other) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    auto *array = allocate(GlobalEnv::the()->Array(), other.size());
+    for (auto value : other)
+        array->storage().push(value);
+    return array;
+}
+
+ArrayObject *ArrayObject::create(const ArrayStorage &other) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    auto *array = allocate(GlobalEnv::the()->Array(), other.size());
+    array->storage().concat(other);
+    return array;
+}
+
+ArrayObject *ArrayObject::create(ArrayStorage &&other) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    auto *array = allocate(GlobalEnv::the()->Array(), 0);
+    array->storage() = std::move(other);
+    return array;
 }
 
 ArrayObject *ArrayObject::to_a() {
     if (klass() == GlobalEnv::the()->Array()) {
         return this;
     } else {
-        return ArrayObject::create(m_vector);
+        return ArrayObject::create(storage());
     }
 }
 
@@ -31,25 +96,25 @@ void ArrayObject::push(Value val) {
     NAT_GC_GUARD_VALUE(val);
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
-    m_vector.push(val);
+    storage().push(val);
 }
 
 void ArrayObject::set(size_t index, Value value) {
     NAT_GC_GUARD_VALUE(value);
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
-    if (index == m_vector.size()) {
-        m_vector.push(value);
+    if (index == storage().size()) {
+        storage().push(value);
         return;
     }
 
-    if (index > m_vector.size()) {
-        m_vector.set_size(index, Value::nil());
-        m_vector.push(value);
+    if (index > storage().size()) {
+        storage().set_size(index, Value::nil());
+        storage().push(value);
         return;
     }
 
-    m_vector[index] = value;
+    storage()[index] = value;
 }
 
 String ArrayObject::dbg_inspect(int indent) const {

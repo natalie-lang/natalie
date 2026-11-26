@@ -88,14 +88,6 @@ void ArrayStorage::concat_slice(const ArrayStorage &other, size_t start, size_t 
     nat_rust_array_storage_append(this, &other, start, count);
 }
 
-void ArrayObject::visit_children(Visitor &visitor) const {
-    Object::visit_children(visitor);
-    std::exception_ptr native_exception;
-    uint64_t payload { 0 };
-    auto status = nat_rust_trace_array_storage(&m_vector, &visitor, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-}
-
 static uint64_t array_count(Env *env, Value value, const char *negative_error) {
     auto count = IntegerMethods::convert_to_nat_int_t(env, value);
     if (count < 0)
@@ -135,18 +127,18 @@ extern "C" Rust::Status nat_rust_append_array(Env *env, ArrayObject *receiver, A
 Value ArrayObject::copy_portion(uint64_t count, ArrayPortion portion) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     auto *result = ArrayObject::create();
-    nat_rust_array_storage_copy_portion(&m_vector, &result->m_vector, count, portion);
+    nat_rust_array_storage_copy_portion(&storage(), &result->storage(), count, portion);
     return result;
 }
 
 Value ArrayObject::first() {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    return nat_llvm_unpack(nat_rust_array_storage_at(&m_vector, 0));
+    return nat_llvm_unpack(nat_rust_array_storage_at(&storage(), 0));
 }
 
 Value ArrayObject::last() {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    return nat_llvm_unpack(nat_rust_array_storage_at(&m_vector, -1));
+    return nat_llvm_unpack(nat_rust_array_storage_at(&storage(), -1));
 }
 
 static Value take_array_at(Env *env, ArrayObject *array, ArrayStorage &storage, int64_t index) {
@@ -161,24 +153,24 @@ static Value take_array_at(Env *env, ArrayObject *array, ArrayStorage &storage, 
 }
 
 Value ArrayObject::pop() {
-    return take_array_at(nullptr, this, m_vector, -1);
+    return take_array_at(nullptr, this, storage(), -1);
 }
 
 Value ArrayObject::shift() {
-    return take_array_at(nullptr, this, m_vector, 0);
+    return take_array_at(nullptr, this, storage(), 0);
 }
 
 Value ArrayObject::take_end(Env *env, Optional<Value> count, bool front) {
     assert_not_frozen(env);
     if (!count)
-        return take_array_at(env, this, m_vector, front ? 0 : -1);
+        return take_array_at(env, this, storage(), front ? 0 : -1);
 
     auto requested = array_count(env, count.value(), "negative array size");
 
     std::unique_lock<std::recursive_mutex> lock(g_gc_recursive_mutex);
     auto *result = ArrayObject::create();
     // MRI rechecks freezing after coercion for a nonempty shift only.
-    if (!nat_rust_array_storage_take_end(&m_vector, &result->m_vector, requested, front, front && is_frozen())) {
+    if (!nat_rust_array_storage_take_end(&storage(), &result->storage(), requested, front, front && is_frozen())) {
         lock.unlock();
         assert_not_frozen(env);
         NAT_UNREACHABLE();
@@ -244,7 +236,7 @@ struct ArrayHandle {
     ArrayObject *owner;
     ArrayStorage *storage;
 
-    static ArrayHandle from(ArrayObject *array) { return { array, &array->m_vector }; }
+    static ArrayHandle from(ArrayObject *array) { return { array, &array->storage() }; }
 
     ArrayHandle copy() const { return from(ArrayObject::create(*storage)); }
     Value copy_tail(uint64_t offset) const { return owner->copy_portion(offset, ArrayPortion::Drop); }
@@ -255,7 +247,7 @@ Value ArrayObject::initialize_copy(Env *env, Value other) {
     assert_not_frozen(env);
     auto *source = other.to_ary(env);
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    nat_rust_array_storage_replace(&m_vector, &source->m_vector);
+    nat_rust_array_storage_replace(&storage(), &source->storage());
     return this;
 }
 
@@ -392,7 +384,7 @@ Value ArrayObject::fill(Env *env, Optional<Value> object, Optional<Value> start,
         start = object;
     }
 
-    ArrayHandle handle { this, &m_vector };
+    ArrayHandle handle { this, &storage() };
     std::exception_ptr native_exception;
     uint64_t payload;
     auto status = nat_rust_array_fill(env, block, &native_exception, &handle,
@@ -559,7 +551,7 @@ Value ArrayObject::find_index(Env *env, Optional<Value> object, Block *block, bo
     if (object && block)
         env->warn("given block not used");
 
-    ArrayHandle handle { this, &m_vector };
+    ArrayHandle handle { this, &storage() };
     uint64_t needle = object ? nat_llvm_pack(object.value()) : 0;
     std::exception_ptr native_exception;
     uint64_t payload;
@@ -762,7 +754,7 @@ bool ArrayObject::eql(Env *env, Value other) {
         return false;
 
     auto right = other.as_array();
-    return compare_equal(env, { this, &m_vector }, { right, &right->m_vector }, true);
+    return compare_equal(env, { this, &storage() }, { right, &right->storage() }, true);
 }
 
 extern "C" Rust::Status nat_rust_array_new_of_class(ClassObject *klass, std::exception_ptr *native_exception, uint64_t *payload) noexcept {

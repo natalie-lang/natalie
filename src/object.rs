@@ -1149,6 +1149,7 @@ unsafe extern "C" fn nat_rust_trace_object_payload(
         EXCEPTION => unsafe { crate::exception_object::trace_payload(object, visitor, native_exception, payload) },
         SYMBOL => unsafe { crate::symbol_object::trace_payload(object, visitor, native_exception, payload) },
         HASH => unsafe { crate::hash_object::trace_payload(object, visitor, native_exception, payload) },
+        ARRAY => unsafe { crate::array_storage::trace_payload(object, visitor, native_exception, payload) },
         ARITHMETIC_SEQUENCE => unsafe { crate::arithmetic_sequence_object::trace_payload(object, visitor, native_exception, payload) },
         BINDING => unsafe { crate::env::trace_binding_payload(object, visitor, native_exception, payload) },
         _ => Status::Ok,
@@ -1169,6 +1170,7 @@ unsafe extern "C" fn nat_rust_drop_object_payload(object: *mut c_void) {
         REGEXP => unsafe { crate::regexp_object::drop_payload(object) },
         IO | FILE => unsafe { crate::io_object::drop_payload(object) },
         HASH => unsafe { crate::hash_object::drop_payload(object) },
+        ARRAY => unsafe { crate::array_storage::drop_payload(object) },
         crate::void_p_object::VOID_P => unsafe { crate::void_p_object::drop_payload(object) },
         _ => {}
     }

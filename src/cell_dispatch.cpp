@@ -74,6 +74,7 @@ static bool has_rust_payload(const Cell *cell) {
     if (cell->cell_kind() != CellKind::Object)
         return false;
     switch (static_cast<const Object *>(cell)->type()) {
+    case ObjectType::Array:
     case ObjectType::Binding:
     case ObjectType::EnumeratorArithmeticSequence:
     case ObjectType::Complex:

@@ -89,6 +89,7 @@ extern "C" Rust::Status nat_rust_construct_regexp(uint64_t, std::exception_ptr *
 extern "C" Rust::Status nat_rust_construct_io(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_construct_exception(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_construct_hash(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_construct_array(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_exception_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_construct_file(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_regexp_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
@@ -122,7 +123,7 @@ static constexpr auto native_cell_allocators = [] {
     auto add = [&](Type type, ConstructCell construct, bool requires_initialize = false) {
         table[static_cast<size_t>(type)] = { construct, requires_initialize };
     };
-    add(Type::Array, construct_cell<ArrayObject>);
+    add(Type::Array, nat_rust_construct_array);
     add(Type::Class, construct_cell<ClassObject>);
     add(Type::Complex, nat_rust_construct_complex);
     add(Type::Dir, nat_rust_construct_dir);

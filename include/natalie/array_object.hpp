@@ -17,47 +17,20 @@ using namespace TM;
 
 enum class ArrayPortion : uint8_t;
 
+extern "C" ArrayStorage *nat_rust_array_storage_of(const void *) noexcept;
+
+// A handle for Arrays, which src/array_storage.rs allocates and lays out. It
+// has no fields of its own: its storage follows the object header.
 class ArrayObject : public Object {
 public:
-    static ArrayObject *create() {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new ArrayObject;
-    }
-
-    static ArrayObject *create(ClassObject *klass) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new ArrayObject(klass);
-    }
-
-    static ArrayObject *create(size_t initial_capacity) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new ArrayObject(initial_capacity);
-    }
-
-    static ArrayObject *create(std::initializer_list<Value> list) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new ArrayObject(list);
-    }
-
-    static ArrayObject *create(const ArrayObject &other) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new ArrayObject(other);
-    }
-
-    static ArrayObject *create(size_t argc, const Value *args) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new ArrayObject(argc, args);
-    }
-
-    static ArrayObject *create(size_t argc, const Value *args, ClassObject *klass) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new ArrayObject(argc, args, klass);
-    }
-
-    static ArrayObject *create(const Vector<Value> &other) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new ArrayObject(other);
-    }
+    static ArrayObject *create();
+    static ArrayObject *create(ClassObject *klass);
+    static ArrayObject *create(size_t initial_capacity);
+    static ArrayObject *create(std::initializer_list<Value> list);
+    static ArrayObject *create(const ArrayObject &other);
+    static ArrayObject *create(size_t argc, const Value *args);
+    static ArrayObject *create(size_t argc, const Value *args, ClassObject *klass);
+    static ArrayObject *create(const Vector<Value> &other);
 
     static Value size_fn(Env *, Value self, Args &&, Block *) {
         return Value::integer(self.as_array()->size());
@@ -66,7 +39,7 @@ public:
     ArrayObject *to_a();
     ArrayObject *to_ary() { return this; }
 
-    size_t size() const { return m_vector.size(); }
+    size_t size() const { return storage().size(); }
 
     void push(Value val);
 
@@ -77,40 +50,40 @@ public:
     Value shift();
 
     Value &at(size_t index) const {
-        assert(index < m_vector.size());
-        return m_vector[index];
+        assert(index < storage().size());
+        return storage()[index];
     }
 
     void set(size_t index, Value value);
 
     Value &operator[](size_t index) const {
-        assert(index < m_vector.size()); // TODO: remove this assertion (audit what's using this operator first though)
-        return m_vector[index];
+        assert(index < storage().size()); // TODO: remove this assertion (audit what's using this operator first though)
+        return storage()[index];
     }
 
     void concat(ArrayObject &other) {
-        m_vector.concat(other.m_vector);
+        storage().concat(other.storage());
     }
 
     void truncate(size_t new_size) {
         assert(new_size < size());
-        m_vector.set_size(new_size);
+        storage().set_size(new_size);
     }
 
-    void erase_range(size_t start, size_t end) { m_vector.erase_range(start, end); }
+    void erase_range(size_t start, size_t end) { storage().erase_range(start, end); }
 
     Value *data() {
-        return m_vector.data();
+        return storage().data();
     }
 
     const Value *data() const {
-        return m_vector.data();
+        return storage().data();
     }
 
-    ArrayStorage::Iterator begin() noexcept { return m_vector.begin(); }
-    ArrayStorage::Iterator end() noexcept { return m_vector.end(); }
+    ArrayStorage::Iterator begin() noexcept { return storage().begin(); }
+    ArrayStorage::Iterator end() noexcept { return storage().end(); }
 
-    bool is_empty() { return m_vector.is_empty(); }
+    bool is_empty() { return storage().is_empty(); }
     bool eql(Env *, Value);
 
     Value fetch(Env *, Value, Optional<Value>, Block *);
@@ -120,73 +93,21 @@ public:
     Value ref(Env *, Value, Optional<Value> = {});
     static Value try_convert(Env *, Value);
 
-    void visit_children(Visitor &) const;
-
     String dbg_inspect(int indent = 0) const;
 
     bool is_large() {
-        return m_vector.capacity() >= 100;
+        return storage().capacity() >= 100;
     }
 
 private:
     friend struct ArrayHandle;
-    static ArrayObject *create(const ArrayStorage &other) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new ArrayObject(other);
-    }
+    static ArrayObject *create(const ArrayStorage &other);
+    static ArrayObject *create(ArrayStorage &&other);
+    static ArrayObject *allocate(ClassObject *klass, size_t capacity);
 
-    static ArrayObject *create(ArrayStorage &&other) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new ArrayObject(std::move(other));
-    }
+    ArrayObject() = delete;
 
-    ArrayObject()
-        : Object { Object::Type::Array, GlobalEnv::the()->Array() } { }
-
-    ArrayObject(ClassObject *klass)
-        : Object { Object::Type::Array, klass } { }
-
-    ArrayObject(size_t initial_capacity)
-        : ArrayObject {} {
-        m_vector.set_capacity(initial_capacity);
-    }
-
-    ArrayObject(std::initializer_list<Value> list);
-
-    ArrayObject(const ArrayObject &other)
-        : Object { other }
-        , m_vector { other.m_vector } { }
-
-    ArrayObject &operator=(ArrayObject &&other) {
-        Object::operator=(std::move(other));
-        m_vector = std::move(other.m_vector);
-        return *this;
-    }
-
-    ArrayObject(size_t argc, const Value *args)
-        : ArrayObject { argc, args, GlobalEnv::the()->Array() } { }
-
-    ArrayObject(size_t argc, const Value *args, ClassObject *klass)
-        : Object { Object::Type::Array, klass } {
-        m_vector.set_capacity(argc);
-        for (size_t i = 0; i < argc; i++) {
-            push(args[i]);
-        }
-    }
-
-    ArrayObject(const Vector<Value> &other)
-        : Object { Object::Type::Array, GlobalEnv::the()->Array() }
-        , m_vector { other.data(), other.size() } { }
-
-    ArrayObject(const ArrayStorage &other)
-        : Object { Object::Type::Array, GlobalEnv::the()->Array() }
-        , m_vector { other } { }
-
-    ArrayObject(ArrayStorage &&other)
-        : Object { Object::Type::Array, GlobalEnv::the()->Array() }
-        , m_vector { std::move(other) } { }
-
-    ArrayStorage m_vector {};
+    ArrayStorage &storage() const { return *nat_rust_array_storage_of(this); }
 
     nat_int_t _resolve_index(nat_int_t) const;
     Value take_end(Env *, Optional<Value>, bool front);

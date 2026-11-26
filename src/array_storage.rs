@@ -595,6 +595,54 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_move(
     }
 }
 
+// An Array is an object header followed by its ArrayStorage. Rust lays the
+// object out itself; array_object.hpp reaches the storage through
+// `nat_rust_array_storage_of`.
+const ARRAY_STORAGE_OFFSET: usize = 48;
+const ARRAY_SIZE: usize = ARRAY_STORAGE_OFFSET + core::mem::size_of::<ArrayStorage>();
+
+/// The storage of an Array.
+#[no_mangle]
+pub(crate) extern "C" fn nat_rust_array_storage_of(array: *const c_void) -> *mut ArrayStorage {
+    array.cast::<u8>().wrapping_add(ARRAY_STORAGE_OFFSET).cast_mut().cast()
+}
+
+/// An empty Array of class `klass` with room for `capacity` elements.
+///
+/// # Safety
+///
+/// `klass` must be a live class and the outcome slots writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_allocate_array(klass: Value, capacity: usize, native_exception: *mut c_void, payload: *mut u64) -> crate::Status {
+    let outcome = crate::object::allocate_object(klass.to_bits() as *mut c_void, crate::object::ARRAY, ARRAY_SIZE, native_exception).map(|cell| {
+        let storage = nat_rust_array_storage_of(cell.cast());
+        unsafe {
+            storage.write(ArrayStorage::empty());
+            (*storage).grow(capacity);
+        }
+        Value::from_bits(cell as u64)
+    });
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+/// Array.allocate.
+///
+/// # Safety
+///
+/// `klass` must be a live class and the outcome slots writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_construct_array(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> crate::Status {
+    unsafe { nat_rust_allocate_array(klass, 10, native_exception, payload) }
+}
+
+pub(crate) unsafe fn drop_payload(object: *mut c_void) {
+    unsafe { nat_rust_array_storage_drop(nat_rust_array_storage_of(object)) };
+}
+
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> crate::Status {
+    unsafe { nat_rust_trace_array_storage(nat_rust_array_storage_of(object), visitor, native_exception, payload) }
+}
+
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_array_storage_drop(storage: *mut ArrayStorage) {
     unsafe { free((*storage).data.cast()) };
