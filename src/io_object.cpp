@@ -458,14 +458,6 @@ int IoObject::write(Env *env, Value obj) {
     return total_written;
 }
 
-Value IoObject::write(Env *env, Args &&args) {
-    int bytes_written = 0;
-    for (size_t i = 0; i < args.size(); i++) {
-        bytes_written += write(env, args[i]);
-    }
-    return Value::integer(bytes_written);
-}
-
 Value IoObject::read_nonblock(Env *env, Value count, Optional<Value> outbuf_arg, Optional<Value> exception_kwarg) {
     StringObject *outbuf;
     const auto count_int = partial_read_prologue(env, count, outbuf_arg, &outbuf);
@@ -511,27 +503,6 @@ Value IoObject::read_nonblock(Env *env, Value count, Optional<Value> outbuf_arg,
         return outbuf;
     }
     return StringObject::create(std::move(buf), Encoding::ASCII_8BIT);
-}
-
-Value IoObject::write_nonblock(Env *env, Value obj, Optional<Value> exception_kwarg) {
-    raise_if_closed(env);
-    obj = obj.to_s(env);
-    set_nonblock(env, true);
-    obj.assert_type(env, Object::Type::String, "String");
-    const auto result = ::write(m_state.fileno, obj.as_string()->c_str(), obj.as_string()->bytesize());
-    if (result == -1) {
-        if (errno == EWOULDBLOCK || errno == EAGAIN) {
-            if (exception_kwarg && exception_kwarg->is_false())
-                return "wait_writable"_s;
-            auto SystemCallError = find_top_level_const(env, "SystemCallError"_s);
-            ExceptionObject *error = SystemCallError.send(env, "exception"_s, { Value::integer(errno) }).as_exception();
-            auto WaitWritable = klass()->const_fetch("WaitWritable"_s).as_module();
-            error->extend_once(env, WaitWritable);
-            env->raise_exception(error);
-        }
-        throw_unless_writable(env, this);
-    }
-    return Value::integer(result);
 }
 
 Value IoObject::gets(Env *env, Optional<Value> sep_arg, Optional<Value> limit_arg, Optional<Value> chomp) {
@@ -634,18 +605,6 @@ Value IoObject::pread(Env *env, Value count, Value offset, Optional<Value> out_a
         return out_string;
     }
     return StringObject::create(std::move(buf));
-}
-
-Value IoObject::pwrite(Env *env, Value data, Value offset) {
-    raise_if_closed(env);
-    if (!is_writable(m_state.fileno))
-        env->raise("IOError", "not opened for writing");
-    auto offset_int = IntegerMethods::convert_to_nat_int_t(env, offset);
-    auto str = data.to_s(env);
-    auto result = ::pwrite(m_state.fileno, str->c_str(), str->bytesize(), offset_int);
-    if (result < 0)
-        env->raise_errno();
-    return Value::integer(result);
 }
 
 Value IoObject::close(Env *env) {
@@ -980,22 +939,6 @@ Value IoObject::sysseek(Env *env, Value amount, Optional<Value> whence) {
         env->raise("IOError", "sysseek for buffered IO");
     seek(env, amount, whence);
     return Value::integer(pos(env));
-}
-
-Value IoObject::syswrite(Env *env, Value obj) {
-    raise_if_closed(env);
-
-    auto str = obj.to_s(env);
-    if (str->is_empty())
-        return Value::integer(0);
-
-    auto result = ::write(m_state.fileno, str->c_str(), str->bytesize());
-    if (result == -1)
-        throw_unless_writable(env, this);
-
-    if (fmode_sync()) ::fsync(m_state.fileno);
-
-    return Value::integer(result);
 }
 
 static bool any_closed(ArrayObject *ios) {

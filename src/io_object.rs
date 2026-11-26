@@ -4,7 +4,10 @@
 
 use crate::{
     args::{nat_rust_argument_value, Args},
+    integer_methods::integer_error,
+    send_with_arguments,
     string_object::nat_rust_binary_encoding,
+    value::{coerce_value, ValueConversion},
     write_value_outcome, RubyResult, Status, Value,
 };
 use core::ffi::{c_char, c_int, c_void};
@@ -15,6 +18,17 @@ const F_GETFL: c_int = 3;
 const FD_CLOEXEC: c_int = 1;
 const O_ACCMODE: c_int = 3;
 const O_WRONLY: c_int = 1;
+const O_RDONLY: c_int = 0;
+const F_SETFL: c_int = 4;
+const EINTR: c_int = 4;
+#[cfg(target_os = "macos")]
+const EAGAIN: c_int = 35;
+#[cfg(not(target_os = "macos"))]
+const EAGAIN: c_int = 11;
+#[cfg(target_os = "macos")]
+const O_NONBLOCK: c_int = 0x4;
+#[cfg(not(target_os = "macos"))]
+const O_NONBLOCK: c_int = 0x800;
 
 // Keep this layout in sync with IoState in io_object.hpp.
 #[repr(C)]
@@ -40,11 +54,14 @@ extern "C" {
     #[cfg(not(target_os = "macos"))]
     fn posix_fadvise(fd: c_int, offset: i64, length: i64, advice: c_int) -> c_int;
     fn isatty(fd: c_int) -> c_int;
+    fn write(fd: c_int, buffer: *const c_void, count: usize) -> isize;
+    fn pwrite(fd: c_int, buffer: *const c_void, count: usize, offset: i64) -> isize;
     #[cfg_attr(target_os = "macos", link_name = "__error")]
     #[cfg_attr(not(target_os = "macos"), link_name = "__errno_location")]
     fn errno_location() -> *mut c_int;
     fn nat_rust_io_state(io: Value) -> *mut IoState;
     fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
+    fn nat_rust_string_length(string: *mut c_void) -> usize;
 }
 
 fn errno_value() -> Value {
@@ -55,9 +72,89 @@ fn integer(value: Value) -> i64 {
     value.as_fixnum().unwrap_or(0)
 }
 
+fn errno() -> c_int {
+    unsafe { errno_location().read() }
+}
+
+fn string_span(string: Value) -> (*const u8, usize) {
+    let pointer = string.to_bits() as *mut c_void;
+    unsafe { (nat_rust_string_bytes(pointer), nat_rust_string_length(pointer)) }
+}
+
+fn check_open(env: *mut c_void, state: &IoState, native_exception: *mut c_void) -> RubyResult<()> {
+    if state.closed {
+        return integer_error(env, c"IOError", c"closed stream", native_exception);
+    }
+    Ok(())
+}
+
+// Writes every byte, retrying after EINTR and EAGAIN. Returns the byte count
+// or the negated errno.
+fn write_all(fd: c_int, bytes: *const u8, length: usize) -> i64 {
+    let mut written: usize = 0;
+    while written < length {
+        let result = unsafe { write(fd, bytes.wrapping_add(written).cast(), length.wrapping_sub(written)) };
+        if result < 0 {
+            let code = errno();
+            if code == EINTR || code == EAGAIN {
+                continue;
+            }
+            return (code as i64).wrapping_neg();
+        }
+        written = written.wrapping_add(result as usize);
+    }
+    written as i64
+}
+
+fn single_write(fd: c_int, string: Value, skip_empty: bool) -> Value {
+    let (bytes, length) = string_span(string);
+    if length == 0 && skip_empty {
+        return Value::from_fixnum(0);
+    }
+    let result = unsafe { write(fd, bytes.cast(), length) };
+    if result < 0 { errno_value() } else { Value::from_fixnum(result as i64) }
+}
+
+unsafe fn write_objects(env: *mut c_void, receiver: Value, args: *const c_void, native_exception: *mut c_void) -> RubyResult<Value> {
+    let count = unsafe { Args::count(args) };
+    let mut total: i64 = 0;
+    let mut index = 0;
+    while index < count {
+        let state = unsafe { &mut *nat_rust_io_state(receiver) };
+        check_open(env, state, native_exception)?;
+        let object = unsafe { nat_rust_argument_value(args, index) };
+        let string = coerce_value(env, object, ValueConversion::Stringify, native_exception)?;
+        let (bytes, length) = string_span(string);
+        if length != 0 {
+            let state = unsafe { &mut *nat_rust_io_state(receiver) };
+            let result = write_all(state.fileno, bytes, length);
+            if result < 0 {
+                send_with_arguments(env, receiver, c"__write_failed", &[Value::from_fixnum(result.wrapping_neg())], native_exception)?;
+            }
+            if state.fmode & FMODE_SYNC != 0 {
+                unsafe { fsync(state.fileno) };
+            }
+            total = total.wrapping_add(result);
+        }
+        index = index.wrapping_add(1);
+    }
+    Ok(Value::from_fixnum(total))
+}
+
+/// # Safety
+///
+/// The environment, receiver IO, and native argument frame are live. Both
+/// outcome slots are writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_io_write(
+    env: *mut c_void, receiver: Value, args: *const c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(write_objects(env, receiver, args, native_exception), payload) }
+}
+
 // Operations return nil or a result on success and the negated errno on
 // failure, for Ruby to raise. Predicates return booleans.
-unsafe fn operate(receiver: Value, args: *const c_void) -> RubyResult<Value> {
+unsafe fn operate(env: *mut c_void, receiver: Value, args: *const c_void, native_exception: *mut c_void) -> RubyResult<Value> {
     let argument = |index: usize| unsafe {
         if index < Args::count(args) { nat_rust_argument_value(args, index) } else { Value::NIL }
     };
@@ -134,6 +231,31 @@ unsafe fn operate(receiver: Value, args: *const c_void) -> RubyResult<Value> {
             }
             Value::NIL
         }
+        20 => {
+            let string = coerce_value(env, argument(1), ValueConversion::Stringify, native_exception)?;
+            let state = unsafe { &mut *nat_rust_io_state(receiver) };
+            single_write(state.fileno, string, true)
+        }
+        21 => {
+            let string = coerce_value(env, argument(1), ValueConversion::Stringify, native_exception)?;
+            let state = unsafe { &mut *nat_rust_io_state(receiver) };
+            let flags = unsafe { fcntl(state.fileno, F_GETFL) };
+            if flags < 0 {
+                return Ok(errno_value());
+            }
+            if flags & O_NONBLOCK == 0 && unsafe { fcntl(state.fileno, F_SETFL, flags | O_NONBLOCK) } < 0 {
+                return Ok(errno_value());
+            }
+            single_write(state.fileno, string, false)
+        }
+        22 => {
+            let string = coerce_value(env, argument(1), ValueConversion::Stringify, native_exception)?;
+            let state = unsafe { &mut *nat_rust_io_state(receiver) };
+            let (bytes, length) = string_span(string);
+            let result = unsafe { pwrite(state.fileno, bytes.cast(), length, integer(argument(2))) };
+            if result < 0 { errno_value() } else { Value::from_fixnum(result as i64) }
+        }
+        23 => Value::from_bool(unsafe { fcntl(fd, F_GETFL) } & O_ACCMODE != O_RDONLY),
         _ => Value::NIL,
     };
     Ok(result)
@@ -145,7 +267,7 @@ unsafe fn operate(receiver: Value, args: *const c_void) -> RubyResult<Value> {
 /// outcome slots are writable.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_io_operation(
-    receiver: Value, args: *const c_void, _native_exception: *mut c_void, payload: *mut u64,
+    env: *mut c_void, receiver: Value, args: *const c_void, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
-    unsafe { write_value_outcome(operate(receiver, args), payload) }
+    unsafe { write_value_outcome(operate(env, receiver, args, native_exception), payload) }
 }

@@ -786,6 +786,10 @@ boundary.
   back as the negated errno. `IoState.closed` is a `std::atomic<bool>` in C++
   and a plain `bool` in Rust: `AtomicBool::load` and `ptr::read_volatile` pull
   in panic paths in debug builds.
+- `IO#write` binds straight to `nat_rust_io_write`, which stringifies each
+  argument, writes all bytes (retrying `EINTR` and `EAGAIN`), and calls the
+  private Ruby `__write_failed(errno)` to choose between `IOError` and
+  `Errno`. `syswrite`, `write_nonblock`, and `pwrite` are Ruby over `__io`.
 - `IO#puts`, `print`, `putc`, and `<<` are Ruby in `src/io.rb` and dispatch
   to `write`, as MRI does. `$_`, `$,`, and `$\` are ordinary globals, so Ruby
   methods read the same values the C++ helpers did.

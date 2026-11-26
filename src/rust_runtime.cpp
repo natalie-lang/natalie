@@ -347,12 +347,20 @@ Status file_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *n
         native_exception, payload);
 }
 
-extern "C" Status nat_rust_io_operation(uint64_t, const Args *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Status nat_rust_io_operation(Env *, uint64_t, const Args *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Status nat_rust_io_write(Env *, uint64_t, const Args *, std::exception_ptr *, uint64_t *) noexcept;
 
 Status io_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return capture_status([&] {
         args.ensure_argc_at_least(env, 1);
-        return nat_rust_io_operation(nat_llvm_pack(self), &args, native_exception, payload);
+        return nat_rust_io_operation(env, nat_llvm_pack(self), &args, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+Status io_write_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return capture_status([&] {
+        return nat_rust_io_write(env, nat_llvm_pack(self), &args, native_exception, payload);
     },
         native_exception, payload);
 }

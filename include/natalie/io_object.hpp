@@ -86,7 +86,6 @@ public:
     static Value popen(Env *, ClassObject *, Args &&, Block *);
     int pos(Env *);
     Value pread(Env *, Value, Value, Optional<Value> = {});
-    Value pwrite(Env *, Value, Value);
     Value seek(Env *, Value, Optional<Value>);
     Value set_close_on_exec(Env *, Value);
     Value set_encoding(Env *, Optional<EncodingObject *>, Optional<EncodingObject *>);
@@ -114,7 +113,6 @@ public:
     void select_read(Env *env, timeval *timeout = nullptr) const;
     Value sysread(Env *, Value, Optional<Value> = {});
     Value sysseek(Env *, Value, Optional<Value> = {});
-    Value syswrite(Env *, Value);
     IoObject *to_io(Env *);
     static Value try_convert(Env *, Value);
     Value ungetbyte(Env *, Value);
@@ -123,9 +121,7 @@ public:
     Value wait_readable(Env *, Optional<Value> = {});
     Value wait_writable(Env *, Optional<Value> = {});
 
-    Value write(Env *, Args &&);
     static Value write_file(Env *, Args &&);
-    Value write_nonblock(Env *, Value, Optional<Value> = {});
 
     Value get_path() const;
     void set_path(StringObject *path) { m_state.path = path; }

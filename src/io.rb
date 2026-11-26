@@ -157,6 +157,11 @@ class IO
 
   private
 
+  def __write_failed(errno)
+    raise IOError, 'not opened for writing' if @write_closed || !__io(23)
+    raise SystemCallError.exception(errno)
+  end
+
   def __check_open
     raise IOError, 'closed stream' if __io(0)
   end
@@ -183,6 +188,35 @@ class IO
   end
 
   public
+
+  def syswrite(object)
+    __check_open
+    result = __io(20, object)
+    __write_failed(-result) if result.negative?
+    __io(4) if __io(18)
+    result
+  end
+
+  def write_nonblock(object, exception: true)
+    __check_open
+    result = __io(21, object)
+    return result unless result.negative?
+    errno = -result
+    if errno == Errno::EAGAIN::Errno
+      return :wait_writable if exception == false
+      error = SystemCallError.exception(errno)
+      error.extend(IO::WaitWritable)
+      raise error
+    end
+    __write_failed(errno)
+  end
+
+  def pwrite(object, offset)
+    __check_open
+    raise IOError, 'not opened for writing' unless __io(23)
+    offset = Integer.try_convert(offset) || raise(TypeError, "no implicit conversion of #{offset.class} into Integer")
+    __io_result(__io(22, object, offset))
+  end
 
   def <<(object)
     write(object)
