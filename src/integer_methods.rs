@@ -2138,3 +2138,150 @@ unsafe extern "C" fn nat_rust_integer_fdiv(
 ) -> Status {
     unsafe { write_value_outcome(integer_fdiv(env, left, right, native_exception), payload) }
 }
+
+extern "C" {
+    fn nat_rust_rounding_mode(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_rounding_precision(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+}
+
+fn integer_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = call(&mut detail);
+    read_value_outcome(status, detail)
+}
+
+fn first(args: &crate::rust_method::MethodArgs) -> Value {
+    if args.len() > 0 { args.get(0) } else { Value::NIL }
+}
+
+fn arithmetic_method(env: *mut c_void, number: Value, other: Value, operation: IntegerArithmetic, ne: *mut c_void) -> RubyResult<Value> {
+    integer_outcome(|payload| unsafe { nat_rust_integer_arithmetic(env, number, other, operation, ne, payload) })
+}
+
+fn compare_method(env: *mut c_void, number: Value, other: Value, comparison: NumericComparison, ne: *mut c_void) -> RubyResult<Value> {
+    integer_outcome(|payload| unsafe { nat_rust_compare_integer(env, number, other, comparison, ne, payload) })
+}
+
+fn bits_method(env: *mut c_void, number: Value, operand: Value, operation: IntegerBits, ne: *mut c_void) -> RubyResult<Value> {
+    integer_outcome(|payload| unsafe { nat_rust_integer_bits(env, number, operand, operation, ne, payload) })
+}
+
+fn gcd_method(env: *mut c_void, number: Value, other: Value, operation: IntegerGcdOperation, ne: *mut c_void) -> RubyResult<Value> {
+    integer_outcome(|payload| unsafe { nat_rust_integer_gcd(env, number, other, operation, ne, payload) })
+}
+
+fn iterate_method(env: *mut c_void, number: Value, limit: Value, mode: IntegerIteration, block: *mut c_void, ne: *mut c_void) -> RubyResult<Value> {
+    integer_outcome(|payload| unsafe { nat_rust_iterate_integer(env, number, limit, mode, block, ne, payload) })
+}
+
+fn rounding_precision(env: *mut c_void, value: Value, ne: *mut c_void) -> RubyResult<c_int> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_rounding_precision(env, value, ne, &mut detail) };
+    Ok(read_outcome(status, detail)? as i64 as c_int)
+}
+
+fn directed_rounding(env: *mut c_void, number: Value, args: &crate::rust_method::MethodArgs, mode: DecimalRounding, ne: *mut c_void) -> RubyResult<Value> {
+    let precision = if args.len() > 0 { rounding_precision(env, args.get(0), ne)? } else { 0 };
+    integer_outcome(|payload| unsafe { nat_rust_integer_rounding(env, number, precision, mode, ne, payload) })
+}
+
+macro_rules! integer_binary {
+    ($export:ident, $helper:ident, $operation:expr) => {
+        crate::rust_method::rust_method!($export, |env, number, args, _, _, ne| $helper(env, number, args.get(0), $operation, ne));
+    };
+}
+
+macro_rules! integer_unary {
+    ($export:ident, $helper:ident, $operation:expr) => {
+        crate::rust_method::rust_method!($export, |env, number, _, _, _, ne| $helper(env, number, Value::NIL, $operation, ne));
+    };
+}
+
+integer_binary!(nat_rust_integer_add, arithmetic_method, IntegerArithmetic::Add);
+integer_binary!(nat_rust_integer_sub, arithmetic_method, IntegerArithmetic::Subtract);
+integer_binary!(nat_rust_integer_mul, arithmetic_method, IntegerArithmetic::Multiply);
+integer_binary!(nat_rust_integer_div, arithmetic_method, IntegerArithmetic::Divide);
+integer_binary!(nat_rust_integer_mod, arithmetic_method, IntegerArithmetic::Modulo);
+integer_binary!(nat_rust_integer_divmod, arithmetic_method, IntegerArithmetic::Divmod);
+integer_unary!(nat_rust_integer_negate, arithmetic_method, IntegerArithmetic::Negate);
+integer_unary!(nat_rust_integer_abs, arithmetic_method, IntegerArithmetic::Absolute);
+integer_unary!(nat_rust_integer_succ, arithmetic_method, IntegerArithmetic::Successor);
+integer_unary!(nat_rust_integer_pred, arithmetic_method, IntegerArithmetic::Predecessor);
+integer_binary!(nat_rust_integer_cmp, compare_method, NumericComparison::Order);
+integer_binary!(nat_rust_integer_eq, compare_method, NumericComparison::Equal);
+integer_binary!(nat_rust_integer_lt, compare_method, NumericComparison::Less);
+integer_binary!(nat_rust_integer_lte, compare_method, NumericComparison::LessOrEqual);
+integer_binary!(nat_rust_integer_gt, compare_method, NumericComparison::Greater);
+integer_binary!(nat_rust_integer_gte, compare_method, NumericComparison::GreaterOrEqual);
+integer_binary!(nat_rust_integer_and, bits_method, IntegerBits::And);
+integer_binary!(nat_rust_integer_or, bits_method, IntegerBits::Or);
+integer_binary!(nat_rust_integer_xor, bits_method, IntegerBits::Xor);
+integer_unary!(nat_rust_integer_complement, bits_method, IntegerBits::Complement);
+integer_binary!(nat_rust_integer_left_shift, bits_method, IntegerBits::Left);
+integer_binary!(nat_rust_integer_right_shift, bits_method, IntegerBits::Right);
+integer_unary!(nat_rust_integer_bit_length, bits_method, IntegerBits::Length);
+integer_unary!(nat_rust_integer_size, bits_method, IntegerBits::Size);
+integer_binary!(nat_rust_integer_allbits_p, bits_method, IntegerBits::All);
+integer_binary!(nat_rust_integer_anybits_p, bits_method, IntegerBits::Any);
+integer_binary!(nat_rust_integer_nobits_p, bits_method, IntegerBits::None);
+integer_unary!(nat_rust_integer_even_p, bits_method, IntegerBits::Even);
+integer_unary!(nat_rust_integer_odd_p, bits_method, IntegerBits::Odd);
+integer_unary!(nat_rust_integer_zero_p, bits_method, IntegerBits::Zero);
+integer_binary!(nat_rust_integer_gcd_method, gcd_method, IntegerGcdOperation::Gcd);
+integer_binary!(nat_rust_integer_lcm, gcd_method, IntegerGcdOperation::Lcm);
+integer_binary!(nat_rust_integer_gcdlcm, gcd_method, IntegerGcdOperation::GcdLcm);
+
+crate::rust_method::rust_method!(nat_rust_integer_times, |env, number, _, _, block, ne| iterate_method(env, number, Value::NIL, IntegerIteration::Times, block, ne));
+crate::rust_method::rust_method!(nat_rust_integer_upto, |env, number, args, _, block, ne| iterate_method(env, number, args.get(0), IntegerIteration::Upto, block, ne));
+crate::rust_method::rust_method!(nat_rust_integer_downto, |env, number, args, _, block, ne| iterate_method(env, number, args.get(0), IntegerIteration::Downto, block, ne));
+crate::rust_method::rust_method!(nat_rust_integer_to_s, |env, number, args, _, _, ne| {
+    let radix = if args.len() > 0 { rounding_precision(env, args.get(0), ne)? } else { 10 };
+    integer_outcome(|payload| unsafe { nat_rust_format_integer(env, number, radix, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_integer_inspect, |env, number, _, _, _, ne| {
+    integer_outcome(|payload| unsafe { nat_rust_format_integer(env, number, 10, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_integer_to_f, |_, number, _, _, _, ne| integer_outcome(|payload| unsafe { nat_rust_integer_to_float(number, ne, payload) }));
+crate::rust_method::rust_method!(nat_rust_integer_fdiv_method, |env, number, args, _, _, ne| {
+    integer_outcome(|payload| unsafe { nat_rust_integer_fdiv(env, number, args.get(0), ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_integer_pow, |env, number, args, _, _, ne| {
+    integer_outcome(|payload| unsafe { nat_rust_integer_power(env, number, args.get(0), Value::NIL, false, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_integer_powmod, |env, number, args, _, _, ne| {
+    let has_modulus = args.len() > 1;
+    let modulus = if has_modulus { args.get(1) } else { Value::NIL };
+    integer_outcome(|payload| unsafe { nat_rust_integer_power(env, number, args.get(0), modulus, has_modulus, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_integer_floor, |env, number, args, _, _, ne| directed_rounding(env, number, &args, DecimalRounding::Floor, ne));
+crate::rust_method::rust_method!(nat_rust_integer_ceil, |env, number, args, _, _, ne| directed_rounding(env, number, &args, DecimalRounding::Ceil, ne));
+crate::rust_method::rust_method!(nat_rust_integer_truncate, |env, number, args, _, _, ne| directed_rounding(env, number, &args, DecimalRounding::Truncate, ne));
+crate::rust_method::rust_method!(nat_rust_integer_round, |env, number, args, keywords, _, ne| {
+    if args.len() == 0 {
+        return Ok(number);
+    }
+    let precision = rounding_precision(env, args.get(0), ne)?;
+    let half = keywords.get(0).unwrap_or(Value::NIL);
+    let mut detail = 0;
+    let status = unsafe { nat_rust_rounding_mode(env, half, ne, &mut detail) };
+    let mode = match read_outcome(status, detail)? {
+        4 => DecimalRounding::HalfDown,
+        5 => DecimalRounding::HalfEven,
+        _ => DecimalRounding::HalfUp,
+    };
+    integer_outcome(|payload| unsafe { nat_rust_integer_rounding(env, number, precision, mode, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_integer_chr_method, |env, number, args, _, _, ne| {
+    let has_encoding = args.len() > 0;
+    integer_outcome(|payload| unsafe { nat_rust_integer_chr(env, number, first(&args), has_encoding, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_integer_sqrt_method, |env, _, args, _, _, ne| {
+    integer_outcome(|payload| unsafe { nat_rust_integer_sqrt(env, args.get(0), ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_integer_ref_method, |env, number, args, _, _, ne| {
+    let has_length = args.len() > 1;
+    let length = if has_length { args.get(1) } else { Value::NIL };
+    integer_outcome(|payload| unsafe { nat_rust_integer_ref(env, number, args.get(0), length, has_length, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_integer_self, |_, number, _, _, _, _| Ok(number));
+crate::rust_method::rust_method!(nat_rust_integer_denominator, |_, _, _, _, _, _| Ok(Value::from_fixnum(1)));

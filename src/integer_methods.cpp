@@ -28,35 +28,8 @@ extern "C" Rust::Status nat_rust_invalid_integer_radix(Env *env, int radix, std:
         native_exception, payload);
 }
 
-Rust::Status IntegerMethods::to_s_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 0, 1);
-        auto radix = args.size() == 0 ? 10 : convert_to_int(env, args[0]);
-        return nat_rust_format_integer(env, nat_llvm_pack(self), radix, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status IntegerMethods::inspect_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 0);
-        return nat_rust_format_integer(env, nat_llvm_pack(self), 10, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_integer_to_float(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
-
 Value IntegerMethods::to_f(Integer self) {
     return FloatObject::create(self.to_double());
-}
-
-Rust::Status IntegerMethods::to_f_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 0);
-        return nat_rust_integer_to_float(nat_llvm_pack(self), native_exception, payload);
-    },
-        native_exception, payload);
 }
 
 // Keep the ABI tags in sync with integer_methods.rs.
@@ -110,32 +83,6 @@ extern "C" Rust::Status nat_rust_integer_truncated_divmod(uint64_t left, uint64_
         native_exception, payload);
 }
 
-static Rust::Status integer_arithmetic_checked(Env *env, Value self, const Args &args, size_t argc, IntegerArithmetic operation, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, argc);
-        return nat_rust_integer_arithmetic(env, nat_llvm_pack(self), nat_llvm_pack(args.at(0, Value::nil())), operation, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-#define NAT_DEFINE_INTEGER_ARITHMETIC(name, argc, operation)                                                                                                    \
-    Rust::Status IntegerMethods::name##_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept { \
-        return integer_arithmetic_checked(env, self, args, argc, IntegerArithmetic::operation, native_exception, payload);                                      \
-    }
-
-NAT_DEFINE_INTEGER_ARITHMETIC(add, 1, Add)
-NAT_DEFINE_INTEGER_ARITHMETIC(sub, 1, Subtract)
-NAT_DEFINE_INTEGER_ARITHMETIC(mul, 1, Multiply)
-NAT_DEFINE_INTEGER_ARITHMETIC(div, 1, Divide)
-NAT_DEFINE_INTEGER_ARITHMETIC(mod, 1, Modulo)
-NAT_DEFINE_INTEGER_ARITHMETIC(divmod, 1, Divmod)
-NAT_DEFINE_INTEGER_ARITHMETIC(negate, 0, Negate)
-NAT_DEFINE_INTEGER_ARITHMETIC(abs, 0, Absolute)
-NAT_DEFINE_INTEGER_ARITHMETIC(succ, 0, Successor)
-NAT_DEFINE_INTEGER_ARITHMETIC(pred, 0, Predecessor)
-
-#undef NAT_DEFINE_INTEGER_ARITHMETIC
-
 Value IntegerMethods::sub(Env *env, Integer self, Value other) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
@@ -150,18 +97,6 @@ Value IntegerMethods::div(Env *env, Integer self, Value other) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-extern "C" Rust::Status nat_rust_integer_fdiv(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
-
-Rust::Status IntegerMethods::fdiv_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 1);
-        return nat_rust_integer_fdiv(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_integer_power(Env *, uint64_t, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
-
 extern "C" bool nat_rust_bignum_magnitude_bit(uint64_t exponent, uint32_t index) noexcept {
     return nat_llvm_unpack(exponent).integer().bigint_pointer()->get_bit(index);
 }
@@ -172,24 +107,6 @@ extern "C" Rust::Status nat_rust_raise_integer_error(Env *env, const char *type,
     },
         native_exception, payload);
 }
-
-Rust::Status IntegerMethods::pow_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 1);
-        return nat_rust_integer_power(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), nat_llvm_pack(Value::nil()), false, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status IntegerMethods::powmod_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 1, 2);
-        return nat_rust_integer_power(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), nat_llvm_pack(args.at(1, Value::nil())), args.size() == 2, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_compare_integer(Env *, uint64_t, uint64_t, Rust::NumericComparison, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_integer_comparison_error(Env *env, uint64_t right, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status {
@@ -202,24 +119,6 @@ extern "C" Rust::Status nat_rust_integer_comparison_error(Env *env, uint64_t rig
         native_exception, payload);
 }
 
-#define NAT_DEFINE_INTEGER_COMPARISON(name, operation)                                                                                                          \
-    Rust::Status IntegerMethods::name##_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept { \
-        return Rust::capture_status([&] {                                                                                                                       \
-            args.ensure_argc_is(env, 1);                                                                                                                        \
-            return nat_rust_compare_integer(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), Rust::NumericComparison::operation, native_exception, payload);   \
-        },                                                                                                                                                      \
-            native_exception, payload);                                                                                                                         \
-    }
-
-NAT_DEFINE_INTEGER_COMPARISON(cmp, Order)
-NAT_DEFINE_INTEGER_COMPARISON(eq, Equal)
-NAT_DEFINE_INTEGER_COMPARISON(lt, Less)
-NAT_DEFINE_INTEGER_COMPARISON(lte, LessOrEqual)
-NAT_DEFINE_INTEGER_COMPARISON(gt, Greater)
-NAT_DEFINE_INTEGER_COMPARISON(gte, GreaterOrEqual)
-
-#undef NAT_DEFINE_INTEGER_COMPARISON
-
 // Keep the ABI tags in sync with integer_methods.rs.
 enum class IntegerIteration : uint8_t {
     Times,
@@ -227,7 +126,6 @@ enum class IntegerIteration : uint8_t {
     Downto,
 };
 
-extern "C" Rust::Status nat_rust_iterate_integer(Env *, uint64_t, uint64_t, IntegerIteration, Block *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_integer_iteration_size(Env *, uint64_t, uint64_t, IntegerIteration, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" int32_t nat_rust_compare_integers(uint64_t left, uint64_t right) noexcept {
@@ -293,45 +191,6 @@ extern "C" Rust::Status nat_rust_integer_iteration_enumerator(Env *env, uint64_t
         native_exception, payload);
 }
 
-static Rust::Status integer_iteration_checked(Env *env, Value self, const Args &args, Block *block, IntegerIteration mode, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, mode == IntegerIteration::Times ? 0 : 1);
-        return nat_rust_iterate_integer(env, nat_llvm_pack(self), nat_llvm_pack(args.at(0, Value::nil())), mode, block, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-#define NAT_DEFINE_INTEGER_ITERATION(name, mode)                                                                                                                     \
-    Rust::Status IntegerMethods::name##_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept { \
-        return integer_iteration_checked(env, self, args, block, IntegerIteration::mode, native_exception, payload);                                                 \
-    }
-
-NAT_DEFINE_INTEGER_ITERATION(times, Times)
-NAT_DEFINE_INTEGER_ITERATION(upto, Upto)
-NAT_DEFINE_INTEGER_ITERATION(downto, Downto)
-
-#undef NAT_DEFINE_INTEGER_ITERATION
-
-// Keep the ABI tags in sync with integer_methods.rs.
-enum class IntegerBits : uint8_t {
-    And,
-    Or,
-    Xor,
-    Complement,
-    Left,
-    Right,
-    Length,
-    Size,
-    All,
-    Any,
-    None,
-    Even,
-    Odd,
-    Zero,
-};
-
-extern "C" Rust::Status nat_rust_integer_bits(Env *, uint64_t, uint64_t, IntegerBits, std::exception_ptr *, uint64_t *) noexcept;
-
 extern "C" Rust::Status nat_rust_integer_from_words(const uint32_t *words, int count, bool negative, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         return nat_llvm_pack(Integer(BigInt(words, count, negative)));
@@ -378,36 +237,6 @@ extern "C" uint32_t nat_rust_integer_magnitude_bits(uint64_t number, bool *negat
     return static_cast<uint32_t>(width);
 }
 
-static Rust::Status integer_bits_checked(Env *env, Value self, const Args &args, size_t argc, IntegerBits operation, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, argc);
-        return nat_rust_integer_bits(env, nat_llvm_pack(self), nat_llvm_pack(argc == 0 ? Value::nil() : args[0]), operation, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-#define NAT_DEFINE_INTEGER_BITS(name, argc, operation)                                                                                                          \
-    Rust::Status IntegerMethods::name##_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept { \
-        return integer_bits_checked(env, self, args, argc, IntegerBits::operation, native_exception, payload);                                                  \
-    }
-
-NAT_DEFINE_INTEGER_BITS(bitwise_and, 1, And)
-NAT_DEFINE_INTEGER_BITS(bitwise_or, 1, Or)
-NAT_DEFINE_INTEGER_BITS(bitwise_xor, 1, Xor)
-NAT_DEFINE_INTEGER_BITS(complement, 0, Complement)
-NAT_DEFINE_INTEGER_BITS(left_shift, 1, Left)
-NAT_DEFINE_INTEGER_BITS(right_shift, 1, Right)
-NAT_DEFINE_INTEGER_BITS(bit_length, 0, Length)
-NAT_DEFINE_INTEGER_BITS(size, 0, Size)
-NAT_DEFINE_INTEGER_BITS(allbits, 1, All)
-NAT_DEFINE_INTEGER_BITS(anybits, 1, Any)
-NAT_DEFINE_INTEGER_BITS(nobits, 1, None)
-NAT_DEFINE_INTEGER_BITS(even, 0, Even)
-NAT_DEFINE_INTEGER_BITS(odd, 0, Odd)
-NAT_DEFINE_INTEGER_BITS(zero, 0, Zero)
-
-#undef NAT_DEFINE_INTEGER_BITS
-
 Value IntegerMethods::coerce(Env *env, Value self, Value arg) {
     ArrayObject *ary = ArrayObject::create();
     if (arg.is_integer()) {
@@ -428,69 +257,6 @@ Value IntegerMethods::coerce(Env *env, Value self, Value arg) {
     }
     return ary;
 }
-
-extern "C" Rust::Status nat_rust_integer_rounding(Env *, uint64_t, int, Rust::DecimalRounding, std::exception_ptr *, uint64_t *) noexcept;
-
-static Rust::Status directed_integer_rounding(Env *env, Value self, const Args &args, Rust::DecimalRounding mode, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 0, 1);
-        auto precision = rounding_precision(env, args.maybe_at(0));
-        return nat_rust_integer_rounding(env, nat_llvm_pack(self), precision, mode, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status IntegerMethods::floor_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return directed_integer_rounding(env, self, args, Rust::DecimalRounding::Floor, native_exception, payload);
-}
-
-Rust::Status IntegerMethods::ceil_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return directed_integer_rounding(env, self, args, Rust::DecimalRounding::Ceil, native_exception, payload);
-}
-
-Rust::Status IntegerMethods::truncate_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return directed_integer_rounding(env, self, args, Rust::DecimalRounding::Truncate, native_exception, payload);
-}
-
-Rust::Status IntegerMethods::round_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 0, 1, true);
-        auto *half_key = "half"_s;
-        args.check_keyword_args(env, {}, { half_key }, Args::KeywordRestType::None);
-        if (args.size(false) == 0) {
-            *payload = nat_llvm_pack(self);
-            return Rust::Status::Ok;
-        }
-        auto precision = rounding_precision(env, args[0]);
-        auto mode = rounding_mode_from_value(env, args.keyword_arg(env, half_key));
-        return nat_rust_integer_rounding(env, nat_llvm_pack(self), precision, mode, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-// Keep the ABI tags in sync with integer_methods.rs.
-enum class IntegerGcdOperation : uint8_t {
-    Gcd,
-    Lcm,
-    GcdLcm,
-};
-
-extern "C" Rust::Status nat_rust_integer_gcd(Env *, uint64_t, uint64_t, IntegerGcdOperation, std::exception_ptr *, uint64_t *) noexcept;
-
-#define NAT_DEFINE_INTEGER_GCD(name, operation)                                                                                                                 \
-    Rust::Status IntegerMethods::name##_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept { \
-        return Rust::capture_status([&] {                                                                                                                       \
-            args.ensure_argc_is(env, 1);                                                                                                                        \
-            return nat_rust_integer_gcd(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), IntegerGcdOperation::operation, native_exception, payload);           \
-        },                                                                                                                                                      \
-            native_exception, payload);                                                                                                                         \
-    }
-
-NAT_DEFINE_INTEGER_GCD(gcd, Gcd)
-NAT_DEFINE_INTEGER_GCD(lcm, Lcm)
-NAT_DEFINE_INTEGER_GCD(gcdlcm, GcdLcm)
-
-#undef NAT_DEFINE_INTEGER_GCD
 
 // Keep these tags in sync with integer_methods.rs.
 enum class CharacterEncoding : uint8_t {
@@ -552,14 +318,6 @@ extern "C" Rust::Status nat_rust_encode_chr(EncodingObject *encoding, uint32_t c
         native_exception, payload);
 }
 
-Rust::Status IntegerMethods::chr_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 0, 1);
-        return nat_rust_integer_chr(env, nat_llvm_pack(self), nat_llvm_pack(args.at(0, Value::nil())), args.size() == 1, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
 Value IntegerMethods::chr(Env *env, Integer self, Optional<Value> encoding) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
@@ -567,31 +325,11 @@ Value IntegerMethods::chr(Env *env, Integer self, Optional<Value> encoding) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-extern "C" Rust::Status nat_rust_integer_sqrt(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
-
 extern "C" Rust::Status nat_rust_integer_sqrt_domain_error(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status {
         auto domain_error = fetch_nested_const({ "Math"_s, "DomainError"_s });
         auto message = StringObject::create("Numerical argument is out of domain - \"isqrt\"");
         env->raise_exception(ExceptionObject::create(domain_error.as_class(), message));
-    },
-        native_exception, payload);
-}
-
-Rust::Status IntegerMethods::sqrt_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 1);
-        return nat_rust_integer_sqrt(env, nat_llvm_pack(args[0]), native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_integer_ref(Env *, uint64_t, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
-
-Rust::Status IntegerMethods::ref_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 1, 2);
-        return nat_rust_integer_ref(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), nat_llvm_pack(args.at(1, Value::nil())), args.size() == 2, native_exception, payload);
     },
         native_exception, payload);
 }
