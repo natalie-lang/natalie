@@ -3,10 +3,10 @@
 
 namespace Natalie {
 
-Value BindingObject::source_location() const {
-    auto file = StringObject::create(m_env.file());
-    auto line = Value::integer(m_env.line());
-    return ArrayObject::create({ file, line });
+extern "C" const char *nat_rust_binding_location(BindingObject *binding, size_t *line) noexcept {
+    auto *env = binding->env();
+    *line = env->line();
+    return env->file();
 }
 
 }

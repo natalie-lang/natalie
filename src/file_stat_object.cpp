@@ -3,16 +3,6 @@
 
 namespace Natalie {
 
-Value FileStatObject::initialize(Env *env, Value path) {
-    if (!path.is_string() && path.respond_to(env, "to_path"_s))
-        path = path.send(env, "to_path"_s, { path });
-
-    path.assert_type(env, Object::Type::String, "String");
-    if (::stat(path.as_string()->c_str(), &fstatus) != 0)
-        env->raise_errno();
-    return this;
-}
-
 // The raw stat fields, in the order src/file.rb reads them. Birth time is
 // nil where the platform doesn't record it.
 Value FileStatObject::field(nat_int_t index) const {

@@ -39,7 +39,6 @@ public:
         return new FileStatObject(other);
     }
 
-    Value initialize(Env *, Value);
     Value field(nat_int_t) const;
     struct stat *buffer() { return &fstatus; }
 

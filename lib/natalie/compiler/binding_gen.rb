@@ -584,7 +584,7 @@ gen.rust_binding('BasicObject', 'instance_eval', 'nat_rust_basic_object_instance
 gen.rust_binding('BasicObject', 'instance_exec', 'nat_rust_basic_object_instance_exec', argc: :any, pass_block: true)
 gen.static_binding_as_instance_method('BasicObject', 'method_missing', 'Object', 'method_missing_checked', argc: :any, pass_env: true, pass_block: true, return_type: :checked, visibility: :private)
 
-gen.binding('Binding', 'source_location', 'BindingObject', 'source_location', argc: 0, pass_env: false, pass_block: false, return_type: :Value)
+gen.rust_binding('Binding', 'source_location', 'nat_rust_binding_source_location', argc: 0)
 
 gen.undefine_instance_method('Class', 'module_function')
 gen.undefine_instance_method('Class', 'append_features')
@@ -691,7 +691,7 @@ gen.rust_binding('File', 'expand_path', 'nat_rust_file_expand_path', argc: 1..2,
 
 gen.rust_binding('File', 'initialize', 'nat_rust_file_initialize', argc: 1..3, kwargs: true, pass_block: true, visibility: :private)
 
-gen.binding('File::Stat', 'initialize', 'FileStatObject', 'initialize', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
+gen.rust_binding('File::Stat', 'initialize', 'nat_rust_file_stat_initialize', argc: 1)
 
 
 gen.undefine_singleton_method('Float', 'new')

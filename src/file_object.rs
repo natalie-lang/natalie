@@ -648,3 +648,34 @@ pub(crate) unsafe extern "C" fn nat_rust_file_expand_path_operation(
 ) -> Status {
     unsafe { write_value_outcome(expand_path_checked(env, path, directory, ne), payload) }
 }
+
+crate::rust_method::rust_method!(nat_rust_file_stat_initialize, |env, object, args, _, _, ne| {
+    extern "C" {
+        fn nat_rust_value_is_string(value: Value) -> bool;
+        fn nat_rust_env_errno(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    }
+    let mut path = args.get(0);
+    if !unsafe { nat_rust_value_is_string(path) } && crate::responds_to(env, path, c"to_path", ne)? {
+        path = crate::send_with_arguments(env, path, c"to_path", &[], ne)?;
+    }
+    if !unsafe { nat_rust_value_is_string(path) } {
+        let message = crate::format_start(c"wrong argument type ", ne)?;
+        let class = crate::send_with_arguments(env, path, c"class", &[], ne)?;
+        crate::send_with_arguments(env, message, c"<<", &[crate::send_with_arguments(env, class, c"inspect", &[], ne)?], ne)?;
+        crate::send_with_arguments(env, message, c"<<", &[crate::format_start(c" (expected String)", ne)?], ne)?;
+        let error = crate::top_level_constant(env, c"TypeError", ne)?;
+        let exception = crate::send_with_arguments(env, error, c"new", &[message], ne)?;
+        return unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) };
+    }
+    let (bytes, length) = bytes_of(path.to_bits() as *mut c_void);
+    let mut copy = Bytes::new();
+    extend_raw(&mut copy, bytes, length);
+    copy.push(0);
+    let buffer = unsafe { nat_rust_file_stat_buffer(object) };
+    if unsafe { stat(copy.data.cast(), buffer) } != 0 {
+        let mut detail = 0;
+        let status = unsafe { nat_rust_env_errno(env, ne, &mut detail) };
+        return crate::read_value_outcome(status, detail);
+    }
+    Ok(object)
+});

@@ -696,3 +696,23 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_env_references(
     }
     Status::Ok
 }
+
+crate::rust_method::rust_method!(nat_rust_binding_source_location, |_, binding, _, _, _, ne| {
+    extern "C" {
+        fn nat_rust_binding_location(binding: Value, line: *mut usize) -> *const core::ffi::c_char;
+        fn strlen(text: *const core::ffi::c_char) -> usize;
+        fn nat_rust_undump_utf8_encoding() -> *mut c_void;
+    }
+    let mut line = 0usize;
+    let file = unsafe { nat_rust_binding_location(binding, &mut line) };
+    let length = if file.is_null() { 0 } else { unsafe { strlen(file) } };
+    let bytes = if file.is_null() { b"".as_ptr() } else { file.cast::<u8>() };
+    let path = crate::string_object::string_from_bytes(bytes, length, unsafe { nat_rust_undump_utf8_encoding() }, ne)?;
+    let (handle, result) = crate::array_object::ArrayHandle::create(2, ne)?;
+    let _lock = crate::gc::GcLock::new();
+    unsafe {
+        handle.push_locked(path);
+        handle.push_locked(Value::from_fixnum(line as i64));
+    }
+    Ok(result)
+});
