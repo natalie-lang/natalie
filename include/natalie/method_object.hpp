@@ -14,22 +14,10 @@ public:
         return new MethodObject { object, method, method_missing_name };
     }
 
-    Value unbind(Env *);
     Value receiver() const { return m_object; }
     SymbolObject *missing_name() const { return m_method_missing_name; }
     Value ltlt(Env *, Value);
     Value gtgt(Env *, Value);
-    Value hash() const;
-    Value source_location();
-
-    Value inspect(Env *env) {
-        auto the_owner = owner();
-        auto name = m_method_missing_name ? m_method_missing_name->string() : m_method->name();
-        if (the_owner->type() == Type::Class && static_cast<ClassObject *>(the_owner)->is_singleton())
-            return StringObject::format("#<Method: {}.{}(*)>", m_object.inspected(env), name);
-        else
-            return StringObject::format("#<Method: {}#{}(*)>", owner()->inspect_module(), name);
-    }
 
     virtual ProcObject *to_proc(Env *env) override;
 

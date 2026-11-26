@@ -928,3 +928,9 @@ crate::rust_method::rust_method!(nat_rust_class_new_instance, |env, class, args,
 pub(crate) fn real_class(value: Value) -> Value {
     Value::from_bits(class_of(value, unsafe { heap_data(value).as_ref() }) as u64)
 }
+
+pub(crate) fn singleton_or_class(value: Value) -> Value {
+    let data = unsafe { heap_data(value).as_ref() };
+    let singleton = existing_singleton(value, data);
+    Value::from_bits(if singleton.is_null() { class_of(value, data) } else { singleton } as u64)
+}

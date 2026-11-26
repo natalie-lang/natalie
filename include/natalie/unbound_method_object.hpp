@@ -31,14 +31,6 @@ public:
 
     ModuleObject *module_or_class() const { return m_module_or_class; }
 
-    Value inspect(Env *env) {
-        if (owner() != m_module_or_class) {
-            return StringObject::format("#<UnboundMethod: {}({})#{}(*)>", m_module_or_class->inspect_module(), owner()->inspect_module(), m_method->name());
-        } else {
-            return StringObject::format("#<UnboundMethod: {}#{}(*)>", owner()->inspect_module(), m_method->name());
-        }
-    }
-
     virtual void visit_children(Visitor &visitor) const override final {
         AbstractMethodObject::visit_children(visitor);
         visitor.visit(m_module_or_class);

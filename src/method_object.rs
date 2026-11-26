@@ -130,3 +130,93 @@ crate::rust_method::rust_method!(nat_rust_unbound_method_bind_call, |env, method
     let bound = bind_method(env, method, receiver, ne)?;
     call_method(env, bound, frame, block, ne)
 });
+
+const METHOD_NAME: u8 = 0;
+const METHOD_ORIGINAL_NAME: u8 = 1;
+const METHOD_FILE: u8 = 2;
+
+extern "C" {
+    fn nat_rust_method_text(method: *const c_void, kind: u8, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_method_line(method: *const c_void) -> usize;
+    fn nat_rust_method_body_owner(method: *mut c_void, is_class: *mut bool, is_singleton: *mut bool) -> *mut c_void;
+    fn nat_rust_unbound_method_create(module: Value, method: *const c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
+    fn nat_rust_string_length(string: *mut c_void) -> usize;
+}
+
+fn method_text(method: *const c_void, kind: u8, ne: *mut c_void) -> crate::RubyResult<Value> {
+    outcome(|p| unsafe { nat_rust_method_text(method, kind, ne, p) })
+}
+
+fn module_name(module: Value, ne: *mut c_void) -> crate::RubyResult<Value> {
+    outcome(|p| unsafe { nat_rust_module_inspect_string(module, ne, p) })
+}
+
+fn joined(env: *mut c_void, parts: &[Value], ne: *mut c_void) -> crate::RubyResult<Value> {
+    let text = crate::format_start(c"", ne)?;
+    let mut index = 0;
+    while let Some(&part) = parts.get(index) {
+        let piece = crate::send_with_arguments(env, part, c"to_s", &[], ne)?;
+        crate::send_with_arguments(env, text, c"<<", &[piece], ne)?;
+        index = index.wrapping_add(1);
+    }
+    Ok(text)
+}
+
+crate::rust_method::rust_method!(nat_rust_method_object_hash, |_, method, _, _, _, ne| {
+    let name = method_text(parts(method).method, METHOD_ORIGINAL_NAME, ne)?;
+    let pointer = name.to_bits() as *mut c_void;
+    let digest = unsafe { crate::kernel_module::djb2(nat_rust_string_bytes(pointer), nat_rust_string_length(pointer)) };
+    Ok(Value::from_fixnum(digest as i64))
+});
+crate::rust_method::rust_method!(nat_rust_method_object_source_location, |_, method, _, _, _, ne| {
+    let parts = parts(method);
+    let source = if parts.original.is_null() { parts.method } else { parts.original };
+    let file = method_text(source, METHOD_FILE, ne)?;
+    if file.is_nil() {
+        return Ok(Value::NIL);
+    }
+    let line = Value::from_fixnum(unsafe { nat_rust_method_line(source) } as i64);
+    let (handle, result) = crate::array_object::ArrayHandle::create(2, ne)?;
+    let _lock = crate::gc::GcLock::new();
+    unsafe {
+        handle.push_locked(file);
+        handle.push_locked(line);
+    }
+    Ok(result)
+});
+crate::rust_method::rust_method!(nat_rust_method_object_inspect, |env, method, _, _, _, ne| {
+    let parts = parts(method);
+    let name = if parts.missing_name.is_null() {
+        method_text(parts.method, METHOD_NAME, ne)?
+    } else {
+        Value::from_bits(parts.missing_name as u64)
+    };
+    let (mut is_class, mut is_singleton) = (false, false);
+    unsafe { nat_rust_method_body_owner(parts.method.cast_mut(), &mut is_class, &mut is_singleton) };
+    if is_singleton {
+        let receiver = crate::send_with_arguments(env, parts.receiver, c"inspect", &[], ne)?;
+        return joined(env, &[crate::format_start(c"#<Method: ", ne)?, receiver, crate::format_start(c".", ne)?, name, crate::format_start(c"(*)>", ne)?], ne);
+    }
+    let owner = module_name(parts.owner, ne)?;
+    joined(env, &[crate::format_start(c"#<Method: ", ne)?, owner, crate::format_start(c"#", ne)?, name, crate::format_start(c"(*)>", ne)?], ne)
+});
+crate::rust_method::rust_method!(nat_rust_unbound_method_inspect, |env, method, _, _, _, ne| {
+    let parts = parts(method);
+    let name = method_text(parts.method, METHOD_NAME, ne)?;
+    let owner = module_name(parts.owner, ne)?;
+    if parts.owner.to_bits() != parts.module_or_class.to_bits() {
+        let module = module_name(parts.module_or_class, ne)?;
+        return joined(
+            env,
+            &[crate::format_start(c"#<UnboundMethod: ", ne)?, module, crate::format_start(c"(", ne)?, owner, crate::format_start(c")#", ne)?, name, crate::format_start(c"(*)>", ne)?],
+            ne,
+        );
+    }
+    joined(env, &[crate::format_start(c"#<UnboundMethod: ", ne)?, owner, crate::format_start(c"#", ne)?, name, crate::format_start(c"(*)>", ne)?], ne)
+});
+crate::rust_method::rust_method!(nat_rust_method_object_unbind, |_, method, _, _, _, ne| {
+    let parts = parts(method);
+    let module = crate::object::singleton_or_class(parts.receiver);
+    outcome(|p| unsafe { nat_rust_unbound_method_create(module, parts.method, ne, p) })
+});

@@ -1468,7 +1468,7 @@ fn default_inspect(env: *mut c_void, object: Value, ne: *mut c_void) -> RubyResu
     Ok(text)
 }
 
-fn djb2(bytes: *const u8, length: usize) -> u32 {
+pub(crate) fn djb2(bytes: *const u8, length: usize) -> u32 {
     let mut hash: u64 = 5381;
     let mut index = 0;
     while index < length {

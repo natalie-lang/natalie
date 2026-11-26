@@ -59,30 +59,6 @@ Value MethodObject::gtgt(Env *env, Value other) {
     return to_proc(env)->gtgt(env, other);
 }
 
-Value MethodObject::hash() const {
-    return Value::integer(HashKeyHandler<String>::hash(m_method->original_name()));
-}
-
-Value MethodObject::source_location() {
-    auto method = m_method;
-
-    if (m_method->original_method())
-        method = m_method->original_method();
-
-    if (!method->get_file())
-        return Value::nil();
-
-    return ArrayObject::create({ StringObject::create(method->get_file().value()), Value::integer(static_cast<nat_int_t>(method->get_line().value())) });
-}
-
-Value MethodObject::unbind(Env *env) {
-    if (m_object->singleton_class()) {
-        return UnboundMethodObject::create(m_object->singleton_class(), m_method);
-    } else {
-        return UnboundMethodObject::create(m_object.klass(), m_method);
-    }
-}
-
 struct MethodParts {
     uint64_t receiver;
     uint64_t module_or_class;
@@ -118,6 +94,30 @@ extern "C" Rust::Status nat_rust_method_object_create(uint64_t receiver, Method 
 
 extern "C" uint64_t nat_rust_args_shift_first(Env *env, Args *args) noexcept {
     return nat_llvm_pack(args->shift(env, true));
+}
+
+extern "C" Rust::Status nat_rust_method_text(const Method *method, uint8_t kind, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        switch (kind) {
+        case 0:
+            return nat_llvm_pack(StringObject::create(method->name()));
+        case 1:
+            return nat_llvm_pack(StringObject::create(method->original_name()));
+        default:
+            if (!method->get_file())
+                return nat_llvm_pack(Value::nil());
+            return nat_llvm_pack(StringObject::create(method->get_file().value()));
+        }
+    },
+        native_exception, payload);
+}
+
+extern "C" size_t nat_rust_method_line(const Method *method) noexcept {
+    return method->get_line().value_or(0);
+}
+
+extern "C" Rust::Status nat_rust_unbound_method_create(ModuleObject *module, Method *method, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(UnboundMethodObject::create(module, method)); }, native_exception, payload);
 }
 
 }
