@@ -12,6 +12,110 @@
 
 namespace Natalie {
 
+extern "C" Rust::Status nat_rust_allocate_string(uint64_t, EncodingObject *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" void nat_rust_copy_object_header(void *, const void *) noexcept;
+
+static_assert(sizeof(StringObject::Chilled) == 4 && sizeof(StringObject::Validity) == 4);
+
+extern "C" void nat_rust_free_string_bytes(void *string) noexcept {
+    static_cast<String *>(string)->~String();
+}
+
+StringObject *StringObject::allocate(ClassObject *klass, EncodingObject *encoding) {
+    assert(encoding);
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_allocate_string(nat_llvm_pack(klass), encoding, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_string();
+}
+
+static EncodingObject *utf8() {
+    return EncodingObject::get(Encoding::UTF_8);
+}
+
+StringObject *StringObject::create(ClassObject *klass) {
+    return allocate(klass, EncodingObject::get(Encoding::ASCII_8BIT));
+}
+
+StringObject *StringObject::create() {
+    return create("");
+}
+
+StringObject *StringObject::create(NonNullPtr<EncodingObject> encoding) {
+    return create("", 0, encoding);
+}
+
+StringObject *StringObject::create(const char *str) {
+    return create(str, utf8());
+}
+
+StringObject *StringObject::create(const char *str, NonNullPtr<EncodingObject> encoding) {
+    auto *string = allocate(GlobalEnv::the()->String(), encoding.ptr());
+    string->set_str(str);
+    return string;
+}
+
+StringObject *StringObject::create(const char *str, Encoding encoding) {
+    return create(str, EncodingObject::get(encoding));
+}
+
+StringObject *StringObject::create(const char *str, size_t length) {
+    return create(str, length, utf8());
+}
+
+StringObject *StringObject::create(const char *str, size_t length, NonNullPtr<EncodingObject> encoding) {
+    auto *string = allocate(GlobalEnv::the()->String(), encoding.ptr());
+    string->set_str(str, length);
+    return string;
+}
+
+StringObject *StringObject::create(const char *str, size_t length, Encoding encoding) {
+    return create(str, length, EncodingObject::get(encoding));
+}
+
+StringObject *StringObject::create(const StringObject &other) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    auto *string = allocate(other.klass(), other.encoding());
+    nat_rust_copy_object_header(string, &other);
+    string->data()->validity = other.data()->validity;
+    string->set_str(other.c_str(), other.length());
+    return string;
+}
+
+StringObject *StringObject::create(const String &str) {
+    return create(str, utf8());
+}
+
+StringObject *StringObject::create(String &&str) {
+    return create(std::move(str), utf8());
+}
+
+StringObject *StringObject::create(const String &str, NonNullPtr<EncodingObject> encoding) {
+    auto *string = allocate(GlobalEnv::the()->String(), encoding.ptr());
+    string->data()->string = str;
+    return string;
+}
+
+StringObject *StringObject::create(String &&str, NonNullPtr<EncodingObject> encoding) {
+    auto *string = allocate(GlobalEnv::the()->String(), encoding.ptr());
+    string->data()->string = std::move(str);
+    return string;
+}
+
+StringObject *StringObject::create(const String &str, Encoding encoding) {
+    return create(str, EncodingObject::get(encoding));
+}
+
+StringObject *StringObject::create(String &&str, Encoding encoding) {
+    return create(std::move(str), EncodingObject::get(encoding));
+}
+
+StringObject *StringObject::create(const StringView &str, NonNullPtr<EncodingObject> encoding) {
+    auto *string = allocate(GlobalEnv::the()->String(), encoding.ptr());
+    string->data()->string = str.clone();
+    return string;
+}
+
 constexpr bool is_strippable_whitespace(char c) {
     return c == '\0'
         || c == '\t'
@@ -23,7 +127,7 @@ constexpr bool is_strippable_whitespace(char c) {
 };
 
 std::pair<bool, StringView> StringObject::prev_char_result(size_t *index) const {
-    return m_encoding->prev_char(m_string, index);
+    return data()->encoding->prev_char(data()->string, index);
 }
 
 StringView StringObject::prev_char(size_t *index) const {
@@ -33,16 +137,16 @@ StringView StringObject::prev_char(size_t *index) const {
 StringView StringObject::prev_char(Env *env, size_t *index) const {
     auto pair = prev_char_result(index);
     if (!pair.first)
-        m_encoding->raise_encoding_invalid_byte_sequence_error(env, m_string, *index);
+        data()->encoding->raise_encoding_invalid_byte_sequence_error(env, data()->string, *index);
     return pair.second;
 }
 
 std::pair<bool, StringView> StringObject::peek_char_result(size_t index) const {
-    return m_encoding->next_char(m_string, &index);
+    return data()->encoding->next_char(data()->string, &index);
 }
 
 std::pair<bool, StringView> StringObject::next_char_result(size_t *index) const {
-    return m_encoding->next_char(m_string, index);
+    return data()->encoding->next_char(data()->string, index);
 }
 
 StringView StringObject::peek_char(size_t index) const {
@@ -56,7 +160,7 @@ StringView StringObject::next_char(size_t *index) const {
 StringView StringObject::next_char(Env *env, size_t *index) const {
     auto pair = next_char_result(index);
     if (!pair.first)
-        m_encoding->raise_encoding_invalid_byte_sequence_error(env, m_string, *index);
+        data()->encoding->raise_encoding_invalid_byte_sequence_error(env, data()->string, *index);
     return pair.second;
 }
 
@@ -80,9 +184,9 @@ extern "C" Rust::Status nat_rust_next_string_element(Env *env, StringObject *str
             *offset = character.offset() + character.length();
             if (mode == StringIteration::Character)
                 return nat_llvm_pack(StringObject::create(character, encoding));
-            auto value = StringObject { character, encoding };
-            value.assert_valid_encoding(env);
-            return nat_llvm_pack(value.ord(env));
+            auto *value = StringObject::create(character, encoding);
+            value->assert_valid_encoding(env);
+            return nat_llvm_pack(value->ord(env));
         }
         case StringIteration::Codepoint: {
             auto [valid, length, codepoint] = encoding->next_codepoint(string->string(), offset);
@@ -198,7 +302,7 @@ extern "C" Rust::Status nat_rust_validate_string_affix(Env *env, StringObject *s
 extern "C" Rust::Status nat_rust_first_string_character(const StringObject *, std::exception_ptr *, uint64_t *) noexcept;
 
 SymbolObject *StringObject::to_symbol(Env *env) const {
-    return SymbolObject::intern(m_string, m_encoding.ptr());
+    return SymbolObject::intern(data()->string, data()->encoding.ptr());
 }
 
 Value StringObject::to_sym(Env *env) const {
@@ -271,7 +375,7 @@ StringObject *StringObject::inspect(Env *env) const {
 }
 
 String StringObject::dbg_inspect(int indent) const {
-    return String::format("<StringObject {h} string=\"{}\">", this, m_string);
+    return String::format("<StringObject {h} string=\"{}\">", this, data()->string);
 }
 
 extern "C" size_t nat_rust_successive_string(const char *, size_t, OnigEncoding, bool, bool, char *) noexcept;
@@ -319,12 +423,12 @@ StringObject *StringObject::to_s() {
     if (klass() == GlobalEnv::the()->String()) {
         return this;
     } else {
-        return StringObject::create(m_string, m_encoding);
+        return StringObject::create(data()->string, data()->encoding);
     }
 }
 
 bool StringObject::is_char_boundary(size_t byte_offset) const {
-    return m_encoding->is_char_boundary(m_string, byte_offset);
+    return data()->encoding->is_char_boundary(data()->string, byte_offset);
 }
 
 extern "C" Rust::Status nat_rust_has_string_affix(Env *, Env *, const StringObject *, const Args *, size_t, bool, std::exception_ptr *, uint64_t *) noexcept;
@@ -804,15 +908,15 @@ extern "C" Rust::Status nat_rust_split_string(Env *, StringObject *, uint64_t, u
 extern "C" Rust::Status nat_rust_string_includes(Env *, const StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 bool StringObject::include(const char *arg) const {
-    return m_string.find(arg) != -1;
+    return data()->string.find(arg) != -1;
 }
 
 bool StringObject::include(Env *env, const nat_int_t codepoint) const {
     size_t index = 0;
     for (;;) {
-        auto [valid, length, cp] = m_encoding->next_codepoint(m_string, &index);
+        auto [valid, length, cp] = data()->encoding->next_codepoint(data()->string, &index);
         if (!valid)
-            env->raise_invalid_byte_sequence_error(m_encoding.ptr());
+            env->raise_invalid_byte_sequence_error(data()->encoding.ptr());
         if (length == 0)
             return false;
         if (codepoint == cp)
@@ -1048,7 +1152,7 @@ extern "C" bool nat_rust_check_string_encoding_validity(const StringObject *stri
 }
 
 bool StringObject::valid_encoding() const {
-    return nat_rust_string_encoding_validity(this, &m_validity);
+    return nat_rust_string_encoding_validity(this, &data()->validity);
 }
 
 bool StringObject::is_ascii_only() const {
@@ -1060,100 +1164,100 @@ void StringObject::assert_compatible_string(Env *env, const StringObject *other_
     if (compatible_encoding)
         return;
 
-    m_encoding->raise_compatibility_error(env, other_string->m_encoding.ptr());
+    data()->encoding->raise_compatibility_error(env, other_string->data()->encoding.ptr());
 }
 
 void StringObject::assert_valid_encoding(Env *env) const {
     if (valid_encoding()) return;
-    env->raise_invalid_byte_sequence_error(m_encoding.ptr());
+    env->raise_invalid_byte_sequence_error(data()->encoding.ptr());
 }
 
 void StringObject::assert_ascii_compatible_encoding(Env *env) const {
-    if (m_encoding->is_ascii_compatible()) return;
+    if (data()->encoding->is_ascii_compatible()) return;
     auto CompatibilityError = GlobalEnv::the()->Object()->const_fetch("Encoding"_s).as_module()->const_fetch("CompatibilityError"_s).as_class();
-    env->raise(CompatibilityError, "ASCII incompatible encoding: {}", m_encoding->name()->string());
+    env->raise(CompatibilityError, "ASCII incompatible encoding: {}", data()->encoding->name()->string());
 }
 
 void StringObject::assert_compatible_encoding_for_operation(Env *env) const {
-    if (!m_encoding->is_dummy()) return;
+    if (!data()->encoding->is_dummy()) return;
     auto CompatibilityError = GlobalEnv::the()->Object()->const_fetch("Encoding"_s).as_module()->const_fetch("CompatibilityError"_s).as_class();
-    env->raise(CompatibilityError, "incompatible encoding with this operation: {}", m_encoding->name()->string());
+    env->raise(CompatibilityError, "incompatible encoding with this operation: {}", data()->encoding->name()->string());
 }
 
 EncodingObject *StringObject::assert_compatible_string_and_update_encoding(Env *env, StringObject *other_string) {
     auto compatible_encoding = EncodingObject::compatible(this, other_string);
     if (compatible_encoding) {
-        if (m_encoding != compatible_encoding)
-            m_encoding = compatible_encoding;
-        return m_encoding.ptr();
+        if (data()->encoding != compatible_encoding)
+            data()->encoding = compatible_encoding;
+        return data()->encoding.ptr();
     }
 
     auto exception_class = fetch_nested_const({ "Encoding"_s, "CompatibilityError"_s }).as_class();
-    env->raise(exception_class, "incompatible character encodings: {} and {}", m_encoding->name()->string(), other_string->m_encoding->name()->string());
+    env->raise(exception_class, "incompatible character encodings: {} and {}", data()->encoding->name()->string(), other_string->data()->encoding->name()->string());
 }
 
 void StringObject::prepend_char(Env *env, char c) {
-    m_string.prepend_char(c);
+    data()->string.prepend_char(c);
 }
 
 void StringObject::append_char(char c) {
-    m_string.append_char(c);
+    data()->string.append_char(c);
 }
 
 void StringObject::append(signed char c) {
-    m_string.append_char(c);
+    data()->string.append_char(c);
 }
 
 void StringObject::append(unsigned char c) {
-    m_string.append_char(c);
+    data()->string.append_char(c);
 }
 
 void StringObject::append(const char *str) {
-    m_string.append(str);
+    data()->string.append(str);
 }
 
 void StringObject::append(const char *str, size_t bytes) {
-    m_string.append(str, bytes);
+    data()->string.append(str, bytes);
 }
 
 void StringObject::append(int i) {
-    m_string.append(i);
+    data()->string.append(i);
 }
 
 void StringObject::append(long unsigned int i) {
-    m_string.append(i);
+    data()->string.append(i);
 }
 
 void StringObject::append(long long int i) {
-    m_string.append(i);
+    data()->string.append(i);
 }
 
 void StringObject::append(long int i) {
-    m_string.append((long long)i);
+    data()->string.append((long long)i);
 }
 
 void StringObject::append(unsigned int i) {
-    m_string.append((long long)i);
+    data()->string.append((long long)i);
 }
 
 void StringObject::append(double d) {
-    m_string.append(float_to_s(d).as_string()->string());
+    data()->string.append(float_to_s(d).as_string()->string());
 }
 
 void StringObject::append(const String &str) {
-    m_string.append(str);
+    data()->string.append(str);
 }
 
 void StringObject::append(const StringView &view) {
-    m_string += view;
+    data()->string += view;
 }
 
 void StringObject::append(const StringObject *str) {
-    m_string.append(str->string());
+    data()->string.append(str->string());
 }
 
 void StringObject::append(const SymbolObject *sym) {
-    m_string.append(sym->string());
+    data()->string.append(sym->string());
 }
 
 void StringObject::append(Value val) {

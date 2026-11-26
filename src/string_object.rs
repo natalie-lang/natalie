@@ -6251,6 +6251,65 @@ pub(crate) unsafe fn encoding_number(encoding: *const core::ffi::c_void) -> usiz
     unsafe { *((encoding as *const u8).wrapping_add(crate::encoding::ENCODING_NUMBER_OFFSET) as *const usize) }
 }
 
+// A String is an object header followed by this data. Rust lays the object
+// out itself; string_object.hpp mirrors it for the C++ handle class. The
+// bytes are a TM::String, which C++ allocates and frees.
+#[repr(C)]
+struct StringData {
+    bytes: *mut u8,
+    length: usize,
+    capacity: usize,
+    encoding: *mut c_void,
+    chilled: u32,
+    validity: u32,
+}
+
+const STRING_DATA_OFFSET: usize = 48;
+const STRING_SIZE: usize = STRING_DATA_OFFSET + core::mem::size_of::<StringData>();
+
+/// The data of a String, for the C++ handle class.
+#[no_mangle]
+extern "C" fn nat_rust_string_data(string: *const c_void) -> *mut c_void {
+    string.cast::<u8>().wrapping_add(STRING_DATA_OFFSET).cast_mut().cast()
+}
+
+/// An empty String of class `klass` in `encoding`.
+///
+/// # Safety
+///
+/// `klass` and `encoding` must be live and the outcome slots writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_allocate_string(klass: Value, encoding: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = crate::object::allocate_object(klass.to_bits() as *mut c_void, crate::object::STRING, STRING_SIZE, native_exception).map(|cell| {
+        let data = nat_rust_string_data(cell.cast()).cast::<StringData>();
+        unsafe { data.write(StringData { bytes: core::ptr::null_mut(), length: 0, capacity: 0, encoding, chilled: 0, validity: 0 }) };
+        Value::from_bits(cell as u64)
+    });
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// String.allocate: an empty binary String.
+///
+/// # Safety
+///
+/// `klass` must be a live class and the outcome slots writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_construct_string(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { nat_rust_allocate_string(klass, nat_rust_binary_encoding(), native_exception, payload) }
+}
+
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let encoding = unsafe { (*nat_rust_string_data(object).cast::<StringData>()).encoding };
+    unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(encoding as u64), native_exception, payload) }
+}
+
+pub(crate) unsafe fn drop_payload(object: *mut c_void) {
+    extern "C" {
+        fn nat_rust_free_string_bytes(bytes: *mut c_void);
+    }
+    unsafe { nat_rust_free_string_bytes(nat_rust_string_data(object)) };
+}
+
 pub(crate) unsafe fn string_encoding_index(string: *mut c_void) -> usize {
     unsafe { encoding_number(string_encoding(string)) }
 }

@@ -30,8 +30,11 @@ namespace Rust {
 
 extern "C" Rust::Status nat_rust_next_string_element(Env *, StringObject *, Rust::StringIteration, size_t *, std::exception_ptr *, uint64_t *) noexcept;
 
+extern "C" void *nat_rust_string_data(const void *) noexcept;
+
+// A handle for Strings, which src/string_object.rs allocates and lays out. It
+// has no fields of its own.
 class StringObject : public Object {
-    friend struct ObjectLayout;
 
 public:
     enum class Chilled {
@@ -46,92 +49,25 @@ public:
         Invalid,
     };
 
-    static StringObject *create(ClassObject *klass) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new StringObject(klass);
-    }
+    static StringObject *create(ClassObject *klass);
+    static StringObject *create();
+    static StringObject *create(NonNullPtr<EncodingObject> encoding);
+    static StringObject *create(const char *str);
+    static StringObject *create(const char *str, NonNullPtr<EncodingObject> encoding);
+    static StringObject *create(const char *str, Encoding encoding);
+    static StringObject *create(const char *str, size_t length);
+    static StringObject *create(const char *str, size_t length, NonNullPtr<EncodingObject> encoding);
+    static StringObject *create(const char *str, size_t length, Encoding encoding);
+    static StringObject *create(const StringObject &other);
+    static StringObject *create(const String &str);
+    static StringObject *create(String &&str);
+    static StringObject *create(const String &str, NonNullPtr<EncodingObject> encoding);
+    static StringObject *create(String &&str, NonNullPtr<EncodingObject> encoding);
+    static StringObject *create(const String &str, Encoding encoding);
+    static StringObject *create(String &&str, Encoding encoding);
+    static StringObject *create(const StringView &str, NonNullPtr<EncodingObject> encoding);
 
-    static StringObject *create() {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new StringObject();
-    }
-
-    static StringObject *create(NonNullPtr<EncodingObject> encoding) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new StringObject(encoding);
-    }
-
-    static StringObject *create(const char *str) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new StringObject(str);
-    }
-
-    static StringObject *create(const char *str, NonNullPtr<EncodingObject> encoding) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new StringObject(str, encoding);
-    }
-
-    static StringObject *create(const char *str, Encoding encoding) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new StringObject(str, encoding);
-    }
-
-    static StringObject *create(const char *str, size_t length) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new StringObject(str, length);
-    }
-
-    static StringObject *create(const char *str, size_t length, NonNullPtr<EncodingObject> encoding) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new StringObject(str, length, encoding);
-    }
-
-    static StringObject *create(const char *str, size_t length, Encoding encoding) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new StringObject(str, length, encoding);
-    }
-
-    static StringObject *create(const StringObject &other) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new StringObject(other);
-    }
-
-    static StringObject *create(const String &str) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new StringObject(str);
-    }
-
-    static StringObject *create(String &&str) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new StringObject(std::move(str));
-    }
-
-    static StringObject *create(const String &str, NonNullPtr<EncodingObject> encoding) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new StringObject(str, encoding);
-    }
-
-    static StringObject *create(String &&str, NonNullPtr<EncodingObject> encoding) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new StringObject(std::move(str), encoding);
-    }
-
-    static StringObject *create(const String &str, Encoding encoding) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new StringObject(str, encoding);
-    }
-
-    static StringObject *create(String &&str, Encoding encoding) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new StringObject(std::move(str), encoding);
-    }
-
-    static StringObject *create(const StringView &str, NonNullPtr<EncodingObject> encoding) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new StringObject(str, encoding);
-    }
-
-    const String &string() const { return m_string; }
+    const String &string() const { return data()->string; }
 
     static Value size_fn(Env *env, Value self, Args &&, Block *) {
         return Value::integer(static_cast<nat_int_t>(self.as_string()->char_count(env)));
@@ -142,51 +78,51 @@ public:
         return Value::integer(bytesize);
     }
 
-    const char *c_str() const { return m_string.c_str(); }
-    size_t bytesize() const { return m_string.length(); }
-    size_t length() const { return m_string.length(); }
-    size_t capacity() const { return m_string.capacity(); }
+    const char *c_str() const { return data()->string.c_str(); }
+    size_t bytesize() const { return data()->string.length(); }
+    size_t length() const { return data()->string.length(); }
+    size_t capacity() const { return data()->string.capacity(); }
 
     void set_str(const char *str) {
-        m_string.set_str(str);
+        data()->string.set_str(str);
     }
 
     void set_str(const char *str, size_t length) {
-        m_string.set_str(str, length);
+        data()->string.set_str(str, length);
     }
 
     void set_str(String &&str) {
-        m_string = std::move(str);
+        data()->string = std::move(str);
     }
 
-    bool is_chilled() const { return m_chilled != Chilled::None; }
-    Chilled chilled() const { return m_chilled; }
-    void set_chilled(Chilled chilled) { m_chilled = chilled; }
-    void unset_chilled() { m_chilled = Chilled::None; }
+    bool is_chilled() const { return data()->chilled != Chilled::None; }
+    Chilled chilled() const { return data()->chilled; }
+    void set_chilled(Chilled chilled) { data()->chilled = chilled; }
+    void unset_chilled() { data()->chilled = Chilled::None; }
 
     bool valid_encoding() const;
 
     void update_validity(StringObject *other) {
-        if (m_validity == Validity::Valid)
-            m_validity = other->valid_encoding() ? Validity::Valid : Validity::Invalid;
+        if (data()->validity == Validity::Valid)
+            data()->validity = other->valid_encoding() ? Validity::Valid : Validity::Invalid;
         else
             // NOTE: Here we assume that it's *possible* for two invalid strings
             // to be combined in a way that produces a valid string.
             // I'm not sure if that's really possible though!
-            m_validity = Validity::Unknown;
+            data()->validity = Validity::Unknown;
     }
 
     void force_validity(Validity validity) {
-        m_validity = validity;
+        data()->validity = validity;
     }
 
-    EncodingObject *encoding() const { return m_encoding.ptr(); }
-    Validity *validity_cache() const { return &m_validity; }
+    EncodingObject *encoding() const { return data()->encoding.ptr(); }
+    Validity *validity_cache() const { return &data()->validity; }
     void set_byte(size_t offset, uint8_t byte) {
-        m_string[offset] = static_cast<char>(byte);
-        m_validity = Validity::Unknown;
+        data()->string[offset] = static_cast<char>(byte);
+        data()->validity = Validity::Unknown;
     }
-    void set_encoding(EncodingObject *encoding) { m_encoding = encoding; }
+    void set_encoding(EncodingObject *encoding) { data()->encoding = encoding; }
     bool is_ascii_only() const;
     void assert_compatible_string(Env *, const StringObject *) const;
     void assert_valid_encoding(Env *) const;
@@ -216,7 +152,7 @@ public:
     void append_sprintf(const char *format, ...) {
         va_list args, args_copy;
         va_start(args, format);
-        m_string.append_vsprintf(format, args);
+        data()->string.append_vsprintf(format, args);
         va_end(args);
     }
 
@@ -235,8 +171,8 @@ public:
     StringObject *inspect(Env *) const;
 
     StringObject &operator=(StringObject other) {
-        this->m_string = other.m_string;
-        this->m_encoding = other.m_encoding;
+        this->data()->string = other.data()->string;
+        this->data()->encoding = other.data()->encoding;
         return *this;
     }
 
@@ -247,39 +183,39 @@ public:
     }
 
     bool operator==(const StringObject &value) const {
-        return m_string == value.m_string;
+        return data()->string == value.data()->string;
     }
 
     bool operator!=(const StringObject &value) const {
-        return m_string != value.m_string;
+        return data()->string != value.data()->string;
     }
 
     bool operator==(const String &str) const {
-        return str == m_string;
+        return str == data()->string;
     }
 
     bool operator!=(const String &str) const {
-        return str != m_string;
+        return str != data()->string;
     }
 
     bool operator==(const StringView &view) const {
-        return view == m_string;
+        return view == data()->string;
     }
 
     bool operator!=(const StringView &view) const {
-        return view != m_string;
+        return view != data()->string;
     }
 
     bool operator==(const char *str) const {
-        return m_string == str;
+        return data()->string == str;
     }
 
     bool operator!=(const char *str) const {
-        return m_string != str;
+        return data()->string != str;
     }
 
     void truncate(size_t length) {
-        m_string.truncate(length);
+        data()->string.truncate(length);
     }
 
     bool eql(Value) const;
@@ -287,7 +223,7 @@ public:
     StringObject *to_s();
 
     bool is_char_boundary(size_t) const;
-    bool is_empty() const { return m_string.is_empty(); }
+    bool is_empty() const { return data()->string.is_empty(); }
 
     StringObject *capitalize(Env *, Optional<Value>, Optional<Value>);
     Value clear(Env *);
@@ -305,7 +241,7 @@ public:
     Value chomp_in_place(Env *, Optional<Value> = {});
 
     unsigned char at(size_t index) const {
-        return m_string.at(index);
+        return data()->string.at(index);
     }
 
     template <typename... Args>
@@ -343,24 +279,19 @@ public:
 
     String dbg_inspect(int indent = 0) const;
 
-    void visit_children(Visitor &visitor) const {
-        Object::visit_children(visitor);
-        visitor.visit(m_encoding.ptr());
-    }
-
     bool is_large() {
-        return m_string.capacity() >= 100;
+        return data()->string.capacity() >= 100;
     }
 
     class iterator {
     public:
         iterator(const StringObject *string, StringView view)
-            : m_string { string }
+            : m_owner { string }
             , m_view { view } { }
 
         iterator operator++() {
             size_t byte_index = m_view.offset() + m_view.length();
-            m_view = m_string->next_char(&byte_index);
+            m_view = m_owner->next_char(&byte_index);
             return *this;
         }
 
@@ -375,18 +306,18 @@ public:
         }
 
         friend bool operator==(const iterator &i1, const iterator &i2) {
-            return i1.m_string == i2.m_string && i1.m_view == i2.m_view;
+            return i1.m_owner == i2.m_owner && i1.m_view == i2.m_view;
         }
 
         friend bool operator!=(const iterator &i1, const iterator &i2) {
-            return i1.m_string != i2.m_string || i1.m_view != i2.m_view;
+            return i1.m_owner != i2.m_owner || i1.m_view != i2.m_view;
         }
 
     private:
         // cannot be heap-allocated, because the GC is not aware of it.
         void *operator new(size_t size) = delete;
 
-        const StringObject *m_string;
+        const StringObject *m_owner;
         StringView m_view;
     };
 
@@ -397,132 +328,24 @@ public:
     }
 
     iterator end() const {
-        return iterator { this, StringView(&m_string, m_string.length(), 0) };
+        return iterator { this, StringView(&data()->string, data()->string.length(), 0) };
     }
 
 private:
     friend Rust::Status nat_rust_next_string_element(Env *, StringObject *, Rust::StringIteration, size_t *, std::exception_ptr *, uint64_t *) noexcept;
 
-    StringObject(ClassObject *klass)
-        : Object { Object::Type::String, klass }
-        , m_encoding { EncodingObject::get(Encoding::ASCII_8BIT) } {
-        assert(m_encoding);
-    }
+    struct Data {
+        String string;
+        NonNullPtr<EncodingObject> encoding;
+        Chilled chilled;
+        Validity validity;
+    };
 
-    StringObject()
-        : StringObject { "" } { }
+    static StringObject *allocate(ClassObject *klass, EncodingObject *encoding);
 
-    StringObject(NonNullPtr<EncodingObject> encoding)
-        : Object { Object::Type::String, GlobalEnv::the()->String() }
-        , m_encoding { encoding } {
-        assert(m_encoding);
-        set_str("", 0);
-    }
+    StringObject() = delete;
 
-    StringObject(const char *str)
-        : Object { Object::Type::String, GlobalEnv::the()->String() }
-        , m_encoding { EncodingObject::get(Encoding::UTF_8) } {
-        assert(m_encoding);
-        set_str(str);
-    }
-
-    StringObject(const char *str, NonNullPtr<EncodingObject> encoding)
-        : Object { Object::Type::String, GlobalEnv::the()->String() }
-        , m_encoding { encoding } {
-        assert(m_encoding);
-        set_str(str);
-    }
-
-    StringObject(const char *str, Encoding encoding)
-        : Object { Object::Type::String, GlobalEnv::the()->String() }
-        , m_encoding { EncodingObject::get(encoding) } {
-        assert(m_encoding);
-        set_str(str);
-    }
-
-    StringObject(const char *str, size_t length)
-        : Object { Object::Type::String, GlobalEnv::the()->String() }
-        , m_encoding { EncodingObject::get(Encoding::UTF_8) } {
-        assert(m_encoding);
-        set_str(str, length);
-    }
-
-    StringObject(const char *str, size_t length, NonNullPtr<EncodingObject> encoding)
-        : Object { Object::Type::String, GlobalEnv::the()->String() }
-        , m_encoding { encoding } {
-        assert(m_encoding);
-        set_str(str, length);
-    }
-
-    StringObject(const char *str, size_t length, Encoding encoding)
-        : Object { Object::Type::String, GlobalEnv::the()->String() }
-        , m_encoding { EncodingObject::get(encoding) } {
-        assert(m_encoding);
-        set_str(str, length);
-    }
-
-    StringObject(const StringObject &other)
-        : Object { other }
-        , m_encoding { other.m_encoding }
-        , m_validity { other.m_validity } {
-        set_str(other.c_str(), other.length());
-    }
-
-    StringObject(const String &str)
-        : Object { Object::Type::String, GlobalEnv::the()->String() }
-        , m_encoding { EncodingObject::get(Encoding::UTF_8) } {
-        assert(m_encoding);
-        m_string = str;
-    }
-
-    StringObject(String &&str)
-        : Object { Object::Type::String, GlobalEnv::the()->String() }
-        , m_encoding { EncodingObject::get(Encoding::UTF_8) } {
-        assert(m_encoding);
-        m_string = std::move(str);
-    }
-
-    StringObject(const String &str, NonNullPtr<EncodingObject> encoding)
-        : Object { Object::Type::String, GlobalEnv::the()->String() }
-        , m_encoding { encoding } {
-        assert(m_encoding);
-        m_string = str;
-    }
-
-    StringObject(String &&str, NonNullPtr<EncodingObject> encoding)
-        : Object { Object::Type::String, GlobalEnv::the()->String() }
-        , m_encoding { encoding } {
-        assert(m_encoding);
-        m_string = std::move(str);
-    }
-
-    StringObject(const String &str, Encoding encoding)
-        : Object { Object::Type::String, GlobalEnv::the()->String() }
-        , m_encoding { EncodingObject::get(encoding) } {
-        assert(m_encoding);
-        m_string = str;
-    }
-
-    StringObject(String &&str, Encoding encoding)
-        : Object { Object::Type::String, GlobalEnv::the()->String() }
-        , m_encoding { EncodingObject::get(encoding) } {
-        assert(m_encoding);
-        m_string = std::move(str);
-    }
-
-    StringObject(const StringView &str, NonNullPtr<EncodingObject> encoding)
-        : Object { Object::Type::String, GlobalEnv::the()->String() }
-        , m_encoding { encoding } {
-        assert(m_encoding);
-        m_string = str.clone();
-    }
-
-    using Object::Object;
-
-    String m_string {};
-    NonNullPtr<EncodingObject> m_encoding;
-    Chilled m_chilled { Chilled::None };
-    mutable Validity m_validity { Validity::Unknown };
+    Data *data() const { return static_cast<Data *>(nat_rust_string_data(this)); }
 };
 
 }

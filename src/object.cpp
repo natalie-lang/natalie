@@ -90,6 +90,7 @@ extern "C" Rust::Status nat_rust_construct_io(uint64_t, std::exception_ptr *, ui
 extern "C" Rust::Status nat_rust_construct_exception(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_construct_hash(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_construct_array(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_construct_string(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_exception_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_construct_file(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_regexp_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
@@ -144,7 +145,7 @@ static constexpr auto native_cell_allocators = [] {
     add(Type::Random, nat_rust_construct_random);
     add(Type::Range, nat_rust_construct_range);
     add(Type::Regexp, nat_rust_construct_regexp);
-    add(Type::String, construct_cell<StringObject>);
+    add(Type::String, nat_rust_construct_string);
     add(Type::Thread, construct_cell<ThreadObject>);
     add(Type::ThreadBacktraceLocation, nat_rust_construct_backtrace_location);
     add(Type::ThreadGroup, nat_rust_construct_thread_group);
