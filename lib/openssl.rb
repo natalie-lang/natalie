@@ -513,10 +513,20 @@ module OpenSSL
 
       __rust_call__('nat_rust_openssl_native_class')
 
+      # MRI creates the SSL_CTX at allocation, so an allocated but
+      # uninitialized context is usable.
+      def self.allocate
+        context = super
+        __rust_call__('nat_rust_openssl_context_initialize', context)
+        context.instance_variable_set(:@verify_hostname, false)
+        context.instance_variable_set(:@verify_mode, 0)
+        context
+      end
+
       def initialize
-        __rust_call__('nat_rust_openssl_context_initialize')
-        @verify_hostname = false
-        @verify_mode = 0
+        __rust_call__('nat_rust_openssl_context_initialize', self)
+        @verify_hostname = false if @verify_hostname.nil?
+        @verify_mode = 0 if @verify_mode.nil?
       end
 
       def max_version=(version)

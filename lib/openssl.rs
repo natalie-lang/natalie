@@ -945,7 +945,12 @@ fn store_verify(env: *mut c_void, store: Value, args: CallArgs, ne: *mut c_void)
 
 // SSL::SSLContext
 
-fn context_initialize(env: *mut c_void, context: Value, _: CallArgs, ne: *mut c_void) -> RubyResult<Value> {
+// [context] gives an SSLContext its SSL_CTX, unless it already has one.
+fn context_initialize(env: *mut c_void, _: Value, args: CallArgs, ne: *mut c_void) -> RubyResult<Value> {
+    let context = args.get(0);
+    if !native_data(context).is_null() {
+        return Ok(context);
+    }
     let ctx = unsafe { nat_ossl_ssl_ctx_new() };
     if ctx.is_null() {
         return fail(env, SSL_ERROR, c"SSL_CTX_new", ne);
