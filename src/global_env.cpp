@@ -13,7 +13,6 @@ extern "C" GlobalVariableInfo *nat_rust_global_info(const GlobalVariables *, Sym
 extern "C" Status nat_rust_read_global(const GlobalVariables *, Env *, SymbolObject *, bool, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Status nat_rust_write_global(GlobalVariables **, Env *, SymbolObject *, uint64_t, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Status nat_rust_alias_global(GlobalVariables **, Env *, SymbolObject *, SymbolObject *, std::exception_ptr *, uint64_t *) noexcept;
-extern "C" Status nat_rust_list_globals(const GlobalVariables *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Status nat_rust_visit_globals(const GlobalVariables *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" void nat_rust_drop_globals(GlobalVariables *) noexcept;
 extern "C" Status nat_rust_begin_require(LoadedFiles **, Env *, SymbolObject *, std::exception_ptr *, uint64_t *) noexcept;
@@ -122,12 +121,8 @@ Value GlobalEnv::global_alias(Env *env, SymbolObject *new_name, SymbolObject *ol
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-ArrayObject *GlobalEnv::global_list(Env *) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_list_globals(m_global_variables, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_array();
+extern "C" const Rust::GlobalVariables *nat_rust_global_variables_table() noexcept {
+    return GlobalEnv::the()->global_variables_table();
 }
 
 void GlobalEnv::global_set_read_hook(Env *env, SymbolObject *name, bool readonly, Rust::ReadGlobalHook read_hook) {

@@ -119,14 +119,6 @@ extern "C" Rust::Status nat_rust_complex_conversion_error(Env *env, ComplexConve
         native_exception, payload);
 }
 
-Value KernelModule::cur_callee(Env *env) {
-    auto method = env->caller()->current_method();
-    if (method)
-        return SymbolObject::intern(method->name());
-
-    return Value::nil();
-}
-
 Value KernelModule::Integer(Env *env, Value value, Optional<Value> base, Optional<Value> exception) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
@@ -212,10 +204,6 @@ extern "C" Rust::Status nat_rust_float_conversion_error(Env *env, uint64_t input
         native_exception, payload);
 }
 
-Value KernelModule::global_variables(Env *env) {
-    return GlobalEnv::the()->global_list(env);
-}
-
 // Keep these tags in sync with KernelOutput in kernel_module.rs.
 enum class KernelOutput : uint8_t {
     P,
@@ -260,13 +248,6 @@ extern "C" Rust::Status nat_rust_rational_conversion_error(Env *env, RationalCon
 
 extern "C" Rust::Status nat_rust_raise_errno_code(Env *env, int code, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status { env->raise_errno(code); }, native_exception, payload);
-}
-
-Value KernelModule::this_method(Env *env) {
-    auto method = env->caller()->current_method();
-    if (method)
-        return SymbolObject::intern(method->original_name());
-    return Value::nil();
 }
 
 extern "C" Rust::Status nat_rust_create_uncaught_throw(Env *env, uint64_t tag, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {

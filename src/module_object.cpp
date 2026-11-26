@@ -878,19 +878,6 @@ extern "C" Rust::Status nat_rust_append_module(ArrayObject *result, ModuleObject
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_collect_nesting(LexicalScope *, ArrayObject *, std::exception_ptr *, uint64_t *) noexcept;
-
-Value ModuleObject::nesting(Env *env) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    auto *result = ArrayObject::create();
-    auto *scope = env->caller()->lexical_scope();
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_collect_nesting(scope, result, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    return result;
-}
-
 bool ModuleObject::ancestors_includes(Env *, ModuleObject *module) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     return nat_rust_ancestors_include(this, module);

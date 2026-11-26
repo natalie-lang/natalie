@@ -2302,3 +2302,13 @@ crate::rust_method::rust_method!(nat_rust_module_const_defined_p, |env, m, args,
     let inherit = if args.len() > 1 { args.get(1).is_truthy() } else { true };
     query_constant(env, m, args.get(0), inherit, true, ne)
 });
+
+crate::rust_method::rust_method!(nat_rust_module_nesting, |env, _, _, _, _, ne| {
+    let _lock = crate::gc::GcLock::new();
+    let (_, result) = crate::array_object::ArrayHandle::create(0, ne)?;
+    let scope = unsafe { crate::env::caller_lexical_scope(env) };
+    let mut detail = 0;
+    let status = unsafe { nat_rust_collect_nesting(scope, result.to_bits() as *mut c_void, ne, &mut detail) };
+    crate::read_outcome(status, detail)?;
+    Ok(result)
+});

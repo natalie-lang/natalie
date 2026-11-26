@@ -67,8 +67,6 @@ public:
     Object &operator=(Object &&other) = delete;
     ~ModuleObject() override;
 
-    static Value nesting(Env *);
-
     Value include(Env *, Args &&args);
     void include_once(Env *, ModuleObject *);
 

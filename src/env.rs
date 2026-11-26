@@ -716,3 +716,8 @@ crate::rust_method::rust_method!(nat_rust_binding_source_location, |_, binding, 
     }
     Ok(result)
 });
+
+// The environment pointer must refer to a live invocation frame.
+pub(crate) unsafe fn caller_lexical_scope(env: *mut c_void) -> *mut c_void {
+    unsafe { (*nat_rust_env_references(caller_environment(env))).lexical_scope }
+}

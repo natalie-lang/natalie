@@ -86,7 +86,7 @@ public:
     Value global_get(Env *, SymbolObject *);
     Value global_set(Env *, SymbolObject *, Optional<Value>, bool = false);
     Value global_alias(Env *, SymbolObject *, SymbolObject *);
-    ArrayObject *global_list(Env *);
+    const Rust::GlobalVariables *global_variables_table() const { return m_global_variables; }
     void global_set_read_hook(Env *, SymbolObject *, bool, Rust::ReadGlobalHook);
     void global_set_write_hook(Env *, SymbolObject *, Rust::WriteGlobalHook);
 
