@@ -39,8 +39,8 @@ public:
     Value to_f(Env *);
     Value to_i(Env *);
 
-    virtual void visit_children(Visitor &visitor) const override;
-    virtual TM::String dbg_inspect(int indent = 0) const override;
+    void visit_children(Visitor &visitor) const;
+    TM::String dbg_inspect(int indent = 0) const;
 
 private:
     Rust::Status round_with_precision(Env *, Value precision, Rust::DecimalRounding, std::exception_ptr *, uint64_t *) noexcept;

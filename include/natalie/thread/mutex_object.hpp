@@ -31,7 +31,7 @@ public:
     void release();
     void unlock_without_checks() { pthread_mutex_unlock(&m_mutex); }
 
-    virtual void visit_children(Visitor &) const override;
+    void visit_children(Visitor &) const;
 
 private:
     pthread_mutex_t m_mutex = PTHREAD_MUTEX_INITIALIZER;

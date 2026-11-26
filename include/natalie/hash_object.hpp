@@ -28,9 +28,9 @@ struct HashKey : public Cell {
     Value key() const;
     Value val() const;
 
-    void visit_children(Visitor &) const override final;
+    void visit_children(Visitor &) const;
 
-    virtual TM::String dbg_inspect(int indent = 0) const override {
+    TM::String dbg_inspect(int indent = 0) const {
         return TM::String::format("<HashKey {h} key={} val={}>", this, key().dbg_inspect(), val().dbg_inspect());
     }
 
@@ -147,11 +147,11 @@ public:
 
     Value to_hash() { return this; }
 
-    virtual void visit_children(Visitor &) const override final;
+    void visit_children(Visitor &) const;
 
-    virtual String dbg_inspect(int indent = 0) const override;
+    String dbg_inspect(int indent = 0) const;
 
-    virtual bool is_large() override;
+    bool is_large();
 
 private:
     HashObject()

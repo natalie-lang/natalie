@@ -12,7 +12,7 @@ public:
     Constant(SymbolObject *, Value);
     Constant(SymbolObject *, MethodFnPtr, StringObject *);
     Constant(SymbolObject *, Block *, StringObject *);
-    ~Constant() override;
+    ~Constant();
 
     Constant(const Constant &) = delete;
     Constant &operator=(const Constant &) = delete;
@@ -22,9 +22,9 @@ public:
 
     bool is_deprecated() const;
 
-    virtual void visit_children(Visitor &visitor) const override;
+    void visit_children(Visitor &visitor) const;
 
-    virtual TM::String dbg_inspect(int indent = 0) const override;
+    TM::String dbg_inspect(int indent = 0) const;
 
 private:
     friend void *nat_rust_constant_data(Constant *) noexcept;

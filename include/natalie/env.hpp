@@ -73,7 +73,7 @@ public:
 
     Env &operator=(Env &other) = delete;
 
-    virtual ~Env() override { }
+    ~Env() { }
 
     bool global_defined(SymbolObject *);
     Value global_get(SymbolObject *);
@@ -222,9 +222,9 @@ public:
 
     bool is_main() { return this == GlobalEnv::the()->main_env(); }
 
-    virtual void visit_children(Visitor &visitor) const override final;
+    void visit_children(Visitor &visitor) const;
 
-    virtual TM::String dbg_inspect(int indent = 0) const override {
+    TM::String dbg_inspect(int indent = 0) const {
         return TM::String::format("<Env {h} outer={h}>", this, m_references.outer);
     }
 

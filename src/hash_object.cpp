@@ -57,7 +57,8 @@ extern "C" uint64_t nat_rust_hash_entry_key(const void *) noexcept;
 extern "C" uint64_t nat_rust_hash_entry_value(const void *) noexcept;
 extern "C" Rust::Status nat_rust_hash_trace_entry(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
-HashKey::HashKey(Value key, Value val, size_t hash) {
+HashKey::HashKey(Value key, Value val, size_t hash)
+    : Cell { CellKind::HashKey } {
     nat_rust_hash_key_init(m_data, nat_llvm_pack(key), nat_llvm_pack(val), hash);
 }
 

@@ -29,7 +29,7 @@ public:
         return s_instance;
     }
 
-    virtual ~GlobalEnv() override;
+    ~GlobalEnv();
 
     ClassObject *Array() { return m_Array; }
     void set_Array(ClassObject *Array) { m_Array = Array; }
@@ -110,9 +110,9 @@ public:
 
     friend class SymbolObject;
 
-    virtual void visit_children(Visitor &visitor) const override final;
+    void visit_children(Visitor &visitor) const;
 
-    virtual TM::String dbg_inspect(int indent = 0) const override {
+    TM::String dbg_inspect(int indent = 0) const {
         return TM::String::format("<GlobalEnv {h}>", this);
     }
 
@@ -120,7 +120,8 @@ public:
     void set_top_level_method_visibility(MethodVisibility visibility) { m_top_level_method_visibility = visibility; }
 
 private:
-    GlobalEnv() { }
+    GlobalEnv()
+        : Cell { CellKind::GlobalEnv } { }
 
     inline static GlobalEnv *s_instance = nullptr;
 

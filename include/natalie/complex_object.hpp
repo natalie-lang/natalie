@@ -18,7 +18,7 @@ public:
     static ComplexObject *create(Value real, Value imaginary);
     static ComplexObject *create(const ComplexObject &other);
 
-    virtual void visit_children(Visitor &visitor) const override;
+    void visit_children(Visitor &visitor) const;
 
 private:
     ComplexObject(ClassObject *klass, Value real, Value imaginary);

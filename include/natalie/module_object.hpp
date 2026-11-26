@@ -65,7 +65,7 @@ public:
     }
 
     Object &operator=(Object &&other) = delete;
-    ~ModuleObject() override;
+    ~ModuleObject();
 
     Value include(Env *, Args &&args);
     void include_once(Env *, ModuleObject *);
@@ -171,9 +171,9 @@ public:
     Value remove_method(Env *, Args &&);
     Value undef_method(Env *, Args &&);
 
-    virtual void visit_children(Visitor &) const override;
+    void visit_children(Visitor &) const;
 
-    virtual TM::String dbg_inspect(int indent = 0) const override {
+    TM::String dbg_inspect(int indent = 0) const {
         return TM::String::format("<ModuleObject {h} name=\"{}\">", this, name().value_or("none"));
     }
 

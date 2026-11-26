@@ -110,7 +110,7 @@ public:
     static EncodingObject *find_encoding_by_name(Env *env, String name);
     static EncodingObject *find_encoding(Env *env, Value encoding);
 
-    virtual TM::String dbg_inspect(int indent = 0) const override {
+    TM::String dbg_inspect(int indent = 0) const {
         return TM::String::format("<EncodingObject {h} name={}>", this, m_names[0]);
     }
 

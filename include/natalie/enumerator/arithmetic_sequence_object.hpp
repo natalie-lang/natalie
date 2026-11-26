@@ -44,11 +44,11 @@ public:
         return Value::integer(1);
     }
 
-    virtual TM::String dbg_inspect(int indent = 0) const override {
+    TM::String dbg_inspect(int indent = 0) const {
         return TM::String::format("<Enumerator::ArithmeticSequence {h}>", this);
     }
 
-    virtual void visit_children(Visitor &visitor) const override {
+    void visit_children(Visitor &visitor) const {
         Object::visit_children(visitor);
         visitor.visit(m_begin);
         visitor.visit(m_end);

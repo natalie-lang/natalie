@@ -58,9 +58,9 @@ public:
     ExceptionObject *cause() const { return m_data.cause; }
     void set_cause(ExceptionObject *e) { m_data.cause = e; }
 
-    virtual void visit_children(Visitor &) const override final;
+    void visit_children(Visitor &) const;
 
-    virtual TM::String dbg_inspect(int indent = 0) const override {
+    TM::String dbg_inspect(int indent = 0) const {
         return TM::String::format("<ExceptionObject {h} message={}>", this, m_data.message.dbg_inspect(indent));
     }
 

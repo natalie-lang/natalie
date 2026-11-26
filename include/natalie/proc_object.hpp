@@ -56,12 +56,12 @@ public:
 
     int arity() { return m_block ? m_block->arity() : 0; }
 
-    virtual void visit_children(Visitor &visitor) const override {
+    void visit_children(Visitor &visitor) const {
         Object::visit_children(visitor);
         visitor.visit(m_block);
     }
 
-    virtual TM::String dbg_inspect(int indent = 0) const override {
+    TM::String dbg_inspect(int indent = 0) const {
         return TM::String::format("<ProcObject {h} block={}>", this, m_block ? m_block->dbg_inspect(indent) : "null");
     }
 

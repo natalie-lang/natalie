@@ -16,7 +16,7 @@ public:
 
     const void *data() const { return m_data; }
 
-    virtual void visit_children(Visitor &) const override;
+    void visit_children(Visitor &) const;
 
 private:
     // Capacity and alignment are checked by LocationData in Rust.

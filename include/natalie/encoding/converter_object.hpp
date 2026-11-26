@@ -34,7 +34,7 @@ public:
 
     ConverterState *state() { return &m_state; }
 
-    virtual void visit_children(Visitor &visitor) const override final {
+    void visit_children(Visitor &visitor) const {
         Object::visit_children(visitor);
         visitor.visit(m_state.source);
         visitor.visit(m_state.destination);
@@ -48,7 +48,7 @@ public:
         visitor.visit(m_state.error_destination);
     }
 
-    virtual TM::String dbg_inspect(int indent = 0) const override {
+    TM::String dbg_inspect(int indent = 0) const {
         return TM::String::format("<EncodingConverterObject {h}>", this);
     }
 

@@ -29,7 +29,7 @@ public:
 
     static void build_constants(Env *env, ModuleObject *);
 
-    virtual TM::String dbg_inspect(int indent = 0) const override {
+    TM::String dbg_inspect(int indent = 0) const {
         return TM::String::format("<FileObject {h} fileno={}>", this, fileno());
     }
 

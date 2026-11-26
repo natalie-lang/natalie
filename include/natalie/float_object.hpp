@@ -142,7 +142,7 @@ public:
         klass->const_set("RADIX"_s, FloatObject::create(double { std::numeric_limits<double>::radix }));
     }
 
-    virtual TM::String dbg_inspect(int indent = 0) const override {
+    TM::String dbg_inspect(int indent = 0) const {
         return TM::String::format("<FloatObject {h} float={}>", this, m_double);
     }
 

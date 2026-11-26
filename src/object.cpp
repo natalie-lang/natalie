@@ -22,23 +22,27 @@ extern "C" void nat_rust_freeze_object_data(Rust::ObjectData *) noexcept;
 extern "C" Rust::Status nat_rust_trace_object_data(const Rust::ObjectData *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_access_ivar_table(Env *, Rust::InstanceVariables **, SymbolObject *, uint64_t, Rust::IvarOperation, std::exception_ptr *, uint64_t *) noexcept;
 
-Object::Object() {
+Object::Object()
+    : Cell { CellKind::Object } {
     nat_rust_init_object_data(&m_data, GlobalEnv::the()->Object(), Type::Object);
 }
 
 Object::Object(ClassObject *klass)
     : Object { Type::Object, klass } { }
 
-Object::Object(Type type) {
+Object::Object(Type type)
+    : Cell { CellKind::Object } {
     nat_rust_init_object_data(&m_data, nullptr, type);
 }
 
-Object::Object(Type type, ClassObject *klass) {
+Object::Object(Type type, ClassObject *klass)
+    : Cell { CellKind::Object } {
     assert(klass);
     nat_rust_init_object_data(&m_data, klass, type);
 }
 
-Object::Object(const Object &other) {
+Object::Object(const Object &other)
+    : Cell { CellKind::Object } {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     nat_rust_copy_object_data(&m_data, &other.m_data);
 }

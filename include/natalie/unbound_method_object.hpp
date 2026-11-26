@@ -31,13 +31,13 @@ public:
 
     ModuleObject *module_or_class() const { return m_module_or_class; }
 
-    virtual void visit_children(Visitor &visitor) const override final {
+    void visit_children(Visitor &visitor) const {
         AbstractMethodObject::visit_children(visitor);
         visitor.visit(m_module_or_class);
         visitor.visit(m_method);
     }
 
-    virtual TM::String dbg_inspect(int indent = 0) const override {
+    TM::String dbg_inspect(int indent = 0) const {
         return TM::String::format("<UnboundMethodObject {h} method={h}>", this, m_method);
     }
 

@@ -38,7 +38,7 @@ public:
         return new Block(std::move(env), self, fn, arity, has_return, type, parameters, checked_fn);
     }
 
-    ~Block() override;
+    ~Block();
 
     Block(const Block &) = delete;
     Block &operator=(const Block &) = delete;
@@ -69,9 +69,9 @@ public:
 
     void copy_fn_pointer_to_method(Method *);
 
-    void visit_children(Visitor &visitor) const override final;
+    void visit_children(Visitor &visitor) const;
 
-    virtual TM::String dbg_inspect(int indent = 0) const override {
+    TM::String dbg_inspect(int indent = 0) const {
         return TM::String::format("<Block {h} fn={h}>", this, reinterpret_cast<void *>(m_fn));
     }
 

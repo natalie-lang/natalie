@@ -17,7 +17,8 @@ extern "C" void nat_rust_set_block_receiver(void *, uint64_t) noexcept;
 extern "C" Rust::Status nat_rust_trace_block_references(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
 Block::Block(Value self, MethodFnPtr fn, int arity, bool has_return, BlockType type, const ParamDescriptor *parameters, CheckedFn checked_fn)
-    : m_fn { fn }
+    : Cell { CellKind::Block }
+    , m_fn { fn }
     , m_checked_fn { checked_fn }
     , m_arity { arity }
     , m_has_return { has_return }

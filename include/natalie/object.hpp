@@ -81,7 +81,7 @@ public:
     Object &operator=(const Object &) = delete;
 
     Object &operator=(Object &&);
-    virtual ~Object() override;
+    ~Object();
 
     static Value _new(Env *, Value, Args &&, Block *);
     static Rust::Status new_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
@@ -203,9 +203,9 @@ public:
 
     Value enum_for(Env *env, const char *method, Args &&args = {});
 
-    virtual void visit_children(Visitor &visitor) const override;
+    void visit_children(Visitor &visitor) const;
 
-    virtual String dbg_inspect(int indent = 0) const override;
+    String dbg_inspect(int indent = 0) const;
 
 protected:
     Object();

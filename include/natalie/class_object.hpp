@@ -84,11 +84,11 @@ public:
     Object *attached_object() const { return m_class_data.attached_object; }
     void set_attached_object(Object *obj) { m_class_data.attached_object = obj; }
 
-    virtual void visit_children(Visitor &) const override;
+    void visit_children(Visitor &) const;
 
     String backtrace_name() const;
 
-    virtual TM::String dbg_inspect(int indent = 0) const override {
+    TM::String dbg_inspect(int indent = 0) const {
         return TM::String::format("<ClassObject {h} name=\"{}\">", this, name().value_or("none"));
     }
 

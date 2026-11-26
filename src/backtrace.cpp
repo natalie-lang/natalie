@@ -47,7 +47,8 @@ extern "C" Rust::Status nat_rust_read_caller_arguments(Env *env, uint64_t start_
         native_exception, payload);
 }
 
-Backtrace::Backtrace() {
+Backtrace::Backtrace()
+    : Cell { CellKind::Backtrace } {
     nat_rust_init_backtrace(m_data);
 }
 

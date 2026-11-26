@@ -31,9 +31,9 @@ public:
         return new DirObject(other);
     }
 
-    virtual ~DirObject();
+    ~DirObject();
 
-    virtual void visit_children(Visitor &visitor) const override {
+    void visit_children(Visitor &visitor) const {
         Object::visit_children(visitor);
         visitor.visit(m_path);
         visitor.visit(m_encoding);

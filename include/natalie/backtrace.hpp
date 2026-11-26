@@ -9,7 +9,7 @@ namespace Natalie {
 class Backtrace : public Cell {
 public:
     Backtrace();
-    ~Backtrace() override;
+    ~Backtrace();
 
     Backtrace(const Backtrace &) = delete;
     Backtrace &operator=(const Backtrace &) = delete;
@@ -18,7 +18,7 @@ public:
     ArrayObject *to_ruby_array();
     ArrayObject *to_ruby_backtrace_locations_array();
 
-    TM::String dbg_inspect(int indent = 0) const override;
+    TM::String dbg_inspect(int indent = 0) const;
 
 private:
     ArrayObject *render(bool locations, size_t start, size_t count);

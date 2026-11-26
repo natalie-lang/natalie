@@ -54,15 +54,15 @@ public:
     const String &string() const { return m_name; }
     EncodingObject *encoding(Env *env) const { return m_encoding; }
 
-    virtual String dbg_inspect(int indent = 0) const override;
+    String dbg_inspect(int indent = 0) const;
 
-    virtual void visit_children(Visitor &visitor) const override {
+    void visit_children(Visitor &visitor) const {
         Object::visit_children(visitor);
         visitor.visit(m_string);
         visitor.visit(m_encoding);
     }
 
-    virtual bool is_collectible() override {
+    bool is_collectible() {
         return false;
     }
 

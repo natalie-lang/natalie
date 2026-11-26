@@ -22,11 +22,11 @@ public:
         return new IoBufferObject(klass);
     }
 
-    virtual ~IoBufferObject() override { nat_rust_io_buffer_release(&m_state); }
+    ~IoBufferObject() { nat_rust_io_buffer_release(&m_state); }
 
     IoBufferState *state() { return &m_state; }
 
-    virtual void visit_children(Visitor &visitor) const override {
+    void visit_children(Visitor &visitor) const {
         Object::visit_children(visitor);
         visitor.visit(m_state.source);
     }

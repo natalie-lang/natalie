@@ -40,9 +40,9 @@ public:
         return Value::integer(self.as_range()->to_a(env).as_array()->size());
     }
 
-    virtual void visit_children(Visitor &visitor) const override;
+    void visit_children(Visitor &visitor) const;
 
-    virtual String dbg_inspect(int indent = 0) const override;
+    String dbg_inspect(int indent = 0) const;
 
 private:
     friend const void *nat_rust_range_bounds(uint64_t) noexcept;

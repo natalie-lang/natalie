@@ -120,11 +120,11 @@ public:
     Value ref(Env *, Value, Optional<Value> = {});
     static Value try_convert(Env *, Value);
 
-    virtual void visit_children(Visitor &) const override final;
+    void visit_children(Visitor &) const;
 
-    virtual String dbg_inspect(int indent = 0) const override;
+    String dbg_inspect(int indent = 0) const;
 
-    virtual bool is_large() override {
+    bool is_large() {
         return m_vector.capacity() >= 100;
     }
 

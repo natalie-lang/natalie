@@ -55,7 +55,7 @@ public:
         return new RegexpObject(env, pattern, options, encoding);
     }
 
-    virtual ~RegexpObject();
+    ~RegexpObject();
 
     static Value compile(Env *env, ClassObject *klass, Value pattern, Optional<Value> flags = {}) {
         if (!klass)
@@ -102,9 +102,9 @@ public:
     Value match_at_byte_offset(Env *env, StringObject *, size_t, bool reverse = false);
     Value names(Env *) const;
 
-    virtual String dbg_inspect(int indent = 0) const override;
+    String dbg_inspect(int indent = 0) const;
 
-    virtual void visit_children(Visitor &visitor) const override;
+    void visit_children(Visitor &visitor) const;
 
 private:
     RegexpObject();

@@ -50,9 +50,9 @@ public:
     void set_read_hook(Rust::ReadGlobalHook);
     void set_write_hook(Rust::WriteGlobalHook);
 
-    virtual void visit_children(Visitor &visitor) const override final;
+    void visit_children(Visitor &visitor) const;
 
-    virtual TM::String dbg_inspect(int indent = 0) const override;
+    TM::String dbg_inspect(int indent = 0) const;
 
 private:
     friend void *nat_rust_global_data(GlobalVariableInfo *) noexcept;

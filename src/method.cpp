@@ -23,7 +23,8 @@ extern "C" Method *nat_rust_method_original(const void *) noexcept;
 extern "C" Rust::Status nat_rust_trace_method_references(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
 Method::Method(TM::String &&name, ModuleObject *owner, LexicalScope *lexical_scope, MethodFnPtr fn, int arity, int break_point, const char *file, size_t line, const ParamDescriptor *parameters, CheckedMethodFnPtr checked_fn)
-    : m_name { std::move(name) }
+    : Cell { CellKind::Method }
+    , m_name { std::move(name) }
     , m_fn { fn }
     , m_checked_fn { checked_fn }
     , m_arity { arity }
@@ -36,7 +37,8 @@ Method::Method(TM::String &&name, ModuleObject *owner, LexicalScope *lexical_sco
 }
 
 Method::Method(TM::String &&name, ModuleObject *owner, Block *block)
-    : m_name { std::move(name) }
+    : Cell { CellKind::Method }
+    , m_name { std::move(name) }
     , m_arity { block->arity() }
     , m_parameters { block->parameters() } {
     uint64_t bound_self = block->is_from_method() ? nat_llvm_pack(block->self()) : 0;

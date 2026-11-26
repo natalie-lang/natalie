@@ -3,6 +3,7 @@
 #include "natalie.hpp"
 #include "natalie/array_storage.hpp"
 #include "natalie/llvm_runtime.hpp"
+#include "natalie/local_variables.hpp"
 #include "natalie/rust_runtime.hpp"
 #include <cstddef>
 #include <type_traits>
@@ -30,18 +31,19 @@ extern "C" void nat_rust_env_propagate_last_match(Env *) noexcept;
 extern "C" void nat_rust_share_match_scope(Env *, Env *) noexcept;
 extern "C" uint64_t nat_rust_env_var_get(const Rust::EnvReferences *, size_t index) noexcept;
 extern "C" Rust::Status nat_rust_env_var_set(Rust::EnvReferences *, size_t index, bool allocate, uint64_t value, std::exception_ptr *, uint64_t *) noexcept;
-extern "C" Rust::Status nat_rust_trace_array_storage(const ArrayStorage *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_trace_env_references(const Rust::EnvReferences *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
 Env::Env()
     : Env { nullptr } { }
 
-Env::Env(Env *outer) {
+Env::Env(Env *outer)
+    : Cell { CellKind::Env } {
     nat_rust_init_env_references(&m_references, outer);
 }
 
 Env::Env(const Env &other)
-    : m_file { other.m_file }
+    : Cell { CellKind::Env }
+    , m_file { other.m_file }
     , m_line { other.m_line }
     , m_code_location_transparent { other.m_code_location_transparent } {
     nat_rust_capture_env_references(&m_references, &other.m_references);
@@ -58,30 +60,6 @@ extern "C" void nat_rust_env_read_location(Env *env, Rust::EnvLocation *location
 using namespace TM;
 
 thread_local ExceptionObject *tl_current_exception = nullptr;
-
-class LocalVariables : public Cell {
-public:
-    explicit LocalVariables(size_t size)
-        : m_values { size } {
-        m_values.set_size(size, Value::nil());
-    }
-
-    ArrayStorage *storage() { return &m_values; }
-
-    void visit_children(Visitor &visitor) const override {
-        std::exception_ptr native_exception;
-        uint64_t payload = 0;
-        auto status = nat_rust_trace_array_storage(&m_values, &visitor, &native_exception, &payload);
-        Rust::unwrap(status, payload, native_exception);
-    }
-
-    String dbg_inspect(int indent = 0) const override {
-        return String::format("<LocalVariables {h} size={}>", this, m_values.size());
-    }
-
-private:
-    ArrayStorage m_values;
-};
 
 extern "C" ArrayStorage *nat_rust_local_variables_storage(LocalVariables *variables) noexcept {
     return variables->storage();

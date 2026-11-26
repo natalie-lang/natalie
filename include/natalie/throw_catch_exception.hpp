@@ -12,7 +12,7 @@ extern "C" const void *nat_rust_throw_data(const ThrowCatchException *) noexcept
 class ThrowCatchException : public Cell {
 public:
     ThrowCatchException(Value name, Optional<Value> value = {});
-    ~ThrowCatchException() override;
+    ~ThrowCatchException();
 
     ThrowCatchException(const ThrowCatchException &) = delete;
     ThrowCatchException &operator=(const ThrowCatchException &) = delete;
@@ -20,9 +20,9 @@ public:
     Value get_name() const;
     Optional<Value> get_value() const;
 
-    virtual void visit_children(Visitor &visitor) const override;
+    void visit_children(Visitor &visitor) const;
 
-    virtual TM::String dbg_inspect(int indent = 0) const override {
+    TM::String dbg_inspect(int indent = 0) const {
         return TM::String::format("<ThrowCatchException {h}>", this);
     }
 

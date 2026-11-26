@@ -26,7 +26,7 @@ public:
     static void initialize_default();
     static ThreadGroupObject *get_default() { return m_default; }
 
-    virtual void visit_children(Visitor &) const override final;
+    void visit_children(Visitor &) const;
 
     // Shared with ThreadGroupState in src/thread_group_object.rs.
     struct State {

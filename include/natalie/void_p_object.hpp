@@ -29,7 +29,7 @@ public:
 
     using CleanupFnPtr = std::function<void(VoidPObject *)>;
 
-    virtual ~VoidPObject() override {
+    ~VoidPObject() {
         // FIXME: Allocating an object here can cause the GC to deadlock,
         // since an allocation can trigger a second nested GC, which cannot
         // work. We may need to disable the GC inside the destructor here,

@@ -21,14 +21,14 @@ public:
 
     Value call(Env *, Args &&, Block *);
 
-    virtual void visit_children(Visitor &visitor) const override final {
+    void visit_children(Visitor &visitor) const {
         AbstractMethodObject::visit_children(visitor);
         visitor.visit(m_object);
         visitor.visit(m_method);
         visitor.visit(m_method_missing_name);
     }
 
-    virtual TM::String dbg_inspect(int indent = 0) const override {
+    TM::String dbg_inspect(int indent = 0) const {
         return TM::String::format("<MethodObject {h} method={}>", this, m_object.dbg_inspect(indent));
     }
 

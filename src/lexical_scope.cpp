@@ -9,7 +9,8 @@ extern "C" void nat_rust_drop_lexical_scope(void *) noexcept;
 extern "C" LexicalScope *nat_rust_lexical_scope_links(const void *, ModuleObject **) noexcept;
 extern "C" Rust::Status nat_rust_trace_lexical_scope(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
-LexicalScope::LexicalScope(LexicalScope *parent, ModuleObject *module) {
+LexicalScope::LexicalScope(LexicalScope *parent, ModuleObject *module)
+    : Cell { CellKind::LexicalScope } {
     nat_rust_init_lexical_scope(m_data, parent, module);
 }
 

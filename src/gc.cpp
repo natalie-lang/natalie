@@ -74,9 +74,7 @@ void Cell::operator delete(void *) {
 extern "C" bool nat_rust_push_mark_cell(void *, const Cell *) noexcept;
 
 size_t Cell::stack_mark_offset() {
-    // Cell is polymorphic. Measure its member offset on a live base object.
-    Cell cell;
-    return reinterpret_cast<uintptr_t>(&cell.m_stack_marked) - reinterpret_cast<uintptr_t>(&cell);
+    return offsetof(Cell, m_stack_marked);
 }
 
 void MarkingVisitor::visit(const Value val) {
@@ -200,7 +198,7 @@ extern "C" Rust::Status nat_rust_gc_gather_roots(Collection *collection, void *w
 
 extern "C" Rust::Status nat_rust_visit_marked_cell(Collection *collection, const Cell *cell, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
-        cell->visit_children(collection->visitor);
+        cell_visit_children(cell, collection->visitor);
         return Rust::Status::Ok;
     },
         native_exception, payload);
@@ -246,14 +244,14 @@ extern "C" Rust::Status nat_rust_sweep_heap(HeapStorage *, SweepStats *, std::ex
 
 extern "C" Rust::Status nat_rust_sweep_cell_collectible(Cell *cell, bool *collectible, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
-        *collectible = cell->is_collectible();
+        *collectible = cell_is_collectible(cell);
         return Rust::Status::Ok;
     },
         native_exception, payload);
 }
 
 extern "C" void nat_rust_destroy_sweep_cell(Cell *cell) noexcept {
-    cell->~Cell();
+    cell_destroy(cell);
 }
 
 void Heap::sweep() {
@@ -327,7 +325,7 @@ void *Heap::allocate(size_t size) {
     auto cell = nat_rust_take_heap_slot(m_storage, size);
     if (!cell)
         throw std::bad_alloc {};
-    new (cell) Cell();
+    new (cell) Cell(CellKind::Object);
     return cell;
 }
 
@@ -341,8 +339,8 @@ size_t Heap::total_allocations() const {
 
 extern "C" Rust::Status nat_rust_dump_cell(Cell *cell, bool only_large, bool *printed, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
-        if (!only_large || cell->is_large()) {
-            fprintf(stderr, "%s\n", cell->dbg_inspect().c_str());
+        if (!only_large || cell_is_large(cell)) {
+            fprintf(stderr, "%s\n", cell_dbg_inspect(cell).c_str());
             *printed = true;
         }
         return Rust::Status::Ok;

@@ -340,14 +340,14 @@ public:
         }
     }
 
-    virtual String dbg_inspect(int indent = 0) const override;
+    String dbg_inspect(int indent = 0) const;
 
-    virtual void visit_children(Visitor &visitor) const override final {
+    void visit_children(Visitor &visitor) const {
         Object::visit_children(visitor);
         visitor.visit(m_encoding.ptr());
     }
 
-    virtual bool is_large() override {
+    bool is_large() {
         return m_string.capacity() >= 100;
     }
 

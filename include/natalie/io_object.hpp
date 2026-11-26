@@ -98,7 +98,7 @@ public:
         return new IoObject(fileno, fmode);
     }
 
-    virtual ~IoObject() override {
+    ~IoObject() {
         if (m_state.fileno == STDIN_FILENO || m_state.fileno == STDOUT_FILENO || m_state.fileno == STDERR_FILENO)
             return;
         if (m_state.autoclose && !m_state.closed && m_state.fileno != -1) {
@@ -108,7 +108,7 @@ public:
         }
     }
 
-    virtual void visit_children(Visitor &visitor) const override {
+    void visit_children(Visitor &visitor) const {
         Object::visit_children(visitor);
         visitor.visit(m_state.external_encoding);
         visitor.visit(m_state.internal_encoding);
@@ -146,7 +146,7 @@ public:
 
     static void build_constants(Env *env, ClassObject *klass);
 
-    virtual TM::String dbg_inspect(int indent = 0) const override {
+    TM::String dbg_inspect(int indent = 0) const {
         return TM::String::format("<IoObject {h} fileno={}>", this, m_state.fileno);
     }
 

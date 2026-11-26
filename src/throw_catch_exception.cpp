@@ -11,7 +11,8 @@ extern "C" uint64_t nat_rust_throw_data_tag(const void *) noexcept;
 extern "C" bool nat_rust_throw_data_value(const void *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_trace_throw_data(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
-ThrowCatchException::ThrowCatchException(Value name, Optional<Value> value) {
+ThrowCatchException::ThrowCatchException(Value name, Optional<Value> value)
+    : Cell { CellKind::ThrowCatchException } {
     const auto packed = nat_llvm_pack(value.value_or(Value::nil()));
     nat_rust_init_throw_data(m_data, nat_llvm_pack(name), value ? &packed : nullptr);
 }

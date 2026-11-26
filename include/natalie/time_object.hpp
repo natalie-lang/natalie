@@ -43,14 +43,14 @@ public:
 
     static Value build_string(const tm *, const char *, Encoding = Encoding::US_ASCII);
 
-    virtual void visit_children(Visitor &visitor) const override {
+    void visit_children(Visitor &visitor) const {
         Object::visit_children(visitor);
         visitor.visit(unpack(m_state.integer));
         if (m_state.subsec)
             visitor.visit(unpack(m_state.subsec));
     }
 
-    virtual TM::String dbg_inspect(int indent = 0) const override {
+    TM::String dbg_inspect(int indent = 0) const {
         return TM::String::format("<TimeObject {h}>", this);
     }
 

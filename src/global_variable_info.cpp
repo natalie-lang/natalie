@@ -92,7 +92,8 @@ extern "C" Status nat_rust_global_write_error(Env *env, SymbolObject *name, Writ
         native_exception, payload);
 }
 
-GlobalVariableInfo::GlobalVariableInfo(SymbolObject *name, Optional<Value> value, bool readonly) {
+GlobalVariableInfo::GlobalVariableInfo(SymbolObject *name, Optional<Value> value, bool readonly)
+    : Cell { CellKind::GlobalVariableInfo } {
     nat_rust_init_global_data(m_data, name, nat_llvm_pack(value.value_or(Value::nil())), value.has_value(), readonly);
 }
 

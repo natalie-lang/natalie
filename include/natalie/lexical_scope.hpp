@@ -11,7 +11,7 @@ extern "C" const void *nat_rust_lexical_scope_data(const LexicalScope *) noexcep
 class LexicalScope : public Cell {
 public:
     LexicalScope(LexicalScope *parent, ModuleObject *module);
-    ~LexicalScope() override;
+    ~LexicalScope();
 
     LexicalScope(const LexicalScope &);
     LexicalScope &operator=(const LexicalScope &);
@@ -19,7 +19,7 @@ public:
     LexicalScope *parent() const;
     ModuleObject *module() const;
 
-    virtual void visit_children(Visitor &visitor) const override final;
+    void visit_children(Visitor &visitor) const;
 
 private:
     friend const void *nat_rust_lexical_scope_data(const LexicalScope *) noexcept;

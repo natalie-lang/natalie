@@ -88,7 +88,7 @@ public:
         return new ThreadObject(klass, block);
     }
 
-    virtual ~ThreadObject() {
+    ~ThreadObject() {
         free(m_context);
         free(m_interrupts.pending.data);
         free(m_interrupts.masks.data);
@@ -166,7 +166,7 @@ public:
     FiberObject *main_fiber() { return m_main_fiber; }
     FiberObject *current_fiber() { return m_current_fiber; }
 
-    virtual bool is_collectible() override {
+    bool is_collectible() {
         return m_status == Status::Dead && !m_thread.joinable();
     }
 
@@ -210,9 +210,9 @@ public:
     ThreadGroupObject *group() { return m_group; }
     void set_group(ThreadGroupObject *group) { m_group = group; }
 
-    virtual void visit_children(Visitor &) const override final;
+    void visit_children(Visitor &) const;
 
-    virtual TM::String dbg_inspect(int indent = 0) const override {
+    TM::String dbg_inspect(int indent = 0) const {
         return TM::String::format("<ThreadObject {h} stack={h}..{h}>", this, m_end_of_stack, m_start_of_stack);
     }
 

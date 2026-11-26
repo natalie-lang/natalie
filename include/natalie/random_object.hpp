@@ -51,7 +51,7 @@ public:
 
     RandomState *state() { return &m_state; }
 
-    virtual TM::String dbg_inspect(int indent = 0) const override {
+    TM::String dbg_inspect(int indent = 0) const {
         return TM::String::format("<Random {h} seed={}>", this, m_state.seed);
     }
 

@@ -12,15 +12,18 @@ extern "C" bool nat_rust_constant_value(const void *, uint64_t *) noexcept;
 extern "C" bool nat_rust_constant_is_deprecated(const void *) noexcept;
 extern "C" Rust::Status nat_rust_trace_constant(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
-Constant::Constant(SymbolObject *name, Value value) {
+Constant::Constant(SymbolObject *name, Value value)
+    : Cell { CellKind::Constant } {
     nat_rust_init_constant(m_data, name, nat_llvm_pack(value));
 }
 
-Constant::Constant(SymbolObject *name, MethodFnPtr fn, StringObject *path) {
+Constant::Constant(SymbolObject *name, MethodFnPtr fn, StringObject *path)
+    : Cell { CellKind::Constant } {
     nat_rust_init_autoload(m_data, name, nullptr, path, reinterpret_cast<uintptr_t>(fn));
 }
 
-Constant::Constant(SymbolObject *name, Block *block, StringObject *path) {
+Constant::Constant(SymbolObject *name, Block *block, StringObject *path)
+    : Cell { CellKind::Constant } {
     nat_rust_init_autoload(m_data, name, block, path, 0);
 }
 

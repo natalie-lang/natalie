@@ -30,7 +30,7 @@ public:
         return new MatchDataObject { other };
     }
 
-    virtual ~MatchDataObject() override;
+    ~MatchDataObject();
 
     StringObject *string() const;
 
@@ -53,9 +53,9 @@ public:
     Value regexp() const;
     Value to_s(Env *) const;
 
-    virtual void visit_children(Visitor &visitor) const override final;
+    void visit_children(Visitor &visitor) const;
 
-    virtual String dbg_inspect(int indent = 0) const override;
+    String dbg_inspect(int indent = 0) const;
 
 private:
     MatchDataObject();

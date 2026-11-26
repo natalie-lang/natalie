@@ -19,12 +19,12 @@ public:
     Method *method() { return m_method; }
     int arity() { return m_method->arity(); }
 
-    virtual void visit_children(Visitor &visitor) const override {
+    void visit_children(Visitor &visitor) const {
         Object::visit_children(visitor);
         visitor.visit(m_method);
     }
 
-    virtual TM::String dbg_inspect(int indent = 0) const override {
+    TM::String dbg_inspect(int indent = 0) const {
         return TM::String::format("<AbstractMethodObject {h} method={}>", this, m_method ? m_method->dbg_inspect(indent) : "null");
     }
 
