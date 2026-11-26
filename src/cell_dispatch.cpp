@@ -44,8 +44,6 @@ static decltype(auto) with_concrete_cell(Cell *cell, Function &&function) {
         return function(static_cast<ClassObject *>(object));
     case ObjectType::Encoding:
         return function(static_cast<EncodingObject *>(object));
-    case ObjectType::EnumeratorArithmeticSequence:
-        return function(static_cast<Enumerator::ArithmeticSequenceObject *>(object));
     case ObjectType::Exception:
         return function(static_cast<ExceptionObject *>(object));
     case ObjectType::Fiber:
@@ -90,6 +88,7 @@ static bool has_rust_payload(const Cell *cell) {
         return false;
     switch (static_cast<const Object *>(cell)->type()) {
     case ObjectType::Binding:
+    case ObjectType::EnumeratorArithmeticSequence:
     case ObjectType::Complex:
     case ObjectType::Dir:
     case ObjectType::EncodingConverter:

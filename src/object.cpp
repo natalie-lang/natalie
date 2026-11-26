@@ -81,6 +81,7 @@ extern "C" Rust::Status nat_rust_copy_unbound_method(Env *, uint64_t, std::excep
 extern "C" Rust::Status nat_rust_construct_match_data(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_match_data(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_construct_proc(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_construct_arithmetic_sequence(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_proc_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_construct_backtrace_location(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_time_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
@@ -118,7 +119,7 @@ static constexpr auto native_cell_allocators = [] {
     add(Type::Dir, nat_rust_construct_dir);
     add(Type::EncodingConverter, nat_rust_construct_converter);
     add(Type::Enumerator, construct_cell<Object>);
-    add(Type::EnumeratorArithmeticSequence, construct_cell_with_new<Enumerator::ArithmeticSequenceObject>, true);
+    add(Type::EnumeratorArithmeticSequence, nat_rust_construct_arithmetic_sequence, true);
     add(Type::Exception, construct_cell<ExceptionObject>);
     add(Type::Fiber, construct_cell<FiberObject>);
     add(Type::File, construct_cell<FileObject>);

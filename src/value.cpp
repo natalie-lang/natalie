@@ -142,6 +142,7 @@ enum class BuiltinClass : uint32_t {
     UnboundMethod,
     MatchData,
     Proc,
+    ArithmeticSequence,
 };
 
 extern "C" ClassObject *nat_rust_builtin_class(BuiltinClass type) noexcept {
@@ -163,6 +164,8 @@ extern "C" ClassObject *nat_rust_builtin_class(BuiltinClass type) noexcept {
         return global->Binding();
     case BuiltinClass::FileStat:
         return global->Object()->const_fetch("File"_s).as_class()->const_fetch("Stat"_s).as_class();
+    case BuiltinClass::ArithmeticSequence:
+        return fetch_nested_const({ "Enumerator"_s, "ArithmeticSequence"_s }).as_class();
     case BuiltinClass::Proc:
         return global->Object()->const_fetch("Proc"_s).as_class();
     case BuiltinClass::MatchData:
@@ -367,11 +370,6 @@ bool Value::is_truthy() const { return !is_falsey(); }
 bool Value::is_falsey() const { return is_false() || is_nil(); }
 bool Value::is_numeric() const { return is_integer() || is_float(); }
 bool Value::is_boolean() const { return is_true() || is_false(); }
-
-Enumerator::ArithmeticSequenceObject *Value::as_enumerator_arithmetic_sequence() const {
-    assert(is_enumerator_arithmetic_sequence());
-    return reinterpret_cast<Enumerator::ArithmeticSequenceObject *>(m_value);
-}
 
 ArrayObject *Value::as_array() const {
     assert(is_array());

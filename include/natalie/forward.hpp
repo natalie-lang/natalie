@@ -11,9 +11,6 @@ namespace Rust {
     struct CheckedExit;
 }
 
-namespace Enumerator {
-    class ArithmeticSequenceObject;
-};
 struct ObjectLayout;
 class ArrayObject;
 class Backtrace;

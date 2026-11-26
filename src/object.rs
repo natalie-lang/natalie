@@ -389,6 +389,7 @@ pub(crate) enum BuiltinClass {
     UnboundMethod,
     MatchData,
     Proc,
+    ArithmeticSequence,
 }
 
 // Every object's header follows the Cell fields; object.cpp checks the
@@ -1117,6 +1118,7 @@ unsafe extern "C" fn nat_rust_trace_object_payload(
         METHOD | UNBOUND_METHOD => unsafe { crate::method_object::trace_payload(object, visitor, native_exception, payload) },
         MATCH_DATA => unsafe { crate::match_data_object::trace_payload(object, visitor, native_exception, payload) },
         PROC => unsafe { crate::proc_object::trace_payload(object, visitor, native_exception, payload) },
+        ARITHMETIC_SEQUENCE => unsafe { crate::arithmetic_sequence_object::trace_payload(object, visitor, native_exception, payload) },
         BINDING => unsafe { crate::env::trace_binding_payload(object, visitor, native_exception, payload) },
         _ => Status::Ok,
     }

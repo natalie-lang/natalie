@@ -7,7 +7,7 @@ use crate::{
     read_outcome, read_value_outcome, value_hash, with_inspection, write_value_outcome,
     Block, Comparison, RecursionFrame, RubyResult, Status, Value, ORDERED_HASH_SEED,
 };
-use core::{cmp::Ordering, ffi::c_void, mem::MaybeUninit};
+use core::{cmp::Ordering, ffi::c_void};
 
 /// # Safety
 ///
@@ -63,17 +63,10 @@ struct ProgressionIdentity {
     exclusive: bool,
 }
 
-extern "C" {
-    fn nat_rust_progression_identity(sequence: Value, identity: *mut ProgressionIdentity);
-}
-
 // The argument must be an ArithmeticSequence.
 unsafe fn progression_identity(sequence: Value) -> ProgressionIdentity {
-    let mut identity = MaybeUninit::uninit();
-    unsafe {
-        nat_rust_progression_identity(sequence, identity.as_mut_ptr());
-        identity.assume_init()
-    }
+    let fields = fields(sequence);
+    ProgressionIdentity { begin: fields.begin, end: fields.end, step: fields.step, exclusive: fields.exclusive }
 }
 
 /// # Safety
@@ -158,9 +151,6 @@ extern "C" {
         env: *mut c_void, receiver: Value, argument: Value, operation: ProgressionOperation,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_progression_cached(
-        env: *mut c_void, sequence: *mut c_void, direction: bool, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_progression_box(
         env: *mut c_void, value: f64, integer: bool, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -189,12 +179,27 @@ fn progression_operation(
     read_value_outcome(status, detail)
 }
 
+// Whether the sequence ascends (`direction`) or how many steps it takes,
+// computed once and cached.
 fn cached_progression(
     env: *mut c_void, sequence: *mut c_void, direction: bool, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_progression_cached(env, sequence, direction, native_exception, &mut detail) };
-    read_value_outcome(status, detail)
+    let sequence = Value::from_bits(sequence as u64);
+    let data = sequence_data(sequence);
+    if direction {
+        if unsafe { (*data).ascending } == ASCENDING_UNKNOWN {
+            let step = fields(sequence).step;
+            let ascending = progression_operation(env, step, Value::from_fixnum(0), ProgressionOperation::Greater, native_exception)?.is_truthy();
+            unsafe { (*data).ascending = if ascending { ASCENDING } else { DESCENDING } };
+        }
+        return Ok(Value::from_bool(unsafe { (*data).ascending } == ASCENDING));
+    }
+    if unsafe { (*data).step_count }.to_bits() == 0 {
+        let fields = fields(sequence);
+        let count = calculate_count(env, sequence.to_bits() as *mut c_void, fields.begin, fields.end, fields.step, fields.exclusive, native_exception)?;
+        unsafe { (*data).step_count = count };
+    }
+    Ok(unsafe { (*data).step_count })
 }
 
 fn progression_box(env: *mut c_void, value: f64, integer: bool, native_exception: *mut c_void) -> RubyResult<Value> {
@@ -292,19 +297,6 @@ fn calculate_count(
     let adjusted = op(quotient, error, Add)?;
     let floor = op(adjusted, Value::NIL, Floor)?;
     next_integer(floor, native_exception)
-}
-
-/// # Safety
-///
-/// The environment, sequence and values must remain live across callbacks.
-/// The caller provides writable outcome slots.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_calculate_progression_count(
-    env: *mut c_void, sequence: *mut c_void, begin: Value, end: Value, step: Value, exclusive: bool,
-    native_exception: *mut c_void, payload: *mut u64,
-) -> Status {
-    let outcome = calculate_count(env, sequence, begin, end, step, exclusive, native_exception);
-    unsafe { write_value_outcome(outcome, payload) }
 }
 
 /// # Safety
@@ -535,25 +527,126 @@ fn iterate(
     Ok(())
 }
 
-/// # Safety
-///
-/// The environment, progression values and selected Ruby destination
-/// must stay live across calls. The outcome slots must be writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_iterate_arithmetic_sequence(
-    env: *mut c_void, progression: *const ArithmeticProgression, block: *mut c_void, yielder: Value,
-    native_exception: *mut c_void, payload: *mut u64,
-) -> Status {
-    let progression = unsafe { progression.read() };
-    let outcome = if block.is_null() {
+// Yields each element to `block`, or to `yielder` when there's no block.
+fn iterate_sequence(env: *mut c_void, sequence: Value, block: *mut c_void, yielder: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    let pointer = sequence.to_bits() as *mut c_void;
+    let count = cached_progression(env, pointer, false, native_exception)?;
+    let ascending = cached_progression(env, pointer, true, native_exception)?.is_truthy();
+    let fields = fields(sequence);
+    let progression = ArithmeticProgression { begin: fields.begin, end: fields.end, step: fields.step, count, ascending };
+    if block.is_null() {
         iterate(env, progression, native_exception, |item| {
             progression_operation(env, yielder, item, ProgressionOperation::Yield, native_exception).map(|_| ())
         })
     } else {
         let mut block = unsafe { Block::new(env, block, native_exception) };
         iterate(env, progression, native_exception, |item| block.run(&[item]).map(|_| ()))
+    }?;
+    Ok(sequence)
+}
+
+/// Feeds every element to an Enumerator::Yielder, for the block that
+/// arithmetic_sequence_object.cpp passes to Enumerator#initialize.
+///
+/// # Safety
+///
+/// The environment, sequence, and yielder must stay live across Ruby calls,
+/// and the outcome slots must be writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_arithmetic_sequence_yield_all(
+    env: *mut c_void, sequence: Value, yielder: Value, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(iterate_sequence(env, sequence, core::ptr::null_mut(), yielder, native_exception), payload) }
+}
+
+// An Enumerator::ArithmeticSequence is an object header followed by this
+// data. Rust lays the object out itself; there's no C++ class.
+#[repr(C)]
+struct SequenceData {
+    begin: Value,
+    end: Value,
+    raw_step: Value,
+    // The Range method that made it, as a String, or nil for Numeric#step.
+    range_method: Value,
+    // Zero until the count is computed.
+    step_count: Value,
+    exclusive: bool,
+    ascending: u8,
+}
+
+const ASCENDING_UNKNOWN: u8 = 0;
+const ASCENDING: u8 = 1;
+const DESCENDING: u8 = 2;
+const SEQUENCE_DATA_OFFSET: usize = 48;
+const SEQUENCE_SIZE: usize = SEQUENCE_DATA_OFFSET + core::mem::size_of::<SequenceData>();
+
+fn sequence_data(sequence: Value) -> *mut SequenceData {
+    (sequence.to_bits() as *mut u8).wrapping_add(SEQUENCE_DATA_OFFSET).cast()
+}
+
+fn allocate_sequence(klass: *mut c_void, data: SequenceData, ne: *mut c_void) -> RubyResult<Value> {
+    let cell = crate::object::allocate_object(klass, ARITHMETIC_SEQUENCE, SEQUENCE_SIZE, ne)?;
+    let sequence = Value::from_bits(cell as u64);
+    unsafe { sequence_data(sequence).write(data) };
+    Ok(sequence)
+}
+
+/// A new sequence, initialized as an Enumerator over its elements.
+fn new_sequence(env: *mut c_void, range_method: Value, begin: Value, end: Value, step: Value, exclusive: bool, ne: *mut c_void) -> RubyResult<Value> {
+    extern "C" {
+        fn nat_rust_arithmetic_sequence_initialize(env: *mut c_void, sequence: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    }
+    let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::ArithmeticSequence) };
+    let data = SequenceData { begin, end, raw_step: step, range_method, step_count: Value::from_bits(0), exclusive, ascending: ASCENDING_UNKNOWN };
+    let sequence = allocate_sequence(klass, data, ne)?;
+    sequence_outcome(|p| unsafe { nat_rust_arithmetic_sequence_initialize(env, sequence, ne, p) })?;
+    Ok(sequence)
+}
+
+/// A sequence from Range#step or Range#%; `range_method` names the method.
+///
+/// # Safety
+///
+/// The environment and values must stay live across Ruby calls, and the
+/// outcome slots must be writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_new_arithmetic_sequence(
+    env: *mut c_void, range_method: Value, begin: Value, end: Value, step: Value, exclusive: bool, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(new_sequence(env, range_method, begin, end, step, exclusive, native_exception), payload) }
+}
+
+/// Enumerator::ArithmeticSequence.allocate.
+///
+/// # Safety
+///
+/// `klass` must be a live class and the outcome slots writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_construct_arithmetic_sequence(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let data = SequenceData {
+        begin: Value::NIL,
+        end: Value::NIL,
+        raw_step: Value::NIL,
+        range_method: Value::NIL,
+        step_count: Value::from_bits(0),
+        exclusive: false,
+        ascending: ASCENDING_UNKNOWN,
     };
-    unsafe { write_value_outcome(outcome.map(|_| Value::NIL), payload) }
+    unsafe { write_value_outcome(allocate_sequence(klass.to_bits() as *mut c_void, data, native_exception), payload) }
+}
+
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let data = unsafe { &*sequence_data(Value::from_bits(object as u64)) };
+    let values = [data.begin, data.end, data.raw_step, data.range_method, data.step_count];
+    let mut index = 0;
+    while let Some(&value) = values.get(index) {
+        let status = unsafe { crate::nat_rust_visit_value(visitor, value, native_exception, payload) };
+        if !matches!(status, Status::Ok) {
+            return status;
+        }
+        index = index.wrapping_add(1);
+    }
+    Status::Ok
 }
 
 #[repr(C)]
@@ -566,16 +659,13 @@ pub(crate) struct SequenceFields {
 }
 
 extern "C" {
-    fn nat_rust_arithmetic_sequence_fields(sequence: Value, fields: *mut SequenceFields);
-    fn nat_rust_arithmetic_sequence_range_method(sequence: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_arithmetic_sequence_iterate(env: *mut c_void, sequence: Value, block: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_fiber_recursion_slot() -> *mut c_void;
 }
 
 pub(crate) fn fields(sequence: Value) -> SequenceFields {
-    let mut fields = SequenceFields { begin: Value::NIL, end: Value::NIL, step: Value::NIL, raw_step: Value::NIL, exclusive: false };
-    unsafe { nat_rust_arithmetic_sequence_fields(sequence, &mut fields) };
-    fields
+    let data = unsafe { &*sequence_data(sequence) };
+    let step = if data.raw_step.is_nil() { Value::from_fixnum(1) } else { data.raw_step };
+    SequenceFields { begin: data.begin, end: data.end, step, raw_step: data.raw_step, exclusive: data.exclusive }
 }
 
 fn sequence_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
@@ -599,7 +689,7 @@ crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_hash_method, |env,
     sequence_outcome(|p| unsafe { nat_rust_arithmetic_sequence_hash(env, s, ne, p) })
 });
 crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_inspect_method, |env, s, _, _, _, ne| {
-    let method = sequence_outcome(|p| unsafe { nat_rust_arithmetic_sequence_range_method(s, ne, p) })?;
+    let method = unsafe { (*sequence_data(s)).range_method };
     let raw = fields(s);
     let slot: *mut *const RecursionFrame = unsafe { nat_rust_fiber_recursion_slot() }.cast();
     sequence_outcome(|p| unsafe { nat_rust_arithmetic_sequence_inspect(env, s, raw.begin, raw.end, raw.raw_step, raw.exclusive, method, slot, ne, p) })
@@ -618,12 +708,9 @@ crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_each, |env, s, _, 
     if b.is_null() {
         return Ok(s);
     }
-    sequence_outcome(|p| unsafe { nat_rust_arithmetic_sequence_iterate(env, s, b, ne, p) })
+    iterate_sequence(env, s, b, Value::NIL, ne)
 });
 
 crate::rust_call::rust_call!(nat_rust_arithmetic_sequence_from_numeric, |env, receiver, args, ne| {
-    extern "C" {
-        fn nat_rust_arithmetic_sequence_numeric(env: *mut c_void, begin: Value, end: Value, step: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    }
-    sequence_outcome(|p| unsafe { nat_rust_arithmetic_sequence_numeric(env, receiver, args.get(0), args.get(1), ne, p) })
+    new_sequence(env, Value::NIL, receiver, args.get(0), args.get(1), false, ne)
 });

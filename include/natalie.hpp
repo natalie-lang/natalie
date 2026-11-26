@@ -25,7 +25,6 @@
 
 #include "natalie/ctype.hpp"
 #include "natalie/encoding_object.hpp"
-#include "natalie/enumerator/arithmetic_sequence_object.hpp"
 #include "natalie/env.hpp"
 #include "natalie/exception_object.hpp"
 #include "natalie/fiber_object.hpp"

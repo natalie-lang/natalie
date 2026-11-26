@@ -167,7 +167,6 @@ public:
     bool is_numeric() const;
     bool is_boolean() const;
 
-    Enumerator::ArithmeticSequenceObject *as_enumerator_arithmetic_sequence() const;
     ArrayObject *as_array() const;
     ClassObject *as_class() const;
     EncodingObject *as_encoding() const;
