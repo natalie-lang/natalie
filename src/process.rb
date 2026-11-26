@@ -1,5 +1,9 @@
 require 'natalie/inline'
 
+__c_include__ '<sys/resource.h>'
+__c_include__ '<sys/wait.h>'
+__c_include__ '<time.h>'
+
 module Process
   __constant__('CLOCK_BOOTTIME', 'int')
   __constant__('CLOCK_BOOTTIME_ALARM', 'int')

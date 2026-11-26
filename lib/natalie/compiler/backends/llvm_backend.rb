@@ -10,6 +10,8 @@ require_relative 'llvm_backend/build_cache'
 module Natalie
   class Compiler
     class LlvmBackend
+      include NativeBuild::PkgConfig
+
       ROOT_DIR = File.expand_path('../../../..', __dir__)
       RUNTIME_BRIDGE = File.join(ROOT_DIR, 'build/llvm_runtime.o').freeze
       RUNTIME_OBJECTS = [RUNTIME_BRIDGE, File.join(ROOT_DIR, 'build/llvm_main.o')].freeze
@@ -55,15 +57,20 @@ module Natalie
           )
         end
         source = ir
-        unless @native_extensions.active? || initializer?
+        unless @native_extensions.active? || initializer? || native_constants?
           return Native.new(build: @compiler.build).emit_object(source, path)
         end
         with_object_directory(path) do |dir|
           ruby_object = File.join(dir, 'ruby.o')
-          native_object = File.join(dir, 'native.o')
           Native.new(build: @compiler.build).emit_object(source, ruby_object)
-          @native_extensions.compile(native_object, library_initializer: initializer_name)
-          @native_extensions.merge_objects([ruby_object, native_object], path)
+          objects = [ruby_object]
+          if @native_extensions.active? || initializer?
+            native_object = File.join(dir, 'native.o')
+            @native_extensions.compile(native_object, library_initializer: initializer_name)
+            objects << native_object
+          end
+          objects.concat(native_constant_objects(dir))
+          @native_extensions.merge_objects(objects, path)
         end
       end
 
@@ -99,6 +106,7 @@ module Natalie
             @native_extensions.compile(native_object, library_initializer: initializer)
             objects << native_object
           end
+          objects.concat(native_constant_objects(dir))
           link(objects)
         end
       end
@@ -222,6 +230,7 @@ module Natalie
           out.library_initializer = initializer_name
           objects << build_cache.native_object(out)
         end
+        objects.concat(native_constant_objects(File.join(@compiler.build_dir, 'c_constants')))
         objects
       end
 
@@ -239,6 +248,77 @@ module Natalie
 
       def library?
         initializer? || @compiler.repl?
+      end
+
+      def native_constants?
+        @compiler_context.fetch(:native_constants, []).any?
+      end
+
+      # Compiles the C sidecar holding this program's `__constant__` values:
+      # each constant's value as `<symbol>` and whether its macro is defined
+      # as `<symbol>_defined`, read by NativeConstantInstruction.
+      def native_constant_objects(directory)
+        return [] unless native_constants?
+
+        source = native_constant_source
+        flags = native_constant_flags
+        key = Digest::SHA256.hexdigest([source, *flags, `#{c_compiler.shelljoin} --version 2>&1`].join("\0"))
+        FileUtils.mkdir_p(directory)
+        object = File.join(directory, "constants-#{key[0, 16]}.o")
+        return [object] if File.file?(object)
+
+        c_path = File.join(directory, "constants-#{key[0, 16]}.c")
+        File.write(c_path, source)
+        temporary = "#{object}.#{Process.pid}"
+        command = [*c_compiler, '-c', '-fPIC', *flags, c_path, '-o', temporary]
+        puts command.shelljoin if @compiler.debug == 'cc-cmd'
+        output = `#{command.shelljoin} 2>&1`
+        raise CompileError, "Could not compile __constant__ values:\n#{output}" unless $?.success?
+
+        File.rename(temporary, object)
+        [object]
+      end
+
+      def native_constant_source
+        lines = ['#define _GNU_SOURCE', '#define _DARWIN_C_SOURCE']
+        @compiler_context
+          .fetch(:c_includes, [])
+          .each do |header, guard|
+            lines << "#ifdef #{guard}" if guard
+            lines << "#include #{header}"
+            lines << '#endif' if guard
+          end
+        @compiler_context
+          .fetch(:native_constants)
+          .each do |constant|
+            symbol = constant.fetch(:symbol)
+            macro = constant.fetch(:macro)
+            type = constant.fetch(:unsigned) ? 'unsigned long long' : 'long long'
+            lines << "#ifdef #{macro}"
+            lines << "const #{type} #{symbol} = (#{type})(#{macro});"
+            lines << "const int #{symbol}_defined = 1;"
+            lines << '#else'
+            lines << "const #{type} #{symbol} = 0;"
+            lines << "const int #{symbol}_defined = 0;"
+            lines << '#endif'
+          end
+        lines << ''
+        lines.join("\n")
+      end
+
+      # The include and define flags the native C++ sidecar compiles with.
+      def native_constant_flags
+        flags = ['-I', File.join(ROOT_DIR, 'build')]
+        flags.concat(Shellwords.split(ENV.fetch('NAT_CXX_FLAGS', '')).grep(/\A-[DUI]/))
+        package_compile_flags.each { |package_flags| flags.concat(Shellwords.split(package_flags.to_s)) }
+        @compiler_context
+          .fetch(:compile_cxx_flags, [])
+          .each { |extra| flags.concat(Shellwords.split(extra).grep(/\A-[DUI]/)) }
+        flags
+      end
+
+      def c_compiler
+        Shellwords.split(ENV.fetch('CC', 'cc'))
       end
 
       RUST_RUNTIME_METADATA = File.join(ROOT_DIR, 'build/libnatalie_runtime.rmeta').freeze

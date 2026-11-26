@@ -1,10 +1,10 @@
+require 'digest'
 require_relative './args'
 require_relative './block_args'
 require_relative './arity'
 require_relative './parameter_list'
 require_relative './base_pass'
 require_relative './const_prepper'
-require_relative './constant_probe'
 require_relative './multiple_assignment'
 require_relative './transformers/match_required_node'
 
@@ -65,6 +65,7 @@ module Natalie
         __alloc_func__
         __bind_method__
         __bind_static_method__
+        __c_include__
         __call__
         __constant__
         __cxx_flags__
@@ -520,6 +521,7 @@ module Natalie
         if is_inline_macro_call_node?(node)
           return transform_rust_call(node, args, used:) if message == :__rust_call__
           return transform_constant_macro(node, used:) if message == :__constant__
+          return transform_c_include_macro(node, used:) if message == :__c_include__
 
           instructions = []
           args[1..].reverse_each { |arg| instructions << transform_expression(arg, used: true) } if message == :__call__
@@ -2943,17 +2945,49 @@ module Natalie
           (node.arguments.nil? || node.arguments.arguments.empty?)
       end
 
+      # `__constant__('NAME', 'int', 'MACRO')` defines NAME from a C header
+      # value. The backend compiles the value into a C sidecar with the file's
+      # `__c_include__` headers; the constant is skipped when MACRO isn't
+      # defined on this platform.
       def transform_constant_macro(node, used:)
-        @constant_probe ||= ConstantProbe.new(@compiler_context)
-        value = @constant_probe.value_for(@file, node)
-        return used ? [PushNilInstruction.new] : [] if value.nil?
+        args = node.arguments&.arguments || []
+        unless args.size.between?(2, 3) && args.all? { |arg| arg.is_a?(::Prism::StringNode) }
+          raise CompileError, '__constant__ takes a name, a type, and an optional macro, all string literals'
+        end
 
-        name = ConstantProbe.constant_from(node).name.to_sym
-        instructions = [PushIntInstruction.new(value)]
-        instructions << DupInstruction.new if used
-        instructions << PushSelfInstruction.new
-        instructions << ConstSetInstruction.new(name, strict: false)
+        name, type, macro = args.map(&:unescaped)
+        unless ['int', 'unsigned short', 'bigint'].include?(type)
+          raise CompileError, "I don't yet know how to handle constant of type #{type.inspect}"
+        end
+
+        constants = (@compiler_context[:native_constants] ||= [])
+        symbol = "nat_constant_#{Digest::SHA256.hexdigest(@file.path)[0, 12]}_#{constants.size}"
+        constants << { symbol: symbol, macro: macro || name, unsigned: type == 'bigint' }
+        instructions = [
+          PushSymbolInstruction.new(name.to_sym),
+          NativeConstantInstruction.new(symbol, unsigned: type == 'bigint'),
+        ]
+        instructions << PopInstruction.new unless used
         instructions
+      end
+
+      # `__c_include__ '<header.h>'` adds a header to the C sidecar that
+      # `__constant__` values come from. An optional second argument names a
+      # macro that must be defined for the include to apply.
+      def transform_c_include_macro(node, used:)
+        args = node.arguments&.arguments || []
+        unless args.size.between?(1, 2) && args.all? { |arg| arg.is_a?(::Prism::StringNode) }
+          raise CompileError, '__c_include__ takes a header and an optional guard macro, as string literals'
+        end
+
+        header, guard = args.map(&:unescaped)
+        unless header.match?(/\A(<[^>]+>|"[^"]+")\z/)
+          raise CompileError, "__c_include__ expects a header like '<stdio.h>', got #{header.inspect}"
+        end
+
+        includes = (@compiler_context[:c_includes] ||= [])
+        includes << [header, guard] unless includes.include?([header, guard])
+        used ? [PushNilInstruction.new] : []
       end
 
       def transform_rust_call(node, args, used:)

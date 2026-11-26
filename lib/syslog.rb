@@ -1,6 +1,8 @@
 require 'natalie/inline'
 require 'syslog.rs'
 
+__c_include__ '<syslog.h>'
+
 module Syslog
   VERSION = '0.3.0'.freeze
 

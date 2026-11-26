@@ -332,6 +332,15 @@ module Natalie
           jump_token([@source_path, key])
         end
 
+        # A data symbol defined by a native object linked into the program.
+        def external_global(name, type)
+          @shared[:external_globals] ||= {}
+          @shared[:external_globals][name] ||= begin
+            @globals << "@#{name} = external global #{type}"
+            "@#{name}"
+          end
+        end
+
         def rust_function(name)
           @shared[:rust_functions] ||= {}
           @shared[:rust_functions][name] ||= begin

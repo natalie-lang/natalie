@@ -63,6 +63,8 @@ module Natalie
         },
         required_rust_files: {
         },
+        native_constants: [],
+        c_includes: [],
         required_ruby_files: {
         },
         source_path: @path,

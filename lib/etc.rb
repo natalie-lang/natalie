@@ -1,5 +1,7 @@
 require 'natalie/inline'
 
+__c_include__ '<unistd.h>'
+
 module Etc
   Passwd = Struct.new(:name, :passwd, :uid, :gid, :gecos, :dir, :shell)
   Group = Struct.new(:name, :passwd, :gid, :mem)

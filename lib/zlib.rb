@@ -3,6 +3,8 @@ require 'natalie/inline'
 __function__ 'Env::raise_errno', ['Env *'], 'void'
 require 'zlib.cpp'
 
+__c_include__ '"zlib/zlib.h"'
+
 __ld_flags__ '-lz'
 
 module Zlib

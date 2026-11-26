@@ -206,20 +206,20 @@ Remaining C++ bindings (7) each wait on an object family move:
   depends on.
 
 Core `src/*.rb` files call Rust only through `__rust_call__` (`rust_call!`
-exports). `__constant__('NAME', 'int', 'MACRO')` no longer needs the C++
-sidecar: `Compiler::ConstantProbe` collects every `__constant__` in a file,
-writes one C program that prints each value (or `undefined`, so the constant
-is skipped as with the old `#ifdef`), compiles it with `cc`, runs it, and
-caches the output under `build/constant_probes/` keyed by the program, the
-file's `__cxx_flags__` preprocessor flags, the C compiler, and the platform.
-Pass1 then compiles each constant to an ordinary `const_set`. The probe
-includes a fixed list of system headers, the vendored `zlib/zlib.h`, and the
-C `#include` lines (with their `#if` guards) from the program's required
-`.cpp` extensions, and compiles with the same pkg-config and `NAT_CXX_FLAGS`
-include flags the sidecar uses. Add headers to
-`ConstantProbe::SYSTEM_HEADERS` for users without a `.cpp` file. It runs the probe
-on the build machine, so cross-compiling would need a compile-only variant
-that reads values out of an object file.
+exports). `__constant__('NAME', 'int', 'MACRO')` takes its value from a C
+sidecar instead of the C++ one: pass1 gives each constant a symbol and emits
+a `NativeConstantInstruction`, and the backend writes one C file per program
+with the file's `__c_include__` headers and, for each constant,
+`<symbol>` (the value) and `<symbol>_defined` (whether MACRO is defined). It
+compiles that with `cc -c` and the native build's include flags, caches the
+object, and links or merges it like the other native objects. The generated
+IR reads both symbols and sets the constant only when it's defined, so the
+old `#ifdef` behavior holds. Nothing runs at build time, so cross-compiling
+works.
+
+Each file that uses `__constant__` declares its headers:
+`__c_include__ '<syslog.h>'`, `__c_include__ '"zlib/zlib.h"'`, or with a
+guard macro, `__c_include__ '<netpacket/packet.h>', 'AF_PACKET'`.
 
 When an extension needs a libc record whose layout differs by platform
 (`struct passwd`, `struct group`, `struct utsname`), a C shim in `src/`

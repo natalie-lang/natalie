@@ -86,3 +86,24 @@ fn rbconfig_populate_sizes(env: *mut c_void, _: Value, args: CallArgs, ne: *mut 
 }
 
 rust_call!(nat_rust_rbconfig_populate_sizes, rbconfig_populate_sizes);
+
+// Sets a constant whose value a C sidecar exported, unless the platform
+// doesn't define it. The value arrives as two 32-bit halves so it fits in
+// fixnum arguments: [name, high, low, unsigned, defined].
+fn define_native_constant(env: *mut c_void, module: Value, args: CallArgs, ne: *mut c_void) -> crate::RubyResult<Value> {
+    if args.get(4).as_fixnum() != Some(1) {
+        return Ok(Value::NIL);
+    }
+    let high = args.get(1).as_fixnum().unwrap_or(0) as u64;
+    let low = args.get(2).as_fixnum().unwrap_or(0) as u64;
+    let bits = (high << 32) | low;
+    let value = if args.get(3).as_fixnum() == Some(1) {
+        crate::integer_methods::box_integer_magnitude(bits, false, ne)?
+    } else {
+        let signed = bits as i64;
+        crate::integer_methods::box_integer_magnitude(signed.unsigned_abs(), signed < 0, ne)?
+    };
+    crate::send_with_arguments(env, module, c"const_set", &[args.get(0), value], ne)
+}
+
+rust_call!(nat_rust_define_native_constant, define_native_constant);

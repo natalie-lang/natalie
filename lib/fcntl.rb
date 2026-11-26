@@ -1,5 +1,7 @@
 require 'natalie/inline'
 
+__c_include__ '<fcntl.h>'
+
 module Fcntl
   __constant__('FD_CLOEXEC', 'int')
   __constant__('F_DUPFD', 'int')

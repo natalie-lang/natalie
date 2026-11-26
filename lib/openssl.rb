@@ -1,6 +1,18 @@
 require 'natalie/inline'
 require 'openssl.cpp'
 
+__c_include__ '<openssl/asn1.h>'
+__c_include__ '<openssl/bn.h>'
+__c_include__ '<openssl/core_names.h>'
+__c_include__ '<openssl/crypto.h>'
+__c_include__ '<openssl/err.h>'
+__c_include__ '<openssl/evp.h>'
+__c_include__ '<openssl/hmac.h>'
+__c_include__ '<openssl/kdf.h>'
+__c_include__ '<openssl/rand.h>'
+__c_include__ '<openssl/ssl.h>'
+__c_include__ '<openssl/x509.h>'
+
 __ld_flags__ '-lcrypto'
 __ld_flags__ '-lssl'
 

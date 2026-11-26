@@ -1,12 +1,15 @@
 require 'natalie/inline'
 
-__inline__ <<END
-#include <netdb.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <netinet/udp.h>
-#include <sys/socket.h>
-END
+__c_include__ '<arpa/inet.h>'
+__c_include__ '<net/if.h>'
+__c_include__ '<netdb.h>'
+__c_include__ '<netinet/in.h>'
+__c_include__ '<netinet/tcp.h>'
+__c_include__ '<netinet/udp.h>'
+__c_include__ '<sys/socket.h>'
+__c_include__ '<sys/types.h>'
+__c_include__ '<sys/un.h>'
+__c_include__ '<netpacket/packet.h>', 'AF_PACKET'
 
 class Socket < BasicSocket
   module Constants
