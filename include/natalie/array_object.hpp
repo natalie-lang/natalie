@@ -59,11 +59,6 @@ public:
         return new ArrayObject(other);
     }
 
-    // Array[]
-    static Value square_new(Env *env, ClassObject *klass, Args &&args) {
-        return ArrayObject::create(args.size(), args.data(), klass);
-    }
-
     static Value size_fn(Env *, Value self, Args &&, Block *) {
         return Value::integer(self.as_array()->size());
     }
@@ -112,15 +107,11 @@ public:
         return m_vector.data();
     }
 
-    Value sort_by_in_place(Env *, Block *);
-
     ArrayStorage::Iterator begin() noexcept { return m_vector.begin(); }
     ArrayStorage::Iterator end() noexcept { return m_vector.end(); }
 
     bool is_empty() { return m_vector.is_empty(); }
     bool eql(Env *, Value);
-
-    Value initialize(Env *, Optional<Value>, Optional<Value>, Block *);
 
     Value any(Env *, Args &&, Block *);
     Value cycle(Env *, Optional<Value>, Block *);

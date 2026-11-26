@@ -3311,3 +3311,60 @@ pub(crate) unsafe extern "C" fn nat_rust_array_slice(
     let length = if has_length { Some(length) } else { None };
     unsafe { write_value_outcome(slice_array(env, array, index, length, false, native_exception), payload) }
 }
+
+crate::rust_method::rust_method!(nat_rust_array_fill_method, |env, array, args, _, block, ne| {
+    let count = args.len();
+    if !block.is_null() && count > 2 {
+        return crate::integer_methods::integer_error(env, c"ArgumentError", c"wrong number of arguments (given 3, expected 0..2)", ne);
+    }
+    if block.is_null() && count == 0 {
+        return crate::integer_methods::integer_error(env, c"ArgumentError", c"wrong number of arguments (given 0, expected 1..3)", ne);
+    }
+    let argument = |index: usize| if index < count { Some(args.get(index)) } else { None };
+    let (object, start, length) = if block.is_null() { (argument(0), argument(1), argument(2)) } else { (None, argument(0), argument(1)) };
+    let handle = array_handle(array);
+    array_outcome(|p| unsafe {
+        nat_rust_array_fill(env, block, ne, &handle, object.unwrap_or(Value::NIL), start.unwrap_or(Value::NIL), length.unwrap_or(Value::NIL), length.is_none(), p)
+    })?;
+    Ok(array)
+});
+crate::rust_method::rust_method!(nat_rust_array_initialize_method, |env, array, args, _, block, ne| {
+    crate::assert_not_frozen(env, array, ne)?;
+    let handle = array_handle(array);
+    let size = if args.len() > 0 { Some(args.get(0)) } else { None };
+    let default = if args.len() > 1 { Some(args.get(1)) } else { None };
+    let size_pointer = size.as_ref().map_or(core::ptr::null(), |value| value as *const Value);
+    let default_pointer = default.as_ref().map_or(core::ptr::null(), |value| value as *const Value);
+    array_outcome(|p| unsafe { nat_rust_array_initialize(env, block, ne, &handle, size_pointer, default_pointer, p) })?;
+    Ok(array)
+});
+crate::rust_method::rust_method!(nat_rust_array_sort_by_bang, |env, array, _, _, block, ne| {
+    if block.is_null() {
+        return array_outcome(|p| unsafe { nat_rust_array_enumerator(env, array.to_bits() as *mut c_void, c"sort_by!".as_ptr(), true, ne, p) });
+    }
+    crate::assert_not_frozen(env, array, ne)?;
+    let count = array_handle(array).len();
+    if count < 2 {
+        return Ok(array);
+    }
+    let (_, values) = ArrayHandle::create(count, ne)?;
+    let (_, keys) = ArrayHandle::create(count, ne)?;
+    let (receiver, sorted, cached) = (array_handle(array), array_handle(values), array_handle(keys));
+    array_outcome(|p| unsafe { nat_rust_array_sort_by(env, block, ne, &receiver, &sorted, &cached, p) })?;
+    replace_storage(env, array, &sorted, ne)?;
+    Ok(array)
+});
+crate::rust_method::rust_method!(nat_rust_array_square_new, |_, class, args, _, _, ne| {
+    extern "C" {
+        fn nat_rust_array_new_of_class(class: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    }
+    let result = array_outcome(|p| unsafe { nat_rust_array_new_of_class(class, ne, p) })?;
+    let handle = array_handle(result);
+    let _lock = crate::gc::GcLock::new();
+    let mut index = 0;
+    while index < args.len() {
+        unsafe { handle.push_locked(args.get(index)) };
+        index = index.wrapping_add(1);
+    }
+    Ok(result)
+});

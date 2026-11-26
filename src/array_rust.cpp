@@ -318,8 +318,6 @@ Value ArrayObject::initialize_copy(Env *env, Value other) {
     return this;
 }
 
-extern "C" Rust::Status nat_rust_array_initialize(Env *, Block *, std::exception_ptr *, const ArrayHandle *, const uint64_t *size, const uint64_t *value, uint64_t *) noexcept;
-
 extern "C" Rust::Status nat_rust_array_initialize_from_array(Env *env, ArrayObject *array, uint64_t source, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         auto converted = ArrayObject::try_convert(env, nat_llvm_unpack(source));
@@ -365,18 +363,6 @@ extern "C" Rust::Status nat_rust_array_warn_unused_initialize_block(Env *env, st
         return 0;
     },
         native_exception, payload);
-}
-
-Value ArrayObject::initialize(Env *env, Optional<Value> size, Optional<Value> value, Block *block) {
-    assert_not_frozen(env);
-    ArrayHandle handle { this, &m_vector };
-    auto size_word = nat_llvm_pack(size.value_or(Value::nil()));
-    auto value_word = nat_llvm_pack(value.value_or(Value::nil()));
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_array_initialize(env, block, &native_exception, &handle, size ? &size_word : nullptr, value ? &value_word : nullptr, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    return this;
 }
 
 struct ArrayOperand {
@@ -536,7 +522,6 @@ enum class ArrayFilter : uint8_t {
 extern "C" Rust::Status nat_rust_array_filter(Env *, Block *, std::exception_ptr *, const ArrayHandle *, ArrayFilter, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_array_minmax(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_extreme(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t count, bool maximum, uint64_t *) noexcept;
-extern "C" Rust::Status nat_rust_array_sort_by(Env *, Block *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const ArrayHandle *, uint64_t *payload) noexcept;
 
 extern "C" Rust::Status nat_rust_array_hash(Env *, const ArrayHandle *, const RecursionFrame **, std::exception_ptr *, uint64_t *) noexcept;
 
@@ -940,30 +925,6 @@ Value ArrayObject::flatten_in_place(Env *env, Optional<Value> depth) {
     return this;
 }
 
-Value ArrayObject::sort_by_in_place(Env *env, Block *block) {
-    if (!block) {
-        auto *size_block = Block::create(*env, this, ArrayObject::size_fn, 0);
-        return send(env, "enum_for"_s, { "sort_by!"_s }, size_block);
-    }
-
-    assert_not_frozen(env);
-    auto count = size();
-    if (count < 2)
-        return this;
-
-    auto *values = ArrayObject::create(count);
-    auto *keys = ArrayObject::create(count);
-    ArrayHandle receiver { this, &m_vector };
-    ArrayHandle sorted { values, &values->m_vector };
-    ArrayHandle cached_keys { keys, &keys->m_vector };
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_array_sort_by(env, block, &native_exception, &receiver, &sorted, &cached_keys, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    install_array_storage(env, receiver, sorted);
-    return this;
-}
-
 bool ArrayObject::eql(Env *env, Value other) {
     if (other == this)
         return true;
@@ -972,6 +933,10 @@ bool ArrayObject::eql(Env *env, Value other) {
 
     auto right = other.as_array();
     return compare_equal(env, { this, &m_vector }, { right, &right->m_vector }, true);
+}
+
+extern "C" Rust::Status nat_rust_array_new_of_class(ClassObject *klass, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(ArrayObject::create(0, nullptr, klass)); }, native_exception, payload);
 }
 
 }
