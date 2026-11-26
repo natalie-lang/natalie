@@ -358,6 +358,17 @@ code.
 
 ## Values, calls, and exits
 
+Rust raises Ruby exceptions with `crate::errors::raise(env, c"ArgumentError",
+&[Part::Text(b"..."), Part::Inspect(value)], ne)`; the class is a constant
+path from Object (`c"Math::DomainError"` works), and `raise_name_error`
+builds a NameError with its `name`. `Part` covers literal text, `inspect`,
+`to_s`, a value's class name, MRI's "inspect nil/true/false (and symbols),
+otherwise the class name" descriptions, and integers. Use it instead of
+adding a C++ `env->raise` bridge. Most of the old error bridges are gone; the
+ones left format with C++ helpers (`EncodingObject::encode_codepoint`,
+`ArrayPacker::quote_unprintable`) or raise LocalJumpError, KeyError, or
+errno-based errors.
+
 - Use the existing tagged machine-word representation over the C ABI.
   Pack and unpack C++ `Value` with `nat_llvm_pack` and `nat_llvm_unpack`.
   Use the transparent Rust `Value` for tagged Ruby words. A status payload can
