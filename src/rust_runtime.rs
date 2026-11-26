@@ -24,6 +24,7 @@ mod float_object;
 mod global_env;
 mod global_variable_info;
 mod exception_object;
+mod fiber_object;
 mod file_object;
 mod gc;
 mod hash_object;

@@ -1,4 +1,5 @@
 #include "natalie.hpp"
+#include "natalie/llvm_runtime.hpp"
 #include "natalie/rust_runtime.hpp"
 
 #define MINICORO_IMPL
@@ -40,6 +41,8 @@ namespace Natalie {
 
 thread_local ArrayStorage *tl_current_arg_stack = nullptr;
 
+extern "C" Rust::Status nat_rust_fiber_validate_storage(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
 FiberObject *FiberObject::initialize(Env *env, Optional<Value> blocking_kwarg, Optional<Value> storage_kwarg, Block *block) {
     assert(this != FiberObject::main()); // can never be main fiber
 
@@ -47,23 +50,16 @@ FiberObject *FiberObject::initialize(Env *env, Optional<Value> blocking_kwarg, O
     m_block = block;
 
     if (blocking_kwarg)
-        m_blocking = blocking_kwarg->is_truthy();
+        m_attributes.blocking = blocking_kwarg->is_truthy();
 
-    m_file = env->file();
-    m_line = env->line();
+    m_attributes.file = env->file();
+    m_attributes.line = env->line();
 
     if (storage_kwarg && !storage_kwarg->is_nil()) {
-        auto storage = storage_kwarg.value();
-        if (!storage.is_hash())
-            env->raise("TypeError", "storage must be a hash");
-        if (storage->is_frozen())
-            env->raise("FrozenError", "storage must not be frozen");
-        auto *hash = storage.as_hash();
-        for (auto it = hash->begin(); it != hash->end(); it++) {
-            if (!it->key().is_symbol())
-                env->raise("TypeError", "wrong argument type Object (expected Symbol)");
-        }
-        m_storage = hash;
+        std::exception_ptr native_exception;
+        uint64_t payload = 0;
+        auto status = nat_rust_fiber_validate_storage(env, nat_llvm_pack(storage_kwarg.value()), &native_exception, &payload);
+        m_attributes.storage = nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_hash();
     }
 
     m_thread = ThreadObject::current();
@@ -81,69 +77,6 @@ FiberObject *FiberObject::initialize(Env *env, Optional<Value> blocking_kwarg, O
 #endif
 
     return this;
-}
-
-Value FiberObject::hash(Env *env) {
-    const TM::String file_and_line { m_file && m_line ? TM::String::format(" {}:{}", *m_file, *m_line) : "" };
-    const auto hash = HashKeyHandler<String>::hash(String::format("{}{}{}", klass()->inspect_module(), String::hex(object_id(this), String::HexFormat::LowercaseAndPrefixed), file_and_line));
-    return Value::integer(hash);
-}
-
-Value FiberObject::inspect(Env *env) {
-    const TM::String file_and_line { m_file && m_line ? TM::String::format(" {}:{}", *m_file, *m_line) : "" };
-    return StringObject::format("#<{}:{}{} ({})>", klass()->inspect_module(), String::hex(object_id(this), String::HexFormat::LowercaseAndPrefixed), file_and_line, status(env));
-}
-
-bool FiberObject::is_alive() const {
-    return m_status != Status::Terminated;
-}
-
-bool FiberObject::is_blocking() const {
-    return m_blocking;
-}
-
-Value FiberObject::blocking(Env *env, Block *block) {
-    auto fiber = current();
-    if (fiber->is_blocking()) {
-        return block->run(env, { fiber }, nullptr);
-    }
-    fiber->m_blocking = true;
-    auto unblock = Defer([&fiber] { fiber->m_blocking = false; });
-    return block->run(env, { fiber }, nullptr);
-}
-
-Value FiberObject::is_blocking_current() {
-    return current()->is_blocking() ? Value::integer(1) : Value::False();
-}
-
-Value FiberObject::ref(Env *env, Value key) {
-    const static auto to_str = "to_str"_s;
-    if (key.is_string() || key.respond_to(env, to_str))
-        key = key.to_str(env)->to_sym(env);
-    if (!key.is_symbol())
-        env->raise("TypeError", "wrong argument type {} (expected Symbol)", key.klass()->inspect_module());
-    auto fiber = current();
-    while ((fiber->m_storage == nullptr || !fiber->m_storage->has_key(env, key)) && fiber->m_previous_fiber != nullptr)
-        fiber = fiber->m_previous_fiber;
-    if (fiber->m_storage == nullptr)
-        return Value::nil();
-    return fiber->m_storage->ref(env, key);
-}
-
-Value FiberObject::refeq(Env *env, Value key, Value value) {
-    const static auto to_str = "to_str"_s;
-    if (key.is_string() || key.respond_to(env, to_str))
-        key = key.to_str(env)->to_sym(env);
-    if (!key.is_symbol())
-        env->raise("TypeError", "wrong argument type {} (expected Symbol)", key.klass()->inspect_module());
-    if (current()->m_storage == nullptr)
-        current()->m_storage = HashObject::create();
-    if (value.is_nil()) {
-        current()->m_storage->remove(env, key);
-    } else {
-        current()->m_storage->refeq(env, key, value);
-    }
-    return value;
 }
 
 NO_SANITIZE_ADDRESS Value FiberObject::resume(Env *env, Args args) {
@@ -190,64 +123,6 @@ NO_SANITIZE_ADDRESS Value FiberObject::resume(Env *env, Args args) {
     } else {
         return ArrayObject::create(fiber_args.size(), fiber_args.data());
     }
-}
-
-Value FiberObject::scheduler() {
-    return ThreadObject::current()->fiber_scheduler();
-}
-
-bool FiberObject::scheduler_is_relevant() {
-    if (FiberObject::current()->is_blocking())
-        return false;
-
-    auto scheduler = FiberObject::scheduler();
-    return !scheduler.is_nil();
-}
-
-Value FiberObject::set_scheduler(Env *env, Value scheduler) {
-    if (scheduler.is_nil()) {
-        ThreadObject::current()->set_fiber_scheduler(Value::nil());
-    } else {
-        const char *required_methods[] { "block", "unblock", "kernel_sleep", "io_wait" };
-        for (const auto *required_method : required_methods) {
-            if (!scheduler.respond_to(env, SymbolObject::intern(required_method)))
-                env->raise("ArgumentError", "Scheduler must implement #{}", required_method);
-        }
-        if (!scheduler.respond_to(env, "fiber_interrupt"_s))
-            env->warn("Scheduler should implement #fiber_interrupt");
-        ThreadObject::current()->set_fiber_scheduler(scheduler);
-    }
-    return scheduler;
-}
-
-Value FiberObject::set_storage(Env *env, Value storage) {
-    if (storage == nullptr || storage.is_nil()) {
-        m_storage = nullptr;
-        return Value::nil();
-    } else if (!storage.is_hash()) {
-        env->raise("TypeError", "storage must be a hash");
-    } else {
-        if (storage->is_frozen())
-            env->raise("FrozenError", "storage must not be frozen");
-        auto *hash = storage.as_hash();
-        for (auto it = hash->begin(); it != hash->end(); it++) {
-            if (!it->key().is_symbol())
-                env->raise("TypeError", "wrong argument type Object (expected Symbol)");
-        }
-        m_storage = hash;
-    }
-    return m_storage;
-}
-
-Value FiberObject::storage(Env *env) const {
-    auto fiber = FiberObject::current();
-    if (this != fiber)
-        env->raise("ArgumentError", "Fiber storage can only be accessed from the Fiber it belongs to");
-    while (fiber->m_storage == nullptr && fiber->m_previous_fiber != nullptr)
-        fiber = fiber->m_previous_fiber;
-    if (fiber->m_storage == nullptr)
-        return Value::nil();
-    return fiber->m_storage;
 }
 
 NO_SANITIZE_ADDRESS Value FiberObject::yield(Env *env, Args args) {
@@ -307,7 +182,7 @@ void FiberObject::visit_children(Visitor &visitor) const {
     visitor.visit(m_previous_fiber);
     visitor.visit(m_error);
     visitor.visit(m_block);
-    visitor.visit(m_storage);
+    visitor.visit(m_attributes.storage);
     visitor.visit(m_thread);
     visitor.visit(m_thread_storage);
     std::exception_ptr exception;
@@ -422,4 +297,30 @@ void fiber_wrapper_func(mco_coro *co) {
     //__sanitizer_start_switch_fiber(nullptr, previous_fiber->start_of_stack(), previous_fiber->stack_size());
     START_SWITCH_FIBER_FINAL(previous_fiber);
 }
+}
+
+namespace Natalie {
+
+extern "C" FiberAttributes *nat_rust_fiber_attributes(FiberObject *fiber) noexcept {
+    return fiber->attributes();
+}
+
+extern "C" uint64_t nat_rust_fiber_previous(FiberObject *fiber) noexcept {
+    auto previous = fiber->previous_fiber();
+    return nat_llvm_pack(previous ? Value(previous) : Value::nil());
+}
+
+// 0 = created, 1 = resumed, 2 = suspended, 3 = terminated.
+extern "C" uint8_t nat_rust_fiber_status(FiberObject *fiber) noexcept {
+    return static_cast<uint8_t>(fiber->status_value());
+}
+
+extern "C" uint64_t nat_rust_fiber_scheduler() noexcept {
+    return nat_llvm_pack(FiberObject::scheduler());
+}
+
+extern "C" void nat_rust_fiber_set_scheduler(uint64_t scheduler) noexcept {
+    ThreadObject::current()->set_fiber_scheduler(nat_llvm_unpack(scheduler));
+}
+
 }

@@ -872,6 +872,14 @@ self-hosted compiler uses to call LLVM working.
   instances. `strftime` replaces `%z` with the time's own offset, since
   Darwin uses the process timezone. Native callers (`lib/date.cpp`) use
   `TimeObject::build_string`.
+- `src/fiber_object.rs` implements Fiber's attributes: `Fiber.[]`/`[]=`
+  (looking up the resuming chain), `storage`/`storage=` and the storage
+  check `Fiber.new` uses, `Fiber.blocking`/`blocking?`, the scheduler
+  accessors, `alive?`, `status`, `hash`, and `inspect`. Storage, creation
+  file and line, and the blocking flag live in the C-layout
+  `FiberAttributes` inside `FiberObject`. Switching (`resume`, `yield`, the
+  minicoro wrapper) stays in `fiber_object.cpp`, and Rust reads status and
+  the previous fiber through bridges.
 - `src/thread_object.rs` implements Thread attributes and locals: `name`,
   `priority` (clamped to -3..3 and passed to `pthread_setschedparam`),
   `status`, `alive?`, `stop?`, `to_s`, the `abort_on_exception` and

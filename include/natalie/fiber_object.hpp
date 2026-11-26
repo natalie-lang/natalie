@@ -42,6 +42,14 @@ extern "C" void nat_rust_drop_fiber_match_scopes(Rust::FiberMatchScopes *) noexc
 
 struct RecursionFrame;
 
+// Keep in sync with FiberAttributes in src/fiber_object.rs.
+struct FiberAttributes {
+    HashObject *storage { nullptr };
+    const char *file { nullptr };
+    size_t line { 0 };
+    bool blocking { false };
+};
+
 class FiberObject : public Object {
 public:
     enum class Status {
@@ -76,20 +84,13 @@ public:
 
     static Value yield(Env *env, Args args);
 
-    Value hash(Env *);
-    Value inspect(Env *);
-    bool is_alive() const;
-    bool is_blocking() const;
-    static Value blocking(Env *, Block *);
-    static Value is_blocking_current();
-    static Value ref(Env *env, Value);
-    static Value refeq(Env *env, Value, Value);
+    bool is_alive() const { return m_status != Status::Terminated; }
+    bool is_blocking() const { return m_attributes.blocking; }
     Value resume(Env *env, Args args);
-    static Value scheduler();
-    static bool scheduler_is_relevant();
-    static Value set_scheduler(Env *, Value);
-    Value set_storage(Env *, Value);
-    Value storage(Env *) const;
+    static Value scheduler() { return ThreadObject::current()->fiber_scheduler(); }
+    static bool scheduler_is_relevant() { return !current()->is_blocking() && !scheduler().is_nil(); }
+    FiberAttributes *attributes() { return &m_attributes; }
+    Status status_value() const { return m_status; }
     void swap_to_previous(Env *env, size_t arg_size, Value *arg_data);
 
     mco_coro *coroutine() { return m_coroutine; }
@@ -104,19 +105,6 @@ public:
     void set_end_of_stack(void *ptr) { m_end_of_stack = ptr; }
 
     void set_status(Status status) { m_status = status; }
-    SymbolObject *status(Env *env) {
-        switch (m_status) {
-        case Status::Created:
-            return "created"_s;
-        case Status::Resumed:
-            return "resumed"_s;
-        case Status::Suspended:
-            return "suspended"_s;
-        case Status::Terminated:
-            return "terminated"_s;
-        }
-        NAT_UNREACHABLE();
-    }
 
     virtual void visit_children(Visitor &) const override final;
     void visit_children_from_stack(Visitor &) const;
@@ -178,8 +166,7 @@ private:
 
     ArrayStorage m_args_stack { 100 };
     Block *m_block { nullptr };
-    bool m_blocking { false };
-    HashObject *m_storage { nullptr };
+    FiberAttributes m_attributes {};
     mco_coro *m_coroutine {};
     void *m_start_of_stack { nullptr };
     void *m_end_of_stack { nullptr };
@@ -191,8 +178,6 @@ private:
     size_t m_asan_stack_size { 0 };
 #endif
     Status m_status { Status::Created };
-    TM::Optional<TM::String> m_file {};
-    TM::Optional<size_t> m_line {};
     TM::Vector<Value> m_args {};
     FiberObject *m_previous_fiber { nullptr };
     const RecursionFrame *m_recursion { nullptr };
