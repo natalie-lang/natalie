@@ -136,6 +136,7 @@ enum class BuiltinClass : uint32_t {
     Rational,
     Binding,
     FileStat,
+    BacktraceLocation,
 };
 
 extern "C" ClassObject *nat_rust_builtin_class(BuiltinClass type) noexcept {
@@ -157,6 +158,8 @@ extern "C" ClassObject *nat_rust_builtin_class(BuiltinClass type) noexcept {
         return global->Binding();
     case BuiltinClass::FileStat:
         return global->Object()->const_fetch("File"_s).as_class()->const_fetch("Stat"_s).as_class();
+    case BuiltinClass::BacktraceLocation:
+        return global->Object()->const_fetch("Thread"_s).as_class()->const_fetch("Backtrace"_s).as_module()->const_fetch("Location"_s).as_class();
     }
     NAT_UNREACHABLE();
 }
@@ -443,11 +446,6 @@ SymbolObject *Value::as_symbol() const {
 ThreadObject *Value::as_thread() const {
     assert(is_thread());
     return reinterpret_cast<ThreadObject *>(m_value);
-}
-
-Thread::Backtrace::LocationObject *Value::as_thread_backtrace_location() const {
-    assert(is_thread_backtrace_location());
-    return reinterpret_cast<Thread::Backtrace::LocationObject *>(m_value);
 }
 
 UnboundMethodObject *Value::as_unbound_method() const {

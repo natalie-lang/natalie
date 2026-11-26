@@ -15,11 +15,6 @@ namespace Enumerator {
     class ArithmeticSequenceObject;
 };
 struct ObjectLayout;
-namespace Thread {
-    namespace Backtrace {
-        class LocationObject;
-    }
-};
 class ArrayObject;
 class Backtrace;
 class Block;

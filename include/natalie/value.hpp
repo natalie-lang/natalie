@@ -186,7 +186,6 @@ public:
     StringObject *as_string() const;
     SymbolObject *as_symbol() const;
     ThreadObject *as_thread() const;
-    Thread::Backtrace::LocationObject *as_thread_backtrace_location() const;
     UnboundMethodObject *as_unbound_method() const;
     VoidPObject *as_void_p() const;
 

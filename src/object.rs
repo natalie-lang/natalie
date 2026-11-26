@@ -381,6 +381,7 @@ pub(crate) enum BuiltinClass {
     Rational,
     Binding,
     FileStat,
+    BacktraceLocation,
 }
 
 // Every object's header follows the Cell fields; object.cpp checks the
@@ -1104,6 +1105,7 @@ unsafe extern "C" fn nat_rust_trace_object_payload(
         DIR => unsafe { crate::dir_object::trace_payload(object, visitor, native_exception, payload) },
         THREAD_GROUP => unsafe { crate::thread_group_object::trace_payload(object, visitor, native_exception, payload) },
         THREAD_MUTEX => unsafe { crate::thread_object::trace_mutex_payload(object, visitor, native_exception, payload) },
+        THREAD_BACKTRACE_LOCATION => unsafe { crate::backtrace_location::trace_payload(object, visitor, native_exception, payload) },
         BINDING => unsafe { crate::env::trace_binding_payload(object, visitor, native_exception, payload) },
         _ => Status::Ok,
     }

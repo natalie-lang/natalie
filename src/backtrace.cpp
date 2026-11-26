@@ -76,10 +76,18 @@ extern "C" Rust::Status nat_rust_capture_backtrace_frame(void *data, const char 
         native_exception, payload);
 }
 
+extern "C" Rust::Status nat_rust_new_backtrace_location(const char *, size_t, const char *, size_t, size_t, std::exception_ptr *, uint64_t *) noexcept;
+
 extern "C" Rust::Status nat_rust_append_backtrace_item(ArrayObject *array, const char *file, size_t file_len, const char *label, size_t label_len, size_t line, bool locations, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         if (locations) {
-            array->push(new Thread::Backtrace::LocationObject { file, file_len, label, label_len, line });
+            uint64_t location = 0;
+            auto status = nat_rust_new_backtrace_location(file, file_len, label, label_len, line, native_exception, &location);
+            if (status != Rust::Status::Ok) {
+                *payload = location;
+                return status;
+            }
+            array->push(nat_llvm_unpack(location));
         } else {
             array->push(StringObject::format("{}:{}:in '{}'", String { file, file_len }, line, String { label, label_len }));
         }
