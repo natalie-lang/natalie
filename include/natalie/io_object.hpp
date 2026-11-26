@@ -148,7 +148,6 @@ public:
     void set_nonblock(Env *, bool) const;
     Value stat(Env *) const;
     static Value sysopen(Env *, Value, Optional<Value> = {}, Optional<Value> = {});
-    Value read(Env *, Optional<Value>, Optional<Value> = {});
     static Value read_file(Env *, Args &&);
     Value reopen(Env *, Value, Optional<Value> = {});
     int rewind(Env *);

@@ -349,11 +349,37 @@ Status file_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *n
 
 extern "C" Status nat_rust_io_operation(Env *, uint64_t, const Args *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Status nat_rust_io_write(Env *, uint64_t, const Args *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Status nat_rust_io_read(Env *, uint64_t, const Args *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Status nat_rust_io_partial_read(Env *, uint64_t, const Args *, bool, std::exception_ptr *, uint64_t *) noexcept;
 
 Status io_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return capture_status([&] {
         args.ensure_argc_at_least(env, 1);
         return nat_rust_io_operation(env, nat_llvm_pack(self), &args, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+Status io_read_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return capture_status([&] {
+        args.ensure_argc_between(env, 0, 2);
+        return nat_rust_io_read(env, nat_llvm_pack(self), &args, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+Status io_readpartial_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return capture_status([&] {
+        args.ensure_argc_between(env, 1, 2);
+        return nat_rust_io_partial_read(env, nat_llvm_pack(self), &args, false, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
+Status io_read_nonblock_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return capture_status([&] {
+        args.ensure_argc_is(env, 3);
+        return nat_rust_io_partial_read(env, nat_llvm_pack(self), &args, true, native_exception, payload);
     },
         native_exception, payload);
 }

@@ -4,8 +4,15 @@
 
 use crate::{
     args::{nat_rust_argument_value, Args},
+    array_packer::nat_rust_pack_argument_error,
+    assert_not_frozen,
+    byte_buffer::Bytes,
+    env::raise_prepared,
     integer_methods::integer_error,
     send_with_arguments,
+    string_object::string_from_bytes,
+    top_level_constant,
+    value::intern_method_name,
     string_object::nat_rust_binary_encoding,
     value::{coerce_value, ValueConversion},
     write_value_outcome, RubyResult, Status, Value,
@@ -74,6 +81,7 @@ extern "C" {
         payload: *mut u64,
     ) -> Status;
     fn read(fd: c_int, buffer: *mut c_void, count: usize) -> isize;
+    fn nat_rust_io_set_string_bytes(string: Value, bytes: *const u8, length: usize);
     fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
     fn nat_rust_string_length(string: *mut c_void) -> usize;
 }
@@ -152,6 +160,269 @@ fn byte_index(haystack: Value, needle: Value, start: usize) -> Option<usize> {
         offset = offset.wrapping_add(1);
     }
     None
+}
+
+fn argument(args: *const c_void, index: usize) -> Value {
+    unsafe { if index < Args::count(args) { nat_rust_argument_value(args, index) } else { Value::NIL } }
+}
+
+fn binary_string(bytes: *const u8, length: usize, native_exception: *mut c_void) -> RubyResult<Value> {
+    string_from_bytes(bytes, length, unsafe { nat_rust_binary_encoding() }, native_exception)
+}
+
+fn append_raw(output: &mut Bytes, bytes: *const u8, length: usize) {
+    let mut index = 0;
+    while index < length {
+        output.push(unsafe { bytes.wrapping_add(index).read() });
+        index = index.wrapping_add(1);
+    }
+}
+
+fn push_decimal(output: &mut Bytes, number: i64) {
+    if number < 0 {
+        output.push(b'-');
+    }
+    let start = output.length;
+    let mut rest = number.unsigned_abs();
+    loop {
+        output.push(b'0'.wrapping_add((rest % 10) as u8));
+        rest /= 10;
+        if rest == 0 {
+            break;
+        }
+    }
+    output.reverse_from(start);
+}
+
+// Converts a read length the way MRI does for `read`, `readpartial`, and
+// `read_nonblock`.
+fn read_length(env: *mut c_void, length: Value, native_exception: *mut c_void) -> RubyResult<usize> {
+    let integer = coerce_value(env, length, ValueConversion::Integer, native_exception)?;
+    let Some(count) = integer.as_fixnum() else {
+        return integer_error(env, c"RangeError", c"bignum too big to convert into 'unsigned long'", native_exception);
+    };
+    if count < 0 {
+        let mut message = Bytes::new();
+        message.extend(b"negative length ");
+        push_decimal(&mut message, count);
+        message.extend(b" given");
+        let mut detail = 0;
+        let status = unsafe {
+            nat_rust_pack_argument_error(env, message.data.cast(), message.length, native_exception, &mut detail)
+        };
+        crate::read_outcome(status, detail)?;
+    }
+    Ok(count as usize)
+}
+
+fn output_buffer(env: *mut c_void, buffer: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    if buffer.is_nil() {
+        return Ok(buffer);
+    }
+    let buffer = coerce_value(env, buffer, ValueConversion::String, native_exception)?;
+    assert_not_frozen(env, buffer, native_exception)?;
+    Ok(buffer)
+}
+
+// Returns `bytes` in the caller's buffer, keeping its encoding, or in a new
+// binary String.
+fn deliver(buffer: Value, bytes: *const u8, length: usize, native_exception: *mut c_void) -> RubyResult<Value> {
+    if buffer.is_nil() {
+        return binary_string(bytes, length, native_exception);
+    }
+    unsafe { nat_rust_io_set_string_bytes(buffer, bytes, length) };
+    Ok(buffer)
+}
+
+fn raise_named(env: *mut c_void, class: &core::ffi::CStr, arguments: &[Value], native_exception: *mut c_void) -> RubyResult<Value> {
+    let io = top_level_constant(env, c"IO", native_exception)?;
+    let name = intern_method_name(class, native_exception)?;
+    let class = send_with_arguments(env, io, c"const_get", &[name], native_exception)?;
+    let exception = send_with_arguments(env, class, c"new", arguments, native_exception)?;
+    unsafe { raise_prepared(env, exception.to_bits(), native_exception) }
+}
+
+fn raise_errno(env: *mut c_void, code: c_int, native_exception: *mut c_void) -> RubyResult<Value> {
+    let class = top_level_constant(env, c"SystemCallError", native_exception)?;
+    let exception = send_with_arguments(env, class, c"exception", &[Value::from_fixnum(code as i64)], native_exception)?;
+    unsafe { raise_prepared(env, exception.to_bits(), native_exception) }
+}
+
+// read(2) reports EBADF on a write-only descriptor, which Ruby reports as
+// an IOError.
+fn read_failed(env: *mut c_void, receiver: Value, code: c_int, native_exception: *mut c_void) -> RubyResult<Value> {
+    let name = intern_method_name(c"@read_closed", native_exception)?;
+    let read_closed = send_with_arguments(env, receiver, c"instance_variable_get", &[name], native_exception)?;
+    let state = unsafe { &*nat_rust_io_state(receiver) };
+    if read_closed.is_truthy() || unsafe { fcntl(state.fileno, F_GETFL) } & O_ACCMODE == O_WRONLY {
+        return integer_error(env, c"IOError", c"not opened for reading", native_exception);
+    }
+    raise_errno(env, code, native_exception)
+}
+
+fn end_of_file<T>(env: *mut c_void, native_exception: *mut c_void) -> RubyResult<T> {
+    integer_error(env, c"EOFError", c"end of file reached", native_exception)
+}
+
+// Reads up to `count` bytes once, waiting for input unless `nonblock` is
+// set. Returns the byte count or the errno.
+fn read_once(
+    env: *mut c_void, receiver: Value, output: &mut Bytes, count: usize, nonblock: bool, native_exception: *mut c_void,
+) -> RubyResult<Result<usize, c_int>> {
+    let start = output.length;
+    let mut index = 0;
+    while index < count {
+        output.push(0);
+        index = index.wrapping_add(1);
+    }
+    let target = output.data.wrapping_add(start);
+    let result = if nonblock {
+        let state = unsafe { &*nat_rust_io_state(receiver) };
+        let flags = unsafe { fcntl(state.fileno, F_GETFL) };
+        if flags >= 0 && flags & O_NONBLOCK == 0 {
+            unsafe { fcntl(state.fileno, F_SETFL, flags | O_NONBLOCK) };
+        }
+        unsafe { read(state.fileno, target.cast(), count) }
+    } else {
+        let mut result: isize = 0;
+        let mut detail = 0;
+        let status = unsafe { nat_rust_io_blocking_read(env, receiver, target, count, &mut result, native_exception, &mut detail) };
+        crate::read_outcome(status, detail)?;
+        result
+    };
+    if result < 0 {
+        output.truncate(start);
+        return Ok(Err(errno()));
+    }
+    output.truncate(start.wrapping_add(result as usize));
+    Ok(Ok(result as usize))
+}
+
+// Moves up to `count` read-ahead bytes into `output`.
+fn drain_pending(receiver: Value, output: &mut Bytes, count: usize) {
+    let state = unsafe { &*nat_rust_io_state(receiver) };
+    if state.read_buffer.is_null() {
+        return;
+    }
+    let pending = Value::from_bits(state.read_buffer as u64);
+    let (bytes, length) = string_span(pending);
+    let taken = length.min(count);
+    append_raw(output, bytes, taken);
+    let mut rest = Bytes::new();
+    append_raw(&mut rest, bytes.wrapping_add(taken), length.wrapping_sub(taken));
+    unsafe { nat_rust_io_set_string_bytes(pending, rest.data, rest.length) };
+}
+
+fn check_readable_mode(env: *mut c_void, receiver: Value, native_exception: *mut c_void) -> RubyResult<()> {
+    let state = unsafe { &*nat_rust_io_state(receiver) };
+    check_open(env, state, native_exception)?;
+    if state.fmode & FMODE_READABLE == 0 {
+        return integer_error(env, c"IOError", c"not opened for reading", native_exception);
+    }
+    Ok(())
+}
+
+unsafe fn partial_read(
+    env: *mut c_void, receiver: Value, args: *const c_void, nonblock: bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let count = read_length(env, argument(args, 0), native_exception)?;
+    let buffer = output_buffer(env, argument(args, 1), native_exception)?;
+    let raise_exceptions = !nonblock || argument(args, 2).is_truthy();
+    check_readable_mode(env, receiver, native_exception)?;
+
+    let mut output = Bytes::new();
+    drain_pending(receiver, &mut output, count);
+    if output.length > 0 || count == 0 {
+        return deliver(buffer, output.data, output.length, native_exception);
+    }
+    match read_once(env, receiver, &mut output, count, nonblock, native_exception)? {
+        Err(code) if nonblock && code == EAGAIN => {
+            if !raise_exceptions {
+                return intern_method_name(c"wait_readable", native_exception);
+            }
+            raise_named(env, c"EAGAINWaitReadable", &[], native_exception)
+        }
+        Err(code) => read_failed(env, receiver, code, native_exception),
+        Ok(0) => {
+            if !raise_exceptions {
+                return Ok(Value::NIL);
+            }
+            if !buffer.is_nil() {
+                unsafe { nat_rust_io_set_string_bytes(buffer, core::ptr::null(), 0) };
+            }
+            end_of_file(env, native_exception)
+        }
+        Ok(_) => deliver(buffer, output.data, output.length, native_exception),
+    }
+}
+
+unsafe fn read_io(env: *mut c_void, receiver: Value, args: *const c_void, native_exception: *mut c_void) -> RubyResult<Value> {
+    let state = unsafe { &*nat_rust_io_state(receiver) };
+    check_open(env, state, native_exception)?;
+    let buffer = output_buffer(env, argument(args, 1), native_exception)?;
+    let length = argument(args, 0);
+    let mut output = Bytes::new();
+
+    if !length.is_nil() {
+        let count = read_length(env, length, native_exception)?;
+        drain_pending(receiver, &mut output, count);
+        if output.length < count {
+            let wanted = count.wrapping_sub(output.length);
+            if let Err(code) = read_once(env, receiver, &mut output, wanted, false, native_exception)? {
+                return read_failed(env, receiver, code, native_exception);
+            }
+        }
+        if output.length == 0 && count != 0 {
+            if !buffer.is_nil() {
+                unsafe { nat_rust_io_set_string_bytes(buffer, core::ptr::null(), 0) };
+            }
+            return Ok(Value::NIL);
+        }
+        return deliver(buffer, output.data, output.length, native_exception);
+    }
+
+    drain_pending(receiver, &mut output, usize::MAX);
+    let mut first = true;
+    loop {
+        match read_once(env, receiver, &mut output, READ_CHUNK, false, native_exception)? {
+            Err(code) if first => return read_failed(env, receiver, code, native_exception),
+            Err(code) => return raise_errno(env, code, native_exception),
+            Ok(0) => break,
+            Ok(_) => first = false,
+        }
+    }
+    if !buffer.is_nil() {
+        unsafe { nat_rust_io_set_string_bytes(buffer, output.data, output.length) };
+        return Ok(buffer);
+    }
+    let state = unsafe { &*nat_rust_io_state(receiver) };
+    let encoding = if state.external_encoding.is_null() { crate::string_object::utf8_encoding() } else { state.external_encoding };
+    string_from_bytes(output.data, output.length, encoding, native_exception)
+}
+
+const READ_CHUNK: usize = 65_536;
+
+/// # Safety
+///
+/// The environment, receiver IO, and native argument frame are live. Both
+/// outcome slots are writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_io_read(
+    env: *mut c_void, receiver: Value, args: *const c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(read_io(env, receiver, args, native_exception), payload) }
+}
+
+/// # Safety
+///
+/// The environment, receiver IO, and native argument frame are live. Both
+/// outcome slots are writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_io_partial_read(
+    env: *mut c_void, receiver: Value, args: *const c_void, nonblock: bool, native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(partial_read(env, receiver, args, nonblock, native_exception), payload) }
 }
 
 unsafe fn write_objects(env: *mut c_void, receiver: Value, args: *const c_void, native_exception: *mut c_void) -> RubyResult<Value> {
@@ -320,33 +591,6 @@ unsafe fn operate(env: *mut c_void, receiver: Value, args: *const c_void, native
                 crate::array_object::array_pair(string, Value::from_fixnum(result as i64), native_exception)?
             }
         }
-        28 => {
-            let count = integer(argument(1)) as usize;
-            let (string, bytes) =
-                crate::string_object::allocate_sized_string(count, unsafe { nat_rust_binary_encoding() }, native_exception)?;
-            let result = if argument(2).is_truthy() {
-                let state = unsafe { &mut *nat_rust_io_state(receiver) };
-                let flags = unsafe { fcntl(state.fileno, F_GETFL) };
-                if flags >= 0 && flags & O_NONBLOCK == 0 {
-                    unsafe { fcntl(state.fileno, F_SETFL, flags | O_NONBLOCK) };
-                }
-                unsafe { read(state.fileno, bytes.cast(), count) }
-            } else {
-                let mut result: isize = 0;
-                let mut detail = 0;
-                let status = unsafe {
-                    nat_rust_io_blocking_read(env, receiver, bytes, count, &mut result, native_exception, &mut detail)
-                };
-                crate::read_outcome(status, detail)?;
-                result
-            };
-            if result < 0 {
-                errno_value()
-            } else {
-                crate::array_object::array_pair(string, Value::from_fixnum(result as i64), native_exception)?
-            }
-        }
-        29 => Value::from_bool(state.fmode & FMODE_READABLE != 0),
         25 => match byte_index(argument(1), argument(2), integer(argument(3)) as usize) {
             Some(offset) => Value::from_fixnum(offset as i64),
             None => Value::NIL,

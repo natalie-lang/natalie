@@ -298,9 +298,7 @@ describe "IO#read" do
 
     @io.read(0, buf).should == ""
 
-    NATFIXME 'clears the output buffer if there is nothing to read', exception: SpecFailedException do
-      buf.should == ''
-    end
+    buf.should == ''
   end
 
   it "raise FrozenError if the output buffer is frozen" do

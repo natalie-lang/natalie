@@ -811,10 +811,15 @@ files are revisited.
   `ungetbyte`, `eof?`, `sysread`, and `pread` are Ruby in `src/io.rb`. They
   read through `__read`, a private alias of the native `read`, so subclass
   overrides of `read` don't change them. `__io(25)` finds a separator by
-  bytes, ignoring encodings. `readpartial` and `read_nonblock` are Ruby too:
-  `__io(28, count, nonblock)` reads into a new binary String, through the C++
-  `blocking_read` (which waits in `select_read` so thread interrupts still
-  arrive) or a plain nonblocking `read`.
+  bytes, ignoring encodings.
+- `IO#read` and `IO#readpartial` bind straight to `nat_rust_io_read` and
+  `nat_rust_io_partial_read`. `read_nonblock` is a one-line Ruby wrapper, as
+  in MRI's `io.rb`, that passes `exception:` to the private
+  `__read_nonblock` primitive. Rust converts the arguments, drains the
+  read-ahead buffer, chooses the error (`IOError`, `EOFError`,
+  `IO::EAGAINWaitReadable`, `Errno`), and fills the caller's buffer while
+  keeping its encoding. Blocking reads go through the C++ `blocking_read`,
+  which waits in `select_read` so thread interrupts still arrive.
 - `IO#write` binds straight to `nat_rust_io_write`, which stringifies each
   argument, writes all bytes (retrying `EINTR` and `EAGAIN`), and calls the
   private Ruby `__write_failed(errno)` to choose between `IOError` and

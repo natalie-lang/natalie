@@ -30,18 +30,6 @@ static inline bool is_writable(const int fd) {
     return flags_is_writable(fcntl(fd, F_GETFL));
 }
 
-static void throw_unless_readable(Env *env, IoObject *const self) {
-    // read(2) assigns EBADF to errno if not readable, we want an IOError instead
-    auto read_closed = self->ivar_get(env, "@read_closed"_s);
-    if (read_closed.is_truthy())
-        env->raise("IOError", "not opened for reading");
-    const auto old_errno = errno;
-    if (!is_readable(self->fileno(env)))
-        env->raise("IOError", "not opened for reading");
-    // errno may have been changed by fcntl, revert to the old value
-    env->raise_errno(old_errno);
-}
-
 static void throw_unless_writable(Env *env, IoObject *const self) {
     // write(2) assigns EBADF to errno if not writable, we want an IOError instead
     auto write_closed = self->ivar_get(env, "@write_closed"_s);
@@ -91,7 +79,7 @@ Value IoObject::binread(Env *env, Value filename, Optional<Value> length, Option
     if (offset && !offset->is_nil())
         file->set_pos(env, offset.value());
     file->set_encoding(env, Value(EncodingObject::get(Encoding::ASCII_8BIT)));
-    auto data = file->read(env, length);
+    auto data = file->send(env, "read"_s, { length.value_or(Value::nil()) });
     file->close(env);
     return data;
 }
@@ -158,7 +146,7 @@ Value IoObject::read_file(Env *env, Args &&args) {
             env->raise("ArgumentError", "negative offset {} given", offset.inspected(env));
         file->set_pos(env, offset);
     }
-    auto data = file->read(env, length);
+    auto data = file->send(env, "read"_s, { length });
     file->close(env);
     return data;
 }
@@ -237,76 +225,6 @@ ssize_t IoObject::blocking_read(Env *env, void *buf, int count) const {
     }
 }
 
-Value IoObject::read(Env *env, Optional<Value> count_arg, Optional<Value> buffer_arg) {
-    raise_if_closed(env);
-    auto buffer = Value::nil();
-    if (buffer_arg && !buffer_arg->is_nil()) {
-        buffer = buffer_arg->to_str(env);
-        if (buffer->is_frozen())
-            env->raise("FrozenError", "can't modify frozen String: {}", buffer->inspected(env));
-    }
-    ssize_t bytes_read;
-    if (count_arg && !count_arg->is_nil()) {
-        const auto count = IntegerMethods::convert_to_native_type<size_t>(env, count_arg.value());
-        if (read_buffer().size() >= count) {
-            auto result = StringObject::create(read_buffer().c_str(), static_cast<size_t>(count), Encoding::ASCII_8BIT);
-            read_buffer().consume(count);
-            return result;
-        }
-        TM::String buf(count - read_buffer().size(), '\0');
-        bytes_read = blocking_read(env, &buf[0], count - read_buffer().size());
-        if (bytes_read < 0)
-            throw_unless_readable(env, this);
-        buf.truncate(bytes_read);
-        buf.prepend(read_buffer().take());
-        read_buffer().clear();
-        if (buf.is_empty()) {
-            if (!buffer.is_nil())
-                buffer.as_string()->clear(env);
-            if (count == 0) {
-                if (!buffer.is_nil())
-                    return buffer;
-                return StringObject::create("", 0, Encoding::ASCII_8BIT);
-            }
-            return Value::nil();
-        } else if (!buffer.is_nil()) {
-            buffer.as_string()->set_str(buf.c_str(), static_cast<size_t>(bytes_read));
-            return buffer;
-        } else {
-            return StringObject::create(std::move(buf), Encoding::ASCII_8BIT);
-        }
-    }
-    char buf[NAT_READ_BYTES + 1];
-    bytes_read = blocking_read(env, buf, NAT_READ_BYTES);
-    StringObject *str = nullptr;
-    if (!buffer.is_nil()) {
-        str = buffer.as_string();
-    } else {
-        auto enc = external_encoding();
-        str = enc.is_nil() ? StringObject::create() : StringObject::create("", enc.as_encoding());
-    }
-    if (bytes_read < 0) {
-        throw_unless_readable(env, this);
-    } else if (bytes_read == 0) {
-        str->clear(env);
-        str->prepend(env, { StringObject::create(read_buffer().take()) });
-        read_buffer().clear();
-        return str;
-    } else {
-        str->set_str(buf, bytes_read);
-    }
-    while (1) {
-        bytes_read = blocking_read(env, buf, NAT_READ_BYTES);
-        if (bytes_read < 0) env->raise_errno();
-        if (bytes_read == 0) break;
-        buf[bytes_read] = 0;
-        str->append(buf, bytes_read);
-    }
-    str->prepend(env, { StringObject::create(read_buffer().take()) });
-    read_buffer().clear();
-    return str;
-}
-
 Value IoObject::autoclose(Env *env, Value value) {
     raise_if_closed(env);
     m_state.autoclose = value.is_truthy();
@@ -330,7 +248,7 @@ Value IoObject::copy_stream(Env *env, Value src, Value dst, Optional<Value> src_
             // FIXME: src_length can be missing
             src_io->send(env, "pread"_s, { src_length.value(), src_offset.value(), data });
         } else {
-            src_io->read(env, src_length, data);
+            src_io->send(env, "read"_s, { src_length.value_or(Value::nil()), data });
         }
     } else if (src.respond_to(env, "read"_s)) {
         src.send(env, "read"_s, { src_length.value_or(Value::nil()), data });
@@ -1034,6 +952,11 @@ extern "C" Rust::Status nat_rust_io_blocking_read(Env *env, IoObject *io, char *
         return Rust::Status::Ok;
     },
         native_exception, payload);
+}
+
+extern "C" void nat_rust_io_set_string_bytes(StringObject *string, const char *bytes, size_t length) noexcept {
+    String copy(bytes ? bytes : "", length);
+    string->set_str(std::move(copy));
 }
 
 }

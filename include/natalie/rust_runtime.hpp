@@ -100,6 +100,9 @@ Status dir_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_
 Status io_buffer_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 Status file_stat_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 Status file_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+Status io_read_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+Status io_readpartial_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
+Status io_read_nonblock_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 Status io_write_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 Status io_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 Status env_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
