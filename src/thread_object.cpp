@@ -297,6 +297,20 @@ void ThreadObject::add_to_list(ThreadObject *thread) {
     s_list.push(thread);
 }
 
+// Only the forking thread exists in a child process. The others are dead
+// there, and the collector must not wait for them to stop.
+extern "C" void nat_rust_thread_reset_after_fork() noexcept {
+    auto *current = ThreadObject::current();
+    TM::Vector<ThreadObject *> survivors;
+    for (auto *thread : ThreadObject::list()) {
+        if (thread == current)
+            survivors.push(thread);
+        else
+            thread->set_status(ThreadObject::Status::Dead);
+    }
+    ThreadObject::list() = survivors;
+}
+
 void ThreadObject::remove_from_list(ThreadObject *thread) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     size_t i;

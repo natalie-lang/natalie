@@ -347,4 +347,8 @@ extern "C" void *nat_rust_new_value_cell() noexcept {
     return new Value;
 }
 
+extern "C" void nat_rust_gc_reset_lock_after_fork() noexcept {
+    new (&g_gc_recursive_mutex) std::recursive_mutex;
+}
+
 }

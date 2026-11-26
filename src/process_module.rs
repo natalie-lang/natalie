@@ -309,6 +309,8 @@ extern "C" {
     pub(crate) fn getrusage(who: c_int, usage: *mut ResourceUsage) -> c_int;
     fn waitpid(pid: c_int, status: *mut c_int, flags: c_int) -> c_int;
     fn fork() -> c_int;
+    fn nat_rust_gc_reset_lock_after_fork();
+    fn nat_rust_thread_reset_after_fork();
     fn exit(status: c_int) -> !;
     #[cfg_attr(target_os = "macos", link_name = "__error")]
     #[cfg_attr(not(target_os = "macos"), link_name = "__errno_location")]
@@ -548,7 +550,24 @@ fn operate(
             }
             Ok(Value::from_fixnum(result as i64))
         }
-        Fork => checked(env, unsafe { fork() }, native_exception),
+        Fork => {
+            // Hold the collector's lock across fork() so no other thread owns
+            // it in the child, where that thread no longer exists. The child
+            // can't unlock a mutex its thread didn't lock (on macOS the
+            // thread's identity changes), so it starts a fresh one instead.
+            let lock = crate::gc::GcLock::new();
+            let pid = unsafe { fork() };
+            if pid == 0 {
+                core::mem::forget(lock);
+                unsafe {
+                    nat_rust_gc_reset_lock_after_fork();
+                    nat_rust_thread_reset_after_fork();
+                }
+            } else {
+                drop(lock);
+            }
+            checked(env, pid, native_exception)
+        }
         Exit => {
             let status = int(first)? as c_int;
             unsafe { exit(status) }
