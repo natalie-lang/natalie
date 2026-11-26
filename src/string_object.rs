@@ -213,9 +213,7 @@ unsafe extern "C" fn nat_rust_iterate_string(
 
 extern "C" {
     fn nat_rust_reverse_string_match(env: *mut c_void, pattern: Value, subject: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_match_string_type_error(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_string_compile_match_pattern(env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_string_match_pattern_type_error(env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_string_send_regexp_match(
         env: *mut c_void, pattern: Value, string: Value, position: Value, supplied: bool,
         native_exception: *mut c_void, payload: *mut u64,
@@ -225,7 +223,6 @@ extern "C" {
     fn nat_rust_scan_element(
         env: *mut c_void, value: Value, end: *mut usize, empty: *mut bool, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_string_modified_error(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
 
 pub(crate) fn try_convert_string(env: *mut c_void, argument: Value, native_exception: *mut c_void) -> RubyResult<Value> {
@@ -259,8 +256,9 @@ pub(crate) fn string_match_pattern(env: *mut c_void, argument: Value, literal: b
     let mut detail = 0;
     let source = try_convert_string(env, argument, native_exception)?;
     if source.is_nil() {
-        let status = unsafe { nat_rust_string_match_pattern_type_error(env, argument, native_exception, &mut detail) };
-        return read_value_outcome(status, detail);
+        use crate::errors::Part;
+        let parts = [Part::Text(b"wrong argument type "), Part::ClassOf(argument), Part::Text(b" (expected Regexp)")];
+        return crate::errors::raise(env, c"TypeError", &parts, native_exception);
     }
     let source = if literal {
         let status = unsafe { nat_rust_regexp_quote(env, source, native_exception, &mut detail) };
@@ -279,12 +277,11 @@ pub(crate) fn string_match_index(
         let caller = unsafe { caller_environment(env) };
         return regexp_match(env, caller, pattern, subject, None, MatchOperation::Index, null_mut(), native_exception);
     }
+    if unsafe { nat_rust_value_is_string(pattern) } {
+        return crate::errors::raise(env, c"TypeError", &[crate::errors::Part::Text(b"type mismatch: String given")], native_exception);
+    }
     let mut detail = 0;
-    let status = if unsafe { nat_rust_value_is_string(pattern) } {
-        unsafe { nat_rust_match_string_type_error(env, native_exception, &mut detail) }
-    } else {
-        unsafe { nat_rust_reverse_string_match(env, pattern, subject, native_exception, &mut detail) }
-    };
+    let status = unsafe { nat_rust_reverse_string_match(env, pattern, subject, native_exception, &mut detail) };
     read_value_outcome(status, detail)
 }
 
@@ -448,10 +445,7 @@ fn string_shape(string: *mut c_void) -> StringShape {
 }
 
 fn string_modified<T>(env: *mut c_void, native_exception: *mut c_void) -> RubyResult<T> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_string_modified_error(env, native_exception, &mut detail) };
-    read_outcome(status, detail)?;
-    unsafe { abort() }
+    crate::errors::raise(env, c"RuntimeError", &[crate::errors::Part::Text(b"string modified")], native_exception)
 }
 
 extern "C" {
@@ -2211,7 +2205,6 @@ unsafe extern "C" fn nat_rust_unary_string(
 extern "C" {
     fn nat_rust_require_ascii_numeric_encoding(env: *mut c_void, string: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_string_integer_int(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_invalid_string_radix(env: *mut c_void, radix: c_int, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_box_string_bigint(digits: Value, base: c_int, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_box_string_checksum(high: u64, low: u64, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
@@ -2285,9 +2278,8 @@ fn parse_integer_bytes(
     }
     let (base, skip) = integer_base(byte(offset), byte(offset.wrapping_add(1)), base, fallback);
     if !(2..=36).contains(&base) {
-        let mut detail = 0;
-        let status = unsafe { nat_rust_invalid_string_radix(env, base as c_int, native_exception, &mut detail) };
-        return read_value_outcome(status, detail);
+        use crate::errors::Part;
+        return crate::errors::raise(env, c"ArgumentError", &[Part::Text(b"invalid radix "), Part::Integer(base as i64)], native_exception);
     }
     offset = offset.wrapping_add(skip);
     let start = offset;
@@ -2376,9 +2368,8 @@ unsafe extern "C" fn nat_rust_parse_string_integer(
         check_numeric_encoding(env, string, native_exception)?;
         let base = if supplied { integer_option(env, radix, native_exception)? } else { base };
         if base != 0 && !(2..=36).contains(&base) {
-            let mut detail = 0;
-            let status = unsafe { nat_rust_invalid_string_radix(env, base, native_exception, &mut detail) };
-            return read_value_outcome(status, detail);
+            use crate::errors::Part;
+            return crate::errors::raise(env, c"ArgumentError", &[Part::Text(b"invalid radix "), Part::Integer(base as i64)], native_exception);
         }
         check_numeric_encoding(env, string, native_exception)?;
         parse_integer_bytes(env, string, base as u32, fallback as u32, false, native_exception)
@@ -3335,7 +3326,6 @@ enum StringAlignment {
     Right,
 }
 
-#[repr(u8)]
 enum StringBuildError {
     NegativeRepeat,
     TooLarge,
@@ -3355,9 +3345,6 @@ extern "C" {
         size: usize, encoding: *mut c_void, bytes: *mut *mut u8,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_string_build_error(
-        env: *mut c_void, error: StringBuildError, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 const MAX_STRING_BYTES: usize = (isize::MAX as usize) - 1; // Includes room for the terminator.
@@ -3365,10 +3352,12 @@ const MAX_STRING_BYTES: usize = (isize::MAX as usize) - 1; // Includes room for 
 fn string_build_error<T>(
     env: *mut c_void, error: StringBuildError, native_exception: *mut c_void,
 ) -> RubyResult<T> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_string_build_error(env, error, native_exception, &mut detail) };
-    read_outcome(status, detail)?;
-    unsafe { abort() }
+    let message: &[u8] = match error {
+        StringBuildError::NegativeRepeat => b"negative argument",
+        StringBuildError::TooLarge => b"argument too big",
+        StringBuildError::EmptyPadding => b"zero width padding",
+    };
+    crate::errors::raise(env, c"ArgumentError", &[crate::errors::Part::Text(message)], native_exception)
 }
 
 pub(crate) fn allocate_sized_string(
@@ -3448,7 +3437,6 @@ unsafe extern "C" fn nat_rust_repeat_string(
 }
 
 extern "C" {
-    fn nat_rust_empty_string_ord(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
 
 /// # Safety
@@ -3477,8 +3465,7 @@ unsafe extern "C" fn nat_rust_string_ord(
         let status = unsafe { nat_rust_string_trim_codepoint(env, string, &mut offset, false, native_exception, &mut detail) };
         let codepoint = read_outcome(status, detail)?;
         if codepoint == u64::MAX {
-            let status = unsafe { nat_rust_empty_string_ord(env, native_exception, &mut detail) };
-            return read_value_outcome(status, detail);
+            return crate::errors::raise(env, c"ArgumentError", &[crate::errors::Part::Text(b"empty string")], native_exception);
         }
         Ok(Value::from_nonnegative_fixnum(codepoint as usize))
     })();
@@ -3609,9 +3596,6 @@ unsafe extern "C" fn nat_rust_pad_string(
 
 extern "C" {
     fn nat_rust_value_is_string(value: Value) -> bool;
-    fn nat_rust_append_byte_type_error(
-        env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_append_compatible_string(
         receiver: *mut c_void, operand: *mut c_void, encoding: *mut c_void,
         native_exception: *mut c_void, payload: *mut u64,
@@ -4085,7 +4069,6 @@ extern "C" {
         env: *mut c_void, selector: *mut c_void, first: u64, last: u64,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_missing_string_selectors(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
 
 struct SelectorReader {
@@ -4423,8 +4406,8 @@ unsafe extern "C" fn nat_rust_select_string_characters(
             return if inplace { Ok(Value::NIL) } else { copy_string_span(receiver, 0, 0, native_exception) };
         }
         if count == 0 && (counting || deleting) {
-            let status = unsafe { nat_rust_missing_string_selectors(env, native_exception, &mut detail) };
-            return read_value_outcome(status, detail);
+            let message = crate::errors::Part::Text(b"wrong number of arguments (given 0, expected 1+)");
+            return crate::errors::raise(env, c"ArgumentError", &[message], native_exception);
         }
         if inplace {
             let status = unsafe { nat_rust_prepare_string_trim(env, receiver, false, true, native_exception, &mut detail) };
@@ -4510,9 +4493,6 @@ extern "C" {
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_next_scrub_chunk(string: *mut c_void, encoding: *mut c_void, offset: *mut usize) -> bool;
-    fn nat_rust_scrub_conflicting_replacement(
-        env: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_append_string_span(
         output: *mut c_void, input: *mut c_void, start: usize, length: usize,
         native_exception: *mut c_void, payload: *mut u64,
@@ -5514,9 +5494,8 @@ unsafe extern "C" fn nat_rust_scrub_string(
     let outcome = (|| {
         let mut block = if block.is_null() { None } else { Some(unsafe { Block::new(env, block, native_exception) }) };
         if block.is_some() && !argument.is_nil() {
-            let mut detail = 0;
-            let status = unsafe { nat_rust_scrub_conflicting_replacement(env, native_exception, &mut detail) };
-            return read_value_outcome(status, detail);
+            let message = crate::errors::Part::Text(b"both of block and replacement given");
+            return crate::errors::raise(env, c"ArgumentError", &[message], native_exception);
         }
         if unsafe { nat_rust_string_valid_encoding(string) } {
             let length = unsafe { nat_rust_string_length(string) };
@@ -5600,9 +5579,9 @@ unsafe extern "C" fn nat_rust_append_as_bytes(
             } else if unsafe { nat_rust_value_is_string(argument) } {
                 unsafe { nat_rust_string_length(argument.to_bits() as *mut c_void) }
             } else {
-                let status = unsafe { nat_rust_append_byte_type_error(env, argument, native_exception, &mut detail) };
-                read_outcome(status, detail)?;
-                unsafe { abort() };
+                use crate::errors::Part;
+                let parts = [Part::Text(b"wrong argument type "), Part::ClassOf(argument), Part::Text(b" (expected String or Integer)")];
+                return crate::errors::raise(env, c"TypeError", &parts, native_exception);
             };
             size = joined_string_size(env, size, length, native_exception)?;
             index = index.wrapping_add(1);

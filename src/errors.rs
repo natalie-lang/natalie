@@ -1,0 +1,52 @@
+// Raising Ruby exceptions with messages built in Rust, so native code
+// doesn't need a C++ helper for each error it reports.
+
+use core::ffi::{c_void, CStr};
+
+use crate::value::Value;
+use crate::{send_with_arguments, RubyExit, RubyResult};
+
+/// One piece of an error message.
+pub(crate) enum Part<'a> {
+    Text(&'a [u8]),
+    /// The value's `inspect`.
+    Inspect(Value),
+    /// The value's `to_s`.
+    Display(Value),
+    /// The name of the value's class, or "nil" for nil.
+    ClassOf(Value),
+    Integer(i64),
+}
+
+pub(crate) fn message(env: *mut c_void, parts: &[Part], native_exception: *mut c_void) -> RubyResult<Value> {
+    let message = crate::format_start(c"", native_exception)?;
+    for part in parts {
+        let piece = match part {
+            Part::Text(bytes) => {
+                crate::string_object::string_from_bytes(bytes.as_ptr(), bytes.len(), crate::string_object::utf8_encoding(), native_exception)?
+            }
+            Part::Inspect(value) => send_with_arguments(env, *value, c"inspect", &[], native_exception)?,
+            Part::Display(value) => send_with_arguments(env, *value, c"to_s", &[], native_exception)?,
+            Part::ClassOf(value) if value.is_nil() => crate::format_start(c"nil", native_exception)?,
+            Part::ClassOf(value) => {
+                let class = send_with_arguments(env, *value, c"class", &[], native_exception)?;
+                send_with_arguments(env, class, c"inspect", &[], native_exception)?
+            }
+            Part::Integer(number) => send_with_arguments(env, Value::from_fixnum(*number), c"to_s", &[], native_exception)?,
+        };
+        send_with_arguments(env, message, c"<<", &[piece], native_exception)?;
+    }
+    Ok(message)
+}
+
+/// Raises the exception class at `path`, a constant path from Object such
+/// as `ArgumentError` or `Encoding::CompatibilityError`.
+pub(crate) fn raise<T>(env: *mut c_void, path: &CStr, parts: &[Part], native_exception: *mut c_void) -> RubyResult<T> {
+    let message = message(env, parts, native_exception)?;
+    let object = crate::top_level_constant(env, c"Object", native_exception)?;
+    let path = crate::format_start(path, native_exception)?;
+    let class = send_with_arguments(env, object, c"const_get", &[path], native_exception)?;
+    let exception = send_with_arguments(env, class, c"new", &[message], native_exception)?;
+    unsafe { crate::env::raise_prepared(env, exception.to_bits(), native_exception) }?;
+    Err(RubyExit::Exception(exception.to_bits()))
+}

@@ -156,12 +156,6 @@ enum class StringAlignment : uint8_t {
     Right,
 };
 
-enum class StringBuildError : uint8_t {
-    NegativeRepeat,
-    TooLarge,
-    EmptyPadding,
-};
-
 extern "C" EncodingObject *nat_rust_string_encoding(StringObject *string) noexcept {
     return string->encoding();
 }
@@ -185,21 +179,6 @@ extern "C" Rust::Status nat_rust_allocate_sized_string(size_t size, EncodingObje
         if (size)
             (*bytes)[size] = '\0';
         return nat_llvm_pack(string);
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_string_build_error(Env *env, StringBuildError error, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        switch (error) {
-        case StringBuildError::NegativeRepeat:
-            env->raise("ArgumentError", "negative argument");
-        case StringBuildError::TooLarge:
-            env->raise("ArgumentError", "argument too big");
-        case StringBuildError::EmptyPadding:
-            env->raise("ArgumentError", "zero width padding");
-        }
-        abort();
     },
         native_exception, payload);
 }
@@ -389,13 +368,6 @@ extern "C" Rust::Status nat_rust_add_strings(Env *, const StringObject *, uint64
 
 extern "C" Rust::Status nat_rust_append_as_bytes(Env *, StringObject *, Args *, size_t, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_append_byte_type_error(Env *env, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("TypeError", "wrong argument type {} (expected String or Integer)", nat_llvm_unpack(argument).klass()->inspect_module());
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_repeat_string(Env *, const StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_clear_string(Env *, StringObject *, std::exception_ptr *, uint64_t *) noexcept;
@@ -489,13 +461,6 @@ extern "C" Rust::Status nat_rust_invalid_selector_range(Env *env, const StringOb
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_missing_string_selectors(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("ArgumentError", "wrong number of arguments (given 0, expected 1+)");
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_string_match_index(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_match_string(Env *, uint64_t, uint64_t, uint64_t, bool, Block *, bool, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_string_try_convert(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
@@ -507,24 +472,9 @@ extern "C" Rust::Status nat_rust_reverse_string_match(Env *env, uint64_t pattern
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_match_string_type_error(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("TypeError", "type mismatch: String given");
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_string_compile_match_pattern(Env *env, uint64_t source, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         return nat_llvm_pack(RegexpObject::create(env, nat_llvm_unpack(source).as_string()));
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_string_match_pattern_type_error(Env *env, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        auto value = nat_llvm_unpack(argument);
-        env->raise("TypeError", "wrong argument type {} (expected Regexp)", value.is_nil() ? "nil" : value.klass()->inspect_module());
     },
         native_exception, payload);
 }
@@ -539,13 +489,6 @@ extern "C" Rust::Status nat_rust_string_send_regexp_match(Env *env, uint64_t pat
 }
 
 extern "C" Rust::Status nat_rust_string_ord(Env *, const StringObject *, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_empty_string_ord(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("ArgumentError", "empty string");
-    },
-        native_exception, payload);
-}
 
 extern "C" Rust::Status nat_rust_binary_string(const StringObject *, std::exception_ptr *, uint64_t *) noexcept;
 
@@ -606,20 +549,6 @@ extern "C" bool nat_rust_next_scrub_chunk(StringObject *string, EncodingObject *
     return valid;
 }
 
-extern "C" Rust::Status nat_rust_string_modified_error(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("RuntimeError", "string modified");
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_scrub_conflicting_replacement(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("ArgumentError", "both of block and replacement given");
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_append_string_span(StringObject *output, StringObject *input, size_t start, size_t length, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         output->append(input->c_str() + start, length);
@@ -667,13 +596,6 @@ extern "C" Rust::Status nat_rust_require_ascii_numeric_encoding(Env *env, const 
 extern "C" Rust::Status nat_rust_string_integer_int(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         return static_cast<int64_t>(IntegerMethods::convert_to_native_type<int>(env, nat_llvm_unpack(value)));
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_invalid_string_radix(Env *env, int radix, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("ArgumentError", "invalid radix {}", radix);
     },
         native_exception, payload);
 }

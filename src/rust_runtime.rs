@@ -20,6 +20,7 @@ mod constant;
 mod dir_object;
 mod encoding;
 mod env;
+mod errors;
 mod env_object;
 mod etc_module;
 mod float_object;
