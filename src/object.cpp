@@ -88,6 +88,7 @@ extern "C" Rust::Status nat_rust_copy_float_object(Env *, uint64_t, std::excepti
 extern "C" Rust::Status nat_rust_construct_regexp(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_construct_io(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_construct_exception(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_construct_hash(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_exception_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_construct_file(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_regexp_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
@@ -132,7 +133,7 @@ static constexpr auto native_cell_allocators = [] {
     add(Type::Fiber, construct_cell<FiberObject>);
     add(Type::File, nat_rust_construct_file);
     add(Type::FileStat, nat_rust_construct_file_stat);
-    add(Type::Hash, construct_cell<HashObject>);
+    add(Type::Hash, nat_rust_construct_hash);
     add(Type::Io, nat_rust_construct_io);
     add(Type::IoBuffer, nat_rust_construct_io_buffer);
     add(Type::MatchData, nat_rust_construct_match_data);

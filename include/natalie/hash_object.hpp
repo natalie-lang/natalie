@@ -41,32 +41,28 @@ private:
     alignas(8) std::byte m_data[56];
 };
 
+// Mirrors HashData in src/hash_object.rs.
+struct HashData {
+    HashKey *key_list;
+    // Rust HashTable.
+    alignas(8) std::byte table[40];
+    size_t iteration_depth;
+    bool is_ruby2_keywords_hash;
+    // Rust HashDefault.
+    alignas(8) std::byte defaults[16];
+};
+
+extern "C" HashData *nat_rust_hash_data(const void *) noexcept;
+
+// A handle for Hashes, which src/hash_object.rs allocates and lays out. It
+// has no fields of its own.
 class HashObject : public Object {
 public:
-    static HashObject *create() {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new HashObject();
-    }
-
-    static HashObject *create(ClassObject *klass) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new HashObject(klass);
-    }
-
-    static HashObject *create(Env *env, std::initializer_list<Value> items) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new HashObject(env, items);
-    }
-
-    static HashObject *create(Env *env, size_t argc, Value *items) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new HashObject(env, argc, items);
-    }
-
-    static HashObject *create(Env *env, const HashObject &other) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new HashObject(env, other);
-    }
+    static HashObject *create();
+    static HashObject *create(ClassObject *klass);
+    static HashObject *create(Env *env, std::initializer_list<Value> items);
+    static HashObject *create(Env *env, size_t argc, const Value *items);
+    static HashObject *create(Env *env, const HashObject &other);
 
     static HashObject *create_from_words(Env *, size_t, const uint64_t *);
 
@@ -75,7 +71,7 @@ public:
     }
 
     static Value ruby2_keywords_hash(Env *, Value);
-    bool *ruby2_keywords_flag() { return &m_is_ruby2_keywords_hash; }
+    bool *ruby2_keywords_flag() { return &data()->is_ruby2_keywords_hash; }
 
     size_t size() const;
 
@@ -126,7 +122,7 @@ public:
     };
 
     iterator begin() const {
-        return iterator { m_key_list, this };
+        return iterator { data()->key_list, this };
     }
 
     iterator end() const {
@@ -145,22 +141,14 @@ public:
 
     Value to_hash() { return this; }
 
-    void visit_children(Visitor &) const;
-
     String dbg_inspect(int indent = 0) const;
 
     bool is_large();
 
 private:
-    HashObject()
-        : HashObject { GlobalEnv::the()->Hash() } { }
+    HashObject() = delete;
 
-    HashObject(Env *, std::initializer_list<Value>);
-    HashObject(Env *, size_t, const Value *);
-
-    HashObject(ClassObject *);
-
-    HashObject(Env *, const HashObject &);
+    HashData *data() const { return nat_rust_hash_data(this); }
 
     void copy_entries(Env *, const HashObject &, bool omit_nil = false);
     Value rebuild(Env *, bool compare_by_identity);
@@ -172,22 +160,5 @@ private:
     bool compare_equal(Env *, Value, bool strict);
     void set_comparing_by_identity(bool);
     friend struct HashIterationHandle;
-
-    struct Table {
-        Table();
-        ~Table();
-        Table(const Table &) = delete;
-        Table &operator=(const Table &) = delete;
-
-        // Inline storage for HashTable in src/hash_object.rs.
-        alignas(8) std::byte data[40];
-    };
-
-    HashKey *m_key_list { nullptr };
-    Table m_table;
-    size_t m_iteration_depth { 0 };
-    bool m_is_ruby2_keywords_hash { false };
-    // Inline storage for HashDefault in src/hash_object.rs.
-    alignas(8) std::byte m_default[16];
 };
 }

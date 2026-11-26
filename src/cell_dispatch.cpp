@@ -81,6 +81,7 @@ static bool has_rust_payload(const Cell *cell) {
     case ObjectType::EncodingConverter:
     case ObjectType::Exception:
     case ObjectType::File:
+    case ObjectType::Hash:
     case ObjectType::Io:
     case ObjectType::IoBuffer:
     case ObjectType::MatchData:

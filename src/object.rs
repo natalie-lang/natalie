@@ -1097,6 +1097,17 @@ pub(crate) fn object_header(object: *const c_void) -> *mut ObjectData {
     object_data(object).cast_mut()
 }
 
+/// Copies the object header (class, ivars, and frozen state) of `source`
+/// into a freshly allocated `destination`, for copies made in C++.
+///
+/// # Safety
+///
+/// Both objects must be live, and `destination` new.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_copy_object_header(destination: *mut c_void, source: *const c_void) {
+    unsafe { nat_rust_copy_object_data(object_header(destination), object_header(source)) };
+}
+
 /// Gives `object` the class of `source`, as IO#reopen does.
 ///
 /// # Safety
@@ -1137,6 +1148,7 @@ unsafe extern "C" fn nat_rust_trace_object_payload(
         IO | FILE => unsafe { crate::io_object::trace_payload(object, visitor, native_exception, payload) },
         EXCEPTION => unsafe { crate::exception_object::trace_payload(object, visitor, native_exception, payload) },
         SYMBOL => unsafe { crate::symbol_object::trace_payload(object, visitor, native_exception, payload) },
+        HASH => unsafe { crate::hash_object::trace_payload(object, visitor, native_exception, payload) },
         ARITHMETIC_SEQUENCE => unsafe { crate::arithmetic_sequence_object::trace_payload(object, visitor, native_exception, payload) },
         BINDING => unsafe { crate::env::trace_binding_payload(object, visitor, native_exception, payload) },
         _ => Status::Ok,
@@ -1156,6 +1168,7 @@ unsafe extern "C" fn nat_rust_drop_object_payload(object: *mut c_void) {
         MATCH_DATA => unsafe { crate::match_data_object::drop_payload(object) },
         REGEXP => unsafe { crate::regexp_object::drop_payload(object) },
         IO | FILE => unsafe { crate::io_object::drop_payload(object) },
+        HASH => unsafe { crate::hash_object::drop_payload(object) },
         crate::void_p_object::VOID_P => unsafe { crate::void_p_object::drop_payload(object) },
         _ => {}
     }

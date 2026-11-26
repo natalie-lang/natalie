@@ -97,7 +97,7 @@ subsystems move.
    `Kernel#catch` runs its block in one.
 
    Rust owns the layout of these object families, and they have no C++
-   class: Float, Regexp, IO, File, Exception, Encoding, Symbol, Complex, Rational, Range,
+   class: Float, Regexp, IO, File, Exception, Encoding, Symbol, Hash, Complex, Rational, Range,
    Enumerator::ArithmeticSequence, Proc, native data (VoidP), Method,
    UnboundMethod, MatchData, IO::Buffer, Encoding::Converter, Binding,
    File::Stat, Random, Time, Dir, ThreadGroup, Thread::Mutex, and
@@ -122,6 +122,9 @@ subsystems move.
    come from `ENCODING_NAMES` (`nat_rust_encoding_name_at`). `SymbolObject`
    is the third handle: Rust's `SymbolData` stores the name with TM::String's
    layout, so `SymbolObject::string()` still returns a `const String &`.
+   `HashObject` is a handle over Rust's `HashData` (mirrored as `HashData` in
+   hash_object.hpp); its C++ methods stay for now and reach the fields
+   through `data()`.
 
 5. **Finish the runtime and its platform services.** Port the remaining
    object families and builtins, then remove their C++ adapters. Move thread

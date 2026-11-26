@@ -9,7 +9,7 @@ use crate::{
 };
 use core::ffi::{c_char, c_void};
 
-// The C++ Hash cell provides aligned inline storage. Both values are traced,
+// Part of HashData. Both values are traced,
 // including the static value hidden while a default proc is installed.
 #[derive(Clone, Copy)]
 pub(crate) struct HashDefault {
@@ -1364,6 +1364,65 @@ unsafe fn probe(
         break;
     }
     Ok(core::ptr::null_mut())
+}
+
+// A Hash is an object header followed by this data. Rust lays the object
+// out itself; hash_object.hpp mirrors it for the C++ handle class.
+#[repr(C)]
+struct HashData {
+    key_list: *mut c_void,
+    table: HashTable,
+    iteration_depth: usize,
+    is_ruby2_keywords_hash: bool,
+    defaults: HashDefault,
+}
+
+const HASH_DATA_OFFSET: usize = 48;
+const HASH_SIZE: usize = HASH_DATA_OFFSET + core::mem::size_of::<HashData>();
+const _: () = assert!(core::mem::size_of::<HashData>() == 80);
+
+fn hash_data(hash: *const c_void) -> *mut HashData {
+    hash.cast::<u8>().wrapping_add(HASH_DATA_OFFSET).cast_mut().cast()
+}
+
+/// The data of a Hash, for the C++ handle class.
+#[no_mangle]
+extern "C" fn nat_rust_hash_data(hash: *const c_void) -> *mut HashData {
+    hash_data(hash)
+}
+
+/// An empty Hash of class `klass`.
+///
+/// # Safety
+///
+/// `klass` must be a live class and the outcome slots writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_construct_hash(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = crate::object::allocate_object(klass.to_bits() as *mut c_void, crate::object::HASH, HASH_SIZE, native_exception).map(|cell| {
+        let data = hash_data(cell.cast());
+        unsafe {
+            (*data).key_list = core::ptr::null_mut();
+            nat_rust_hash_table_init(&raw mut (*data).table);
+            (*data).iteration_depth = 0;
+            (*data).is_ruby2_keywords_hash = false;
+            nat_rust_hash_set_default(&raw mut (*data).defaults, Value::NIL);
+        }
+        Value::from_bits(cell as u64)
+    });
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+pub(crate) unsafe fn drop_payload(object: *mut c_void) {
+    unsafe { nat_rust_hash_table_drop(&raw mut (*hash_data(object)).table) };
+}
+
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let data = hash_data(object);
+    let status = unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits((*data).key_list as u64), native_exception, payload) };
+    if !matches!(status, Status::Ok) {
+        return status;
+    }
+    unsafe { nat_rust_hash_trace_default(&raw const (*data).defaults, visitor, native_exception, payload) }
 }
 
 #[repr(C)]
