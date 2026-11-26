@@ -200,40 +200,19 @@ unsafe extern "C" fn nat_rust_range_format(
 }
 
 extern "C" {
-    fn nat_rust_range_integer_order(left: Value, right: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_range_subtract_offset(value: Value, offset: i64, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_range_array_last(env: *mut c_void, array: Value, count: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_range_bsearch_enumerator(env: *mut c_void, receiver: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_range_bsearch_type_error(env: *mut c_void, begin: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_range_next_integer(value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_range_check_successor(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_range_successor(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_range_symbol_to_string(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_range_string_to_symbol(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_range_error(env: *mut c_void, error: RangeErrorKind, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_range_each_enumerator(env: *mut c_void, receiver: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_range_cover(env: *mut c_void, receiver: Value, argument: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_range_is_numeric(env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_array_index_to_i64(env: *mut c_void, index: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_collect_array_element(array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_range_coerce_step(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_range_make_sequence(
         env: *mut c_void, begin: Value, end: Value, step: Value, exclusive: bool, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_range_each_sequence(
-        env: *mut c_void, sequence: Value, block: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_range_step_negative(env: *mut c_void, step: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_range_step_enumerator(
         env: *mut c_void, receiver: Value, step: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_range_step_stride(
-        env: *mut c_void, begin: Value, step: Value, float_step: bool, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
-// Keep these discriminants in sync with range_object.cpp.
-#[repr(u8)]
+#[derive(Clone, Copy)]
 enum RangeErrorKind {
     EndlessArray,
     BeginlessFirst,
@@ -722,3 +701,145 @@ crate::rust_method::rust_method!(nat_rust_range_step_method, |env, range, args, 
     let (step, _) = optional(&args);
     outcome(|payload| unsafe { nat_rust_range_step(env, range, begin, end, exclusive, step, block, ne, payload) })
 });
+
+// Callbacks the range algorithms use; they share the native operation ABI.
+
+type Ne = *mut c_void;
+
+fn class_name(env: *mut c_void, value: Value, ne: Ne) -> RubyResult<Value> {
+    let class = crate::send_with_arguments(env, value, c"class", &[], ne)?;
+    crate::send_with_arguments(env, class, c"inspect", &[], ne)
+}
+
+fn raise_with<T>(env: *mut c_void, class: &core::ffi::CStr, message: Value, ne: Ne) -> RubyResult<T> {
+    let class = crate::top_level_constant(env, class, ne)?;
+    let exception = crate::send_with_arguments(env, class, c"new", &[message], ne)?;
+    unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) }?;
+    extern "C" {
+        fn abort() -> !;
+    }
+    unsafe { abort() }
+}
+
+// "<prefix><class><suffix>" as a TypeError.
+fn class_type_error<T>(env: *mut c_void, prefix: &core::ffi::CStr, value: Value, suffix: &core::ffi::CStr, ne: Ne) -> RubyResult<T> {
+    let message = format_start(prefix, ne)?;
+    crate::send_with_arguments(env, message, c"<<", &[class_name(env, value, ne)?], ne)?;
+    crate::send_with_arguments(env, message, c"<<", &[format_start(suffix, ne)?], ne)?;
+    raise_with(env, c"TypeError", message, ne)
+}
+
+unsafe extern "C" fn nat_rust_range_integer_order(left: Value, right: Value, _: Ne, payload: *mut u64) -> Status {
+    let order = match crate::integer_methods::compare_integers(left, right) {
+        Ordering::Less => -1i64,
+        Ordering::Equal => 0,
+        Ordering::Greater => 1,
+    };
+    unsafe { crate::write_outcome(Ok(order as u64), payload) }
+}
+
+unsafe extern "C" fn nat_rust_range_subtract_offset(value: Value, offset: i64, ne: Ne, payload: *mut u64) -> Status {
+    let outcome = crate::integer_methods::IntegerArithmetic::Subtract.integral(value, Value::from_fixnum(offset), ne);
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+unsafe extern "C" fn nat_rust_range_next_integer(value: Value, ne: Ne, payload: *mut u64) -> Status {
+    let outcome = crate::integer_methods::IntegerArithmetic::Add.integral(value, Value::from_fixnum(1), ne);
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+unsafe extern "C" fn nat_rust_range_array_last(env: *mut c_void, array: Value, count: Value, ne: Ne, payload: *mut u64) -> Status {
+    unsafe { write_value_outcome(crate::send_with_arguments(env, array, c"last", &[count], ne), payload) }
+}
+
+unsafe extern "C" fn nat_rust_range_bsearch_type_error(env: *mut c_void, begin: Value, ne: Ne, payload: *mut u64) -> Status {
+    let outcome = class_type_error::<Value>(env, c"can't do binary search for ", begin, c"", ne);
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+unsafe extern "C" fn nat_rust_range_check_successor(env: *mut c_void, value: Value, ne: Ne, payload: *mut u64) -> Status {
+    let outcome = (|| {
+        if !crate::responds_to(env, value, c"succ", ne)? {
+            return class_type_error(env, c"can't iterate from ", value, c"", ne);
+        }
+        Ok(Value::from_fixnum(0))
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+unsafe extern "C" fn nat_rust_range_successor(env: *mut c_void, value: Value, ne: Ne, payload: *mut u64) -> Status {
+    unsafe { write_value_outcome(crate::send_with_arguments(env, value, c"succ", &[], ne), payload) }
+}
+
+unsafe extern "C" fn nat_rust_range_symbol_to_string(env: *mut c_void, value: Value, ne: Ne, payload: *mut u64) -> Status {
+    unsafe { write_value_outcome(crate::send_with_arguments(env, value, c"to_s", &[], ne), payload) }
+}
+
+unsafe extern "C" fn nat_rust_range_string_to_symbol(env: *mut c_void, value: Value, ne: Ne, payload: *mut u64) -> Status {
+    unsafe { write_value_outcome(crate::send_with_arguments(env, value, c"to_sym", &[], ne), payload) }
+}
+
+unsafe extern "C" fn nat_rust_range_cover(env: *mut c_void, receiver: Value, argument: Value, ne: Ne, payload: *mut u64) -> Status {
+    unsafe { write_value_outcome(crate::send_with_arguments(env, receiver, c"cover?", &[argument], ne), payload) }
+}
+
+unsafe extern "C" fn nat_rust_range_is_numeric(env: *mut c_void, argument: Value, ne: Ne, payload: *mut u64) -> Status {
+    let outcome = (|| {
+        let numeric = crate::top_level_constant(env, c"Numeric", ne)?;
+        crate::send_with_arguments(env, argument, c"is_a?", &[numeric], ne).map(|value| Value::from_bool(value.is_truthy()))
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+unsafe extern "C" fn nat_rust_range_coerce_step(env: *mut c_void, value: Value, ne: Ne, payload: *mut u64) -> Status {
+    let outcome = (|| {
+        if !crate::responds_to(env, value, c"coerce", ne)? {
+            return class_type_error(env, c"no implicit conversion of ", value, c" into Integer", ne);
+        }
+        let pair = crate::send_with_arguments(env, value, c"coerce", &[Value::from_fixnum(0)], ne)?;
+        let pair = crate::value::coerce_value(env, pair, crate::value::ValueConversion::Array, ne)?;
+        crate::send_with_arguments(env, pair, c"last", &[], ne)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+unsafe extern "C" fn nat_rust_range_each_sequence(env: *mut c_void, sequence: Value, block: *mut c_void, ne: Ne, payload: *mut u64) -> Status {
+    unsafe { write_value_outcome(crate::send_with_block(env, sequence, c"each", &[], block, ne), payload) }
+}
+
+unsafe extern "C" fn nat_rust_range_step_negative(env: *mut c_void, step: Value, ne: Ne, payload: *mut u64) -> Status {
+    unsafe { write_value_outcome(crate::send_operation(env, step, c"<", Value::from_fixnum(0), ne), payload) }
+}
+
+unsafe extern "C" fn nat_rust_range_step_stride(
+    env: *mut c_void, begin: Value, step: Value, float_step: bool, ne: Ne, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        if float_step {
+            let message = format_start(c"no implicit conversion to float from ", ne)?;
+            let name = crate::send_with_arguments(env, class_name(env, begin, ne)?, c"downcase", &[], ne)?;
+            crate::send_with_arguments(env, message, c"<<", &[name], ne)?;
+            return raise_with(env, c"TypeError", message, ne);
+        }
+        let stride = crate::value::coerce_value(env, step, crate::value::ValueConversion::Integer, ne)?;
+        crate::send_with_arguments(env, stride, c"abs", &[], ne)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+unsafe fn nat_rust_range_error(env: *mut c_void, error: RangeErrorKind, ne: Ne, payload: *mut u64) -> Status {
+    let (class, message): (&core::ffi::CStr, &core::ffi::CStr) = match error {
+        RangeErrorKind::EndlessArray => (c"RangeError", c"cannot convert endless range to an array"),
+        RangeErrorKind::BeginlessFirst => (c"RangeError", c"cannot get the first element of beginless range"),
+        RangeErrorKind::NegativeCount => (c"ArgumentError", c"negative array size (or size too big)"),
+        RangeErrorKind::UnboundedInclude => (c"TypeError", c"cannot determine inclusion in beginless/endless ranges"),
+        RangeErrorKind::ZeroStep => (c"ArgumentError", c"step can't be 0"),
+        RangeErrorKind::NegativeStep => (c"ArgumentError", c"step can't be negative"),
+        RangeErrorKind::BadBounds => (c"ArgumentError", c"bad value for range"),
+        RangeErrorKind::AlreadyInitialized => (c"NameError", c"'initialize' called twice"),
+        RangeErrorKind::EndlessLast => (c"RangeError", c"cannot get the last element of endless range"),
+        RangeErrorKind::NegativeLastCount => (c"ArgumentError", c"negative array size"),
+    };
+    let outcome = crate::integer_methods::integer_error::<Value>(env, class, message, ne);
+    unsafe { write_value_outcome(outcome, payload) }
+}
