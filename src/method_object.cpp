@@ -25,25 +25,11 @@ Rust::Status MethodObject::call_checked(Env *env, Args &&args, Block *block, std
     return nat_rust_call_bound_method(env, nat_llvm_pack(m_object), m_method, m_method_missing_name, &args, block, native_exception, payload);
 }
 
-Rust::Status MethodObject::invoke_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return self.as_method()->call_checked(env, std::move(args), block, native_exception, payload);
-}
-
 Value MethodObject::call(Env *env, Args &&args, Block *block) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
     auto status = call_checked(env, std::move(args), block, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Rust::Status UnboundMethodObject::bind_call_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_at_least(env, 1);
-        auto receiver = args.shift(env, true);
-        auto bound = self.as_unbound_method()->bind(env, receiver);
-        return MethodObject::invoke_checked(env, bound, std::move(args), block, native_exception, payload);
-    },
-        native_exception, payload);
 }
 
 ProcObject *MethodObject::to_proc(Env *env) {
@@ -63,15 +49,6 @@ ProcObject *MethodObject::to_proc(Env *env) {
     };
     auto block = Block::create(*closure, m_object, nullptr, m_method->arity(), false, Block::BlockType::MethodProc, m_method->parameters(), checked_fn);
     return ProcObject::create(block);
-}
-
-bool MethodObject::eq(Env *env, Value other_value) {
-    if (other_value.is_method()) {
-        auto other = other_value.as_method();
-        return m_object == other->m_object && (m_method == other->m_method || (m_method->original_method() && m_method->original_method() == other->m_method));
-    } else {
-        return false;
-    }
 }
 
 Value MethodObject::ltlt(Env *env, Value other) {
@@ -104,6 +81,43 @@ Value MethodObject::unbind(Env *env) {
     } else {
         return UnboundMethodObject::create(m_object.klass(), m_method);
     }
+}
+
+struct MethodParts {
+    uint64_t receiver;
+    uint64_t module_or_class;
+    uint64_t owner;
+    const Method *method;
+    const Method *original;
+    SymbolObject *missing_name;
+    int32_t arity;
+};
+
+extern "C" void nat_rust_method_object_parts(AbstractMethodObject *object, MethodParts *parts) noexcept {
+    auto *method = object->method();
+    Value receiver = Value::nil();
+    Value module_or_class = Value::nil();
+    SymbolObject *missing_name = nullptr;
+    if (object->type() == Object::Type::Method) {
+        auto *bound = static_cast<MethodObject *>(object);
+        receiver = bound->receiver();
+        missing_name = bound->missing_name();
+    } else {
+        module_or_class = static_cast<UnboundMethodObject *>(object)->module_or_class();
+    }
+    *parts = { nat_llvm_pack(receiver), nat_llvm_pack(module_or_class), nat_llvm_pack(method->owner()), method, method->original_method(), missing_name, static_cast<int32_t>(method->arity()) };
+}
+
+extern "C" uint64_t nat_rust_method_object_name(AbstractMethodObject *object) noexcept {
+    return nat_llvm_pack(SymbolObject::intern(object->method()->name()));
+}
+
+extern "C" Rust::Status nat_rust_method_object_create(uint64_t receiver, Method *method, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(MethodObject::create(nat_llvm_unpack(receiver), method)); }, native_exception, payload);
+}
+
+extern "C" uint64_t nat_rust_args_shift_first(Env *env, Args *args) noexcept {
+    return nat_llvm_pack(args->shift(env, true));
 }
 
 }

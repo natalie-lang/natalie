@@ -15,7 +15,8 @@ public:
     }
 
     Value unbind(Env *);
-    bool eq(Env *, Value);
+    Value receiver() const { return m_object; }
+    SymbolObject *missing_name() const { return m_method_missing_name; }
     Value ltlt(Env *, Value);
     Value gtgt(Env *, Value);
     Value hash() const;
@@ -33,7 +34,6 @@ public:
     virtual ProcObject *to_proc(Env *env) override;
 
     Value call(Env *, Args &&, Block *);
-    static Rust::Status invoke_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     virtual void visit_children(Visitor &visitor) const override final {
         AbstractMethodObject::visit_children(visitor);

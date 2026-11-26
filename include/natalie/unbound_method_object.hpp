@@ -29,16 +29,7 @@ public:
         return bind(env, obj).as_method()->call(env, std::move(args), block);
     }
 
-    static Rust::Status bind_call_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-
-    bool eq(Env *env, Value other_value) {
-        if (other_value.is_unbound_method()) {
-            auto other = other_value.as_unbound_method();
-            return m_module_or_class == other->m_module_or_class && m_method == other->m_method;
-        } else {
-            return false;
-        }
-    }
+    ModuleObject *module_or_class() const { return m_module_or_class; }
 
     Value inspect(Env *env) {
         if (owner() != m_module_or_class) {
