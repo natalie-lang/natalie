@@ -77,18 +77,11 @@ public:
     bool is_nonblock(Env *) const;
     bool isatty(Env *) const;
     int lineno(Env *) const;
-    Value ltlt(Env *, Value);
     Value pid(Env *) const;
     static Value pipe(Env *, ClassObject *, Optional<Value>, Optional<Value>, Block *);
     static Value popen(Env *, ClassObject *, Args &&, Block *);
     int pos(Env *);
     Value pread(Env *, Value, Value, Optional<Value> = {});
-    Value putc(Env *, Value);
-    Value puts(Env *, Args &&);
-    void puts(Env *, Value);
-    void putstr(Env *, StringObject *);
-    void putary(Env *, ArrayObject *);
-    Value print(Env *, Args &&);
     Value pwrite(Env *, Value, Value);
     Value seek(Env *, Value, Optional<Value>);
     Value set_close_on_exec(Env *, Value);

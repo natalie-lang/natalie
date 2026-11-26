@@ -777,6 +777,9 @@ boundary.
   go through `String#unpack1` and `Array#pack`. Prelude class bodies run in
   alphabetical file order, so `src/io/buffer.rb` can't use methods defined in
   later files such as `numeric.rb` or `kernel.rb` at load time.
+- `IO#puts`, `print`, `putc`, and `<<` are Ruby in `src/io.rb` and dispatch
+  to `write`, as MRI does. `$_`, `$,`, and `$\` are ordinary globals, so Ruby
+  methods read the same values the C++ helpers did.
 - `ENV` is a plain object whose methods live in `src/env.rb`. They call one
   private primitive, `ENV.__env`, which `src/env_object.rs` implements over
   `getenv`, `setenv`, `unsetenv`, and `environ`, rejecting names and values

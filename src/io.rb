@@ -1,5 +1,6 @@
 class IO
-  class TimeoutError < IOError; end
+  class TimeoutError < IOError
+  end
 
   class << self
     alias for_fd new
@@ -42,6 +43,71 @@ class IO
       chomp = opts.delete(:chomp)
       File.open(path, mode, **opts) { |io| io.each_line(*args, **opts.merge(chomp: chomp), &block).to_a }
     end
+  end
+
+  def <<(object)
+    write(object)
+    self
+  end
+
+  def print(*objects)
+    if objects.empty?
+      write($_)
+    else
+      separator = $,
+      objects.each_with_index do |object, index|
+        write(separator) if index > 0 && !separator.nil?
+        write(object)
+      end
+    end
+    write($\) unless $\.nil?
+    nil
+  end
+
+  def putc(character)
+    raise IOError, 'closed stream' if closed?
+    if character.is_a?(String)
+      write(character[0])
+    else
+      code = character.is_a?(Integer) ? character : Integer.try_convert(character)
+      raise TypeError, "no implicit conversion of #{character.class} into Integer" if code.nil?
+      write((code & 0xff).chr)
+    end
+    character
+  end
+
+  def puts(*objects)
+    if objects.empty?
+      write("\n")
+    else
+      objects.each { |object| __puts_object(object, nil) }
+    end
+    nil
+  end
+
+  private def __puts_object(object, seen)
+    if object.is_a?(String)
+      __puts_string(object)
+    elsif object.is_a?(Array) || object.respond_to?(:to_ary)
+      array = object.is_a?(Array) ? object : object.to_ary
+      seen ||= []
+      if seen.any? { |entry| entry.equal?(array) }
+        __puts_string('[...]')
+      else
+        seen.push(array)
+        array.each { |item| __puts_object(item, seen) }
+        seen.pop
+      end
+    else
+      string = object.to_s
+      string = Kernel.instance_method(:to_s).bind_call(object) unless string.is_a?(String)
+      __puts_string(string)
+    end
+  end
+
+  private def __puts_string(string)
+    write(string)
+    write("\n") unless string.end_with?("\n")
   end
 
   def printf(format_string, *arguments)

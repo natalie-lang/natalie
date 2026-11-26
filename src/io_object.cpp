@@ -492,11 +492,6 @@ Value IoObject::read(Env *env, Optional<Value> count_arg, Optional<Value> buffer
     return str;
 }
 
-Value IoObject::ltlt(Env *env, Value obj) {
-    write(env, obj);
-    return this;
-}
-
 Value IoObject::autoclose(Env *env, Value value) {
     raise_if_closed(env);
     m_autoclose = value.is_truthy();
@@ -753,83 +748,6 @@ Value IoObject::pread(Env *env, Value count, Value offset, Optional<Value> out_a
         return out_string;
     }
     return StringObject::create(std::move(buf));
-}
-
-Value IoObject::putc(Env *env, Value val) {
-    raise_if_closed(env);
-    Integer ord;
-    if (val.is_string()) {
-        ord = val.as_string()->ord(env).integer();
-    } else {
-        ord = IntegerMethods::convert_to_nat_int_t(env, val) & 0xff;
-    }
-    send(env, "write"_s, { IntegerMethods::chr(env, ord) });
-    return val;
-}
-
-void IoObject::putstr(Env *env, StringObject *str) {
-    String sstr = str->string();
-    send(env, "write"_s, Args({ str }));
-    if (sstr.size() == 0 || (sstr.size() > 0 && !sstr.ends_with("\n"))) {
-        send(env, "write"_s, Args({ StringObject::create("\n") }));
-    }
-}
-
-void IoObject::putary(Env *env, ArrayObject *ary) {
-    TM::RecursionGuard guard { ary };
-    guard.run([&](bool is_recursive) {
-        if (is_recursive) {
-            this->putstr(env, StringObject::create("[...]"));
-        } else {
-            for (auto &item : *ary) {
-                this->puts(env, item);
-            }
-        }
-    });
-}
-
-void IoObject::puts(Env *env, Value val) {
-    if (val.is_string()) {
-        this->putstr(env, val.as_string());
-    } else if (val.is_array() || val.respond_to(env, "to_ary"_s)) {
-        this->putary(env, val.to_ary(env));
-    } else {
-        Value str = val.send(env, "to_s"_s);
-        if (str.is_string()) {
-            this->putstr(env, str.as_string());
-        } else { // to_s did not return a string, so inspect val instead.
-            this->putstr(env, StringObject::create(val.inspected(env)));
-        }
-    }
-}
-
-Value IoObject::puts(Env *env, Args &&args) {
-    if (args.size() == 0) {
-        send(env, "write"_s, Args({ StringObject::create("\n") }));
-    } else {
-        for (size_t i = 0; i < args.size(); i++) {
-            this->puts(env, args[i]);
-        }
-    }
-    return Value::nil();
-}
-
-Value IoObject::print(Env *env, Args &&args) {
-    if (args.size() > 0) {
-        auto fsep = env->output_file_separator();
-        auto valid_fsep = !fsep.is_nil();
-        for (size_t i = 0; i < args.size(); i++) {
-            if (i > 0 && valid_fsep)
-                write(env, fsep);
-            write(env, args[i]);
-        }
-    } else {
-        Value lastline = env->last_line();
-        write(env, lastline);
-    }
-    auto rsep = env->output_record_separator();
-    if (!rsep.is_nil()) write(env, rsep);
-    return Value::nil();
 }
 
 Value IoObject::pwrite(Env *env, Value data, Value offset) {
