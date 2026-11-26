@@ -66,8 +66,6 @@ static decltype(auto) with_concrete_cell(Cell *cell, Function &&function) {
         return function(static_cast<SymbolObject *>(object));
     case ObjectType::Thread:
         return function(static_cast<ThreadObject *>(object));
-    case ObjectType::VoidP:
-        return function(static_cast<VoidPObject *>(object));
     case ObjectType::Collected:
         // A cell that is being constructed or was already destroyed: its
         // memory is zeroed, so it has nothing to visit or release.
@@ -80,6 +78,7 @@ static decltype(auto) with_concrete_cell(Cell *cell, Function &&function) {
 
 extern "C" Rust::Status nat_rust_trace_object_payload(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" void nat_rust_drop_object_payload(Cell *) noexcept;
+extern "C" void *nat_rust_void_p_visit(const Cell *) noexcept;
 
 // Rust lays out these objects itself: an object header followed by a
 // payload that Rust traces and releases.
@@ -104,6 +103,7 @@ static bool has_rust_payload(const Cell *cell) {
     case ObjectType::ThreadMutex:
     case ObjectType::Time:
     case ObjectType::UnboundMethod:
+    case ObjectType::VoidP:
         return true;
     default:
         return false;
@@ -118,6 +118,10 @@ void cell_visit_children(const Cell *cell, Cell::Visitor &visitor) {
     uint64_t payload = 0;
     auto status = nat_rust_trace_object_payload(cell, &visitor, &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
+    if (static_cast<const Object *>(cell)->type() == ObjectType::VoidP) {
+        if (auto visit = reinterpret_cast<VoidPVisit>(nat_rust_void_p_visit(cell)))
+            visit(Value(const_cast<Object *>(static_cast<const Object *>(cell))), visitor);
+    }
 }
 
 void cell_destroy(Cell *cell) {

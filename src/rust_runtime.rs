@@ -64,6 +64,7 @@ mod thread_group_object;
 mod thread_object;
 mod time_object;
 mod value;
+mod void_p_object;
 
 use args::{Args, ArgsSource};
 use core::ffi::{c_char, c_void, CStr};
@@ -671,13 +672,11 @@ pub mod ext {
         fn nat_rust_undump_utf8_encoding() -> *mut c_void;
         fn strlen(text: *const c_char) -> usize;
         fn nat_rust_native_data_class(env: *mut c_void, klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-        fn nat_rust_native_data(object: Value) -> *mut c_void;
         fn nat_rust_env_errno(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
         fn nat_rust_raise_errno_code(env: *mut c_void, code: core::ffi::c_int, native_exception: *mut c_void, payload: *mut u64) -> Status;
         #[cfg_attr(target_os = "macos", link_name = "__error")]
         #[cfg_attr(not(target_os = "macos"), link_name = "__errno_location")]
         fn errno_location() -> *mut core::ffi::c_int;
-        fn nat_rust_set_native_data(object: Value, pointer: *mut c_void, cleanup: Option<unsafe extern "C" fn(*mut c_void)>) -> bool;
     }
 
     /// The bytes of a String value, which stay valid until the string changes.
@@ -754,14 +753,14 @@ pub mod ext {
 
     /// The pointer held by a native data object, or null for any other value.
     pub fn native_data(object: Value) -> *mut c_void {
-        unsafe { nat_rust_native_data(object) }
+        crate::void_p_object::nat_rust_native_data(object)
     }
 
     /// Stores a pointer in a native data object. When the object is
     /// collected, `cleanup` (if given) runs with the pointer, unless it was
     /// set back to null. Returns false when `object` isn't native data.
     pub fn set_native_data(object: Value, pointer: *mut c_void, cleanup: Option<unsafe extern "C" fn(*mut c_void)>) -> bool {
-        unsafe { nat_rust_set_native_data(object, pointer, cleanup) }
+        crate::void_p_object::nat_rust_set_native_data(object, pointer, cleanup)
     }
 
     /// The length of an Array, or None for any other value.

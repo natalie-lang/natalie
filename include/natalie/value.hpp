@@ -184,7 +184,6 @@ public:
     StringObject *as_string() const;
     SymbolObject *as_symbol() const;
     ThreadObject *as_thread() const;
-    VoidPObject *as_void_p() const;
 
     ArrayObject *as_array_or_raise(Env *) const;
     ClassObject *as_class_or_raise(Env *) const;

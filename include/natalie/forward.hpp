@@ -40,7 +40,6 @@ class SymbolObject;
 class ThreadObject;
 class TrueMethods;
 class Object;
-class VoidPObject;
 
 class Value;
 

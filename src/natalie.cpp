@@ -540,7 +540,7 @@ void arg_spread(Env *env, const Args &args, const char *arrangement, ...) {
             Value obj = args[arg_index++];
             obj = obj->ivar_get(env, "@_ptr"_s);
             assert(obj.type() == Object::Type::VoidP);
-            *void_ptr = obj.as_void_p()->void_ptr();
+            *void_ptr = void_p_pointer(obj);
             break;
         }
         default:

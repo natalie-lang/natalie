@@ -143,6 +143,7 @@ enum class BuiltinClass : uint32_t {
     MatchData,
     Proc,
     ArithmeticSequence,
+    Object,
 };
 
 extern "C" ClassObject *nat_rust_builtin_class(BuiltinClass type) noexcept {
@@ -164,6 +165,8 @@ extern "C" ClassObject *nat_rust_builtin_class(BuiltinClass type) noexcept {
         return global->Binding();
     case BuiltinClass::FileStat:
         return global->Object()->const_fetch("File"_s).as_class()->const_fetch("Stat"_s).as_class();
+    case BuiltinClass::Object:
+        return global->Object();
     case BuiltinClass::ArithmeticSequence:
         return fetch_nested_const({ "Enumerator"_s, "ArithmeticSequence"_s }).as_class();
     case BuiltinClass::Proc:
@@ -459,11 +462,6 @@ SymbolObject *Value::as_symbol() const {
 ThreadObject *Value::as_thread() const {
     assert(is_thread());
     return reinterpret_cast<ThreadObject *>(m_value);
-}
-
-VoidPObject *Value::as_void_p() const {
-    assert(is_void_p());
-    return reinterpret_cast<VoidPObject *>(m_value);
 }
 
 ArrayObject *Value::as_array_or_raise(Env *env) const {

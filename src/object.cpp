@@ -82,6 +82,7 @@ extern "C" Rust::Status nat_rust_construct_match_data(uint64_t, std::exception_p
 extern "C" Rust::Status nat_rust_copy_match_data(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_construct_proc(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_construct_arithmetic_sequence(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_construct_void_p(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_proc_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_construct_backtrace_location(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_time_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
@@ -140,7 +141,7 @@ static constexpr auto native_cell_allocators = [] {
     add(Type::ThreadGroup, nat_rust_construct_thread_group);
     add(Type::ThreadMutex, nat_rust_construct_mutex);
     add(Type::Time, nat_rust_construct_time);
-    add(Type::VoidP, construct_cell<VoidPObject>);
+    add(Type::VoidP, nat_rust_construct_void_p);
     return table;
 }();
 

@@ -306,25 +306,6 @@ extern "C" Rust::Status nat_rust_native_data_class(Env *env, uint64_t klass, std
         native_exception, payload);
 }
 
-extern "C" void *nat_rust_native_data(uint64_t object) noexcept {
-    auto value = nat_llvm_unpack(object);
-    return value.is_void_p() ? value.as_void_p()->void_ptr() : nullptr;
-}
-
-extern "C" bool nat_rust_set_native_data(uint64_t object, void *pointer, void (*cleanup)(void *)) noexcept {
-    auto value = nat_llvm_unpack(object);
-    if (!value.is_void_p())
-        return false;
-    auto data = value.as_void_p();
-    data->set_void_ptr(pointer);
-    if (cleanup)
-        data->set_cleanup_fn([cleanup](VoidPObject *object) {
-            if (auto pointer = object->void_ptr())
-                cleanup(pointer);
-        });
-    return true;
-}
-
 extern "C" Env *nat_rust_env_create_for_caller(Env *env) noexcept {
     return Env::create(env->caller());
 }

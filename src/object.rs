@@ -390,6 +390,7 @@ pub(crate) enum BuiltinClass {
     MatchData,
     Proc,
     ArithmeticSequence,
+    Object,
 }
 
 // Every object's header follows the Cell fields; object.cpp checks the
@@ -1135,6 +1136,7 @@ unsafe extern "C" fn nat_rust_drop_object_payload(object: *mut c_void) {
         TIME => unsafe { crate::time_object::drop_payload(object) },
         DIR => unsafe { crate::dir_object::drop_payload(object) },
         MATCH_DATA => unsafe { crate::match_data_object::drop_payload(object) },
+        crate::void_p_object::VOID_P => unsafe { crate::void_p_object::drop_payload(object) },
         _ => {}
     }
 }
