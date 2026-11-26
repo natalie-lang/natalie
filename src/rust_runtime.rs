@@ -21,6 +21,7 @@ mod dir_object;
 mod encoding;
 mod env;
 mod env_object;
+mod etc_module;
 mod float_object;
 mod global_env;
 mod global_variable_info;

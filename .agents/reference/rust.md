@@ -213,6 +213,11 @@ defined from Rust (`nat_rust_define_process_constants`,
 `nat_rust_define_fcntl_constants`). Add a table there for other
 `__constant__` users. The file defines `_GNU_SOURCE` so glibc exposes the
 same names the C++ sidecar saw.
+When an extension needs a libc record whose layout differs by platform
+(`struct passwd`, `struct group`, `struct utsname`), a C shim in `src/`
+copies the fields into a fixed-layout struct for Rust (`src/etc_support.c`
+for Etc). Rust then builds the Ruby values.
+
 The `lib/*.rb` extensions (`socket`, `openssl`, `zlib`, `ffi`, `yaml`, ...)
 still use the C++ macros and sidecars.
 
@@ -289,7 +294,7 @@ API crate that re-exports the stable parts) as an rlib, and compile
 extensions with `--extern` against it. Don't have extensions redeclare
 runtime `extern "C"` functions by hand.
 
-The current `.cpp` extensions are `lib/etc.cpp`, `ffi.cpp`,
+The current `.cpp` extensions are `lib/ffi.cpp`,
 `linenoise.cpp`, `openssl.cpp`, `socket.cpp`,
 `syslog.cpp`, `yaml.cpp`, and `zlib.cpp`. Move
 each to a `.rs` file once the extension path exists, or into the runtime

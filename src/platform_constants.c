@@ -6,6 +6,7 @@
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <time.h>
+#include <unistd.h>
 
 struct nat_platform_constant {
     const char *name;
@@ -239,6 +240,58 @@ const struct nat_platform_constant nat_fcntl_constants[] = {
 #endif
 #ifdef O_WRONLY
     { "O_WRONLY", (unsigned long long)O_WRONLY, 0 },
+#endif
+    { NULL, 0, 0 },
+};
+
+const struct nat_platform_constant nat_etc_constants[] = {
+#ifdef _CS_PATH
+    { "CS_PATH", (unsigned long long)_CS_PATH, 0 },
+#endif
+#ifdef _SC_ARG_MAX
+    { "SC_ARG_MAX", (unsigned long long)_SC_ARG_MAX, 0 },
+#endif
+#ifdef _SC_CHILD_MAX
+    { "SC_CHILD_MAX", (unsigned long long)_SC_CHILD_MAX, 0 },
+#endif
+#ifdef _SC_HOST_NAME_MAX
+    { "SC_HOST_NAME_MAX", (unsigned long long)_SC_HOST_NAME_MAX, 0 },
+#endif
+#ifdef _SC_LOGIN_NAME_MAX
+    { "SC_LOGIN_NAME_MAX", (unsigned long long)_SC_LOGIN_NAME_MAX, 0 },
+#endif
+#ifdef _SC_NGROUPS_MAX
+    { "SC_NGROUPS_MAX", (unsigned long long)_SC_NGROUPS_MAX, 0 },
+#endif
+#ifdef _SC_CLK_TCK
+    { "SC_CLK_TCK", (unsigned long long)_SC_CLK_TCK, 0 },
+#endif
+#ifdef _SC_OPEN_MAX
+    { "SC_OPEN_MAX", (unsigned long long)_SC_OPEN_MAX, 0 },
+#endif
+#ifdef _SC_PAGESIZE
+    { "SC_PAGESIZE", (unsigned long long)_SC_PAGESIZE, 0 },
+#endif
+#ifdef _SC_PAGE_SIZE
+    { "SC_PAGE_SIZE", (unsigned long long)_SC_PAGE_SIZE, 0 },
+#endif
+#ifdef _SC_RE_DUP_MAX
+    { "SC_RE_DUP_MAX", (unsigned long long)_SC_RE_DUP_MAX, 0 },
+#endif
+#ifdef _SC_STREAM_MAX
+    { "SC_STREAM_MAX", (unsigned long long)_SC_STREAM_MAX, 0 },
+#endif
+#ifdef _SC_SYMLOOP_MAX
+    { "SC_SYMLOOP_MAX", (unsigned long long)_SC_SYMLOOP_MAX, 0 },
+#endif
+#ifdef _SC_TTY_NAME_MAX
+    { "SC_TTY_NAME_MAX", (unsigned long long)_SC_TTY_NAME_MAX, 0 },
+#endif
+#ifdef _SC_TZNAME_MAX
+    { "SC_TZNAME_MAX", (unsigned long long)_SC_TZNAME_MAX, 0 },
+#endif
+#ifdef _SC_VERSION
+    { "SC_VERSION", (unsigned long long)_SC_VERSION, 0 },
 #endif
     { NULL, 0, 0 },
 };

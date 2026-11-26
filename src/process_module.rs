@@ -628,6 +628,7 @@ struct PlatformConstant {
 extern "C" {
     static nat_process_constants: [PlatformConstant; 0];
     static nat_fcntl_constants: [PlatformConstant; 0];
+    static nat_etc_constants: [PlatformConstant; 0];
 }
 
 fn define_constants(env: *mut c_void, module: Value, mut entry: *const PlatformConstant, ne: *mut c_void) -> RubyResult<Value> {
@@ -658,6 +659,9 @@ fn define_constants(env: *mut c_void, module: Value, mut entry: *const PlatformC
 
 crate::rust_call::rust_call!(nat_rust_define_process_constants, |env, module, _, ne| {
     define_constants(env, module, core::ptr::addr_of!(nat_process_constants).cast(), ne)
+});
+crate::rust_call::rust_call!(nat_rust_define_etc_constants, |env, module, _, ne| {
+    define_constants(env, module, core::ptr::addr_of!(nat_etc_constants).cast(), ne)
 });
 crate::rust_call::rust_call!(nat_rust_define_fcntl_constants, |env, module, _, ne| {
     define_constants(env, module, core::ptr::addr_of!(nat_fcntl_constants).cast(), ne)
