@@ -149,6 +149,14 @@ and export it with `rust_method!(rust_function, body)` from
 `src/io_object.rs` use it. Prefer this over the older pattern of a
 `Rust::name_checked` trampoline hand-written in `src/rust_runtime.cpp`.
 
+Converting an existing C++ binding: when the C++ method only forwards to a
+Rust export, add a `rust_method!` adapter next to that export, switch the
+`gen.binding` line to `gen.rust_binding`, and delete the C++ method and its
+header declaration unless other C++ code still calls it. Methods that set
+frame-local globals (`$~`, `$_`) must hand the caller's frame to the shared
+implementation with `crate::env::caller_environment(env)`; sending the Ruby
+method from Rust would set them in the wrong frame (see `Symbol#start_with?`).
+
 `rust_binding` also takes `module_function: true` for Kernel-style module
 functions (private instance method plus public singleton method), as
 `Kernel#sleep` and `Kernel#__dir__` use.
