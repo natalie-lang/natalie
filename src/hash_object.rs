@@ -2058,3 +2058,77 @@ crate::rust_method::rust_method!(nat_rust_hash_set_default_proc_method, |env, h,
     unsafe { nat_rust_hash_set_default_proc(defaults, proc) };
     Ok(value)
 });
+
+extern "C" {
+    fn nat_rust_hash_set_identity(hash: Value, compare_by_identity: bool);
+}
+
+fn defaults_mut(hash: Value) -> *mut HashDefault {
+    unsafe { nat_rust_hash_defaults_of(hash) }.cast_mut().cast()
+}
+
+fn clear_table(hash: Value) {
+    let handle = table_handle(hash);
+    unsafe {
+        let head = handle.head.read();
+        if !head.is_null() {
+            nat_rust_hash_clear_links(head, handle.data_offset());
+        }
+        nat_rust_hash_table_clear(handle.table);
+        handle.head.write(core::ptr::null_mut());
+    }
+}
+
+fn copy_entries(env: *mut c_void, source: Value, destination: Value, omit_nil: bool, ne: *mut c_void) -> RubyResult<()> {
+    let (from, to) = (iteration_handle(source), table_handle(destination));
+    hash_outcome(|p| unsafe { nat_rust_hash_copy_entries(env, &from, &to, omit_nil, ne, p) })?;
+    Ok(())
+}
+
+crate::rust_method::rust_method!(nat_rust_hash_compact, |env, h, _, _, _, ne| {
+    let _lock = crate::gc::GcLock::new();
+    let result = hash_outcome(|p| unsafe { nat_rust_hash_new_with_identity(compares_by_identity(h), ne, p) })?;
+    unsafe { nat_rust_hash_copy_default(defaults_mut(result), defaults_mut(h)) };
+    copy_entries(env, h, result, true, ne)?;
+    Ok(result)
+});
+crate::rust_method::rust_method!(nat_rust_hash_replace, |env, h, args, _, _, ne| {
+    crate::assert_not_frozen(env, h, ne)?;
+    let other = crate::value::coerce_value(env, args.get(0), crate::value::ValueConversion::Hash, ne)?;
+    if other.to_bits() == h.to_bits() {
+        return Ok(h);
+    }
+    let _lock = crate::gc::GcLock::new();
+    clear_table(h);
+    unsafe { nat_rust_hash_set_identity(h, compares_by_identity(other)) };
+    copy_entries(env, other, h, false, ne)?;
+    unsafe { nat_rust_hash_copy_default(defaults_mut(h), defaults_mut(other)) };
+    Ok(h)
+});
+crate::rust_method::rust_method!(nat_rust_hash_initialize, |env, h, args, keywords, block, ne| {
+    crate::assert_not_frozen(env, h, ne)?;
+    if let Some(capacity) = keywords.get(0) {
+        let size = crate::value::coerce_value(env, capacity, crate::value::ValueConversion::Integer, ne)?;
+        let Some(size) = size.as_fixnum() else {
+            return crate::integer_methods::integer_error(env, c"RangeError", c"bignum too big to convert into 'long'", ne);
+        };
+        if size > 0 {
+            let _lock = crate::gc::GcLock::new();
+            let handle = table_handle(h);
+            if !unsafe { nat_rust_hash_table_reserve(handle.table, size as usize, handle.data_offset()) } {
+                return crate::integer_methods::integer_error(env, c"NoMemoryError", c"failed to allocate memory", ne);
+            }
+        }
+    }
+    if !block.is_null() {
+        if args.len() > 0 {
+            return crate::integer_methods::integer_error(env, c"ArgumentError", c"wrong number of arguments (given 1, expected 0)", ne);
+        }
+        let proc = crate::proc_object::proc_from_block(block, false, ne)?;
+        unsafe { nat_rust_hash_set_default_proc(defaults_mut(h), proc) };
+    } else {
+        let value = if args.len() > 0 { args.get(0) } else { Value::NIL };
+        unsafe { nat_rust_hash_set_default(defaults_mut(h), value) };
+    }
+    Ok(h)
+});

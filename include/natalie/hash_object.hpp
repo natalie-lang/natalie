@@ -95,8 +95,6 @@ public:
 
     Value default_value();
 
-    Value compact(Env *);
-
     class iterator {
     public:
         iterator(HashKey *key, const HashObject *hash)
@@ -144,10 +142,8 @@ public:
     bool eql(Env *, Value);
     Value fetch(Env *, Value, Optional<Value> = {}, Block * = nullptr);
     bool has_key(Env *, Value);
-    Value initialize(Env *, Optional<Value>, Optional<Value> = {}, Block * = nullptr);
     Value keep_if(Env *, Block *);
     Value ref(Env *, Value);
-    Value replace(Env *, Value);
     Value values(Env *);
 
     Value to_hash() { return this; }
