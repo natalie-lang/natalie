@@ -10,42 +10,39 @@ namespace ioutil {
     // Utility Functions Common to File, Dir and Io
     StringObject *convert_using_to_path(Env *env, Value path);
     int object_stat(Env *env, Value io, struct stat *sb);
-    struct flags_struct {
-        enum class read_mode { none,
-            text,
-            binary };
+    // Keep this layout in sync with OpenOptions in ioutil.rs.
+    struct OpenOptions {
+        int flags;
+        uint8_t read_mode;
+        bool has_mode;
+        bool autoclose;
+        EncodingObject *external_encoding;
+        EncodingObject *internal_encoding;
+        StringObject *path;
+    };
 
+    // The options for opening a stream, parsed in Rust from a mode argument
+    // and the open keywords.
+    struct flags_struct {
         flags_struct(Env *env, Value flags_obj, HashObject *kwargs);
 
-        bool has_mode() const { return m_has_mode; }
-        int flags() const { return m_flags; }
-        Optional<EncodingObject *> external_encoding() const { return m_external_encoding; }
-        Optional<EncodingObject *> internal_encoding() const { return m_internal_encoding; }
-        bool textmode() const { return m_read_mode == read_mode::text; }
-        bool binmode() const { return m_read_mode == read_mode::binary; }
-        StringObject *path() const { return m_path; }
-        bool autoclose() const { return m_autoclose; }
+        bool has_mode() const { return m_options.has_mode; }
+        int flags() const { return m_options.flags; }
+        Optional<EncodingObject *> external_encoding() const {
+            if (!m_options.external_encoding) return {};
+            return m_options.external_encoding;
+        }
+        Optional<EncodingObject *> internal_encoding() const {
+            if (!m_options.internal_encoding) return {};
+            return m_options.internal_encoding;
+        }
+        bool binmode() const { return m_options.read_mode == 1; }
+        bool textmode() const { return m_options.read_mode == 2; }
+        StringObject *path() const { return m_options.path; }
+        bool autoclose() const { return m_options.autoclose; }
 
     private:
-        void parse_flags_obj(Env *, Value);
-        void parse_mode(Env *);
-        void parse_flags(Env *);
-        void parse_encoding(Env *);
-        void parse_external_encoding(Env *);
-        void parse_internal_encoding(Env *);
-        void parse_textmode(Env *);
-        void parse_binmode(Env *);
-        void parse_autoclose(Env *);
-        void parse_path(Env *);
-
-        HashObject *m_kwargs { nullptr };
-        bool m_has_mode { false };
-        int m_flags { O_RDONLY | O_CLOEXEC };
-        read_mode m_read_mode { read_mode::none };
-        Optional<EncodingObject *> m_external_encoding {};
-        Optional<EncodingObject *> m_internal_encoding {};
-        bool m_autoclose { false };
-        StringObject *m_path { nullptr };
+        OpenOptions m_options { O_RDONLY, 0, false, false, nullptr, nullptr, nullptr };
     };
     mode_t perm_to_mode(Env *env, Value perm);
 }

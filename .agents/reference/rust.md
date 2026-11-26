@@ -850,9 +850,14 @@ self-hosted compiler uses to call LLVM working.
   and the C library time functions. A time with a fixed offset keeps the
   real instant and shows the wall clock at that offset; only `"UTC"`, `"Z"`,
   and `"-00:00"` make it a UTC time.
-- `src/ioutil.rs` parses IO mode strings such as `"r+b:UTF-8:EUC-JP"` into
-  open flags, binary or text mode, and the byte ranges of the encoding
-  names. The bridge looks up the encodings and raises for invalid modes.
+- `src/ioutil.rs` parses the options for opening a stream: the mode argument
+  (an Integer, or a string such as `"r+b:UTF-8:EUC-JP"`) and the `mode:`,
+  `flags:`, `encoding:`, `external_encoding:`, `internal_encoding:`,
+  `textmode:`, `binmode:`, `autoclose:`, and `path:` keywords. It removes
+  each keyword from the hash, raises for conflicts and leftover keywords, and
+  fills a C-layout `OpenOptions`. The C++ `ioutil::flags_struct` only holds
+  that result for `IO#initialize`, `File#initialize`, `IO.pipe`, and
+  `IO.read`.
 - The `File` path syscalls (`access` checks, links, `rename`, `mkfifo`,
   `chmod`/`chown` and their descriptor forms, `umask`, `readlink`,
   `realpath`, `truncate`, `unlink`, `flock`, `utime`, `lutime`) are Ruby in
