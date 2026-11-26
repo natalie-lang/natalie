@@ -1082,19 +1082,6 @@ Value ArrayObject::fetch(Env *env, Value index, Optional<Value> default_value, B
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Rust::Status ArrayObject::fetch_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 1, 2);
-        return fetch_array(env, self.as_array(), args[0], args.maybe_at(1), block, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status ArrayObject::fetch_values_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    auto source = ArrayHandle::from(self.as_array());
-    return nat_rust_array_fetch_values(env, block, native_exception, &source, &args, args.size(), payload);
-}
-
 extern "C" Rust::Status nat_rust_array_store(Env *env, ArrayObject *array, size_t index, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         array->assert_not_frozen(env);
@@ -1159,31 +1146,6 @@ extern "C" Rust::Status nat_rust_array_pair(uint64_t first, uint64_t second, std
         native_exception, payload);
 }
 
-static Rust::Status traverse_array(Env *env, Value self, const Args &args, Block *block, ArrayTraversal traversal, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 0);
-        auto handle = ArrayHandle::from(self.as_array());
-        return nat_rust_array_traverse(env, block, native_exception, &handle, traversal, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status ArrayObject::each_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return traverse_array(env, self, args, block, ArrayTraversal::Each, native_exception, payload);
-}
-
-Rust::Status ArrayObject::each_index_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return traverse_array(env, self, args, block, ArrayTraversal::EachIndex, native_exception, payload);
-}
-
-Rust::Status ArrayObject::reverse_each_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return traverse_array(env, self, args, block, ArrayTraversal::ReverseEach, native_exception, payload);
-}
-
-Rust::Status ArrayObject::drop_while_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return traverse_array(env, self, args, block, ArrayTraversal::DropWhile, native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_array_copy_tail(const ArrayHandle *array, uint64_t offset, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] { return nat_llvm_pack(array->copy_tail(offset)); }, native_exception, payload);
 }
@@ -1206,56 +1168,6 @@ extern "C" Rust::Status nat_rust_array_assert_mutable(Env *env, ArrayObject *arr
         return Rust::Status::Ok;
     },
         native_exception, payload);
-}
-
-static Rust::Status map_array(Env *env, Value self, const Args &args, Block *block, bool in_place, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 0);
-        auto handle = ArrayHandle::from(self.as_array());
-        return nat_rust_array_map(env, block, native_exception, &handle, in_place, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status ArrayObject::map_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return map_array(env, self, args, block, false, native_exception, payload);
-}
-
-Rust::Status ArrayObject::map_in_place_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return map_array(env, self, args, block, true, native_exception, payload);
-}
-
-static Rust::Status filter_array(Env *env, Value self, const Args &args, Block *block, ArrayFilter filter, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 0);
-        auto handle = ArrayHandle::from(self.as_array());
-        return nat_rust_array_filter(env, block, native_exception, &handle, filter, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status ArrayObject::select_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return filter_array(env, self, args, block, ArrayFilter::Select, native_exception, payload);
-}
-
-Rust::Status ArrayObject::reject_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return filter_array(env, self, args, block, ArrayFilter::Reject, native_exception, payload);
-}
-
-Rust::Status ArrayObject::select_in_place_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return filter_array(env, self, args, block, ArrayFilter::SelectInPlace, native_exception, payload);
-}
-
-Rust::Status ArrayObject::reject_in_place_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return filter_array(env, self, args, block, ArrayFilter::RejectInPlace, native_exception, payload);
-}
-
-Rust::Status ArrayObject::keep_if_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return filter_array(env, self, args, block, ArrayFilter::KeepIf, native_exception, payload);
-}
-
-Rust::Status ArrayObject::delete_if_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return filter_array(env, self, args, block, ArrayFilter::DeleteIf, native_exception, payload);
 }
 
 static Value array_extreme(Env *env, const ArrayHandle &array, Optional<Value> count, Block *block, bool maximum) {

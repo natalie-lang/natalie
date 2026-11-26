@@ -2550,3 +2550,51 @@ pub(crate) unsafe extern "C" fn nat_rust_array_sort_by(
     let mut block = unsafe { Block::new(env, block, native_exception) };
     unsafe { write_outcome(sort_by(&*array, &*values, &*keys, &mut block), payload) }
 }
+
+fn array_handle(array: Value) -> ArrayHandle {
+    ArrayHandle::from_value(array).unwrap_or(ArrayHandle::null())
+}
+
+fn array_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = call(&mut detail);
+    read_value_outcome(status, detail)
+}
+
+fn traverse_method(env: *mut c_void, array: Value, block: *mut c_void, traversal: ArrayTraversal, ne: *mut c_void) -> RubyResult<Value> {
+    let handle = array_handle(array);
+    array_outcome(|payload| unsafe { nat_rust_array_traverse(env, block, ne, &handle, traversal, payload) })
+}
+
+fn filter_method(env: *mut c_void, array: Value, block: *mut c_void, operation: ArrayFilter, ne: *mut c_void) -> RubyResult<Value> {
+    let handle = array_handle(array);
+    array_outcome(|payload| unsafe { nat_rust_array_filter(env, block, ne, &handle, operation, payload) })
+}
+
+fn map_method(env: *mut c_void, array: Value, block: *mut c_void, in_place: bool, ne: *mut c_void) -> RubyResult<Value> {
+    let handle = array_handle(array);
+    array_outcome(|payload| unsafe { nat_rust_array_map(env, block, ne, &handle, in_place, payload) })
+}
+
+crate::rust_method::rust_method!(nat_rust_array_each, |env, array, _, _, block, ne| traverse_method(env, array, block, ArrayTraversal::Each, ne));
+crate::rust_method::rust_method!(nat_rust_array_each_index, |env, array, _, _, block, ne| traverse_method(env, array, block, ArrayTraversal::EachIndex, ne));
+crate::rust_method::rust_method!(nat_rust_array_reverse_each, |env, array, _, _, block, ne| traverse_method(env, array, block, ArrayTraversal::ReverseEach, ne));
+crate::rust_method::rust_method!(nat_rust_array_drop_while, |env, array, _, _, block, ne| traverse_method(env, array, block, ArrayTraversal::DropWhile, ne));
+crate::rust_method::rust_method!(nat_rust_array_map_method, |env, array, _, _, block, ne| map_method(env, array, block, false, ne));
+crate::rust_method::rust_method!(nat_rust_array_map_bang, |env, array, _, _, block, ne| map_method(env, array, block, true, ne));
+crate::rust_method::rust_method!(nat_rust_array_select, |env, array, _, _, block, ne| filter_method(env, array, block, ArrayFilter::Select, ne));
+crate::rust_method::rust_method!(nat_rust_array_reject, |env, array, _, _, block, ne| filter_method(env, array, block, ArrayFilter::Reject, ne));
+crate::rust_method::rust_method!(nat_rust_array_select_bang, |env, array, _, _, block, ne| filter_method(env, array, block, ArrayFilter::SelectInPlace, ne));
+crate::rust_method::rust_method!(nat_rust_array_reject_bang, |env, array, _, _, block, ne| filter_method(env, array, block, ArrayFilter::RejectInPlace, ne));
+crate::rust_method::rust_method!(nat_rust_array_keep_if, |env, array, _, _, block, ne| filter_method(env, array, block, ArrayFilter::KeepIf, ne));
+crate::rust_method::rust_method!(nat_rust_array_delete_if, |env, array, _, _, block, ne| filter_method(env, array, block, ArrayFilter::DeleteIf, ne));
+crate::rust_method::rust_method!(nat_rust_array_fetch_method, |env, array, args, _, block, ne| {
+    let handle = array_handle(array);
+    let fallback = if args.len() > 1 { Some(args.get(1)) } else { None };
+    let fallback_pointer = fallback.as_ref().map_or(core::ptr::null(), |value| value as *const Value);
+    array_outcome(|payload| unsafe { nat_rust_array_fetch(env, block, ne, &handle, args.get(0), fallback_pointer, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_array_fetch_values_method, |env, array, args, _, block, ne| {
+    let handle = array_handle(array);
+    array_outcome(|payload| unsafe { nat_rust_array_fetch_values(env, block, ne, &handle, args.frame(), args.len(), payload) })
+});
