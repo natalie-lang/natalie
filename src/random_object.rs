@@ -14,6 +14,7 @@ const STATE_SIZE: usize = 624;
 const SHIFT_SIZE: usize = 397;
 const LAST_INDEX: usize = STATE_SIZE - 1;
 
+#[repr(C)]
 pub(crate) struct MersenneTwister {
     state: [u32; STATE_SIZE],
     index: usize,
@@ -368,4 +369,138 @@ pub(crate) unsafe extern "C" fn nat_rust_random_bytes(
         Ok(string)
     })();
     unsafe { write_value_outcome(outcome, payload) }
+}
+
+// Shared with the native RandomObject, which drops the generator.
+#[repr(C)]
+struct RandomState {
+    seed: i64,
+    generator: *mut MersenneTwister,
+}
+
+extern "C" {
+    fn nat_rust_random_state(random: Value) -> *mut RandomState;
+    #[cfg(target_os = "macos")]
+    fn arc4random_buf(buffer: *mut c_void, length: usize);
+    #[cfg(not(target_os = "macos"))]
+    fn getrandom(buffer: *mut c_void, length: usize, flags: core::ffi::c_uint) -> isize;
+}
+
+fn random_state(random: Value) -> &'static mut RandomState {
+    unsafe { &mut *nat_rust_random_state(random) }
+}
+
+fn fill_entropy(buffer: *mut u8, length: usize) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe { arc4random_buf(buffer.cast(), length) };
+        true
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let result = unsafe { getrandom(buffer.cast(), length, 0) };
+        result >= 0
+    }
+}
+
+fn new_seed() -> i64 {
+    let mut bytes = [0u8; 4];
+    fill_entropy(bytes.as_mut_ptr(), 4);
+    u32::from_le_bytes(bytes) as i64
+}
+
+fn reseed(random: Value, seed: i64) {
+    let state = random_state(random);
+    state.seed = seed;
+    unsafe { nat_rust_random_drop(state.generator) };
+    state.generator = nat_rust_random_create(seed);
+}
+
+fn native_seed(env: *mut c_void, value: Value, range_message: &core::ffi::CStr, ne: *mut c_void) -> RubyResult<i64> {
+    let integer = coerce_value(env, value, ValueConversion::Integer, ne)?;
+    match integer.as_fixnum() {
+        Some(seed) => Ok(seed),
+        None => crate::integer_methods::integer_error(env, c"RangeError", range_message, ne),
+    }
+}
+
+// Random.new(seed = Random.new_seed); a Float seed is truncated.
+fn initialize(env: *mut c_void, random: Value, seed: Option<Value>, ne: *mut c_void) -> RubyResult<Value> {
+    let seed = match seed {
+        None => new_seed(),
+        Some(value) => {
+            let float = crate::top_level_constant(env, c"Float", ne)?;
+            let value = if crate::send_with_arguments(env, value, c"is_a?", &[float], ne)?.is_truthy() {
+                send_without_arguments(env, value, c"to_i", ne)?
+            } else {
+                value
+            };
+            native_seed(env, value, c"bignum too big to convert into 'long'", ne)?
+        }
+    };
+    reseed(random, seed);
+    Ok(random)
+}
+
+fn srand(env: *mut c_void, seed: Option<Value>, ne: *mut c_void) -> RubyResult<Value> {
+    let seed = match seed {
+        Some(value) => native_seed(env, value, c"bignum too big to convert into 'long long int'", ne)?,
+        None => new_seed(),
+    };
+    let random = crate::top_level_constant(env, c"Random", ne)?;
+    let name = crate::value::intern_method_name(c"DEFAULT", ne)?;
+    let default = crate::send_with_arguments(env, random, c"const_get", &[name], ne)?;
+    let old_seed = random_state(default).seed;
+    reseed(default, seed);
+    Ok(Value::from_fixnum(old_seed))
+}
+
+fn urandom(env: *mut c_void, size: Value, ne: *mut c_void) -> RubyResult<Value> {
+    let length = integer_operand(env, size, ne)?;
+    if length < 0 {
+        return random_error(env, RandomError::NegativeSize, size, ne);
+    }
+    let length = length as usize;
+    let (string, bytes) = allocate_sized_string(length, unsafe { nat_rust_binary_encoding() }, ne)?;
+    if length > 0 && !fill_entropy(bytes, length) {
+        extern "C" {
+            #[cfg_attr(target_os = "macos", link_name = "__error")]
+            fn __errno_location() -> *mut core::ffi::c_int;
+        }
+        let code = unsafe { *__errno_location() } as i64;
+        let class = crate::top_level_constant(env, c"SystemCallError", ne)?;
+        let exception = crate::send_with_arguments(env, class, c"exception", &[Value::from_fixnum(code)], ne)?;
+        return unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) };
+    }
+    Ok(string)
+}
+
+fn optional(args: &crate::rust_method::MethodArgs) -> Option<Value> {
+    if args.len() > 0 { Some(args.get(0)) } else { None }
+}
+
+crate::rust_method::rust_method!(nat_rust_random_new_seed, |_, _, _, _, _, _| Ok(Value::from_fixnum(new_seed())));
+crate::rust_method::rust_method!(nat_rust_random_srand, |env, _, args, _, _, ne| srand(env, optional(&args), ne));
+crate::rust_method::rust_method!(nat_rust_random_urandom, |env, _, args, _, _, ne| urandom(env, args.get(0), ne));
+crate::rust_method::rust_method!(nat_rust_random_initialize, |env, random, args, _, _, ne| initialize(env, random, optional(&args), ne));
+crate::rust_method::rust_method!(nat_rust_random_bytes_method, |env, random, args, _, _, ne| {
+    let generator = random_state(random).generator;
+    let mut detail = 0;
+    let status = unsafe { nat_rust_random_bytes(env, generator, args.get(0), ne, &mut detail) };
+    read_value_outcome(status, detail)
+});
+crate::rust_method::rust_method!(nat_rust_random_rand_method, |env, random, args, _, _, ne| {
+    let generator = unsafe { &mut *random_state(random).generator };
+    random_value(env, generator, optional(&args), ne)
+});
+crate::rust_method::rust_method!(nat_rust_random_seed, |_, random, _, _, _, _| Ok(Value::from_fixnum(random_state(random).seed)));
+
+/// Seeds a new Random from entropy, for Random::DEFAULT.
+///
+/// # Safety
+///
+/// The Random is live.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_random_seed_from_entropy(random: Value) {
+    reseed(random, new_seed());
 }

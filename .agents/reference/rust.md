@@ -884,6 +884,10 @@ self-hosted compiler uses to call LLVM working.
   instances. `strftime` replaces `%z` with the time's own offset, since
   Darwin uses the process timezone. Native callers (`lib/date.cpp`) use
   `TimeObject::build_string`.
+- `src/random_object.rs` implements every Random method and `Kernel#srand`.
+  The seed and Mersenne Twister live in the C-layout `RandomState` inside
+  `RandomObject`. Entropy for new seeds and `Random.urandom` comes from
+  `arc4random_buf` on macOS and `getrandom` on Linux.
 - `src/boolean_methods.rs` implements NilClass, TrueClass, and FalseClass.
   `nil.to_s`, `true.to_s`, and `false.to_s` each return one cached frozen
   string held in a Rust static; `gc.cpp` marks them through

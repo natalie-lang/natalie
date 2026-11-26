@@ -1,5 +1,6 @@
 #include "natalie.hpp"
 #include "natalie/forward.hpp"
+#include "natalie/llvm_runtime.hpp"
 #include "natalie/rust_runtime.hpp"
 #include "natalie/value.hpp"
 #include <algorithm>
@@ -138,7 +139,9 @@ Env *build_top_env() {
     ClassObject *Random = Object->subclass(env, "Random", Object::Type::Random);
     global_env->set_Random(Random);
     Object->const_set("Random"_s, Random);
-    Random->const_set("DEFAULT"_s, RandomObject::create()->initialize(env));
+    auto default_random = RandomObject::create();
+    nat_rust_random_seed_from_entropy(nat_llvm_pack(default_random));
+    Random->const_set("DEFAULT"_s, default_random);
 
     ModuleObject *RandomFormatter = ModuleObject::create("Formatter");
     Random->const_set("Formatter"_s, RandomFormatter);
