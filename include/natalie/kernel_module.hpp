@@ -13,7 +13,6 @@ namespace Natalie {
 class KernelModule {
 public:
     // module functions
-    static Value binding(Env *env);
     static Rust::Status catch_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status respond_to_missing_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status respond_to_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;

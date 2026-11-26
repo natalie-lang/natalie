@@ -43,10 +43,6 @@ enum class KernelExit : uint8_t {
 
 extern "C" Rust::Status nat_rust_kernel_exit(Env *, KernelExit, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-Value KernelModule::binding(Env *env) {
-    return new BindingObject { env };
-}
-
 extern "C" Rust::Status nat_rust_kernel_catch(Env *, Block *, uint64_t tag, std::exception_ptr *, uint64_t *) noexcept;
 
 Rust::Status KernelModule::catch_checked(Env *env, Value, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {

@@ -5,11 +5,6 @@
 
 namespace Natalie {
 
-Value ProcObject::initialize(Env *env, Block *block) {
-    m_block = block;
-    return this;
-}
-
 Value ProcObject::call(Env *env, Args &&args, Block *block) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
@@ -78,6 +73,10 @@ extern "C" Rust::Status nat_rust_proc_from_block(Block *block, bool lambda, std:
         return nat_llvm_pack(ProcObject::create(block));
     },
         native_exception, payload);
+}
+
+extern "C" void nat_rust_proc_set_block(ProcObject *proc, Block *block) noexcept {
+    proc->set_block(block);
 }
 
 }

@@ -39,9 +39,8 @@ public:
         return ProcObject::create(block);
     }
 
-    Value initialize(Env *, Block *);
-
     Block *block() { return m_block; }
+    void set_block(Block *block) { m_block = block; }
     nat_int_t break_point() const { return m_break_point; }
     bool is_lambda() { return m_block->is_lambda(); }
 

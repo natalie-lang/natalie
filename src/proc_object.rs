@@ -160,3 +160,11 @@ crate::rust_method::rust_method!(nat_rust_proc_parameters, |_, proc, _, keywords
     }
     crate::method_object::block_parameters(parts.block, parts.arity, as_proc, ne)
 });
+
+crate::rust_method::rust_method!(nat_rust_proc_initialize, |_, proc, _, _, block, _| {
+    extern "C" {
+        fn nat_rust_proc_set_block(proc: Value, block: *mut c_void);
+    }
+    unsafe { nat_rust_proc_set_block(proc, block) };
+    Ok(proc)
+});
