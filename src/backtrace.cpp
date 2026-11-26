@@ -20,13 +20,6 @@ struct CallerArguments {
     bool inclusive;
 };
 
-struct CallerWindow {
-    size_t start;
-    size_t count;
-};
-
-extern "C" Rust::Status nat_rust_select_caller(const void *, Env *, uint64_t start, uint64_t length, CallerWindow *, std::exception_ptr *, uint64_t *) noexcept;
-
 extern "C" Rust::Status nat_rust_read_caller_arguments(Env *env, uint64_t start_bits, uint64_t length_bits, size_t size, CallerArguments *arguments, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         auto start = nat_llvm_unpack(start_bits);
