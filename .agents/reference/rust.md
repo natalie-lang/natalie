@@ -912,9 +912,11 @@ self-hosted compiler uses to call LLVM working.
   `fcntl`, `fsync`, `fdatasync`, `close_on_exec?`, `isatty`,
   `advise`, `pid`, `lineno`, `lineno=`, `autoclose?`, `binmode?`, `sync`,
   `sync=`, `inspect`, `close`, `closed?`, `fileno`, `to_io`, `path`,
-  `binmode`, `autoclose=`, `close_on_exec=`, and `IO.try_convert`. C++ code
+  `binmode`, `autoclose=`, `close_on_exec=`, `external_encoding`,
+  `internal_encoding`, `set_encoding`, and `IO.try_convert`. C++ code
   that still calls `IoObject::close`, `binmode`, `set_close_on_exec`,
-  `autoclose`, `set_nonblock`, or `try_convert` reaches the same Rust code
+  `autoclose`, `set_nonblock`, `set_encoding`, or `try_convert` reaches the
+  same Rust code
   through `nat_rust_io_*_operation`. `chomp:` and `exception:` arrive as binding
   keywords. Rust converts arguments, chooses the error (`IOError`,
   `EOFError`, `IO::EAGAINWaitReadable`/`WaitWritable`, `Errno`), and fills

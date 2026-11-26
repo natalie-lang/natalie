@@ -236,6 +236,10 @@ extern "C" void nat_rust_thread_wake_all() noexcept {
     ThreadObject::wake_all();
 }
 
+extern "C" bool nat_rust_io_value_is_encoding(uint64_t value) noexcept {
+    return nat_llvm_unpack(value).is_encoding();
+}
+
 extern "C" bool nat_rust_io_value_is_io(uint64_t value) noexcept {
     return nat_llvm_unpack(value).is_io();
 }
@@ -343,62 +347,13 @@ Value IoObject::set_encoding(Env *env, Optional<EncodingObject *> ext_arg, Optio
     return set_encoding(env, e, i);
 }
 
+extern "C" Rust::Status nat_rust_io_set_encoding_operation(Env *, uint64_t, uint64_t, uint64_t, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
+
 Value IoObject::set_encoding(Env *env, Optional<Value> ext_arg, Optional<Value> int_arg) {
-    Value ext_enc = ext_arg.value_or(Value::nil());
-    Value int_enc = int_arg.value_or(Value::nil());
-
-    if (ext_arg && ext_enc.is_nil() && (!int_arg || int_enc.is_nil())) {
-        auto default_internal = EncodingObject::default_internal();
-        auto default_external = EncodingObject::default_external();
-        auto binary = EncodingObject::get(Encoding::ASCII_8BIT);
-        if (default_internal && default_external != binary) {
-            m_state.external_encoding = default_external;
-            m_state.internal_encoding = default_internal;
-            if (m_state.external_encoding == m_state.internal_encoding)
-                m_state.internal_encoding = nullptr;
-        } else {
-            m_state.external_encoding = nullptr;
-            m_state.internal_encoding = nullptr;
-        }
-        return this;
-    }
-
-    if (int_enc.is_nil() && ext_arg && (ext_enc.is_string() || ext_enc.respond_to(env, "to_str"_s))) {
-        ext_enc = ext_enc.to_str(env);
-        if (ext_enc.as_string()->include(":")) {
-            Value colon = StringObject::create(":");
-            auto encsplit = ext_enc.to_str(env)->split(env, colon).as_array();
-            ext_enc = encsplit->ref(env, Value::integer(static_cast<nat_int_t>(0)));
-            int_enc = encsplit->ref(env, Value::integer(static_cast<nat_int_t>(1)));
-        }
-    }
-
-    EncodingObject *new_ext = nullptr;
-    EncodingObject *new_int = nullptr;
-
-    if (ext_enc != nullptr && !ext_enc.is_nil()) {
-        if (ext_enc.is_encoding()) {
-            new_ext = ext_enc.as_encoding();
-        } else {
-            new_ext = EncodingObject::find_encoding(env, ext_enc.to_str(env));
-        }
-    }
-    if (int_enc != nullptr && !int_enc.is_nil()) {
-        if (int_enc.is_encoding()) {
-            new_int = int_enc.as_encoding();
-        } else {
-            new_int = EncodingObject::find_encoding(env, int_enc.to_str(env));
-        }
-    }
-
-    // If internal matches external, drop internal.
-    if (new_ext && new_int && new_ext == new_int)
-        new_int = nullptr;
-
-    if (new_ext) m_state.external_encoding = new_ext;
-    if (new_int) m_state.internal_encoding = new_int;
-
-    return this;
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_io_set_encoding_operation(env, nat_llvm_pack(this), nat_llvm_pack(ext_arg.value_or(Value::nil())), nat_llvm_pack(int_arg.value_or(Value::nil())), ext_arg.has_value(), int_arg.has_value(), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 void IoObject::set_nonblock(Env *env, bool enable) const {

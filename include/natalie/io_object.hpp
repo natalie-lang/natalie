@@ -160,21 +160,6 @@ public:
     void set_path(StringObject *path) { m_state.path = path; }
     void set_path(String path) { m_state.path = StringObject::create(path); }
 
-    Value external_encoding() const {
-        if (m_state.internal_encoding || fmode_writable())
-            return m_state.external_encoding ? Value(m_state.external_encoding) : Value::nil();
-        if (m_state.external_encoding)
-            return m_state.external_encoding;
-        if (auto def = EncodingObject::default_external())
-            return def;
-        return Value::nil();
-    }
-
-    Value internal_encoding() const {
-        if (!m_state.internal_encoding) return Value::nil();
-        return m_state.internal_encoding;
-    }
-
     static void build_constants(Env *env, ClassObject *klass);
 
     virtual TM::String dbg_inspect(int indent = 0) const override {

@@ -87,6 +87,7 @@ extern "C" {
     fn nat_rust_thread_wake_all();
     fn nat_rust_io_close_process(env: *mut c_void, io: Value, result: *mut c_int, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_io_value_is_io(value: Value) -> bool;
+    fn nat_rust_io_value_is_encoding(value: Value) -> bool;
     fn nat_rust_io_set_string_bytes(string: Value, bytes: *const u8, length: usize);
     fn nat_rust_value_is_string(value: Value) -> bool;
     fn nat_rust_value_is_integer(value: Value) -> bool;
@@ -1442,3 +1443,114 @@ io_operation!(nat_rust_io_close_on_exec_operation, |env, receiver, value, ne| se
 io_operation!(nat_rust_io_autoclose_operation, |env, receiver, value, ne| set_autoclose(env, receiver, value, ne));
 io_operation!(nat_rust_io_nonblock_operation, |env, receiver, value, ne| set_nonblock(env, receiver, value.is_truthy(), ne));
 io_operation!(nat_rust_io_try_convert_operation, |env, _receiver, value, ne| try_convert(env, value, ne));
+
+const FMODE_WRITABLE: c_int = 0x2;
+
+fn encoding_class(env: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    top_level_constant(env, c"Encoding", ne)
+}
+
+fn encoding_value(encoding: *mut c_void) -> Value {
+    if encoding.is_null() { Value::NIL } else { Value::from_bits(encoding as u64) }
+}
+
+fn find_encoding(env: *mut c_void, value: Value, ne: Ne) -> RubyResult<*mut c_void> {
+    if unsafe { nat_rust_io_value_is_encoding(value) } {
+        return Ok(value.to_bits() as *mut c_void);
+    }
+    let name = coerce_value(env, value, ValueConversion::String, ne)?;
+    let encoding = send_with_arguments(env, encoding_class(env, ne)?, c"find", &[name], ne)?;
+    Ok(encoding.to_bits() as *mut c_void)
+}
+
+// IO#set_encoding(external, internal). Passing nil alone resets to the
+// default encodings, and "ext:int" names both.
+fn set_encoding(
+    env: *mut c_void, receiver: Value, external: Option<Value>, internal: Option<Value>, ne: Ne,
+) -> RubyResult<Value> {
+    let mut external_value = external.unwrap_or(Value::NIL);
+    let mut internal_value = internal.unwrap_or(Value::NIL);
+    if external.is_some() && external_value.is_nil() && internal_value.is_nil() {
+        let class = encoding_class(env, ne)?;
+        let default_internal = send_with_arguments(env, class, c"default_internal", &[], ne)?;
+        let default_external = send_with_arguments(env, class, c"default_external", &[], ne)?;
+        let binary = unsafe { nat_rust_binary_encoding() };
+        let state = state_of(receiver);
+        if !default_internal.is_nil() && default_external.to_bits() as *mut c_void != binary {
+            state.external_encoding = default_external.to_bits() as *mut c_void;
+            state.internal_encoding = default_internal.to_bits() as *mut c_void;
+            if state.external_encoding == state.internal_encoding {
+                state.internal_encoding = core::ptr::null_mut();
+            }
+        } else {
+            state.external_encoding = core::ptr::null_mut();
+            state.internal_encoding = core::ptr::null_mut();
+        }
+        return Ok(receiver);
+    }
+    if internal_value.is_nil()
+        && external.is_some()
+        && (unsafe { nat_rust_value_is_string(external_value) } || crate::responds_to(env, external_value, c"to_str", ne)?)
+    {
+        external_value = coerce_value(env, external_value, ValueConversion::String, ne)?;
+        let colon = crate::format_start(c":", ne)?;
+        if send_with_arguments(env, external_value, c"include?", &[colon], ne)?.is_truthy() {
+            let parts = send_with_arguments(env, external_value, c"split", &[colon], ne)?;
+            external_value = send_with_arguments(env, parts, c"[]", &[Value::from_fixnum(0)], ne)?;
+            internal_value = send_with_arguments(env, parts, c"[]", &[Value::from_fixnum(1)], ne)?;
+        }
+    }
+    let new_external = if external_value.is_nil() { core::ptr::null_mut() } else { find_encoding(env, external_value, ne)? };
+    let mut new_internal = if internal_value.is_nil() { core::ptr::null_mut() } else { find_encoding(env, internal_value, ne)? };
+    if !new_external.is_null() && new_external == new_internal {
+        new_internal = core::ptr::null_mut();
+    }
+    let state = state_of(receiver);
+    if !new_external.is_null() {
+        state.external_encoding = new_external;
+    }
+    if !new_internal.is_null() {
+        state.internal_encoding = new_internal;
+    }
+    Ok(receiver)
+}
+
+// Writable streams and streams with an internal encoding report only an
+// explicit external encoding; others fall back to Encoding.default_external.
+fn external_encoding(env: *mut c_void, receiver: Value, ne: Ne) -> RubyResult<Value> {
+    let state = state_of(receiver);
+    if !state.internal_encoding.is_null() || state.fmode & FMODE_WRITABLE != 0 || !state.external_encoding.is_null() {
+        return Ok(encoding_value(state.external_encoding));
+    }
+    send_with_arguments(env, encoding_class(env, ne)?, c"default_external", &[], ne)
+}
+
+rust_method!(nat_rust_io_external_encoding, |env, receiver, _, _, _, ne| external_encoding(env, receiver, ne));
+rust_method!(nat_rust_io_internal_encoding, |_, receiver, _, _, _, _| Ok(encoding_value(state_of(receiver).internal_encoding)));
+rust_method!(nat_rust_io_set_encoding, |env, receiver, args, _, _, ne| {
+    let internal = if args.len() > 1 { Some(args.get(1)) } else { None };
+    set_encoding(env, receiver, Some(args.get(0)), internal, ne)
+});
+
+/// # Safety
+///
+/// The environment and IO are live. Both outcome slots are writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_io_set_encoding_operation(
+    env: *mut c_void, receiver: Value, external: Value, internal: Value, has_external: bool, has_internal: bool,
+    ne: *mut c_void, payload: *mut u64,
+) -> Status {
+    let external = if has_external { Some(external) } else { None };
+    let internal = if has_internal { Some(internal) } else { None };
+    unsafe { crate::write_value_outcome(set_encoding(env, receiver, external, internal, ne), payload) }
+}
+
+/// # Safety
+///
+/// The environment and IO are live. Both outcome slots are writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_io_external_encoding_operation(
+    env: *mut c_void, receiver: Value, ne: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { crate::write_value_outcome(external_encoding(env, receiver, ne), payload) }
+}
