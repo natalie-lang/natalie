@@ -105,16 +105,37 @@ have, private ones included, to hold port logic. Helpers like
 show up in `private_instance_methods`, `instance_variables`, `respond_to?`
 with `true`, and backtraces, and MRI has none of them. Follow the shape of
 MRI's own Ruby-side code (for example `../ruby/io.rb`): a public method calls
-one native primitive, and argument checks, buffering, and error selection
-live in Rust behind that primitive. Prefer binding the public method
-directly to a Rust function. When a Ruby wrapper is needed for keyword
-arguments or a block, keep it to that single primitive call. A primitive
-still has to be a private method today, because Natalie has no Rust
-counterpart to MRI's `Primitive`, so keep those few and name them after
-what they do, not with opcode numbers. Some earlier ports in `src/io.rb`,
-`src/file.rb`, `src/dir.rb`, and `src/io/buffer.rb` still define Ruby
-helpers and numbered `__io`-style operations. Fold them into Rust as those
-files are revisited.
+one native function, and argument checks, buffering, and error selection
+live in Rust. Use one of the two bridges below. Some earlier ports in
+`src/io.rb`, `src/file.rb`, `src/dir.rb`, `src/process.rb`, and
+`src/io/buffer.rb` still define Ruby helpers and numbered `__name(n, ...)`
+methods. Move them onto these bridges as those files are revisited.
+
+### Primitive calls from the prelude
+
+The core prelude in `src/` can call Rust directly with MRI's builtin
+syntax, `Primitive.name(arg, ...)`. MRI has no prose docs for this. Its
+implementation is `../ruby/tool/mk_builtin_loader.rb` and `../ruby/builtin.h`.
+Pass1 recognizes `Primitive` as a receiver only in files under `src/`, so a
+user constant named `Primitive` keeps its ordinary meaning. Calls take
+positional arguments only, with no splats, keywords, or blocks.
+
+`RustPrimitiveInstruction` compiles the call into
+`nat_llvm_rust_primitive_checked(env, self, @nat_rust_primitive_name, args,
+argc, outcome)`, a checked call whose Ruby exits propagate like any other.
+That adapter in `tools/llvm_runtime.cpp` rethrows native C++ exceptions,
+because compiled code has no slot for one. No Ruby method is defined.
+
+On the Rust side, write a body
+`fn(env, receiver, PrimitiveArgs, native_exception) -> RubyResult<Value>` and
+export it with `primitive!(nat_rust_primitive_name, body)` from
+`src/primitive.rs`. `receiver` is `self` at the call site.
+`PrimitiveArgs::get` reads missing arguments as nil. `src/env_object.rs` is
+the first user (`Primitive.env_get`, `env_set`, `env_delete`, `env_name`,
+`env_pairs`).
+
+Use a primitive when Ruby code in the prelude still decides control flow,
+such as ENV's Hash-like methods, and only needs a native operation.
 
 ## Build and layout
 
@@ -827,10 +848,10 @@ files are revisited.
 - `IO#puts`, `print`, `putc`, and `<<` are Ruby in `src/io.rb` and dispatch
   to `write`, as MRI does. `$_`, `$,`, and `$\` are ordinary globals, so Ruby
   methods read the same values the C++ helpers did.
-- `ENV` is a plain object whose methods live in `src/env.rb`. They call one
-  private primitive, `ENV.__env`, which `src/env_object.rs` implements over
-  `getenv`, `setenv`, `unsetenv`, and `environ`, rejecting names and values
-  with NUL bytes.
+- `ENV` is a plain object whose methods live in `src/env.rb`. They call
+  `Primitive.env_*`, which `src/env_object.rs` implements over `getenv`,
+  `setenv`, `unsetenv`, and `environ`, rejecting names and values with NUL
+  bytes.
 - `src/byte_buffer.rs` is a growable byte buffer outside the Ruby heap for
   Rust code that builds output before allocating a Ruby string.
 - `src/random_object.rs` implements `Random` with MRI's Mersenne Twister,

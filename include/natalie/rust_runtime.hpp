@@ -105,7 +105,6 @@ Status io_readpartial_checked(Env *, Value, Args &&, Block *, std::exception_ptr
 Status io_read_nonblock_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 Status io_write_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 Status io_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-Status env_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 Value dispatch_send(Env *, Value receiver, SymbolObject *, Args &&, Block *, MethodVisibility, const Value *caller, CheckedExit *);
 
 }

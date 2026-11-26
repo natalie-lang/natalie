@@ -263,17 +263,6 @@ uint64_t unwrap(Status status, uint64_t payload, const std::exception_ptr &nativ
     std::terminate();
 }
 
-extern "C" Status nat_rust_env_operation(Env *, uint8_t, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
-
-Status env_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return capture_status([&] {
-        args.ensure_argc_between(env, 1, 3);
-        auto operation = static_cast<uint8_t>(IntegerMethods::convert_to_nat_int_t(env, args[0]));
-        return nat_rust_env_operation(env, operation, nat_llvm_pack(args.at(1, Value::nil())), nat_llvm_pack(args.at(2, Value::nil())), native_exception, payload);
-    },
-        native_exception, payload);
-}
-
 // Environment strings use the default internal encoding when one is set.
 extern "C" Status nat_rust_env_string(const char *bytes, size_t length, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return capture([&] {

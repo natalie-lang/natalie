@@ -42,6 +42,7 @@ mod method_object;
 mod module_object;
 mod object;
 mod once_cache;
+mod primitive;
 mod proc_object;
 mod process_module;
 mod random_object;

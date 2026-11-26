@@ -515,6 +515,19 @@ module Natalie
         message = node.name
         args = node.arguments&.arguments || []
 
+        if rust_primitive_call_node?(node)
+          if node.block ||
+               args.any? { |arg|
+                 arg.is_a?(Prism::SplatNode) || arg.is_a?(Prism::KeywordHashNode) || arg.is_a?(Prism::BlockArgumentNode)
+               }
+            raise CompileError, "Primitive.#{message} takes only positional arguments"
+          end
+          instructions = args.map { |arg| transform_expression(arg, used: true) }
+          instructions << RustPrimitiveInstruction.new(message, argc: args.size)
+          instructions << PopInstruction.new unless used
+          return instructions
+        end
+
         if is_inline_macro_call_node?(node)
           instructions = []
           args[1..].reverse_each { |arg| instructions << transform_expression(arg, used: true) } if message == :__call__
@@ -2936,6 +2949,16 @@ module Natalie
       def is_lambda_call?(node)
         node.is_a?(::Prism::CallNode) && node.receiver.nil? && node.name == :lambda &&
           (node.arguments.nil? || node.arguments.arguments.empty?)
+      end
+
+      PRELUDE_DIR = File.expand_path('../../../src', __dir__) + '/'
+
+      # MRI's builtin syntax. Only the core prelude in src/ may use it, so a
+      # user constant named Primitive keeps its ordinary meaning.
+      def rust_primitive_call_node?(node)
+        receiver = node.receiver
+        receiver.is_a?(Prism::ConstantReadNode) && receiver.name == :Primitive &&
+          File.expand_path(@file.path).start_with?(PRELUDE_DIR)
       end
 
       def is_inline_macro_call_node?(node)
