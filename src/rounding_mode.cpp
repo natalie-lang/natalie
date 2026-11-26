@@ -1,5 +1,7 @@
 #include "natalie/rounding_mode.hpp"
 #include "natalie/integer_methods.hpp"
+#include "natalie/llvm_runtime.hpp"
+#include "natalie/rust_runtime.hpp"
 
 #include <strings.h>
 
@@ -28,6 +30,13 @@ Rust::DecimalRounding rounding_mode_from_value(Env *env, Optional<Value> value_a
             return Rust::DecimalRounding::HalfEven;
     }
     env->raise("ArgumentError", "invalid rounding mode: {}", value.to_s(env)->string());
+}
+
+extern "C" Rust::Status nat_rust_rounding_mode(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        return static_cast<uint64_t>(rounding_mode_from_value(env, nat_llvm_unpack(value)));
+    },
+        native_exception, payload);
 }
 
 }

@@ -86,23 +86,6 @@ static Value rational_arithmetic(Env *env, Value self, Value other, RationalOper
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-#define NAT_DEFINE_RATIONAL_ARITHMETIC(name, operation)                                                                                                         \
-    Rust::Status RationalObject::name##_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept { \
-        return Rust::capture_status([&] {                                                                                                                       \
-            args.ensure_argc_is(env, 1);                                                                                                                        \
-            return nat_rust_rational_arithmetic(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), RationalOperation::operation, native_exception, payload);     \
-        },                                                                                                                                                      \
-            native_exception, payload);                                                                                                                         \
-    }
-
-NAT_DEFINE_RATIONAL_ARITHMETIC(add, Add)
-NAT_DEFINE_RATIONAL_ARITHMETIC(sub, Subtract)
-NAT_DEFINE_RATIONAL_ARITHMETIC(mul, Multiply)
-NAT_DEFINE_RATIONAL_ARITHMETIC(div, Divide)
-NAT_DEFINE_RATIONAL_ARITHMETIC(pow, Power)
-
-#undef NAT_DEFINE_RATIONAL_ARITHMETIC
-
 Value RationalObject::add(Env *env, Value other) {
     return rational_arithmetic(env, this, other, RationalOperation::Add);
 }
@@ -120,7 +103,6 @@ Value RationalObject::div(Env *env, Value other) {
 }
 
 extern "C" Rust::Status nat_rust_compare_rational(Env *, uint64_t, uint64_t, Rust::NumericComparison, std::exception_ptr *, uint64_t *) noexcept;
-extern "C" Rust::Status nat_rust_coerce_rational(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 static Value rational_compare(Env *env, Value self, Value other, Rust::NumericComparison comparison) {
     std::exception_ptr native_exception;
@@ -135,30 +117,6 @@ Value RationalObject::cmp(Env *env, Value other) {
 
 bool RationalObject::eq(Env *env, Value other) {
     return rational_compare(env, this, other, Rust::NumericComparison::Equal).is_truthy();
-}
-
-static Rust::Status rational_compare_checked(Env *env, Value self, const Args &args, Rust::NumericComparison comparison, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 1);
-        return nat_rust_compare_rational(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), comparison, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status RationalObject::cmp_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return rational_compare_checked(env, self, args, Rust::NumericComparison::Order, native_exception, payload);
-}
-
-Rust::Status RationalObject::eq_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return rational_compare_checked(env, self, args, Rust::NumericComparison::Equal, native_exception, payload);
-}
-
-Rust::Status RationalObject::coerce_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 1);
-        return nat_rust_coerce_rational(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), native_exception, payload);
-    },
-        native_exception, payload);
 }
 
 Rust::Status RationalObject::round_with_precision(Env *env, Value precision, Rust::DecimalRounding mode, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -176,42 +134,6 @@ Value RationalObject::floor(Env *env) {
     return round_to_integer(env, Rust::DecimalRounding::Floor);
 }
 
-#define NAT_DEFINE_RATIONAL_ROUNDING(name, mode)                                                                                                                \
-    Rust::Status RationalObject::name##_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept { \
-        return Rust::capture_status([&] {                                                                                                                       \
-            args.ensure_argc_between(env, 0, 1);                                                                                                                \
-            auto precision = args.maybe_at(0).value_or(Value::integer(0));                                                                                      \
-            return self.as_rational()->round_with_precision(env, precision, Rust::DecimalRounding::mode, native_exception, payload);                            \
-        },                                                                                                                                                      \
-            native_exception, payload);                                                                                                                         \
-    }
-
-NAT_DEFINE_RATIONAL_ROUNDING(floor, Floor)
-NAT_DEFINE_RATIONAL_ROUNDING(ceil, Ceil)
-NAT_DEFINE_RATIONAL_ROUNDING(truncate, Truncate)
-
-#undef NAT_DEFINE_RATIONAL_ROUNDING
-
-Rust::Status RationalObject::round_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 0, 1, true);
-        auto *half_key = "half"_s;
-        args.check_keyword_args(env, {}, { half_key }, Args::KeywordRestType::None);
-        auto precision = args.size(false) == 1 ? args[0] : Value::integer(0);
-        auto mode = rounding_mode_from_value(env, args.keyword_arg(env, half_key));
-        return self.as_rational()->round_with_precision(env, precision, mode, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status RationalObject::to_i_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 0);
-        return self.as_rational()->round_with_precision(env, Value::integer(0), Rust::DecimalRounding::Truncate, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
 // Keep these tags in sync with rational_object.rs.
 enum class RationalUnary : uint8_t {
     Numerator,
@@ -225,27 +147,6 @@ enum class RationalUnary : uint8_t {
 };
 
 extern "C" Rust::Status nat_rust_rational_unary(Env *, uint64_t, RationalUnary, std::exception_ptr *, uint64_t *) noexcept;
-
-#define NAT_DEFINE_RATIONAL_UNARY(name, operation)                                                                                                              \
-    Rust::Status RationalObject::name##_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept { \
-        return Rust::capture_status([&] {                                                                                                                       \
-            args.ensure_argc_is(env, 0);                                                                                                                        \
-            return nat_rust_rational_unary(env, nat_llvm_pack(self), RationalUnary::operation, native_exception, payload);                                      \
-        },                                                                                                                                                      \
-            native_exception, payload);                                                                                                                         \
-    }
-
-NAT_DEFINE_RATIONAL_UNARY(numerator, Numerator)
-NAT_DEFINE_RATIONAL_UNARY(denominator, Denominator)
-NAT_DEFINE_RATIONAL_UNARY(to_r, Identity)
-NAT_DEFINE_RATIONAL_UNARY(rationalize, Identity)
-NAT_DEFINE_RATIONAL_UNARY(is_zero, Zero)
-NAT_DEFINE_RATIONAL_UNARY(to_f, ToFloat)
-NAT_DEFINE_RATIONAL_UNARY(marshal_dump, MarshalDump)
-NAT_DEFINE_RATIONAL_UNARY(inspect, Inspect)
-NAT_DEFINE_RATIONAL_UNARY(to_s, ToString)
-
-#undef NAT_DEFINE_RATIONAL_UNARY
 
 Value RationalObject::to_f(Env *env) {
     std::exception_ptr native_exception;

@@ -165,10 +165,8 @@ unsafe extern "C" fn nat_rust_rational_rounding(
     unsafe { write_value_outcome(rational_rounding(env, receiver, precision, mode, native_exception), payload) }
 }
 
-// Keep these tags in sync with rational_object.cpp.
 #[repr(u8)]
 #[derive(Clone, Copy)]
-#[allow(dead_code)]
 enum RationalOperation {
     Add,
     Subtract,
@@ -493,3 +491,65 @@ unsafe extern "C" fn nat_rust_rational_unary(
 ) -> Status {
     unsafe { write_value_outcome(rational_unary(env, receiver, operation, native_exception), payload) }
 }
+
+extern "C" {
+    fn nat_rust_rounding_mode(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+}
+
+fn rational_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = call(&mut detail);
+    read_value_outcome(status, detail)
+}
+
+fn arithmetic(env: *mut c_void, receiver: Value, other: Value, operation: RationalOperation, ne: *mut c_void) -> RubyResult<Value> {
+    rational_outcome(|payload| unsafe { nat_rust_rational_arithmetic(env, receiver, other, operation, ne, payload) })
+}
+
+fn unary(env: *mut c_void, receiver: Value, operation: RationalUnary, ne: *mut c_void) -> RubyResult<Value> {
+    rational_outcome(|payload| unsafe { nat_rust_rational_unary(env, receiver, operation, ne, payload) })
+}
+
+fn rounding(env: *mut c_void, receiver: Value, args: &crate::rust_method::MethodArgs, mode: DecimalRounding, ne: *mut c_void) -> RubyResult<Value> {
+    let precision = if args.len() > 0 { args.get(0) } else { Value::from_fixnum(0) };
+    rational_rounding(env, receiver, precision, mode, ne)
+}
+
+crate::rust_method::rust_method!(nat_rust_rational_add, |env, rational, args, _, _, ne| arithmetic(env, rational, args.get(0), RationalOperation::Add, ne));
+crate::rust_method::rust_method!(nat_rust_rational_sub, |env, rational, args, _, _, ne| arithmetic(env, rational, args.get(0), RationalOperation::Subtract, ne));
+crate::rust_method::rust_method!(nat_rust_rational_mul, |env, rational, args, _, _, ne| arithmetic(env, rational, args.get(0), RationalOperation::Multiply, ne));
+crate::rust_method::rust_method!(nat_rust_rational_div, |env, rational, args, _, _, ne| arithmetic(env, rational, args.get(0), RationalOperation::Divide, ne));
+crate::rust_method::rust_method!(nat_rust_rational_pow, |env, rational, args, _, _, ne| arithmetic(env, rational, args.get(0), RationalOperation::Power, ne));
+crate::rust_method::rust_method!(nat_rust_rational_cmp, |env, rational, args, _, _, ne| {
+    rational_outcome(|payload| unsafe { nat_rust_compare_rational(env, rational, args.get(0), NumericComparison::Order, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_rational_eq, |env, rational, args, _, _, ne| {
+    rational_outcome(|payload| unsafe { nat_rust_compare_rational(env, rational, args.get(0), NumericComparison::Equal, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_rational_coerce, |env, rational, args, _, _, ne| coerce_rational(env, rational, args.get(0), ne));
+crate::rust_method::rust_method!(nat_rust_rational_floor, |env, rational, args, _, _, ne| rounding(env, rational, &args, DecimalRounding::Floor, ne));
+crate::rust_method::rust_method!(nat_rust_rational_ceil, |env, rational, args, _, _, ne| rounding(env, rational, &args, DecimalRounding::Ceil, ne));
+crate::rust_method::rust_method!(nat_rust_rational_truncate, |env, rational, args, _, _, ne| rounding(env, rational, &args, DecimalRounding::Truncate, ne));
+crate::rust_method::rust_method!(nat_rust_rational_round, |env, rational, args, keywords, _, ne| {
+    let half = keywords.get(0).unwrap_or(Value::NIL);
+    let mut detail = 0;
+    let status = unsafe { nat_rust_rounding_mode(env, half, ne, &mut detail) };
+    let mode = crate::read_outcome(status, detail)?;
+    let mode = match mode {
+        4 => DecimalRounding::HalfDown,
+        5 => DecimalRounding::HalfEven,
+        _ => DecimalRounding::HalfUp,
+    };
+    rounding(env, rational, &args, mode, ne)
+});
+crate::rust_method::rust_method!(nat_rust_rational_to_i, |env, rational, _, _, _, ne| {
+    rational_rounding(env, rational, Value::from_fixnum(0), DecimalRounding::Truncate, ne)
+});
+crate::rust_method::rust_method!(nat_rust_rational_numerator, |env, rational, _, _, _, ne| unary(env, rational, RationalUnary::Numerator, ne));
+crate::rust_method::rust_method!(nat_rust_rational_denominator, |env, rational, _, _, _, ne| unary(env, rational, RationalUnary::Denominator, ne));
+crate::rust_method::rust_method!(nat_rust_rational_to_r, |env, rational, _, _, _, ne| unary(env, rational, RationalUnary::Identity, ne));
+crate::rust_method::rust_method!(nat_rust_rational_zero_p, |env, rational, _, _, _, ne| unary(env, rational, RationalUnary::Zero, ne));
+crate::rust_method::rust_method!(nat_rust_rational_to_f, |env, rational, _, _, _, ne| unary(env, rational, RationalUnary::ToFloat, ne));
+crate::rust_method::rust_method!(nat_rust_rational_marshal_dump, |env, rational, _, _, _, ne| unary(env, rational, RationalUnary::MarshalDump, ne));
+crate::rust_method::rust_method!(nat_rust_rational_inspect, |env, rational, _, _, _, ne| unary(env, rational, RationalUnary::Inspect, ne));
+crate::rust_method::rust_method!(nat_rust_rational_to_s, |env, rational, _, _, _, ne| unary(env, rational, RationalUnary::ToString, ne));
