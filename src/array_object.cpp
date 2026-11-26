@@ -66,25 +66,6 @@ String ArrayObject::dbg_inspect(int indent) const {
     return str;
 }
 
-Value ArrayObject::sum(Env *env, Args &&args, Block *block) {
-    // FIXME: this is not exactly the way ruby does it
-    auto Enumerable = GlobalEnv::the()->Object()->const_fetch("Enumerable"_s).as_module();
-    auto method_info = Enumerable->find_method(env, "sum"_s);
-    return method_info.method()->call(env, this, std::move(args), block);
-}
-
-Value ArrayObject::any(Env *env, Args &&args, Block *block) {
-    // FIXME: delegating to Enumerable#any? like this does not have the same semantics as MRI,
-    // i.e. one can override Enumerable#any? in MRI and it won't affect Array#any?.
-    bool regexp_pattern = args.size() > 0 && args[0].is_regexp();
-    auto Enumerable = GlobalEnv::the()->Object()->const_fetch("Enumerable"_s).as_module();
-    auto method_info = Enumerable->find_method(env, "any?"_s);
-    auto result = method_info.method()->call(env, this, std::move(args), block);
-    if (regexp_pattern)
-        env->propagate_last_match_to_caller();
-    return result;
-}
-
 // Keep these tags in sync with src/array_packer.rs.
 enum class PackError : uint8_t {
     TooFewArguments,
@@ -141,46 +122,6 @@ extern "C" Rust::Status nat_rust_pack_finish(Env *env, StringObject *buffer, con
         native_exception, payload);
 }
 
-Value ArrayObject::cycle(Env *env, Optional<Value> count, Block *block) {
-    // FIXME: delegating to Enumerable#cycle like this does not have the same semantics as MRI,
-    // i.e. one can override Enumerable#cycle in MRI and it won't affect Array#cycle.
-    auto Enumerable = GlobalEnv::the()->Object()->const_fetch("Enumerable"_s).as_module();
-    auto method_info = Enumerable->find_method(env, "cycle"_s);
-    auto args = count ? Vector<Value> { count.value() } : Vector<Value> {};
-    return method_info.method()->call(env, this, { std::move(args) }, block);
-}
-
-Value ArrayObject::none(Env *env, Args &&args, Block *block) {
-    // FIXME: delegating to Enumerable#none? like this does not have the same semantics as MRI,
-    // i.e. one can override Enumerable#none? in MRI and it won't affect Array#none?.
-    bool regexp_pattern = args.size() > 0 && args[0].is_regexp();
-    auto Enumerable = GlobalEnv::the()->Object()->const_fetch("Enumerable"_s).as_module();
-    auto method_info = Enumerable->find_method(env, "none?"_s);
-    auto result = method_info.method()->call(env, this, std::move(args), block);
-    if (regexp_pattern)
-        env->propagate_last_match_to_caller();
-    return result;
-}
-
-Value ArrayObject::one(Env *env, Args &&args, Block *block) {
-    // FIXME: delegating to Enumerable#one? like this does not have the same semantics as MRI,
-    // i.e. one can override Enumerable#one? in MRI and it won't affect Array#one?.
-    bool regexp_pattern = args.size() > 0 && args[0].is_regexp();
-    auto Enumerable = GlobalEnv::the()->Object()->const_fetch("Enumerable"_s).as_module();
-    auto method_info = Enumerable->find_method(env, "one?"_s);
-    auto result = method_info.method()->call(env, this, std::move(args), block);
-    if (regexp_pattern)
-        env->propagate_last_match_to_caller();
-    return result;
-}
-
-Value ArrayObject::to_h(Env *env, Block *block) {
-    // FIXME: this is not exactly the way ruby does it
-    auto Enumerable = GlobalEnv::the()->Object()->const_fetch("Enumerable"_s).as_module();
-    auto method_info = Enumerable->find_method(env, "to_h"_s);
-    return method_info.method()->call(env, this, {}, block);
-}
-
 extern "C" Rust::Status nat_rust_array_try_convert(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 Value ArrayObject::try_convert(Env *env, Value val) {
@@ -190,10 +131,4 @@ Value ArrayObject::try_convert(Env *env, Value val) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Value ArrayObject::zip(Env *env, Args &&args, Block *block) {
-    // FIXME: this is not exactly the way ruby does it
-    auto Enumerable = GlobalEnv::the()->Object()->const_fetch("Enumerable"_s).as_module();
-    auto method_info = Enumerable->find_method(env, "zip"_s);
-    return method_info.method()->call(env, this, std::move(args), block);
-}
 }

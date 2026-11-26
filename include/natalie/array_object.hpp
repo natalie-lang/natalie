@@ -113,19 +113,12 @@ public:
     bool is_empty() { return m_vector.is_empty(); }
     bool eql(Env *, Value);
 
-    Value any(Env *, Args &&, Block *);
-    Value cycle(Env *, Optional<Value>, Block *);
     Value fetch(Env *, Value, Optional<Value>, Block *);
     Value fill(Env *, Optional<Value>, Optional<Value>, Optional<Value>, Block *);
     bool include(Env *, Value);
     Value initialize_copy(Env *, Value);
-    Value none(Env *, Args &&, Block *);
-    Value one(Env *, Args &&, Block *);
     Value ref(Env *, Value, Optional<Value> = {});
     static Value try_convert(Env *, Value);
-    Value sum(Env *, Args &&, Block *);
-    Value to_h(Env *, Block *);
-    Value zip(Env *, Args &&, Block *);
 
     virtual void visit_children(Visitor &) const override final;
 

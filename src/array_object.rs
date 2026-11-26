@@ -3469,3 +3469,34 @@ crate::rust_method::rust_method!(nat_rust_array_flatten_bang, |env, array, args,
     replace_storage(env, array, &array_handle(result), ne)?;
     Ok(array)
 });
+
+fn call_enumerable(env: *mut c_void, array: Value, name: &core::ffi::CStr, args: *const c_void, block: *mut c_void, ne: *mut c_void) -> RubyResult<Value> {
+    extern "C" {
+        fn nat_rust_module_lookup_method(module: Value, name: Value, method: *mut *const c_void, visibility: *mut u32) -> bool;
+        fn nat_rust_invoke_bound_method(
+            env: *mut c_void, receiver: Value, method: *const c_void, args: *mut c_void, block: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+        ) -> Status;
+    }
+    let enumerable = crate::top_level_constant(env, c"Enumerable", ne)?;
+    let symbol = crate::value::intern_method_name(name, ne)?;
+    let (mut method, mut visibility) = (core::ptr::null(), 0u32);
+    unsafe { nat_rust_module_lookup_method(enumerable, symbol, &mut method, &mut visibility) };
+    array_outcome(|p| unsafe { nat_rust_invoke_bound_method(env, array, method, args.cast_mut(), block, ne, p) })
+}
+
+fn call_enumerable_predicate(env: *mut c_void, array: Value, name: &core::ffi::CStr, args: &crate::rust_method::MethodArgs, block: *mut c_void, ne: *mut c_void) -> RubyResult<Value> {
+    let pattern = args.len() > 0 && unsafe { crate::object::nat_rust_value_type(args.get(0)) } == crate::object::REGEXP;
+    let result = call_enumerable(env, array, name, args.frame(), block, ne)?;
+    if pattern {
+        unsafe { crate::env::nat_rust_env_propagate_last_match(env) };
+    }
+    Ok(result)
+}
+
+crate::rust_method::rust_method!(nat_rust_array_any_p, |env, array, args, _, block, ne| call_enumerable_predicate(env, array, c"any?", &args, block, ne));
+crate::rust_method::rust_method!(nat_rust_array_none_p, |env, array, args, _, block, ne| call_enumerable_predicate(env, array, c"none?", &args, block, ne));
+crate::rust_method::rust_method!(nat_rust_array_one_p, |env, array, args, _, block, ne| call_enumerable_predicate(env, array, c"one?", &args, block, ne));
+crate::rust_method::rust_method!(nat_rust_array_cycle, |env, array, args, _, block, ne| call_enumerable(env, array, c"cycle", args.frame(), block, ne));
+crate::rust_method::rust_method!(nat_rust_array_sum, |env, array, args, _, block, ne| call_enumerable(env, array, c"sum", args.frame(), block, ne));
+crate::rust_method::rust_method!(nat_rust_array_to_h, |env, array, args, _, block, ne| call_enumerable(env, array, c"to_h", args.frame(), block, ne));
+crate::rust_method::rust_method!(nat_rust_array_zip, |env, array, args, _, block, ne| call_enumerable(env, array, c"zip", args.frame(), block, ne));
