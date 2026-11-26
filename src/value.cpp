@@ -375,11 +375,6 @@ ClassObject *Value::as_class() const {
     return reinterpret_cast<ClassObject *>(m_value);
 }
 
-DirObject *Value::as_dir() const {
-    assert(is_dir());
-    return reinterpret_cast<DirObject *>(m_value);
-}
-
 EncodingObject *Value::as_encoding() const {
     assert(is_encoding());
     return reinterpret_cast<EncodingObject *>(m_value);

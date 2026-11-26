@@ -8,7 +8,6 @@ struct ObjectLayout {
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Winvalid-offsetof"
     static_assert(offsetof(Backtrace, m_data) == 8);
-    static_assert(offsetof(DirObject, m_dir) == 48);
     static_assert(offsetof(Constant, m_data) == 8);
     static_assert(offsetof(Block, m_references) == 8);
     static_assert(offsetof(GlobalVariableInfo, m_data) == 8);

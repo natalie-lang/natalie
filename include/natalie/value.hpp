@@ -170,7 +170,6 @@ public:
     Enumerator::ArithmeticSequenceObject *as_enumerator_arithmetic_sequence() const;
     ArrayObject *as_array() const;
     ClassObject *as_class() const;
-    DirObject *as_dir() const;
     EncodingObject *as_encoding() const;
     ExceptionObject *as_exception() const;
     FiberObject *as_fiber() const;

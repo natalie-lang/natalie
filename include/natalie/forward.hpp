@@ -25,7 +25,6 @@ class ArrayObject;
 class Backtrace;
 class Block;
 class ClassObject;
-class DirObject;
 class EncodingObject;
 class Env;
 class ExceptionObject;

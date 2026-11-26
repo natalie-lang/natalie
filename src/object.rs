@@ -57,6 +57,7 @@ const THREAD_BACKTRACE_LOCATION: c_int = 35;
 pub(crate) const IO_BUFFER: c_int = 21;
 const RANDOM: c_int = 29;
 const BINDING: c_int = 3;
+const DIR: c_int = 6;
 pub(crate) const ENCODING_CONVERTER: c_int = 8;
 
 impl ObjectData {
@@ -1098,6 +1099,7 @@ unsafe extern "C" fn nat_rust_trace_object_payload(
         IO_BUFFER => unsafe { crate::io_buffer_object::trace_payload(object, visitor, native_exception, payload) },
         ENCODING_CONVERTER => unsafe { crate::encoding::converter::trace_payload(object, visitor, native_exception, payload) },
         TIME => unsafe { crate::time_object::trace_payload(object, visitor, native_exception, payload) },
+        DIR => unsafe { crate::dir_object::trace_payload(object, visitor, native_exception, payload) },
         BINDING => unsafe { crate::env::trace_binding_payload(object, visitor, native_exception, payload) },
         _ => Status::Ok,
     }
@@ -1112,6 +1114,7 @@ unsafe extern "C" fn nat_rust_drop_object_payload(object: *mut c_void) {
         IO_BUFFER => unsafe { crate::io_buffer_object::drop_payload(object) },
         RANDOM => unsafe { crate::random_object::drop_payload(object) },
         TIME => unsafe { crate::time_object::drop_payload(object) },
+        DIR => unsafe { crate::dir_object::drop_payload(object) },
         _ => {}
     }
 }

@@ -20,7 +20,6 @@
 #include "natalie/block.hpp"
 #include "natalie/class_object.hpp"
 #include "natalie/constant.hpp"
-#include "natalie/dir_object.hpp"
 #include "natalie/iclass_object.hpp"
 #include "natalie/symbol_object.hpp"
 

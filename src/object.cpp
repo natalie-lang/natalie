@@ -72,6 +72,7 @@ extern "C" Rust::Status nat_rust_construct_converter(uint64_t, std::exception_pt
 extern "C" Rust::Status nat_rust_construct_file_stat(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_construct_random(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_construct_time(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_construct_dir(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_time_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_random_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_complex_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
@@ -104,7 +105,7 @@ static constexpr auto native_cell_allocators = [] {
     add(Type::Array, construct_cell<ArrayObject>);
     add(Type::Class, construct_cell<ClassObject>);
     add(Type::Complex, nat_rust_construct_complex);
-    add(Type::Dir, construct_cell<DirObject>);
+    add(Type::Dir, nat_rust_construct_dir);
     add(Type::EncodingConverter, nat_rust_construct_converter);
     add(Type::Enumerator, construct_cell<Object>);
     add(Type::EnumeratorArithmeticSequence, construct_cell_with_new<Enumerator::ArithmeticSequenceObject>, true);

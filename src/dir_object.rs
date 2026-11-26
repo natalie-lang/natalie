@@ -40,9 +40,6 @@ extern "C" {
     fn strlen(text: *const c_char) -> usize;
     fn nat_rust_env_errno(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_home_directory(user: *const u8, length: usize, found: *mut bool) -> *const c_char;
-    fn nat_rust_dir_set_state(directory: Value, path: Value, encoding: Value);
-    fn nat_rust_dir_path(directory: Value) -> Value;
-    fn nat_rust_dir_encoding(directory: Value) -> *mut c_void;
 }
 
 fn errno_error(env: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
@@ -134,7 +131,9 @@ fn operate(
             }
             unsafe {
                 slot.write(handle);
-                nat_rust_dir_set_state(receiver, first, second);
+                let state = dir_state(receiver);
+                (*state).path = first;
+                (*state).encoding = second.to_bits() as *mut c_void;
             }
             Ok(receiver)
         }
@@ -146,7 +145,7 @@ fn operate(
             }
             let name = entry.wrapping_add(NAME_OFFSET);
             let length = unsafe { strlen(name.cast()) };
-            string_from_bytes(name, length, unsafe { nat_rust_dir_encoding(receiver) }, native_exception)
+            string_from_bytes(name, length, unsafe { (*dir_state(receiver)).encoding }, native_exception)
         }
         Tell => {
             let handle = open_handle(env, receiver, native_exception)?;
@@ -178,7 +177,7 @@ fn operate(
             let handle = open_handle(env, receiver, native_exception)?;
             Ok(Value::from_fixnum(unsafe { dirfd(handle) } as i64))
         }
-        Path => Ok(unsafe { nat_rust_dir_path(receiver) }),
+        Path => Ok(unsafe { (*dir_state(receiver)).path }),
         Chroot => {
             let path = c_path(env, path_argument(env, first, native_exception)?, native_exception)?;
             zero_or_errno(env, unsafe { chroot(path.data.cast()) }, native_exception)
@@ -246,7 +245,55 @@ rust_call!(nat_rust_dir_chdir, |env, receiver, args, ne| operate(env, receiver, 
 rust_call!(nat_rust_dir_home, |env, receiver, args, ne| operate(env, receiver, DirOperation::Home, args.get(0), args.get(1), ne));
 rust_call!(nat_rust_dir_path_argument, |env, receiver, args, ne| operate(env, receiver, DirOperation::PathArgument, args.get(0), args.get(1), ne));
 
-// object_layout.cpp checks this offset.
+// A Dir is an object header followed by this state. Rust lays the object
+// out itself; there's no C++ class.
+#[repr(C)]
+struct DirState {
+    handle: *mut c_void,
+    path: Value,
+    encoding: *mut c_void,
+}
+
+const DIR_STATE_OFFSET: usize = 48;
+const DIR_SIZE: usize = DIR_STATE_OFFSET + core::mem::size_of::<DirState>();
+const DIR: c_int = 6;
+
+fn dir_state(directory: Value) -> *mut DirState {
+    (directory.to_bits() as *mut u8).wrapping_add(DIR_STATE_OFFSET).cast()
+}
+
 unsafe fn dir_handle(directory: Value) -> *mut *mut c_void {
-    (directory.to_bits() as *const u8).wrapping_add(48) as *mut *mut c_void
+    unsafe { &raw mut (*dir_state(directory)).handle }
+}
+
+/// Dir.allocate.
+///
+/// # Safety
+///
+/// `klass` must be a live class and the outcome slots writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_construct_dir(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = crate::object::allocate_object(klass.to_bits() as *mut c_void, DIR, DIR_SIZE, native_exception).map(|cell| {
+        let directory = Value::from_bits(cell as u64);
+        unsafe { (*dir_state(directory)).path = Value::NIL };
+        directory
+    });
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let state = unsafe { &*dir_state(Value::from_bits(object as u64)) };
+    let status = unsafe { crate::nat_rust_visit_value(visitor, state.path, native_exception, payload) };
+    if !matches!(status, Status::Ok) {
+        return status;
+    }
+    unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(state.encoding as u64), native_exception, payload) }
+}
+
+pub(crate) unsafe fn drop_payload(object: *mut c_void) {
+    let state = unsafe { &mut *dir_state(Value::from_bits(object as u64)) };
+    if !state.handle.is_null() {
+        unsafe { closedir(state.handle) };
+        state.handle = core::ptr::null_mut();
+    }
 }

@@ -9,7 +9,7 @@ namespace ioutil {
     // execute #to_path.  Otherwise if it has #to_str, then
     // execute #to_str.  Make sure the path or to_path result is a String
     // before continuing.
-    // This is common to many functions in FileObject and DirObject
+    // This is common to many functions in FileObject and Dir
     StringObject *convert_using_to_path(Env *env, Value path) {
         if (!path.is_string() && path.respond_to(env, "to_path"_s))
             path = path.send(env, "to_path"_s);
