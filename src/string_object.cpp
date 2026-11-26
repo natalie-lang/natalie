@@ -645,57 +645,12 @@ extern "C" Rust::Status nat_rust_string_byteslice(Env *, StringObject *, uint64_
  * bytesplice(range, str) → string
  * bytesplice(range, str, str_range) → string
  */
-// Keep this in sync with ByteEditError in string_object.rs.
-enum class ByteEditError : uint8_t {
-    Arity,
-    RangeType,
-    RangeBounds,
-    Index,
-    Length,
-    Boundary,
-    RegexpMiss,
-    RegexpIndex,
-    RegexpUnmatched,
-    StringMiss,
-};
-
 extern "C" bool nat_rust_value_is_integer(uint64_t bits) noexcept {
     return nat_llvm_unpack(bits).is_integer();
 }
 
 extern "C" bool nat_rust_bytesplice_boundary(StringObject *string, size_t offset) noexcept {
     return offset == string->length() || string->encoding()->is_valid_codepoint_boundary(string->string(), offset);
-}
-
-extern "C" Rust::Status nat_rust_string_byte_edit_error(Env *env, ByteEditError kind, uint64_t detail, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        switch (kind) {
-        case ByteEditError::Arity:
-            if (detail == 4)
-                env->raise("ArgumentError", "wrong number of arguments (given 4, expected 2, 3, or 5)");
-            env->raise("ArgumentError", "wrong number of arguments (given {}, expected 2..5)", static_cast<size_t>(detail));
-        case ByteEditError::RangeType:
-            env->raise("TypeError", "wrong argument type {} (expected Range)", nat_llvm_unpack(detail).klass()->inspect_module());
-        case ByteEditError::RangeBounds:
-            env->raise("RangeError", "{} out of range", nat_llvm_unpack(detail).inspected(env));
-        case ByteEditError::Index:
-            env->raise("IndexError", "index {} out of string", static_cast<int64_t>(detail));
-        case ByteEditError::Length:
-            env->raise("IndexError", "negative length {}", static_cast<int64_t>(detail));
-        case ByteEditError::Boundary:
-            env->raise("IndexError", "offset {} does not land on character boundary", static_cast<size_t>(detail));
-        case ByteEditError::RegexpMiss:
-            env->raise("IndexError", "regexp not matched");
-        case ByteEditError::RegexpIndex:
-            env->raise("IndexError", "index {} out of regexp", static_cast<int64_t>(detail));
-        case ByteEditError::RegexpUnmatched:
-            env->raise("IndexError", "regexp group {} not matched", static_cast<size_t>(detail));
-        case ByteEditError::StringMiss:
-            env->raise("IndexError", "string not matched");
-        }
-        abort();
-    },
-        native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_write_string_buffer(StringObject *string, EncodingObject *encoding, size_t size, size_t capacity, const void *context, void (*write)(const void *, char *), std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -760,43 +715,9 @@ extern "C" Rust::Status nat_rust_replace_string_contents(Env *env, StringObject 
 
 extern "C" Rust::Status nat_rust_string_getbyte(Env *, const StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_invalid_replacement_name(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("RuntimeError", "invalid group name reference format");
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_string_to_complex(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 // Keep these tags in sync with string_object.rs.
-enum class NumericParseError : uint8_t {
-    Invalid,
-    Null,
-    InvalidFloat,
-    FloatNull,
-    InvalidInteger,
-};
-
-extern "C" Rust::Status nat_rust_numeric_parse_error(Env *env, uint64_t input, NumericParseError error, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        switch (error) {
-        case NumericParseError::Invalid:
-            env->raise("ArgumentError", "invalid value for convert(): {}", nat_llvm_unpack(input).inspected(env));
-        case NumericParseError::Null:
-            env->raise("ArgumentError", "string contains null byte");
-        case NumericParseError::InvalidFloat:
-            env->raise("ArgumentError", "invalid value for Float(): {}", nat_llvm_unpack(input).inspected(env));
-        case NumericParseError::FloatNull:
-            env->raise("ArgumentError", "string for Float contains null byte");
-        case NumericParseError::InvalidInteger:
-            env->raise("ArgumentError", "invalid value for Integer(): {}", nat_llvm_unpack(input).inspected(env));
-        }
-        NAT_UNREACHABLE();
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_complex_polar(Env *env, uint64_t magnitude, uint64_t angle, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         auto complex = GlobalEnv::the()->Object()->const_get(env, "Complex"_s);
@@ -817,54 +738,12 @@ extern "C" Rust::Status nat_rust_box_string_float(const char *text, std::excepti
 extern "C" Rust::Status nat_rust_parse_string_rational(Env *, const StringObject *, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
 
 // Keep these tags in sync with string_object.rs.
-enum class UndumpError : uint8_t {
-    NonAscii,
-    NullByte,
-    InvalidWrapper,
-    Unterminated,
-    InvalidEscape,
-    InvalidHex,
-    InvalidUnicode,
-    InvalidCodepoint,
-    LargeCodepoint,
-    UnicodeWithEncoding,
-};
-
 extern "C" Rust::Status nat_rust_undump_string(Env *, const StringObject *, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_undump_incompatible_encoding(Env *env, const StringObject *string, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         string->assert_ascii_compatible_encoding(env);
         return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_undump_error(Env *env, UndumpError error, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        switch (error) {
-        case UndumpError::NonAscii:
-            env->raise("RuntimeError", "non-ASCII character detected");
-        case UndumpError::NullByte:
-            env->raise("RuntimeError", "string contains null byte");
-        case UndumpError::InvalidWrapper:
-            env->raise("RuntimeError", "invalid dumped string; not wrapped with '\"' nor '\"...\".force_encoding(\"...\")' form");
-        case UndumpError::Unterminated:
-            env->raise("RuntimeError", "unterminated dumped string");
-        case UndumpError::InvalidEscape:
-            env->raise("RuntimeError", "invalid escape");
-        case UndumpError::InvalidHex:
-            env->raise("RuntimeError", "invalid hex escape");
-        case UndumpError::InvalidUnicode:
-            env->raise("RuntimeError", "invalid Unicode escape");
-        case UndumpError::InvalidCodepoint:
-            env->raise("RuntimeError", "invalid Unicode codepoint");
-        case UndumpError::LargeCodepoint:
-            env->raise("RuntimeError", "invalid Unicode codepoint (too large)");
-        case UndumpError::UnicodeWithEncoding:
-            env->raise("RuntimeError", "dumped string contained Unicode escape but used force_encoding");
-        }
-        TM_UNREACHABLE();
     },
         native_exception, payload);
 }
@@ -1093,13 +972,6 @@ enum class StringCase : uint8_t {
     Swap,
 };
 
-enum class CaseOptionError : uint8_t {
-    Invalid,
-    InvalidSecond,
-    TooMany,
-    Fold,
-};
-
 extern "C" Rust::Status nat_rust_convert_string_case(Env *, StringObject *, uint64_t, uint64_t, uint8_t, StringCase, bool, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" uint8_t nat_rust_string_case_option(uint64_t argument) noexcept {
@@ -1116,23 +988,6 @@ extern "C" uint8_t nat_rust_string_case_option(uint64_t argument) noexcept {
     if (name == "fold")
         return CaseMapFold;
     return 0;
-}
-
-extern "C" Rust::Status nat_rust_string_case_option_error(Env *env, CaseOptionError error, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        switch (error) {
-        case CaseOptionError::Invalid:
-            env->raise("ArgumentError", "invalid option");
-        case CaseOptionError::InvalidSecond:
-            env->raise("ArgumentError", "invalid second option");
-        case CaseOptionError::TooMany:
-            env->raise("ArgumentError", "too many options");
-        case CaseOptionError::Fold:
-            env->raise("ArgumentError", "option :fold only allowed for downcasing");
-        }
-        TM_UNREACHABLE();
-    },
-        native_exception, payload);
 }
 
 extern "C" bool nat_rust_string_case_is_byte_encoding(const EncodingObject *encoding, bool ascii) noexcept {

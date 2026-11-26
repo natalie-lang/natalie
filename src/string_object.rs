@@ -218,7 +218,6 @@ extern "C" {
         env: *mut c_void, pattern: Value, string: Value, position: Value, supplied: bool,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_invalid_replacement_name(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_scan_pattern(env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_scan_element(
         env: *mut c_void, value: Value, end: *mut usize, empty: *mut bool, native_exception: *mut c_void, payload: *mut u64,
@@ -401,9 +400,8 @@ fn expand_replacement(
                 position = name_start;
                 let name_end = loop {
                     if position == length {
-                        let mut detail = 0;
-                        let status = unsafe { nat_rust_invalid_replacement_name(env, native_exception, &mut detail) };
-                        return read_value_outcome(status, detail);
+                        let message = crate::errors::Part::Text(b"invalid group name reference format");
+                        return crate::errors::raise(env, c"RuntimeError", &[message], native_exception);
                     }
                     let character_start = position;
                     if replacement_character(source, &mut position, length, ascii_bytes) == Some(b'>') {
@@ -1921,7 +1919,6 @@ unsafe extern "C" fn nat_rust_string_byteslice(
 }
 
 // Keep this in sync with ByteEditError in string_object.cpp.
-#[repr(u8)]
 enum ByteEditError {
     Arity,
     RangeType,
@@ -1939,10 +1936,6 @@ extern "C" {
     fn abort() -> !;
     fn nat_rust_value_is_integer(value: Value) -> bool;
     fn nat_rust_bytesplice_boundary(string: *mut c_void, offset: usize) -> bool;
-    fn nat_rust_string_byte_edit_error(
-        env: *mut c_void, error: ByteEditError, detail: u64,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_write_string_buffer(
         string: *mut c_void, encoding: *mut c_void, size: usize, capacity: usize, context: *const c_void,
         write: unsafe extern "C" fn(*const c_void, *mut u8),
@@ -2916,7 +2909,6 @@ impl ComplexPart {
 }
 
 // Keep these tags in sync with string_object.cpp.
-#[repr(u8)]
 enum NumericParseError {
     Invalid,
     Null,
@@ -2927,9 +2919,6 @@ enum NumericParseError {
 
 extern "C" {
     fn memchr(bytes: *const c_void, byte: c_int, length: usize) -> *const c_void;
-    fn nat_rust_numeric_parse_error(
-        env: *mut c_void, input: Value, error: NumericParseError, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_complex_polar(
         env: *mut c_void, magnitude: Value, angle: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -2941,9 +2930,15 @@ fn numeric_parse_error(
     if !raise {
         return Ok(Value::NIL);
     }
-    let mut detail = 0;
-    let status = unsafe { nat_rust_numeric_parse_error(env, input, error, native_exception, &mut detail) };
-    read_value_outcome(status, detail)
+    use crate::errors::Part;
+    let parts: &[Part] = match error {
+        NumericParseError::Invalid => &[Part::Text(b"invalid value for convert(): "), Part::Inspect(input)],
+        NumericParseError::Null => &[Part::Text(b"string contains null byte")],
+        NumericParseError::InvalidFloat => &[Part::Text(b"invalid value for Float(): "), Part::Inspect(input)],
+        NumericParseError::FloatNull => &[Part::Text(b"string for Float contains null byte")],
+        NumericParseError::InvalidInteger => &[Part::Text(b"invalid value for Integer(): "), Part::Inspect(input)],
+    };
+    crate::errors::raise(env, c"ArgumentError", parts, native_exception)
 }
 
 pub(crate) fn parse_rational(
@@ -3144,11 +3139,37 @@ struct ByteSplice {
 fn byte_edit_error<T>(
     env: *mut c_void, kind: ByteEditError, detail: u64, native_exception: *mut c_void,
 ) -> RubyResult<T> {
-    let mut payload = 0;
-    let status = unsafe { nat_rust_string_byte_edit_error(env, kind, detail, native_exception, &mut payload) };
-    read_outcome(status, payload)?;
-    // The diagnostic adapter always raises.
-    unsafe { abort() }
+    use crate::errors::{raise, Part};
+    let ne = native_exception;
+    let signed = detail as i64;
+    match kind {
+        ByteEditError::Arity if detail == 4 => {
+            raise(env, c"ArgumentError", &[Part::Text(b"wrong number of arguments (given 4, expected 2, 3, or 5)")], ne)
+        }
+        ByteEditError::Arity => {
+            let parts = [Part::Text(b"wrong number of arguments (given "), Part::Integer(signed), Part::Text(b", expected 2..5)")];
+            raise(env, c"ArgumentError", &parts, ne)
+        }
+        ByteEditError::RangeType => {
+            let parts = [Part::Text(b"wrong argument type "), Part::ClassOf(Value::from_bits(detail)), Part::Text(b" (expected Range)")];
+            raise(env, c"TypeError", &parts, ne)
+        }
+        ByteEditError::RangeBounds => raise(env, c"RangeError", &[Part::Inspect(Value::from_bits(detail)), Part::Text(b" out of range")], ne),
+        ByteEditError::Index => raise(env, c"IndexError", &[Part::Text(b"index "), Part::Integer(signed), Part::Text(b" out of string")], ne),
+        ByteEditError::Length => raise(env, c"IndexError", &[Part::Text(b"negative length "), Part::Integer(signed)], ne),
+        ByteEditError::Boundary => {
+            let parts = [Part::Text(b"offset "), Part::Integer(signed), Part::Text(b" does not land on character boundary")];
+            raise(env, c"IndexError", &parts, ne)
+        }
+        ByteEditError::RegexpMiss => raise(env, c"IndexError", &[Part::Text(b"regexp not matched")], ne),
+        ByteEditError::RegexpIndex => {
+            raise(env, c"IndexError", &[Part::Text(b"index "), Part::Integer(signed), Part::Text(b" out of regexp")], ne)
+        }
+        ByteEditError::RegexpUnmatched => {
+            raise(env, c"IndexError", &[Part::Text(b"regexp group "), Part::Integer(signed), Part::Text(b" not matched")], ne)
+        }
+        ByteEditError::StringMiss => raise(env, c"IndexError", &[Part::Text(b"string not matched")], ne),
+    }
 }
 
 impl ByteSplice {
@@ -3689,7 +3710,6 @@ enum StringCase {
     Swap,
 }
 
-#[repr(u8)]
 enum CaseOptionError {
     Invalid,
     InvalidSecond,
@@ -3704,9 +3724,6 @@ const CASE_FOLD: u8 = 8;
 
 extern "C" {
     fn nat_rust_string_case_option(argument: Value) -> u8;
-    fn nat_rust_string_case_option_error(
-        env: *mut c_void, error: CaseOptionError, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_string_case_is_byte_encoding(encoding: *mut c_void, ascii: bool) -> bool;
     fn nat_rust_map_string_case_character(
         env: *mut c_void, string: *mut c_void, offset: *mut usize, operation: StringCase, flags: u8,
@@ -3973,12 +3990,16 @@ unsafe extern "C" fn nat_rust_convert_string_case(
     inplace: bool, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
-        let mut detail = 0;
         let flags = match case_options(operation, first, second, count) {
             Ok(flags) => flags,
             Err(error) => {
-                let status = unsafe { nat_rust_string_case_option_error(env, error, native_exception, &mut detail) };
-                return read_value_outcome(status, detail);
+                let message: &[u8] = match error {
+                    CaseOptionError::Invalid => b"invalid option",
+                    CaseOptionError::InvalidSecond => b"invalid second option",
+                    CaseOptionError::TooMany => b"too many options",
+                    CaseOptionError::Fold => b"option :fold only allowed for downcasing",
+                };
+                return crate::errors::raise(env, c"ArgumentError", &[crate::errors::Part::Text(message)], native_exception);
             }
         };
         convert_string_case(env, string, operation, flags, inplace, native_exception)
@@ -5156,9 +5177,6 @@ extern "C" {
     fn nat_rust_undump_incompatible_encoding(
         env: *mut c_void, string: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_undump_error(
-        env: *mut c_void, error: UndumpError, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_find_dump_encoding(
         env: *mut c_void, name: *const u8, size: usize, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -5341,9 +5359,19 @@ fn check_dump_bytes(source: *mut c_void, length: usize) -> Result<(), UndumpErro
 }
 
 fn undump_error(env: *mut c_void, error: UndumpError, native_exception: *mut c_void) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_undump_error(env, error, native_exception, &mut detail) };
-    read_value_outcome(status, detail)
+    let message: &[u8] = match error {
+        UndumpError::NonAscii => b"non-ASCII character detected",
+        UndumpError::NullByte => b"string contains null byte",
+        UndumpError::InvalidWrapper => b"invalid dumped string; not wrapped with '\"' nor '\"...\".force_encoding(\"...\")' form",
+        UndumpError::Unterminated => b"unterminated dumped string",
+        UndumpError::InvalidEscape => b"invalid escape",
+        UndumpError::InvalidHex => b"invalid hex escape",
+        UndumpError::InvalidUnicode => b"invalid Unicode escape",
+        UndumpError::InvalidCodepoint => b"invalid Unicode codepoint",
+        UndumpError::LargeCodepoint => b"invalid Unicode codepoint (too large)",
+        UndumpError::UnicodeWithEncoding => b"dumped string contained Unicode escape but used force_encoding",
+    };
+    crate::errors::raise(env, c"RuntimeError", &[crate::errors::Part::Text(message)], native_exception)
 }
 
 /// # Safety
