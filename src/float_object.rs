@@ -970,3 +970,9 @@ crate::rust_method::rust_method!(nat_rust_float_to_s, |_, f, _, _, _, ne| {
     unsafe { nat_rust_read_float(f, &mut number) };
     format_float(number, FloatFormat::Display, ne)
 });
+
+fn marshal_float_string(_: *mut c_void, _: Value, args: crate::rust_call::CallArgs, ne: *mut c_void) -> RubyResult<Value> {
+    format_float(float_operand(args.get(0)).unwrap_or(0.0), FloatFormat::Marshal, ne)
+}
+
+crate::rust_call::rust_call!(nat_rust_marshal_float_string, marshal_float_string);

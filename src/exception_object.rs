@@ -822,3 +822,26 @@ crate::rust_method::rust_method!(nat_rust_exception_cause, |_, exception, _, _, 
 crate::rust_method::rust_method!(nat_rust_exception_set_backtrace_method, |env, exception, args, _, _, ne| {
     exception_outcome(|payload| unsafe { nat_rust_exception_set_backtrace(env, exception.to_bits() as *mut c_void, args.get(0), ne, payload) })
 });
+
+fn exception_argument(env: *mut c_void, value: Value, ne: *mut c_void) -> crate::RubyResult<*mut c_void> {
+    if unsafe { crate::object::nat_rust_value_type(value) } == crate::object::EXCEPTION {
+        return Ok(value.to_bits() as *mut c_void);
+    }
+    let class = crate::send_with_arguments(env, value, c"class", &[], ne)?;
+    let name = crate::send_with_arguments(env, class, c"inspect", &[], ne)?;
+    let message = crate::send_with_arguments(env, name, c"+", &[crate::format_start(c" can't be coerced into Exception", ne)?], ne)?;
+    let error = crate::top_level_constant(env, c"TypeError", ne)?;
+    let exception = crate::send_with_arguments(env, error, c"new", &[message], ne)?;
+    unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) }?;
+    Ok(core::ptr::null_mut())
+}
+
+fn marshal_set_exception_cause(env: *mut c_void, _: Value, args: crate::rust_call::CallArgs, ne: *mut c_void) -> crate::RubyResult<Value> {
+    let exception = exception_argument(env, args.get(0), ne)?;
+    let cause = exception_argument(env, args.get(1), ne)?;
+    let data = unsafe { nat_rust_exception_data(exception) }.cast_mut();
+    unsafe { (*data).cause = cause };
+    Ok(Value::NIL)
+}
+
+crate::rust_call::rust_call!(nat_rust_marshal_set_exception_cause, marshal_set_exception_cause);

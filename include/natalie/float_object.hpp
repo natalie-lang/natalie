@@ -126,7 +126,6 @@ public:
     Value to_r(Env *) const;
     static Value rational_from_double(Env *, double);
     Value to_s() const;
-    Value to_marshal_string() const;
 
     static void build_constants(Env *env, ClassObject *klass) {
         klass->const_set("DIG"_s, FloatObject::create(double { DBL_DIG }));

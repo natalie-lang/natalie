@@ -45,10 +45,6 @@ Value FloatObject::to_s() const {
     return format_float(m_double, FloatFormat::Display);
 }
 
-Value FloatObject::to_marshal_string() const {
-    return format_float(m_double, FloatFormat::Marshal);
-}
-
 extern "C" Rust::Status nat_rust_float_to_integer(Env *, double, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_float_domain_error(Env *env, const char *text, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
