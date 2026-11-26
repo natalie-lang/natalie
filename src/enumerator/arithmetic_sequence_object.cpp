@@ -200,4 +200,7 @@ extern "C" Rust::Status nat_rust_arithmetic_sequence_range_method(ArithmeticSequ
 extern "C" Rust::Status nat_rust_arithmetic_sequence_iterate(Env *env, ArithmeticSequenceObject *sequence, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return sequence->iterate_checked(env, block, Value::nil(), native_exception, payload);
 }
+extern "C" Rust::Status nat_rust_arithmetic_sequence_numeric(Env *env, uint64_t begin, uint64_t end, uint64_t step, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(ArithmeticSequenceObject::from_numeric(env, nat_llvm_unpack(begin), nat_llvm_unpack(end), nat_llvm_unpack(step))); }, native_exception, payload);
+}
 };

@@ -721,3 +721,8 @@ crate::rust_method::rust_method!(nat_rust_binding_source_location, |_, binding, 
 pub(crate) unsafe fn caller_lexical_scope(env: *mut c_void) -> *mut c_void {
     unsafe { (*nat_rust_env_references(caller_environment(env))).lexical_scope }
 }
+
+crate::rust_call::rust_call!(nat_rust_propagate_last_match, |env, _, _, _| {
+    unsafe { nat_rust_env_propagate_last_match(env) };
+    Ok(Value::NIL)
+});

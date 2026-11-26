@@ -164,8 +164,6 @@ class Numeric
     Complex(self)
   end
 
-  __function__('Enumerator::ArithmeticSequenceObject::from_numeric', ['Env *', 'Value', 'Value', 'Value'], 'Value')
-
   def step(to_pos = nil, by_pos = nil, by: nil, to: nil, &block)
     raise ArgumentError, 'to is given twice' if to_pos && to
 
@@ -176,7 +174,7 @@ class Numeric
 
     raise ArgumentError, "step can't be 0" if by == 0
 
-    enumerator = __call__('Enumerator::ArithmeticSequenceObject::from_numeric', self, to, by)
+    enumerator = __rust_call__('nat_rust_arithmetic_sequence_from_numeric', to, by)
     return enumerator unless block_given?
 
     enumerator.each(&block)

@@ -620,3 +620,10 @@ crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_each, |env, s, _, 
     }
     sequence_outcome(|p| unsafe { nat_rust_arithmetic_sequence_iterate(env, s, b, ne, p) })
 });
+
+crate::rust_call::rust_call!(nat_rust_arithmetic_sequence_from_numeric, |env, receiver, args, ne| {
+    extern "C" {
+        fn nat_rust_arithmetic_sequence_numeric(env: *mut c_void, begin: Value, end: Value, step: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    }
+    sequence_outcome(|p| unsafe { nat_rust_arithmetic_sequence_numeric(env, receiver, args.get(0), args.get(1), ne, p) })
+});
