@@ -42,6 +42,7 @@ public:
     Value initialize(Env *, Block *);
 
     Block *block() { return m_block; }
+    nat_int_t break_point() const { return m_break_point; }
     bool is_lambda() { return m_block->is_lambda(); }
 
     virtual ProcObject *to_proc(Env *) override {
@@ -50,13 +51,9 @@ public:
 
     Value call(Env *, Args && = {}, Block * = nullptr);
     Rust::Status call_checked(Env *, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status invoke_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    bool equal_value(Value) const;
     Value ltlt(Env *, Value);
     Value gtgt(Env *, Value);
     Value ruby2_keywords(Env *);
-    Value source_location();
-    StringObject *to_s(Env *);
 
     Env *env() { return m_block->env(); }
 

@@ -1422,7 +1422,7 @@ crate::rust_method::rust_method!(nat_rust_basic_object_equal_p, |_, object, args
     Ok(Value::from_bool(crate::read_outcome(status, detail)? != 0))
 });
 
-fn hex_text(number: u64, ne: *mut c_void) -> RubyResult<Value> {
+pub(crate) fn hex_text(number: u64, ne: *mut c_void) -> RubyResult<Value> {
     let mut digits = [0u8; 16];
     let mut count: usize = 0;
     let mut rest = number;
@@ -1514,3 +1514,25 @@ crate::rust_method::rust_method!(nat_rust_kernel_gets, |env, _, _, _, _, ne| {
 });
 crate::rust_method::rust_method!(nat_rust_kernel_get_usage_method, |env, _, _, _, _, ne| resource_usage(env, ne));
 crate::rust_method::rust_method!(nat_rust_kernel_spawn, |env, _, args, _, _, ne| unsafe { crate::process_module::spawn(env, args.frame(), ne) });
+
+crate::rust_method::rust_method!(nat_rust_kernel_proc, |env, _, _, _, block, ne| {
+    if block.is_null() {
+        return crate::integer_methods::integer_error(env, c"ArgumentError", c"tried to create Proc object without a block", ne);
+    }
+    crate::proc_object::proc_from_block(block, false, ne)
+});
+crate::rust_method::rust_method!(nat_rust_kernel_lambda, |env, _, _, _, block, ne| {
+    if block.is_null() {
+        return crate::integer_methods::integer_error(env, c"ArgumentError", c"tried to create Proc object without a block", ne);
+    }
+    crate::proc_object::proc_from_block(block, true, ne)
+});
+crate::rust_method::rust_method!(nat_rust_kernel_at_exit, |env, _, _, _, block, ne| {
+    let handlers = crate::read_global(env, c"$NAT_at_exit_handlers", ne)?;
+    if block.is_null() {
+        return crate::integer_methods::integer_error(env, c"ArgumentError", c"called without a block", ne);
+    }
+    let proc = crate::proc_object::proc_from_block(block, false, ne)?;
+    crate::send_with_arguments(env, handlers, c"push", &[proc], ne)?;
+    Ok(proc)
+});

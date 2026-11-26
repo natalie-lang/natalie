@@ -43,14 +43,6 @@ enum class KernelExit : uint8_t {
 
 extern "C" Rust::Status nat_rust_kernel_exit(Env *, KernelExit, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-Value KernelModule::at_exit(Env *env, Block *block) {
-    ArrayObject *at_exit_handlers = env->global_get("$NAT_at_exit_handlers"_s).as_array();
-    env->ensure_block_given(block);
-    Value proc = ProcObject::create(block);
-    at_exit_handlers->push(proc);
-    return proc;
-}
-
 Value KernelModule::binding(Env *env) {
     return new BindingObject { env };
 }
@@ -224,15 +216,6 @@ Value KernelModule::global_variables(Env *env) {
     return GlobalEnv::the()->global_list(env);
 }
 
-Value KernelModule::lambda(Env *env, Block *block) {
-    if (block) {
-        block->set_type(Block::BlockType::Lambda);
-        return ProcObject::create(block);
-    } else {
-        env->raise("ArgumentError", "tried to create Proc object without a block");
-    }
-}
-
 // Keep these tags in sync with KernelOutput in kernel_module.rs.
 enum class KernelOutput : uint8_t {
     P,
@@ -241,13 +224,6 @@ enum class KernelOutput : uint8_t {
 };
 
 extern "C" Rust::Status nat_rust_kernel_output(Env *, KernelOutput, const Args *, std::exception_ptr *, uint64_t *) noexcept;
-
-Value KernelModule::proc(Env *env, Block *block) {
-    if (block)
-        return ProcObject::create(block);
-    else
-        env->raise("ArgumentError", "tried to create Proc object without a block");
-}
 
 extern "C" Rust::Status nat_rust_kernel_raise(Env *, Args *, std::exception_ptr *, uint64_t *) noexcept;
 

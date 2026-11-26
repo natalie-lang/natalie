@@ -29,14 +29,6 @@ Rust::Status ProcObject::call_checked(Env *env, Args &&args, Block *block, std::
     return nat_rust_call_proc(env, m_block, &args, block, target, native_exception, payload);
 }
 
-Rust::Status ProcObject::invoke_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return self.as_proc()->call_checked(env, std::move(args), block, native_exception, payload);
-}
-
-bool ProcObject::equal_value(Value other) const {
-    return other.is_proc() && other.as_proc()->m_block == m_block;
-}
-
 static Value compose_ltlt(Env *env, Value self, Args &&args, Block *block) {
     auto block_var = ProcObject::from_block_maybe(block);
     auto call = "call"_s;
@@ -91,13 +83,6 @@ Value ProcObject::ruby2_keywords(Env *env) {
     return this;
 }
 
-Value ProcObject::source_location() {
-    assert(m_block);
-    auto file = m_block->env()->file();
-    if (file == nullptr) return Value::nil();
-    return ArrayObject::create({ StringObject::create(file), Value::integer(static_cast<nat_int_t>(m_block->env()->line())) });
-}
-
 Value ProcObject::parameters(Env *env, Optional<Value> lambda_opt) {
     if (!m_block) return ArrayObject::create();
     bool as_proc = !is_lambda();
@@ -111,17 +96,37 @@ Value ProcObject::parameters(Env *env, Optional<Value> lambda_opt) {
     return parameters_to_array(env, m_block->parameters(), m_block->arity(), as_proc);
 }
 
-StringObject *ProcObject::to_s(Env *env) {
-    assert(m_block);
-    String suffix {};
-    if (m_block->env()->file())
-        suffix.append(String::format(" {}:{}", m_block->env()->file(), m_block->env()->line()));
-    if (is_lambda())
-        suffix.append(" (lambda)");
-    if (m_block->self().is_symbol())
-        suffix.append(String::format(" (&:{})", m_block->self().as_symbol()->string()));
-    auto str = String::format("#<{}:{}{}>", klass()->inspect_module(), String::hex(object_id(this), String::HexFormat::LowercaseAndPrefixed), suffix);
-    return StringObject::create(std::move(str), Encoding::ASCII_8BIT);
+struct ProcParts {
+    Block *block;
+    int64_t break_point;
+    const char *file;
+    size_t line;
+    uint64_t self;
+    int32_t arity;
+    bool lambda;
+};
+
+extern "C" void nat_rust_proc_parts(ProcObject *proc, ProcParts *parts) noexcept {
+    auto *block = proc->block();
+    auto *env = block ? block->env() : nullptr;
+    *parts = {
+        block,
+        proc->break_point(),
+        env ? env->file() : nullptr,
+        env ? env->line() : 0,
+        nat_llvm_pack(block ? block->self() : Value::nil()),
+        static_cast<int32_t>(proc->arity()),
+        block && block->is_lambda(),
+    };
+}
+
+extern "C" Rust::Status nat_rust_proc_from_block(Block *block, bool lambda, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        if (lambda)
+            block->set_type(Block::BlockType::Lambda);
+        return nat_llvm_pack(ProcObject::create(block));
+    },
+        native_exception, payload);
 }
 
 }

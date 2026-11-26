@@ -43,6 +43,7 @@ pub(crate) const FILE: c_int = 15;
 pub(crate) const IO: c_int = 20;
 const TRUE: c_int = 39;
 pub(crate) const RATIONAL: c_int = 30;
+pub(crate) const PROC: c_int = 27;
 pub(crate) const RANGE: c_int = 28;
 pub(crate) const STRING: c_int = 32;
 pub(crate) const SYMBOL: c_int = 33;

@@ -13,7 +13,6 @@ namespace Natalie {
 class KernelModule {
 public:
     // module functions
-    static Value at_exit(Env *env, Block *block);
     static Value binding(Env *env);
     static Value caller(Env *env, Optional<Value> start = {}, Optional<Value> length = {});
     static Value caller_locations(Env *env, Optional<Value> start = {}, Optional<Value> length = {});
@@ -25,8 +24,6 @@ public:
     static Value Integer(Env *env, Value value, nat_int_t base = 0, bool exception = true);
     static Value Float(Env *env, Value value, bool exception = true);
     static Value global_variables(Env *env);
-    static Value lambda(Env *env, Block *block);
-    static Value proc(Env *env, Block *block);
     static Value this_method(Env *env);
 
     // instance methods (mixed into Object)
