@@ -288,7 +288,7 @@ extensions with `--extern` against it. Don't have extensions redeclare
 runtime `extern "C"` functions by hand.
 
 The current `.cpp` extensions are `lib/date.cpp`, `etc.cpp`, `ffi.cpp`,
-`linenoise.cpp`, `openssl.cpp`, `securerandom.cpp`, `socket.cpp`,
+`linenoise.cpp`, `openssl.cpp`, `socket.cpp`,
 `syslog.cpp`, `tempfile.cpp`, `tmpdir.cpp`, `yaml.cpp`, and `zlib.cpp`. Move
 each to a `.rs` file once the extension path exists, or into the runtime
 itself when it's core behavior. `ffi.cpp` has to keep the FFI path the
