@@ -157,7 +157,6 @@ public:
     void define_method(Env *, SymbolObject *, Method *, MethodVisibility);
     MethodInfo find_method(Env *, SymbolObject *, ModuleObject ** = nullptr, const Method * = nullptr, bool * = nullptr);
     MethodInfo find_method(Env *, SymbolObject *, const Method *);
-    Value instance_method(Env *, Value);
     void assert_method_defined(Env *, SymbolObject *, MethodInfo);
 
     bool ancestors_includes(Env *, ModuleObject *);
@@ -176,7 +175,6 @@ public:
 
     Value remove_method(Env *, Args &&);
     Value undef_method(Env *, Args &&);
-    Value ruby2_keywords(Env *, Value);
 
     virtual void visit_children(Visitor &) const override;
 

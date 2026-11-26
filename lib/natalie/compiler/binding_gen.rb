@@ -1109,7 +1109,6 @@ gen.rust_binding('Module', 'public_instance_method', 'nat_rust_module_public_ins
 gen.rust_binding('Module', 'remove_class_variable', 'nat_rust_module_remove_cvar', argc: 1)
 gen.rust_binding('Module', 'remove_const', 'nat_rust_module_remove_const', argc: 1, visibility: :private)
 gen.rust_binding('Module', 'remove_method', 'nat_rust_module_remove_method', argc: :any)
-gen.binding('Module', 'ruby2_keywords', 'ModuleObject', 'ruby2_keywords', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
 gen.rust_binding('Module', 'to_s', 'nat_rust_module_to_s', argc: 0, aliases: ['inspect'])
 gen.rust_binding('Module', 'undef_method', 'nat_rust_module_undef_method', argc: :any)
 

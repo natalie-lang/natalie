@@ -813,13 +813,6 @@ void ModuleObject::assert_method_defined(Env *env, SymbolObject *name, MethodInf
     }
 }
 
-Value ModuleObject::instance_method(Env *env, Value name_value) {
-    auto name = name_value.to_symbol(env, Value::Conversion::Strict);
-    auto method_info = find_method(env, name);
-    assert_method_defined(env, name, method_info);
-    return UnboundMethodObject::create(this, method_info.method());
-}
-
 struct MethodList {
     Env *env;
     ModuleObject *receiver;
@@ -1275,30 +1268,6 @@ Value ModuleObject::undef_method(Env *env, Args &&args) {
     uint64_t payload = NIL_VALUE;
     auto status = nat_rust_module_mutate_methods(env, nat_llvm_pack(this), &args, args.size(), false, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value ModuleObject::ruby2_keywords(Env *env, Value name) {
-    if (name.is_string()) {
-        name = name.as_string()->to_sym(env);
-    } else if (!name.is_symbol()) {
-        env->raise("TypeError", "{} is not a symbol nor a string", name.inspected(env));
-    }
-
-    auto method_wrapper = [](Env *env, Value self, Args &&args, Block *block) -> Value {
-        auto kwargs = args.has_keyword_hash() ? args.pop_keyword_hash() : HashObject::create();
-        auto new_args = args.to_array_for_block(env, 0, -1, true);
-        if (!kwargs->is_empty())
-            new_args->push(HashObject::ruby2_keywords_hash(env, kwargs));
-        auto old_method = env->outer()->var_get("old_method", 1).as_unbound_method();
-        return old_method->bind_call(env, self, std::move(new_args), block);
-    };
-
-    OwnedPtr<Env> inner_env { Env::create(*env) };
-    inner_env->var_set("old_method", 1, true, instance_method(env, name));
-    undef_method(env, { name });
-    define_method(env, name.as_symbol(), Block::create(std::move(inner_env), this, method_wrapper, -1));
-
-    return Value::nil();
 }
 
 void ModuleObject::visit_children(Visitor &visitor) const {
