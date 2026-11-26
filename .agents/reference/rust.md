@@ -1100,7 +1100,13 @@ self-hosted compiler uses to call LLVM working.
   (`ENCODING_NAMES`). At startup `nat_rust_define_encodings` creates the
   `EncodingObject`s through a C++ callback and defines `Encoding`'s
   constants with CRuby's `set_encoding_const` rule, so names like `SJIS`,
-  `EucJP`, and `EUCJP` get the same constants as in MRI.
+  `EucJP`, and `EUCJP` get the same constants as in MRI. Encoding's Ruby
+  methods (`find`, `list`, `name_list`, `aliases`, `names`, `name`,
+  `inspect`, the default encodings, `locale_charmap`) are computed from that
+  table in `encoding.rs`'s `methods` module. The default, internal, locale,
+  and filesystem encodings stay in `EncodingObject` statics behind
+  `nat_rust_encoding_default`/`nat_rust_encoding_set_default`, since native
+  code reads them directly.
 - `src/encoding/multibyte.rs` decodes Shift_JIS, EUC-JP, and Big5 and
   converts codepoints using the WHATWG index tables in
   `src/encoding/cjk_tables.rs`, with CRuby's exceptions. Codepoints pack

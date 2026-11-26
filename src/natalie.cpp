@@ -10,6 +10,7 @@
 
 namespace Natalie {
 
+extern "C" Rust::Status nat_rust_encoding_initialize_defaults(Env *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" void nat_rust_define_encodings(void *, void *(*)(void *, size_t, const char *const *, size_t) noexcept, void (*)(void *, const char *, void *) noexcept) noexcept;
 
 static void *create_encoding(void *, size_t number, const char *const *names, size_t count) noexcept {
@@ -215,7 +216,13 @@ Env *build_top_env() {
     nat_rust_define_encodings(Encoding, create_encoding, define_encoding_constant);
 
     // Must set defaults after the encodings are defined above.
-    EncodingObject::initialize_defaults(env);
+    {
+        ::setlocale(LC_CTYPE, "");
+        std::exception_ptr native_exception;
+        uint64_t payload = 0;
+        auto status = nat_rust_encoding_initialize_defaults(env, &native_exception, &payload);
+        Rust::unwrap(status, payload, native_exception);
+    }
 
     ModuleObject *Process = ModuleObject::create("Process");
     Object->const_set("Process"_s, Process);

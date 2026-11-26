@@ -35,51 +35,6 @@ EncodingObject *EncodingObject::compatible(const StringObject *s1, const StringO
     return nat_rust_compatible_string_encodings(s1, s2);
 }
 
-Value EncodingObject::compatible(Env *env, Value obj1, Value obj2) {
-    return nat_llvm_unpack(nat_rust_compatible_value_encodings(env, nat_llvm_pack(obj1), nat_llvm_pack(obj2)));
-}
-
-HashObject *EncodingObject::aliases(Env *env) {
-    auto aliases = HashObject::create();
-    for (auto encoding : *list(env)) {
-        auto enc = encoding.as_encoding();
-        const auto names = enc->names(env);
-
-        if (names->size() < 2)
-            continue;
-
-        auto original = (*names)[0]->duplicate(env);
-        for (size_t i = 1; i < names->size(); ++i)
-            aliases->put(env, (*names)[i]->duplicate(env), original);
-    }
-    return aliases;
-}
-
-EncodingObject *EncodingObject::set_default_external(Env *env, Value arg) {
-    if (arg.is_encoding()) {
-        s_default_external = arg.as_encoding();
-    } else if (arg.is_nil()) {
-        env->raise("ArgumentError", "default external cannot be nil");
-    } else {
-        auto name = arg.to_str(env);
-        s_default_external = find(env, name).as_encoding();
-    }
-    s_filesystem = s_default_external;
-    return default_external();
-}
-EncodingObject *EncodingObject::set_default_internal(Env *env, Value arg) {
-    if (arg.is_encoding()) {
-        s_default_internal = arg.as_encoding();
-    } else if (arg.is_nil()) {
-        s_default_internal = nullptr;
-    } else {
-        auto name = arg.to_str(env);
-        s_default_internal = find(env, name).as_encoding();
-    }
-
-    return default_internal();
-}
-
 // Typically returns an EncodingObject, but can return nil.
 Value EncodingObject::find(Env *env, Value name) {
     if (name.is_encoding())
@@ -147,26 +102,12 @@ ArrayObject *EncodingObject::list(Env *) {
     return ary;
 }
 
-ArrayObject *EncodingObject::name_list(Env *env) {
-    size_t size = 0;
-    for (const auto &encoding : s_encoding_list)
-        size += encoding->m_names.size();
-    auto ary = ArrayObject::create(size);
-    for (const auto encoding : s_encoding_list)
-        ary->concat(*encoding->names(env));
-    return ary;
-}
-
 EncodingObject::EncodingObject(Encoding num)
     : EncodingObject {} {
     const auto index = static_cast<size_t>(num) - 1;
     assert(s_encoding_list.at(index) == nullptr);
     m_num = num;
     s_encoding_list[index] = this;
-}
-
-Value EncodingObject::name(Env *env) {
-    return StringObject::create(m_names[0]);
 }
 
 const StringObject *EncodingObject::name() const {
@@ -193,14 +134,6 @@ void EncodingObject::raise_encoding_invalid_byte_sequence_error(Env *env, const 
 void EncodingObject::raise_compatibility_error(Env *env, const EncodingObject *other_encoding) const {
     auto exception_class = fetch_nested_const({ "Encoding"_s, "CompatibilityError"_s }).as_class();
     env->raise(exception_class, "incompatible character encodings: {} and {}", name()->string(), other_encoding->name()->string());
-}
-
-Value EncodingObject::inspect(Env *env) const {
-    if (is_dummy())
-        return StringObject::format("#<Encoding:{} (dummy)>", name());
-    if (m_num == Encoding::ASCII_8BIT)
-        return StringObject::format("#<Encoding:BINARY ({})>", name());
-    return StringObject::format("#<Encoding:{}>", name());
 }
 
 // Keep these tags in sync with src/encoding.rs.
@@ -335,26 +268,40 @@ int EncodingObject::expected_byte_count(const String &string, size_t index) cons
     return nat_rust_encoding_expected_byte_count(static_cast<size_t>(m_num), string.c_str(), string.size(), index);
 }
 
-Value EncodingObject::locale_charmap() {
-    auto codeset = ::nl_langinfo(CODESET);
-    assert(codeset);
-    return StringObject::create(codeset, Encoding::US_ASCII);
-}
-
-void EncodingObject::initialize_defaults(Env *env) {
-    ::setlocale(LC_CTYPE, "");
-    auto codestr = EncodingObject::locale_charmap();
-    s_locale = EncodingObject::find(env, codestr).as_encoding();
-    // NATFIXME: find a way to get -E option (which forces external encoding)
-    // to factor into this default external encoding
-    s_default_external = s_locale;
-    s_filesystem = s_default_external;
-}
-
 bool EncodingObject::is_compatible_with(EncodingObject *other_encoding) const {
     if (other_encoding == this) return true;
 
     return is_ascii_compatible() && other_encoding->is_ascii_compatible();
+}
+
+// Keep in sync with the default kinds in src/encoding.rs.
+enum class EncodingDefault : uint8_t {
+    External,
+    Internal,
+    Locale,
+    Filesystem,
+};
+
+extern "C" EncodingObject *nat_rust_encoding_default(EncodingDefault kind) noexcept {
+    switch (kind) {
+    case EncodingDefault::External:
+        return EncodingObject::default_external();
+    case EncodingDefault::Internal:
+        return EncodingObject::default_internal();
+    case EncodingDefault::Locale:
+        return EncodingObject::locale();
+    case EncodingDefault::Filesystem:
+        return EncodingObject::filesystem();
+    }
+    NAT_UNREACHABLE();
+}
+
+extern "C" void nat_rust_encoding_set_default(EncodingDefault kind, EncodingObject *encoding) noexcept {
+    EncodingObject::set_default(static_cast<uint8_t>(kind), encoding);
+}
+
+extern "C" bool nat_rust_value_is_encoding(uint64_t value) noexcept {
+    return nat_llvm_unpack(value).is_encoding();
 }
 
 }

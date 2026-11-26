@@ -39,11 +39,8 @@ public:
 
     const StringObject *name() const;
     const String &name_string() const { return m_names[0]; }
-    Value name(Env *);
 
     ArrayObject *names(Env *) const;
-
-    Value inspect(Env *) const;
 
     // Rust decodes characters and maps codepoints by encoding number.
     bool in_encoding_codepoint_range(nat_int_t codepoint) const;
@@ -85,21 +82,30 @@ public:
 
     static EncodingObject *compatible(EncodingObject *, bool ascii1, EncodingObject *, bool ascii2);
     static EncodingObject *compatible(const StringObject *, const StringObject *);
-    static Value compatible(Env *, Value, Value);
-    static HashObject *aliases(Env *);
     static Value find(Env *, Value);
     static ArrayObject *list(Env *env);
-    static ArrayObject *name_list(Env *env);
     static const TM::Vector<EncodingObject *> &encodings() { return EncodingObject::s_encoding_list; }
     static EncodingObject *default_external() { return s_default_external; }
     static EncodingObject *default_internal() { return s_default_internal; }
     static EncodingObject *locale() { return s_locale; }
     static EncodingObject *filesystem() { return s_filesystem; }
-    static EncodingObject *set_default_external(Env *, Value);
-    static EncodingObject *set_default_internal(Env *, Value);
+    static void set_default(uint8_t kind, EncodingObject *encoding) {
+        switch (kind) {
+        case 0:
+            s_default_external = encoding;
+            break;
+        case 1:
+            s_default_internal = encoding;
+            break;
+        case 2:
+            s_locale = encoding;
+            break;
+        default:
+            s_filesystem = encoding;
+            break;
+        }
+    }
     static EncodingObject *get(Encoding encoding) { return s_encoding_list.at(static_cast<size_t>(encoding) - 1); }
-    static Value locale_charmap();
-    static void initialize_defaults(Env *);
 
     static EncodingObject *find_encoding_by_name(Env *env, String name);
     static EncodingObject *find_encoding(Env *env, Value encoding);
