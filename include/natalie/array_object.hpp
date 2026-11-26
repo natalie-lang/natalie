@@ -117,8 +117,6 @@ public:
     Value cycle(Env *, Optional<Value>, Block *);
     Value fetch(Env *, Value, Optional<Value>, Block *);
     Value fill(Env *, Optional<Value>, Optional<Value>, Optional<Value>, Block *);
-    Value flatten(Env *, Optional<Value>);
-    Value flatten_in_place(Env *, Optional<Value>);
     bool include(Env *, Value);
     Value initialize_copy(Env *, Value);
     Value none(Env *, Args &&, Block *);

@@ -81,13 +81,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_array_flatten_mark(
-        path: *mut c_void,
-        array: *mut c_void,
-        enter: bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_array_flatten_recursive_error(
         env: *mut c_void,
         native_exception: *mut c_void,
@@ -338,17 +331,31 @@ fn flatten_child(block: &Block, item: Value) -> RubyResult<Option<ArrayHandle>> 
     Ok((read_outcome(status, payload)? != 0).then_some(handle))
 }
 
+// The path holds the arrays on the current descent so recursion is caught.
 fn mark_flatten_path(
     block: &Block,
     path: *mut c_void,
     array: &ArrayHandle,
     enter: bool,
 ) -> RubyResult<bool> {
-    let mut payload = 0;
-    let status = unsafe {
-        nat_rust_array_flatten_mark(path, array.owner, enter, block.native_exception, &mut payload)
-    };
-    Ok(read_outcome(status, payload)? != 0)
+    let path = unsafe { &*path.cast::<ArrayHandle>() };
+    let owner = array.owner as u64;
+    let mut index = path.len();
+    while index > 0 {
+        index = index.wrapping_sub(1);
+        if path.get(index).map(|value| value.to_bits()) == Some(owner) {
+            if enter {
+                return Ok(false);
+            }
+            let _lock = crate::gc::GcLock::new();
+            unsafe { crate::array_storage::nat_rust_array_storage_erase(path.storage, index, index.wrapping_add(1)) };
+            return Ok(true);
+        }
+    }
+    if enter {
+        path.store(block, path.len(), Value::from_bits(owner))?;
+    }
+    Ok(true)
 }
 
 fn push_flatten_frame(
@@ -438,27 +445,6 @@ fn flatten(
         current = parent;
         stack.erase_range(block, parent_slot, length)?;
     }
-}
-
-/// # Safety
-/// The source, empty result and stack, and native path set must stay live.
-/// The result and stack must be private to this traversal. The depth must
-/// be nonzero, and the environment and both outcome slots must be valid.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_array_flatten(
-    env: *mut c_void,
-    native_exception: *mut c_void,
-    source: *const ArrayHandle,
-    destination: *const ArrayHandle,
-    stack: *const ArrayHandle,
-    path: *mut c_void,
-    depth: i32,
-    payload: *mut u64,
-) -> Status {
-    let block = unsafe { Block::new(env, core::ptr::null_mut(), native_exception) };
-    let (source, destination, stack) = unsafe { (&*source, &*destination, &*stack) };
-    let result = flatten(source, destination, stack, path, depth, &block);
-    unsafe { write_outcome(result, payload) }
 }
 
 fn contains_eql(array: &ArrayHandle, block: &Block, item: Value) -> RubyResult<bool> {
@@ -3437,4 +3423,49 @@ crate::rust_method::rust_method!(nat_rust_array_refeq, |env, array, args, _, _, 
     };
     check_assignment(env, array, status, start, width, length, ne)?;
     Ok(value)
+});
+
+fn flatten_depth(env: *mut c_void, args: &crate::rust_method::MethodArgs, ne: *mut c_void) -> RubyResult<i32> {
+    if args.len() == 0 || args.get(0).is_nil() {
+        return Ok(-1);
+    }
+    let depth = native_index(env, args.get(0), ne)?;
+    if depth > i32::MAX as i64 || depth < i32::MIN as i64 {
+        return crate::integer_methods::integer_error(env, c"RangeError", c"integer too big to convert to 'int'", ne);
+    }
+    Ok(depth as i32)
+}
+
+fn flatten_into(env: *mut c_void, depth: i32, source: Value, destination: Value, ne: *mut c_void) -> RubyResult<bool> {
+    let (_, stack) = ArrayHandle::create(0, ne)?;
+    let (_, path) = ArrayHandle::create(0, ne)?;
+    let (source, destination, stack, path) = (array_handle(source), array_handle(destination), array_handle(stack), array_handle(path));
+    let block = unsafe { Block::new(env, core::ptr::null_mut(), ne) };
+    let path_pointer = (&path as *const ArrayHandle).cast_mut().cast::<c_void>();
+    Ok(flatten(&source, &destination, &stack, path_pointer, depth, &block)? != 0)
+}
+
+crate::rust_method::rust_method!(nat_rust_array_flatten_method, |env, array, args, _, _, ne| {
+    let depth = flatten_depth(env, &args, ne)?;
+    if depth == 0 {
+        return copy_array(array, ne);
+    }
+    let (_, result) = new_array(ne)?;
+    if flatten_into(env, depth, array, result, ne)? {
+        return Ok(result);
+    }
+    copy_array(array, ne)
+});
+crate::rust_method::rust_method!(nat_rust_array_flatten_bang, |env, array, args, _, _, ne| {
+    crate::assert_not_frozen(env, array, ne)?;
+    let depth = flatten_depth(env, &args, ne)?;
+    if depth == 0 {
+        return Ok(Value::NIL);
+    }
+    let (_, result) = new_array(ne)?;
+    if !flatten_into(env, depth, array, result, ne)? {
+        return Ok(Value::NIL);
+    }
+    replace_storage(env, array, &array_handle(result), ne)?;
+    Ok(array)
 });

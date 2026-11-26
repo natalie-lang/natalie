@@ -204,8 +204,6 @@ enum class ArrayAssignmentResult : uint8_t {
     Frozen = 5,
 };
 
-extern "C" bool nat_rust_array_assignment_range(size_t, int64_t, int64_t, bool inclusive, int64_t *resolved, int64_t *width) noexcept;
-extern "C" ArrayAssignmentResult nat_rust_array_storage_splice(ArrayStorage *, int64_t start, int64_t width, const ArrayStorage *replacement, uint64_t value, bool frozen) noexcept;
 extern "C" ArrayAssignmentResult nat_rust_array_storage_insert_args(ArrayStorage *, int64_t index, const Value *, size_t count, bool frozen) noexcept;
 
 enum class SequenceSliceResult : uint8_t {
@@ -717,11 +715,6 @@ extern "C" Rust::Status nat_rust_array_assert_mutable(Env *env, ArrayObject *arr
         native_exception, payload);
 }
 
-static void install_array_storage(Env *env, const ArrayHandle &receiver, const ArrayHandle &source) {
-    receiver.owner->assert_not_frozen(env);
-    *receiver.storage = std::move(*source.storage);
-}
-
 extern "C" Rust::Status nat_rust_array_uniq_insert(Env *env, HashObject *hash, uint64_t key, uint64_t item, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] { return hash->put_if_absent(env, nat_llvm_unpack(key), nat_llvm_unpack(item)); }, native_exception, payload);
 }
@@ -801,9 +794,6 @@ extern "C" Rust::Status nat_rust_array_intersection_operand(Env *env, const Args
         native_exception, payload);
 }
 
-using FlattenPath = TM::Hashmap<ArrayObject *>;
-extern "C" Rust::Status nat_rust_array_flatten(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const ArrayHandle *, FlattenPath *, int32_t, uint64_t *) noexcept;
-
 extern "C" Rust::Status nat_rust_array_flatten_convert(Env *env, uint64_t item, ArrayHandle *handle, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         auto array = ArrayObject::try_convert(env, nat_llvm_unpack(item));
@@ -815,57 +805,11 @@ extern "C" Rust::Status nat_rust_array_flatten_convert(Env *env, uint64_t item, 
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_array_flatten_mark(FlattenPath *path, ArrayObject *array, bool enter, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        if (!enter) {
-            path->remove(array);
-            return true;
-        }
-        if (path->get(array))
-            return false;
-        path->set(array);
-        return true;
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_array_flatten_recursive_error(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status {
         env->raise("ArgumentError", "tried to flatten recursive array");
     },
         native_exception, payload);
-}
-
-static bool flatten_array(Env *env, int32_t depth, const ArrayHandle &source, const ArrayHandle &destination) {
-    auto stack = ArrayHandle::from(ArrayObject::create());
-    FlattenPath path;
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_array_flatten(env, &native_exception, &source, &destination, &stack, &path, depth, &payload);
-    return Rust::unwrap(status, payload, native_exception) != 0;
-}
-
-Value ArrayObject::flatten(Env *env, Optional<Value> depth) {
-    auto level = !depth || depth->is_nil() ? -1 : IntegerMethods::convert_to_native_type<int32_t>(env, depth.value());
-    if (level == 0)
-        return ArrayObject::create(m_vector);
-    auto *result = ArrayObject::create();
-    if (flatten_array(env, level, ArrayHandle::from(this), ArrayHandle::from(result)))
-        return result;
-    return ArrayObject::create(m_vector);
-}
-
-Value ArrayObject::flatten_in_place(Env *env, Optional<Value> depth) {
-    assert_not_frozen(env);
-    auto level = !depth || depth->is_nil() ? -1 : IntegerMethods::convert_to_native_type<int32_t>(env, depth.value());
-    if (level == 0)
-        return Value::nil();
-    auto source = ArrayHandle::from(this);
-    auto result = ArrayHandle::from(ArrayObject::create());
-    if (!flatten_array(env, level, source, result))
-        return Value::nil();
-    install_array_storage(env, source, result);
-    return this;
 }
 
 bool ArrayObject::eql(Env *env, Value other) {
