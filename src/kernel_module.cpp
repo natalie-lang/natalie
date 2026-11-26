@@ -76,37 +76,6 @@ extern "C" Rust::Status nat_rust_is_numeric_instance(Env *env, uint64_t value, s
         native_exception, payload);
 }
 
-// Keep these tags in sync with kernel_module.rs.
-enum class ComplexConversionError : uint8_t {
-    NilArgument,
-    NonReal,
-    NoConversion,
-    InvalidConversion,
-};
-
-extern "C" Rust::Status nat_rust_complex_conversion_error(Env *env, ComplexConversionError error, uint64_t input, uint64_t converted, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        switch (error) {
-        case ComplexConversionError::NilArgument:
-            env->raise("TypeError", "can't convert nil into Complex");
-        case ComplexConversionError::NonReal:
-            env->raise("TypeError", "not a real");
-        case ComplexConversionError::NoConversion: {
-            auto value = nat_llvm_unpack(input);
-            auto description = value.is_true() || value.is_false() ? value.inspected(env) : value.klass()->inspect_module();
-            env->raise("TypeError", "can't convert {} into Complex", description);
-        }
-        case ComplexConversionError::InvalidConversion: {
-            auto type = nat_llvm_unpack(input).klass()->inspect_module();
-            auto result_type = nat_llvm_unpack(converted).klass()->inspect_module();
-            env->raise("TypeError", "can't convert {} to Complex ({}#to_c gives {})", type, type, result_type);
-        }
-        }
-        NAT_UNREACHABLE();
-    },
-        native_exception, payload);
-}
-
 Value KernelModule::Integer(Env *env, Value value, Optional<Value> base, Optional<Value> exception) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
@@ -178,20 +147,6 @@ Value KernelModule::Float(Env *env, Value value, bool exception) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-extern "C" Rust::Status nat_rust_float_conversion_error(Env *env, uint64_t input, uint64_t converted, bool invalid_result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        auto value = nat_llvm_unpack(input);
-        if (invalid_result) {
-            auto type = value.klass()->inspect_module();
-            auto result_type = nat_llvm_unpack(converted).klass()->inspect_module();
-            env->raise("TypeError", "can't convert {} to Float ({}#to_f gives {})", type, type, result_type);
-        }
-        auto description = value.is_nil() || value.is_true() || value.is_false() ? value.inspected(env) : value.klass()->inspect_module();
-        env->raise("TypeError", "can't convert {} into Float", description);
-    },
-        native_exception, payload);
-}
-
 // Keep these tags in sync with KernelOutput in kernel_module.rs.
 enum class KernelOutput : uint8_t {
     P,
@@ -202,37 +157,6 @@ enum class KernelOutput : uint8_t {
 extern "C" Rust::Status nat_rust_kernel_output(Env *, KernelOutput, const Args *, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_kernel_raise(Env *, Args *, std::exception_ptr *, uint64_t *) noexcept;
-
-// Keep these tags in sync with kernel_module.rs.
-enum class RationalConversionError : uint8_t {
-    NilArgument,
-    NotInteger,
-    NoConversion,
-    InvalidConversion,
-};
-
-extern "C" Rust::Status nat_rust_rational_conversion_error(Env *env, RationalConversionError error, uint64_t input, uint64_t converted, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        switch (error) {
-        case RationalConversionError::NilArgument:
-            env->raise("TypeError", "can't convert nil into Rational");
-        case RationalConversionError::NotInteger:
-            env->raise("TypeError", "not an integer");
-        case RationalConversionError::NoConversion: {
-            auto value = nat_llvm_unpack(input);
-            auto description = value.is_true() || value.is_false() ? value.inspected(env) : value.klass()->inspect_module();
-            env->raise("TypeError", "can't convert {} into Rational", description);
-        }
-        case RationalConversionError::InvalidConversion: {
-            auto type = nat_llvm_unpack(input).klass()->inspect_module();
-            auto result_type = nat_llvm_unpack(converted).klass()->inspect_module();
-            env->raise("TypeError", "can't convert {} to Rational ({}#to_r gives {})", type, type, result_type);
-        }
-        }
-        NAT_UNREACHABLE();
-    },
-        native_exception, payload);
-}
 
 extern "C" Rust::Status nat_rust_raise_errno_code(Env *env, int code, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status { env->raise_errno(code); }, native_exception, payload);
@@ -261,19 +185,6 @@ enum class KernelObjectOperation : uint8_t {
 };
 
 extern "C" Rust::Status nat_rust_kernel_object_operation(Env *, KernelObjectOperation, uint64_t, const Args *, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_initialize_copy_class_error(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status { env->raise("TypeError", "initialize_copy should take same class object"); }, native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_singleton_method_body_error(Env *env, uint64_t source, bool supplied, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        if (supplied)
-            env->raise("TypeError", "wrong argument type {} (expected Proc/Method/UnboundMethod)", nat_llvm_unpack(source).klass()->inspected(env));
-        env->raise("ArgumentError", "called without a block");
-    },
-        native_exception, payload);
-}
 
 extern "C" Rust::Status nat_rust_install_singleton_method(Env *env, uint64_t receiver, uint64_t name, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
@@ -368,10 +279,6 @@ extern "C" Rust::Status nat_rust_stop_iteration_result(Env *env, uint64_t except
 
 extern "C" Rust::Status nat_rust_kernel_loop(Env *, uint64_t receiver, Block *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_kernel_tap(Env *, uint64_t receiver, Block *, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_tap_missing_block(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status { env->raise("LocalJumpError", "no block given (yield)"); }, native_exception, payload);
-}
 
 extern "C" Rust::Status nat_rust_take_send_name(Env *env, Args *args, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {

@@ -3454,7 +3454,7 @@ crate::rust_method::rust_method!(nat_rust_array_sum, |env, array, args, _, block
 crate::rust_method::rust_method!(nat_rust_array_to_h, |env, array, args, _, block, ne| call_enumerable(env, array, c"to_h", args.frame(), block, ne));
 crate::rust_method::rust_method!(nat_rust_array_zip, |env, array, args, _, block, ne| call_enumerable(env, array, c"zip", args.frame(), block, ne));
 
-pub(crate) unsafe fn array_initialize_size_error(env: *mut c_void, negative: bool, native_exception: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn array_initialize_size_error(env: *mut c_void, negative: bool, native_exception: *mut c_void, payload: *mut u64) -> Status {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"ArgumentError", &[Part::Text(if negative { b"negative array size" } else { b"array size too big" })], native_exception);
     unsafe { crate::write_value_outcome(outcome, payload) }
@@ -3466,37 +3466,37 @@ pub(crate) unsafe fn array_values_range_error(env: *mut c_void, args: *const c_v
     unsafe { crate::write_value_outcome(outcome, payload) }
 }
 
-pub(crate) unsafe fn array_fill_range_error(env: *mut c_void, range: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn array_fill_range_error(env: *mut c_void, range: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"RangeError", &[Part::Inspect(range), Part::Text(b" out of range")], native_exception);
     unsafe { crate::write_value_outcome(outcome, payload) }
 }
 
-pub(crate) unsafe fn array_join_recursive(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn array_join_recursive(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"ArgumentError", &[Part::Text(b"recursive array join")], native_exception);
     unsafe { crate::write_value_outcome(outcome, payload) }
 }
 
-pub(crate) unsafe fn array_fetch_error(env: *mut c_void, index: i64, size: usize, native_exception: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn array_fetch_error(env: *mut c_void, index: i64, size: usize, native_exception: *mut c_void, payload: *mut u64) -> Status {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"IndexError", &[Part::Text(b"index "), Part::Integer(index), Part::Text(b" outside of array bounds: "), Part::Integer((size as i64).wrapping_neg()), Part::Text(b"..."), Part::Integer(size as i64)], native_exception);
     unsafe { crate::write_value_outcome(outcome, payload) }
 }
 
-pub(crate) unsafe fn array_extreme_count_error(env: *mut c_void, count: i64, native_exception: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn array_extreme_count_error(env: *mut c_void, count: i64, native_exception: *mut c_void, payload: *mut u64) -> Status {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"ArgumentError", &[Part::Text(b"negative size ("), Part::Integer(count), Part::Text(b")")], native_exception);
     unsafe { crate::write_value_outcome(outcome, payload) }
 }
 
-pub(crate) unsafe fn array_product_size_error(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn array_product_size_error(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"RangeError", &[Part::Text(b"too big to product")], native_exception);
     unsafe { crate::write_value_outcome(outcome, payload) }
 }
 
-pub(crate) unsafe fn array_flatten_recursive_error(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn array_flatten_recursive_error(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"ArgumentError", &[Part::Text(b"tried to flatten recursive array")], native_exception);
     unsafe { crate::write_value_outcome(outcome, payload) }

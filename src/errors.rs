@@ -15,6 +15,9 @@ pub(crate) enum Part<'a> {
     Display(Value),
     /// The name of the value's class, or "nil" for nil.
     ClassOf(Value),
+    /// The value's `inspect` for nil, true, and false, and otherwise the
+    /// name of its class.
+    Describe(Value),
     Integer(i64),
 }
 
@@ -32,11 +35,27 @@ pub(crate) fn message(env: *mut c_void, parts: &[Part], native_exception: *mut c
                 let class = send_with_arguments(env, *value, c"class", &[], native_exception)?;
                 send_with_arguments(env, class, c"inspect", &[], native_exception)?
             }
+            Part::Describe(value) if value.is_nil() || value.is_boolean() => {
+                send_with_arguments(env, *value, c"inspect", &[], native_exception)?
+            }
+            Part::Describe(value) => {
+                let class = send_with_arguments(env, *value, c"class", &[], native_exception)?;
+                send_with_arguments(env, class, c"inspect", &[], native_exception)?
+            }
             Part::Integer(number) => send_with_arguments(env, Value::from_fixnum(*number), c"to_s", &[], native_exception)?,
         };
         send_with_arguments(env, message, c"<<", &[piece], native_exception)?;
     }
     Ok(message)
+}
+
+/// Raises a NameError for `name`.
+pub(crate) fn raise_name_error<T>(env: *mut c_void, name: Value, parts: &[Part], native_exception: *mut c_void) -> RubyResult<T> {
+    let message = message(env, parts, native_exception)?;
+    let class = crate::top_level_constant(env, c"NameError", native_exception)?;
+    let exception = send_with_arguments(env, class, c"new", &[message, name], native_exception)?;
+    unsafe { crate::env::raise_prepared(env, exception.to_bits(), native_exception) }?;
+    Err(RubyExit::Exception(exception.to_bits()))
 }
 
 /// Raises the exception class at `path`, a constant path from Object such

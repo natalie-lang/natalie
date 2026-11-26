@@ -125,22 +125,6 @@ extern "C" Rust::Status nat_rust_run_allocation_hook(Env *env, void *hook, uint6
         native_exception, payload);
 }
 
-enum class AllocationError : uint32_t {
-    Undefined,
-    Singleton,
-};
-
-extern "C" Rust::Status nat_rust_allocation_error(Env *env, uint64_t klass_bits, AllocationError error, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        if (error == AllocationError::Singleton)
-            env->raise("TypeError", "can't create instance of singleton class");
-
-        auto *klass = nat_llvm_unpack(klass_bits).as_class();
-        env->raise("TypeError", "allocator undefined for {}", klass->inspect_module());
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_invoke_initialize(Env *env, uint64_t object, Args *args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         Rust::CheckedExit exit;
@@ -198,13 +182,6 @@ void Object::set_singleton_class(ClassObject *klass) {
     klass->set_is_singleton(true);
     klass->set_attached_object(this);
     m_data.singleton_class = klass;
-}
-
-extern "C" Rust::Status nat_rust_singleton_unsupported(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("TypeError", "can't define singleton");
-    },
-        native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_prepare_singleton_name(Env *env, uint64_t receiver, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -408,27 +385,6 @@ extern "C" Rust::Status nat_rust_type_definition_superclass(Env *env, uint64_t v
     return nat_llvm_unpack(value).as_class()->superclass_checked(env, native_exception, payload);
 }
 
-enum class DefinitionError : uint32_t {
-    ExpectedClass,
-    ExpectedModule,
-    SuperclassMismatch,
-};
-
-extern "C" Rust::Status nat_rust_type_definition_error(Env *env, SymbolObject *name, uint64_t value, DefinitionError error, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        switch (error) {
-        case DefinitionError::ExpectedClass:
-            env->raise("TypeError", "{} is not a class", name->string());
-        case DefinitionError::ExpectedModule:
-            env->raise("TypeError", "{} is not a module", name->string());
-        case DefinitionError::SuperclassMismatch:
-            env->raise("TypeError", "superclass mismatch for class {}", nat_llvm_unpack(value).as_class()->inspect_module());
-        }
-        NAT_UNREACHABLE();
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_create_type_definition(Env *env, uint64_t ns, SymbolObject *name, uint64_t superclass, bool is_module, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         auto *type = is_module
@@ -475,13 +431,6 @@ Value Object::ivar_get(Env *env, Value self, SymbolObject *name) {
 Value Object::ivar_set(Env *env, Value self, SymbolObject *name, Value val) {
     self.assert_not_frozen(env);
     return self->ivar_set(env, name, val);
-}
-
-extern "C" Rust::Status nat_rust_raise_missing_ivar(Env *env, SymbolObject *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("NameError", "instance variable {} not defined", name->string());
-    },
-        native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_access_ivar(Env *env, Object *receiver, SymbolObject *name, uint64_t bits, Rust::IvarOperation operation, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -568,13 +517,6 @@ Optional<Value> Object::cvar_get_maybe(Env *env, SymbolObject *name) {
 
 Value Object::cvar_set(Env *env, SymbolObject *name, Value val) {
     return klass()->cvar_set(env, name, val);
-}
-
-extern "C" Rust::Status nat_rust_alias_unsupported(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("TypeError", "no klass to make alias");
-    },
-        native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_method_alias(Env *, uint64_t receiver, uint64_t main_class, bool supported, bool module_body, SymbolObject *, SymbolObject *, std::exception_ptr *, uint64_t *) noexcept;
@@ -867,13 +809,6 @@ extern "C" const CopyCell *nat_rust_native_cell_copiers(size_t *count) noexcept 
     return native_cell_copiers.data();
 }
 
-extern "C" Rust::Status nat_rust_unsupported_copy(Env *env, uint64_t source, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("TypeError", "can't copy {}", nat_llvm_unpack(source).klass()->inspect_module());
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_copy_instance_variables(uint64_t source, uint64_t copy, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         nat_llvm_unpack(copy)->copy_instance_variables(nat_llvm_unpack(source));
@@ -899,16 +834,6 @@ Value Object::duplicate(Env *env) const {
     uint64_t payload = 0;
     auto status = nat_rust_duplicate_object_cell(env, nat_llvm_pack(const_cast<Object *>(this)), &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-extern "C" Rust::Status nat_rust_clone_argument_error(Env *env, uint64_t value, bool unfreeze, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        auto *klass = nat_llvm_unpack(value).klass();
-        if (unfreeze)
-            env->raise("ArgumentError", "can't unfreeze {}", klass->inspect_module());
-        env->raise("ArgumentError", "unexpected value for freeze: {}", klass->inspect_module());
-    },
-        native_exception, payload);
 }
 
 extern "C" void nat_rust_attach_cloned_singleton(uint64_t copy, uint64_t singleton) noexcept {

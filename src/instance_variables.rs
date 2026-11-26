@@ -24,9 +24,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_raise_missing_ivar(
-        env: *mut c_void, name: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_access_ivar(
         env: *mut c_void,
         receiver: *mut c_void,
@@ -442,7 +439,7 @@ pub(crate) unsafe extern "C" fn nat_rust_access_ivar_table(
                 Ok(removed)
             } else {
                 let mut detail = 0;
-                let status = unsafe { nat_rust_raise_missing_ivar(env, name, native_exception, &mut detail) };
+                let status = unsafe { raise_missing_ivar(env, name, native_exception, &mut detail) };
                 read_value_outcome(status, detail)
             }
         }
@@ -471,4 +468,13 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_ivars(
         }
     }
     Status::Ok
+}
+
+unsafe fn raise_missing_ivar(env: *mut c_void, name: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::Part;
+    let outcome = {
+        let name = Value::from_bits(name as u64);
+        crate::errors::raise_name_error(env, name, &[Part::Text(b"instance variable "), Part::Display(name), Part::Text(b" not defined")], native_exception)
+    };
+    unsafe { crate::write_value_outcome(outcome, payload) }
 }

@@ -17,13 +17,6 @@ use crate::{
 use core::{ffi::{c_int, c_void, CStr}, ptr};
 
 extern "C" {
-    fn nat_rust_singleton_method_body_error(
-        env: *mut c_void,
-        source: Value,
-        supplied: bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_install_singleton_method(
         env: *mut c_void,
         receiver: Value,
@@ -70,11 +63,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_tap_missing_block(
-        env: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
 }
 
 /// # Safety
@@ -101,7 +89,7 @@ pub(crate) unsafe extern "C" fn nat_rust_define_singleton_method(
                 MethodBodyKind::Method => (body, true),
                 MethodBodyKind::Invalid => {
                     let status = unsafe {
-                        nat_rust_singleton_method_body_error(
+                        singleton_method_body_error(
                             env, source, true, native_exception, &mut result,
                         )
                     };
@@ -110,7 +98,7 @@ pub(crate) unsafe extern "C" fn nat_rust_define_singleton_method(
             }
         } else if block.is_null() {
             let status = unsafe {
-                nat_rust_singleton_method_body_error(
+                singleton_method_body_error(
                     env, source, false, native_exception, &mut result,
                 )
             };
@@ -357,7 +345,7 @@ pub(crate) unsafe extern "C" fn nat_rust_kernel_tap(
     payload: *mut u64,
 ) -> Status {
     if block.is_null() {
-        return unsafe { nat_rust_tap_missing_block(env, native_exception, payload) };
+        return unsafe { tap_missing_block(env, native_exception, payload) };
     }
     let mut block = unsafe { Block::new(env, block, native_exception) };
     unsafe { write_value_outcome(tap(&mut block, receiver), payload) }
@@ -365,7 +353,6 @@ pub(crate) unsafe extern "C" fn nat_rust_kernel_tap(
 
 
 // Keep these tags in sync with kernel_module.cpp.
-#[repr(u8)]
 enum ComplexConversionError {
     NilArgument,
     NonReal,
@@ -378,17 +365,13 @@ extern "C" {
     fn nat_rust_is_numeric_instance(
         env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_complex_conversion_error(
-        env: *mut c_void, error: ComplexConversionError, input: Value, converted: Value,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 fn complex_conversion_error(
     env: *mut c_void, error: ComplexConversionError, input: Value, converted: Value, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
     let mut detail = 0;
-    let status = unsafe { nat_rust_complex_conversion_error(env, error, input, converted, native_exception, &mut detail) };
+    let status = unsafe { complex_conversion_error_status(env, error, input, converted, native_exception, &mut detail) };
     read_value_outcome(status, detail)
 }
 
@@ -557,7 +540,6 @@ unsafe extern "C" fn nat_rust_kernel_complex(
 }
 
 // Keep these tags in sync with kernel_module.cpp.
-#[repr(u8)]
 enum RationalConversionError {
     NilArgument,
     NotInteger,
@@ -566,10 +548,6 @@ enum RationalConversionError {
 }
 
 extern "C" {
-    fn nat_rust_rational_conversion_error(
-        env: *mut c_void, error: RationalConversionError, input: Value, converted: Value,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 fn rational_conversion_error(
@@ -580,7 +558,7 @@ fn rational_conversion_error(
         return Ok(Value::NIL);
     }
     let mut detail = 0;
-    let status = unsafe { nat_rust_rational_conversion_error(env, error, input, converted, native_exception, &mut detail) };
+    let status = unsafe { rational_conversion_error_status(env, error, input, converted, native_exception, &mut detail) };
     read_value_outcome(status, detail)
 }
 
@@ -699,10 +677,6 @@ unsafe extern "C" fn nat_rust_kernel_rational(
 }
 
 extern "C" {
-    fn nat_rust_float_conversion_error(
-        env: *mut c_void, input: Value, converted: Value, invalid_result: bool,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 pub(crate) fn kernel_float(
@@ -733,7 +707,7 @@ pub(crate) fn kernel_float(
         Ok(result) if raise => {
             let mut detail = 0;
             let status = unsafe {
-                nat_rust_float_conversion_error(
+                float_conversion_error(
                     env, input, result.unwrap_or(Value::NIL), result.is_some(), native_exception, &mut detail,
                 )
             };
@@ -1110,7 +1084,6 @@ unsafe fn kernel_extend(env: *mut c_void, receiver: Value, args: *const c_void, 
 }
 
 extern "C" {
-    fn nat_rust_initialize_copy_class_error(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
 
 fn kernel_initialize_copy(env: *mut c_void, receiver: Value, source: Value, native_exception: *mut c_void) -> RubyResult<Value> {
@@ -1120,7 +1093,7 @@ fn kernel_initialize_copy(env: *mut c_void, receiver: Value, source: Value, nati
     assert_not_frozen(env, receiver, native_exception)?;
     if unsafe { nat_rust_value_class(receiver) != nat_rust_value_class(source) } {
         let mut detail = 0;
-        let status = unsafe { nat_rust_initialize_copy_class_error(env, native_exception, &mut detail) };
+        let status = unsafe { initialize_copy_class_error(env, native_exception, &mut detail) };
         return read_value_outcome(status, detail);
     }
     Ok(receiver)
@@ -1665,3 +1638,78 @@ crate::rust_method::rust_method!(nat_rust_kernel_binding, |env, _, _, _, _, ne| 
     let status = unsafe { nat_rust_binding_create(env, ne, &mut detail) };
     read_value_outcome(status, detail)
 });
+
+unsafe fn complex_conversion_error_status(env: *mut c_void, error: ComplexConversionError, input: Value, converted: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = match error {
+        ComplexConversionError::NilArgument => raise(env, c"TypeError", &[Part::Text(b"can't convert nil into Complex")], native_exception),
+        ComplexConversionError::NonReal => raise(env, c"TypeError", &[Part::Text(b"not a real")], native_exception),
+        ComplexConversionError::NoConversion => {
+            raise(env, c"TypeError", &[Part::Text(b"can't convert "), Part::Describe(input), Part::Text(b" into Complex")], native_exception)
+        }
+        ComplexConversionError::InvalidConversion => {
+            let parts = [
+                Part::Text(b"can't convert "), Part::ClassOf(input), Part::Text(b" to Complex ("), Part::ClassOf(input),
+                Part::Text(b"#to_c gives "), Part::ClassOf(converted), Part::Text(b")"),
+            ];
+            raise(env, c"TypeError", &parts, native_exception)
+        }
+    };
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+unsafe fn rational_conversion_error_status(env: *mut c_void, error: RationalConversionError, input: Value, converted: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = match error {
+        RationalConversionError::NilArgument => raise(env, c"TypeError", &[Part::Text(b"can't convert nil into Rational")], native_exception),
+        RationalConversionError::NotInteger => raise(env, c"TypeError", &[Part::Text(b"not an integer")], native_exception),
+        RationalConversionError::NoConversion => {
+            raise(env, c"TypeError", &[Part::Text(b"can't convert "), Part::Describe(input), Part::Text(b" into Rational")], native_exception)
+        }
+        RationalConversionError::InvalidConversion => {
+            let parts = [
+                Part::Text(b"can't convert "), Part::ClassOf(input), Part::Text(b" to Rational ("), Part::ClassOf(input),
+                Part::Text(b"#to_r gives "), Part::ClassOf(converted), Part::Text(b")"),
+            ];
+            raise(env, c"TypeError", &parts, native_exception)
+        }
+    };
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+unsafe fn float_conversion_error(env: *mut c_void, input: Value, converted: Value, invalid_result: bool, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = if invalid_result {
+        let parts = [
+            Part::Text(b"can't convert "), Part::ClassOf(input), Part::Text(b" to Float ("), Part::ClassOf(input),
+            Part::Text(b"#to_f gives "), Part::ClassOf(converted), Part::Text(b")"),
+        ];
+        raise(env, c"TypeError", &parts, native_exception)
+    } else {
+        raise(env, c"TypeError", &[Part::Text(b"can't convert "), Part::Describe(input), Part::Text(b" into Float")], native_exception)
+    };
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+unsafe fn initialize_copy_class_error(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = raise(env, c"TypeError", &[Part::Text(b"initialize_copy should take same class object")], native_exception);
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+unsafe fn singleton_method_body_error(env: *mut c_void, source: Value, supplied: bool, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = if supplied {
+        let parts = [Part::Text(b"wrong argument type "), Part::ClassOf(source), Part::Text(b" (expected Proc/Method/UnboundMethod)")];
+        raise(env, c"TypeError", &parts, native_exception)
+    } else {
+        raise(env, c"ArgumentError", &[Part::Text(b"called without a block")], native_exception)
+    };
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+unsafe fn tap_missing_block(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = raise(env, c"LocalJumpError", &[Part::Text(b"no block given (yield)")], native_exception);
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}

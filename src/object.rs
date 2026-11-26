@@ -245,31 +245,18 @@ enum AllocationMode {
     Allocate,
 }
 
-#[repr(u32)]
 enum AllocationError {
     Undefined,
     Singleton,
 }
 
 extern "C" {
-    fn nat_rust_alias_unsupported(
-        env: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_instance_eval_slot() -> *mut *mut InstanceEvalScope;
     fn nat_rust_native_cell_allocators(count: *mut usize) -> *const NativeCellAllocator;
     fn nat_rust_run_allocation_hook(
         env: *mut c_void,
         hook: *mut c_void,
         object: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_allocation_error(
-        env: *mut c_void,
-        klass: Value,
-        error: AllocationError,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -285,17 +272,11 @@ extern "C" {
     fn nat_rust_builtin_class(builtin: BuiltinClass) -> *mut c_void;
     fn nat_rust_ancestor_contains_locked(root: *mut c_void, sought: *mut c_void) -> bool;
     fn nat_rust_native_cell_copiers(count: *mut usize) -> *const Option<CopyCell>;
-    fn nat_rust_unsupported_copy(
-        env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_copy_instance_variables(
         source: Value, copy: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_invoke_initialize_dup(
         env: *mut c_void, source: Value, copy: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_clone_argument_error(
-        env: *mut c_void, value: Value, unfreeze: bool, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_attach_cloned_singleton(copy: Value, singleton: Value);
     pub(crate) fn nat_rust_freeze_value(value: Value);
@@ -321,25 +302,12 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_type_definition_error(
-        env: *mut c_void,
-        name: *mut c_void,
-        value: Value,
-        error: DefinitionError,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_create_type_definition(
         env: *mut c_void,
         namespace: Value,
         name: *mut c_void,
         superclass: Value,
         is_module: bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_singleton_unsupported(
-        env: *mut c_void,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -377,7 +345,7 @@ pub(crate) unsafe extern "C" fn nat_rust_method_alias(
     payload: *mut u64,
 ) -> Status {
     if !supported {
-        return unsafe { nat_rust_alias_unsupported(env, native_exception, payload) };
+        return unsafe { alias_unsupported(env, native_exception, payload) };
     }
     let outcome = (|| {
         let owner = if !main_class.is_nil() {
@@ -559,7 +527,7 @@ pub(crate) unsafe fn singleton_class(
     let mut result = 0;
     let parent_hint = match unsafe { lookup_singleton(receiver) } {
         SingletonLookup::Unsupported => {
-            let status = unsafe { nat_rust_singleton_unsupported(env, native_exception, &mut result) };
+            let status = unsafe { singleton_unsupported(env, native_exception, &mut result) };
             return read_value_outcome(status, result);
         }
         SingletonLookup::Existing(existing) => return Ok(existing),
@@ -623,7 +591,6 @@ enum DefinitionKind {
     Module,
 }
 
-#[repr(u32)]
 enum DefinitionError {
     ExpectedClass,
     ExpectedModule,
@@ -682,7 +649,7 @@ pub(crate) unsafe extern "C" fn nat_rust_define_type(
             return Ok(value);
         };
         let status = unsafe {
-            nat_rust_type_definition_error(env, name, value, error, native_exception, &mut result)
+            type_definition_error(env, name, value, error, native_exception, &mut result)
         };
         read_value_outcome(status, result)
     })();
@@ -720,7 +687,7 @@ unsafe fn allocate_instance(
     } else {
         AllocationError::Undefined
     };
-    let status = unsafe { nat_rust_allocation_error(env, klass, error, native_exception, &mut result) };
+    let status = unsafe { allocation_error(env, klass, error, native_exception, &mut result) };
     read_value_outcome(status, result)
 }
 
@@ -747,7 +714,7 @@ unsafe fn copy_object_cell(
     let status = if let Some(copier) = copier {
         unsafe { copier(env, source, native_exception, &mut detail) }
     } else {
-        unsafe { nat_rust_unsupported_copy(env, source, native_exception, &mut detail) }
+        unsafe { unsupported_copy(env, source, native_exception, &mut detail) }
     };
     read_value_outcome(status, detail)
 }
@@ -836,7 +803,7 @@ pub(crate) unsafe fn clone_object(
     let mut detail = 0;
     if !freeze.is_nil() && !freeze.is_boolean() {
         let status = unsafe {
-            nat_rust_clone_argument_error(env, freeze, false, native_exception, &mut detail)
+            clone_argument_error(env, freeze, false, native_exception, &mut detail)
         };
         return read_value_outcome(status, detail);
     }
@@ -847,7 +814,7 @@ pub(crate) unsafe fn clone_object(
             return Ok(source);
         }
         let status = unsafe {
-            nat_rust_clone_argument_error(env, source, true, native_exception, &mut detail)
+            clone_argument_error(env, source, true, native_exception, &mut detail)
         };
         return read_value_outcome(status, detail);
     }
@@ -994,4 +961,56 @@ pub(crate) fn existing_singleton_class(value: Value) -> Option<Value> {
     }
     let singleton = existing_singleton(value, data);
     if singleton.is_null() { None } else { Some(Value::from_bits(singleton as u64)) }
+}
+
+unsafe fn allocation_error(env: *mut c_void, klass: Value, error: AllocationError, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = match error {
+        AllocationError::Singleton => raise(env, c"TypeError", &[Part::Text(b"can't create instance of singleton class")], native_exception),
+        AllocationError::Undefined => raise(env, c"TypeError", &[Part::Text(b"allocator undefined for "), Part::Display(klass)], native_exception),
+    };
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+unsafe fn singleton_unsupported(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = raise(env, c"TypeError", &[Part::Text(b"can't define singleton")], native_exception);
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+unsafe fn type_definition_error(env: *mut c_void, name: *mut c_void, value: Value, error: DefinitionError, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = {
+        let name = Value::from_bits(name as u64);
+        match error {
+            DefinitionError::ExpectedClass => raise(env, c"TypeError", &[Part::Display(name), Part::Text(b" is not a class")], native_exception),
+            DefinitionError::ExpectedModule => raise(env, c"TypeError", &[Part::Display(name), Part::Text(b" is not a module")], native_exception),
+            DefinitionError::SuperclassMismatch => {
+                raise(env, c"TypeError", &[Part::Text(b"superclass mismatch for class "), Part::Display(value)], native_exception)
+            }
+        }
+    };
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+unsafe fn alias_unsupported(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = raise(env, c"TypeError", &[Part::Text(b"no klass to make alias")], native_exception);
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+unsafe fn unsupported_copy(env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = raise(env, c"TypeError", &[Part::Text(b"can't copy "), Part::ClassOf(source)], native_exception);
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+unsafe fn clone_argument_error(env: *mut c_void, value: Value, unfreeze: bool, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = if unfreeze {
+        raise(env, c"ArgumentError", &[Part::Text(b"can't unfreeze "), Part::ClassOf(value)], native_exception)
+    } else {
+        raise(env, c"ArgumentError", &[Part::Text(b"unexpected value for freeze: "), Part::ClassOf(value)], native_exception)
+    };
+    unsafe { crate::write_value_outcome(outcome, payload) }
 }
