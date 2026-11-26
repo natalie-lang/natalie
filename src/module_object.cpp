@@ -745,32 +745,6 @@ extern "C" Rust::Status nat_rust_reflect_cvar_locked(Env *env, uint64_t receiver
 
 extern "C" Rust::Status nat_rust_reflect_class_variable(Env *, uint64_t receiver, uint64_t name, uint64_t value, ClassVariableOperation, std::exception_ptr *, uint64_t *) noexcept;
 
-static Rust::Status reflect_class_variable(Env *env, Value self, Args &args, ClassVariableOperation operation, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        auto writes_value = operation == ClassVariableOperation::Set;
-        args.ensure_argc_is(env, writes_value ? 2 : 1);
-        auto value = writes_value ? args[1] : Value::nil();
-        return nat_rust_reflect_class_variable(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), nat_llvm_pack(value), operation, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status ModuleObject::class_variable_defined_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return reflect_class_variable(env, self, args, ClassVariableOperation::Defined, native_exception, payload);
-}
-
-Rust::Status ModuleObject::class_variable_get_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return reflect_class_variable(env, self, args, ClassVariableOperation::Get, native_exception, payload);
-}
-
-Rust::Status ModuleObject::class_variable_set_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return reflect_class_variable(env, self, args, ClassVariableOperation::Set, native_exception, payload);
-}
-
-Rust::Status ModuleObject::remove_class_variable_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return reflect_class_variable(env, self, args, ClassVariableOperation::Remove, native_exception, payload);
-}
-
 ArrayObject *ModuleObject::class_variables(Optional<Value> inherit) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
@@ -1444,34 +1418,10 @@ extern "C" Rust::Status nat_rust_method_args_array(const Args *args, std::except
     return Rust::capture([&] { return nat_llvm_pack(args->to_array()); }, native_exception, payload);
 }
 
-static Rust::Status change_method_visibility_checked(Env *env, Value receiver, const Args &args, MethodVisibility visibility, bool class_method, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return nat_rust_module_set_method_visibility(env, nat_llvm_pack(receiver), &args, args.size(), static_cast<uint32_t>(visibility), class_method, native_exception, payload);
-}
-
-Rust::Status ModuleObject::private_method_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return change_method_visibility_checked(env, self, args, MethodVisibility::Private, false, native_exception, payload);
-}
-
-Rust::Status ModuleObject::protected_method_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return change_method_visibility_checked(env, self, args, MethodVisibility::Protected, false, native_exception, payload);
-}
-
-Rust::Status ModuleObject::public_method_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return change_method_visibility_checked(env, self, args, MethodVisibility::Public, false, native_exception, payload);
-}
-
-Rust::Status ModuleObject::private_class_method_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return change_method_visibility_checked(env, self, args, MethodVisibility::Private, true, native_exception, payload);
-}
-
-Rust::Status ModuleObject::public_class_method_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return change_method_visibility_checked(env, self, args, MethodVisibility::Public, true, native_exception, payload);
-}
-
 Value ModuleObject::change_method_visibility(Env *env, Args &args, MethodVisibility visibility, bool class_method) {
     std::exception_ptr native_exception;
     uint64_t payload = NIL_VALUE;
-    auto status = change_method_visibility_checked(env, this, args, visibility, class_method, &native_exception, &payload);
+    auto status = nat_rust_module_set_method_visibility(env, nat_llvm_pack(this), &args, args.size(), static_cast<uint32_t>(visibility), class_method, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
@@ -1612,26 +1562,6 @@ extern "C" Rust::Status nat_rust_apply_constant_mutation_locked(Env *env, uint64
 
 extern "C" Rust::Status nat_rust_mutate_constants(Env *, uint64_t owner, const Args *, size_t, ConstantMutation, std::exception_ptr *, uint64_t *) noexcept;
 
-Rust::Status ModuleObject::deprecate_constant_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return nat_rust_mutate_constants(env, nat_llvm_pack(self), &args, args.size(), ConstantMutation::Deprecate, native_exception, payload);
-}
-
-Rust::Status ModuleObject::private_constant_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return nat_rust_mutate_constants(env, nat_llvm_pack(self), &args, args.size(), ConstantMutation::Private, native_exception, payload);
-}
-
-Rust::Status ModuleObject::public_constant_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return nat_rust_mutate_constants(env, nat_llvm_pack(self), &args, args.size(), ConstantMutation::Public, native_exception, payload);
-}
-
-Rust::Status ModuleObject::remove_const_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 1);
-        return nat_rust_mutate_constants(env, nat_llvm_pack(self), &args, args.size(), ConstantMutation::Remove, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
 Value ModuleObject::alias_method(Env *env, Value new_name_value, Value old_name_value) {
     auto new_name = new_name_value.to_symbol(env, Value::Conversion::NullAllowed);
     if (!new_name) {
@@ -1660,25 +1590,17 @@ Rust::Status ModuleObject::undefine_method_checked(Env *env, Value name, std::ex
     return nat_rust_module_undefine_method(env, nat_llvm_pack(this), nat_llvm_pack(name), native_exception, payload);
 }
 
-Rust::Status ModuleObject::remove_method_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return nat_rust_module_mutate_methods(env, nat_llvm_pack(self), &args, args.size(), true, native_exception, payload);
-}
-
-Rust::Status ModuleObject::undef_method_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return nat_rust_module_mutate_methods(env, nat_llvm_pack(self), &args, args.size(), false, native_exception, payload);
-}
-
 Value ModuleObject::remove_method(Env *env, Args &&args) {
     std::exception_ptr native_exception;
     uint64_t payload = NIL_VALUE;
-    auto status = remove_method_checked(env, this, std::move(args), nullptr, &native_exception, &payload);
+    auto status = nat_rust_module_mutate_methods(env, nat_llvm_pack(this), &args, args.size(), true, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value ModuleObject::undef_method(Env *env, Args &&args) {
     std::exception_ptr native_exception;
     uint64_t payload = NIL_VALUE;
-    auto status = undef_method_checked(env, this, std::move(args), nullptr, &native_exception, &payload);
+    auto status = nat_rust_module_mutate_methods(env, nat_llvm_pack(this), &args, args.size(), false, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 

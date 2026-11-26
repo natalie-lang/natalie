@@ -120,7 +120,6 @@ public:
     static Rust::Status const_set_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     void remove_const(SymbolObject *);
-    static Rust::Status remove_const_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value constants(Env *, Optional<Value>) const;
     Value const_missing(Env *, Value);
 
@@ -160,11 +159,7 @@ public:
     // For a singleton class of a class/module, returns the attached object so
     // class variables track the lexical scope rather than landing on the singleton.
     ModuleObject *cvar_scope_target();
-    static Rust::Status class_variable_defined_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status class_variable_get_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status class_variable_set_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     ArrayObject *class_variables(Optional<Value> = {});
-    static Rust::Status remove_class_variable_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     Value define_method(Env *, Value, Optional<Value>, Block *);
     static Rust::Status define_method_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
@@ -216,26 +211,15 @@ public:
     Value public_method(Env *, Args &&);
     Value private_class_method(Env *, Args &&);
     Value public_class_method(Env *, Args &&);
-    static Rust::Status private_method_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status protected_method_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status public_method_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status private_class_method_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status public_class_method_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     void set_method_visibility(Env *, SymbolObject *, MethodVisibility);
     Value module_function(Env *, Args &&) override;
     static Rust::Status module_function_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-
-    static Rust::Status deprecate_constant_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status private_constant_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status public_constant_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     static Rust::Status const_defined_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value alias_method(Env *, Value, Value);
     static Rust::Status alias_method_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value remove_method(Env *, Args &&);
     Value undef_method(Env *, Args &&);
-    static Rust::Status remove_method_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status undef_method_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value ruby2_keywords(Env *, Value);
 
     bool eqeqeq(Env *env, Value other) {

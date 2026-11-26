@@ -1836,3 +1836,55 @@ pub(crate) unsafe extern "C" fn nat_rust_find_method(
     }
     false
 }
+
+fn module_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = call(&mut detail);
+    read_value_outcome(status, detail)
+}
+
+fn class_variable_method(
+    env: *mut c_void, module: Value, args: &crate::rust_method::MethodArgs, operation: ClassVariableOperation, ne: *mut c_void,
+) -> RubyResult<Value> {
+    let value = if args.len() > 1 { args.get(1) } else { Value::NIL };
+    module_outcome(|payload| unsafe { nat_rust_reflect_class_variable(env, module, args.get(0), value, operation, ne, payload) })
+}
+
+fn visibility_method(
+    env: *mut c_void, module: Value, args: &crate::rust_method::MethodArgs, visibility: u32, class_method: bool, ne: *mut c_void,
+) -> RubyResult<Value> {
+    module_outcome(|payload| unsafe {
+        nat_rust_module_set_method_visibility(env, module, args.frame(), args.len(), visibility, class_method, ne, payload)
+    })
+}
+
+fn constant_mutation(
+    env: *mut c_void, module: Value, args: &crate::rust_method::MethodArgs, mutation: crate::constant::ConstantMutation, ne: *mut c_void,
+) -> RubyResult<Value> {
+    module_outcome(|payload| unsafe { crate::constant::nat_rust_mutate_constants(env, module, args.frame(), args.len(), mutation, ne, payload) })
+}
+
+// MethodVisibility in native code: private, protected, public.
+const PRIVATE: u32 = 0;
+const PROTECTED: u32 = 1;
+const PUBLIC: u32 = 2;
+
+crate::rust_method::rust_method!(nat_rust_module_cvar_defined_p, |env, m, args, _, _, ne| class_variable_method(env, m, &args, ClassVariableOperation::Defined, ne));
+crate::rust_method::rust_method!(nat_rust_module_cvar_get, |env, m, args, _, _, ne| class_variable_method(env, m, &args, ClassVariableOperation::Get, ne));
+crate::rust_method::rust_method!(nat_rust_module_cvar_set, |env, m, args, _, _, ne| class_variable_method(env, m, &args, ClassVariableOperation::Set, ne));
+crate::rust_method::rust_method!(nat_rust_module_remove_cvar, |env, m, args, _, _, ne| class_variable_method(env, m, &args, ClassVariableOperation::Remove, ne));
+crate::rust_method::rust_method!(nat_rust_module_private, |env, m, args, _, _, ne| visibility_method(env, m, &args, PRIVATE, false, ne));
+crate::rust_method::rust_method!(nat_rust_module_protected, |env, m, args, _, _, ne| visibility_method(env, m, &args, PROTECTED, false, ne));
+crate::rust_method::rust_method!(nat_rust_module_public, |env, m, args, _, _, ne| visibility_method(env, m, &args, PUBLIC, false, ne));
+crate::rust_method::rust_method!(nat_rust_module_private_class_method, |env, m, args, _, _, ne| visibility_method(env, m, &args, PRIVATE, true, ne));
+crate::rust_method::rust_method!(nat_rust_module_public_class_method, |env, m, args, _, _, ne| visibility_method(env, m, &args, PUBLIC, true, ne));
+crate::rust_method::rust_method!(nat_rust_module_deprecate_constant, |env, m, args, _, _, ne| constant_mutation(env, m, &args, crate::constant::ConstantMutation::Deprecate, ne));
+crate::rust_method::rust_method!(nat_rust_module_private_constant, |env, m, args, _, _, ne| constant_mutation(env, m, &args, crate::constant::ConstantMutation::Private, ne));
+crate::rust_method::rust_method!(nat_rust_module_public_constant, |env, m, args, _, _, ne| constant_mutation(env, m, &args, crate::constant::ConstantMutation::Public, ne));
+crate::rust_method::rust_method!(nat_rust_module_remove_const, |env, m, args, _, _, ne| constant_mutation(env, m, &args, crate::constant::ConstantMutation::Remove, ne));
+crate::rust_method::rust_method!(nat_rust_module_remove_method, |env, m, args, _, _, ne| {
+    module_outcome(|payload| unsafe { nat_rust_module_mutate_methods(env, m, args.frame(), args.len(), true, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_module_undef_method, |env, m, args, _, _, ne| {
+    module_outcome(|payload| unsafe { nat_rust_module_mutate_methods(env, m, args.frame(), args.len(), false, ne, payload) })
+});
