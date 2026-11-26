@@ -42,7 +42,6 @@ extern "C" {
     fn nat_rust_string_length(string: *mut c_void) -> usize;
     fn nat_rust_env_errno(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_home_directory(user: *const u8, length: usize, found: *mut bool) -> *const c_char;
-    fn nat_rust_dir_handle(directory: Value) -> *mut *mut c_void;
     fn nat_rust_dir_set_state(directory: Value, path: Value, encoding: Value);
     fn nat_rust_dir_path(directory: Value) -> Value;
     fn nat_rust_dir_encoding(directory: Value) -> *mut c_void;
@@ -86,7 +85,7 @@ fn c_path(env: *mut c_void, path: Value, native_exception: *mut c_void) -> RubyR
 }
 
 fn open_handle(env: *mut c_void, directory: Value, native_exception: *mut c_void) -> RubyResult<*mut c_void> {
-    let handle = unsafe { nat_rust_dir_handle(directory).read() };
+    let handle = unsafe { dir_handle(directory).read() };
     if handle.is_null() {
         return integer_error(env, c"IOError", c"closed directory", native_exception);
     }
@@ -130,7 +129,7 @@ fn operate(
             if handle.is_null() {
                 return errno_error(env, native_exception);
             }
-            let slot = unsafe { nat_rust_dir_handle(receiver) };
+            let slot = unsafe { dir_handle(receiver) };
             let previous = unsafe { slot.read() };
             if !previous.is_null() {
                 unsafe { closedir(previous) };
@@ -167,7 +166,7 @@ fn operate(
             Ok(position)
         }
         Close => {
-            let slot = unsafe { nat_rust_dir_handle(receiver) };
+            let slot = unsafe { dir_handle(receiver) };
             let handle = unsafe { slot.read() };
             if !handle.is_null() {
                 unsafe {
@@ -248,3 +247,8 @@ rust_call!(nat_rust_dir_pwd, |env, receiver, args, ne| operate(env, receiver, Di
 rust_call!(nat_rust_dir_chdir, |env, receiver, args, ne| operate(env, receiver, DirOperation::Chdir, args.get(0), args.get(1), ne));
 rust_call!(nat_rust_dir_home, |env, receiver, args, ne| operate(env, receiver, DirOperation::Home, args.get(0), args.get(1), ne));
 rust_call!(nat_rust_dir_path_argument, |env, receiver, args, ne| operate(env, receiver, DirOperation::PathArgument, args.get(0), args.get(1), ne));
+
+// object_layout.cpp checks this offset.
+unsafe fn dir_handle(directory: Value) -> *mut *mut c_void {
+    (directory.to_bits() as *const u8).wrapping_add(48) as *mut *mut c_void
+}

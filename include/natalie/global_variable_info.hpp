@@ -9,7 +9,6 @@
 
 namespace Natalie {
 class GlobalVariableInfo;
-extern "C" void *nat_rust_global_data(GlobalVariableInfo *) noexcept;
 
 namespace Rust {
     // Keep this in sync with ReadHook in src/global_variable_info/read_hooks.rs.
@@ -40,6 +39,8 @@ namespace Rust {
 }
 
 class GlobalVariableInfo : public Cell {
+    friend struct ObjectLayout;
+
 public:
     GlobalVariableInfo(SymbolObject *name, Optional<Value> value, bool readonly);
     GlobalVariableInfo(const GlobalVariableInfo &) = delete;
@@ -55,7 +56,6 @@ public:
     TM::String dbg_inspect(int indent = 0) const;
 
 private:
-    friend void *nat_rust_global_data(GlobalVariableInfo *) noexcept;
     // Capacity and alignment are checked by GlobalVariableData in Rust.
     alignas(8) std::byte m_data[32];
 };

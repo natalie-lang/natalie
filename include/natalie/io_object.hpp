@@ -81,6 +81,8 @@ private:
 };
 
 class IoObject : public Object {
+    friend struct ObjectLayout;
+
 public:
     static IoObject *create() {
         return new IoObject();

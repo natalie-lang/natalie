@@ -11,7 +11,6 @@ const _: () = assert!(core::mem::size_of::<LexicalScopeData>() <= 2 * core::mem:
 const _: () = assert!(core::mem::align_of::<LexicalScopeData>() <= core::mem::align_of::<*mut c_void>());
 
 extern "C" {
-    fn nat_rust_lexical_scope_data(scope: *const c_void) -> *const c_void;
 }
 
 // The native cell supplies aligned storage. Its constructor initializes the
@@ -51,7 +50,7 @@ pub(crate) unsafe extern "C" fn nat_rust_lexical_scope_links(
 
 // The scope must point to a live, initialized native cell.
 pub(crate) unsafe fn links(scope: *const c_void) -> (*mut c_void, *mut c_void) {
-    let data = unsafe { &*nat_rust_lexical_scope_data(scope).cast::<LexicalScopeData>() };
+    let data = unsafe { &*lexical_scope_data(scope).cast::<LexicalScopeData>() };
     (data.parent, data.module)
 }
 
@@ -71,4 +70,9 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_lexical_scope(
         return status;
     }
     unsafe { nat_rust_visit_cell(visitor, data.module, native_exception, payload) }
+}
+
+// object_layout.cpp checks this offset.
+unsafe fn lexical_scope_data(scope: *const c_void) -> *const c_void {
+    (scope as *const u8).wrapping_add(8) as *const c_void
 }

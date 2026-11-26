@@ -16,6 +16,8 @@ struct IoBufferState {
 extern "C" void nat_rust_io_buffer_release(IoBufferState *) noexcept;
 
 class IoBufferObject : public Object {
+    friend struct ObjectLayout;
+
 public:
     static IoBufferObject *create(ClassObject *klass) {
         std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);

@@ -14,6 +14,7 @@ namespace Rust {
 namespace Enumerator {
     class ArithmeticSequenceObject;
 };
+struct ObjectLayout;
 namespace Thread {
     namespace Backtrace {
         class LocationObject;

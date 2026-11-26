@@ -1,0 +1,31 @@
+#include "natalie.hpp"
+
+namespace Natalie {
+
+// Rust reads these fields at fixed offsets (see the accessors next to each
+// state block in src/*.rs).
+struct ObjectLayout {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+    static_assert(offsetof(Backtrace, m_data) == 8);
+    static_assert(offsetof(DirObject, m_dir) == 48);
+    static_assert(offsetof(Constant, m_data) == 8);
+    static_assert(offsetof(Block, m_references) == 8);
+    static_assert(offsetof(GlobalVariableInfo, m_data) == 8);
+    static_assert(offsetof(IClassObject, m_data) == 184);
+    static_assert(offsetof(IoBufferObject, m_state) == 48);
+    static_assert(offsetof(LexicalScope, m_data) == 8);
+    static_assert(offsetof(IoObject, m_state) == 48);
+    static_assert(offsetof(RandomObject, m_state) == 48);
+    static_assert(offsetof(ThreadGroupObject, m_state) == 48);
+    static_assert(offsetof(ModuleObject, m_ancestry) == 88);
+    static_assert(offsetof(ModuleObject, m_identity) == 56);
+    static_assert(offsetof(RegexpObject, m_data) == 48);
+    static_assert(offsetof(ThrowCatchException, m_data) == 8);
+    static_assert(offsetof(TimeObject, m_state) == 48);
+    static_assert(offsetof(Thread::MutexObject, m_state) == 112);
+    static_assert(offsetof(EncodingConverterObject, m_state) == 48);
+#pragma GCC diagnostic pop
+};
+
+}

@@ -4,10 +4,6 @@
 
 namespace Natalie {
 
-extern "C" TimeState *nat_rust_time_state(TimeObject *time) noexcept {
-    return time->state();
-}
-
 extern "C" Rust::Status nat_rust_time_allocate(uint64_t klass, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] { return nat_llvm_pack(TimeObject::create(nat_llvm_unpack(klass).as_class())); }, native_exception, payload);
 }

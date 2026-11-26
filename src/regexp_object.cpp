@@ -395,10 +395,6 @@ extern "C" Rust::Status nat_rust_regexp_match_input(Env *env, uint64_t subject, 
         native_exception, payload);
 }
 
-extern "C" const void *nat_rust_regexp_state(const RegexpObject *regexp) noexcept {
-    return regexp->m_data;
-}
-
 extern "C" Rust::Status nat_rust_regexp_match_result(RegexpObject *regexp, const StringObject *string, OnigRegion *region, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         return nat_llvm_pack(MatchDataObject::create(region, string, regexp));

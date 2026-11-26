@@ -5,8 +5,6 @@
 
 namespace Natalie {
 
-extern "C" const void *nat_rust_iclass_data(const IClassObject *) noexcept;
-
 // IClassObject is a thin proxy node spliced into a class's superclass chain
 // when a module is `include`d, `prepend`ed, or `extend`ed. It shares the
 // wrapped module's method, constant, and class-variable tables so that later
@@ -14,6 +12,8 @@ extern "C" const void *nat_rust_iclass_data(const IClassObject *) noexcept;
 // internal implementation detail and must never leak to user-visible code:
 // `defined_class()` always reports the wrapped module instead.
 class IClassObject : public ClassObject {
+    friend struct ObjectLayout;
+
 public:
     static IClassObject *create(ModuleObject *wrapped, ClassObject *super, ModuleObject *includer);
 
@@ -42,7 +42,6 @@ public:
 private:
     IClassObject(ModuleObject *wrapped, ClassObject *super, ModuleObject *includer);
 
-    friend const void *nat_rust_iclass_data(const IClassObject *) noexcept;
     // Capacity and alignment are checked by IClassData in Rust.
     alignas(void *) std::byte m_data[2 * sizeof(void *)];
 };

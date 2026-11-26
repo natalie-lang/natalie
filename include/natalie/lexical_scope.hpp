@@ -6,9 +6,10 @@
 namespace Natalie {
 
 class LexicalScope;
-extern "C" const void *nat_rust_lexical_scope_data(const LexicalScope *) noexcept;
 
 class LexicalScope : public Cell {
+    friend struct ObjectLayout;
+
 public:
     LexicalScope(LexicalScope *parent, ModuleObject *module);
     ~LexicalScope();
@@ -22,8 +23,6 @@ public:
     void visit_children(Visitor &visitor) const;
 
 private:
-    friend const void *nat_rust_lexical_scope_data(const LexicalScope *) noexcept;
-
     // Capacity and alignment are checked by LexicalScopeData in Rust.
     alignas(void *) std::byte m_data[2 * sizeof(void *)];
 };

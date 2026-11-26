@@ -21,6 +21,8 @@ struct TimeState {
 };
 
 class TimeObject : public Object {
+    friend struct ObjectLayout;
+
 public:
     static TimeObject *create(ClassObject *klass) {
         std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);

@@ -113,8 +113,4 @@ TM::String Backtrace::dbg_inspect(int indent) const {
     return TM::String::format("<Backtrace {h} size={}>", this, nat_rust_backtrace_len(m_data));
 }
 
-extern "C" const void *nat_rust_backtrace_data(Backtrace *backtrace) noexcept {
-    return backtrace->data();
-}
-
 }

@@ -316,7 +316,6 @@ struct Timespec {
 }
 
 extern "C" {
-    fn nat_rust_time_state(time: Value) -> *mut TimeState;
     fn nat_rust_time_allocate(class: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_string_encoding(string: *mut c_void) -> *mut c_void;
     fn nat_rust_encoding_object(number: usize) -> *mut c_void;
@@ -332,7 +331,7 @@ extern "C" {
 }
 
 fn state_of(time: Value) -> &'static mut TimeState {
-    unsafe { &mut *nat_rust_time_state(time) }
+    unsafe { &mut *time_state(time) }
 }
 
 fn subsec_of(time: Value) -> Option<Value> {
@@ -1096,4 +1095,9 @@ unsafe fn time_exact_number_error(env: *mut c_void, value: Value, native_excepti
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"TypeError", &[Part::Text(b"can't convert "), Part::ClassOf(value), Part::Text(b" into an exact number")], native_exception);
     unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+// object_layout.cpp checks this offset.
+unsafe fn time_state(time: Value) -> *mut TimeState {
+    (time.to_bits() as *const u8).wrapping_add(48) as *mut TimeState
 }

@@ -9,13 +9,12 @@ pub(crate) struct ThreadGroupState {
 }
 
 extern "C" {
-    fn nat_rust_thread_group_state(group: Value) -> *mut ThreadGroupState;
     fn nat_rust_thread_group_of(thread: Value) -> Value;
     fn nat_rust_thread_set_group(thread: Value, group: Value);
 }
 
 fn state(group: Value) -> *mut ThreadGroupState {
-    unsafe { nat_rust_thread_group_state(group) }
+    unsafe { thread_group_state(group) }
 }
 
 fn threads(group: Value, ne: *mut c_void) -> RubyResult<crate::array_object::ArrayHandle> {
@@ -84,3 +83,8 @@ crate::rust_method::rust_method!(nat_rust_thread_group_list, |_, group, _, _, _,
     Ok(Value::from_bits(copy.owner as u64))
 });
 crate::rust_method::rust_method!(nat_rust_thread_group_method, |_, thread, _, _, _, _| Ok(unsafe { nat_rust_thread_group_of(thread) }));
+
+// object_layout.cpp checks this offset.
+unsafe fn thread_group_state(group: Value) -> *mut ThreadGroupState {
+    (group.to_bits() as *const u8).wrapping_add(48) as *mut ThreadGroupState
+}

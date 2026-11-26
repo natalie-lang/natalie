@@ -58,7 +58,6 @@ extern "C" {
     fn errno_location() -> *mut c_int;
     fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
     fn nat_rust_string_length(string: *mut c_void) -> usize;
-    fn nat_rust_io_buffer_state(buffer: Value) -> *mut BufferState;
     fn nat_rust_io_buffer_source_is_string(source: *mut c_void) -> bool;
     fn nat_rust_env_errno(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn abort() -> !;
@@ -132,7 +131,7 @@ fn is_valid(state: &BufferState) -> bool {
 }
 
 fn state_of<'a>(buffer: Value) -> &'a mut BufferState {
-    unsafe { &mut *nat_rust_io_buffer_state(buffer) }
+    unsafe { &mut *io_buffer_state(buffer) }
 }
 
 fn store_allocation(state: &mut BufferState, size: usize, flags: u32) -> bool {
@@ -871,4 +870,9 @@ rust_method!(nat_rust_io_buffer_xor_bang, |env, receiver, args, _, _, ne| combin
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_io_buffer_release(state: *mut BufferState) {
     release(unsafe { &mut *state });
+}
+
+// object_layout.cpp checks this offset.
+unsafe fn io_buffer_state(buffer: Value) -> *mut BufferState {
+    (buffer.to_bits() as *const u8).wrapping_add(48) as *mut BufferState
 }

@@ -42,10 +42,6 @@ Optional<Value> Constant::value() const {
     return nat_llvm_unpack(bits);
 }
 
-extern "C" void *nat_rust_constant_data(Constant *constant) noexcept {
-    return constant->m_data;
-}
-
 bool Constant::is_deprecated() const {
     return nat_rust_constant_is_deprecated(m_data);
 }

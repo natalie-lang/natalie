@@ -280,7 +280,6 @@ pub(crate) unsafe extern "C" fn nat_rust_render_backtrace(
 
 extern "C" {
     fn nat_rust_env_capture_backtrace(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_backtrace_data(backtrace: *mut c_void) -> *const c_void;
 }
 
 fn caller_frames(env: *mut c_void, args: &crate::rust_method::MethodArgs, locations: bool, ne: *mut c_void) -> crate::RubyResult<Value> {
@@ -289,7 +288,7 @@ fn caller_frames(env: *mut c_void, args: &crate::rust_method::MethodArgs, locati
     let mut detail = 0;
     let status = unsafe { nat_rust_env_capture_backtrace(env, ne, &mut detail) };
     let backtrace = crate::read_outcome(status, detail)? as *mut c_void;
-    let data = unsafe { nat_rust_backtrace_data(backtrace) }.cast::<BacktraceData>();
+    let data = unsafe { backtrace_data(backtrace) }.cast::<BacktraceData>();
     let mut window = CallerWindow { start: 0, count: 0 };
     let status = unsafe { nat_rust_select_caller(data, env, start, length, &mut window, ne, &mut detail) };
     if crate::read_outcome(status, detail)? == 0 {
@@ -312,4 +311,9 @@ unsafe fn negative_caller_argument(env: *mut c_void, value: i64, length: bool, n
         raise(env, c"ArgumentError", &[Part::Text(label), Part::Integer(value), Part::Text(b")")], native_exception)
     };
     unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+// object_layout.cpp checks this offset.
+unsafe fn backtrace_data(backtrace: *mut c_void) -> *const c_void {
+    (backtrace as *const u8).wrapping_add(8) as *const c_void
 }

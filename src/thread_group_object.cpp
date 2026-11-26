@@ -24,10 +24,6 @@ void ThreadGroupObject::initialize_default() {
     m_default = new ThreadGroupObject {};
 }
 
-extern "C" ThreadGroupObject::State *nat_rust_thread_group_state(ThreadGroupObject *group) noexcept {
-    return group->state();
-}
-
 extern "C" uint64_t nat_rust_thread_group_of(ThreadObject *thread) noexcept {
     auto *group = thread->group();
     return group ? nat_llvm_pack(group) : NIL_VALUE;

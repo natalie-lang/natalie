@@ -7,6 +7,8 @@
 
 namespace Natalie {
 class Backtrace : public Cell {
+    friend struct ObjectLayout;
+
 public:
     Backtrace();
     ~Backtrace();

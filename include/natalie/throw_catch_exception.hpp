@@ -7,9 +7,10 @@
 namespace Natalie {
 
 class ThrowCatchException;
-extern "C" const void *nat_rust_throw_data(const ThrowCatchException *) noexcept;
 
 class ThrowCatchException : public Cell {
+    friend struct ObjectLayout;
+
 public:
     ThrowCatchException(Value name, Optional<Value> value = {});
     ~ThrowCatchException();
@@ -27,8 +28,6 @@ public:
     }
 
 private:
-    friend const void *nat_rust_throw_data(const ThrowCatchException *) noexcept;
-
     // Capacity and alignment are checked by ThrowData in Rust.
     alignas(8) std::byte m_data[24];
 };

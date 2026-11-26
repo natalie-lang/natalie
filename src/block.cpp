@@ -56,10 +56,6 @@ Env *Block::calling_env() const {
     return nat_rust_block_calling_env(m_references);
 }
 
-extern "C" const void *nat_rust_block_references(const Block *block) noexcept {
-    return block->m_references;
-}
-
 void Block::set_calling_env(Env *env) {
     nat_rust_set_block_calling_env(m_references, env);
 }

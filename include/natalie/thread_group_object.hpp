@@ -11,6 +11,8 @@
 namespace Natalie {
 
 class ThreadGroupObject : public Object {
+    friend struct ObjectLayout;
+
 public:
     ThreadGroupObject()
         : Object { Object::Type::ThreadGroup, GlobalEnv::the()->Object()->const_fetch("ThreadGroup"_s).as_class() } { }

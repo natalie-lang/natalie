@@ -9,10 +9,6 @@ DirObject::~DirObject() {
     m_dir = nullptr;
 }
 
-extern "C" DIR **nat_rust_dir_handle(DirObject *dir) noexcept {
-    return dir->handle_slot();
-}
-
 extern "C" void nat_rust_dir_set_state(DirObject *dir, StringObject *path, EncodingObject *encoding) noexcept {
     dir->set_state(path, encoding);
 }

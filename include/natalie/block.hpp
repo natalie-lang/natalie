@@ -9,9 +9,9 @@
 
 namespace Natalie {
 
-extern "C" const void *nat_rust_block_references(const Block *) noexcept;
-
 class Block : public Cell {
+    friend struct ObjectLayout;
+
     friend ProcObject;
 
 public:
@@ -76,8 +76,6 @@ public:
     }
 
 private:
-    friend const void *nat_rust_block_references(const Block *) noexcept;
-
     Block(Value self, MethodFnPtr fn, int arity, bool has_return, BlockType type, const ParamDescriptor *parameters, CheckedFn checked_fn);
     Block(Env &env, Value self, MethodFnPtr fn, int arity, bool has_return, BlockType type, const ParamDescriptor *parameters, CheckedFn checked_fn);
     Block(Env &env, Value self, LexicalScope *lexical_scope, MethodFnPtr fn, int arity, bool has_return, BlockType type, const ParamDescriptor *parameters);

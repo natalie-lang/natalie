@@ -40,10 +40,6 @@ ModuleObject *LexicalScope::module() const {
     return module;
 }
 
-extern "C" const void *nat_rust_lexical_scope_data(const LexicalScope *scope) noexcept {
-    return scope->m_data;
-}
-
 void LexicalScope::visit_children(Visitor &visitor) const {
     std::exception_ptr native_exception;
     uint64_t payload = 0;

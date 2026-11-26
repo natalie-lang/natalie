@@ -100,7 +100,7 @@ pub(crate) unsafe extern "C" fn nat_rust_module_owner(identity: *const ModuleIde
 pub(crate) unsafe fn assign_module_owner(
     module: *mut c_void, owner: *mut c_void, root: *mut c_void,
 ) -> Option<*mut c_void> {
-    let identity = unsafe { nat_rust_module_identity(module) }.cast_mut().cast::<ModuleIdentity>();
+    let identity = unsafe { module_identity(module) }.cast_mut().cast::<ModuleIdentity>();
     if !unsafe { (*identity).owner }.is_null() {
         return unsafe { (*identity).name.is_null() }.then_some(ptr::null_mut());
     }
@@ -117,7 +117,7 @@ pub(crate) unsafe fn assign_module_owner(
         if current == root {
             break;
         }
-        let ancestor = unsafe { nat_rust_module_identity(current) }.cast::<ModuleIdentity>();
+        let ancestor = unsafe { module_identity(current) }.cast::<ModuleIdentity>();
         permanent &= unsafe { !(*ancestor).name.is_null() && !(*ancestor).cyclic_name };
         current = unsafe { (*ancestor).owner };
     }
@@ -147,13 +147,13 @@ pub(crate) unsafe extern "C" fn nat_rust_format_module_name(
     native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
-        let first = unsafe { nat_rust_module_identity(module) }.cast::<ModuleIdentity>();
+        let first = unsafe { module_identity(module) }.cast::<ModuleIdentity>();
         if !inspect && (unsafe { (*first).name.is_null() } || unsafe { nat_rust_cvar_singleton_scope(module) }) {
             return Ok(0);
         }
         let mut separator = false;
         while !module.is_null() {
-            let identity = unsafe { nat_rust_module_identity(module) }.cast::<ModuleIdentity>();
+            let identity = unsafe { module_identity(module) }.cast::<ModuleIdentity>();
             let (name, length, owner) = unsafe { ((*identity).name, (*identity).length, (*identity).owner) };
             let mut detail = 0;
             let status = unsafe {
@@ -335,13 +335,11 @@ extern "C" {
     fn malloc(size: usize) -> *mut c_void;
     fn free(address: *mut c_void);
     fn memcpy(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
-    fn nat_rust_module_identity(module: *const c_void) -> *const c_void;
     fn nat_rust_prepend_module_name(
         result: *mut c_void, module: *mut c_void, name: *const u8, length: usize,
         separator: bool, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_read_mixin_node(node: *mut c_void) -> MixinNode;
-    fn nat_rust_module_ancestry(node: *const c_void) -> *const c_void;
     fn nat_rust_insert_mixin_node(
         receiver: *mut c_void,
         after: *mut c_void,
@@ -572,7 +570,7 @@ pub(crate) unsafe extern "C" fn nat_rust_splice_mixin(
     payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
-        let ancestry = unsafe { nat_rust_module_ancestry(receiver) }.cast::<ModuleAncestry>();
+        let ancestry = unsafe { module_ancestry(receiver) }.cast::<ModuleAncestry>();
         let mut origin = unsafe { (*ancestry).origin };
         if prepend && origin.is_null() {
             // The origin proxy keeps the receiver's own methods after prepends.
@@ -1956,7 +1954,7 @@ crate::rust_method::rust_method!(nat_rust_module_include_p, |env, m, args, _, _,
         return unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) };
     }
     let _lock = crate::gc::GcLock::new();
-    let ancestry = unsafe { nat_rust_module_ancestry(module_pointer(m)) }.cast::<ModuleAncestry>();
+    let ancestry = unsafe { module_ancestry(module_pointer(m)) }.cast::<ModuleAncestry>();
     let next = unsafe { nat_rust_module_chain_next(ancestry) };
     Ok(Value::from_bool(sought.to_bits() != m.to_bits() && unsafe { nat_rust_ancestors_include(next, module_pointer(sought)) }))
 });
@@ -2395,4 +2393,14 @@ unsafe fn method_body_error(env: *mut c_void, source: Value, owner: *mut c_void,
         }
     };
     unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+// object_layout.cpp checks this offset.
+unsafe fn module_ancestry(node: *const c_void) -> *const c_void {
+    (node as *const u8).wrapping_add(88) as *const c_void
+}
+
+// object_layout.cpp checks this offset.
+unsafe fn module_identity(module: *const c_void) -> *const c_void {
+    (module as *const u8).wrapping_add(56) as *const c_void
 }

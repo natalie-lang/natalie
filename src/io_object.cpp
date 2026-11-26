@@ -200,10 +200,6 @@ void IoObject::build_constants(Env *, ClassObject *klass) {
     klass->const_set("WRITABLE"_s, Value::integer(WAIT_WRITABLE));
 }
 
-extern "C" IoState *nat_rust_io_state(IoObject *io) noexcept {
-    return io->state();
-}
-
 extern "C" Rust::Status nat_rust_io_read_buffer(IoObject *io, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         auto *state = io->state();

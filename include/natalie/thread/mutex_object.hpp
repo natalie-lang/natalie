@@ -18,6 +18,8 @@ struct MutexState {
 };
 
 class Thread::MutexObject : public Object {
+    friend struct Natalie::ObjectLayout;
+
 public:
     MutexObject()
         : Object { Object::Type::ThreadMutex, GlobalEnv::the()->Object()->const_fetch("Thread"_s).as_class()->const_fetch("Mutex"_s).as_class() } { }

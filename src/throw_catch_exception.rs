@@ -11,7 +11,6 @@ const _: () = assert!(core::mem::size_of::<ThrowData>() <= 24);
 const _: () = assert!(core::mem::align_of::<ThrowData>() <= 8);
 
 extern "C" {
-    fn nat_rust_throw_data(jump: *const c_void) -> *const c_void;
     fn nat_rust_catch_tags_equal(
         tag: Value,
         candidate: Value,
@@ -101,7 +100,7 @@ pub(crate) unsafe fn matching_value(
     tag: Value,
     native_exception: *mut c_void,
 ) -> RubyResult<Option<Value>> {
-    let data = unsafe { &*nat_rust_throw_data(jump as *const c_void).cast::<ThrowData>() };
+    let data = unsafe { &*throw_data(jump as *const c_void).cast::<ThrowData>() };
     if unsafe { catch_tags_equal(data.tag, tag, native_exception) }? {
         Ok(Some(data.value.unwrap_or(Value::NIL)))
     } else {
@@ -121,4 +120,9 @@ pub(crate) unsafe fn new_exit(
     let mut payload = 0;
     let status = unsafe { nat_rust_new_throw_exit(tag, value, native_exception, &mut payload) };
     read_outcome(status, payload).map(RubyExit::Throw)
+}
+
+// object_layout.cpp checks this offset.
+unsafe fn throw_data(jump: *const c_void) -> *const c_void {
+    (jump as *const u8).wrapping_add(8) as *const c_void
 }

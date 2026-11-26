@@ -4,10 +4,6 @@
 
 namespace Natalie {
 
-extern "C" ConverterState *nat_rust_converter_state(EncodingConverterObject *converter) noexcept {
-    return converter->state();
-}
-
 extern "C" EncodingObject *nat_rust_encoding_object(size_t number) noexcept {
     return EncodingObject::get(static_cast<Encoding>(number));
 }

@@ -21,7 +21,6 @@ const _: () = assert!(core::mem::size_of::<GlobalVariableData>() <= 32);
 const _: () = assert!(core::mem::align_of::<GlobalVariableData>() <= 8);
 
 extern "C" {
-    fn nat_rust_global_data(info: *mut c_void) -> *mut c_void;
     fn nat_rust_raise_global_readonly(
         env: *mut c_void, name: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -35,7 +34,7 @@ pub(crate) unsafe fn read_info(
     if info.is_null() {
         return Ok(None);
     }
-    let data = unsafe { nat_rust_global_data(info) }.cast::<GlobalVariableData>();
+    let data = unsafe { global_data(info) }.cast::<GlobalVariableData>();
     let (hook, stored) = unsafe { ((*data).read_hook, (*data).value) };
     unsafe { hook.read(env, stored, native_exception) }
 }
@@ -44,7 +43,7 @@ pub(crate) unsafe fn update_info(
     env: *mut c_void, name: *mut c_void, info: *mut c_void, value: Option<Value>, readonly: bool,
     native_exception: *mut c_void,
 ) -> RubyResult<()> {
-    let data = unsafe { nat_rust_global_data(info) }.cast::<GlobalVariableData>();
+    let data = unsafe { global_data(info) }.cast::<GlobalVariableData>();
     let existing_readonly = unsafe { (*data).readonly };
     if !readonly && existing_readonly {
         let mut detail = 0;
@@ -64,7 +63,7 @@ pub(crate) unsafe fn update_info(
         let value = unsafe { hook.write(env, original_name, value, native_exception) }?;
         // The callback may run GC or change aliases. Keep using the cell
         // address across the callback rather than retaining its interior address.
-        let data = unsafe { nat_rust_global_data(info) }.cast::<GlobalVariableData>();
+        let data = unsafe { global_data(info) }.cast::<GlobalVariableData>();
         unsafe { (*data).value = Some(value) };
     }
     Ok(())
@@ -127,4 +126,9 @@ unsafe extern "C" fn nat_rust_visit_global_data(
         Ok(0)
     })();
     unsafe { write_outcome(outcome, payload) }
+}
+
+// object_layout.cpp checks this offset.
+unsafe fn global_data(info: *mut c_void) -> *mut c_void {
+    (info as *const u8).wrapping_add(8) as *mut c_void
 }

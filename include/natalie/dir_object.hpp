@@ -17,6 +17,7 @@
 namespace Natalie {
 
 class DirObject : public Object {
+    friend struct ObjectLayout;
 
 public:
     static DirObject *create() {

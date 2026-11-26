@@ -140,10 +140,6 @@ extern "C" MixinNode nat_rust_read_mixin_node(ModuleObject *node) noexcept {
     return { node->chain_super(), node->is_origin_hollow() ? nullptr : node->defined_class(), node->is_iclass() };
 }
 
-extern "C" const void *nat_rust_module_ancestry(const ModuleObject *module) noexcept {
-    return module->m_ancestry;
-}
-
 extern "C" Rust::Status nat_rust_insert_mixin_node(ModuleObject *receiver, ModuleObject *after, ModuleObject *wrapped, bool origin, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         auto *iclass = IClassObject::create(wrapped, after->chain_super(), origin ? nullptr : receiver);
@@ -816,10 +812,6 @@ bool ModuleObject::is_subclass_of(ModuleObject *other) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
     return other != this && nat_rust_ancestors_include(chain_super(), other);
-}
-
-extern "C" const void *nat_rust_module_identity(const ModuleObject *module) noexcept {
-    return module->m_identity;
 }
 
 Optional<String> ModuleObject::name() const {

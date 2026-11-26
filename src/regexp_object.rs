@@ -330,7 +330,7 @@ fn copy_inputs(
 ) -> RubyResult<(*mut c_void, c_int, *mut c_void)> {
     check_initialized(env, regexp, native_exception)?;
     let owner = regexp.to_bits() as *const c_void;
-    let state = unsafe { nat_rust_regexp_state(owner) };
+    let state = unsafe { regexp_state_address(owner) };
     let (pattern, flags) = unsafe { ((*state).pattern.cast_mut(), (*state).options) };
     let encoding = regexp_encoding(unsafe { &*state });
     // Retain the original preparation encoding for searches that recompile
@@ -744,7 +744,7 @@ pub(crate) fn capture_labels(
         return Ok(Value::NIL);
     }
     let owner = regexp.to_bits() as *const c_void;
-    let state = unsafe { &*nat_rust_regexp_state(owner) };
+    let state = unsafe { &*regexp_state_address(owner) };
     if state.compiled.is_null() || unsafe { onig_number_of_names(state.compiled) } == 0 {
         return Ok(Value::NIL);
     }
@@ -878,7 +878,7 @@ fn union_part(
     }
     check_initialized(env, regexp, native_exception)?;
     let owner = regexp.to_bits() as *const c_void;
-    let state = unsafe { nat_rust_regexp_state(owner) };
+    let state = unsafe { regexp_state_address(owner) };
     let encoding = regexp_encoding(unsafe { &*state });
     let fixed = unsafe { (*state).options & FIXED_ENCODING != 0 };
     let status = unsafe { nat_rust_render_regexp(env, state, encoding, false, native_exception, &mut detail) };
@@ -1223,7 +1223,7 @@ fn search_region(
 
 pub(crate) fn is_empty_pattern(env: *mut c_void, regexp: Value, native_exception: *mut c_void) -> RubyResult<bool> {
     check_initialized(env, regexp, native_exception)?;
-    let state = unsafe { &*nat_rust_regexp_state(regexp.to_bits() as *const c_void) };
+    let state = unsafe { &*regexp_state_address(regexp.to_bits() as *const c_void) };
     Ok(unsafe { nat_rust_string_length(state.pattern.cast_mut()) } == 0)
 }
 
@@ -1252,7 +1252,7 @@ impl SearchRegion {
         &mut self, env: *mut c_void, regexp: Value, string: *mut c_void, offset: usize, native_exception: *mut c_void,
     ) -> RubyResult<bool> {
         let owner = regexp.to_bits() as *const c_void;
-        let state = unsafe { nat_rust_regexp_state(owner) };
+        let state = unsafe { regexp_state_address(owner) };
         let result = search_region(env, owner, state, string, offset, self.0, SearchDirection::Forward, native_exception)?;
         if result < MISMATCH {
             let mut detail = 0;
@@ -1292,7 +1292,7 @@ fn search_match(
     capture: bool, failed_search: &mut bool, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
     let owner = pattern.to_bits() as *mut c_void;
-    let state = unsafe { nat_rust_regexp_state(owner) };
+    let state = unsafe { regexp_state_address(owner) };
     let mut region = if capture { SearchRegion::new(env, native_exception)? } else { SearchRegion(null_mut()) };
     let search = search_region(env, owner, state, string, offset, region.0, direction, native_exception)?;
     if search == MISMATCH {
@@ -1331,7 +1331,6 @@ extern "C" {
     ) -> isize;
     fn onig_region_new() -> *mut c_void;
     fn onig_region_free(region: *mut c_void, free_self: c_int);
-    fn nat_rust_regexp_state(owner: *const c_void) -> *const RegexpState;
     fn nat_rust_regexp_match_result(
         owner: *mut c_void, string: *mut c_void, region: *mut c_void,
         native_exception: *mut c_void, payload: *mut u64,
@@ -1422,7 +1421,7 @@ pub(crate) enum MatchOperation {
 }
 
 fn check_initialized(env: *mut c_void, regexp: Value, native_exception: *mut c_void) -> RubyResult<()> {
-    let state = unsafe { nat_rust_regexp_state(regexp.to_bits() as *const c_void) };
+    let state = unsafe { regexp_state_address(regexp.to_bits() as *const c_void) };
     if unsafe { (*state).compiled.is_null() } {
         return pattern_error(env, null_mut(), PatternError::Uninitialized, native_exception);
     }
@@ -1548,7 +1547,7 @@ extern "C" {
 }
 
 fn regexp_state(regexp: Value) -> *mut RegexpState {
-    unsafe { nat_rust_regexp_state(regexp.to_bits() as *const c_void) }.cast_mut()
+    unsafe { regexp_state_address(regexp.to_bits() as *const c_void) }.cast_mut()
 }
 
 fn regexp_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
@@ -1712,4 +1711,9 @@ unsafe fn regexp_conversion(env: *mut c_void, argument: Value, native_exception:
         Err(error) => Err(error),
     };
     unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+// object_layout.cpp checks this offset.
+unsafe fn regexp_state_address(owner: *const c_void) -> *const RegexpState {
+    (owner as *const u8).wrapping_add(48) as *const RegexpState
 }

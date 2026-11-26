@@ -28,10 +28,6 @@ void MutexObject::visit_children(Visitor &visitor) const {
 
 namespace Natalie {
 
-extern "C" MutexState *nat_rust_mutex_state(Thread::MutexObject *mutex) noexcept {
-    return mutex->state();
-}
-
 extern "C" void nat_rust_mutex_record_owner(Thread::MutexObject *mutex) noexcept {
     mutex->record_owner();
 }

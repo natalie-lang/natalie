@@ -54,7 +54,6 @@ pub(crate) struct ConverterState {
 }
 
 extern "C" {
-    fn nat_rust_converter_state(converter: Value) -> *mut ConverterState;
     fn nat_rust_encoding_object(number: usize) -> *mut c_void;
     fn nat_rust_encoding_number(encoding: *const c_void) -> usize;
     fn nat_rust_converter_default_internal() -> *mut c_void;
@@ -80,7 +79,7 @@ fn value(pointer: *mut c_void) -> Value {
 }
 
 fn state_of(converter: Value) -> &'static mut ConverterState {
-    unsafe { &mut *nat_rust_converter_state(converter) }
+    unsafe { &mut *converter_state(converter) }
 }
 
 fn encoding_object(number: usize) -> *mut c_void {
@@ -934,4 +933,9 @@ pub(crate) unsafe extern "C" fn nat_rust_string_encode_operation(
         encode_in_place(env, copy, if has_destination { Some(destination) } else { None }, None, Value::NIL, ne)
     })();
     unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+// object_layout.cpp checks this offset.
+unsafe fn converter_state(converter: Value) -> *mut ConverterState {
+    (converter.to_bits() as *const u8).wrapping_add(48) as *mut ConverterState
 }

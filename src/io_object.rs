@@ -76,7 +76,6 @@ extern "C" {
     #[cfg_attr(target_os = "macos", link_name = "__error")]
     #[cfg_attr(not(target_os = "macos"), link_name = "__errno_location")]
     fn errno_location() -> *mut c_int;
-    fn nat_rust_io_state(io: Value) -> *mut IoState;
     fn nat_rust_io_read_buffer(io: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn read(fd: c_int, buffer: *mut c_void, count: usize) -> isize;
     fn lseek(fd: c_int, offset: i64, whence: c_int) -> i64;
@@ -262,7 +261,7 @@ fn raise_errno(env: *mut c_void, code: c_int, native_exception: *mut c_void) -> 
 fn read_failed(env: *mut c_void, receiver: Value, code: c_int, native_exception: *mut c_void) -> RubyResult<Value> {
     let name = intern_method_name(c"@read_closed", native_exception)?;
     let read_closed = send_with_arguments(env, receiver, c"instance_variable_get", &[name], native_exception)?;
-    let state = unsafe { &*nat_rust_io_state(receiver) };
+    let state = unsafe { &*io_state(receiver) };
     if read_closed.is_truthy() || unsafe { fcntl(state.fileno, F_GETFL) } & O_ACCMODE == O_WRONLY {
         return integer_error(env, c"IOError", c"not opened for reading", native_exception);
     }
@@ -286,7 +285,7 @@ fn read_once(
     }
     let target = output.data.wrapping_add(start);
     let result = if nonblock {
-        let state = unsafe { &*nat_rust_io_state(receiver) };
+        let state = unsafe { &*io_state(receiver) };
         let flags = unsafe { fcntl(state.fileno, F_GETFL) };
         if flags >= 0 && flags & O_NONBLOCK == 0 {
             unsafe { fcntl(state.fileno, F_SETFL, flags | O_NONBLOCK) };
@@ -310,7 +309,7 @@ fn read_once(
 
 // Moves up to `count` read-ahead bytes into `output`.
 fn drain_pending(receiver: Value, output: &mut Bytes, count: usize) {
-    let state = unsafe { &*nat_rust_io_state(receiver) };
+    let state = unsafe { &*io_state(receiver) };
     if state.read_buffer.is_null() {
         return;
     }
@@ -324,7 +323,7 @@ fn drain_pending(receiver: Value, output: &mut Bytes, count: usize) {
 }
 
 fn check_readable_mode(env: *mut c_void, receiver: Value, native_exception: *mut c_void) -> RubyResult<()> {
-    let state = unsafe { &*nat_rust_io_state(receiver) };
+    let state = unsafe { &*io_state(receiver) };
     check_open(env, state, native_exception)?;
     if state.fmode & FMODE_READABLE == 0 {
         return integer_error(env, c"IOError", c"not opened for reading", native_exception);
@@ -367,7 +366,7 @@ unsafe fn partial_read(
 }
 
 unsafe fn read_io(env: *mut c_void, receiver: Value, args: MethodArgs, native_exception: *mut c_void) -> RubyResult<Value> {
-    let state = unsafe { &*nat_rust_io_state(receiver) };
+    let state = unsafe { &*io_state(receiver) };
     check_open(env, state, native_exception)?;
     let buffer = output_buffer(env, args.get(1), native_exception)?;
     let length = args.get(0);
@@ -418,13 +417,13 @@ unsafe fn write_objects(env: *mut c_void, receiver: Value, args: MethodArgs, nat
     let mut total: i64 = 0;
     let mut index = 0;
     while index < count {
-        let state = unsafe { &mut *nat_rust_io_state(receiver) };
+        let state = unsafe { &mut *io_state(receiver) };
         check_open(env, state, native_exception)?;
         let object = args.get(index);
         let string = coerce_value(env, object, ValueConversion::Stringify, native_exception)?;
         let (bytes, length) = string_span(string);
         if length != 0 {
-            let state = unsafe { &mut *nat_rust_io_state(receiver) };
+            let state = unsafe { &mut *io_state(receiver) };
             let result = write_all(state.fileno, bytes, length);
             if result < 0 {
                 write_failed(env, receiver, result.wrapping_neg() as c_int, native_exception)?;
@@ -468,7 +467,7 @@ rust_method!(nat_rust_io_read_nonblock, io_read_nonblock);
 rust_method!(nat_rust_io_write, io_write);
 
 fn state_of<'a>(receiver: Value) -> &'a mut IoState {
-    unsafe { &mut *nat_rust_io_state(receiver) }
+    unsafe { &mut *io_state(receiver) }
 }
 
 fn open_state<'a>(env: *mut c_void, receiver: Value, ne: *mut c_void) -> RubyResult<&'a mut IoState> {
@@ -2248,4 +2247,9 @@ pub(crate) fn set_descriptor(receiver: Value, fd: c_int, path: Option<Value>) {
     if let Some(path) = path {
         state.path = path.to_bits() as *mut c_void;
     }
+}
+
+// object_layout.cpp checks this offset.
+unsafe fn io_state(io: Value) -> *mut IoState {
+    (io.to_bits() as *const u8).wrapping_add(48) as *mut IoState
 }

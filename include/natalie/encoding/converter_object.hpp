@@ -28,6 +28,8 @@ struct ConverterState {
 };
 
 class EncodingConverterObject : public Object {
+    friend struct ObjectLayout;
+
 public:
     EncodingConverterObject(ClassObject *klass)
         : Object { Object::Type::EncodingConverter, klass } { }

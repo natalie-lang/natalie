@@ -99,7 +99,6 @@ type BlockCallback =
     unsafe extern "C" fn(*mut c_void, Value, *mut c_void, *mut u64) -> Status;
 
 extern "C" {
-    fn nat_rust_block_references(block: *const c_void) -> *const c_void;
     fn nat_rust_take_block_redo(fiber: *mut c_void) -> bool;
 }
 
@@ -107,7 +106,7 @@ extern "C" {
 ///
 /// The address must identify a live native Block.
 pub(crate) unsafe fn calling_environment(block: *const c_void) -> *mut c_void {
-    let references = unsafe { nat_rust_block_references(block).cast::<BlockReferences>() };
+    let references = unsafe { block_references(block).cast::<BlockReferences>() };
     unsafe { (*references).calling_env }
 }
 
@@ -177,4 +176,9 @@ pub(crate) unsafe extern "C" fn nat_rust_run_block(
             return status;
         }
     }
+}
+
+// object_layout.cpp checks this offset.
+unsafe fn block_references(block: *const c_void) -> *const c_void {
+    (block as *const u8).wrapping_add(8) as *const c_void
 }

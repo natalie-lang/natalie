@@ -23,10 +23,6 @@ IClassObject *IClassObject::create(ModuleObject *wrapped, ClassObject *super, Mo
     return new IClassObject(wrapped, super, includer);
 }
 
-extern "C" const void *nat_rust_iclass_data(const IClassObject *proxy) noexcept {
-    return proxy->m_data;
-}
-
 ModuleObject *IClassObject::wrapped_module() const {
     return nat_rust_iclass_wrapped(m_data);
 }

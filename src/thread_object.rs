@@ -817,7 +817,6 @@ struct MutexState {
 }
 
 extern "C" {
-    fn nat_rust_mutex_state(mutex: Value) -> *mut MutexState;
     fn nat_rust_mutex_record_owner(mutex: Value);
     fn nat_rust_mutex_release(mutex: Value);
     fn nat_rust_fiber_current() -> Value;
@@ -826,7 +825,7 @@ extern "C" {
 }
 
 fn mutex_state(mutex: Value) -> &'static mut MutexState {
-    unsafe { &mut *nat_rust_mutex_state(mutex) }
+    unsafe { &mut *mutex_state_address(mutex) }
 }
 
 fn try_lock(mutex: Value) -> bool {
@@ -1061,3 +1060,8 @@ crate::rust_method::rust_method!(nat_rust_thread_list, |_, _, _, _, _, ne| {
     }
     Ok(result)
 });
+
+// object_layout.cpp checks this offset.
+unsafe fn mutex_state_address(mutex: Value) -> *mut MutexState {
+    (mutex.to_bits() as *const u8).wrapping_add(112) as *mut MutexState
+}

@@ -375,7 +375,6 @@ struct RandomState {
 }
 
 extern "C" {
-    fn nat_rust_random_state(random: Value) -> *mut RandomState;
     #[cfg(target_os = "macos")]
     fn arc4random_buf(buffer: *mut c_void, length: usize);
     #[cfg(not(target_os = "macos"))]
@@ -383,7 +382,7 @@ extern "C" {
 }
 
 fn random_state(random: Value) -> &'static mut RandomState {
-    unsafe { &mut *nat_rust_random_state(random) }
+    unsafe { &mut *random_state_address(random) }
 }
 
 fn fill_entropy(buffer: *mut u8, length: usize) -> bool {
@@ -510,4 +509,9 @@ unsafe fn random_error_status(env: *mut c_void, error: RandomError, value: Value
         RandomError::NegativeSize => raise(env, c"ArgumentError", &[Part::Text(b"negative string size (or size too big)")], native_exception),
     };
     unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+// object_layout.cpp checks this offset.
+unsafe fn random_state_address(random: Value) -> *mut RandomState {
+    (random.to_bits() as *const u8).wrapping_add(48) as *mut RandomState
 }

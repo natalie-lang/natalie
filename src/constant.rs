@@ -98,7 +98,6 @@ extern "C" {
         module: *mut c_void, name: *mut c_void, attached: *mut c_void, cyclic_owner: *mut c_void,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_constant_data(constant: *mut c_void) -> *mut c_void;
     fn nat_rust_validate_constant_name(
         env: *mut c_void,
         name: *mut c_void,
@@ -174,7 +173,7 @@ unsafe fn resolve_autoload(
         if constant.is_null() {
             return Ok(constant);
         }
-        let data = unsafe { &*nat_rust_constant_data(constant).cast::<ConstantData>() };
+        let data = unsafe { &*constant_data(constant).cast::<ConstantData>() };
         if let Some((loader, _)) = data.pending_autoload() {
             let ran = unsafe {
                 run_constant_autoload(env, receiver, owner, constant, data.name, loader, native_exception)
@@ -233,7 +232,7 @@ pub(crate) unsafe extern "C" fn nat_rust_probe_compiled_constant(
 ) -> *mut c_void {
     let constant = unsafe { probe_compiled_constant(scope, lexical, name, mode, object, basic_object, owner) };
     if !constant.is_null() {
-        let data = unsafe { &*nat_rust_constant_data(constant).cast::<ConstantData>() };
+        let data = unsafe { &*constant_data(constant).cast::<ConstantData>() };
         let (value, has_value) = match data.entry {
             ConstantEntry::Value(value) => (value, true),
             ConstantEntry::Autoload { .. } => (Value::NIL, false),
@@ -440,7 +439,7 @@ pub(crate) unsafe extern "C" fn nat_rust_query_constant_path(
                 if constant.is_null() {
                     return Ok(Value::from_bool(false));
                 }
-                let constant = unsafe { &*nat_rust_constant_data(constant).cast::<ConstantData>() };
+                let constant = unsafe { &*constant_data(constant).cast::<ConstantData>() };
                 let ConstantEntry::Value(intermediate) = constant.entry else {
                     return Ok(Value::from_bool(false));
                 };
@@ -550,7 +549,7 @@ pub(crate) unsafe extern "C" fn nat_rust_find_autoload(
     while !owner.is_null() {
         let constant = unsafe { probe_constant(owner, name, null_mut()) };
         if !constant.is_null() {
-            let data = unsafe { &*nat_rust_constant_data(constant).cast::<ConstantData>() };
+            let data = unsafe { &*constant_data(constant).cast::<ConstantData>() };
             if let Some((_, path)) = data.pending_autoload() {
                 return path;
             }
@@ -596,13 +595,13 @@ pub(crate) unsafe extern "C" fn nat_rust_install_constant(
         let mut result = 0;
         let status = unsafe { nat_rust_create_constant_cell(name, value, native_exception, &mut result) };
         let constant = read_outcome(status, result)? as *mut c_void;
-        let data = unsafe { &mut *nat_rust_constant_data(constant).cast::<ConstantData>() };
+        let data = unsafe { &mut *constant_data(constant).cast::<ConstantData>() };
         if !env.is_null() {
             (data.file, data.line) = unsafe { env_file_line(env) };
         }
         let previous = unsafe { nat_rust_const_table_get(table.read(), name) };
         if !previous.is_null() {
-            let previous = unsafe { &*nat_rust_constant_data(previous).cast::<ConstantData>() };
+            let previous = unsafe { &*constant_data(previous).cast::<ConstantData>() };
             data.is_private = previous.is_private;
             data.is_deprecated = previous.is_deprecated;
             if !env.is_null() && matches!(previous.entry, ConstantEntry::Value(_)) {
@@ -717,7 +716,7 @@ pub(crate) unsafe extern "C" fn nat_rust_apply_constant_mutation(
     if constant.is_null() {
         return unsafe { constant_not_defined(env, owner, name, native_exception, payload) };
     }
-    let data = unsafe { &mut *nat_rust_constant_data(constant).cast::<ConstantData>() };
+    let data = unsafe { &mut *constant_data(constant).cast::<ConstantData>() };
     let value = match operation {
         ConstantMutation::Remove => {
             unsafe { deprecated.write(data.is_deprecated) };
@@ -877,7 +876,7 @@ impl ConstantData {
 }
 
 unsafe fn constant_has_value(constant: *mut c_void) -> bool {
-    let data = unsafe { &*nat_rust_constant_data(constant).cast::<ConstantData>() };
+    let data = unsafe { &*constant_data(constant).cast::<ConstantData>() };
     matches!(data.entry, ConstantEntry::Value(_))
 }
 
@@ -1065,4 +1064,9 @@ unsafe fn constant_not_defined(env: *mut c_void, owner: Value, name: *mut c_void
         crate::errors::raise_name_error(env, name, &parts, native_exception)
     };
     unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+// object_layout.cpp checks this offset.
+unsafe fn constant_data(constant: *mut c_void) -> *mut c_void {
+    (constant as *const u8).wrapping_add(8) as *mut c_void
 }

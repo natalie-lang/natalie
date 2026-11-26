@@ -15,10 +15,6 @@ extern "C" void nat_rust_install_global_read_hook(void *, ReadGlobalHook) noexce
 extern "C" void nat_rust_install_global_write_hook(void *, WriteGlobalHook) noexcept;
 extern "C" Status nat_rust_visit_global_data(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" void *nat_rust_global_data(GlobalVariableInfo *info) noexcept {
-    return info->m_data;
-}
-
 extern "C" Status nat_rust_global_match_part(Env *env, uint64_t matched, ReadGlobalHook part, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         auto *match = nat_llvm_unpack(matched).as_match_data();

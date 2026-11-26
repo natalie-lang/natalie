@@ -44,10 +44,6 @@ extern "C" Rust::Status nat_rust_new_throw_exit(uint64_t tag, uint64_t value, st
         native_exception, payload);
 }
 
-extern "C" const void *nat_rust_throw_data(const ThrowCatchException *jump) noexcept {
-    return jump->m_data;
-}
-
 void ThrowCatchException::visit_children(Visitor &visitor) const {
     std::exception_ptr native_exception;
     uint64_t payload = 0;

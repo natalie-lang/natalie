@@ -4,8 +4,4 @@
 
 namespace Natalie {
 
-extern "C" RandomState *nat_rust_random_state(RandomObject *random) noexcept {
-    return random->state();
-}
-
 }
