@@ -78,13 +78,14 @@ extern "C" {
     fn errno_location() -> *mut c_int;
     fn nat_rust_io_state(io: Value) -> *mut IoState;
     fn nat_rust_io_read_buffer(io: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_io_blocking_read(
-        env: *mut c_void, io: Value, buffer: *mut u8, count: usize, result: *mut isize, native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn read(fd: c_int, buffer: *mut c_void, count: usize) -> isize;
     fn lseek(fd: c_int, offset: i64, whence: c_int) -> i64;
     fn close(fd: c_int) -> c_int;
+    fn select(count: c_int, read: *mut FdSet, write: *mut FdSet, error: *mut FdSet, timeout: *mut Timeout) -> c_int;
+    fn nat_rust_thread_wake_pipe() -> c_int;
+    fn nat_rust_thread_clear_wake_pipe();
+    fn nat_rust_thread_set_sleeping(sleeping: bool);
+    fn nat_rust_thread_deliver_blocking(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn dup(fd: c_int) -> c_int;
     fn pipe(descriptors: *mut c_int) -> c_int;
     fn nat_rust_env_warn_message(env: *mut c_void, message: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
@@ -293,20 +294,21 @@ fn read_once(
         if flags >= 0 && flags & O_NONBLOCK == 0 {
             unsafe { fcntl(state.fileno, F_SETFL, flags | O_NONBLOCK) };
         }
-        unsafe { read(state.fileno, target.cast(), count) }
+        let result = unsafe { read(state.fileno, target.cast(), count) };
+        if result < 0 { Err(errno()) } else { Ok(result as usize) }
     } else {
-        let mut result: isize = 0;
-        let mut detail = 0;
-        let status = unsafe { nat_rust_io_blocking_read(env, receiver, target, count, &mut result, native_exception, &mut detail) };
-        crate::read_outcome(status, detail)?;
-        result
+        blocking_read(env, receiver, target, count, native_exception)?
     };
-    if result < 0 {
-        output.truncate(start);
-        return Ok(Err(errno()));
+    match result {
+        Ok(length) => {
+            output.truncate(start.wrapping_add(length));
+            Ok(Ok(length))
+        }
+        Err(code) => {
+            output.truncate(start);
+            Ok(Err(code))
+        }
     }
-    output.truncate(start.wrapping_add(result as usize));
-    Ok(Ok(result as usize))
 }
 
 // Moves up to `count` read-ahead bytes into `output`.
@@ -1737,3 +1739,383 @@ rust_call!(nat_rust_io_set_nonblock, |env, receiver, args, ne| {
     set_nonblock(env, receiver, args.get(0).is_truthy(), ne)?;
     Ok(args.get(0))
 });
+
+// select(2)'s fd_set: on little-endian macOS and Linux, descriptor n is bit
+// n % 8 of byte n / 8 in a 1024-bit set.
+#[repr(C)]
+struct FdSet {
+    bytes: [u8; 128],
+}
+
+impl FdSet {
+    fn new() -> Self {
+        Self { bytes: [0; 128] }
+    }
+
+    fn insert(&mut self, fd: c_int) {
+        if let Some(byte) = self.bytes.get_mut((fd as usize) >> 3) {
+            *byte |= 1u8.rotate_left((fd as u32) & 7);
+        }
+    }
+
+    fn contains(&self, fd: c_int) -> bool {
+        self.bytes.get((fd as usize) >> 3).is_some_and(|byte| byte & 1u8.rotate_left((fd as u32) & 7) != 0)
+    }
+}
+
+#[repr(C)]
+struct Timeout {
+    seconds: i64,
+    microseconds: core::ffi::c_long,
+}
+
+const EBADF: c_int = 9;
+
+// Marks the current thread as sleeping until dropped.
+struct Sleeping;
+
+impl Sleeping {
+    fn start() -> Self {
+        unsafe { nat_rust_thread_set_sleeping(true) };
+        Self
+    }
+}
+
+impl Drop for Sleeping {
+    fn drop(&mut self) {
+        unsafe { nat_rust_thread_set_sleeping(false) };
+    }
+}
+
+// Clears the wake pipe and runs this thread's pending :on_blocking
+// interrupts, which can raise or kill it.
+fn deliver_interrupts(env: *mut c_void, ne: Ne) -> RubyResult<()> {
+    unsafe { nat_rust_thread_clear_wake_pipe() };
+    let mut detail = 0;
+    let status = unsafe { nat_rust_thread_deliver_blocking(env, ne, &mut detail) };
+    crate::read_outcome(status, detail).map(|_| ())
+}
+
+// Waits until the descriptor is readable. The thread wake pipe stays in the
+// set so another thread can interrupt the wait.
+fn select_read(env: *mut c_void, receiver: Value, ne: Ne) -> RubyResult<()> {
+    let wake = unsafe { nat_rust_thread_wake_pipe() };
+    loop {
+        let state = state_of(receiver);
+        if state.closed {
+            return integer_error(env, c"IOError", c"closed stream", ne);
+        }
+        let fd = state.fileno;
+        let mut read_set = FdSet::new();
+        read_set.insert(fd);
+        read_set.insert(wake);
+        let count = fd.max(wake).wrapping_add(1);
+        let result =
+            unsafe { select(count, &mut read_set, core::ptr::null_mut(), core::ptr::null_mut(), core::ptr::null_mut()) };
+        if result == -1 {
+            let code = errno();
+            if code == EINTR {
+                continue;
+            }
+            // macOS reports EBADF when the descriptor is closed while selecting.
+            if code == EBADF && state_of(receiver).closed {
+                return integer_error(env, c"IOError", c"closed stream", ne);
+            }
+            return raise_errno(env, code, ne).map(|_| ());
+        }
+        if read_set.contains(wake) {
+            deliver_interrupts(env, ne)?;
+            if state_of(receiver).closed {
+                return integer_error(env, c"IOError", c"closed stream", ne);
+            }
+        }
+        if read_set.contains(fd) {
+            return Ok(());
+        }
+    }
+}
+
+// Restores a descriptor's blocking mode when dropped.
+struct RestoreFlags {
+    fd: c_int,
+    flags: c_int,
+}
+
+impl Drop for RestoreFlags {
+    fn drop(&mut self) {
+        unsafe { fcntl(self.fd, F_SETFL, self.flags) };
+    }
+}
+
+// Reads without blocking the whole process: the descriptor is made
+// nonblocking and the thread waits in select_read, where thread interrupts
+// still arrive. A plain select-then-read would hang on a listening socket
+// that never becomes readable, hiding the ENOTCONN read reports at once.
+fn blocking_read(env: *mut c_void, receiver: Value, buffer: *mut u8, count: usize, ne: Ne) -> RubyResult<Result<usize, c_int>> {
+    let _sleeping = Sleeping::start();
+    let fd = state_of(receiver).fileno;
+    let flags = unsafe { fcntl(fd, F_GETFL) };
+    let _restore = if flags != -1 && flags & O_NONBLOCK == 0 {
+        unsafe { fcntl(fd, F_SETFL, flags | O_NONBLOCK) };
+        Some(RestoreFlags { fd, flags })
+    } else {
+        None
+    };
+    loop {
+        let result = unsafe { read(fd, buffer.cast(), count) };
+        if result >= 0 {
+            return Ok(Ok(result as usize));
+        }
+        let code = errno();
+        if code != EAGAIN && code != EINTR {
+            return Ok(Err(code));
+        }
+        select_read(env, receiver, ne)?;
+    }
+}
+
+fn io_array(env: *mut c_void, value: Value, ne: Ne) -> RubyResult<Value> {
+    if value.is_nil() {
+        return Ok(crate::array_object::ArrayHandle::create(0, ne)?.1);
+    }
+    coerce_value(env, value, ValueConversion::Array, ne)
+}
+
+fn each_io(array: Value, mut visit: impl FnMut(Value) -> RubyResult<()>) -> RubyResult<()> {
+    let mut index = 0;
+    while let Some(io) = crate::array_object::ArrayHandle::from_value(array).and_then(|handle| handle.get(index)) {
+        visit(io)?;
+        index = index.wrapping_add(1);
+    }
+    Ok(())
+}
+
+fn descriptor_of(env: *mut c_void, io: Value, ne: Ne) -> RubyResult<c_int> {
+    let io = coerce_value(env, io, ValueConversion::Io, ne)?;
+    Ok(state_of(io).fileno)
+}
+
+fn fill_set(env: *mut c_void, array: Value, set: &mut FdSet, count: &mut c_int, ne: Ne) -> RubyResult<()> {
+    each_io(array, |io| {
+        let fd = descriptor_of(env, io, ne)?;
+        set.insert(fd);
+        *count = (*count).max(fd.wrapping_add(1));
+        Ok(())
+    })
+}
+
+fn any_closed(array: Value) -> bool {
+    let mut closed = false;
+    let _ = each_io(array, |io| {
+        if unsafe { nat_rust_io_value_is_io(io) } && state_of(io).closed {
+            closed = true;
+        }
+        Ok(())
+    });
+    closed
+}
+
+fn ready_ios(env: *mut c_void, array: Value, set: &FdSet, ne: Ne) -> RubyResult<Value> {
+    let (_, ready) = crate::array_object::ArrayHandle::create(0, ne)?;
+    each_io(array, |io| {
+        if set.contains(descriptor_of(env, io, ne)?) {
+            send_with_arguments(env, ready, c"<<", &[io], ne)?;
+        }
+        Ok(())
+    })?;
+    Ok(ready)
+}
+
+// IO.select(read, write = nil, error = nil, timeout = nil).
+fn select_ios(env: *mut c_void, read_ios: Value, write_ios: Value, error_ios: Value, timeout: Value, ne: Ne) -> RubyResult<Value> {
+    let mut wait = Timeout { seconds: 0, microseconds: 0 };
+    let mut wait_pointer: *mut Timeout = core::ptr::null_mut();
+    if !timeout.is_nil() {
+        let seconds = crate::numeric_double(env, coerce_value(env, timeout, ValueConversion::Float, ne)?, ne)?;
+        if seconds < 0.0 {
+            return integer_error(env, c"ArgumentError", c"time interval must not be negative", ne);
+        }
+        // An infinite timeout waits forever.
+        if seconds.is_finite() {
+            wait.seconds = seconds as i64;
+            wait.microseconds = ((seconds - wait.seconds as f64) * 1_000_000.0) as core::ffi::c_long;
+            wait_pointer = &mut wait;
+        }
+    }
+    let (read_ios, write_ios, error_ios) = (io_array(env, read_ios, ne)?, io_array(env, write_ios, ne)?, io_array(env, error_ios, ne)?);
+    let wake = unsafe { nat_rust_thread_wake_pipe() };
+    let _sleeping = Sleeping::start();
+    let (mut read_set, mut write_set, mut error_set);
+    loop {
+        let mut count: c_int = 0;
+        read_set = FdSet::new();
+        write_set = FdSet::new();
+        error_set = FdSet::new();
+        fill_set(env, read_ios, &mut read_set, &mut count, ne)?;
+        fill_set(env, write_ios, &mut write_set, &mut count, ne)?;
+        fill_set(env, error_ios, &mut error_set, &mut count, ne)?;
+        read_set.insert(wake);
+        count = count.max(wake.wrapping_add(1));
+        let result = unsafe { select(count, &mut read_set, &mut write_set, &mut error_set, wait_pointer) };
+        if result == -1 {
+            let code = errno();
+            if code == EINTR {
+                continue;
+            }
+            return raise_errno(env, code, ne);
+        }
+        if result > 0 && read_set.contains(wake) {
+            deliver_interrupts(env, ne)?;
+            if any_closed(read_ios) || any_closed(write_ios) || any_closed(error_ios) {
+                return integer_error(env, c"IOError", c"closed stream", ne);
+            }
+            continue;
+        }
+        if result == 0 {
+            return Ok(Value::NIL);
+        }
+        break;
+    }
+    let readable = ready_ios(env, read_ios, &read_set, ne)?;
+    let writable = ready_ios(env, write_ios, &write_set, ne)?;
+    let errored = ready_ios(env, error_ios, &error_set, ne)?;
+    let (_, result) = crate::array_object::ArrayHandle::create(3, ne)?;
+    send_with_arguments(env, result, c"<<", &[readable], ne)?;
+    send_with_arguments(env, result, c"<<", &[writable], ne)?;
+    send_with_arguments(env, result, c"<<", &[errored], ne)?;
+    Ok(result)
+}
+
+const WAIT_READABLE: i64 = 1;
+const WAIT_WRITABLE: i64 = 4;
+
+fn is_numeric(env: *mut c_void, value: Value, ne: Ne) -> RubyResult<bool> {
+    let numeric = top_level_constant(env, c"Numeric", ne)?;
+    Ok(send_with_arguments(env, value, c"is_a?", &[numeric], ne)?.is_truthy())
+}
+
+// IO#wait(events, timeout), or IO#wait(timeout = nil, *modes) which
+// returns self.
+fn wait_io(env: *mut c_void, receiver: Value, args: MethodArgs, ne: Ne) -> RubyResult<Value> {
+    open_state(env, receiver, ne)?;
+    let mut events: i64 = 0;
+    let mut timeout = Value::NIL;
+    let mut return_self = false;
+    if args.len() == 2 && unsafe { nat_rust_value_is_integer(args.get(0)) } && is_numeric(env, args.get(1), ne)? {
+        events = native_long(env, args.get(0), ne)?;
+        timeout = args.get(1);
+        if events <= 0 {
+            return integer_error(env, c"ArgumentError", c"Events must be positive integer!", ne);
+        }
+    } else {
+        return_self = true;
+        let modes = [
+            (c"r", WAIT_READABLE),
+            (c"read", WAIT_READABLE),
+            (c"readable", WAIT_READABLE),
+            (c"w", WAIT_WRITABLE),
+            (c"write", WAIT_WRITABLE),
+            (c"writable", WAIT_WRITABLE),
+            (c"rw", WAIT_READABLE | WAIT_WRITABLE),
+            (c"read_write", WAIT_READABLE | WAIT_WRITABLE),
+            (c"readable_writable", WAIT_READABLE | WAIT_WRITABLE),
+        ];
+        let mut index = 0;
+        while index < args.len() {
+            let value = args.get(index);
+            index = index.wrapping_add(1);
+            if value.is_nil() {
+                continue;
+            }
+            if is_numeric(env, value, ne)? {
+                if !timeout.is_nil() {
+                    return integer_error(env, c"ArgumentError", c"timeout given more than once", ne);
+                }
+                timeout = value;
+                continue;
+            }
+            if !unsafe { nat_rust_io_value_is_symbol(value) } {
+                return integer_error(env, c"ArgumentError", c"invalid input in IO#wait", ne);
+            }
+            let mut matched = None;
+            let mut mode: usize = 0;
+            while let Some(&(name, bits)) = modes.get(mode) {
+                if intern_method_name(name, ne)?.to_bits() == value.to_bits() {
+                    matched = Some(bits);
+                    break;
+                }
+                mode = mode.wrapping_add(1);
+            }
+            match matched {
+                Some(bits) => events |= bits,
+                None => {
+                    let message = crate::format_start(c"unsupported mode: ", ne)?;
+                    send_with_arguments(env, message, c"<<", &[send_with_arguments(env, value, c"to_s", &[], ne)?], ne)?;
+                    let class = top_level_constant(env, c"ArgumentError", ne)?;
+                    let exception = send_with_arguments(env, class, c"new", &[message], ne)?;
+                    return unsafe { raise_prepared(env, exception.to_bits(), ne) };
+                }
+            }
+        }
+        if events == 0 {
+            events = WAIT_READABLE;
+        }
+    }
+    let empty = |ne| crate::array_object::ArrayHandle::create(0, ne).map(|(_, array)| array);
+    let read_ios = empty(ne)?;
+    if events & WAIT_READABLE != 0 {
+        send_with_arguments(env, read_ios, c"<<", &[receiver], ne)?;
+    }
+    let write_ios = empty(ne)?;
+    if events & WAIT_WRITABLE != 0 {
+        send_with_arguments(env, write_ios, c"<<", &[receiver], ne)?;
+    }
+    let selected = select_ios(env, read_ios, write_ios, Value::NIL, timeout, ne)?;
+    let mut result: i64 = 0;
+    if !selected.is_nil() {
+        let ready = |index: i64| -> RubyResult<bool> {
+            let list = send_with_arguments(env, selected, c"[]", &[Value::from_fixnum(index)], ne)?;
+            Ok(!send_with_arguments(env, list, c"empty?", &[], ne)?.is_truthy())
+        };
+        if ready(0)? {
+            result |= WAIT_READABLE;
+        }
+        if ready(1)? {
+            result |= WAIT_WRITABLE;
+        }
+    }
+    if result == 0 {
+        return Ok(Value::NIL);
+    }
+    if return_self {
+        return Ok(receiver);
+    }
+    Ok(Value::from_fixnum(result))
+}
+
+rust_method!(nat_rust_io_select, |env, _, args, _, _, ne| select_ios(env, args.get(0), args.get(1), args.get(2), args.get(3), ne));
+rust_method!(nat_rust_io_wait, |env, receiver, args, _, _, ne| wait_io(env, receiver, args, ne));
+rust_method!(nat_rust_io_wait_readable, |env, receiver, args, _, _, ne| {
+    open_state(env, receiver, ne)?;
+    let (_, read_ios) = crate::array_object::ArrayHandle::create(1, ne)?;
+    send_with_arguments(env, read_ios, c"<<", &[receiver], ne)?;
+    let selected = select_ios(env, read_ios, Value::NIL, Value::NIL, args.get(0), ne)?;
+    Ok(if selected.is_nil() { Value::NIL } else { receiver })
+});
+rust_method!(nat_rust_io_wait_writable, |env, receiver, args, _, _, ne| {
+    open_state(env, receiver, ne)?;
+    let (_, write_ios) = crate::array_object::ArrayHandle::create(1, ne)?;
+    send_with_arguments(env, write_ios, c"<<", &[receiver], ne)?;
+    let selected = select_ios(env, Value::NIL, write_ios, Value::NIL, args.get(0), ne)?;
+    Ok(if selected.is_nil() { Value::NIL } else { receiver })
+});
+
+/// # Safety
+///
+/// The environment and IO are live. Both outcome slots are writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_io_select_read_operation(
+    env: *mut c_void, receiver: Value, ne: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { crate::write_value_outcome(select_read(env, receiver, ne).map(|_| Value::NIL), payload) }
+}

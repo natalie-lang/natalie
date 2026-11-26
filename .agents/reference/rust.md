@@ -946,9 +946,13 @@ self-hosted compiler uses to call LLVM working.
   bytes, ignoring encodings, and a limit that splits a character reads up to
   16 more bytes to finish it. Strings read from the stream use
   `IO#external_encoding`, which falls back to the default external encoding.
-- Blocking reads go through the C++ `blocking_read`, which waits in
-  `select_read` so thread interrupts still arrive. `write` retries `EINTR`
-  and `EAGAIN` until every byte is written.
+- Blocking reads make the descriptor nonblocking and wait in `select_read`,
+  both in Rust, with the thread wake pipe in the set so thread interrupts
+  still arrive (`nat_rust_thread_*` bridges). `IO.select`, `IO#wait`,
+  `wait_readable`, and `wait_writable` use the same loop. `fd_set` is
+  handled as a 1024-bit little-endian bitmap. C++ callers in
+  `lib/socket.cpp` reach `select_read` through `IoObject::select_read`.
+  `write` retries `EINTR` and `EAGAIN` until every byte is written.
 - `puts`, `print`, `putc`, and `<<` call `write` dynamically, as MRI does,
   and read `$_`, `$,`, and `$\` as globals. `puts` prints a recursive array
   as `[...]` and falls back to `Kernel#to_s` when `to_s` doesn't return a

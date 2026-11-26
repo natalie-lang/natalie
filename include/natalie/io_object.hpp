@@ -124,7 +124,6 @@ public:
     int fileno(Env *) const;
     bool is_closed() const { return m_state.closed; }
     IoState *state() { return &m_state; }
-    ssize_t blocking_read(Env *env, void *buf, int count) const;
     IoReadBuffer read_buffer() { return IoReadBuffer { m_state.read_buffer }; }
     Value set_close_on_exec(Env *, Value);
     Value set_encoding(Env *, Optional<EncodingObject *>, Optional<EncodingObject *>);
@@ -138,13 +137,9 @@ public:
     };
     void set_nonblock(Env *, bool) const;
     Value reopen(Env *, Value, Optional<Value> = {});
-    static Value select(Env *, Value, Optional<Value> = {}, Optional<Value> = {}, Optional<Value> = {});
-    void select_read(Env *env, timeval *timeout = nullptr) const;
+    void select_read(Env *env) const;
     IoObject *to_io(Env *);
     static Value try_convert(Env *, Value);
-    Value wait(Env *, Args &&);
-    Value wait_readable(Env *, Optional<Value> = {});
-    Value wait_writable(Env *, Optional<Value> = {});
 
     void set_path(StringObject *path) { m_state.path = path; }
     void set_path(String path) { m_state.path = StringObject::create(path); }

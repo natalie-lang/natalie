@@ -832,7 +832,7 @@ gen.static_binding_as_instance_method('Integer', 'zero?', 'IntegerMethods', 'zer
 
 gen.rust_binding('IO', 'pipe', 'nat_rust_io_pipe', argc: 0..2, ruby_method_type: :class, pass_block: true)
 gen.rust_binding('IO', 'popen', 'nat_rust_io_popen', argc: :any, ruby_method_type: :class, kwargs: true, pass_block: true)
-gen.static_binding_as_class_method('IO', 'select', 'IoObject', 'select', argc: 1..4, pass_env: true, pass_block: false, return_type: :Value)
+gen.rust_binding('IO', 'select', 'nat_rust_io_select', argc: 1..4, ruby_method_type: :class)
 gen.rust_binding('IO', 'try_convert', 'nat_rust_io_try_convert', argc: 1, ruby_method_type: :class)
 gen.rust_binding('IO', 'autoclose=', 'nat_rust_io_set_autoclose', argc: 1)
 gen.rust_binding('IO', 'binmode', 'nat_rust_io_binmode', argc: 0)
@@ -929,9 +929,9 @@ gen.rust_binding('IO', 'stat', 'nat_rust_io_stat', argc: 0)
 gen.rust_binding('IO', 'sysseek', 'nat_rust_io_sysseek', argc: 1..2)
 gen.rust_binding('IO', 'tell', 'nat_rust_io_tell', argc: 0, aliases: ['pos'])
 gen.rust_binding('IO', 'to_io', 'nat_rust_io_to_io', argc: 0)
-gen.binding('IO', 'wait', 'IoObject', 'wait', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'wait_readable', 'IoObject', 'wait_readable', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
-gen.binding('IO', 'wait_writable', 'IoObject', 'wait_writable', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
+gen.rust_binding('IO', 'wait', 'nat_rust_io_wait', argc: :any)
+gen.rust_binding('IO', 'wait_readable', 'nat_rust_io_wait_readable', argc: 0..1)
+gen.rust_binding('IO', 'wait_writable', 'nat_rust_io_wait_writable', argc: 0..1)
 gen.rust_binding('IO', 'write', 'nat_rust_io_write', argc: :any)
 
 

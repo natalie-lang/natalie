@@ -44,36 +44,6 @@ int IoObject::fileno(Env *env) const {
 
 #define NAT_READ_BYTES 1024
 
-ssize_t IoObject::blocking_read(Env *env, void *buf, int count) const {
-    Defer done_sleeping([] { ThreadObject::set_current_sleeping(false); });
-    ThreadObject::set_current_sleeping(true);
-
-    // Force O_NONBLOCK so read() returns immediately, then wait via
-    // select_read() only on EAGAIN/EWOULDBLOCK/EINTR. Routing the wait
-    // through select_read() keeps the wake_pipe in the fd set so the
-    // read stays interruptible by thread cancellation. A plain
-    // select-then-read would hang on a listening socket (never
-    // readable, never accepted), masking the ENOTCONN that read()
-    // would surface immediately.
-    const int flags = ::fcntl(m_state.fileno, F_GETFL, 0);
-    const bool was_blocking = flags != -1 && !(flags & O_NONBLOCK);
-    if (was_blocking)
-        ::fcntl(m_state.fileno, F_SETFL, flags | O_NONBLOCK);
-    Defer restore_flags([&] {
-        if (was_blocking)
-            ::fcntl(m_state.fileno, F_SETFL, flags);
-    });
-
-    for (;;) {
-        const ssize_t n = ::read(m_state.fileno, buf, count);
-        if (n >= 0)
-            return n;
-        if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
-            return n;
-        select_read(env);
-    }
-}
-
 extern "C" Rust::Status nat_rust_io_close_operation(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_io_binmode_operation(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_io_close_on_exec_operation(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
@@ -93,6 +63,35 @@ extern "C" Rust::Status nat_rust_io_open_process(Env *env, uint64_t command, uin
         return Rust::Status::Ok;
     },
         native_exception, payload);
+}
+
+extern "C" int nat_rust_thread_wake_pipe() noexcept {
+    return ThreadObject::wake_pipe_read_fileno();
+}
+
+extern "C" void nat_rust_thread_clear_wake_pipe() noexcept {
+    ThreadObject::clear_wake_pipe();
+}
+
+extern "C" void nat_rust_thread_set_sleeping(bool sleeping) noexcept {
+    ThreadObject::set_current_sleeping(sleeping);
+}
+
+extern "C" Rust::Status nat_rust_thread_deliver_blocking(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        ThreadObject::deliver_current_pending(env, ThreadObject::CheckpointKind::Blocking);
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_io_select_read_operation(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
+void IoObject::select_read(Env *env) const {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_io_select_read_operation(env, nat_llvm_pack(const_cast<IoObject *>(this)), &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
 }
 
 extern "C" void nat_rust_thread_wake_all() noexcept {
@@ -187,241 +186,6 @@ Value IoObject::try_convert(Env *env, Value val) {
     uint64_t payload = 0;
     auto status = nat_rust_io_try_convert_operation(env, nat_llvm_pack(Value::nil()), nat_llvm_pack(val), &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value IoObject::wait(Env *env, Args &&args) {
-    raise_if_closed(env);
-
-    nat_int_t events = 0;
-    Value timeout = Value::nil();
-    bool return_self = false;
-
-    if (args.size() == 2 && args.at(0, Value::nil()).is_integer() && args.at(1, Value::nil()).is_numeric()) {
-        events = args[0].to_int(env).to_nat_int_t();
-        timeout = args[1];
-
-        if (events <= 0)
-            env->raise("ArgumentError", "Events must be positive integer!");
-    } else {
-        return_self = true;
-        for (size_t i = 0; i < args.size(); i++) {
-            if (args[i].is_nil()) {
-                continue;
-            } else if (args[i].is_numeric()) {
-                if (!timeout.is_nil())
-                    env->raise("ArgumentError", "timeout given more than once");
-                timeout = args[i];
-            } else if (args[i].is_symbol()) {
-                const auto &str = args[i].as_symbol()->string();
-                if (str == "r" || str == "read" || str == "readable") {
-                    events |= WAIT_READABLE;
-                } else if (str == "w" || str == "write" || str == "writable") {
-                    events |= WAIT_WRITABLE;
-                } else if (str == "rw" || str == "read_write" || str == "readable_writable") {
-                    events |= (WAIT_READABLE | WAIT_WRITABLE);
-                } else {
-                    env->raise("ArgumentError", "unsupported mode: {}", str);
-                }
-            } else {
-                env->raise("ArgumentError", "invalid input in IO#wait");
-            }
-        }
-        if (events == 0)
-            events = WAIT_READABLE;
-    }
-
-    auto read_ios = ArrayObject::create();
-    if (events & WAIT_READABLE)
-        read_ios->push(this);
-    auto write_ios = ArrayObject::create();
-    if (events & WAIT_WRITABLE)
-        write_ios->push(this);
-    auto select_result = IoObject::select(env, Value(read_ios), Value(write_ios), {}, timeout);
-    nat_int_t result = 0;
-    if (select_result.is_array()) {
-        auto select_array = select_result.as_array();
-        if (!select_array->at(0).as_array()->is_empty())
-            result |= WAIT_READABLE;
-        if (!select_array->at(1).as_array()->is_empty())
-            result |= WAIT_WRITABLE;
-    }
-
-    if (result == 0)
-        return Value::nil();
-    if (return_self)
-        return this;
-    return Value::integer(result);
-}
-
-Value IoObject::wait_readable(Env *env, Optional<Value> timeout) {
-    return wait(env, { "read"_s, timeout.value_or(Value::nil()) });
-}
-
-Value IoObject::wait_writable(Env *env, Optional<Value> timeout) {
-    return wait(env, { "write"_s, timeout.value_or(Value::nil()) });
-}
-
-static bool any_closed(ArrayObject *ios) {
-    for (auto io : *ios) {
-        if (io.is_io() && io.as_io()->is_closed())
-            return true;
-    }
-    return false;
-}
-
-static fd_set create_fd_set(Env *env, ArrayObject *ios, int *nfds) {
-    fd_set result;
-    FD_ZERO(&result);
-
-    if (!ios)
-        return result;
-
-    for (auto io : *ios) {
-        const auto fd = io.to_io(env)->fileno();
-        FD_SET(fd, &result);
-        *nfds = std::max(*nfds, fd + 1);
-    }
-    return result;
-};
-
-static ArrayObject *create_output_fds(Env *env, fd_set *fds, ArrayObject *ios) {
-    auto result = ArrayObject::create();
-
-    if (!ios)
-        return result;
-
-    for (auto io : *ios) {
-        const auto fd = io.to_io(env)->fileno();
-        if (FD_ISSET(fd, fds))
-            result->push(io);
-    }
-    return result;
-};
-
-Value IoObject::select(Env *env, Value read_ios, Optional<Value> write_ios, Optional<Value> error_ios, Optional<Value> timeout) {
-    timeval timeout_tv = { 0, 0 }, *timeout_ptr = nullptr;
-
-    if (timeout && !timeout->is_nil() && !(timeout->is_float() && timeout->as_float()->is_positive_infinity())) {
-        const auto timeout_f = timeout->to_f(env)->to_double();
-        if (timeout_f < 0)
-            env->raise("ArgumentError", "time interval must not be negative");
-        timeout_tv.tv_sec = static_cast<int>(timeout_f);
-        timeout_tv.tv_usec = (timeout_f - timeout_tv.tv_sec) * 1000000;
-        timeout_ptr = &timeout_tv;
-    }
-
-    auto read_ios_ary = !read_ios.is_nil() ? read_ios.to_ary(env) : ArrayObject::create();
-    auto write_ios_ary = write_ios && !write_ios->is_nil() ? write_ios->to_ary(env) : ArrayObject::create();
-    auto error_ios_ary = error_ios && !error_ios->is_nil() ? error_ios->to_ary(env) : ArrayObject::create();
-
-    auto wake_pipe_fileno = ThreadObject::wake_pipe_read_fileno();
-
-    int nfds = 0;
-    auto read_fds = create_fd_set(env, read_ios_ary, &nfds);
-    auto write_fds = create_fd_set(env, write_ios_ary, &nfds);
-    auto error_fds = create_fd_set(env, error_ios_ary, &nfds);
-
-    FD_SET(wake_pipe_fileno, &read_fds);
-    nfds = std::max(nfds, wake_pipe_fileno + 1);
-
-    fd_set read_fds_copy = read_fds;
-    fd_set write_fds_copy = write_fds;
-    fd_set error_fds_copy = error_fds;
-
-    Defer done_sleeping([] { ThreadObject::set_current_sleeping(false); });
-    ThreadObject::set_current_sleeping(true);
-
-    int result;
-    for (;;) {
-        result = ::select(nfds, &read_fds, &write_fds, &error_fds, timeout_ptr);
-        if (result == -1 && errno == EINTR) {
-            // Interrupted by a signal -- probably the GC stopping the world.
-            // Try again.
-        } else if (result == -1) {
-            // An error the user needs to handle.
-            break;
-        } else if (FD_ISSET(wake_pipe_fileno, &read_fds)) {
-            // Interrupted by our thread file descriptor.
-            // This thread may need to raise or exit. select() is a blocking
-            // primitive, so deliver :on_blocking interrupts here too.
-            ThreadObject::clear_wake_pipe();
-            ThreadObject::deliver_current_pending(env, ThreadObject::CheckpointKind::Blocking);
-            if (any_closed(read_ios_ary) || any_closed(write_ios_ary) || any_closed(error_ios_ary))
-                env->raise("IOError", "closed stream");
-        } else {
-            // Only thing left is one of the file descriptors
-            // we were waiting on got an update.
-            break;
-        }
-
-        read_fds = read_fds_copy;
-        write_fds = write_fds_copy;
-        error_fds = error_fds_copy;
-    }
-
-    if (result == -1)
-        env->raise_errno();
-
-    if (result == 0)
-        return Value::nil();
-
-    FD_CLR(wake_pipe_fileno, &read_fds);
-
-    auto readable_ios = create_output_fds(env, &read_fds, read_ios_ary);
-    auto writeable_ios = create_output_fds(env, &write_fds, write_ios_ary);
-    auto errorable_ios = create_output_fds(env, &error_fds, error_ios_ary);
-    return ArrayObject::create({ readable_ios, writeable_ios, errorable_ios });
-}
-
-void IoObject::select_read(Env *env, timeval *timeout) const {
-    fd_set readfds;
-    FD_ZERO(&readfds);
-    FD_SET(m_state.fileno, &readfds);
-    auto wake_pipe_fileno = ThreadObject::wake_pipe_read_fileno();
-    FD_SET(wake_pipe_fileno, &readfds);
-    auto nfds = std::max(m_state.fileno, wake_pipe_fileno) + 1;
-
-    fd_set readfds_copy = readfds;
-
-    if (m_state.closed)
-        env->raise("IOError", "closed stream");
-
-    int ret;
-    for (;;) {
-        ret = ::select(nfds, &readfds, nullptr, nullptr, timeout);
-
-        if (ret == -1) {
-            if (errno == EINTR) {
-                // Interrupted by a signal -- probably the GC stopping the world.
-                // Try again.
-                readfds = readfds_copy;
-                continue;
-            } else if (errno == EBADF && m_state.closed) {
-                // On macOS, the blocking select() call returns an error
-                // when the file is closed. This can also happen on Linux
-                // if the file was closed just prior to our select() call.
-                env->raise("IOError", "closed stream");
-            } else {
-                env->raise_errno();
-            }
-        }
-
-        if (FD_ISSET(wake_pipe_fileno, &readfds)) {
-            // Blocking IO read; fire :on_blocking interrupts when our wake
-            // fd was poked.
-            ThreadObject::clear_wake_pipe();
-            ThreadObject::deliver_current_pending(env, ThreadObject::CheckpointKind::Blocking);
-            if (m_state.closed)
-                env->raise("IOError", "closed stream");
-        }
-
-        if (FD_ISSET(m_state.fileno, &readfds))
-            break;
-
-        readfds = readfds_copy;
-    }
-
-    assert(ret != -1);
 }
 
 // This is a variant of getbyte that raises EOFError
@@ -552,14 +316,6 @@ extern "C" Rust::Status nat_rust_io_read_buffer(IoObject *io, std::exception_ptr
         if (!state->read_buffer)
             state->read_buffer = StringObject::create("", Encoding::ASCII_8BIT);
         return nat_llvm_pack(state->read_buffer);
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_io_blocking_read(Env *env, IoObject *io, char *buffer, size_t count, ssize_t *result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        *result = io->blocking_read(env, buffer, count);
-        return Rust::Status::Ok;
     },
         native_exception, payload);
 }
