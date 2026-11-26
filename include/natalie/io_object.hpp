@@ -133,8 +133,6 @@ public:
     bool is_nonblock(Env *) const;
     static Value pipe(Env *, ClassObject *, Optional<Value>, Optional<Value>, Block *);
     static Value popen(Env *, ClassObject *, Args &&, Block *);
-    int pos(Env *);
-    Value seek(Env *, Value, Optional<Value>);
     Value set_close_on_exec(Env *, Value);
     Value set_encoding(Env *, Optional<EncodingObject *>, Optional<EncodingObject *>);
     Value set_encoding(Env *, Optional<Value>, Optional<Value> = {});
@@ -146,15 +144,11 @@ public:
         FMODE_SYNC = 0x4,
     };
     void set_nonblock(Env *, bool) const;
-    Value stat(Env *) const;
     static Value sysopen(Env *, Value, Optional<Value> = {}, Optional<Value> = {});
     static Value read_file(Env *, Args &&);
     Value reopen(Env *, Value, Optional<Value> = {});
-    int rewind(Env *);
-    int set_pos(Env *, Value);
     static Value select(Env *, Value, Optional<Value> = {}, Optional<Value> = {}, Optional<Value> = {});
     void select_read(Env *env, timeval *timeout = nullptr) const;
-    Value sysseek(Env *, Value, Optional<Value> = {});
     IoObject *to_io(Env *);
     static Value try_convert(Env *, Value);
     Value wait(Env *, Args &&);

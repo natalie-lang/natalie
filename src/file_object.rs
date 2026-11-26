@@ -535,3 +535,12 @@ rust_call!(nat_rust_file_ftruncate, |env, receiver, args, ne| {
 });
 rust_call!(nat_rust_file_flock, |env, receiver, args, ne| file_flock(env, receiver, args.get(0), ne));
 rust_call!(nat_rust_file_stat_field, |_, receiver, args, _| Ok(unsafe { nat_rust_stat_field(receiver, integer(args.get(0))) }));
+
+// A File::Stat for an open descriptor, raising the errno on failure.
+pub(crate) fn descriptor_stat(env: *mut c_void, fd: core::ffi::c_int, native_exception: *mut c_void) -> RubyResult<Value> {
+    let result = stat_descriptor(Value::from_fixnum(fd as i64), native_exception)?;
+    match result.as_fixnum() {
+        Some(code) => raise_errno(env, None, code, native_exception),
+        None => Ok(result),
+    }
+}

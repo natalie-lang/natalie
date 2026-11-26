@@ -77,7 +77,7 @@ Value IoObject::binread(Env *env, Value filename, Optional<Value> length, Option
         env->raise("NotImplementedError", "no support for pipe in IO.binread");
     FileObject *file = _new(env, File, { filename }, nullptr).as_file();
     if (offset && !offset->is_nil())
-        file->set_pos(env, offset.value());
+        file->send(env, "pos="_s, { offset.value() });
     file->set_encoding(env, Value(EncodingObject::get(Encoding::ASCII_8BIT)));
     auto data = file->send(env, "read"_s, { length.value_or(Value::nil()) });
     file->close(env);
@@ -144,7 +144,7 @@ Value IoObject::read_file(Env *env, Args &&args) {
     if (!offset.is_nil()) {
         if (offset.is_integer() && offset.integer().is_negative())
             env->raise("ArgumentError", "negative offset {} given", offset.inspected(env));
-        file->set_pos(env, offset);
+        file->send(env, "pos="_s, { offset });
     }
     auto data = file->send(env, "read"_s, { length });
     file->close(env);
@@ -187,7 +187,7 @@ Value IoObject::write_file(Env *env, Args &&args) {
         file = _new(env, File, Args(next_args, kwargs != nullptr), nullptr).as_file();
     }
     if (!offset.is_nil())
-        file->set_pos(env, offset);
+        file->send(env, "pos="_s, { offset });
     Defer close { [&file, &env]() { file->close(env); } };
     int bytes_written = file->write(env, string);
     return Value::integer(bytes_written);
@@ -333,38 +333,6 @@ Value IoObject::close(Env *env) {
     return Value::nil();
 }
 
-Value IoObject::seek(Env *env, Value amount_value, Optional<Value> whence_arg) {
-    raise_if_closed(env);
-    nat_int_t amount = IntegerMethods::convert_to_nat_int_t(env, amount_value);
-    int whence = 0;
-    if (whence_arg) {
-        auto whence_value = whence_arg.value();
-        if (whence_value.is_integer()) {
-            whence = whence_value.integer().to_nat_int_t();
-        } else if (whence_value.is_symbol()) {
-            SymbolObject *whence_sym = whence_value.as_symbol();
-            if (whence_sym->string() == "SET") {
-                whence = SEEK_SET;
-            } else if (whence_sym->string() == "CUR") {
-                whence = SEEK_CUR;
-            } else if (whence_sym->string() == "END") {
-                whence = SEEK_END;
-            } else {
-                env->raise("TypeError", "no implicit conversion of Symbol into Integer");
-            }
-        } else {
-            env->raise("TypeError", "no implicit conversion of {} into Integer", whence_value.klass()->inspect_module());
-        }
-    }
-    if (whence == SEEK_CUR && !read_buffer().is_empty())
-        amount -= read_buffer().size();
-    int result = lseek(m_state.fileno, amount, whence);
-    if (result == -1)
-        env->raise_errno();
-    read_buffer().clear();
-    return Value::integer(0);
-}
-
 Value IoObject::set_close_on_exec(Env *env, Value value) {
     raise_if_closed(env);
     int flags = ::fcntl(m_state.fileno, F_GETFD);
@@ -460,14 +428,6 @@ void IoObject::set_nonblock(Env *env, bool enable) const {
                 env->raise_errno();
         }
     }
-}
-
-Value IoObject::stat(Env *env) const {
-    struct stat sb;
-    auto file_desc = fileno(env); // current file descriptor
-    int result = ::fstat(file_desc, &sb);
-    if (result < 0) env->raise_errno();
-    return FileStatObject::create(sb);
 }
 
 Value IoObject::sysopen(Env *env, Value path, Optional<Value> flags_obj, Optional<Value> perm) {
@@ -569,33 +529,6 @@ Value IoObject::wait_readable(Env *env, Optional<Value> timeout) {
 
 Value IoObject::wait_writable(Env *env, Optional<Value> timeout) {
     return wait(env, { "write"_s, timeout.value_or(Value::nil()) });
-}
-
-int IoObject::rewind(Env *env) {
-    raise_if_closed(env);
-    errno = 0;
-    auto result = ::lseek(m_state.fileno, 0, SEEK_SET);
-    if (result < 0 && errno) env->raise_errno();
-    m_state.lineno = 0;
-    read_buffer().clear();
-    return 0;
-}
-
-int IoObject::set_pos(Env *env, Value position) {
-    raise_if_closed(env);
-    nat_int_t offset = IntegerMethods::convert_to_nat_int_t(env, position);
-    errno = 0;
-    auto result = ::lseek(m_state.fileno, offset, SEEK_SET);
-    if (result < 0 && errno) env->raise_errno();
-    read_buffer().clear();
-    return result;
-}
-
-Value IoObject::sysseek(Env *env, Value amount, Optional<Value> whence) {
-    if (!read_buffer().is_empty())
-        env->raise("IOError", "sysseek for buffered IO");
-    seek(env, amount, whence);
-    return Value::integer(pos(env));
 }
 
 static bool any_closed(ArrayObject *ios) {
@@ -804,14 +737,6 @@ Value IoObject::popen(Env *env, ClassObject *klass, Args &&args, Block *block) {
 
     Defer close_io([&]() { io->public_send(env, "close"_s); });
     return block->run(env, { io }, nullptr);
-}
-
-int IoObject::pos(Env *env) {
-    raise_if_closed(env);
-    errno = 0;
-    auto result = ::lseek(m_state.fileno, 0, SEEK_CUR);
-    if (result < 0 && errno) env->raise_errno();
-    return result - read_buffer().size();
 }
 
 // This is a variant of getbyte that raises EOFError

@@ -82,6 +82,7 @@ extern "C" {
         payload: *mut u64,
     ) -> Status;
     fn read(fd: c_int, buffer: *mut c_void, count: usize) -> isize;
+    fn lseek(fd: c_int, offset: i64, whence: c_int) -> i64;
     fn nat_rust_io_set_string_bytes(string: Value, bytes: *const u8, length: usize);
     fn nat_rust_value_is_string(value: Value) -> bool;
     fn nat_rust_value_is_integer(value: Value) -> bool;
@@ -1209,3 +1210,110 @@ rust_method!(nat_rust_io_append, io_append);
 rust_method!(nat_rust_io_print, io_print);
 rust_method!(nat_rust_io_putc, io_putc);
 rust_method!(nat_rust_io_puts, io_puts);
+
+const SEEK_SET: c_int = 0;
+const SEEK_CUR: c_int = 1;
+const SEEK_END: c_int = 2;
+
+fn clear_pending(receiver: Value) {
+    let state = state_of(receiver);
+    if !state.read_buffer.is_null() {
+        unsafe { nat_rust_io_set_string_bytes(Value::from_bits(state.read_buffer as u64), core::ptr::null(), 0) };
+    }
+}
+
+fn pending_length(receiver: Value) -> i64 {
+    let state = state_of(receiver);
+    if state.read_buffer.is_null() {
+        return 0;
+    }
+    string_span(Value::from_bits(state.read_buffer as u64)).1 as i64
+}
+
+// An Integer, or :SET, :CUR, or :END.
+fn whence_argument(env: *mut c_void, value: Value, ne: Ne) -> RubyResult<c_int> {
+    if let Some(number) = value.as_fixnum() {
+        return Ok(number as c_int);
+    }
+    if unsafe { nat_rust_io_value_is_symbol(value) } {
+        let names = [(c"SET", SEEK_SET), (c"CUR", SEEK_CUR), (c"END", SEEK_END)];
+        let mut index: usize = 0;
+        while let Some(&(name, whence)) = names.get(index) {
+            if intern_method_name(name, ne)?.to_bits() == value.to_bits() {
+                return Ok(whence);
+            }
+            index = index.wrapping_add(1);
+        }
+        return integer_error(env, c"TypeError", c"no implicit conversion of Symbol into Integer", ne);
+    }
+    crate::value::conversion_error(env, value, c"Integer", crate::value::ConversionError::Implicit, ne)?;
+    Ok(SEEK_SET)
+}
+
+fn seek_to(env: *mut c_void, receiver: Value, amount: Value, whence: Option<Value>, ne: Ne) -> RubyResult<i64> {
+    open_state(env, receiver, ne)?;
+    let mut amount = native_long(env, amount, ne)?;
+    let whence = match whence {
+        Some(value) => whence_argument(env, value, ne)?,
+        None => SEEK_SET,
+    };
+    if whence == SEEK_CUR {
+        amount = amount.wrapping_sub(pending_length(receiver));
+    }
+    let result = unsafe { lseek(state_of(receiver).fileno, amount, whence) };
+    if result < 0 {
+        raise_errno(env, errno(), ne)?;
+    }
+    clear_pending(receiver);
+    Ok(result)
+}
+
+fn current_position(env: *mut c_void, receiver: Value, ne: Ne) -> RubyResult<i64> {
+    let fd = open_state(env, receiver, ne)?.fileno;
+    let result = unsafe { lseek(fd, 0, SEEK_CUR) };
+    if result < 0 {
+        raise_errno(env, errno(), ne)?;
+    }
+    Ok(result.wrapping_sub(pending_length(receiver)))
+}
+
+unsafe fn io_seek(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    let whence = if args.len() > 1 { Some(args.get(1)) } else { None };
+    seek_to(env, receiver, args.get(0), whence, ne)?;
+    Ok(Value::from_fixnum(0))
+}
+
+unsafe fn io_sysseek(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    if !pending_is_empty(receiver) {
+        return integer_error(env, c"IOError", c"sysseek for buffered IO", ne);
+    }
+    let whence = if args.len() > 1 { Some(args.get(1)) } else { None };
+    seek_to(env, receiver, args.get(0), whence, ne)?;
+    Ok(Value::from_fixnum(current_position(env, receiver, ne)?))
+}
+
+unsafe fn io_tell(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    Ok(Value::from_fixnum(current_position(env, receiver, ne)?))
+}
+
+unsafe fn io_set_pos(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    Ok(Value::from_fixnum(seek_to(env, receiver, args.get(0), None, ne)?))
+}
+
+unsafe fn io_rewind(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    seek_to(env, receiver, Value::from_fixnum(0), None, ne)?;
+    state_of(receiver).lineno = 0;
+    Ok(Value::from_fixnum(0))
+}
+
+unsafe fn io_stat(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    let fd = open_state(env, receiver, ne)?.fileno;
+    crate::file_object::descriptor_stat(env, fd, ne)
+}
+
+rust_method!(nat_rust_io_seek, io_seek);
+rust_method!(nat_rust_io_sysseek, io_sysseek);
+rust_method!(nat_rust_io_tell, io_tell);
+rust_method!(nat_rust_io_set_pos, io_set_pos);
+rust_method!(nat_rust_io_rewind, io_rewind);
+rust_method!(nat_rust_io_stat, io_stat);

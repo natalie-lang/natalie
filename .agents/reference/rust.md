@@ -908,7 +908,8 @@ self-hosted compiler uses to call LLVM working.
   `readpartial`, `read_nonblock`, `write`, `syswrite`, `write_nonblock`,
   `pwrite`, `pread`, `sysread`, `gets`, `readline`, `getc`, `getbyte`,
   `readbyte`, `each_byte`, `ungetc`, `ungetbyte`, `eof?`, `puts`, `print`,
-  `putc`, `<<`, `fcntl`, `fsync`, `fdatasync`, `close_on_exec?`, `isatty`,
+  `putc`, `<<`, `seek`, `sysseek`, `tell`/`pos`, `pos=`, `rewind`, `stat`,
+  `fcntl`, `fsync`, `fdatasync`, `close_on_exec?`, `isatty`,
   `advise`, `pid`, `lineno`, `lineno=`, `autoclose?`, `binmode?`, `sync`,
   `sync=`, and `inspect`. `chomp:` and `exception:` arrive as binding
   keywords. Rust converts arguments, chooses the error (`IOError`,
