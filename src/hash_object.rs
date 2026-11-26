@@ -1874,7 +1874,7 @@ fn select_method(env: *mut c_void, hash: Value, args: &crate::rust_method::Metho
     Ok(result)
 }
 
-fn entries_method(env: *mut c_void, hash: Value, keys: bool, ne: *mut c_void) -> RubyResult<Value> {
+pub(crate) fn entries_method(env: *mut c_void, hash: Value, keys: bool, ne: *mut c_void) -> RubyResult<Value> {
     let (_, result) = crate::array_object::ArrayHandle::create(hash_len(hash), ne)?;
     let handle = iteration_handle(hash);
     let mut detail = 0;
@@ -1986,3 +1986,7 @@ crate::rust_method::rust_method!(nat_rust_hash_set_default_method, |env, h, args
     unsafe { nat_rust_hash_set_default(nat_rust_hash_defaults_of(h).cast_mut().cast(), value) };
     Ok(value)
 });
+
+pub(crate) fn new_hash(ne: *mut c_void) -> RubyResult<Value> {
+    hash_outcome(|p| unsafe { nat_rust_hash_new_with_identity(false, ne, p) })
+}

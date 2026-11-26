@@ -228,7 +228,7 @@ extern "C" {
     fn nat_rust_string_modified_error(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
 
-fn try_convert_string(env: *mut c_void, argument: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+pub(crate) fn try_convert_string(env: *mut c_void, argument: Value, native_exception: *mut c_void) -> RubyResult<Value> {
     if unsafe { nat_rust_value_is_string(argument) } {
         return Ok(argument);
     }

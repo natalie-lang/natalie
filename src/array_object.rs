@@ -3076,3 +3076,140 @@ crate::rust_method::rust_method!(nat_rust_array_sort_method, |env, array, _, _, 
     array_outcome(|p| unsafe { nat_rust_array_sort(env, block, ne, &copy, p) })?;
     Ok(Value::from_bits(copy.owner as u64))
 });
+
+fn module_inspect(value: Value, ne: *mut c_void) -> RubyResult<Value> {
+    extern "C" {
+        fn nat_rust_module_inspect_string(module: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    }
+    array_outcome(|p| unsafe { nat_rust_module_inspect_string(crate::object::real_class(value), ne, p) })
+}
+
+pub(crate) fn try_convert_array(env: *mut c_void, value: Value, ne: *mut c_void) -> RubyResult<Value> {
+    if is_array(value) {
+        return Ok(value);
+    }
+    if !crate::responds_to(env, value, c"to_ary", ne)? {
+        return Ok(Value::NIL);
+    }
+    let conversion = crate::send_with_arguments(env, value, c"to_ary", &[], ne)?;
+    if is_array(conversion) || conversion.is_nil() {
+        return Ok(conversion);
+    }
+    let original = module_inspect(value, ne)?;
+    let parts = [
+        crate::format_start(c"can't convert ", ne)?,
+        original,
+        crate::format_start(c" to Array (", ne)?,
+        original,
+        crate::format_start(c"#to_ary gives ", ne)?,
+        module_inspect(conversion, ne)?,
+        crate::format_start(c")", ne)?,
+    ];
+    let message = crate::format_start(c"", ne)?;
+    let mut index = 0;
+    while let Some(&part) = parts.get(index) {
+        crate::send_with_arguments(env, message, c"<<", &[part], ne)?;
+        index = index.wrapping_add(1);
+    }
+    let class = crate::top_level_constant(env, c"TypeError", ne)?;
+    let exception = crate::send_with_arguments(env, class, c"new", &[message], ne)?;
+    unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) }
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_try_convert(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { write_value_outcome(try_convert_array(env, value, native_exception), payload) }
+}
+
+fn replace_storage(env: *mut c_void, array: Value, source: &ArrayHandle, ne: *mut c_void) -> RubyResult<()> {
+    crate::assert_not_frozen(env, array, ne)?;
+    unsafe { crate::array_storage::nat_rust_array_storage_move(storage_of(array), source.storage) };
+    Ok(())
+}
+
+fn unique_values(env: *mut c_void, array: Value, block: *mut c_void, ne: *mut c_void) -> RubyResult<Option<Value>> {
+    let hash = crate::hash_object::new_hash(ne)?;
+    let handle = array_handle(array);
+    let changed = array_outcome(|p| unsafe { nat_rust_array_uniq(env, block, ne, &handle, hash.to_bits() as *mut c_void, p) })?;
+    let values = crate::hash_object::entries_method(env, hash, false, ne)?;
+    Ok(if changed.to_bits() != 0 { Some(values) } else { None })
+}
+
+crate::rust_method::rust_method!(nat_rust_array_try_convert_method, |env, _, args, _, _, ne| try_convert_array(env, args.get(0), ne));
+crate::rust_method::rust_method!(nat_rust_array_cmp, |env, array, args, _, _, ne| {
+    let converted = try_convert_array(env, args.get(0), ne)?;
+    if converted.is_nil() {
+        return Ok(converted);
+    }
+    if converted.to_bits() == array.to_bits() {
+        return Ok(Value::from_fixnum(0));
+    }
+    let (left, right) = (array_handle(array), array_handle(converted));
+    array_outcome(|p| unsafe { nat_rust_array_compare_order(env, ne, &left, &right, recursion_slot(), p) })
+});
+crate::rust_method::rust_method!(nat_rust_array_concat_method, |env, array, args, _, _, ne| {
+    crate::assert_not_frozen(env, array, ne)?;
+    let count = args.len();
+    if count == 0 {
+        return Ok(array);
+    }
+    let destination = if count == 1 { array } else { new_array(ne)?.1 };
+    let receiver = array.to_bits() as *mut c_void;
+    let target = destination.to_bits() as *mut c_void;
+    array_outcome(|p| unsafe { nat_rust_array_concat(env, receiver, target, args.frame(), count, ne, p) })?;
+    Ok(array)
+});
+crate::rust_method::rust_method!(nat_rust_array_multiply, |env, array, args, _, _, ne| {
+    let factor = args.get(0);
+    let separator = crate::string_object::try_convert_string(env, factor, ne)?;
+    if !separator.is_nil() {
+        let handle = array_handle(array);
+        return array_outcome(|p| unsafe { nat_rust_array_join(env, &handle, separator, recursion_slot(), ne, p) });
+    }
+    let times = array_count(env, factor, c"negative argument", ne)?;
+    let (result, value) = new_array(ne)?;
+    let repeated = {
+        let _lock = crate::gc::GcLock::new();
+        unsafe { crate::array_storage::nat_rust_array_storage_repeat(result.storage, storage_of(array), times) }
+    };
+    if !repeated {
+        return crate::integer_methods::integer_error(env, c"ArgumentError", c"argument too big", ne);
+    }
+    Ok(value)
+});
+crate::rust_method::rust_method!(nat_rust_array_initialize_copy, |env, array, args, _, _, ne| {
+    crate::assert_not_frozen(env, array, ne)?;
+    let source = to_ary(env, args.get(0), ne)?;
+    let _lock = crate::gc::GcLock::new();
+    unsafe { crate::array_storage::nat_rust_array_storage_replace(storage_of(array), storage_of(source)) };
+    Ok(array)
+});
+crate::rust_method::rust_method!(nat_rust_array_sort_bang, |env, array, _, _, block, ne| {
+    crate::assert_not_frozen(env, array, ne)?;
+    if array_handle(array).len() < 2 {
+        return Ok(array);
+    }
+    let sorted = array_handle(array).copy(ne)?;
+    array_outcome(|p| unsafe { nat_rust_array_sort(env, block, ne, &sorted, p) })?;
+    replace_storage(env, array, &sorted, ne)?;
+    Ok(array)
+});
+crate::rust_method::rust_method!(nat_rust_array_uniq_method, |env, array, _, _, block, ne| {
+    if array_handle(array).len() < 2 {
+        return copy_array(array, ne);
+    }
+    let values = unique_values(env, array, block, ne)?;
+    match values {
+        Some(values) => Ok(values),
+        None => copy_array(array, ne),
+    }
+});
+crate::rust_method::rust_method!(nat_rust_array_uniq_bang, |env, array, _, _, block, ne| {
+    crate::assert_not_frozen(env, array, ne)?;
+    if array_handle(array).len() < 2 {
+        return Ok(Value::NIL);
+    }
+    let Some(values) = unique_values(env, array, block, ne)? else { return Ok(Value::NIL) };
+    replace_storage(env, array, &array_handle(values), ne)?;
+    Ok(array)
+});

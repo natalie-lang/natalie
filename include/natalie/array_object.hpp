@@ -112,7 +112,6 @@ public:
         return m_vector.data();
     }
 
-    Value sort_in_place(Env *, Block *);
     Value sort_by_in_place(Env *, Block *);
 
     ArrayStorage::Iterator begin() noexcept { return m_vector.begin(); }
@@ -124,8 +123,6 @@ public:
     Value initialize(Env *, Optional<Value>, Optional<Value>, Block *);
 
     Value any(Env *, Args &&, Block *);
-    Value cmp(Env *, Value);
-    Value concat(Env *, Args &&);
     Value cycle(Env *, Optional<Value>, Block *);
     Value fetch(Env *, Value, Optional<Value>, Block *);
     Value fill(Env *, Optional<Value>, Optional<Value>, Optional<Value>, Block *);
@@ -133,7 +130,6 @@ public:
     Value flatten_in_place(Env *, Optional<Value>);
     bool include(Env *, Value);
     Value initialize_copy(Env *, Value);
-    Value multiply(Env *, Value);
     Value none(Env *, Args &&, Block *);
     Value one(Env *, Args &&, Block *);
     Value pack(Env *, Value, Optional<Value>);
@@ -142,8 +138,6 @@ public:
     Value slice_in_place(Env *, Value, Optional<Value>);
     static Value try_convert(Env *, Value);
     Value sum(Env *, Args &&, Block *);
-    Value uniq(Env *, Block *);
-    Value uniq_in_place(Env *, Block *);
     Value to_h(Env *, Block *);
     Value zip(Env *, Args &&, Block *);
 

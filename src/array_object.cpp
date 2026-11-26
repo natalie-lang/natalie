@@ -207,31 +207,13 @@ Value ArrayObject::to_h(Env *env, Block *block) {
     return method_info.method()->call(env, this, {}, block);
 }
 
+extern "C" Rust::Status nat_rust_array_try_convert(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
 Value ArrayObject::try_convert(Env *env, Value val) {
-    auto to_ary = "to_ary"_s;
-
-    if (val.is_array()) {
-        return val;
-    }
-
-    if (!val.respond_to(env, to_ary)) {
-        return Value::nil();
-    }
-
-    auto conversion = val.send(env, to_ary);
-
-    if (conversion.is_array() || conversion.is_nil()) {
-        return conversion;
-    }
-
-    auto original_item_class_name = val.klass()->inspect_module();
-    auto new_item_class_name = conversion.klass()->inspect_module();
-    env->raise(
-        "TypeError",
-        "can't convert {} to Array ({}#to_ary gives {})",
-        original_item_class_name,
-        original_item_class_name,
-        new_item_class_name);
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_array_try_convert(env, nat_llvm_pack(val), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value ArrayObject::zip(Env *env, Args &&args, Block *block) {

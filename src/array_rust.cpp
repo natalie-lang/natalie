@@ -103,23 +103,6 @@ static uint64_t array_count(Env *env, Value value, const char *negative_error) {
     return static_cast<uint64_t>(count);
 }
 
-static Value join_with(Env *, ArrayObject *, Value);
-
-Value ArrayObject::multiply(Env *env, Value factor) {
-    auto separator = StringObject::try_convert(env, factor);
-    if (separator.is_string())
-        return join_with(env, this, separator);
-
-    auto times = array_count(env, factor, "negative argument");
-    std::unique_lock<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    auto *result = ArrayObject::create();
-    if (!nat_rust_array_storage_repeat(&result->m_vector, &m_vector, times)) {
-        lock.unlock();
-        env->raise("ArgumentError", "argument too big");
-    }
-    return result;
-}
-
 static void append_array(Env *env, ArrayObject *target, ArrayObject *source) {
     auto *volatile source_owner = source;
     std::unique_lock<std::recursive_mutex> lock(g_gc_recursive_mutex);
@@ -147,22 +130,6 @@ extern "C" Rust::Status nat_rust_append_array(Env *env, ArrayObject *receiver, A
         return 0;
     },
         native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_array_concat(Env *, ArrayObject *, ArrayObject *, const Args *, size_t, std::exception_ptr *, uint64_t *) noexcept;
-
-Value ArrayObject::concat(Env *env, Args &&args) {
-    assert_not_frozen(env);
-    auto count = args.size();
-    if (count == 0)
-        return this;
-
-    auto *destination = count == 1 ? this : ArrayObject::create();
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_array_concat(env, this, destination, &args, count, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    return this;
 }
 
 Value ArrayObject::copy_portion(uint64_t count, ArrayPortion portion) {
@@ -629,7 +596,6 @@ extern "C" Rust::Status nat_rust_array_fill_store(const ArrayHandle *array, size
 }
 
 extern "C" Rust::Status nat_rust_array_compare_equal(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const RecursionFrame **, bool strict, uint64_t *) noexcept;
-extern "C" Rust::Status nat_rust_array_compare_order(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const RecursionFrame **, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_array_find_association(Env *, std::exception_ptr *, const ArrayHandle *, uint64_t needle, size_t column, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_array_find_index(Env *, Block *, std::exception_ptr *, const ArrayHandle *, const uint64_t *needle, bool reverse, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_delete(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t target, uint64_t *payload) noexcept;
@@ -657,21 +623,11 @@ enum class ArrayFilter : uint8_t {
 extern "C" Rust::Status nat_rust_array_filter(Env *, Block *, std::exception_ptr *, const ArrayHandle *, ArrayFilter, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_array_minmax(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_extreme(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t count, bool maximum, uint64_t *) noexcept;
-extern "C" Rust::Status nat_rust_array_uniq(Env *, Block *, std::exception_ptr *, const ArrayHandle *, HashObject *, uint64_t *payload) noexcept;
-extern "C" Rust::Status nat_rust_array_sort(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_array_sort_by(Env *, Block *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const ArrayHandle *, uint64_t *payload) noexcept;
 
 extern "C" Rust::Status nat_rust_array_hash(Env *, const ArrayHandle *, const RecursionFrame **, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_array_join(Env *, const ArrayHandle *, uint64_t separator, const RecursionFrame **, std::exception_ptr *, uint64_t *) noexcept;
-
-static Value join_with(Env *env, ArrayObject *array, Value separator) {
-    auto handle = ArrayHandle::from(array);
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_array_join(env, &handle, nat_llvm_pack(separator), FiberObject::current()->recursion_slot(), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
 
 extern "C" Rust::Status nat_rust_array_join_separator(Env *env, uint64_t bits, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
@@ -773,22 +729,6 @@ static bool compare_equal(Env *env, const ArrayHandle &left, const ArrayHandle &
     uint64_t payload;
     auto status = nat_rust_array_compare_equal(env, &native_exception, &left, &right, FiberObject::current()->recursion_slot(), strict, &payload);
     return Rust::unwrap(status, payload, native_exception) != 0;
-}
-
-Value ArrayObject::cmp(Env *env, Value other) {
-    Value converted = try_convert(env, other);
-    if (converted.is_nil())
-        return converted;
-    if (converted == this)
-        return Value::integer(0);
-
-    auto right = converted.as_array();
-    ArrayHandle left_handle { this, &m_vector };
-    ArrayHandle right_handle { right, &right->m_vector };
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_array_compare_order(env, &native_exception, &left_handle, &right_handle, FiberObject::current()->recursion_slot(), &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 extern "C" Rust::Status nat_rust_array_association_row(Env *env, uint64_t item, size_t column, uint64_t *key, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -936,13 +876,6 @@ extern "C" Rust::Status nat_rust_array_assert_mutable(Env *env, ArrayObject *arr
         native_exception, payload);
 }
 
-static void sort_array(Env *env, Block *block, const ArrayHandle &copy) {
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_array_sort(env, block, &native_exception, &copy, &payload);
-    Rust::unwrap(status, payload, native_exception);
-}
-
 static void install_array_storage(Env *env, const ArrayHandle &receiver, const ArrayHandle &source) {
     receiver.owner->assert_not_frozen(env);
     *receiver.storage = std::move(*source.storage);
@@ -950,37 +883,6 @@ static void install_array_storage(Env *env, const ArrayHandle &receiver, const A
 
 extern "C" Rust::Status nat_rust_array_uniq_insert(Env *env, HashObject *hash, uint64_t key, uint64_t item, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] { return hash->put_if_absent(env, nat_llvm_unpack(key), nat_llvm_unpack(item)); }, native_exception, payload);
-}
-
-static bool collect_unique(Env *env, Block *block, const ArrayHandle &array, HashObject *hash) {
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_array_uniq(env, block, &native_exception, &array, hash, &payload);
-    return Rust::unwrap(status, payload, native_exception) != 0;
-}
-
-Value ArrayObject::uniq(Env *env, Block *block) {
-    if (size() < 2)
-        return ArrayObject::create(m_vector);
-
-    auto *hash = HashObject::create();
-    collect_unique(env, block, { this, &m_vector }, hash);
-    return hash->values(env);
-}
-
-Value ArrayObject::uniq_in_place(Env *env, Block *block) {
-    assert_not_frozen(env);
-    if (size() < 2)
-        return Value::nil();
-
-    auto *hash = HashObject::create();
-    ArrayHandle receiver { this, &m_vector };
-    if (!collect_unique(env, block, receiver, hash))
-        return Value::nil();
-
-    auto *values = hash->values(env).as_array();
-    install_array_storage(env, receiver, { values, &values->m_vector });
-    return this;
 }
 
 extern "C" Rust::Status nat_rust_array_stage_operand(Env *env, const Args *args, size_t index, ArrayObject *staged, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -1122,20 +1024,6 @@ Value ArrayObject::flatten_in_place(Env *env, Optional<Value> depth) {
     if (!flatten_array(env, level, source, result))
         return Value::nil();
     install_array_storage(env, source, result);
-    return this;
-}
-
-Value ArrayObject::sort_in_place(Env *env, Block *block) {
-    assert_not_frozen(env);
-    if (size() < 2)
-        return this;
-
-    // Ruby comparison can mutate the receiver. Sort a private buffer, then
-    // install it only after all comparisons succeed.
-    auto *copy = ArrayObject::create(m_vector);
-    ArrayHandle sorted { copy, &copy->m_vector };
-    sort_array(env, block, sorted);
-    install_array_storage(env, { this, &m_vector }, sorted);
     return this;
 }
 
