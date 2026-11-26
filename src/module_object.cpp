@@ -286,42 +286,14 @@ extern "C" Rust::Status nat_rust_read_constant_path_value(Env *env, ModuleObject
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_query_constant_path(Env *, uint64_t, uint64_t, const char *, size_t, bool, EncodingObject *, bool, bool, ModuleObject *, ModuleObject *, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_module_const_query(Env *, uint64_t, uint64_t, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
 
 static Rust::Status query_constant_path(Env *env, Value receiver, Value name, Optional<Value> inherited, bool defined_only, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        auto is_symbol = name.is_symbol();
-        if (!is_symbol)
-            name = name.to_str(env);
-        const auto path = is_symbol ? name.as_symbol()->string() : name.as_string()->string();
-        auto *encoding = is_symbol ? name.as_symbol()->encoding(env) : name.as_string()->encoding();
-        auto *global = GlobalEnv::the();
-        return nat_rust_query_constant_path(env, nat_llvm_pack(receiver), nat_llvm_pack(name), path.c_str(), path.size(), is_symbol, encoding, !inherited || inherited->is_truthy(), defined_only, global->Object(), global->BasicObject(), native_exception, payload);
-    },
-        native_exception, payload);
+    return nat_rust_module_const_query(env, nat_llvm_pack(receiver), nat_llvm_pack(name), !inherited || inherited->is_truthy(), defined_only, native_exception, payload);
 }
 
 Rust::Status ModuleObject::const_get_path(Env *env, Value name, Optional<Value> inherited, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return query_constant_path(env, this, name, inherited, false, native_exception, payload);
-}
-
-static Rust::Status query_constant_path(Env *env, Value self, Args &args, bool defined_only, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 1, 2);
-        Optional<Value> inherited;
-        if (args.size() == 2)
-            inherited = args[1];
-        return query_constant_path(env, self, args[0], inherited, defined_only, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status ModuleObject::const_get_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return query_constant_path(env, self, args, false, native_exception, payload);
-}
-
-Rust::Status ModuleObject::const_defined_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return query_constant_path(env, self, args, true, native_exception, payload);
 }
 
 Value ModuleObject::const_get(Env *env, Value name, Optional<Value> inherited) {

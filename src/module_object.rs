@@ -2257,3 +2257,43 @@ crate::rust_method::rust_method!(nat_rust_main_include, |env, main, args, _, _, 
     let class = crate::object::real_class(main);
     module_outcome(|p| unsafe { nat_rust_module_include(env, class, args.frame(), core::ptr::null(), core::ptr::null_mut(), ne, p) })
 });
+
+extern "C" {
+    fn nat_rust_value_encoding(env: *mut c_void, value: Value) -> *mut c_void;
+    fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
+    fn nat_rust_string_length(string: *mut c_void) -> usize;
+}
+
+fn query_constant(env: *mut c_void, receiver: Value, name: Value, inherit: bool, defined_only: bool, ne: *mut c_void) -> RubyResult<Value> {
+    let is_symbol = unsafe { crate::object::nat_rust_value_type(name) } == crate::object::SYMBOL;
+    let name = if is_symbol { name } else { crate::value::coerce_value(env, name, crate::value::ValueConversion::String, ne)? };
+    let text = if is_symbol { crate::send_with_arguments(env, name, c"to_s", &[], ne)? } else { name };
+    let encoding = unsafe { nat_rust_value_encoding(env, name) };
+    let pointer = text.to_bits() as *mut c_void;
+    let (bytes, length) = unsafe { (nat_rust_string_bytes(pointer), nat_rust_string_length(pointer)) };
+    let object = crate::top_level_constant(env, c"Object", ne)?;
+    let basic_object = crate::top_level_constant(env, c"BasicObject", ne)?;
+    let result = module_outcome(|p| unsafe {
+        crate::constant::nat_rust_query_constant_path(
+            env, receiver, name, bytes, length, is_symbol, encoding, inherit, defined_only, module_pointer(object), module_pointer(basic_object), ne, p,
+        )
+    })?;
+    core::hint::black_box(text);
+    Ok(result)
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_module_const_query(
+    env: *mut c_void, receiver: Value, name: Value, inherit: bool, defined_only: bool, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { crate::write_value_outcome(query_constant(env, receiver, name, inherit, defined_only, native_exception), payload) }
+}
+
+crate::rust_method::rust_method!(nat_rust_module_const_get, |env, m, args, _, _, ne| {
+    let inherit = if args.len() > 1 { args.get(1).is_truthy() } else { true };
+    query_constant(env, m, args.get(0), inherit, false, ne)
+});
+crate::rust_method::rust_method!(nat_rust_module_const_defined_p, |env, m, args, _, _, ne| {
+    let inherit = if args.len() > 1 { args.get(1).is_truthy() } else { true };
+    query_constant(env, m, args.get(0), inherit, true, ne)
+});
