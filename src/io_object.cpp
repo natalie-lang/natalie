@@ -71,47 +71,15 @@ Value IoObject::initialize(Env *env, Args &&args, Block *block) {
     set_fileno(fileno);
     set_fmode(fmode_from_oflags(wanted_flags.has_mode() ? wanted_flags.flags() : actual_flags));
     set_encoding(env, wanted_flags.external_encoding(), wanted_flags.internal_encoding());
-    m_autoclose = wanted_flags.autoclose();
-    m_path = wanted_flags.path();
+    m_state.autoclose = wanted_flags.autoclose();
+    m_state.path = wanted_flags.path();
     if (block)
         env->warn("{}::new() does not take block; use {}::open() instead", klass()->inspect_module(), klass()->inspect_module());
     return this;
 }
 
 void IoObject::raise_if_closed(Env *env) const {
-    if (m_closed) env->raise("IOError", "closed stream");
-}
-
-Value IoObject::advise(Env *env, Value advice, Optional<Value> offset, Optional<Value> len) {
-    raise_if_closed(env);
-    advice.assert_type(env, Object::Type::Symbol, "Symbol");
-    nat_int_t offset_i = !offset ? 0 : IntegerMethods::convert_to_nat_int_t(env, offset.value());
-    nat_int_t len_i = !len ? 0 : IntegerMethods::convert_to_nat_int_t(env, len.value());
-    int advice_i = 0;
-#ifdef __linux__
-    if (advice == "normal"_s) {
-        advice_i = POSIX_FADV_NORMAL;
-    } else if (advice == "sequential"_s) {
-        advice_i = POSIX_FADV_SEQUENTIAL;
-    } else if (advice == "random"_s) {
-        advice_i = POSIX_FADV_RANDOM;
-    } else if (advice == "noreuse"_s) {
-        advice_i = POSIX_FADV_NOREUSE;
-    } else if (advice == "willneed"_s) {
-        advice_i = POSIX_FADV_WILLNEED;
-    } else if (advice == "dontneed"_s) {
-        advice_i = POSIX_FADV_DONTNEED;
-    } else {
-        env->raise("NotImplementedError", "Unsupported advice: {}", advice.inspected(env));
-    }
-    if (::posix_fadvise(m_fileno, offset_i, len_i, advice_i) != 0)
-        env->raise_errno();
-#else
-    if (advice != "normal"_s && advice != "sequential"_s && advice != "random"_s && advice != "noreuse"_s && advice != "willneed"_s && advice != "dontneed"_s) {
-        env->raise("NotImplementedError", "Unsupported advice: {}", advice.as_symbol()->string());
-    }
-#endif
-    return Value::nil();
+    if (m_state.closed) env->raise("IOError", "closed stream");
 }
 
 Value IoObject::binread(Env *env, Value filename, Optional<Value> length, Optional<Value> offset) {
@@ -159,7 +127,7 @@ Value IoObject::each_byte(Env *env, Block *block) {
 }
 
 int IoObject::fileno() const {
-    return m_fileno;
+    return m_state.fileno;
 }
 
 int IoObject::fmode_from_oflags(int oflags) {
@@ -171,38 +139,7 @@ int IoObject::fmode_from_oflags(int oflags) {
 
 int IoObject::fileno(Env *env) const {
     raise_if_closed(env);
-    return m_fileno;
-}
-
-Value IoObject::fcntl(Env *env, Value cmd_value, Optional<Value> arg_value) {
-    raise_if_closed(env);
-    const auto cmd = IntegerMethods::convert_to_int(env, cmd_value);
-    int result;
-    if (!arg_value || arg_value->is_nil()) {
-        result = ::fcntl(m_fileno, cmd);
-    } else if (arg_value->is_string()) {
-        const auto arg = arg_value->as_string()->c_str();
-        result = ::fcntl(m_fileno, cmd, arg);
-    } else {
-        const auto arg = IntegerMethods::convert_to_int(env, arg_value.value());
-        result = ::fcntl(m_fileno, cmd, arg);
-    }
-    if (result < 0) env->raise_errno();
-    return Value::integer(result);
-}
-
-int IoObject::fdatasync(Env *env) {
-    raise_if_closed(env);
-#ifdef __linux__
-    if (::fdatasync(m_fileno) < 0) env->raise_errno();
-#endif
-    return 0;
-}
-
-int IoObject::fsync(Env *env) {
-    raise_if_closed(env);
-    if (::fsync(m_fileno) < 0) env->raise_errno();
-    return 0;
+    return m_state.fileno;
 }
 
 Value IoObject::getbyte(Env *env) {
@@ -225,67 +162,23 @@ Value IoObject::getc(Env *env) {
     return result;
 }
 
-Value IoObject::inspect() const {
-    TM::String details;
-    if (m_path) {
-        details = m_path->string();
-        if (m_closed)
-            details.append(" (closed)");
-    } else if (m_closed) {
-        details = "(closed)";
-    } else {
-        details = TM::String::format("fd {}", m_fileno);
-    }
-    return StringObject::format("#<{}:{}>", klass()->inspect_module(), details);
-}
-
-bool IoObject::is_autoclose(Env *env) const {
-    raise_if_closed(env);
-    return m_autoclose;
-}
-
-bool IoObject::is_binmode(Env *env) const {
-    raise_if_closed(env);
-    return m_external_encoding == EncodingObject::get(Encoding::ASCII_8BIT);
-}
-
-bool IoObject::is_close_on_exec(Env *env) const {
-    raise_if_closed(env);
-    int flags = ::fcntl(m_fileno, F_GETFD);
-    if (flags < 0)
-        env->raise_errno();
-    return flags & FD_CLOEXEC;
-}
-
 bool IoObject::is_eof(Env *env) {
     raise_if_closed(env);
-    if (!is_readable(m_fileno))
+    if (!is_readable(m_state.fileno))
         env->raise("IOError", "not opened for reading");
     if (!m_read_buffer.is_empty())
         return false;
     size_t buffer = 0;
-    if (::ioctl(m_fileno, FIONREAD, &buffer) < 0)
+    if (::ioctl(m_state.fileno, FIONREAD, &buffer) < 0)
         env->raise_errno();
     return buffer == 0;
 }
 
 bool IoObject::is_nonblock(Env *env) const {
-    const auto flags = ::fcntl(m_fileno, F_GETFL);
+    const auto flags = ::fcntl(m_state.fileno, F_GETFL);
     if (flags < 0)
         env->raise_errno();
     return (flags & O_NONBLOCK);
-}
-
-bool IoObject::isatty(Env *env) const {
-    raise_if_closed(env);
-    return ::isatty(m_fileno) == 1;
-}
-
-int IoObject::lineno(Env *env) const {
-    raise_if_closed(env);
-    if (!is_readable(m_fileno))
-        env->raise("IOError", "not opened for reading");
-    return m_lineno;
 }
 
 Value IoObject::read_file(Env *env, Args &&args) {
@@ -367,17 +260,17 @@ ssize_t IoObject::blocking_read(Env *env, void *buf, int count) const {
     // select-then-read would hang on a listening socket (never
     // readable, never accepted), masking the ENOTCONN that read()
     // would surface immediately.
-    const int flags = ::fcntl(m_fileno, F_GETFL, 0);
+    const int flags = ::fcntl(m_state.fileno, F_GETFL, 0);
     const bool was_blocking = flags != -1 && !(flags & O_NONBLOCK);
     if (was_blocking)
-        ::fcntl(m_fileno, F_SETFL, flags | O_NONBLOCK);
+        ::fcntl(m_state.fileno, F_SETFL, flags | O_NONBLOCK);
     Defer restore_flags([&] {
         if (was_blocking)
-            ::fcntl(m_fileno, F_SETFL, flags);
+            ::fcntl(m_state.fileno, F_SETFL, flags);
     });
 
     for (;;) {
-        const ssize_t n = ::read(m_fileno, buf, count);
+        const ssize_t n = ::read(m_state.fileno, buf, count);
         if (n >= 0)
             return n;
         if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
@@ -494,14 +387,14 @@ Value IoObject::read(Env *env, Optional<Value> count_arg, Optional<Value> buffer
 
 Value IoObject::autoclose(Env *env, Value value) {
     raise_if_closed(env);
-    m_autoclose = value.is_truthy();
+    m_state.autoclose = value.is_truthy();
     return value;
 }
 
 Value IoObject::binmode(Env *env) {
     raise_if_closed(env);
-    m_external_encoding = EncodingObject::get(Encoding::ASCII_8BIT);
-    m_internal_encoding = nullptr;
+    m_state.external_encoding = EncodingObject::get(Encoding::ASCII_8BIT);
+    m_state.internal_encoding = nullptr;
     return this;
 }
 
@@ -547,7 +440,7 @@ int IoObject::write(Env *env, Value obj) {
     auto size = str->bytesize();
 
     while (total_written < size) {
-        ssize_t written = ::write(m_fileno, buf + total_written, size - total_written);
+        ssize_t written = ::write(m_state.fileno, buf + total_written, size - total_written);
         if (written == -1) {
             switch (errno) {
             case EINTR:
@@ -560,7 +453,7 @@ int IoObject::write(Env *env, Value obj) {
         total_written += written;
     }
 
-    if (fmode_sync()) ::fsync(m_fileno);
+    if (fmode_sync()) ::fsync(m_state.fileno);
 
     return total_written;
 }
@@ -592,7 +485,7 @@ Value IoObject::read_nonblock(Env *env, Value count, Optional<Value> outbuf_arg,
     set_nonblock(env, true);
 
     TM::String buf(count_int, '\0');
-    const auto bytes_read = ::read(m_fileno, &buf[0], count_int);
+    const auto bytes_read = ::read(m_state.fileno, &buf[0], count_int);
     if (bytes_read < 0) {
         if (errno == EWOULDBLOCK || errno == EAGAIN) {
             if (no_exception)
@@ -625,7 +518,7 @@ Value IoObject::write_nonblock(Env *env, Value obj, Optional<Value> exception_kw
     obj = obj.to_s(env);
     set_nonblock(env, true);
     obj.assert_type(env, Object::Type::String, "String");
-    const auto result = ::write(m_fileno, obj.as_string()->c_str(), obj.as_string()->bytesize());
+    const auto result = ::write(m_state.fileno, obj.as_string()->c_str(), obj.as_string()->bytesize());
     if (result == -1) {
         if (errno == EWOULDBLOCK || errno == EAGAIN) {
             if (exception_kwarg && exception_kwarg->is_false())
@@ -702,28 +595,21 @@ Value IoObject::gets(Env *env, Optional<Value> sep_arg, Optional<Value> limit_ar
         m_read_buffer = split->at(1).as_string()->string();
     }
 
-    m_lineno++;
+    m_state.lineno++;
     env->set_last_line(line);
-    env->set_last_lineno(Value::integer(m_lineno));
+    env->set_last_lineno(Value::integer(m_state.lineno));
     return line;
 }
 
 Value IoObject::get_path() const {
-    if (m_path == nullptr)
+    if (m_state.path == nullptr)
         return Value::nil();
-    return StringObject::create(*m_path);
-}
-
-Value IoObject::pid(Env *env) const {
-    if (m_pid == -1)
-        return Value::nil();
-    raise_if_closed(env);
-    return Value::integer(m_pid);
+    return StringObject::create(*m_state.path);
 }
 
 Value IoObject::pread(Env *env, Value count, Value offset, Optional<Value> out_arg) {
     raise_if_closed(env);
-    if (!is_readable(m_fileno))
+    if (!is_readable(m_state.fileno))
         env->raise("IOError", "not opened for reading");
     const auto count_int = count.to_int(env).to_nat_int_t();
     if (count_int < 0) {
@@ -733,7 +619,7 @@ Value IoObject::pread(Env *env, Value count, Value offset, Optional<Value> out_a
     }
     const auto offset_int = offset.to_int(env).to_nat_int_t();
     TM::String buf(count_int, '\0');
-    const auto bytes_read = ::pread(m_fileno, &buf[0], count_int, offset_int);
+    const auto bytes_read = ::pread(m_state.fileno, &buf[0], count_int, offset_int);
     if (bytes_read < 0)
         env->raise_errno();
     if (bytes_read == 0) {
@@ -752,23 +638,23 @@ Value IoObject::pread(Env *env, Value count, Value offset, Optional<Value> out_a
 
 Value IoObject::pwrite(Env *env, Value data, Value offset) {
     raise_if_closed(env);
-    if (!is_writable(m_fileno))
+    if (!is_writable(m_state.fileno))
         env->raise("IOError", "not opened for writing");
     auto offset_int = IntegerMethods::convert_to_nat_int_t(env, offset);
     auto str = data.to_s(env);
-    auto result = ::pwrite(m_fileno, str->c_str(), str->bytesize(), offset_int);
+    auto result = ::pwrite(m_state.fileno, str->c_str(), str->bytesize(), offset_int);
     if (result < 0)
         env->raise_errno();
     return Value::integer(result);
 }
 
 Value IoObject::close(Env *env) {
-    if (m_closed || !m_autoclose)
+    if (m_state.closed || !m_state.autoclose)
         return Value::nil();
 
-    m_closed = true;
+    m_state.closed = true;
 
-    if (m_fileno == STDIN_FILENO || m_fileno == STDOUT_FILENO || m_fileno == STDERR_FILENO)
+    if (m_state.fileno == STDIN_FILENO || m_state.fileno == STDOUT_FILENO || m_state.fileno == STDERR_FILENO)
         return Value::nil();
 
     // Wake up all threads in case one is blocking on a read to this fd.
@@ -777,16 +663,16 @@ Value IoObject::close(Env *env) {
     ThreadObject::wake_all();
 
     int result;
-    if (m_fileptr && m_pid > 0) {
-        result = pclose2(m_fileptr, m_pid);
-        set_status_object(env, m_pid, result);
+    if (m_state.fileptr && m_state.pid > 0) {
+        result = pclose2(m_state.fileptr, m_state.pid);
+        set_status_object(env, m_state.pid, result);
     } else {
-        result = ::close(m_fileno);
+        result = ::close(m_state.fileno);
     }
     if (result == -1)
         env->raise_errno();
 
-    m_fileno = -1;
+    m_state.fileno = -1;
 
     return Value::nil();
 }
@@ -816,7 +702,7 @@ Value IoObject::seek(Env *env, Value amount_value, Optional<Value> whence_arg) {
     }
     if (whence == SEEK_CUR && !m_read_buffer.is_empty())
         amount -= m_read_buffer.size();
-    int result = lseek(m_fileno, amount, whence);
+    int result = lseek(m_state.fileno, amount, whence);
     if (result == -1)
         env->raise_errno();
     m_read_buffer.clear();
@@ -825,7 +711,7 @@ Value IoObject::seek(Env *env, Value amount_value, Optional<Value> whence_arg) {
 
 Value IoObject::set_close_on_exec(Env *env, Value value) {
     raise_if_closed(env);
-    int flags = ::fcntl(m_fileno, F_GETFD);
+    int flags = ::fcntl(m_state.fileno, F_GETFD);
     if (flags < 0)
         env->raise_errno();
     if (value.is_truthy()) {
@@ -833,7 +719,7 @@ Value IoObject::set_close_on_exec(Env *env, Value value) {
     } else {
         flags &= ~FD_CLOEXEC;
     }
-    if (::fcntl(m_fileno, F_SETFD, flags) < 0)
+    if (::fcntl(m_state.fileno, F_SETFD, flags) < 0)
         env->raise_errno();
     return value;
 }
@@ -852,13 +738,13 @@ Value IoObject::set_encoding(Env *env, Optional<Value> ext_arg, Optional<Value> 
         auto default_external = EncodingObject::default_external();
         auto binary = EncodingObject::get(Encoding::ASCII_8BIT);
         if (default_internal && default_external != binary) {
-            m_external_encoding = default_external;
-            m_internal_encoding = default_internal;
-            if (m_external_encoding == m_internal_encoding)
-                m_internal_encoding = nullptr;
+            m_state.external_encoding = default_external;
+            m_state.internal_encoding = default_internal;
+            if (m_state.external_encoding == m_state.internal_encoding)
+                m_state.internal_encoding = nullptr;
         } else {
-            m_external_encoding = nullptr;
-            m_internal_encoding = nullptr;
+            m_state.external_encoding = nullptr;
+            m_state.internal_encoding = nullptr;
         }
         return this;
     }
@@ -895,27 +781,10 @@ Value IoObject::set_encoding(Env *env, Optional<Value> ext_arg, Optional<Value> 
     if (new_ext && new_int && new_ext == new_int)
         new_int = nullptr;
 
-    if (new_ext) m_external_encoding = new_ext;
-    if (new_int) m_internal_encoding = new_int;
+    if (new_ext) m_state.external_encoding = new_ext;
+    if (new_int) m_state.internal_encoding = new_int;
 
     return this;
-}
-
-Value IoObject::set_lineno(Env *env, Value lineno) {
-    raise_if_closed(env);
-    if (!is_readable(m_fileno))
-        env->raise("IOError", "not opened for reading");
-    m_lineno = IntegerMethods::convert_to_int(env, lineno);
-    return lineno;
-}
-
-Value IoObject::set_sync(Env *env, Value value) {
-    raise_if_closed(env);
-    if (value.is_truthy())
-        m_fmode |= FMODE_SYNC;
-    else
-        m_fmode &= ~FMODE_SYNC;
-    return value;
 }
 
 void IoObject::set_nonblock(Env *env, bool enable) const {
@@ -976,7 +845,7 @@ Value IoObject::try_convert(Env *env, Value val) {
 
 Value IoObject::ungetbyte(Env *env, Value byte) {
     raise_if_closed(env);
-    if (!is_readable(m_fileno))
+    if (!is_readable(m_state.fileno))
         env->raise("IOError", "not opened for reading");
     if (byte.is_nil())
         return Value::nil();
@@ -1075,9 +944,9 @@ Value IoObject::wait_writable(Env *env, Optional<Value> timeout) {
 int IoObject::rewind(Env *env) {
     raise_if_closed(env);
     errno = 0;
-    auto result = ::lseek(m_fileno, 0, SEEK_SET);
+    auto result = ::lseek(m_state.fileno, 0, SEEK_SET);
     if (result < 0 && errno) env->raise_errno();
-    m_lineno = 0;
+    m_state.lineno = 0;
     m_read_buffer.clear();
     return 0;
 }
@@ -1086,15 +955,10 @@ int IoObject::set_pos(Env *env, Value position) {
     raise_if_closed(env);
     nat_int_t offset = IntegerMethods::convert_to_nat_int_t(env, position);
     errno = 0;
-    auto result = ::lseek(m_fileno, offset, SEEK_SET);
+    auto result = ::lseek(m_state.fileno, offset, SEEK_SET);
     if (result < 0 && errno) env->raise_errno();
     m_read_buffer.clear();
     return result;
-}
-
-bool IoObject::sync(Env *env) const {
-    raise_if_closed(env);
-    return fmode_sync();
 }
 
 Value IoObject::sysread(Env *env, Value amount, Optional<Value> buffer) {
@@ -1125,11 +989,11 @@ Value IoObject::syswrite(Env *env, Value obj) {
     if (str->is_empty())
         return Value::integer(0);
 
-    auto result = ::write(m_fileno, str->c_str(), str->bytesize());
+    auto result = ::write(m_state.fileno, str->c_str(), str->bytesize());
     if (result == -1)
         throw_unless_writable(env, this);
 
-    if (fmode_sync()) ::fsync(m_fileno);
+    if (fmode_sync()) ::fsync(m_state.fileno);
 
     return Value::integer(result);
 }
@@ -1249,14 +1113,14 @@ Value IoObject::select(Env *env, Value read_ios, Optional<Value> write_ios, Opti
 void IoObject::select_read(Env *env, timeval *timeout) const {
     fd_set readfds;
     FD_ZERO(&readfds);
-    FD_SET(m_fileno, &readfds);
+    FD_SET(m_state.fileno, &readfds);
     auto wake_pipe_fileno = ThreadObject::wake_pipe_read_fileno();
     FD_SET(wake_pipe_fileno, &readfds);
-    auto nfds = std::max(m_fileno, wake_pipe_fileno) + 1;
+    auto nfds = std::max(m_state.fileno, wake_pipe_fileno) + 1;
 
     fd_set readfds_copy = readfds;
 
-    if (m_closed)
+    if (m_state.closed)
         env->raise("IOError", "closed stream");
 
     int ret;
@@ -1269,7 +1133,7 @@ void IoObject::select_read(Env *env, timeval *timeout) const {
                 // Try again.
                 readfds = readfds_copy;
                 continue;
-            } else if (errno == EBADF && m_closed) {
+            } else if (errno == EBADF && m_state.closed) {
                 // On macOS, the blocking select() call returns an error
                 // when the file is closed. This can also happen on Linux
                 // if the file was closed just prior to our select() call.
@@ -1284,11 +1148,11 @@ void IoObject::select_read(Env *env, timeval *timeout) const {
             // fd was poked.
             ThreadObject::clear_wake_pipe();
             ThreadObject::deliver_current_pending(env, ThreadObject::CheckpointKind::Blocking);
-            if (m_closed)
+            if (m_state.closed)
                 env->raise("IOError", "closed stream");
         }
 
-        if (FD_ISSET(m_fileno, &readfds))
+        if (FD_ISSET(m_state.fileno, &readfds))
             break;
 
         readfds = readfds_copy;
@@ -1332,8 +1196,8 @@ Value IoObject::popen(Env *env, ClassObject *klass, Args &&args, Block *block) {
     if (!fileptr)
         env->raise_errno();
     auto io = _new(env, klass, { Value::integer(::fileno(fileptr)) }, nullptr);
-    io.as_io()->m_fileptr = fileptr;
-    io.as_io()->m_pid = pid;
+    io.as_io()->m_state.fileptr = fileptr;
+    io.as_io()->m_state.pid = pid;
 
     if (!block)
         return io;
@@ -1345,7 +1209,7 @@ Value IoObject::popen(Env *env, ClassObject *klass, Args &&args, Block *block) {
 int IoObject::pos(Env *env) {
     raise_if_closed(env);
     errno = 0;
-    auto result = ::lseek(m_fileno, 0, SEEK_CUR);
+    auto result = ::lseek(m_state.fileno, 0, SEEK_CUR);
     if (result < 0 && errno) env->raise_errno();
     return result - m_read_buffer.size();
 }
@@ -1406,7 +1270,7 @@ Value IoObject::reopen(Env *env, Value first, Optional<Value> second) {
     if (second || (!first.is_io() && !first.respond_to(env, "to_io"_s))) {
         // path form (rb_io_reopen)
         Value path = ioutil::convert_using_to_path(env, first);
-        const bool was_open = m_fileno >= 0 && !m_closed;
+        const bool was_open = m_state.fileno >= 0 && !m_state.closed;
 
         int oflags;
         if (second) {
@@ -1417,7 +1281,7 @@ Value IoObject::reopen(Env *env, Value first, Optional<Value> second) {
             // rb_io_fmode_oflags: write-only adds O_CREAT|O_TRUNC, read-write
             // adds only O_CREAT. fcntl returns access/status bits but not
             // O_CREAT/O_TRUNC (those are open-time only), so we add them back.
-            oflags = ::fcntl(m_fileno, F_GETFL);
+            oflags = ::fcntl(m_state.fileno, F_GETFL);
             if (oflags < 0)
                 env->raise_errno();
             oflags |= O_CLOEXEC;
@@ -1434,7 +1298,7 @@ Value IoObject::reopen(Env *env, Value first, Optional<Value> second) {
             env->raise_errno();
 
         if (was_open) {
-            if (::dup2(new_fd, m_fileno) < 0) {
+            if (::dup2(new_fd, m_state.fileno) < 0) {
                 const int saved_errno = errno;
                 ::close(new_fd);
                 errno = saved_errno;
@@ -1442,24 +1306,24 @@ Value IoObject::reopen(Env *env, Value first, Optional<Value> second) {
             }
             ::close(new_fd);
         } else {
-            m_fileno = new_fd;
+            m_state.fileno = new_fd;
         }
 
-        m_closed = false;
+        m_state.closed = false;
         m_read_buffer.clear();
         set_fmode(fmode_from_oflags(oflags));
-        m_path = path.as_string();
+        m_state.path = path.as_string();
 
         // POSIX dup2 clears FD_CLOEXEC on the destination fd; MRI documents
         // that reopen always sets close-on-exec true on non-STDIO objects.
-        if (m_fileno > STDERR_FILENO)
+        if (m_state.fileno > STDERR_FILENO)
             set_close_on_exec(env, Value::True());
     } else {
         // io form (io_reopen)
         Value converted = IoObject::try_convert(env, first);
         auto other_io = converted.as_io();
         if (other_io != this) {
-            if (other_io->is_closed() || m_closed)
+            if (other_io->is_closed() || m_state.closed)
                 env->raise("IOError", "closed stream");
 
             // Capture other's user-visible read position (OS pos minus the
@@ -1473,16 +1337,16 @@ Value IoObject::reopen(Env *env, Value first, Optional<Value> second) {
                     pos -= static_cast<off_t>(other_io->m_read_buffer.size());
             }
 
-            m_fmode = other_io->m_fmode;
+            m_state.fmode = other_io->m_state.fmode;
             set_klass(other_io->klass());
-            if (other_io->m_path)
-                m_path = other_io->m_path;
+            if (other_io->m_state.path)
+                m_state.path = other_io->m_state.path;
 
             const int other_fileno = other_io->fileno();
-            if (m_fileno != other_fileno) {
-                if (::dup2(other_fileno, m_fileno) < 0)
+            if (m_state.fileno != other_fileno) {
+                if (::dup2(other_fileno, m_state.fileno) < 0)
                     env->raise_errno();
-                if (m_fileno > STDERR_FILENO)
+                if (m_state.fileno > STDERR_FILENO)
                     set_close_on_exec(env, Value::True());
 
                 // Mirror MRI's io_seek(fptr, pos) + io_seek(orig, pos): seek
@@ -1492,7 +1356,7 @@ Value IoObject::reopen(Env *env, Value first, Optional<Value> second) {
                 // either IO advance the shared OS position; each IO's read
                 // buffer starts empty.
                 if (pos >= 0) {
-                    if (::lseek(m_fileno, pos, SEEK_SET) < 0)
+                    if (::lseek(m_state.fileno, pos, SEEK_SET) < 0)
                         env->raise_errno();
                     m_read_buffer.clear();
                     other_io->m_read_buffer.clear();
@@ -1514,6 +1378,10 @@ void IoObject::build_constants(Env *, ClassObject *klass) {
     klass->const_set("READABLE"_s, Value::integer(WAIT_READABLE));
     klass->const_set("PRIORITY"_s, Value::integer(WAIT_PRIORITY));
     klass->const_set("WRITABLE"_s, Value::integer(WAIT_WRITABLE));
+}
+
+extern "C" IoState *nat_rust_io_state(IoObject *io) noexcept {
+    return io->state();
 }
 
 }

@@ -777,6 +777,15 @@ boundary.
   go through `String#unpack1` and `Array#pack`. Prelude class bodies run in
   alphabetical file order, so `src/io/buffer.rb` can't use methods defined in
   later files such as `numeric.rb` or `kernel.rb` at load time.
+- `IoObject` keeps its fields, except the read buffer, in a C-layout
+  `IoState` that `src/io_object.rs` mirrors. `IO#__io(operation, ...)` reads
+  and updates that state and makes descriptor calls (`fcntl`, `fsync`,
+  `fdatasync`, `isatty`, `posix_fadvise`). `fcntl`, `fsync`, `fdatasync`,
+  `close_on_exec?`, `isatty`, `advise`, `pid`, `lineno`, `autoclose?`,
+  `binmode?`, `sync`, and `inspect` are Ruby in `src/io.rb`. Failures come
+  back as the negated errno. `IoState.closed` is a `std::atomic<bool>` in C++
+  and a plain `bool` in Rust: `AtomicBool::load` and `ptr::read_volatile` pull
+  in panic paths in debug builds.
 - `IO#puts`, `print`, `putc`, and `<<` are Ruby in `src/io.rb` and dispatch
   to `write`, as MRI does. `$_`, `$,`, and `$\` are ordinary globals, so Ruby
   methods read the same values the C++ helpers did.

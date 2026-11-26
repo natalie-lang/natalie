@@ -45,6 +45,145 @@ class IO
     end
   end
 
+  def fcntl(command, argument = nil)
+    __check_open
+    command = __int_argument(command)
+    result =
+      if argument.nil?
+        __io(3, command, nil, 0)
+      elsif argument.is_a?(String)
+        __io(3, command, argument, 1)
+      else
+        __io(3, command, __int_argument(argument), 0)
+      end
+    __io_result(result)
+  end
+
+  def fsync
+    __check_open
+    __io_result(__io(4))
+    0
+  end
+
+  def fdatasync
+    __check_open
+    __io_result(__io(5))
+    0
+  end
+
+  def close_on_exec?
+    __check_open
+    __io_result(__io(6))
+  end
+
+  def isatty
+    __check_open
+    __io(9)
+  end
+  alias tty? isatty
+
+  ADVICE = %i[normal random sequential willneed dontneed noreuse].freeze
+  private_constant :ADVICE
+
+  def advise(advice, offset = 0, length = 0)
+    __check_open
+    unless advice.is_a?(Symbol)
+      raise TypeError, 'no implicit conversion from nil to symbol' if advice.nil?
+      raise TypeError, "no implicit conversion of #{advice.class} into Symbol"
+    end
+    offset = Integer.try_convert(offset) || raise(TypeError, "no implicit conversion of #{offset.class} into Integer")
+    length = Integer.try_convert(length) || raise(TypeError, "no implicit conversion of #{length.class} into Integer")
+    raise RangeError, "bignum too big to convert into 'long'" if offset.bit_length > 63 || length.bit_length > 63
+    index = ADVICE.index(advice)
+    raise NotImplementedError, "Unsupported advice: #{advice.inspect}" if index.nil?
+    __io_result(__io(10, index, offset, length))
+    nil
+  end
+
+  def pid
+    pid = __io(11)
+    return nil if pid.nil?
+    __check_open
+    pid
+  end
+
+  def lineno
+    __check_readable
+    __io(13)
+  end
+
+  def lineno=(number)
+    __check_readable
+    __io(14, __int_argument(number))
+    number
+  end
+
+  def autoclose?
+    __check_open
+    __io(15)
+  end
+
+  def binmode?
+    __check_open
+    __io(17)
+  end
+
+  def sync
+    __check_open
+    __io(18)
+  end
+
+  def sync=(value)
+    __check_open
+    __io(19, value)
+    value
+  end
+
+  def inspect
+    path = __io(2)
+    closed = __io(0)
+    details =
+      if path
+        closed ? "#{path} (closed)" : path
+      elsif closed
+        '(closed)'
+      else
+        "fd #{__io(1)}"
+      end
+    "#<#{self.class}:#{details}>"
+  end
+
+  private :__io
+
+  private
+
+  def __check_open
+    raise IOError, 'closed stream' if __io(0)
+  end
+
+  def __check_readable
+    __check_open
+    raise IOError, 'not opened for reading' unless __io(12)
+  end
+
+  def __io_result(result)
+    raise SystemCallError.exception(-result) if result.is_a?(Integer) && result.negative?
+    result
+  end
+
+  def __int_argument(value)
+    number = Integer.try_convert(value)
+    if number.nil?
+      raise TypeError, 'no implicit conversion from nil to integer' if value.nil?
+      raise TypeError, "no implicit conversion of #{value.class} into Integer"
+    end
+    raise RangeError, "integer #{number} too small to convert to 'int'" if number < -(2**31)
+    raise RangeError, "integer #{number} too big to convert to 'int'" if number > (2**31) - 1
+    number
+  end
+
+  public
+
   def <<(object)
     write(object)
     self
