@@ -1064,3 +1064,42 @@ pub(crate) unsafe extern "C" fn nat_rust_time_format(
     let encoding = unsafe { nat_rust_encoding_object(encoding) };
     unsafe { crate::write_value_outcome(format_time(time, format, length, encoding, ne), payload) }
 }
+
+fn date_strftime(env: *mut c_void, date: Value, args: crate::rust_call::CallArgs, ne: Ne) -> RubyResult<Value> {
+    extern "C" {
+        fn nat_rust_value_is_string(value: Value) -> bool;
+        fn nat_rust_value_encoding(env: *mut c_void, value: Value) -> *mut c_void;
+        fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
+        fn nat_rust_string_length(string: *mut c_void) -> usize;
+    }
+    let format = args.get(0);
+    if !unsafe { nat_rust_value_is_string(format) } {
+        let message = crate::format_start(c"wrong argument type ", ne)?;
+        let class = crate::send_with_arguments(env, format, c"class", &[], ne)?;
+        crate::send_with_arguments(env, message, c"<<", &[crate::send_with_arguments(env, class, c"inspect", &[], ne)?], ne)?;
+        crate::send_with_arguments(env, message, c"<<", &[crate::format_start(c" (expected String)", ne)?], ne)?;
+        let error = crate::top_level_constant(env, c"TypeError", ne)?;
+        let exception = crate::send_with_arguments(env, error, c"new", &[message], ne)?;
+        return unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) };
+    }
+    let field = |name: &core::ffi::CStr| -> RubyResult<c_int> {
+        let ivar = crate::value::intern_method_name(name, ne)?;
+        let value = crate::send_with_arguments(env, date, c"instance_variable_get", &[ivar], ne)?;
+        let value = crate::value::coerce_value(env, value, crate::value::ValueConversion::Integer, ne)?;
+        Ok(value.as_fixnum().unwrap_or(0) as c_int)
+    };
+    let mut time = Tm::zeroed();
+    time.year = field(c"@year")?.wrapping_sub(1900);
+    time.mon = field(c"@month")?.wrapping_sub(1);
+    time.mday = field(c"@mday")?;
+    let day = |method: &core::ffi::CStr| -> RubyResult<c_int> {
+        Ok(crate::send_with_arguments(env, date, method, &[], ne)?.as_fixnum().unwrap_or(0) as c_int)
+    };
+    time.wday = day(c"wday")?;
+    time.yday = day(c"yday")?.wrapping_sub(1);
+    let pointer = format.to_bits() as *mut c_void;
+    let encoding = unsafe { nat_rust_value_encoding(env, format) };
+    format_time(&time, unsafe { nat_rust_string_bytes(pointer) }, unsafe { nat_rust_string_length(pointer) }, encoding, ne)
+}
+
+crate::rust_call::rust_call!(nat_rust_date_strftime, date_strftime);

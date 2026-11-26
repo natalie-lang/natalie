@@ -287,7 +287,7 @@ API crate that re-exports the stable parts) as an rlib, and compile
 extensions with `--extern` against it. Don't have extensions redeclare
 runtime `extern "C"` functions by hand.
 
-The current `.cpp` extensions are `lib/date.cpp`, `etc.cpp`, `ffi.cpp`,
+The current `.cpp` extensions are `lib/etc.cpp`, `ffi.cpp`,
 `linenoise.cpp`, `openssl.cpp`, `socket.cpp`,
 `syslog.cpp`, `tempfile.cpp`, `yaml.cpp`, and `zlib.cpp`. Move
 each to a `.rs` file once the extension path exists, or into the runtime

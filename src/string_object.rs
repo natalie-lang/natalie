@@ -6209,3 +6209,7 @@ crate::rust_method::rust_method!(nat_rust_string_crypt, |env, s, args, _, _, ne|
     }
     string_from_bytes(crypted.cast(), unsafe { strlen(crypted) }, unsafe { nat_rust_undump_utf8_encoding() }, ne)
 });
+
+crate::rust_call::rust_call!(nat_rust_cgi_to_str, |env, _, args, ne| {
+    crate::value::coerce_value(env, args.get(0), crate::value::ValueConversion::StringLiteralError, ne)
+});
