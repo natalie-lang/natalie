@@ -99,7 +99,7 @@ Value MutexObject::unlock(Env *env) {
     if (!is_locked())
         env->raise("ThreadError", "Attempt to unlock a mutex which is not locked");
 
-    if (m_thread && m_thread->status(env).is_falsey())
+    if (m_thread && m_thread->status_value() == ThreadObject::Status::Dead)
         env->raise("ThreadError", "Attempt to unlock a mutex which is not locked");
 
     if (m_thread && m_thread != ThreadObject::current())

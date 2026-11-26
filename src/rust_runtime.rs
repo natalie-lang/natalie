@@ -55,6 +55,7 @@ mod string_object;
 mod string_unpacker;
 mod symbol_object;
 mod throw_catch_exception;
+mod thread_object;
 mod time_object;
 mod value;
 
@@ -340,6 +341,15 @@ pub(crate) fn send_with_arguments(
             env, receiver, name.to_bits() as *mut c_void, &frame, core::ptr::null_mut(), false, native_exception,
         )
     }
+}
+
+pub(crate) fn send_with_block(
+    env: *mut c_void, receiver: Value, method: &CStr, arguments: &[Value], block: *mut c_void, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let name = value::intern_method_name(method, native_exception)?;
+    let source = ArgsSource::tagged(arguments);
+    let frame = unsafe { Args::push(&source, arguments.len(), false, native_exception) }?;
+    unsafe { value::forward_send(env, receiver, name.to_bits() as *mut c_void, &frame, block.cast(), false, native_exception) }
 }
 
 pub(crate) fn send_frame(

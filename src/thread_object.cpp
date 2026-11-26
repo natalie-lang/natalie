@@ -186,14 +186,6 @@ struct InterruptLockGuard {
     }
 };
 
-static Value validate_key(Env *env, Value key) {
-    if (key.is_string() || key.respond_to(env, "to_str"_s))
-        key = key.to_str(env)->to_sym(env);
-    if (!key.is_symbol())
-        env->raise("TypeError", "{} is not a symbol", key.inspected(env));
-    return key;
-}
-
 Value ThreadObject::pass(Env *env) {
     deliver_current_pending(env, CheckpointKind::NonBlocking);
 
@@ -216,10 +208,6 @@ Value ThreadObject::thread_kill(Env *env, Value thread) {
 Value ThreadObject::stop(Env *env) {
     tl_current_thread->sleep(env, -1.0);
     return Value::nil();
-}
-
-bool ThreadObject::is_stopped() const {
-    return m_sleeping || m_status == Status::Dead;
 }
 
 void ThreadObject::prepare_main_thread() {
@@ -298,10 +286,10 @@ ThreadObject *ThreadObject::initialize(Env *env, Args &&args, Block *block) {
     // The dynamic caller link belongs to the parent thread's stack.
     block->clear_calling_env();
 
-    m_file = env->file();
-    m_line = env->line();
+    m_attributes.file = env->file();
+    m_attributes.line = env->line();
 
-    m_report_on_exception = s_report_on_exception;
+    m_attributes.report_on_exception = s_report_on_exception;
 
     NAT_THREAD_DEBUG("Creating thread %p", this);
     m_thread = std::thread { nat_create_thread, (void *)this };
@@ -310,46 +298,6 @@ ThreadObject *ThreadObject::initialize(Env *env, Args &&args, Block *block) {
     // END DANGER ZONE =======================================
 
     return this;
-}
-
-Value ThreadObject::to_s(Env *env) {
-    String location;
-
-    if (m_file && m_line)
-        location = String::format(" {}:{}", *m_file, *m_line);
-
-    auto formatted = String::format(
-        "#<{}:{}{} {}>",
-        klass()->inspect_module(),
-        String::hex(Object::object_id(this), String::HexFormat::LowercaseAndPrefixed),
-        location,
-        status());
-
-    return StringObject::create(formatted, Encoding::ASCII_8BIT);
-}
-
-Value ThreadObject::status(Env *env) {
-    auto status_string = status();
-    if (m_status == Status::Dead) {
-        if (m_terminal_exception)
-            return Value::nil();
-        return Value::False();
-    }
-    return StringObject::create(status_string);
-}
-
-String ThreadObject::status() {
-    switch (m_status) {
-    case Status::Created:
-        return "run";
-    case Status::Active:
-        return m_sleeping ? "sleep" : "run";
-    case Status::Aborting:
-        return m_sleeping ? "sleep" : "aborting";
-    case Status::Dead:
-        return "dead";
-    }
-    NAT_UNREACHABLE();
 }
 
 Value ThreadObject::join(Env *env) {
@@ -764,129 +712,7 @@ Value ThreadObject::value(Env *env) {
     return m_value.value_or(Value::nil());
 }
 
-Value ThreadObject::name(Env *env) {
-    if (!m_name)
-        return Value::nil();
-    return StringObject::create(*m_name);
-}
-
-Value ThreadObject::set_name(Env *env, Value name) {
-    if (name.is_nil()) {
-        m_name.clear();
-        return Value::nil();
-    }
-
-    auto name_str = name.to_str(env);
-    if (strlen(name_str->c_str()) != name_str->bytesize())
-        env->raise("ArgumentError", "string contains null byte");
-    m_name = name_str->string();
-    return name;
-}
-
-Value ThreadObject::priority(Env *env) const {
-    return Value::integer(m_priority);
-}
-
 // Example code: https://en.cppreference.com/w/cpp/thread/thread/native_handle
-Value ThreadObject::set_priority(Env *env, Value priority) {
-    auto priority_int = priority.to_int(env);
-    if (priority_int.is_bignum())
-        env->raise("RangeError", "bignum too big to convert into 'long'");
-
-    m_priority = priority_int.to_nat_int_t();
-    if (m_priority > 3) m_priority = 3;
-    if (m_priority < -3) m_priority = -3;
-
-    sched_param sch;
-    int policy;
-    pthread_getschedparam(pthread_self(), &policy, &sch);
-    sch.sched_priority = m_priority;
-    // Ignore errors
-    pthread_setschedparam(pthread_self(), SCHED_RR, &sch);
-
-    return priority;
-}
-
-Value ThreadObject::fetch(Env *env, Value key, Optional<Value> default_value, Block *block) {
-    key = validate_key(env, key);
-    HashObject *hash = nullptr;
-    if (m_current_fiber)
-        hash = m_current_fiber->thread_storage();
-    if (!hash)
-        hash = HashObject::create();
-    return hash->fetch(env, key, default_value, block);
-}
-
-bool ThreadObject::has_key(Env *env, Value key) {
-    key = validate_key(env, key);
-    HashObject *hash = nullptr;
-    if (m_current_fiber)
-        hash = m_current_fiber->thread_storage();
-    if (!hash)
-        return false;
-    return hash->has_key(env, key);
-}
-
-Value ThreadObject::keys(Env *env) {
-    HashObject *hash = nullptr;
-    if (m_current_fiber)
-        hash = m_current_fiber->thread_storage();
-    if (!hash)
-        return ArrayObject::create();
-    return hash->keys(env);
-}
-
-Value ThreadObject::ref(Env *env, Value key) {
-    key = validate_key(env, key);
-    HashObject *hash = nullptr;
-    if (m_current_fiber)
-        hash = m_current_fiber->thread_storage();
-    if (!hash)
-        return Value::nil();
-    return hash->ref(env, key);
-}
-
-Value ThreadObject::refeq(Env *env, Value key, Value value) {
-    if (is_frozen())
-        env->raise("FrozenError", "can't modify frozen thread locals");
-    key = validate_key(env, key);
-    assert(m_current_fiber);
-    auto hash = m_current_fiber->ensure_thread_storage();
-    hash->refeq(env, key, value);
-    return value;
-}
-
-bool ThreadObject::has_thread_variable(Env *env, Value key) const {
-    key = validate_key(env, key);
-    return m_thread_variables && m_thread_variables->has_key(env, key);
-}
-
-Value ThreadObject::thread_variable_get(Env *env, Value key) {
-    key = validate_key(env, key);
-    if (!m_thread_variables)
-        return Value::nil();
-    return m_thread_variables->ref(env, key);
-}
-
-Value ThreadObject::thread_variable_set(Env *env, Value key, Value value) {
-    if (is_frozen())
-        env->raise("FrozenError", "can't modify frozen thread locals");
-    key = validate_key(env, key);
-    if (!m_thread_variables)
-        m_thread_variables = HashObject::create();
-    if (value.is_nil()) {
-        m_thread_variables->delete_key(env, key, nullptr);
-        return value;
-    }
-    return m_thread_variables->refeq(env, key, value);
-}
-
-Value ThreadObject::thread_variables(Env *env) const {
-    if (!m_thread_variables)
-        return ArrayObject::create();
-    return m_thread_variables->keys(env);
-}
-
 Value ThreadObject::list(Env *env) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     auto ary = ArrayObject::create(s_list.size());
@@ -944,7 +770,8 @@ void ThreadObject::visit_children(Visitor &visitor) const {
     visitor.visit(m_delivering_exception);
     if (m_value)
         visitor.visit(m_value.value());
-    visitor.visit(m_thread_variables);
+    visitor.visit(m_attributes.name);
+    visitor.visit(m_attributes.variables);
     for (auto pair : m_mutexes)
         visitor.visit(pair.first);
     visitor.visit(m_fiber_scheduler);
@@ -1211,4 +1038,30 @@ NO_SANITIZE_ADDRESS void ThreadObject::visit_children_from_context(Visitor &visi
     auto start = reinterpret_cast<std::byte *>(m_context);
     Heap::the().scan_memory(visitor, start, start + sizeof(SavedThreadContext));
 }
+extern "C" ThreadAttributes *nat_rust_thread_attributes(ThreadObject *thread) noexcept {
+    return thread->attributes();
+}
+
+// 0 = run, 1 = sleep, 2 = aborting, 3 = dead, 4 = dead by exception.
+extern "C" uint8_t nat_rust_thread_status(ThreadObject *thread) noexcept {
+    switch (thread->status_value()) {
+    case ThreadObject::Status::Created:
+        return 0;
+    case ThreadObject::Status::Active:
+        return thread->is_sleeping() ? 1 : 0;
+    case ThreadObject::Status::Aborting:
+        return thread->is_sleeping() ? 1 : 2;
+    case ThreadObject::Status::Dead:
+        return thread->terminal_exception() ? 4 : 3;
+    }
+    NAT_UNREACHABLE();
+}
+
+extern "C" HashObject *nat_rust_thread_storage(ThreadObject *thread, bool create) noexcept {
+    auto fiber = thread->current_fiber();
+    if (!fiber)
+        return nullptr;
+    return create ? fiber->ensure_thread_storage() : fiber->thread_storage();
+}
+
 }

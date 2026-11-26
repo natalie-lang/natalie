@@ -20,6 +20,17 @@ namespace Natalie {
 
 extern thread_local ThreadObject *tl_current_thread;
 
+// Keep in sync with ThreadAttributes in src/thread_object.rs.
+struct ThreadAttributes {
+    StringObject *name { nullptr };
+    HashObject *variables { nullptr };
+    const char *file { nullptr };
+    size_t line { 0 };
+    int64_t priority { 0 };
+    bool abort_on_exception { false };
+    bool report_on_exception { true };
+};
+
 class ThreadObject : public Object {
 public:
     enum class Status {
@@ -91,8 +102,7 @@ public:
     void *end_of_stack() { return m_end_of_stack; }
 
     void set_status(Status status) { m_status = status; }
-    Value status(Env *env);
-    String status();
+    Status status_value() const { return m_status; }
 
     // The exception that terminated this thread (read by Thread#join /
     // #value / #status). The slot doubles as the "kill is pending" channel
@@ -132,27 +142,10 @@ public:
     void set_value(Value value) { m_value = value; }
     Value value(Env *);
 
-    Value name(Env *);
-    Value set_name(Env *, Value);
-
-    Value priority(Env *) const;
-    Value set_priority(Env *, Value);
-
-    Value fetch(Env *, Value, Optional<Value> = {}, Block * = nullptr);
-    bool has_key(Env *, Value);
-    Value keys(Env *);
-    Value ref(Env *env, Value key);
-    Value refeq(Env *env, Value key, Value value);
-
-    bool has_thread_variable(Env *, Value) const;
-    Value thread_variable_get(Env *, Value);
-    Value thread_variable_set(Env *, Value, Value);
-    Value thread_variables(Env *) const;
+    ThreadAttributes *attributes() { return &m_attributes; }
 
     void set_sleeping(bool sleeping) { m_sleeping = sleeping; }
     bool is_sleeping() const { return m_sleeping; }
-
-    bool is_stopped() const;
 
     void build_main_fiber();
     FiberObject *main_fiber() { return m_main_fiber; }
@@ -172,25 +165,8 @@ public:
         m_fiber_scheduler = scheduler;
     }
 
-    bool abort_on_exception() const { return m_abort_on_exception; }
-    bool set_abort_on_exception(bool abrt) {
-        m_abort_on_exception = abrt;
-        return m_abort_on_exception;
-    }
-    bool set_abort_on_exception(Value abrt) {
-        m_abort_on_exception = abrt.is_truthy();
-        return m_abort_on_exception;
-    }
-
-    bool report_on_exception() const { return m_report_on_exception; }
-    bool set_report_on_exception(bool report) {
-        m_report_on_exception = report;
-        return report;
-    }
-    bool set_report_on_exception(Value report) {
-        m_report_on_exception = report.is_truthy();
-        return m_report_on_exception;
-    }
+    bool abort_on_exception() const { return m_attributes.abort_on_exception; }
+    bool report_on_exception() const { return m_attributes.report_on_exception; }
 
     enum class InterruptTiming {
         Immediate,
@@ -330,25 +306,18 @@ private:
     // block above interrupt_timing_for_class.
     std::atomic<ExceptionObject *> m_terminal_exception { nullptr };
     Optional<Value> m_value {};
-    HashObject *m_thread_variables { nullptr };
     FiberObject *m_main_fiber { nullptr };
     FiberObject *m_current_fiber { nullptr };
     std::atomic<Status> m_status { Status::Created };
     std::atomic<bool> m_joined { false };
-    TM::Optional<TM::String> m_name {};
-    TM::Optional<TM::String> m_file {};
-    TM::Optional<size_t> m_line {};
     ThreadGroupObject *m_group { nullptr };
-    nat_int_t m_priority { 0 };
+    ThreadAttributes m_attributes {};
 
     void *m_start_of_stack { nullptr };
     void *m_end_of_stack { nullptr };
     ucontext_t *m_context { nullptr };
 
     std::atomic<SuspendStatus> m_suspend_status { SuspendStatus::Launching };
-
-    bool m_abort_on_exception { false };
-    bool m_report_on_exception { true };
 
     bool m_sleeping { false };
 

@@ -861,6 +861,14 @@ self-hosted compiler uses to call LLVM working.
   fills a C-layout `OpenOptions`. The C++ `ioutil::flags_struct` only holds
   that result for `IO#initialize`, `File#initialize`, `IO.pipe`, and
   `IO.read`.
+- `src/thread_object.rs` implements Thread attributes and locals: `name`,
+  `priority` (clamped to -3..3 and passed to `pthread_setschedparam`),
+  `status`, `alive?`, `stop?`, `to_s`, the `abort_on_exception` and
+  `report_on_exception` flags, thread variables, and fiber-local `[]`,
+  `[]=`, `fetch`, `key?`, and `keys`. The name, variables hash, creation
+  file and line, priority, and flags live in the C-layout `ThreadAttributes`
+  inside `ThreadObject`. Status, sleeping, and lifecycle stay in C++, read
+  through `nat_rust_thread_status`.
 - `File#initialize`, `File.absolute_path`, and `File.expand_path` bind
   straight to Rust in `src/file_object.rs`. `File.new` parses its options with
   `ioutil::parse_open_options` and opens a path with `open(2)`, or checks an
