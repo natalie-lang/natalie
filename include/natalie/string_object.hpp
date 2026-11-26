@@ -349,8 +349,7 @@ public:
     Value downcase_in_place(Env *, Optional<Value> = {}, Optional<Value> = {});
     Value dump(Env *);
     Value each_byte(Env *, Block *);
-    Value encode(Env *, Optional<Value> = {}, Optional<Value> = {}, HashObject * = nullptr);
-    Value encode_in_place(Env *, Optional<Value> = {}, Optional<Value> = {}, HashObject * = nullptr);
+    Value encode(Env *, Optional<Value> = {});
     bool eq(Env *, Value arg);
     static Rust::Status eqtilde_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status force_encoding_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;

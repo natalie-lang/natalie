@@ -4,6 +4,7 @@
 // the native string. Lengths and indices are in bytes.
 
 mod cjk_tables;
+mod converter;
 mod multibyte;
 mod single_byte;
 mod transcode;

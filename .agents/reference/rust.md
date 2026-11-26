@@ -1006,9 +1006,15 @@ self-hosted compiler uses to call LLVM working.
 - `src/encoding/transcode.rs` runs the transcoding loop for
   `Encoding::Converter` and `String#encode`, including the newline and XML
   decorators, replacement, partial input, read-again bytes, and the output
-  limit. It also converts replacement and inserted strings directly. The
-  native converter keeps its buffers and error strings and records the
-  error position, codepoint, and pending bytes that Rust reports.
+  limit. It also converts replacement and inserted strings directly, and
+  writes to a Rust `Bytes` buffer.
+- `src/encoding/converter.rs` implements every `Encoding::Converter` method
+  and `String#encode`/`encode!`, bound with `gen.rust_binding`. The
+  converter's encodings, buffers, and error state live in the C-layout
+  `ConverterState` inside `EncodingConverterObject`, which only marks them
+  for the collector; null strings are empty. `String#encode` configures an
+  allocated converter directly, so same-encoding conversions with options
+  skip the initializer's check. C++ callers use `StringObject::encode`.
 - `src/encoding/multibyte.rs` decodes Shift_JIS, EUC-JP, and Big5 and
   converts codepoints using the WHATWG index tables in
   `src/encoding/cjk_tables.rs`, with CRuby's exceptions. Codepoints pack

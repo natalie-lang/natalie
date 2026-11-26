@@ -1,26 +1,25 @@
 // The transcoding loop behind Encoding::Converter and String#encode.
 //
 // Characters go through Unicode: the source character's codepoint maps to
-// Unicode, then to the destination encoding. The native converter keeps the
-// buffers and error state; Rust reports what to record.
+// Unicode, then to the destination encoding. The converter in converter.rs
+// keeps the buffers and error state; this loop reports what to record.
 
-use core::ffi::c_void;
+use crate::byte_buffer::Bytes;
 
-// Keep these flags in sync with converter_object.hpp.
-const INVALID_REPLACE: i32 = 0x2;
-const UNDEF_REPLACE: i32 = 0x20;
-const UNIVERSAL_NEWLINE: i32 = 0x100;
-const CRLF_NEWLINE: i32 = 0x1000;
-const CR_NEWLINE: i32 = 0x2000;
-const LF_NEWLINE: i32 = 0x4000;
-const XML_TEXT: i32 = 0x8000;
-const XML_ATTR_CONTENT: i32 = 0x10000;
-const PARTIAL_INPUT: i32 = 0x20000;
-const AFTER_OUTPUT: i32 = 0x40000;
+// The Encoding::Converter flag constants.
+pub(super) const INVALID_REPLACE: i32 = 0x2;
+pub(super) const UNDEF_REPLACE: i32 = 0x20;
+pub(super) const UNIVERSAL_NEWLINE: i32 = 0x100;
+pub(super) const CRLF_NEWLINE: i32 = 0x1000;
+pub(super) const CR_NEWLINE: i32 = 0x2000;
+pub(super) const LF_NEWLINE: i32 = 0x4000;
+pub(super) const XML_TEXT: i32 = 0x8000;
+pub(super) const XML_ATTR_CONTENT: i32 = 0x10000;
+pub(super) const PARTIAL_INPUT: i32 = 0x20000;
+pub(super) const AFTER_OUTPUT: i32 = 0x40000;
 
-// Keep these results in sync with EconvResult in converter_object.hpp.
 #[repr(i32)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) enum ConvertResult {
     InvalidByteSequence = 0,
     UndefinedConversion = 1,
@@ -34,53 +33,50 @@ pub(crate) enum ConvertResult {
     Unimplemented = 7,
 }
 
-// Keep these phases in sync with converter_object.cpp.
-const NO_ERROR: u8 = 0;
-const DECODE_ERROR: u8 = 1;
+pub(super) const NO_ERROR: u8 = 0;
+pub(super) const DECODE_ERROR: u8 = 1;
 const ENCODE_ERROR: u8 = 2;
 
-#[repr(C)]
-pub(crate) struct ConvertRequest {
-    source: usize,
-    destination: usize,
-    flags: i32,
-    convert_flags: i32,
-    input: *const u8,
-    input_length: usize,
-    output: *mut c_void,
-    max_output: isize,
-    replacement: *const u8,
-    replacement_length: usize,
+pub(super) struct ConvertRequest {
+    pub(super) source: usize,
+    pub(super) destination: usize,
+    pub(super) flags: i32,
+    pub(super) convert_flags: i32,
+    pub(super) input: *const u8,
+    pub(super) input_length: usize,
+    pub(super) output: *mut Bytes,
+    pub(super) max_output: isize,
+    pub(super) replacement: *const u8,
+    pub(super) replacement_length: usize,
 }
 
-#[repr(C)]
-pub(crate) struct ConvertState {
-    error_phase: u8,
-    error_start: usize,
-    error_length: usize,
-    error_codepoint: i64,
-    readagain_start: usize,
-    readagain_length: usize,
-    pending: [u8; 4],
-    pending_length: usize,
-    marker: i64,
+pub(super) struct ConvertState {
+    pub(super) error_phase: u8,
+    pub(super) error_start: usize,
+    pub(super) error_length: usize,
+    pub(super) error_codepoint: i64,
+    pub(super) readagain_start: usize,
+    pub(super) readagain_length: usize,
+    pub(super) pending: [u8; 4],
+    pub(super) pending_length: usize,
+    pub(super) marker: i64,
 }
 
-extern "C" {
-    fn nat_rust_converter_append(output: *mut c_void, bytes: *const u8, length: usize);
-    fn nat_rust_converter_output_length(output: *const c_void) -> usize;
+pub(super) fn append(output: *mut Bytes, bytes: *const u8, length: usize) {
+    let output = unsafe { &mut *output };
+    let mut index: usize = 0;
+    while index < length {
+        output.push(unsafe { bytes.wrapping_add(index).read() });
+        index = index.wrapping_add(1);
+    }
 }
 
-fn append(output: *mut c_void, bytes: *const u8, length: usize) {
-    unsafe { nat_rust_converter_append(output, bytes, length) };
-}
-
-fn append_text(output: *mut c_void, text: &[u8]) {
+fn append_text(output: *mut Bytes, text: &[u8]) {
     append(output, text.as_ptr(), text.len());
 }
 
 // Writes `&#xHEX;` with uppercase digits.
-fn append_numeric_entity(output: *mut c_void, codepoint: i64) {
+fn append_numeric_entity(output: *mut Bytes, codepoint: i64) {
     let mut buffer = [0u8; 16];
     let mut digits = [0u8; 8];
     let mut count: usize = 0;
@@ -121,7 +117,7 @@ fn is_marker(value: i64) -> bool {
 /// # Safety
 ///
 /// The request describes readable input and replacement bytes and a live
-/// native output buffer. `position` and `state` are writable.
+/// output buffer. `position` and `state` are writable.
 unsafe fn convert(request: &ConvertRequest, position: &mut usize, state: &mut ConvertState) -> ConvertResult {
     let ConvertRequest { source, destination, flags, convert_flags, input, input_length, output, .. } = *request;
     let replace = || append(output, request.replacement, request.replacement_length);
@@ -243,7 +239,7 @@ unsafe fn convert(request: &ConvertRequest, position: &mut usize, state: &mut Co
             state.marker = 0;
             return ConvertResult::Unimplemented;
         }
-        let produced = unsafe { nat_rust_converter_output_length(output) }.wrapping_add(size);
+        let produced = unsafe { (*output).length }.wrapping_add(size);
         if request.max_output >= 0 && produced as isize > request.max_output {
             state.pending = bytes;
             state.pending_length = size;
@@ -261,11 +257,7 @@ unsafe fn convert(request: &ConvertRequest, position: &mut usize, state: &mut Co
 /// # Safety
 ///
 /// See `convert`.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_transcode(
-    request: *const ConvertRequest, position: *mut usize, state: *mut ConvertState,
-) -> ConvertResult {
-    let state = unsafe { &mut *state };
+pub(super) unsafe fn transcode(request: &ConvertRequest, position: &mut usize, state: &mut ConvertState) -> ConvertResult {
     *state = ConvertState {
         error_phase: NO_ERROR,
         error_start: 0,
@@ -277,12 +269,10 @@ pub(crate) unsafe extern "C" fn nat_rust_transcode(
         pending_length: 0,
         marker: 0,
     };
-    unsafe { convert(&*request, &mut *position, state) }
+    unsafe { convert(request, position, state) }
 }
 
-// Keep these outcomes in sync with converter_object.cpp.
-#[repr(u8)]
-pub(crate) enum DirectOutcome {
+pub(super) enum DirectOutcome {
     Converted,
     InvalidByteSequence,
     UndefinedConversion,
@@ -295,11 +285,9 @@ pub(crate) enum DirectOutcome {
 ///
 /// # Safety
 ///
-/// The input holds `length` readable bytes, the output is a live native
-/// buffer, and `marker` is writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_transcode_directly(
-    source: usize, destination: usize, input: *const u8, length: usize, output: *mut c_void, marker: *mut i64,
+/// The input holds `length` readable bytes.
+pub(super) unsafe fn transcode_directly(
+    source: usize, destination: usize, input: *const u8, length: usize, output: *mut Bytes, marker: &mut i64,
 ) -> DirectOutcome {
     let mut position = 0;
     while position < length {
@@ -313,7 +301,7 @@ pub(crate) unsafe extern "C" fn nat_rust_transcode_directly(
         let unicode = super::to_unicode(source, decoded.codepoint);
         let target = if unicode < 0 { unicode } else { super::from_unicode(destination, unicode) };
         if is_marker(target) {
-            unsafe { marker.write(target) };
+            *marker = target;
             return DirectOutcome::Unimplemented;
         }
         if target < 0 {
@@ -322,7 +310,7 @@ pub(crate) unsafe extern "C" fn nat_rust_transcode_directly(
         let mut bytes = [0u8; 4];
         let size = unsafe { super::encode(destination, target, bytes.as_mut_ptr()) };
         if size == 0 {
-            unsafe { marker.write(0) };
+            *marker = 0;
             return DirectOutcome::Unimplemented;
         }
         append(output, bytes.as_ptr(), size);
