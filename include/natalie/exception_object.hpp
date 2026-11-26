@@ -26,63 +26,40 @@ namespace Rust {
 
 extern "C" const Rust::ExceptionData *nat_rust_exception_data(const ExceptionObject *) noexcept;
 
+// A handle for exceptions, which src/exception_object.rs allocates and lays
+// out. Native code throws and catches ExceptionObject pointers. It has no
+// fields of its own: its methods read and write the Rust data.
 class ExceptionObject : public Object {
 public:
-    static ExceptionObject *create() {
-        return new ExceptionObject();
-    }
-
-    static ExceptionObject *create(ClassObject *klass) {
-        return new ExceptionObject(klass);
-    }
-
-    static ExceptionObject *create(ClassObject *klass, Value message) {
-        return new ExceptionObject(klass, message);
-    }
-
-    static ExceptionObject *create(const ExceptionObject &other) {
-        return new ExceptionObject(other);
-    }
+    static ExceptionObject *create();
+    static ExceptionObject *create(ClassObject *klass);
+    static ExceptionObject *create(ClassObject *klass, Value message);
 
     static ExceptionObject *create_for_raise(Env *env, Args &&args, ExceptionObject *current_exception);
 
-    void set_message(Value message) { m_data.message = message; }
+    void set_message(Value message) { data()->message = message; }
 
     StringObject *to_s(Env *env);
 
-    Backtrace *backtrace() { return m_data.backtrace; }
+    Backtrace *backtrace() { return data()->backtrace; }
     Value backtrace(Env *);
     Value backtrace_locations();
     Value set_backtrace(Env *, Value);
 
-    ExceptionObject *cause() const { return m_data.cause; }
-    void set_cause(ExceptionObject *e) { m_data.cause = e; }
+    ExceptionObject *cause() { return data()->cause; }
+    void set_cause(ExceptionObject *e) { data()->cause = e; }
 
-    void visit_children(Visitor &) const;
-
-    TM::String dbg_inspect(int indent = 0) const {
-        return TM::String::format("<ExceptionObject {h} message={}>", this, m_data.message.dbg_inspect(indent));
-    }
-
-    void set_local_jump_error_type(LocalJumpErrorType type) { m_data.jump_type = type; }
-    LocalJumpErrorType local_jump_error_type() { return m_data.jump_type; }
-
+    void set_local_jump_error_type(LocalJumpErrorType type) { data()->jump_type = type; }
+    LocalJumpErrorType local_jump_error_type() { return data()->jump_type; }
     bool is_local_jump_error_with_break_point(nat_int_t match_break_point) const;
 
-    nat_int_t break_point() const { return m_data.break_point; }
-    void set_break_point(nat_int_t break_point) { m_data.break_point = break_point; }
+    nat_int_t break_point() { return data()->break_point; }
+    void set_break_point(nat_int_t break_point) { data()->break_point = break_point; }
 
 private:
-    friend const Rust::ExceptionData *nat_rust_exception_data(const ExceptionObject *) noexcept;
+    ExceptionObject() = delete;
 
-    ExceptionObject();
-    ExceptionObject(ClassObject *klass);
-    ExceptionObject(ClassObject *klass, Value message);
-    ExceptionObject(const ExceptionObject &other);
-
-    ArrayObject *generate_backtrace();
-
-    Rust::ExceptionData m_data;
+    Rust::ExceptionData *data() { return const_cast<Rust::ExceptionData *>(nat_rust_exception_data(this)); }
 };
 
 }

@@ -14,31 +14,24 @@ static_assert(offsetof(Rust::ExceptionData, jump_type) == 48);
 static_assert(static_cast<int>(LocalJumpErrorType::Return) == 1
     && static_cast<int>(LocalJumpErrorType::None) == 2);
 
-extern "C" void nat_rust_init_exception_data(Rust::ExceptionData *, uint64_t) noexcept;
-extern "C" void nat_rust_copy_exception_data(Rust::ExceptionData *, const Rust::ExceptionData *) noexcept;
+extern "C" Rust::Status nat_rust_new_exception(uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" bool nat_rust_exception_matches_jump(const Rust::ExceptionData *, int64_t) noexcept;
 extern "C" Rust::Status nat_rust_exception_backtrace(ExceptionObject *, bool locations, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_exception_set_backtrace(Env *, ExceptionObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
-extern "C" Rust::Status nat_rust_trace_exception_data(const Rust::ExceptionData *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
-ExceptionObject::ExceptionObject()
-    : ExceptionObject { GlobalEnv::the()->Object()->const_fetch("Exception"_s).as_class() } { }
-
-ExceptionObject::ExceptionObject(ClassObject *klass)
-    : ExceptionObject { klass, Value::nil() } { }
-
-ExceptionObject::ExceptionObject(ClassObject *klass, Value message)
-    : Object { Object::Type::Exception, klass } {
-    nat_rust_init_exception_data(&m_data, nat_llvm_pack(message));
+ExceptionObject *ExceptionObject::create() {
+    return create(GlobalEnv::the()->Object()->const_fetch("Exception"_s).as_class());
 }
 
-ExceptionObject::ExceptionObject(const ExceptionObject &other)
-    : Object { other } {
-    nat_rust_copy_exception_data(&m_data, &other.m_data);
+ExceptionObject *ExceptionObject::create(ClassObject *klass) {
+    return create(klass, Value::nil());
 }
 
-extern "C" const Rust::ExceptionData *nat_rust_exception_data(const ExceptionObject *exception) noexcept {
-    return &exception->m_data;
+ExceptionObject *ExceptionObject::create(ClassObject *klass, Value message) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_new_exception(nat_llvm_pack(klass), nat_llvm_pack(message), &native_exception, &payload);
+    return reinterpret_cast<ExceptionObject *>(Rust::unwrap(status, payload, native_exception));
 }
 
 enum class RaiseInput : uint8_t {
@@ -186,15 +179,7 @@ Value ExceptionObject::set_backtrace(Env *env, Value backtrace) {
 }
 
 bool ExceptionObject::is_local_jump_error_with_break_point(nat_int_t match_break_point) const {
-    return nat_rust_exception_matches_jump(&m_data, match_break_point);
-}
-
-void ExceptionObject::visit_children(Visitor &visitor) const {
-    Object::visit_children(visitor);
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_trace_exception_data(&m_data, &visitor, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
+    return nat_rust_exception_matches_jump(nat_rust_exception_data(this), match_break_point);
 }
 
 }

@@ -96,13 +96,16 @@ subsystems move.
    `crate::env::StackEnv` is an `Env` on the Rust stack with the C++ layout;
    `Kernel#catch` runs its block in one.
 
-   Float, Regexp, IO, File, Complex, Rational, Range, Enumerator::ArithmeticSequence, Proc, native data (VoidP), Method, UnboundMethod, MatchData, IO::Buffer, Encoding::Converter, Binding, File::Stat, Random, Time, Dir, ThreadGroup, Thread::Mutex, and Thread::Backtrace::Location have no C++ class: Rust allocates them (`object::allocate_object`,
+   Float, Regexp, IO, File, Exception, Complex, Rational, Range, Enumerator::ArithmeticSequence, Proc, native data (VoidP), Method, UnboundMethod, MatchData, IO::Buffer, Encoding::Converter, Binding, File::Stat, Random, Time, Dir, ThreadGroup, Thread::Mutex, and Thread::Backtrace::Location have no C++ class: Rust allocates them (`object::allocate_object`,
    which calls `Heap::allocate` and initializes the header), writes its
    payload after the 48-byte header, and provides the `allocate`/copy entries
    in object.cpp's tables (`nat_rust_construct_complex`,
    `nat_rust_copy_complex_object`). cell_dispatch.cpp destroys it as a plain
    Object and traces its payload through `nat_rust_trace_complex_object`.
    Move other small families the same way.
+   `ExceptionObject` survives only as a field-less C++ handle class, because
+   native code throws and catches `ExceptionObject *`; its methods read the
+   Rust `ExceptionData` through `nat_rust_exception_data`.
 
 5. **Finish the runtime and its platform services.** Port the remaining
    object families and builtins, then remove their C++ adapters. Move thread

@@ -87,6 +87,8 @@ extern "C" Rust::Status nat_rust_copy_proc_object(Env *, uint64_t, std::exceptio
 extern "C" Rust::Status nat_rust_copy_float_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_construct_regexp(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_construct_io(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_construct_exception(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_copy_exception_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_construct_file(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_regexp_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_construct_backtrace_location(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
@@ -126,7 +128,7 @@ static constexpr auto native_cell_allocators = [] {
     add(Type::EncodingConverter, nat_rust_construct_converter);
     add(Type::Enumerator, construct_cell<Object>);
     add(Type::EnumeratorArithmeticSequence, nat_rust_construct_arithmetic_sequence, true);
-    add(Type::Exception, construct_cell<ExceptionObject>);
+    add(Type::Exception, nat_rust_construct_exception);
     add(Type::Fiber, construct_cell<FiberObject>);
     add(Type::File, nat_rust_construct_file);
     add(Type::FileStat, nat_rust_construct_file_stat);
@@ -835,7 +837,7 @@ static constexpr auto native_cell_copiers = [] {
     add(Type::Array, copy_cell<ArrayObject>);
     add(Type::Class, copy_cell<ClassObject>);
     add(Type::Complex, nat_rust_copy_complex_object);
-    add(Type::Exception, copy_cell<ExceptionObject>);
+    add(Type::Exception, nat_rust_copy_exception_object);
     add(Type::Float, nat_rust_copy_float_object);
     add(Type::Hash, copy_cell_with_env<HashObject>);
     add(Type::MatchData, nat_rust_copy_match_data);

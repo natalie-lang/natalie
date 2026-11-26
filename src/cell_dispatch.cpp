@@ -44,8 +44,6 @@ static decltype(auto) with_concrete_cell(Cell *cell, Function &&function) {
         return function(static_cast<ClassObject *>(object));
     case ObjectType::Encoding:
         return function(static_cast<EncodingObject *>(object));
-    case ObjectType::Exception:
-        return function(static_cast<ExceptionObject *>(object));
     case ObjectType::Fiber:
         return function(static_cast<FiberObject *>(object));
     case ObjectType::Hash:
@@ -83,6 +81,7 @@ static bool has_rust_payload(const Cell *cell) {
     case ObjectType::Complex:
     case ObjectType::Dir:
     case ObjectType::EncodingConverter:
+    case ObjectType::Exception:
     case ObjectType::File:
     case ObjectType::Io:
     case ObjectType::IoBuffer:
