@@ -115,19 +115,7 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_class_data(
 }
 
 extern "C" {
-    fn nat_rust_uninitialized_class(
-        env: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_read_superclass_data(superclass: Value) -> *const ClassData;
-    fn nat_rust_class_initialization_error(
-        env: *mut c_void,
-        superclass: Value,
-        error: ClassInitializationError,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_subclass_parent(
         parent: *mut c_void,
         data: *mut *const ClassData,
@@ -238,7 +226,6 @@ pub(crate) unsafe extern "C" fn nat_rust_initialize_subclass(
 }
 
 // Keep the tags in sync with src/class_object.cpp.
-#[repr(u32)]
 enum ClassInitializationError {
     AlreadyInitialized,
     NonClassSuperclass,
@@ -264,7 +251,7 @@ unsafe fn validate_superclass(
     };
     let mut payload = 0;
     let status = unsafe {
-        nat_rust_class_initialization_error(env, superclass, error, native_exception, &mut payload)
+        class_initialization_error(env, superclass, error, native_exception, &mut payload)
     };
     read_value_outcome(status, payload)
 }
@@ -302,7 +289,7 @@ pub(crate) unsafe extern "C" fn nat_rust_class_initialize(
 ) -> Status {
     if unsafe { (*data).initialized } {
         return unsafe {
-            nat_rust_class_initialization_error(
+            class_initialization_error(
                 env, superclass, ClassInitializationError::AlreadyInitialized, native_exception,
                 payload,
             )
@@ -340,7 +327,7 @@ pub(crate) unsafe extern "C" fn nat_rust_class_superclass(
     payload: *mut u64,
 ) -> Status {
     if !unsafe { (*data).initialized } {
-        return unsafe { nat_rust_uninitialized_class(env, native_exception, payload) };
+        return unsafe { uninitialized_class(env, native_exception, payload) };
     }
 
     let mut is_iclass = false;
@@ -385,3 +372,25 @@ crate::rust_method::rust_method!(nat_rust_class_superclass_method, |env, class, 
 crate::rust_method::rust_method!(nat_rust_class_singleton_class_p, |_, class, _, _, _, _| {
     Ok(Value::from_bool(unsafe { (*class_data(class)).singleton }))
 });
+
+unsafe fn uninitialized_class(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = raise(env, c"TypeError", &[Part::Text(b"uninitialized class")], native_exception);
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+unsafe fn class_initialization_error(env: *mut c_void, superclass: Value, error: ClassInitializationError, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = match error {
+        ClassInitializationError::AlreadyInitialized => raise(env, c"TypeError", &[Part::Text(b"already initialized class")], native_exception),
+        ClassInitializationError::NonClassSuperclass => {
+            let parts = [Part::Text(b"superclass must be an instance of Class (given an instance of "), Part::ClassOf(superclass), Part::Text(b")")];
+            raise(env, c"TypeError", &parts, native_exception)
+        }
+        ClassInitializationError::ClassSuperclass => raise(env, c"TypeError", &[Part::Text(b"can't make subclass of Class")], native_exception),
+        ClassInitializationError::SingletonSuperclass => {
+            raise(env, c"TypeError", &[Part::Text(b"can't make subclass of singleton class")], native_exception)
+        }
+    };
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}

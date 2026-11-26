@@ -48,12 +48,6 @@ enum class RaiseInput : uint8_t {
     String,
 };
 
-enum class RaiseError : uint8_t {
-    OnlyCause,
-    ExpectedClassOrObject,
-    ExpectedException,
-};
-
 extern "C" RaiseInput nat_rust_raise_input(uint64_t bits) noexcept {
     auto value = nat_llvm_unpack(bits);
     if (value.is_class())
@@ -97,21 +91,6 @@ extern "C" Rust::Status nat_rust_raise_new(Env *env, uint64_t klass, uint64_t me
         if (status == Rust::Status::Ok && coerce_exception)
             *payload = nat_llvm_pack(nat_llvm_unpack(*payload).as_exception_or_raise(env));
         return status;
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_raise_argument_error(Env *env, RaiseError error, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        switch (error) {
-        case RaiseError::OnlyCause:
-            env->raise("ArgumentError", "only cause is given with no arguments");
-        case RaiseError::ExpectedClassOrObject:
-            env->raise("TypeError", "exception class/object expected");
-        case RaiseError::ExpectedException:
-            env->raise("TypeError", "exception object expected");
-        }
-        NAT_UNREACHABLE();
     },
         native_exception, payload);
 }
@@ -181,10 +160,6 @@ extern "C" Rust::Status nat_rust_exception_wrap_backtrace_string(uint64_t backtr
 
 extern "C" bool nat_rust_value_is_backtrace_location(uint64_t value) noexcept {
     return nat_llvm_unpack(value).is_thread_backtrace_location();
-}
-
-extern "C" Rust::Status nat_rust_exception_invalid_backtrace(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status { env->raise("TypeError", "backtrace must be an Array of String or an Array of Thread::Backtrace::Location"); }, native_exception, payload);
 }
 
 static Value exception_backtrace(ExceptionObject *exception, bool locations) {

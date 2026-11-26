@@ -47,13 +47,6 @@ Value FloatObject::to_s() const {
 
 extern "C" Rust::Status nat_rust_float_to_integer(Env *, double, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_float_domain_error(Env *env, const char *text, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("FloatDomainError", "{}", text);
-    },
-        native_exception, payload);
-}
-
 Value FloatObject::to_i(Env *env) const {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
@@ -137,16 +130,6 @@ Value FloatObject::div(Env *env, Value rhs) {
 
 extern "C" Rust::Status nat_rust_float_modulo(Env *, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_float_cannot_coerce(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        auto other = nat_llvm_unpack(value);
-        if (other.is_nil() || other.is_true() || other.is_false() || other.is_symbol())
-            env->raise("TypeError", "{} can't be coerced into Float", other.inspected(env));
-        env->raise("TypeError", "{} can't be coerced into Float", other.klass()->inspect_module());
-    },
-        native_exception, payload);
-}
-
 Value FloatObject::mod(Env *env, Value rhs) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
@@ -192,13 +175,6 @@ extern "C" Rust::Status nat_rust_call_infinite_predicate(Env *env, uint64_t rece
         auto name = "infinite?"_s;
         *found = value.respond_to(env, name);
         return nat_llvm_pack(*found ? value.send(env, name) : Value::nil());
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_float_comparison_error(Env *env, uint64_t right, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("ArgumentError", "comparison of Float with {} failed", nat_llvm_unpack(right).klass()->inspect_module());
     },
         native_exception, payload);
 }

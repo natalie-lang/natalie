@@ -19,6 +19,10 @@ pub(crate) enum Part<'a> {
     /// The value's `inspect` for nil, true, and false, and otherwise the
     /// name of its class.
     Describe(Value),
+    /// Like `Describe`, but symbols are inspected too.
+    DescribeSymbol(Value),
+    /// A NUL-terminated string.
+    CPointer(*const core::ffi::c_char),
     Integer(i64),
 }
 
@@ -30,6 +34,7 @@ pub(crate) fn message(env: *mut c_void, parts: &[Part], native_exception: *mut c
                 crate::string_object::string_from_bytes(bytes.as_ptr(), bytes.len(), crate::string_object::utf8_encoding(), native_exception)?
             }
             Part::CText(text) => crate::format_start(text, native_exception)?,
+            Part::CPointer(text) => crate::ext::string_from_c_str(*text, native_exception)?,
             Part::Inspect(value) => send_with_arguments(env, *value, c"inspect", &[], native_exception)?,
             Part::Display(value) => send_with_arguments(env, *value, c"to_s", &[], native_exception)?,
             Part::ClassOf(value) if value.is_nil() => crate::format_start(c"nil", native_exception)?,
@@ -37,10 +42,13 @@ pub(crate) fn message(env: *mut c_void, parts: &[Part], native_exception: *mut c
                 let class = send_with_arguments(env, *value, c"class", &[], native_exception)?;
                 send_with_arguments(env, class, c"inspect", &[], native_exception)?
             }
-            Part::Describe(value) if value.is_nil() || value.is_boolean() => {
+            Part::DescribeSymbol(value) if unsafe { crate::object::nat_rust_value_type(*value) } == crate::object::SYMBOL => {
                 send_with_arguments(env, *value, c"inspect", &[], native_exception)?
             }
-            Part::Describe(value) => {
+            Part::Describe(value) | Part::DescribeSymbol(value) if value.is_nil() || value.is_boolean() => {
+                send_with_arguments(env, *value, c"inspect", &[], native_exception)?
+            }
+            Part::Describe(value) | Part::DescribeSymbol(value) => {
                 let class = send_with_arguments(env, *value, c"class", &[], native_exception)?;
                 send_with_arguments(env, class, c"inspect", &[], native_exception)?
             }

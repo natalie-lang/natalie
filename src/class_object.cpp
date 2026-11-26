@@ -28,13 +28,6 @@ extern "C" const Rust::ClassData *nat_rust_class_data(const ClassObject *klass) 
     return &klass->m_class_data;
 }
 
-extern "C" Rust::Status nat_rust_uninitialized_class(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("TypeError", "uninitialized class");
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_class_superclass(Env *, const Rust::ClassData *, ClassObject *parent, std::exception_ptr *, uint64_t *) noexcept;
 
 Rust::Status ClassObject::superclass_checked(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -56,31 +49,6 @@ ClassObject *ClassObject::superclass(Env *env) {
 extern "C" const Rust::ClassData *nat_rust_read_superclass_data(uint64_t value) noexcept {
     auto superclass = nat_llvm_unpack(value);
     return superclass.is_class() ? nat_rust_class_data(superclass.as_class()) : nullptr;
-}
-
-// Keep these tags in sync with src/class_object.rs.
-enum class ClassInitializationError : uint32_t {
-    AlreadyInitialized,
-    NonClassSuperclass,
-    ClassSuperclass,
-    SingletonSuperclass,
-};
-
-extern "C" Rust::Status nat_rust_class_initialization_error(Env *env, uint64_t superclass_bits, ClassInitializationError error, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        switch (error) {
-        case ClassInitializationError::AlreadyInitialized:
-            env->raise("TypeError", "already initialized class");
-        case ClassInitializationError::NonClassSuperclass:
-            env->raise("TypeError", "superclass must be an instance of Class (given an instance of {})", nat_llvm_unpack(superclass_bits).klass()->inspect_module());
-        case ClassInitializationError::ClassSuperclass:
-            env->raise("TypeError", "can't make subclass of Class");
-        case ClassInitializationError::SingletonSuperclass:
-            env->raise("TypeError", "can't make subclass of singleton class");
-        }
-        NAT_UNREACHABLE();
-    },
-        native_exception, payload);
 }
 
 extern "C" ClassObject *nat_rust_subclass_parent(ClassObject *parent, const Rust::ClassData **data) noexcept {

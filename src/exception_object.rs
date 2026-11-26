@@ -21,7 +21,6 @@ enum RaiseInput {
     String,
 }
 
-#[repr(u8)]
 enum RaiseError {
     OnlyCause,
     ExpectedClassOrObject,
@@ -76,12 +75,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_raise_argument_error(
-        env: *mut c_void,
-        error: RaiseError,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_env_capture_backtrace(
         env: *mut c_void,
         native_exception: *mut c_void,
@@ -95,11 +88,6 @@ extern "C" {
     ) -> Status;
     fn nat_rust_exception_wrap_backtrace_string(
         value: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_exception_invalid_backtrace(
-        env: *mut c_void,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -164,7 +152,7 @@ pub(crate) unsafe extern "C" fn nat_rust_exception_for_raise(
         let error = |error| {
             let mut result = 0;
             let status = unsafe {
-                nat_rust_raise_argument_error(env, error, native_exception, &mut result)
+                raise_argument_error(env, error, native_exception, &mut result)
             };
             read_value_outcome(status, result)
         };
@@ -537,7 +525,7 @@ pub(crate) unsafe extern "C" fn nat_rust_exception_set_backtrace(
         let mut index = 0;
         while let Some(element) = array.get(index) {
             if !unsafe { nat_rust_value_is_string(element) } {
-                return unsafe { nat_rust_exception_invalid_backtrace(env, native_exception, payload) };
+                return unsafe { exception_invalid_backtrace(env, native_exception, payload) };
             }
             index = index.wrapping_add(1);
         }
@@ -551,7 +539,7 @@ pub(crate) unsafe extern "C" fn nat_rust_exception_set_backtrace(
         }
         unsafe { *payload }
     } else {
-        return unsafe { nat_rust_exception_invalid_backtrace(env, native_exception, payload) };
+        return unsafe { exception_invalid_backtrace(env, native_exception, payload) };
     };
     unsafe {
         (*data).backtrace_value = replacement as *mut c_void;
@@ -845,3 +833,19 @@ fn marshal_set_exception_cause(env: *mut c_void, _: Value, args: crate::rust_cal
 }
 
 crate::rust_call::rust_call!(nat_rust_marshal_set_exception_cause, marshal_set_exception_cause);
+
+unsafe fn raise_argument_error(env: *mut c_void, error: RaiseError, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = match error {
+        RaiseError::OnlyCause => raise(env, c"ArgumentError", &[Part::Text(b"only cause is given with no arguments")], native_exception),
+        RaiseError::ExpectedClassOrObject => raise(env, c"TypeError", &[Part::Text(b"exception class/object expected")], native_exception),
+        RaiseError::ExpectedException => raise(env, c"TypeError", &[Part::Text(b"exception object expected")], native_exception),
+    };
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+unsafe fn exception_invalid_backtrace(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = raise(env, c"TypeError", &[Part::Text(b"backtrace must be an Array of String or an Array of Thread::Backtrace::Location")], native_exception);
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}

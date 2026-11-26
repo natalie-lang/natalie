@@ -261,9 +261,6 @@ extern "C" {
     fn nat_rust_call_infinite_predicate(
         env: *mut c_void, receiver: Value, found: *mut bool, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_float_comparison_error(
-        env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 enum NumericOrder {
@@ -348,7 +345,7 @@ fn compare_float(
     }
 
     let mut detail = 0;
-    let status = unsafe { nat_rust_float_comparison_error(env, right, native_exception, &mut detail) };
+    let status = unsafe { float_comparison_error(env, right, native_exception, &mut detail) };
     read_value_outcome(status, detail)
 }
 
@@ -387,7 +384,6 @@ enum FloatUnary {
 
 extern "C" {
     fn nat_rust_float_argument_pi(native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_float_domain_error(env: *mut c_void, text: *const c_char, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
 
 pub(crate) fn float_to_integer(env: *mut c_void, number: f64, native_exception: *mut c_void) -> RubyResult<Value> {
@@ -409,7 +405,7 @@ pub(crate) fn float_to_integer(env: *mut c_void, number: f64, native_exception: 
 pub(crate) fn float_domain_error(env: *mut c_void, number: f64, native_exception: *mut c_void) -> RubyResult<Value> {
     let Some(text) = special_float_text(number, FloatFormat::Display) else { unsafe { abort() } };
     let mut detail = 0;
-    let status = unsafe { nat_rust_float_domain_error(env, text.as_ptr(), native_exception, &mut detail) };
+    let status = unsafe { float_domain_error_status(env, text.as_ptr(), native_exception, &mut detail) };
     read_value_outcome(status, detail)
 }
 
@@ -568,9 +564,6 @@ unsafe extern "C" fn nat_rust_float_to_rational(
 
 extern "C" {
     fn round(number: f64) -> f64;
-    fn nat_rust_float_cannot_coerce(
-        env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 fn numeric_float(value: Value) -> Option<f64> {
@@ -594,7 +587,7 @@ fn float_modulo(
     };
     let Some(divisor) = divisor else {
         let mut detail = 0;
-        let status = unsafe { nat_rust_float_cannot_coerce(env, right, native_exception, &mut detail) };
+        let status = unsafe { float_cannot_coerce(env, right, native_exception, &mut detail) };
         return read_value_outcome(status, detail);
     };
     float_divmod_numbers(env, dividend, divisor, with_quotient, native_exception)
@@ -692,7 +685,7 @@ fn float_power(
     };
     let Some(exponent) = exponent else {
         let mut detail = 0;
-        let status = unsafe { nat_rust_float_cannot_coerce(env, right, native_exception, &mut detail) };
+        let status = unsafe { float_cannot_coerce(env, right, native_exception, &mut detail) };
         return read_value_outcome(status, detail);
     };
 
@@ -1015,3 +1008,21 @@ fn format_double(env: *mut c_void, _: Value, args: crate::rust_call::CallArgs, n
 }
 
 crate::rust_call::rust_call!(nat_rust_format_double, format_double);
+
+unsafe fn float_domain_error_status(env: *mut c_void, text: *const c_char, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = raise(env, c"FloatDomainError", &[Part::CPointer(text)], native_exception);
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+unsafe fn float_cannot_coerce(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = raise(env, c"TypeError", &[Part::DescribeSymbol(value), Part::Text(b" can't be coerced into Float")], native_exception);
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+unsafe fn float_comparison_error(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = raise(env, c"ArgumentError", &[Part::Text(b"comparison of Float with "), Part::ClassOf(value), Part::Text(b" failed")], native_exception);
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}

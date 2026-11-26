@@ -111,13 +111,6 @@ size_t MatchDataObject::bytesize() const {
     return region()->end[0] - region()->beg[0];
 }
 
-extern "C" Rust::Status nat_rust_match_capture_bounds_error(Env *env, int64_t index, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("IndexError", "index {} out of matches", index);
-    },
-        native_exception, payload);
-}
-
 ssize_t MatchDataObject::beg_byte_index(size_t index) const {
     if (index >= size()) return -1;
     return region()->beg[index];
@@ -211,13 +204,6 @@ extern "C" bool nat_rust_match_key_is_symbol(uint64_t key) noexcept {
     return nat_llvm_unpack(key).is_symbol();
 }
 
-extern "C" Rust::Status nat_rust_match_named_type_error(Env *env, uint64_t value, bool symbol, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("TypeError", "wrong argument type {} (expected {})", nat_llvm_unpack(value).klass()->inspect_module(), symbol ? "Symbol" : "Array");
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_match_symbolize_key(Env *env, uint64_t name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         return nat_llvm_pack(nat_llvm_unpack(name).as_string()->to_sym(env));
@@ -253,13 +239,6 @@ Value MatchDataObject::to_s(Env *env) const {
     return group(0);
 }
 
-extern "C" Rust::Status nat_rust_match_values_size_error(Env *env, size_t size, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("IndexError", "index {} too big", size);
-    },
-        native_exception, payload);
-}
-
 ssize_t MatchDataObject::lookup_capture_name(Env *env, Value name, bool missing_ok) const {
     if (!name.is_string() && !name.is_symbol())
         return -1;
@@ -278,13 +257,6 @@ ssize_t MatchDataObject::lookup_capture_name(Env *env, Value name, bool missing_
 extern "C" Rust::Status nat_rust_lookup_capture_name(Env *env, const MatchDataObject *match, uint64_t name, bool missing_ok, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         return static_cast<uint64_t>(match->lookup_capture_name(env, nat_llvm_unpack(name), missing_ok));
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_match_capture_index_error(Env *env, int64_t index, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("RangeError", "integer {} too {} to convert to 'int'", index, index < 0 ? "small" : "big");
     },
         native_exception, payload);
 }

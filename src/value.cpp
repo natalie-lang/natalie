@@ -295,13 +295,6 @@ extern "C" Rust::Status nat_rust_value_send(Env *env, uint64_t receiver, SymbolO
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_dig_missing(Env *env, uint64_t receiver, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("TypeError", "{} does not have #dig method", nat_llvm_unpack(receiver).klass()->inspect_module());
-    },
-        native_exception, payload);
-}
-
 bool Value::is_fiber() const { return type() == ObjectType::Fiber; }
 bool Value::is_enumerator_arithmetic_sequence() const { return type() == ObjectType::EnumeratorArithmeticSequence; }
 bool Value::is_array() const { return type() == ObjectType::Array; }

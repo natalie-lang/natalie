@@ -121,23 +121,11 @@ extern "C" {
     ) -> Status;
     fn nat_rust_match_key_at(keys: Value, index: usize, value: *mut Value) -> bool;
     fn nat_rust_match_key_is_symbol(key: Value) -> bool;
-    fn nat_rust_match_named_type_error(
-        env: *mut c_void, value: Value, symbol: bool, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_match_symbolize_key(
         env: *mut c_void, key: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_match_capture_index_error(
-        env: *mut c_void, index: i64, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_match_capture_bounds_error(
-        env: *mut c_void, index: i64, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_collect_array_element(
         array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_match_values_size_error(
-        env: *mut c_void, size: usize, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_match_regexp(matched: *const c_void) -> Value;
     fn nat_rust_match_append_capture_number(
@@ -339,7 +327,7 @@ fn capture_index(
     }
     let index = coerce_string_index(env, key, native_exception)?;
     if i32::try_from(index).is_err() {
-        let status = unsafe { nat_rust_match_capture_index_error(env, index, native_exception, &mut detail) };
+        let status = unsafe { match_capture_index_error(env, index, native_exception, &mut detail) };
         read_outcome(status, detail)?;
     }
     Ok(index)
@@ -389,7 +377,7 @@ fn required_capture_index(
     let index = capture_index(env, matched, key, native_exception)?;
     if index < 0 || index as usize >= unsafe { nat_rust_match_capture_count(matched) } {
         let mut detail = 0;
-        let status = unsafe { nat_rust_match_capture_bounds_error(env, index, native_exception, &mut detail) };
+        let status = unsafe { match_capture_bounds_error(env, index, native_exception, &mut detail) };
         read_outcome(status, detail)?;
     }
     Ok(index as usize)
@@ -426,7 +414,7 @@ unsafe extern "C" fn nat_rust_match_named_hash(
         let named_count = unsafe { nat_rust_match_named_count(matched) };
         let count = if requested {
             let Some(array) = ArrayHandle::from_value(keys) else {
-                let status = unsafe { nat_rust_match_named_type_error(env, keys, false, native_exception, &mut detail) };
+                let status = unsafe { match_named_type_error(env, keys, false, native_exception, &mut detail) };
                 return read_value_outcome(status, detail);
             };
             array.len()
@@ -447,7 +435,7 @@ unsafe extern "C" fn nat_rust_match_named_hash(
         let mut name = Value::NIL;
         while index < count && unsafe { nat_rust_match_key_at(keys, index, &mut name) } {
             if requested && !unsafe { nat_rust_match_key_is_symbol(name) } {
-                let status = unsafe { nat_rust_match_named_type_error(env, name, true, native_exception, &mut detail) };
+                let status = unsafe { match_named_type_error(env, name, true, native_exception, &mut detail) };
                 return read_value_outcome(status, detail);
             }
             let status = unsafe { nat_rust_lookup_capture_name(env, matched, name, requested, native_exception, &mut detail) };
@@ -646,7 +634,7 @@ unsafe extern "C" fn nat_rust_match_values_at(
                 };
                 let size = destination.len().saturating_add(width);
                 if size > MAX_CAPACITY {
-                    let status = unsafe { nat_rust_match_values_size_error(env, size, native_exception, &mut detail) };
+                    let status = unsafe { match_values_size_error(env, size, native_exception, &mut detail) };
                     return read_outcome(status, detail).map(|_| array);
                 }
                 let available = width.min(length.saturating_sub(start));
@@ -747,3 +735,33 @@ crate::rust_method::rust_method!(nat_rust_match_data_ref, |env, matched, args, _
     let count = if args.len() > 1 { args.get(1) } else { Value::NIL };
     match_outcome(|payload| unsafe { nat_rust_match_capture_ref(env, match_pointer(matched), args.get(0), count, ne, payload) })
 });
+
+unsafe fn match_capture_bounds_error(env: *mut c_void, index: i64, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = raise(env, c"IndexError", &[Part::Text(b"index "), Part::Integer(index), Part::Text(b" out of matches")], native_exception);
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+unsafe fn match_named_type_error(env: *mut c_void, value: Value, symbol: bool, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = {
+        let expected: &[u8] = if symbol { b" (expected Symbol)" } else { b" (expected Array)" };
+        raise(env, c"TypeError", &[Part::Text(b"wrong argument type "), Part::ClassOf(value), Part::Text(expected)], native_exception)
+    };
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+unsafe fn match_values_size_error(env: *mut c_void, size: usize, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = raise(env, c"IndexError", &[Part::Text(b"index "), Part::Integer(size as i64), Part::Text(b" too big")], native_exception);
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+unsafe fn match_capture_index_error(env: *mut c_void, index: i64, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = {
+        let direction: &[u8] = if index < 0 { b" too small to convert to 'int'" } else { b" too big to convert to 'int'" };
+        raise(env, c"RangeError", &[Part::Text(b"integer "), Part::Integer(index), Part::Text(direction)], native_exception)
+    };
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}

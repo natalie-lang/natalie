@@ -140,12 +140,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_dig_missing(
-        env: *mut c_void,
-        receiver: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
 }
 
 #[repr(C)]
@@ -682,7 +676,7 @@ pub(crate) unsafe extern "C" fn nat_rust_dig(
         let status = if responds {
             unsafe { nat_rust_value_send(env, value, name, args, native_exception, &mut payload) }
         } else {
-            unsafe { nat_rust_dig_missing(env, value, native_exception, &mut payload) }
+            unsafe { dig_missing(env, value, native_exception, &mut payload) }
         };
         read_value_outcome(status, payload)
     })();
@@ -728,3 +722,9 @@ crate::rust_method::rust_method!(nat_rust_basic_object_method_missing, |env, rec
     let status = unsafe { nat_rust_raise_missing_method(caller, receiver, name.to_bits() as *mut c_void, frame, ne, &mut detail) };
     crate::read_value_outcome(status, detail)
 });
+
+unsafe fn dig_missing(env: *mut c_void, receiver: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = raise(env, c"TypeError", &[Part::ClassOf(receiver), Part::Text(b" does not have #dig method")], native_exception);
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}

@@ -561,19 +561,6 @@ extern "C" {
         payload: *mut u64,
     ) -> Status;
     fn nat_rust_create_hash(native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_hash_invalid_pair_type(
-        env: *mut c_void,
-        pair: Value,
-        index: usize,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_hash_invalid_pair_size(
-        env: *mut c_void,
-        size: usize,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_hash_merge_source(
         env: *mut c_void,
         argument: Value,
@@ -679,7 +666,7 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_construct_pairs(
         let rows = unsafe { rows.read() };
         let Some(rows) = ArrayHandle::from_value(rows) else {
             let status = unsafe {
-                nat_rust_hash_invalid_pair_type(env, rows, 0, native_exception, &mut payload)
+                hash_invalid_pair_type(env, rows, 0, native_exception, &mut payload)
             };
             return read_outcome(status, payload);
         };
@@ -687,14 +674,14 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_construct_pairs(
         while let Some(pair) = rows.get(index) {
             let Some(pair_array) = ArrayHandle::from_value(pair) else {
                 let status = unsafe {
-                    nat_rust_hash_invalid_pair_type(env, pair, index, native_exception, &mut payload)
+                    hash_invalid_pair_type(env, pair, index, native_exception, &mut payload)
                 };
                 return read_outcome(status, payload);
             };
             let count = pair_array.len();
             if count == 0 || count > 2 {
                 let status = unsafe {
-                    nat_rust_hash_invalid_pair_size(env, count, native_exception, &mut payload)
+                    hash_invalid_pair_size(env, count, native_exception, &mut payload)
                 };
                 return read_outcome(status, payload);
             }
@@ -2194,3 +2181,18 @@ crate::rust_method::rust_method!(nat_rust_hash_ruby2_keywords_hash, |env, _, arg
     unsafe { nat_rust_hash_ruby2_keywords_flag(copy).write(true) };
     Ok(copy)
 });
+
+unsafe fn hash_invalid_pair_type(env: *mut c_void, pair: Value, index: usize, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = {
+        let parts = [Part::Text(b"wrong element type "), Part::Describe(pair), Part::Text(b" at "), Part::Integer(index as i64), Part::Text(b" (expected array)")];
+        raise(env, c"ArgumentError", &parts, native_exception)
+    };
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+unsafe fn hash_invalid_pair_size(env: *mut c_void, size: usize, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = raise(env, c"ArgumentError", &[Part::Text(b"invalid number of elements ("), Part::Integer(size as i64), Part::Text(b" for 1..2)")], native_exception);
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}

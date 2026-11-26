@@ -291,22 +291,6 @@ HashObject *HashObject::create_from_words(Env *env, size_t count, const uint64_t
     return hash;
 }
 
-extern "C" Rust::Status nat_rust_hash_invalid_pair_type(Env *env, uint64_t bits, size_t index, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        auto pair = nat_llvm_unpack(bits);
-        auto klass = pair.is_nil() || pair.is_true() || pair.is_false() ? pair.inspected(env) : pair.klass()->inspected(env);
-        env->raise("ArgumentError", "wrong element type {} at {} (expected array)", klass, index);
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_hash_invalid_pair_size(Env *env, size_t size, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("ArgumentError", "invalid number of elements ({} for 1..2)", size);
-    },
-        native_exception, payload);
-}
-
 // Hash[]
 extern "C" Rust::Status nat_rust_hash_inspect(Env *, const HashIterationHandle *, const RecursionFrame **, std::exception_ptr *, uint64_t *) noexcept;
 
