@@ -1990,3 +1990,71 @@ crate::rust_method::rust_method!(nat_rust_hash_set_default_method, |env, h, args
 pub(crate) fn new_hash(ne: *mut c_void) -> RubyResult<Value> {
     hash_outcome(|p| unsafe { nat_rust_hash_new_with_identity(false, ne, p) })
 }
+
+fn table_lookup(env: *mut c_void, hash: Value, key: Value, remove: bool, ne: *mut c_void) -> RubyResult<Option<Value>> {
+    let _lock = crate::gc::GcLock::new();
+    let handle = table_handle(hash);
+    let mut found = false;
+    let value = hash_outcome(|p| unsafe { nat_rust_hash_table_lookup(env, &handle, key, remove, &mut found, ne, p) })?;
+    Ok(if found { Some(value) } else { None })
+}
+
+crate::rust_method::rust_method!(nat_rust_hash_store, |env, h, args, _, _, ne| {
+    let (mut key, value) = (args.get(0), args.get(1));
+    let _lock = crate::gc::GcLock::new();
+    crate::assert_not_frozen(env, h, ne)?;
+    let is_string = unsafe { crate::object::nat_rust_value_type(key) } == crate::object::STRING;
+    if !compares_by_identity(h) && is_string && !unsafe { crate::object::nat_rust_value_is_frozen(key) } {
+        key = unsafe { crate::object::duplicate_value(env, key, ne) }?;
+    }
+    let handle = table_handle(h);
+    hash_outcome(|p| unsafe { nat_rust_hash_table_put(env, &handle, key, value, false, ne, p) })?;
+    Ok(value)
+});
+crate::rust_method::rust_method!(nat_rust_hash_delete, |env, h, args, _, block, ne| {
+    crate::assert_not_frozen(env, h, ne)?;
+    if let Some(value) = table_lookup(env, h, args.get(0), true, ne)? {
+        return Ok(value);
+    }
+    if block.is_null() {
+        return Ok(Value::NIL);
+    }
+    unsafe { Block::new(env, block, ne) }.run(&[])
+});
+crate::rust_method::rust_method!(nat_rust_hash_key_p, |env, h, args, _, _, ne| {
+    Ok(Value::from_bool(table_lookup(env, h, args.get(0), false, ne)?.is_some()))
+});
+crate::rust_method::rust_method!(nat_rust_hash_set_default_proc_method, |env, h, args, _, _, ne| {
+    crate::assert_not_frozen(env, h, ne)?;
+    let value = args.get(0);
+    let defaults = unsafe { nat_rust_hash_defaults_of(h) }.cast_mut().cast();
+    if value.is_nil() {
+        unsafe { nat_rust_hash_set_default_proc(defaults, Value::NIL) };
+        return Ok(value);
+    }
+    let mut proc = value;
+    if crate::responds_to(env, value, c"to_proc", ne)? {
+        proc = crate::send_with_arguments(env, value, c"to_proc", &[], ne)?;
+    }
+    if unsafe { crate::object::nat_rust_value_type(proc) } != crate::object::PROC {
+        let message = crate::format_start(c"wrong argument type ", ne)?;
+        let class = crate::send_with_arguments(env, proc, c"class", &[], ne)?;
+        crate::send_with_arguments(env, message, c"<<", &[crate::send_with_arguments(env, class, c"inspect", &[], ne)?], ne)?;
+        crate::send_with_arguments(env, message, c"<<", &[crate::format_start(c" (expected Proc)", ne)?], ne)?;
+        let error = crate::top_level_constant(env, c"TypeError", ne)?;
+        let exception = crate::send_with_arguments(env, error, c"new", &[message], ne)?;
+        return unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) };
+    }
+    let lambda = crate::send_with_arguments(env, proc, c"lambda?", &[], ne)?.is_truthy();
+    let arity = crate::send_with_arguments(env, proc, c"arity", &[], ne)?;
+    if lambda && arity.as_fixnum() != Some(2) {
+        let message = crate::format_start(c"default_proc takes two arguments (2 for ", ne)?;
+        crate::send_with_arguments(env, message, c"<<", &[crate::send_with_arguments(env, arity, c"to_s", &[], ne)?], ne)?;
+        crate::send_with_arguments(env, message, c"<<", &[crate::format_start(c")", ne)?], ne)?;
+        let error = crate::top_level_constant(env, c"TypeError", ne)?;
+        let exception = crate::send_with_arguments(env, error, c"new", &[message], ne)?;
+        return unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) };
+    }
+    unsafe { nat_rust_hash_set_default_proc(defaults, proc) };
+    Ok(value)
+});

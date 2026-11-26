@@ -258,25 +258,6 @@ void HashObject::set_default_proc(ProcObject *proc) {
     nat_rust_hash_set_default_proc(m_default, proc ? nat_llvm_pack(proc) : NIL_VALUE);
 }
 
-Value HashObject::set_default_proc(Env *env, Value value) {
-    assert_not_frozen(env);
-    if (value == Value::nil()) {
-        set_default_proc(nullptr);
-        return value;
-    }
-    auto to_proc = "to_proc"_s;
-    auto to_proc_value = value;
-    if (value.respond_to(env, to_proc))
-        to_proc_value = value.send(env, to_proc);
-    to_proc_value.assert_type(env, Type::Proc, "Proc");
-    auto proc = to_proc_value.as_proc();
-    auto arity = proc->arity();
-    if (proc->is_lambda() && arity != 2)
-        env->raise("TypeError", "default_proc takes two arguments (2 for {})", (long long)arity);
-    set_default_proc(proc);
-    return value;
-}
-
 extern "C" HashKey *nat_rust_hash_next_key(HashKey *head, HashKey *node, size_t data_offset) noexcept;
 
 extern "C" HashKey *nat_rust_hash_live_entry(HashKey *const volatile *cursor) noexcept {
@@ -453,11 +434,6 @@ Value HashObject::ref(Env *env, Value key) {
     uint64_t payload;
     auto status = nat_rust_hash_ref(env, this, nat_llvm_pack(key), &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value HashObject::refeq(Env *env, Value key, Value val) {
-    put(env, key, val);
-    return val;
 }
 
 extern "C" Rust::Status nat_rust_hash_rebuild(Env *, const HashIterationHandle *, const HashTableHandle *, const HashTableHandle *, std::exception_ptr *, uint64_t *) noexcept;

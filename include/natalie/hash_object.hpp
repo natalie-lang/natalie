@@ -91,7 +91,6 @@ public:
     Optional<Value> remove(Env *, Value);
     Value clear(Env *);
 
-    Value set_default_proc(Env *, Value);
     void set_default_proc(ProcObject *);
 
     Value default_value();
@@ -148,7 +147,6 @@ public:
     Value initialize(Env *, Optional<Value>, Optional<Value> = {}, Block * = nullptr);
     Value keep_if(Env *, Block *);
     Value ref(Env *, Value);
-    Value refeq(Env *, Value, Value);
     Value replace(Env *, Value);
     Value values(Env *);
 
