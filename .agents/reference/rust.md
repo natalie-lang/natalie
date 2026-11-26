@@ -861,6 +861,17 @@ self-hosted compiler uses to call LLVM working.
   fills a C-layout `OpenOptions`. The C++ `ioutil::flags_struct` only holds
   that result for `IO#initialize`, `File#initialize`, `IO.pipe`, and
   `IO.read`.
+- `src/time_object.rs` implements every `Time` method. The integer
+  seconds, optional Rational subsec (a zero word means none), `struct tm`
+  fields, owned zone name, and mode (local, UTC, fixed offset) live in the
+  C-layout `TimeState` inside `TimeObject`, which marks the values and
+  frees the zone. Fields come from `localtime_r` (after `tzset`), `gmtime_r`,
+  `mktime`, and `timegm`. Rational arithmetic goes through
+  `kernel_rational` and Ruby operators, so bignum seconds and subsecs work.
+  Class methods allocate from the receiver, so subclasses get subclass
+  instances. `strftime` replaces `%z` with the time's own offset, since
+  Darwin uses the process timezone. Native callers (`lib/date.cpp`) use
+  `TimeObject::build_string`.
 - `src/thread_object.rs` implements Thread attributes and locals: `name`,
   `priority` (clamped to -3..3 and passed to `pthread_setschedparam`),
   `status`, `alive?`, `stop?`, `to_s`, the `abort_on_exception` and

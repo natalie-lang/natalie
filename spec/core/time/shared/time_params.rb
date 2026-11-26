@@ -125,17 +125,13 @@ describe :time_params, shared: true do
   it "handles fractional seconds as a Float" do
     t = Time.send(@method, 2000, 1, 1, 20, 15, 1.75)
     t.sec.should == 1
-    NATFIXME 'it handles fractional seconds as a Float', condition: @method == :new, exception: SpecFailedException do
-      t.usec.should == 750000
-    end
+    t.usec.should == 750000
   end
 
   it "handles fractional seconds as a Rational" do
     t = Time.send(@method, 2000, 1, 1, 20, 15, Rational(99, 10))
     t.sec.should == 9
-    NATFIXME 'it handles fractional seconds as a Rational', condition: @method == :new, exception: SpecFailedException do
-      t.usec.should == 900000
-    end
+    t.usec.should == 900000
   end
 
   it "handles years from 0 as such" do
@@ -201,9 +197,7 @@ describe :time_params, shared: true do
 
   it "returns subclass instances" do
     c = Class.new(Time)
-    NATFIXME "Implement Time.#{@method}", exception: SpecFailedException do
-      c.send(@method, 2008, "12").should be_an_instance_of(c)
-    end
+    c.send(@method, 2008, "12").should be_an_instance_of(c)
   end
 end
 
