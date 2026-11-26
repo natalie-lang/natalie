@@ -1,4 +1,4 @@
-use crate::{nat_rust_visit_value, write_value_outcome, Status, Value};
+use crate::{nat_rust_visit_value, Status, Value};
 use core::ffi::c_void;
 
 // ComplexObject reserves aligned inline storage for these two tagged values.
@@ -13,7 +13,6 @@ const _: () = assert!(core::mem::size_of::<ComplexData>() <= 2 * core::mem::size
 const _: () = assert!(core::mem::align_of::<ComplexData>() <= core::mem::align_of::<u64>());
 
 extern "C" {
-    fn abort() -> !;
     fn nat_rust_complex_data(value: Value) -> *const ComplexData;
 }
 
@@ -51,10 +50,9 @@ unsafe extern "C" fn nat_rust_trace_complex(
     unsafe { nat_rust_visit_value(visitor, data.imaginary, native_exception, payload) }
 }
 
-/// # Safety
-/// The receiver must be a live Complex, and the outcome slot must be writable.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_complex_component(receiver: Value, imaginary: bool, payload: *mut u64) -> Status {
-    let Some((real, imag)) = complex_parts(receiver) else { unsafe { abort() } };
-    unsafe { write_value_outcome(Ok(if imaginary { imag } else { real }), payload) }
-}
+crate::rust_method::rust_method!(nat_rust_complex_real, |_, receiver, _, _, _, _| {
+    Ok(complex_parts(receiver).map(|(real, _)| real).unwrap_or(Value::NIL))
+});
+crate::rust_method::rust_method!(nat_rust_complex_imaginary, |_, receiver, _, _, _, _| {
+    Ok(complex_parts(receiver).map(|(_, imaginary)| imaginary).unwrap_or(Value::NIL))
+});

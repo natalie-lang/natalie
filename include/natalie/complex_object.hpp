@@ -18,9 +18,6 @@ public:
     static ComplexObject *create(Value real, Value imaginary);
     static ComplexObject *create(const ComplexObject &other);
 
-    static Rust::Status imaginary_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status real_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-
     virtual void visit_children(Visitor &visitor) const override;
 
 private:
