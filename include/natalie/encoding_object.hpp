@@ -24,23 +24,22 @@ enum CaseMapType : uint8_t {
 
 using namespace TM;
 
+extern "C" size_t nat_rust_encoding_num(const void *) noexcept;
+
+// A handle for Encoding objects, which src/encoding.rs allocates and lays
+// out. It has no fields of its own.
 class EncodingObject : public Object {
-    friend struct ObjectLayout;
-
 public:
-    EncodingObject();
+    static void register_encoding(Encoding num, EncodingObject *encoding) {
+        const auto index = static_cast<size_t>(num) - 1;
+        assert(s_encoding_list.at(index) == nullptr);
+        s_encoding_list[index] = encoding;
+    }
 
-    EncodingObject(ClassObject *klass)
-        : Object { Object::Type::Encoding, klass } { }
-
-    EncodingObject(Encoding);
-    void add_name(const char *name) { m_names.push(String(name)); }
-
-    // Try to get rid of this
-    Encoding num() const { return m_num; }
+    Encoding num() const { return static_cast<Encoding>(nat_rust_encoding_num(this)); }
 
     const StringObject *name() const;
-    const String &name_string() const { return m_names[0]; }
+    String name_string() const;
 
     ArrayObject *names(Env *) const;
 
@@ -113,12 +112,11 @@ public:
     static EncodingObject *find_encoding(Env *env, Value encoding);
 
     TM::String dbg_inspect(int indent = 0) const {
-        return TM::String::format("<EncodingObject {h} name={}>", this, m_names[0]);
+        return TM::String::format("<EncodingObject {h} name={}>", this, name_string());
     }
 
 private:
-    Vector<String> m_names {};
-    Encoding m_num;
+    EncodingObject() = delete;
 
     static inline TM::Vector<EncodingObject *> s_encoding_list { EncodingCount, nullptr };
     static inline EncodingObject *s_default_internal = nullptr;

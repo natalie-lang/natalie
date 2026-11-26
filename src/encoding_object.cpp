@@ -6,8 +6,11 @@
 
 namespace Natalie {
 
-EncodingObject::EncodingObject()
-    : Object { Object::Type::Encoding, GlobalEnv::the()->Object()->const_fetch("Encoding"_s).as_class() } { }
+extern "C" const char *nat_rust_encoding_name_at(size_t, size_t) noexcept;
+
+static const char *encoding_name(const EncodingObject *encoding, size_t index) {
+    return nat_rust_encoding_name_at(static_cast<size_t>(encoding->num()), index);
+}
 
 // Returns the encoding of an object, or nullptr if it doesn't have one.
 extern "C" EncodingObject *nat_rust_value_encoding(Env *env, uint64_t value) noexcept {
@@ -53,8 +56,8 @@ Value EncodingObject::find(Env *env, Value name) {
     }
     for (auto value : *list(env)) {
         auto encoding = value.as_encoding();
-        for (const auto &encodingName : encoding->m_names) {
-            if (encodingName.casecmp(string) == 0)
+        for (size_t index = 0; auto name = encoding_name(encoding, index); index++) {
+            if (String(name).casecmp(string) == 0)
                 return encoding;
         }
     }
@@ -102,21 +105,17 @@ ArrayObject *EncodingObject::list(Env *) {
     return ary;
 }
 
-EncodingObject::EncodingObject(Encoding num)
-    : EncodingObject {} {
-    const auto index = static_cast<size_t>(num) - 1;
-    assert(s_encoding_list.at(index) == nullptr);
-    m_num = num;
-    s_encoding_list[index] = this;
+const StringObject *EncodingObject::name() const {
+    return StringObject::create(encoding_name(this, 0));
 }
 
-const StringObject *EncodingObject::name() const {
-    return StringObject::create(m_names[0]);
+String EncodingObject::name_string() const {
+    return String(encoding_name(this, 0));
 }
 
 ArrayObject *EncodingObject::names(Env *env) const {
-    auto array = ArrayObject::create(m_names.size());
-    for (const auto &name : m_names)
+    auto array = ArrayObject::create();
+    for (size_t index = 0; auto name = encoding_name(this, index); index++)
         array->push(StringObject::create(name));
     if (this == s_locale) array->push(StringObject::create("locale"));
     if (this == s_default_external) array->push(StringObject::create("external"));
@@ -166,27 +165,27 @@ extern "C" int nat_rust_encoding_expected_byte_count(size_t, const char *, size_
 static_assert(static_cast<size_t>(Encoding::UTF_8) == 3 && static_cast<size_t>(Encoding::UTF_16BE) == 7 && static_cast<size_t>(Encoding::UTF_32) == 54 && static_cast<size_t>(Encoding::BIG5) == 57);
 
 bool EncodingObject::is_ascii_compatible() const {
-    return nat_rust_encoding_property(static_cast<size_t>(m_num), EncodingProperty::AsciiCompatible);
+    return nat_rust_encoding_property(static_cast<size_t>(num()), EncodingProperty::AsciiCompatible);
 }
 
 bool EncodingObject::is_dummy() const {
-    return nat_rust_encoding_property(static_cast<size_t>(m_num), EncodingProperty::Dummy);
+    return nat_rust_encoding_property(static_cast<size_t>(num()), EncodingProperty::Dummy);
 }
 
 bool EncodingObject::is_single_byte_encoding() const {
-    return nat_rust_encoding_property(static_cast<size_t>(m_num), EncodingProperty::SingleByte);
+    return nat_rust_encoding_property(static_cast<size_t>(num()), EncodingProperty::SingleByte);
 }
 
 int EncodingObject::code_unit_size() const {
-    return static_cast<int>(nat_rust_encoding_property(static_cast<size_t>(m_num), EncodingProperty::CodeUnitSize));
+    return static_cast<int>(nat_rust_encoding_property(static_cast<size_t>(num()), EncodingProperty::CodeUnitSize));
 }
 
 bool EncodingObject::valid_codepoint(nat_int_t codepoint) const {
-    return nat_rust_encoding_codepoint(static_cast<size_t>(m_num), CodepointOperation::Valid, codepoint);
+    return nat_rust_encoding_codepoint(static_cast<size_t>(num()), CodepointOperation::Valid, codepoint);
 }
 
 bool EncodingObject::in_encoding_codepoint_range(nat_int_t codepoint) const {
-    return nat_rust_encoding_codepoint(static_cast<size_t>(m_num), CodepointOperation::InRange, codepoint);
+    return nat_rust_encoding_codepoint(static_cast<size_t>(num()), CodepointOperation::InRange, codepoint);
 }
 
 // Keep these markers in sync with src/encoding/single_byte.rs.
@@ -199,23 +198,23 @@ static nat_int_t checked_mapping(nat_int_t result) {
 }
 
 nat_int_t EncodingObject::to_unicode_codepoint(nat_int_t codepoint) const {
-    return checked_mapping(nat_rust_encoding_codepoint(static_cast<size_t>(m_num), CodepointOperation::ToUnicode, codepoint));
+    return checked_mapping(nat_rust_encoding_codepoint(static_cast<size_t>(num()), CodepointOperation::ToUnicode, codepoint));
 }
 
 nat_int_t EncodingObject::from_unicode_codepoint(nat_int_t codepoint) const {
-    return checked_mapping(nat_rust_encoding_codepoint(static_cast<size_t>(m_num), CodepointOperation::FromUnicode, codepoint));
+    return checked_mapping(nat_rust_encoding_codepoint(static_cast<size_t>(num()), CodepointOperation::FromUnicode, codepoint));
 }
 
 std::tuple<bool, int, nat_int_t> EncodingObject::next_codepoint(const String &string, size_t *index) const {
     int length = 0;
     nat_int_t codepoint = 0;
-    auto valid = nat_rust_encoding_next_codepoint(static_cast<size_t>(m_num), string.c_str(), string.size(), index, &length, &codepoint);
+    auto valid = nat_rust_encoding_next_codepoint(static_cast<size_t>(num()), string.c_str(), string.size(), index, &length, &codepoint);
     return { valid, length, codepoint };
 }
 
 std::pair<bool, StringView> EncodingObject::prev_char(const String &string, size_t *index) const {
     size_t length = 0;
-    auto valid = nat_rust_encoding_prev_char(static_cast<size_t>(m_num), string.c_str(), index, &length);
+    auto valid = nat_rust_encoding_prev_char(static_cast<size_t>(num()), string.c_str(), index, &length);
     if (length == 0)
         return { valid, StringView() };
     return { valid, StringView(&string, *index, length) };
@@ -224,7 +223,7 @@ std::pair<bool, StringView> EncodingObject::prev_char(const String &string, size
 std::pair<bool, StringView> EncodingObject::next_char(const String &string, size_t *index) const {
     auto start = *index;
     size_t length = 0;
-    auto valid = nat_rust_encoding_next_char(static_cast<size_t>(m_num), string.c_str(), string.size(), index, &length);
+    auto valid = nat_rust_encoding_next_char(static_cast<size_t>(num()), string.c_str(), string.size(), index, &length);
     if (length == 0)
         return { valid, StringView() };
     return { valid, StringView(&string, start, length) };
@@ -232,19 +231,19 @@ std::pair<bool, StringView> EncodingObject::next_char(const String &string, size
 
 StringView EncodingObject::next_grapheme_cluster(const String &string, size_t *index) const {
     auto start = *index;
-    auto length = nat_rust_encoding_next_grapheme_cluster(static_cast<size_t>(m_num), string.c_str(), string.size(), index);
+    auto length = nat_rust_encoding_next_grapheme_cluster(static_cast<size_t>(num()), string.c_str(), string.size(), index);
     if (length == 0)
         return StringView();
     return StringView { &string, start, length };
 }
 
 bool EncodingObject::check_string_valid_in_encoding(const String &string) const {
-    return nat_rust_encoding_valid_string(static_cast<size_t>(m_num), string.c_str(), string.size());
+    return nat_rust_encoding_valid_string(static_cast<size_t>(num()), string.c_str(), string.size());
 }
 
 String EncodingObject::encode_codepoint(nat_int_t codepoint) const {
     char bytes[4];
-    auto length = nat_rust_encoding_encode(static_cast<size_t>(m_num), codepoint, bytes);
+    auto length = nat_rust_encoding_encode(static_cast<size_t>(num()), codepoint, bytes);
     if (length == 0)
         TM_UNREACHABLE();
     return String(static_cast<const char *>(bytes), length);
@@ -253,15 +252,15 @@ String EncodingObject::encode_codepoint(nat_int_t codepoint) const {
 nat_int_t EncodingObject::decode_codepoint(StringView &str) const {
     if (str.is_empty())
         return -1;
-    return nat_rust_encoding_decode(static_cast<size_t>(m_num), str.dangerous_pointer_to_underlying_data(), str.size());
+    return nat_rust_encoding_decode(static_cast<size_t>(num()), str.dangerous_pointer_to_underlying_data(), str.size());
 }
 
 bool EncodingObject::is_char_boundary(const String &string, size_t byte_offset) const {
-    return nat_rust_encoding_is_char_boundary(static_cast<size_t>(m_num), string.c_str(), string.size(), byte_offset);
+    return nat_rust_encoding_is_char_boundary(static_cast<size_t>(num()), string.c_str(), string.size(), byte_offset);
 }
 
 int EncodingObject::expected_byte_count(const String &string, size_t index) const {
-    return nat_rust_encoding_expected_byte_count(static_cast<size_t>(m_num), string.c_str(), string.size(), index);
+    return nat_rust_encoding_expected_byte_count(static_cast<size_t>(num()), string.c_str(), string.size(), index);
 }
 
 bool EncodingObject::is_compatible_with(EncodingObject *other_encoding) const {

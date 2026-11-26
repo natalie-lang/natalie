@@ -42,8 +42,6 @@ static decltype(auto) with_concrete_cell(Cell *cell, Function &&function) {
         if (static_cast<ClassObject *>(object)->is_iclass_node())
             return function(static_cast<IClassObject *>(object));
         return function(static_cast<ClassObject *>(object));
-    case ObjectType::Encoding:
-        return function(static_cast<EncodingObject *>(object));
     case ObjectType::Fiber:
         return function(static_cast<FiberObject *>(object));
     case ObjectType::Hash:

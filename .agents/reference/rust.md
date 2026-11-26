@@ -97,7 +97,7 @@ subsystems move.
    `Kernel#catch` runs its block in one.
 
    Rust owns the layout of these object families, and they have no C++
-   class: Float, Regexp, IO, File, Exception, Complex, Rational, Range,
+   class: Float, Regexp, IO, File, Exception, Encoding, Complex, Rational, Range,
    Enumerator::ArithmeticSequence, Proc, native data (VoidP), Method,
    UnboundMethod, MatchData, IO::Buffer, Encoding::Converter, Binding,
    File::Stat, Random, Time, Dir, ThreadGroup, Thread::Mutex, and
@@ -117,7 +117,9 @@ subsystems move.
 
    `ExceptionObject` survives only as a field-less C++ handle class, because
    native code throws and catches `ExceptionObject *`; its methods read the
-   Rust `ExceptionData` through `nat_rust_exception_data`.
+   Rust `ExceptionData` through `nat_rust_exception_data`. `EncodingObject`
+   is a field-less handle too: Rust stores the encoding number, and names
+   come from `ENCODING_NAMES` (`nat_rust_encoding_name_at`).
 
 5. **Finish the runtime and its platform services.** Port the remaining
    object families and builtins, then remove their C++ adapters. Move thread

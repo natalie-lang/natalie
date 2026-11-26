@@ -147,6 +147,7 @@ enum class BuiltinClass : uint32_t {
     Float,
     Regexp,
     Io,
+    Encoding,
 };
 
 extern "C" ClassObject *nat_rust_builtin_class(BuiltinClass type) noexcept {
@@ -168,6 +169,8 @@ extern "C" ClassObject *nat_rust_builtin_class(BuiltinClass type) noexcept {
         return global->Binding();
     case BuiltinClass::FileStat:
         return global->Object()->const_fetch("File"_s).as_class()->const_fetch("Stat"_s).as_class();
+    case BuiltinClass::Encoding:
+        return global->Object()->const_fetch("Encoding"_s).as_class();
     case BuiltinClass::Io:
         return global->Object()->const_fetch("IO"_s).as_class();
     case BuiltinClass::Regexp:

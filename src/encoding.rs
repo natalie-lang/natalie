@@ -1219,27 +1219,59 @@ fn encoding_constant_names(name: &CStr, mut define: impl FnMut(*const core::ffi:
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_define_encodings(
     context: *mut core::ffi::c_void,
-    create: unsafe extern "C" fn(*mut core::ffi::c_void, usize, *const *const core::ffi::c_char, usize) -> *mut core::ffi::c_void,
+    register: unsafe extern "C" fn(usize, *mut core::ffi::c_void),
     define: unsafe extern "C" fn(*mut core::ffi::c_void, *const core::ffi::c_char, *mut core::ffi::c_void),
 ) {
+    extern "C" {
+        fn abort() -> !;
+    }
+    let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Encoding) };
     let mut entry: usize = 0;
     while let Some(&(number, names)) = ENCODING_NAMES.get(entry) {
-        let mut pointers = [core::ptr::null::<core::ffi::c_char>(); 8];
-        let mut count: usize = 0;
-        while let Some(name) = names.get(count) {
-            if let Some(slot) = pointers.get_mut(count) {
-                *slot = name.as_ptr();
-            }
-            count = count.wrapping_add(1);
+        let encoding = match crate::object::allocate_object(klass, ENCODING_TYPE, ENCODING_SIZE, core::ptr::null_mut()) {
+            Ok(cell) => cell,
+            Err(_) => unsafe { abort() },
+        };
+        unsafe {
+            encoding.cast::<u8>().wrapping_add(ENCODING_NUMBER_OFFSET).cast::<usize>().write(number);
+            register(number, encoding.cast());
         }
-        let encoding = unsafe { create(context, number, pointers.as_ptr(), count.min(8)) };
         let mut index: usize = 0;
         while let Some(name) = names.get(index) {
-            encoding_constant_names(name, |constant| unsafe { define(context, constant, encoding) });
+            encoding_constant_names(name, |constant| unsafe { define(context, constant, encoding.cast()) });
             index = index.wrapping_add(1);
         }
         entry = entry.wrapping_add(1);
     }
+}
+
+// An Encoding is an object header followed by its number. Rust lays the
+// object out itself; its names come from ENCODING_NAMES.
+pub(crate) const ENCODING_NUMBER_OFFSET: usize = 48;
+const ENCODING_SIZE: usize = ENCODING_NUMBER_OFFSET + core::mem::size_of::<usize>();
+const ENCODING_TYPE: core::ffi::c_int = 7;
+
+/// The name of an encoding at `index`, or null past its last name.
+#[no_mangle]
+extern "C" fn nat_rust_encoding_name_at(number: usize, index: usize) -> *const core::ffi::c_char {
+    let mut entry: usize = 0;
+    while let Some(&(candidate, names)) = ENCODING_NAMES.get(entry) {
+        if candidate == number {
+            return names.get(index).map_or(core::ptr::null(), |name| name.as_ptr());
+        }
+        entry = entry.wrapping_add(1);
+    }
+    core::ptr::null()
+}
+
+/// The number of an Encoding object.
+///
+/// # Safety
+///
+/// `encoding` must be a live Encoding.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_encoding_num(encoding: *const core::ffi::c_void) -> usize {
+    unsafe { crate::string_object::encoding_number(encoding) }
 }
 
 // Encoding's Ruby methods, computed from ENCODING_NAMES and the encoding's
