@@ -40,7 +40,6 @@ class NatalieProfiler;
 class NatalieProfilerEvent;
 class ParserObject;
 class ProcObject;
-class RangeObject;
 class RegexpObject;
 class StringObject;
 class SymbolObject;

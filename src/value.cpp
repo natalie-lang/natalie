@@ -137,6 +137,7 @@ enum class BuiltinClass : uint32_t {
     Binding,
     FileStat,
     BacktraceLocation,
+    Range,
 };
 
 extern "C" ClassObject *nat_rust_builtin_class(BuiltinClass type) noexcept {
@@ -158,6 +159,8 @@ extern "C" ClassObject *nat_rust_builtin_class(BuiltinClass type) noexcept {
         return global->Binding();
     case BuiltinClass::FileStat:
         return global->Object()->const_fetch("File"_s).as_class()->const_fetch("Stat"_s).as_class();
+    case BuiltinClass::Range:
+        return global->Object()->const_fetch("Range"_s).as_class();
     case BuiltinClass::BacktraceLocation:
         return global->Object()->const_fetch("Thread"_s).as_class()->const_fetch("Backtrace"_s).as_module()->const_fetch("Location"_s).as_class();
     }
@@ -423,9 +426,24 @@ ProcObject *Value::as_proc() const {
     return reinterpret_cast<ProcObject *>(m_value);
 }
 
-RangeObject *Value::as_range() const {
+extern "C" const void *nat_rust_range_bounds(uint64_t) noexcept;
+extern "C" uint64_t nat_rust_read_range_begin(const void *) noexcept;
+extern "C" uint64_t nat_rust_read_range_end(const void *) noexcept;
+extern "C" bool nat_rust_read_range_exclusive(const void *) noexcept;
+
+Value Value::range_begin() const {
     assert(is_range());
-    return reinterpret_cast<RangeObject *>(m_value);
+    return nat_llvm_unpack(nat_rust_read_range_begin(nat_rust_range_bounds(nat_llvm_pack(*this))));
+}
+
+Value Value::range_end() const {
+    assert(is_range());
+    return nat_llvm_unpack(nat_rust_read_range_end(nat_rust_range_bounds(nat_llvm_pack(*this))));
+}
+
+bool Value::range_exclude_end() const {
+    assert(is_range());
+    return nat_rust_read_range_exclusive(nat_rust_range_bounds(nat_llvm_pack(*this)));
 }
 
 RegexpObject *Value::as_regexp() const {
@@ -504,12 +522,6 @@ ModuleObject *Value::as_module_or_raise(Env *env) const {
     if (!is_module())
         env->raise("TypeError", "{} can't be coerced into Module", klass()->inspect_module());
     return reinterpret_cast<ModuleObject *>(m_value);
-}
-
-RangeObject *Value::as_range_or_raise(Env *env) const {
-    if (!is_range())
-        env->raise("TypeError", "{} can't be coerced into Range", klass()->inspect_module());
-    return reinterpret_cast<RangeObject *>(m_value);
 }
 
 StringObject *Value::as_string_or_raise(Env *env) const {

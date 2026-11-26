@@ -75,6 +75,8 @@ extern "C" Rust::Status nat_rust_construct_time(uint64_t, std::exception_ptr *, 
 extern "C" Rust::Status nat_rust_construct_dir(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_construct_thread_group(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_construct_mutex(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_construct_range(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_copy_range_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_construct_backtrace_location(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_time_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_random_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
@@ -124,7 +126,7 @@ static constexpr auto native_cell_allocators = [] {
     add(Type::Object, construct_cell<Object>);
     add(Type::Proc, construct_cell<ProcObject>, true);
     add(Type::Random, nat_rust_construct_random);
-    add(Type::Range, construct_cell<RangeObject>);
+    add(Type::Range, nat_rust_construct_range);
     add(Type::Regexp, construct_cell<RegexpObject>);
     add(Type::String, construct_cell<StringObject>);
     add(Type::Thread, construct_cell<ThreadObject>);
@@ -829,7 +831,7 @@ static constexpr auto native_cell_copiers = [] {
     add(Type::Object, copy_cell<Object>);
     add(Type::Proc, copy_cell<ProcObject>);
     add(Type::Random, nat_rust_copy_random_object);
-    add(Type::Range, copy_cell<RangeObject>);
+    add(Type::Range, nat_rust_copy_range_object);
     add(Type::Rational, nat_rust_copy_rational_object);
     add(Type::Regexp, copy_cell_with_env<RegexpObject>);
     add(Type::String, copy_cell<StringObject>);

@@ -66,8 +66,6 @@ static decltype(auto) with_concrete_cell(Cell *cell, Function &&function) {
         return function(static_cast<ModuleObject *>(object));
     case ObjectType::Proc:
         return function(static_cast<ProcObject *>(object));
-    case ObjectType::Range:
-        return function(static_cast<RangeObject *>(object));
     case ObjectType::Regexp:
         return function(static_cast<RegexpObject *>(object));
     case ObjectType::String:
@@ -105,6 +103,7 @@ static bool has_rust_payload(const Cell *cell) {
     case ObjectType::EncodingConverter:
     case ObjectType::IoBuffer:
     case ObjectType::Random:
+    case ObjectType::Range:
     case ObjectType::Rational:
     case ObjectType::ThreadBacktraceLocation:
     case ObjectType::ThreadGroup:

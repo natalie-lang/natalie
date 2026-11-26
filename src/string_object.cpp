@@ -584,8 +584,7 @@ extern "C" bool nat_rust_string_byteslice_range(uint64_t argument, ByteSliceRang
     auto value = nat_llvm_unpack(argument);
     if (!value.is_range())
         return false;
-    auto range = value.as_range();
-    *bounds = { nat_llvm_pack(range->begin()), nat_llvm_pack(range->end()), range->exclude_end() };
+    *bounds = { nat_llvm_pack(value.range_begin()), nat_llvm_pack(value.range_end()), value.range_exclude_end() };
     return true;
 }
 

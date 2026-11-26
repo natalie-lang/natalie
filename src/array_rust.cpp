@@ -310,10 +310,9 @@ extern "C" Rust::Status nat_rust_array_values_at(Env *, std::exception_ptr *, co
 
 static bool array_range_components(Env *env, Value operand, Value &begin, Value &end, bool &exclude_end) {
     if (operand.is_range()) {
-        auto range = operand.as_range();
-        begin = range->begin();
-        end = range->end();
-        exclude_end = range->exclude_end();
+        begin = operand.range_begin();
+        end = operand.range_end();
+        exclude_end = operand.range_exclude_end();
         return true;
     }
     if (operand.is_fixnum() || operand.is_enumerator_arithmetic_sequence() || !operand.respond_to(env, "begin"_s))

@@ -352,8 +352,13 @@ extern "C" uint64_t nat_llvm_hash(Env *env, uint64_t count, const uint64_t *item
     return nat_llvm_pack(HashObject::create_from_words(env, count, items));
 }
 
+extern "C" Rust::Status nat_rust_new_range(Env *, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
+
 extern "C" uint64_t nat_llvm_range(Env *env, uint64_t begin, uint64_t end, int exclude) {
-    return nat_llvm_pack(RangeObject::create(env, nat_llvm_unpack(begin), nat_llvm_unpack(end), exclude));
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_new_range(env, begin, end, exclude, &native_exception, &payload);
+    return Rust::unwrap(status, payload, native_exception);
 }
 
 static Rust::Status llvm_ivar(Env *env, uint64_t self, const char *name, uint64_t value, Rust::IvarOperation operation, uint64_t *payload) {

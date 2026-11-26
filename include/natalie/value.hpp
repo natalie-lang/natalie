@@ -181,7 +181,9 @@ public:
     MethodObject *as_method() const;
     ModuleObject *as_module() const;
     ProcObject *as_proc() const;
-    RangeObject *as_range() const;
+    Value range_begin() const;
+    Value range_end() const;
+    bool range_exclude_end() const;
     RegexpObject *as_regexp() const;
     StringObject *as_string() const;
     SymbolObject *as_symbol() const;
@@ -197,7 +199,6 @@ public:
     HashObject *as_hash_or_raise(Env *) const;
     MatchDataObject *as_match_data_or_raise(Env *) const;
     ModuleObject *as_module_or_raise(Env *) const;
-    RangeObject *as_range_or_raise(Env *) const;
     StringObject *as_string_or_raise(Env *) const;
 
     ArrayObject *to_ary(Env *env);

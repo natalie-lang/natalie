@@ -18,12 +18,83 @@ struct RangeBounds {
     initialized: bool,
 }
 
-// The native RangeObject reserves this inline storage.
-const _: () = assert!(core::mem::size_of::<RangeBounds>() == 24);
-const _: () = assert!(core::mem::align_of::<RangeBounds>() == 8);
+// A Range is an object header followed by its RangeBounds. Rust lays the
+// object out itself; there's no C++ class.
+const RANGE_BOUNDS_OFFSET: usize = 48;
+const RANGE_SIZE: usize = RANGE_BOUNDS_OFFSET + core::mem::size_of::<RangeBounds>();
 
-extern "C" {
-    fn nat_rust_range_bounds(range: Value) -> *const RangeBounds;
+/// The bounds of a Range, for native callers that read them with the
+/// `nat_rust_read_range_*` functions.
+#[no_mangle]
+extern "C" fn nat_rust_range_bounds(range: Value) -> *mut RangeBounds {
+    (range.to_bits() as *mut u8).wrapping_add(RANGE_BOUNDS_OFFSET).cast()
+}
+
+fn allocate_range(klass: *mut c_void, bounds: RangeBounds, native_exception: *mut c_void) -> RubyResult<Value> {
+    let cell = crate::object::allocate_object(klass, RANGE, RANGE_SIZE, native_exception)?;
+    let range = Value::from_bits(cell as u64);
+    unsafe { nat_rust_range_bounds(range).write(bounds) };
+    Ok(range)
+}
+
+/// Range.allocate.
+///
+/// # Safety
+///
+/// `klass` must be a live class and the outcome slots writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_construct_range(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let bounds = RangeBounds { begin: Value::NIL, end: Value::NIL, exclusive: false, initialized: false };
+    unsafe { write_value_outcome(allocate_range(klass.to_bits() as *mut c_void, bounds, native_exception), payload) }
+}
+
+/// A copy of a Range, for dup and clone.
+///
+/// # Safety
+///
+/// `source` must be a live Range and the outcome slots writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_copy_range_object(_: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = (|| {
+        let copy = allocate_range(core::ptr::null_mut(), unsafe { nat_rust_range_bounds(source).read() }, native_exception)?;
+        unsafe {
+            crate::object::nat_rust_copy_object_data(
+                crate::object::object_header(copy.to_bits() as *const c_void),
+                crate::object::object_header(source.to_bits() as *const c_void),
+            )
+        };
+        Ok(copy)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// A new frozen Range, for range literals and native callers.
+///
+/// # Safety
+///
+/// The environment and endpoints must stay live across Ruby comparison, and
+/// the outcome slots must be writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_new_range(
+    env: *mut c_void, begin: Value, end: Value, exclusive: bool, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        validate_bounds(env, begin, end, native_exception)?;
+        let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Range) };
+        let range = allocate_range(klass, RangeBounds { begin, end, exclusive, initialized: true }, native_exception)?;
+        unsafe { crate::object::nat_rust_freeze_object_data(crate::object::object_header(range.to_bits() as *const c_void)) };
+        Ok(range)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let bounds = unsafe { nat_rust_range_bounds(Value::from_bits(object as u64)).read() };
+    let status = unsafe { nat_rust_visit_value(visitor, bounds.begin, native_exception, payload) };
+    if !matches!(status, Status::Ok) {
+        return status;
+    }
+    unsafe { nat_rust_visit_value(visitor, bounds.end, native_exception, payload) }
 }
 
 pub(crate) fn range_endpoints(value: Value) -> Option<(Value, Value, bool)> {
@@ -32,18 +103,6 @@ pub(crate) fn range_endpoints(value: Value) -> Option<(Value, Value, bool)> {
     }
     let bounds = unsafe { nat_rust_range_bounds(value).read() };
     Some((bounds.begin, bounds.end, bounds.exclusive))
-}
-
-#[no_mangle]
-unsafe extern "C" fn nat_rust_store_range_bounds(
-    bounds: *mut RangeBounds, begin: Value, end: Value, exclusive: bool, initialized: bool,
-) {
-    unsafe { bounds.write(RangeBounds { begin, end, exclusive, initialized }) };
-}
-
-#[no_mangle]
-unsafe extern "C" fn nat_rust_copy_range_bounds(bounds: *mut RangeBounds, source: *const RangeBounds) {
-    unsafe { bounds.write(source.read()) };
 }
 
 #[no_mangle]
@@ -61,25 +120,6 @@ unsafe extern "C" fn nat_rust_read_range_exclusive(bounds: *const RangeBounds) -
     unsafe { (*bounds).exclusive }
 }
 
-/// # Safety
-///
-/// The bounds and visitor must stay live while tracing the endpoints.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_trace_range_bounds(
-    bounds: *const RangeBounds, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
-) -> Status {
-    let bounds = unsafe { bounds.read() };
-    let outcome = (|| {
-        for &value in &[bounds.begin, bounds.end] {
-            let mut detail = 0;
-            let status = unsafe { nat_rust_visit_value(visitor, value, native_exception, &mut detail) };
-            read_outcome(status, detail)?;
-        }
-        Ok(0)
-    })();
-    unsafe { write_outcome(outcome, payload) }
-}
-
 fn validate_bounds(env: *mut c_void, begin: Value, end: Value, native_exception: *mut c_void) -> RubyResult<()> {
     if !begin.is_nil() && !end.is_nil()
         && compare_elements(env, native_exception, begin, end, Comparison::Order)?.is_nil()
@@ -87,17 +127,6 @@ fn validate_bounds(env: *mut c_void, begin: Value, end: Value, native_exception:
         return range_error(env, RangeErrorKind::BadBounds, native_exception).map(|_| ());
     }
     Ok(())
-}
-
-/// # Safety
-///
-/// The environment and endpoints must stay live across Ruby comparison.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_validate_range_bounds(
-    env: *mut c_void, begin: Value, end: Value, native_exception: *mut c_void, payload: *mut u64,
-) -> Status {
-    let outcome = validate_bounds(env, begin, end, native_exception).map(|_| 0);
-    unsafe { write_outcome(outcome, payload) }
 }
 
 /// # Safety
@@ -120,7 +149,7 @@ unsafe extern "C" fn nat_rust_initialize_range_bounds(
         validate_bounds(env, begin, end, native_exception)?;
         // A user comparison can reenter initialization.
         check()?;
-        unsafe { nat_rust_store_range_bounds(bounds, begin, end, exclusive, true) };
+        unsafe { bounds.write(RangeBounds { begin, end, exclusive, initialized: true }) };
         Ok(0)
     })();
     unsafe { write_outcome(outcome, payload) }
@@ -624,7 +653,6 @@ unsafe extern "C" fn nat_rust_range_step(
 
 extern "C" {
     fn nat_rust_fiber_recursion_slot() -> *mut c_void;
-    fn nat_rust_freeze_if_range_instance(range: Value);
 }
 
 fn bounds(range: Value) -> RangeBounds {
@@ -644,11 +672,14 @@ fn optional(args: &crate::rust_method::MethodArgs) -> (Value, bool) {
 crate::rust_method::rust_method!(nat_rust_range_initialize, |env, range, args, _, _, ne| {
     crate::assert_not_frozen(env, range, ne)?;
     let exclusive = args.len() > 2 && args.get(2).is_truthy();
-    let range_bounds = unsafe { nat_rust_range_bounds(range) }.cast_mut();
+    let range_bounds = nat_rust_range_bounds(range);
     let mut detail = 0;
     let status = unsafe { nat_rust_initialize_range_bounds(env, range_bounds, args.get(0), args.get(1), exclusive, ne, &mut detail) };
     crate::read_outcome(status, detail)?;
-    unsafe { nat_rust_freeze_if_range_instance(range) };
+    let class = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Range) };
+    if crate::object::real_class(range).to_bits() == class as u64 {
+        unsafe { crate::object::nat_rust_freeze_object_data(crate::object::object_header(range.to_bits() as *const c_void)) };
+    }
     Ok(range)
 });
 crate::rust_method::rust_method!(nat_rust_range_begin, |_, range, _, _, _, _| Ok(bounds(range).begin));

@@ -25,14 +25,13 @@ extern "C" Rust::Status nat_rust_read_caller_arguments(Env *env, uint64_t start_
         auto start = nat_llvm_unpack(start_bits);
         auto length = nat_llvm_unpack(length_bits);
         if (length.is_nil() && start.is_range()) {
-            auto *range = start.as_range();
-            auto begin = range->begin();
-            auto end = range->end();
+            auto begin = start.range_begin();
+            auto end = start.range_end();
             *arguments = {
                 begin.is_nil() ? 0 : IntegerMethods::convert_to_nat_int_t(env, begin),
                 end.is_nil() ? static_cast<int64_t>(size) : IntegerMethods::convert_to_nat_int_t(env, end),
                 true,
-                !range->exclude_end(),
+                !start.range_exclude_end(),
             };
         } else {
             *arguments = {

@@ -48,7 +48,6 @@
 #include "natalie/object.hpp"
 #include "natalie/once_cache.hpp"
 #include "natalie/proc_object.hpp"
-#include "natalie/range_object.hpp"
 #include "natalie/regexp_object.hpp"
 #include "natalie/string_object.hpp"
 #include "natalie/symbol_object.hpp"
