@@ -364,10 +364,15 @@ module Natalie
           key = Digest::SHA256.hexdigest([File.read(path), flags, File.mtime(RUST_RUNTIME_METADATA).to_f].join("\0"))
           object = File.join(directory, "#{name}-#{key[0, 16]}.o")
           unless File.file?(object)
-            command = [ENV.fetch('RUSTC', 'rustc'), *flags, path, '-o', object]
+            # rustc names its intermediate files after the output, so
+            # concurrent builds of one extension need distinct outputs.
+            temporary = File.join(directory, "#{name}-#{key[0, 16]}-#{Process.pid}.o")
+            command = [ENV.fetch('RUSTC', 'rustc'), *flags, path, '-o', temporary]
             puts command.shelljoin if @compiler.debug == 'cc-cmd'
             output = `#{command.shelljoin} 2>&1`
             raise CompileError, "Could not compile Rust extension #{path}:\n#{output}" unless $?.success?
+
+            File.rename(temporary, object)
           end
           object
         end
