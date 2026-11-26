@@ -642,3 +642,83 @@ unsafe extern "C" fn nat_rust_range_step(
     })();
     unsafe { write_value_outcome(outcome, payload) }
 }
+
+extern "C" {
+    fn nat_rust_fiber_recursion_slot() -> *mut c_void;
+    fn nat_rust_freeze_if_range_instance(range: Value);
+}
+
+fn bounds(range: Value) -> RangeBounds {
+    unsafe { nat_rust_range_bounds(range).read() }
+}
+
+fn outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = call(&mut detail);
+    crate::read_value_outcome(status, detail)
+}
+
+fn optional(args: &crate::rust_method::MethodArgs) -> (Value, bool) {
+    if args.len() > 0 { (args.get(0), true) } else { (Value::NIL, false) }
+}
+
+crate::rust_method::rust_method!(nat_rust_range_initialize, |env, range, args, _, _, ne| {
+    crate::assert_not_frozen(env, range, ne)?;
+    let exclusive = args.len() > 2 && args.get(2).is_truthy();
+    let range_bounds = unsafe { nat_rust_range_bounds(range) }.cast_mut();
+    let mut detail = 0;
+    let status = unsafe { nat_rust_initialize_range_bounds(env, range_bounds, args.get(0), args.get(1), exclusive, ne, &mut detail) };
+    crate::read_outcome(status, detail)?;
+    unsafe { nat_rust_freeze_if_range_instance(range) };
+    Ok(range)
+});
+crate::rust_method::rust_method!(nat_rust_range_begin, |_, range, _, _, _, _| Ok(bounds(range).begin));
+crate::rust_method::rust_method!(nat_rust_range_end, |_, range, _, _, _, _| Ok(bounds(range).end));
+crate::rust_method::rust_method!(nat_rust_range_exclude_end_p, |_, range, _, _, _, _| Ok(Value::from_bool(bounds(range).exclusive)));
+crate::rust_method::rust_method!(nat_rust_range_to_a_method, |env, range, _, _, _, ne| {
+    let RangeBounds { begin, end, exclusive, .. } = bounds(range);
+    outcome(|payload| unsafe { nat_rust_range_to_a(env, begin, end, exclusive, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_range_each_method, |env, range, _, _, block, ne| {
+    let RangeBounds { begin, end, exclusive, .. } = bounds(range);
+    outcome(|payload| unsafe { nat_rust_range_each(env, range, begin, end, exclusive, block, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_range_first_method, |env, range, args, _, _, ne| {
+    let RangeBounds { begin, end, exclusive, .. } = bounds(range);
+    let (count, has_count) = optional(&args);
+    outcome(|payload| unsafe { nat_rust_range_first(env, begin, end, exclusive, count, has_count, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_range_last_method, |env, range, args, _, _, ne| {
+    let (count, has_count) = optional(&args);
+    outcome(|payload| unsafe { nat_rust_range_last(env, range, count, has_count, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_range_include_method, |env, range, args, _, _, ne| {
+    let RangeBounds { begin, end, exclusive, .. } = bounds(range);
+    outcome(|payload| unsafe { nat_rust_range_include(env, range, begin, end, exclusive, args.get(0), ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_range_inspect, |env, range, _, _, _, ne| {
+    let RangeBounds { begin, end, exclusive, .. } = bounds(range);
+    let slot = unsafe { nat_rust_fiber_recursion_slot() }.cast::<*const RecursionFrame>();
+    outcome(|payload| unsafe { nat_rust_range_format(env, range, begin, end, exclusive, true, slot, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_range_to_s, |env, range, _, _, _, ne| {
+    let RangeBounds { begin, end, exclusive, .. } = bounds(range);
+    let slot = unsafe { nat_rust_fiber_recursion_slot() }.cast::<*const RecursionFrame>();
+    outcome(|payload| unsafe { nat_rust_range_format(env, range, begin, end, exclusive, false, slot, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_range_eq, |env, range, args, _, _, ne| {
+    let slot = unsafe { nat_rust_fiber_recursion_slot() }.cast::<*const RecursionFrame>();
+    outcome(|payload| unsafe { nat_rust_compare_range(env, range, args.get(0), false, slot, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_range_eql, |env, range, args, _, _, ne| {
+    let slot = unsafe { nat_rust_fiber_recursion_slot() }.cast::<*const RecursionFrame>();
+    outcome(|payload| unsafe { nat_rust_compare_range(env, range, args.get(0), true, slot, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_range_bsearch_method, |env, range, _, _, block, ne| {
+    outcome(|payload| unsafe { nat_rust_range_bsearch(env, range, block, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_range_step_method, |env, range, args, _, block, ne| {
+    let RangeBounds { begin, end, exclusive, .. } = bounds(range);
+    let (step, _) = optional(&args);
+    outcome(|payload| unsafe { nat_rust_range_step(env, range, begin, end, exclusive, step, block, ne, payload) })
+});

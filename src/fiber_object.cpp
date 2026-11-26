@@ -301,6 +301,10 @@ void fiber_wrapper_func(mco_coro *co) {
 
 namespace Natalie {
 
+extern "C" const RecursionFrame **nat_rust_fiber_recursion_slot() noexcept {
+    return FiberObject::current()->recursion_slot();
+}
+
 extern "C" FiberAttributes *nat_rust_fiber_attributes(FiberObject *fiber) noexcept {
     return fiber->attributes();
 }

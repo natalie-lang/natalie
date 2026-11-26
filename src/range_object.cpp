@@ -67,24 +67,6 @@ extern "C" const void *nat_rust_range_bounds(uint64_t receiver) noexcept {
     return nat_llvm_unpack(receiver).as_range()->m_bounds;
 }
 
-Rust::Status RangeObject::initialize_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 2, 3);
-        auto *range = self.as_range();
-        range->assert_not_frozen(env);
-        auto freeze = range->klass() == GlobalEnv::the()->Object()->const_fetch("Range"_s).as_class();
-        auto exclusive = args.maybe_at(2).value_or(Value::False()).is_truthy();
-        auto status = nat_rust_initialize_range_bounds(env, range->m_bounds, nat_llvm_pack(args[0]), nat_llvm_pack(args[1]), exclusive, native_exception, payload);
-        if (status == Rust::Status::Ok) {
-            if (freeze)
-                range->freeze();
-            *payload = nat_llvm_pack(self);
-        }
-        return status;
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_range_integer_order(uint64_t left, uint64_t right, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&]() -> int64_t {
         auto lhs = nat_llvm_unpack(left).integer();
@@ -133,9 +115,6 @@ extern "C" Rust::Status nat_rust_range_string_to_symbol(Env *env, uint64_t value
 }
 
 extern "C" Rust::Status nat_rust_range_to_a(Env *, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
-extern "C" Rust::Status nat_rust_range_each(Env *, uint64_t, uint64_t, uint64_t, bool, Block *, std::exception_ptr *, uint64_t *) noexcept;
-extern "C" Rust::Status nat_rust_range_first(Env *, uint64_t, uint64_t, bool, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
-extern "C" Rust::Status nat_rust_range_include(Env *, uint64_t, uint64_t, uint64_t, bool, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 enum class RangeErrorKind : uint8_t {
     EndlessArray,
@@ -210,72 +189,6 @@ Value RangeObject::to_a(Env *env) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Rust::Status RangeObject::to_a_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 0);
-        auto *range = self.as_range();
-        return nat_rust_range_to_a(env, nat_llvm_pack(range->begin()), nat_llvm_pack(range->end()), range->exclude_end(), native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status RangeObject::each_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 0);
-        auto *range = self.as_range();
-        return nat_rust_range_each(env, nat_llvm_pack(self), nat_llvm_pack(range->begin()), nat_llvm_pack(range->end()), range->exclude_end(), block, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status RangeObject::first_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 0, 1);
-        auto *range = self.as_range();
-        auto count = args.maybe_at(0);
-        return nat_rust_range_first(env, nat_llvm_pack(range->begin()), nat_llvm_pack(range->end()), range->exclude_end(), nat_llvm_pack(count.value_or(Value::nil())), count.has_value(), native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status RangeObject::include_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 1);
-        auto *range = self.as_range();
-        return nat_rust_range_include(env, nat_llvm_pack(self), nat_llvm_pack(range->begin()), nat_llvm_pack(range->end()), range->exclude_end(), nat_llvm_pack(args[0]), native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_range_format(Env *, uint64_t, uint64_t, uint64_t, bool, bool, const RecursionFrame **, std::exception_ptr *, uint64_t *) noexcept;
-
-Rust::Status RangeObject::format_checked(Env *env, Value self, Args &&args, bool inspect, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 0);
-        auto *range = self.as_range();
-        return nat_rust_range_format(env, nat_llvm_pack(self), nat_llvm_pack(range->begin()), nat_llvm_pack(range->end()), range->exclude_end(), inspect, FiberObject::current()->recursion_slot(), native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status RangeObject::inspect_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return format_checked(env, self, std::move(args), true, native_exception, payload);
-}
-
-Rust::Status RangeObject::to_s_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return format_checked(env, self, std::move(args), false, native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_range_last(Env *, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
-
-Rust::Status RangeObject::last_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 0, 1);
-        return nat_rust_range_last(env, nat_llvm_pack(self), nat_llvm_pack(args.at(0, Value::nil())), args.size() != 0, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_range_subtract_offset(uint64_t value, int64_t offset, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         return nat_llvm_pack(nat_llvm_unpack(value).integer() - Integer(offset));
@@ -295,32 +208,6 @@ String RangeObject::dbg_inspect(int indent) const {
     return String::format("<RangeObject {h} {}{}{}>", this, begin().dbg_inspect(indent), dots, end().dbg_inspect());
 }
 
-Rust::Status RangeObject::compare_checked(Env *env, Value self, Args &&args, bool strict, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 1);
-        return nat_rust_compare_range(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), strict, FiberObject::current()->recursion_slot(), native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status RangeObject::eq_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return compare_checked(env, self, std::move(args), false, native_exception, payload);
-}
-
-Rust::Status RangeObject::eql_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return compare_checked(env, self, std::move(args), true, native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_range_bsearch(Env *, uint64_t, Block *, std::exception_ptr *, uint64_t *) noexcept;
-
-Rust::Status RangeObject::bsearch_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 0);
-        return nat_rust_range_bsearch(env, nat_llvm_pack(self), block, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_range_bsearch_enumerator(Env *env, uint64_t receiver, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         return nat_llvm_pack(nat_llvm_unpack(receiver).as_range()->enum_for(env, "bsearch"));
@@ -331,17 +218,6 @@ extern "C" Rust::Status nat_rust_range_bsearch_enumerator(Env *env, uint64_t rec
 extern "C" Rust::Status nat_rust_range_bsearch_type_error(Env *env, uint64_t begin, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status {
         env->raise("TypeError", "can't do binary search for {}", nat_llvm_unpack(begin).klass()->inspect_module());
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_range_step(Env *, uint64_t, uint64_t, uint64_t, bool, uint64_t, Block *, std::exception_ptr *, uint64_t *) noexcept;
-
-Rust::Status RangeObject::step_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 0, 1);
-        auto *range = self.as_range();
-        return nat_rust_range_step(env, nat_llvm_pack(self), nat_llvm_pack(range->begin()), nat_llvm_pack(range->end()), range->exclude_end(), nat_llvm_pack(args.maybe_at(0).value_or(Value::nil())), block, native_exception, payload);
     },
         native_exception, payload);
 }
@@ -395,4 +271,9 @@ extern "C" Rust::Status nat_rust_range_step_stride(Env *env, uint64_t begin, uin
     },
         native_exception, payload);
 }
+extern "C" void nat_rust_freeze_if_range_instance(RangeObject *range) noexcept {
+    if (range->klass() == GlobalEnv::the()->Object()->const_fetch("Range"_s).as_class())
+        range->freeze();
+}
+
 }
