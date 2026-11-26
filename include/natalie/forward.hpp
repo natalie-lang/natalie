@@ -27,7 +27,6 @@ class BindingObject;
 class Block;
 class ClassObject;
 class DirObject;
-class EncodingConverterObject;
 class EncodingObject;
 class Env;
 class ExceptionObject;

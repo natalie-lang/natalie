@@ -68,6 +68,7 @@ using ConstructCell = Rust::Status (*)(uint64_t, std::exception_ptr *, uint64_t 
 
 extern "C" Rust::Status nat_rust_construct_complex(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_construct_io_buffer(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_construct_converter(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_complex_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_rational_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
@@ -99,7 +100,7 @@ static constexpr auto native_cell_allocators = [] {
     add(Type::Class, construct_cell<ClassObject>);
     add(Type::Complex, nat_rust_construct_complex);
     add(Type::Dir, construct_cell<DirObject>);
-    add(Type::EncodingConverter, construct_cell_with_new<EncodingConverterObject>);
+    add(Type::EncodingConverter, nat_rust_construct_converter);
     add(Type::Enumerator, construct_cell<Object>);
     add(Type::EnumeratorArithmeticSequence, construct_cell_with_new<Enumerator::ArithmeticSequenceObject>, true);
     add(Type::Exception, construct_cell<ExceptionObject>);

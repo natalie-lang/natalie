@@ -931,7 +931,48 @@ pub(crate) unsafe extern "C" fn nat_rust_string_encode_operation(
     unsafe { crate::write_value_outcome(outcome, payload) }
 }
 
-// object_layout.cpp checks this offset.
+// An Encoding::Converter is an object header followed by its ConverterState.
+// Rust lays the object out itself; there's no C++ class.
+const CONVERTER_STATE_OFFSET: usize = 48;
+const CONVERTER_SIZE: usize = CONVERTER_STATE_OFFSET + core::mem::size_of::<ConverterState>();
+
 unsafe fn converter_state(converter: Value) -> *mut ConverterState {
-    (converter.to_bits() as *const u8).wrapping_add(48) as *mut ConverterState
+    (converter.to_bits() as *const u8).wrapping_add(CONVERTER_STATE_OFFSET) as *mut ConverterState
+}
+
+/// Encoding::Converter.allocate.
+///
+/// # Safety
+///
+/// `klass` must be a live class and the outcome slots writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_construct_converter(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = crate::object::allocate_object(klass.to_bits() as *mut c_void, crate::object::ENCODING_CONVERTER, CONVERTER_SIZE, native_exception)
+        .map(|cell| {
+            let state = cell.wrapping_add(CONVERTER_STATE_OFFSET).cast::<ConverterState>();
+            unsafe {
+                (*state).error_codepoint = -1;
+                // source_buffer_empty
+                (*state).last_result = 3;
+            }
+            Value::from_bits(cell as u64)
+        });
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let state = unsafe { &*object.cast::<u8>().wrapping_add(CONVERTER_STATE_OFFSET).cast::<ConverterState>() };
+    let children = [
+        state.source, state.destination, state.replacement, state.input_buffer, state.output_buffer, state.error_bytes,
+        state.readagain, state.last_readagain, state.error_source, state.error_destination,
+    ];
+    let mut index = 0;
+    while let Some(child) = children.get(index) {
+        let status = unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(*child as u64), native_exception, payload) };
+        if !matches!(status, Status::Ok) {
+            return status;
+        }
+        index = index.wrapping_add(1);
+    }
+    Status::Ok
 }

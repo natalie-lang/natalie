@@ -25,8 +25,6 @@
 #include "natalie/iclass_object.hpp"
 #include "natalie/symbol_object.hpp"
 
-#include "natalie/encoding/converter_object.hpp"
-
 #include "natalie/ctype.hpp"
 #include "natalie/encoding_object.hpp"
 #include "natalie/enumerator/arithmetic_sequence_object.hpp"
