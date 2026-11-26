@@ -2312,3 +2312,68 @@ crate::rust_method::rust_method!(nat_rust_module_nesting, |env, _, _, _, _, ne| 
     crate::read_outcome(status, detail)?;
     Ok(result)
 });
+
+extern "C" {
+    fn nat_rust_increment_method_cache_version();
+}
+
+fn splice(receiver: Value, source: Value, prepend: bool, ne: *mut c_void) -> RubyResult<()> {
+    let _lock = crate::gc::GcLock::new();
+    let mut detail = 0;
+    let status = unsafe { nat_rust_splice_mixin(module_pointer(receiver), module_pointer(source), prepend, ne, &mut detail) };
+    // A failed allocation can leave earlier nodes in the chain.
+    unsafe { nat_rust_increment_method_cache_version() };
+    crate::read_outcome(status, detail)?;
+    Ok(())
+}
+
+fn wrong_type(env: *mut c_void, value: Value, expected: &core::ffi::CStr, ne: *mut c_void) -> RubyResult<Value> {
+    let owner = module_outcome(|p| unsafe { nat_rust_module_inspect_string(crate::object::real_class(value), ne, p) })?;
+    let message = text(env, &[crate::format_start(c"wrong argument type ", ne)?, owner, crate::format_start(expected, ne)?], ne)?;
+    let error = crate::top_level_constant(env, c"TypeError", ne)?;
+    let exception = crate::send_with_arguments(env, error, c"new", &[message], ne)?;
+    unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) }
+}
+
+fn mixin_feature(env: *mut c_void, source: Value, target: Value, prepend: bool, ne: *mut c_void) -> RubyResult<Value> {
+    if unsafe { crate::object::nat_rust_value_type(source) } != crate::object::MODULE {
+        return wrong_type(env, source, c" (expected Module)", ne);
+    }
+    if !is_module(target) {
+        return wrong_type(env, target, c" (expected Class)", ne);
+    }
+    crate::assert_not_frozen(env, target, ne)?;
+    let cyclic = {
+        let _lock = crate::gc::GcLock::new();
+        unsafe { nat_rust_ancestors_include(module_pointer(source), module_pointer(target)) }
+    };
+    if cyclic {
+        let message = if prepend { c"cyclic prepend detected" } else { c"cyclic include detected" };
+        return crate::integer_methods::integer_error(env, c"ArgumentError", message, ne);
+    }
+    splice(target, source, prepend, ne)?;
+    Ok(source)
+}
+
+crate::rust_method::rust_method!(nat_rust_module_append_features, |env, m, args, _, _, ne| mixin_feature(env, m, args.get(0), false, ne));
+crate::rust_method::rust_method!(nat_rust_module_prepend_features, |env, m, args, _, _, ne| mixin_feature(env, m, args.get(0), true, ne));
+crate::rust_method::rust_method!(nat_rust_module_extend_object, |env, m, args, _, _, ne| {
+    let object = args.get(0);
+    crate::assert_not_frozen(env, object, ne)?;
+    let singleton = module_outcome(|p| unsafe { crate::object::nat_rust_singleton_class(env, object, ne, p) })?;
+    splice(singleton, m, false, ne)?;
+    Ok(object)
+});
+crate::rust_method::rust_method!(nat_rust_module_const_missing, |env, m, args, _, _, ne| {
+    let name = args.get(0);
+    let name_text = crate::send_with_arguments(env, name, c"to_s", &[], ne)?;
+    let object = crate::top_level_constant(env, c"Object", ne)?;
+    let message = if m.to_bits() == object.to_bits() {
+        text(env, &[crate::format_start(c"uninitialized constant ", ne)?, name_text], ne)?
+    } else {
+        let owner = module_outcome(|p| unsafe { nat_rust_module_inspect_string(m, ne, p) })?;
+        text(env, &[crate::format_start(c"uninitialized constant ", ne)?, owner, crate::format_start(c"::", ne)?, name_text], ne)?
+    };
+    let reported = if unsafe { crate::object::nat_rust_value_type(name) } == crate::object::SYMBOL { name } else { name_text };
+    raise_name_error(env, message, reported, ne)
+});

@@ -169,42 +169,8 @@ void ModuleObject::include_once(Env *, ModuleObject *module) {
     splice_mixin(this, module, false);
 }
 
-static Value apply_mixin_feature(Env *env, ModuleObject *source, Value target, bool prepend) {
-    Value(source).assert_type(env, Object::Type::Module, "Module");
-    if (!target.is_module())
-        env->raise("TypeError", "wrong argument type {} (expected Class)", target.klass()->inspect_module());
-
-    auto *module = target.as_module();
-    module->assert_not_frozen(env, target);
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    if (nat_rust_ancestors_include(source, module)) {
-        if (prepend)
-            env->raise("ArgumentError", "cyclic prepend detected");
-        env->raise("ArgumentError", "cyclic include detected");
-    }
-    if (prepend)
-        module->prepend_once(env, source);
-    else
-        module->include_once(env, source);
-    return source;
-}
-
-Value ModuleObject::append_features(Env *env, Value target) {
-    return apply_mixin_feature(env, this, target, false);
-}
-
-Value ModuleObject::prepend_features(Env *env, Value target) {
-    return apply_mixin_feature(env, this, target, true);
-}
-
 void ModuleObject::prepend_once(Env *, ModuleObject *module) {
     splice_mixin(this, module, true);
-}
-
-Value ModuleObject::extend_object(Env *env, Value obj) {
-    obj.assert_not_frozen(env);
-    obj.singleton_class(env)->include_once(env, this);
-    return obj;
 }
 
 Optional<Value> ModuleObject::const_get(SymbolObject *name) const {
@@ -504,10 +470,6 @@ void ModuleObject::remove_const(SymbolObject *name) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
     nat_rust_const_table_remove(m_constants, name);
-}
-
-Value ModuleObject::const_missing(Env *env, Value name) {
-    return handle_missing_constant(env, name, ConstLookupFailureMode::Raise).value();
 }
 
 extern "C" Rust::Status nat_rust_read_aliased_method(Env *env, uint64_t owner, SymbolObject *old_name, uint32_t *visibility, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -1341,6 +1303,10 @@ extern "C" void nat_rust_set_top_level_visibility(uint32_t visibility) noexcept 
 
 extern "C" bool nat_rust_class_is_singleton(ModuleObject *module) noexcept {
     return module->type() == Object::Type::Class && static_cast<ClassObject *>(module)->is_singleton();
+}
+
+extern "C" void nat_rust_increment_method_cache_version() noexcept {
+    GlobalEnv::the()->increment_method_cache_version();
 }
 
 }

@@ -73,10 +73,6 @@ public:
     Value prepend(Env *, Args &&args);
     void prepend_once(Env *, ModuleObject *);
 
-    Value append_features(Env *, Value);
-    Value prepend_features(Env *, Value);
-    Value extend_object(Env *, Value);
-
     Rust::Status register_autoload_checked(Env *, SymbolObject *, Block *, StringObject *, std::exception_ptr *, uint64_t *) noexcept;
 
     Optional<Value> handle_missing_constant(Env *, Value, ConstLookupFailureMode);
@@ -109,7 +105,6 @@ public:
     Value const_set(SymbolObject *, Block *, StringObject *);
 
     void remove_const(SymbolObject *);
-    Value const_missing(Env *, Value);
 
     void make_method_alias(Env *, SymbolObject *, SymbolObject *);
     void method_alias(Env *, SymbolObject *, SymbolObject *);
