@@ -2187,3 +2187,73 @@ crate::rust_method::rust_method!(nat_rust_kernel_method, |env, object, args, _, 
     let exception = crate::send_with_arguments(env, error, c"new", &[message], ne)?;
     unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) }
 });
+
+extern "C" {
+    fn nat_rust_module_cvar_target(module: Value) -> *mut c_void;
+    fn nat_rust_set_top_level_visibility(visibility: u32);
+}
+
+fn optional_symbol(env: *mut c_void, value: Value, ne: *mut c_void) -> RubyResult<Option<Value>> {
+    use crate::object::{nat_rust_value_type, INTEGER, STRING, SYMBOL};
+    let value_type = unsafe { nat_rust_value_type(value) };
+    if value_type == INTEGER {
+        return Ok(None);
+    }
+    if value_type == SYMBOL {
+        return Ok(Some(value));
+    }
+    if value_type == STRING || crate::responds_to(env, value, c"to_str", ne)? {
+        let string = crate::value::coerce_value(env, value, crate::value::ValueConversion::String, ne)?;
+        return crate::send_with_arguments(env, string, c"to_sym", &[], ne).map(Some);
+    }
+    Ok(None)
+}
+
+fn alias_name(env: *mut c_void, value: Value, ne: *mut c_void) -> RubyResult<Value> {
+    if let Some(symbol) = optional_symbol(env, value, ne)? {
+        return Ok(symbol);
+    }
+    let inspected = crate::send_with_arguments(env, value, c"inspect", &[], ne)?;
+    let message = crate::send_with_arguments(env, inspected, c"+", &[crate::format_start(c" is not a symbol", ne)?], ne)?;
+    let error = crate::top_level_constant(env, c"TypeError", ne)?;
+    let exception = crate::send_with_arguments(env, error, c"new", &[message], ne)?;
+    unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) }
+}
+
+crate::rust_method::rust_method!(nat_rust_module_alias_method, |env, m, args, _, _, ne| {
+    let new_name = alias_name(env, args.get(0), ne)?;
+    let old_name = alias_name(env, args.get(1), ne)?;
+    module_outcome(|p| unsafe { nat_rust_make_method_alias(env, m, new_name.to_bits() as *mut c_void, old_name.to_bits() as *mut c_void, ne, p) })?;
+    Ok(new_name)
+});
+crate::rust_method::rust_method!(nat_rust_module_class_variables, |_, m, args, _, _, ne| {
+    let inherit = if args.len() > 0 { args.get(0).is_truthy() } else { true };
+    let _lock = crate::gc::GcLock::new();
+    let (_, result) = crate::array_object::ArrayHandle::create(0, ne)?;
+    let target = unsafe { nat_rust_module_cvar_target(m) };
+    let mut detail = 0;
+    let status = unsafe { nat_rust_collect_class_variable_names(module_pointer(m), target, inherit, result.to_bits() as *mut c_void, ne, &mut detail) };
+    crate::read_outcome(status, detail)?;
+    Ok(result)
+});
+
+fn main_visibility(
+    env: *mut c_void, main: Value, frame: *const c_void, count: usize, visibility: u32,
+    method: unsafe extern "C" fn(*mut c_void, Value, *const c_void, *const crate::rust_method::Keyword, *mut c_void, *mut c_void, *mut u64) -> Status,
+    ne: *mut c_void,
+) -> RubyResult<Value> {
+    if count == 0 {
+        unsafe { nat_rust_set_top_level_visibility(visibility) };
+        return Ok(Value::NIL);
+    }
+    let class = crate::object::real_class(main);
+    module_outcome(|p| unsafe { method(env, class, frame, core::ptr::null(), core::ptr::null_mut(), ne, p) })
+}
+
+crate::rust_method::rust_method!(nat_rust_main_private, |env, main, args, _, _, ne| main_visibility(env, main, args.frame(), args.len(), 0, nat_rust_module_private, ne));
+crate::rust_method::rust_method!(nat_rust_main_protected, |env, main, args, _, _, ne| main_visibility(env, main, args.frame(), args.len(), 1, nat_rust_module_protected, ne));
+crate::rust_method::rust_method!(nat_rust_main_public, |env, main, args, _, _, ne| main_visibility(env, main, args.frame(), args.len(), 2, nat_rust_module_public, ne));
+crate::rust_method::rust_method!(nat_rust_main_include, |env, main, args, _, _, ne| {
+    let class = crate::object::real_class(main);
+    module_outcome(|p| unsafe { nat_rust_module_include(env, class, args.frame(), core::ptr::null(), core::ptr::null_mut(), ne, p) })
+});

@@ -147,7 +147,6 @@ public:
     // For a singleton class of a class/module, returns the attached object so
     // class variables track the lexical scope rather than landing on the singleton.
     ModuleObject *cvar_scope_target();
-    ArrayObject *class_variables(Optional<Value> = {});
 
     SymbolObject *define_method(Env *, SymbolObject *, LexicalScope *, MethodFnPtr, int, int, MethodVisibility, const ParamDescriptor * = nullptr, CheckedMethodFnPtr = nullptr);
     SymbolObject *define_method(Env *, SymbolObject *, LexicalScope *, MethodFnPtr, int, int = 0, const ParamDescriptor * = nullptr);
@@ -179,8 +178,6 @@ public:
     Value module_function(Env *, Args &&) override;
 
     static Rust::Status const_defined_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    Value alias_method(Env *, Value, Value);
-    static Rust::Status alias_method_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value remove_method(Env *, Args &&);
     Value undef_method(Env *, Args &&);
     Value ruby2_keywords(Env *, Value);

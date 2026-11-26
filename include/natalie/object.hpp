@@ -144,11 +144,6 @@ public:
     static SymbolObject *define_singleton_method(Env *, Value, SymbolObject *, Block *);
     static SymbolObject *undefine_singleton_method(Env *, Value, SymbolObject *);
 
-    Value main_obj_private(Env *, Args &&);
-    Value main_obj_protected(Env *, Args &&);
-    Value main_obj_public(Env *, Args &&);
-    Value main_obj_include(Env *, Args &&);
-
     virtual Value private_method(Env *, Args &&);
     virtual Value protected_method(Env *, Args &&);
     virtual Value module_function(Env *, Args &&);

@@ -704,34 +704,6 @@ SymbolObject *Object::undefine_method(Env *env, Value self, SymbolObject *name) 
     return name;
 }
 
-Value Object::main_obj_private(Env *env, Args &&args) {
-    if (args.size() == 0) {
-        GlobalEnv::the()->set_top_level_method_visibility(MethodVisibility::Private);
-        return Value::nil();
-    }
-    return klass()->private_method(env, std::move(args));
-}
-
-Value Object::main_obj_protected(Env *env, Args &&args) {
-    if (args.size() == 0) {
-        GlobalEnv::the()->set_top_level_method_visibility(MethodVisibility::Protected);
-        return Value::nil();
-    }
-    return klass()->protected_method(env, std::move(args));
-}
-
-Value Object::main_obj_public(Env *env, Args &&args) {
-    if (args.size() == 0) {
-        GlobalEnv::the()->set_top_level_method_visibility(MethodVisibility::Public);
-        return Value::nil();
-    }
-    return klass()->public_method(env, std::move(args));
-}
-
-Value Object::main_obj_include(Env *env, Args &&args) {
-    return klass()->include(env, std::move(args));
-}
-
 void Object::private_method(Env *env, SymbolObject *name) {
     private_method(env, Args { name });
 }

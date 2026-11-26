@@ -700,18 +700,6 @@ extern "C" Rust::Status nat_rust_reflect_cvar_locked(Env *env, uint64_t receiver
 
 extern "C" Rust::Status nat_rust_reflect_class_variable(Env *, uint64_t receiver, uint64_t name, uint64_t value, ClassVariableOperation, std::exception_ptr *, uint64_t *) noexcept;
 
-ArrayObject *ModuleObject::class_variables(Optional<Value> inherit) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    ModuleObject *volatile owner = this;
-    auto result = ArrayObject::create();
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_collect_class_variable_names(owner, owner->cvar_scope_target(), !inherit || inherit->is_truthy(), result, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    return result;
-}
-
 static_assert(static_cast<uint32_t>(MethodVisibility::Private) == 0);
 static_assert(static_cast<uint32_t>(MethodVisibility::Public) == 2);
 
@@ -1309,27 +1297,6 @@ extern "C" Rust::Status nat_rust_apply_constant_mutation_locked(Env *env, uint64
 
 extern "C" Rust::Status nat_rust_mutate_constants(Env *, uint64_t owner, const Args *, size_t, ConstantMutation, std::exception_ptr *, uint64_t *) noexcept;
 
-Value ModuleObject::alias_method(Env *env, Value new_name_value, Value old_name_value) {
-    auto new_name = new_name_value.to_symbol(env, Value::Conversion::NullAllowed);
-    if (!new_name) {
-        env->raise("TypeError", "{} is not a symbol", new_name_value.inspected(env));
-    }
-    auto old_name = old_name_value.to_symbol(env, Value::Conversion::NullAllowed);
-    if (!old_name) {
-        env->raise("TypeError", "{} is not a symbol", old_name_value.inspected(env));
-    }
-    make_method_alias(env, new_name, old_name);
-    return new_name;
-}
-
-Rust::Status ModuleObject::alias_method_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        args.ensure_argc_is(env, 2);
-        return nat_llvm_pack(self.as_module()->alias_method(env, args[0], args[1]));
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_module_mutate_methods(Env *, uint64_t, const Args *, size_t, bool remove, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_module_undefine_method(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
@@ -1434,6 +1401,14 @@ extern "C" bool nat_rust_module_lookup_method(ModuleObject *module, SymbolObject
     *method = info.method();
     *visibility = static_cast<uint32_t>(info.visibility());
     return true;
+}
+
+extern "C" ModuleObject *nat_rust_module_cvar_target(ModuleObject *module) noexcept {
+    return module->cvar_scope_target();
+}
+
+extern "C" void nat_rust_set_top_level_visibility(uint32_t visibility) noexcept {
+    GlobalEnv::the()->set_top_level_method_visibility(static_cast<MethodVisibility>(visibility));
 }
 
 }

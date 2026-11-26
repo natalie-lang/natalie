@@ -1063,7 +1063,7 @@ gen.rust_binding('Module', '<=>', 'nat_rust_module_cmp', argc: 1)
 gen.rust_binding('Module', '===', 'nat_rust_module_case_equal', argc: 1)
 gen.rust_binding('Module', '>', 'nat_rust_module_gt', argc: 1)
 gen.rust_binding('Module', '>=', 'nat_rust_module_gte', argc: 1)
-gen.static_binding_as_instance_method('Module', 'alias_method', 'ModuleObject', 'alias_method_checked', argc: 2, pass_env: true, pass_block: false, return_type: :checked)
+gen.rust_binding('Module', 'alias_method', 'nat_rust_module_alias_method', argc: 2)
 gen.rust_binding('Module', 'ancestors', 'nat_rust_module_ancestors', argc: 0)
 gen.rust_binding('Module', 'attr', 'nat_rust_module_attr', argc: :any)
 gen.rust_binding('Module', 'attr_accessor', 'nat_rust_module_attr_accessor', argc: :any)
@@ -1073,7 +1073,7 @@ gen.rust_binding('Module', 'autoload?', 'nat_rust_module_autoload_p', argc: 1..2
 gen.rust_binding('Module', 'class_variable_defined?', 'nat_rust_module_cvar_defined_p', argc: 1)
 gen.rust_binding('Module', 'class_variable_get', 'nat_rust_module_cvar_get', argc: 1)
 gen.rust_binding('Module', 'class_variable_set', 'nat_rust_module_cvar_set', argc: 2)
-gen.binding('Module', 'class_variables', 'ModuleObject', 'class_variables', argc: 0..1, pass_env: false, pass_block: false, return_type: :Value)
+gen.rust_binding('Module', 'class_variables', 'nat_rust_module_class_variables', argc: 0..1)
 gen.static_binding_as_instance_method('Module', 'const_defined?', 'ModuleObject', 'const_defined_checked', argc: 1..2, pass_env: true, pass_block: false, return_type: :checked)
 gen.static_binding_as_instance_method('Module', 'const_get', 'ModuleObject', 'const_get_checked', argc: 1..2, pass_env: true, pass_block: false, return_type: :checked)
 gen.binding('Module', 'const_missing', 'ModuleObject', 'const_missing', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
@@ -1482,10 +1482,10 @@ gen.rust_binding('UnboundMethod', 'parameters', 'nat_rust_method_object_paramete
 
 gen.rust_binding('main_obj', 'define_method', 'nat_rust_main_define_method', argc: 1..2, pass_block: true, ruby_method_type: :class)
 gen.rust_binding('main_obj', 'to_s', 'nat_rust_main_to_s', argc: 0, aliases: ['inspect'], ruby_method_type: :class)
-gen.member_binding_as_class_method('main_obj', 'private', 'Object', 'main_obj_private', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.member_binding_as_class_method('main_obj', 'protected', 'Object', 'main_obj_protected', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.member_binding_as_class_method('main_obj', 'public', 'Object', 'main_obj_public', argc: :any, pass_env: true, pass_block: false, return_type: :Value)
-gen.member_binding_as_class_method('main_obj', 'include', 'Object', 'main_obj_include', argc: 1.., pass_env: true, pass_block: false, return_type: :Value)
+gen.rust_binding('main_obj', 'private', 'nat_rust_main_private', argc: :any, ruby_method_type: :class)
+gen.rust_binding('main_obj', 'protected', 'nat_rust_main_protected', argc: :any, ruby_method_type: :class)
+gen.rust_binding('main_obj', 'public', 'nat_rust_main_public', argc: :any, ruby_method_type: :class)
+gen.rust_binding('main_obj', 'include', 'nat_rust_main_include', argc: 1.., ruby_method_type: :class)
 
 gen.init
 
