@@ -63,18 +63,14 @@ describe "IO#gets" do
     end
 
     it "updates lineno with each invocation" do
-      NATFIXME 'it updates lineno with each invocation', exception: SpecFailedException do
-        while @io.gets(nil)
-          @io.lineno.should == @count += 1
-        end
+      while @io.gets(nil)
+        @io.lineno.should == @count += 1
       end
     end
 
     it "updates $. with each invocation" do
-      NATFIXME 'it updates $. with each invocation', exception: SpecFailedException do
-        while @io.gets(nil)
-          $..should == @count += 1
-        end
+      while @io.gets(nil)
+        $..should == @count += 1
       end
     end
   end
@@ -278,17 +274,13 @@ describe "IO#gets" do
   end
 
   it "reads limit bytes and extra bytes when limit is reached not at character boundary" do
-    NATFIXME 'Encodings', exception: ArgumentError, message: 'invalid byte sequence in UTF-8' do
-      [@io.gets(1), @io.gets(1)].should == ["朝", "日"]
-    end
+    [@io.gets(1), @io.gets(1)].should == ["朝", "日"]
   end
 
   it "read limit bytes and extra bytes with maximum of 16" do
     # create str "朝日\xE3" + "\x81\xE3" * 8 to avoid utf-8 conflicts
     str = "朝日" + ([227] + [129,227] * 8).pack('C*').force_encoding('utf-8')
-    NATFIXME 'Encodings', exception: ArgumentError, message: 'invalid byte sequence in UTF-8' do
-      @io.gets(7).should == str
-    end
+    @io.gets(7).should == str
   end
 end
 

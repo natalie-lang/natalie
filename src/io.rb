@@ -157,6 +157,53 @@ class IO
 
   private
 
+  def __gets(separator, limit, chomp)
+    has_limit = !limit.nil?
+    if has_limit
+      limit = Integer.try_convert(limit) || raise(TypeError, "no implicit conversion of #{limit.class} into Integer")
+    end
+    if separator.nil?
+      contents = __read(has_limit ? limit : nil)
+      return nil if contents.nil? || (contents.empty? && !(has_limit && limit.zero?))
+      return contents
+    end
+    raise TypeError, "no implicit conversion of #{separator.class} into String" unless separator.is_a?(String)
+
+    encoding = external_encoding || Encoding::UTF_8
+    line = String.new(encoding: Encoding::BINARY)
+    buffer = __io(24)
+    loop do
+      if __io(25, buffer, separator, 0)
+        chunk = buffer.dup
+      else
+        chunk = __read(has_limit ? limit : 1024)
+        if chunk.nil?
+          return nil if line.empty?
+          break
+        end
+      end
+      line << chunk.b
+      break if has_limit || __io(25, line, separator, 0)
+    end
+
+    index = __io(25, line, separator, 0)
+    if has_limit && index.nil? && encoding != Encoding::BINARY && !line.empty?
+      extra = 0
+      until extra >= 16 || line.dup.force_encoding(encoding).valid_encoding?
+        byte = __read(1)
+        break if byte.nil?
+        line << byte.b
+        extra += 1
+      end
+    end
+    if index
+      rest = line.byteslice((index + separator.bytesize)..)
+      line = line.byteslice(0, chomp ? index : index + separator.bytesize)
+      buffer.replace(rest)
+    end
+    line.force_encoding(encoding)
+  end
+
   def __write_failed(errno)
     raise IOError, 'not opened for writing' if @write_closed || !__io(23)
     raise SystemCallError.exception(errno)
@@ -216,6 +263,125 @@ class IO
     raise IOError, 'not opened for writing' unless __io(23)
     offset = Integer.try_convert(offset) || raise(TypeError, "no implicit conversion of #{offset.class} into Integer")
     __io_result(__io(22, object, offset))
+  end
+
+  alias __read read
+  private :__read
+
+  def gets(*args, chomp: false)
+    raise ArgumentError, "wrong number of arguments (given #{args.size}, expected 0..2)" if args.size > 2
+    __check_open
+    separator = $/
+    limit = args[1]
+    first = args[0]
+    if args.size >= 1
+      if first.nil?
+        separator = nil
+      elsif first.is_a?(Integer) || first.respond_to?(:to_int)
+        limit = first
+      else
+        separator =
+          String.try_convert(first) || raise(TypeError, "no implicit conversion of #{first.class} into String")
+        separator = "\n\n" if separator.empty?
+      end
+    end
+    line = __gets(separator, limit, chomp)
+    unless line.nil?
+      lineno = __io(13) + 1
+      __io(14, lineno)
+      $. = lineno
+    end
+    $_ = line
+  end
+
+  def readline(*args, chomp: false)
+    line = gets(*args, chomp:)
+    raise EOFError, 'end of file reached' if line.nil?
+    line
+  end
+
+  def getc
+    __check_open
+    line = __gets($/, 1024, false)
+    return nil if line.nil?
+    character = line.chr
+    __io(24).prepend(line.byteslice(character.bytesize..).b)
+    character
+  end
+
+  def getbyte
+    __check_open
+    result = __read(1)
+    result&.ord
+  end
+
+  def readbyte
+    byte = getbyte
+    raise EOFError, 'end of file reached' if byte.nil?
+    byte
+  end
+
+  def each_byte
+    return enum_for(:each_byte) unless block_given?
+    while (byte = getbyte)
+      yield byte
+    end
+    self
+  end
+
+  def ungetbyte(byte)
+    __check_readable
+    return nil if byte.nil?
+    bytes =
+      if byte.is_a?(Integer)
+        (byte.bit_length > 63 || byte > 0xff ? 0xff : byte & 0xff).chr
+      else
+        (String.try_convert(byte) || raise(TypeError, "no implicit conversion of #{byte.class} into String")).b
+      end
+    __io(24).prepend(bytes)
+    nil
+  end
+
+  def ungetc(character)
+    if character.is_a?(Integer)
+      __check_readable
+      return ungetbyte(character.chr(external_encoding || Encoding.default_external))
+    end
+    ungetbyte(
+      String.try_convert(character) || raise(TypeError, "no implicit conversion of #{character.class} into String"),
+    )
+  end
+
+  def eof?
+    __check_readable
+    return false unless __io(24).empty?
+    __io_result(__io(26)).zero?
+  end
+
+  def sysread(amount, buffer = nil)
+    count = Integer.try_convert(amount) || raise(TypeError, "no implicit conversion of #{amount.class} into Integer")
+    return buffer if count.zero? && !buffer.nil?
+    raise IOError, 'sysread for buffered IO' unless __io(24).empty?
+    result = __read(amount, buffer)
+    if result.nil?
+      buffer&.to_str&.clear
+      raise EOFError, 'end of file reached'
+    end
+    result
+  end
+
+  def pread(count, offset, buffer = nil)
+    __check_readable
+    count = Integer.try_convert(count) || raise(TypeError, "no implicit conversion of #{count.class} into Integer")
+    raise ArgumentError, 'negative string size (or size too big)' if count.negative?
+    return buffer if count.zero? && !buffer.nil?
+    offset = Integer.try_convert(offset) || raise(TypeError, "no implicit conversion of #{offset.class} into Integer")
+    string, length = __io_result(__io(27, count, offset))
+    raise EOFError, 'end of file reached' if length.zero? && !count.zero?
+    string = string.byteslice(0, length)
+    return string.force_encoding(Encoding::UTF_8) if buffer.nil?
+    buffer = String.try_convert(buffer) || raise(TypeError, "no implicit conversion of #{buffer.class} into String")
+    buffer.replace(string.force_encoding(buffer.encoding))
   end
 
   def <<(object)

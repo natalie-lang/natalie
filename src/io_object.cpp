@@ -1,6 +1,7 @@
 #include "natalie.hpp"
 #include "natalie/integer_methods.hpp"
 #include "natalie/ioutil.hpp"
+#include "natalie/llvm_runtime.hpp"
 #include "tm/defer.hpp"
 #include "tm/recursion_guard.hpp"
 
@@ -115,17 +116,6 @@ Value IoObject::dup(Env *env) const {
     return dup_obj;
 }
 
-Value IoObject::each_byte(Env *env, Block *block) {
-    if (block == nullptr)
-        return send(env, "enum_for"_s, { "each_byte"_s });
-
-    Value byte;
-    while (!(byte = getbyte(env)).is_nil())
-        block->run(env, { byte }, nullptr);
-
-    return this;
-}
-
 int IoObject::fileno() const {
     return m_state.fileno;
 }
@@ -140,38 +130,6 @@ int IoObject::fmode_from_oflags(int oflags) {
 int IoObject::fileno(Env *env) const {
     raise_if_closed(env);
     return m_state.fileno;
-}
-
-Value IoObject::getbyte(Env *env) {
-    raise_if_closed(env);
-    auto result = read(env, Value::integer(1));
-    if (result.is_string())
-        result = result.as_string()->ord(env);
-    return result;
-}
-
-Value IoObject::getc(Env *env) {
-    raise_if_closed(env);
-    auto line = gets(env, Value::integer(1024));
-    if (line.is_nil())
-        return line;
-    auto line_str = line.as_string();
-    auto result = line_str->chr(env);
-    line_str->delete_prefix_in_place(env, result);
-    m_read_buffer.prepend(line_str->string());
-    return result;
-}
-
-bool IoObject::is_eof(Env *env) {
-    raise_if_closed(env);
-    if (!is_readable(m_state.fileno))
-        env->raise("IOError", "not opened for reading");
-    if (!m_read_buffer.is_empty())
-        return false;
-    size_t buffer = 0;
-    if (::ioctl(m_state.fileno, FIONREAD, &buffer) < 0)
-        env->raise_errno();
-    return buffer == 0;
 }
 
 bool IoObject::is_nonblock(Env *env) const {
@@ -301,17 +259,17 @@ size_t IoObject::partial_read_prologue(Env *env, Value count, Optional<Value> ou
 }
 
 Optional<Value> IoObject::drain_read_buffer(Env *env, size_t count, StringObject *outbuf) {
-    if (m_read_buffer.size() == 0)
+    if (read_buffer().size() == 0)
         return {};
-    const auto take = std::min(m_read_buffer.size(), count);
+    const auto take = std::min(read_buffer().size(), count);
     Value result;
     if (outbuf) {
-        outbuf->set_str(m_read_buffer.c_str(), take);
+        outbuf->set_str(read_buffer().c_str(), take);
         result = outbuf;
     } else {
-        result = StringObject::create(m_read_buffer.c_str(), take, Encoding::ASCII_8BIT);
+        result = StringObject::create(read_buffer().c_str(), take, Encoding::ASCII_8BIT);
     }
-    m_read_buffer = String { m_read_buffer.c_str() + take, m_read_buffer.size() - take };
+    read_buffer().consume(take);
     return result;
 }
 
@@ -326,18 +284,18 @@ Value IoObject::read(Env *env, Optional<Value> count_arg, Optional<Value> buffer
     ssize_t bytes_read;
     if (count_arg && !count_arg->is_nil()) {
         const auto count = IntegerMethods::convert_to_native_type<size_t>(env, count_arg.value());
-        if (m_read_buffer.size() >= count) {
-            auto result = StringObject::create(m_read_buffer.c_str(), static_cast<size_t>(count), Encoding::ASCII_8BIT);
-            m_read_buffer = String { m_read_buffer.c_str() + count, m_read_buffer.size() - count };
+        if (read_buffer().size() >= count) {
+            auto result = StringObject::create(read_buffer().c_str(), static_cast<size_t>(count), Encoding::ASCII_8BIT);
+            read_buffer().consume(count);
             return result;
         }
-        TM::String buf(count - m_read_buffer.size(), '\0');
-        bytes_read = blocking_read(env, &buf[0], count - m_read_buffer.size());
+        TM::String buf(count - read_buffer().size(), '\0');
+        bytes_read = blocking_read(env, &buf[0], count - read_buffer().size());
         if (bytes_read < 0)
             throw_unless_readable(env, this);
         buf.truncate(bytes_read);
-        buf.prepend(m_read_buffer);
-        m_read_buffer.clear();
+        buf.prepend(read_buffer().take());
+        read_buffer().clear();
         if (buf.is_empty()) {
             if (!buffer.is_nil())
                 buffer.as_string()->clear(env);
@@ -367,8 +325,8 @@ Value IoObject::read(Env *env, Optional<Value> count_arg, Optional<Value> buffer
         throw_unless_readable(env, this);
     } else if (bytes_read == 0) {
         str->clear(env);
-        str->prepend(env, { StringObject::create(std::move(m_read_buffer)) });
-        m_read_buffer.clear();
+        str->prepend(env, { StringObject::create(read_buffer().take()) });
+        read_buffer().clear();
         return str;
     } else {
         str->set_str(buf, bytes_read);
@@ -380,8 +338,8 @@ Value IoObject::read(Env *env, Optional<Value> count_arg, Optional<Value> buffer
         buf[bytes_read] = 0;
         str->append(buf, bytes_read);
     }
-    str->prepend(env, { StringObject::create(std::move(m_read_buffer)) });
-    m_read_buffer.clear();
+    str->prepend(env, { StringObject::create(read_buffer().take()) });
+    read_buffer().clear();
     return str;
 }
 
@@ -406,7 +364,7 @@ Value IoObject::copy_stream(Env *env, Value src, Value dst, Optional<Value> src_
             env->raise("IOError", "not opened for reading");
         if (src_offset && !src_offset->is_nil()) {
             // FIXME: src_length can be missing
-            src_io->pread(env, src_length.value(), src_offset.value(), data);
+            src_io->send(env, "pread"_s, { src_length.value(), src_offset.value(), data });
         } else {
             src_io->read(env, src_length, data);
         }
@@ -505,106 +463,10 @@ Value IoObject::read_nonblock(Env *env, Value count, Optional<Value> outbuf_arg,
     return StringObject::create(std::move(buf), Encoding::ASCII_8BIT);
 }
 
-Value IoObject::gets(Env *env, Optional<Value> sep_arg, Optional<Value> limit_arg, Optional<Value> chomp) {
-    raise_if_closed(env);
-    auto enc = external_encoding();
-    auto line = enc.is_nil() ? StringObject::create() : StringObject::create("", enc.as_encoding());
-    Value sep = Value::nil();
-    if (sep_arg && !sep_arg->is_nil()) {
-        sep = sep_arg.value();
-        if (sep.is_integer() || sep.respond_to(env, "to_int"_s)) {
-            limit_arg = sep;
-            sep_arg = Optional<Value>();
-        } else {
-            sep = sep.to_str(env);
-            if (sep.as_string()->is_empty())
-                sep = StringObject::create("\n\n");
-        }
-    }
-
-    if (!sep_arg)
-        sep = env->global_get("$/"_s);
-
-    bool has_limit = false;
-    auto limit = Value::integer(NAT_READ_BYTES);
-    if (limit_arg) {
-        limit = limit_arg->to_int(env);
-        has_limit = true;
-    }
-
-    if (sep.is_nil())
-        return read(env, has_limit ? limit : Optional<Value>());
-
-    auto sep_string = sep.as_string_or_raise(env)->string();
-
-    while (true) {
-        Value chunk;
-
-        if (m_read_buffer.find(sep_string) != -1) {
-            chunk = StringObject::create(m_read_buffer);
-        } else {
-            chunk = read(env, limit);
-            if (chunk.is_nil()) {
-                if (line->is_empty()) {
-                    env->set_last_line(Value::nil());
-                    return Value::nil();
-                }
-                break;
-            }
-        }
-
-        line->append(chunk);
-        if (has_limit || line->include(env, sep))
-            break;
-    }
-
-    auto split = line->split(env, sep, Value::integer(2)).as_array();
-    if (split->size() == 2) {
-        line = split->at(0).as_string();
-        if (!chomp || chomp->is_falsey())
-            line->append(sep);
-        m_read_buffer = split->at(1).as_string()->string();
-    }
-
-    m_state.lineno++;
-    env->set_last_line(line);
-    env->set_last_lineno(Value::integer(m_state.lineno));
-    return line;
-}
-
 Value IoObject::get_path() const {
     if (m_state.path == nullptr)
         return Value::nil();
     return StringObject::create(*m_state.path);
-}
-
-Value IoObject::pread(Env *env, Value count, Value offset, Optional<Value> out_arg) {
-    raise_if_closed(env);
-    if (!is_readable(m_state.fileno))
-        env->raise("IOError", "not opened for reading");
-    const auto count_int = count.to_int(env).to_nat_int_t();
-    if (count_int < 0) {
-        env->raise("ArgumentError", "negative string size (or size too big)");
-    } else if (count_int == 0 && out_arg && !out_arg->is_nil()) {
-        return *out_arg;
-    }
-    const auto offset_int = offset.to_int(env).to_nat_int_t();
-    TM::String buf(count_int, '\0');
-    const auto bytes_read = ::pread(m_state.fileno, &buf[0], count_int, offset_int);
-    if (bytes_read < 0)
-        env->raise_errno();
-    if (bytes_read == 0) {
-        if (count_int == 0)
-            return StringObject::create(std::move(buf));
-        env->raise("EOFError", "end of file reached");
-    }
-    buf.truncate(bytes_read);
-    if (out_arg && !out_arg->is_nil()) {
-        auto out_string = out_arg->to_str(env);
-        out_string->set_str(buf.c_str(), buf.size());
-        return out_string;
-    }
-    return StringObject::create(std::move(buf));
 }
 
 Value IoObject::close(Env *env) {
@@ -659,12 +521,12 @@ Value IoObject::seek(Env *env, Value amount_value, Optional<Value> whence_arg) {
             env->raise("TypeError", "no implicit conversion of {} into Integer", whence_value.klass()->inspect_module());
         }
     }
-    if (whence == SEEK_CUR && !m_read_buffer.is_empty())
-        amount -= m_read_buffer.size();
+    if (whence == SEEK_CUR && !read_buffer().is_empty())
+        amount -= read_buffer().size();
     int result = lseek(m_state.fileno, amount, whence);
     if (result == -1)
         env->raise_errno();
-    m_read_buffer.clear();
+    read_buffer().clear();
     return Value::integer(0);
 }
 
@@ -802,32 +664,6 @@ Value IoObject::try_convert(Env *env, Value val) {
     return Value::nil();
 }
 
-Value IoObject::ungetbyte(Env *env, Value byte) {
-    raise_if_closed(env);
-    if (!is_readable(m_state.fileno))
-        env->raise("IOError", "not opened for reading");
-    if (byte.is_nil())
-        return Value::nil();
-    if (byte.is_integer()) {
-        nat_int_t value = 0xff;
-        if (!byte.integer().is_bignum()) {
-            value = IntegerMethods::convert_to_nat_int_t(env, byte);
-            if (value > 0xff) value = 0xff;
-        }
-        m_read_buffer.prepend_char(static_cast<char>(value & 0xff));
-    } else {
-        const auto &value = byte.to_str(env)->string();
-        m_read_buffer.prepend(value);
-    }
-    return Value::nil();
-}
-
-Value IoObject::ungetc(Env *env, Value c) {
-    if (c.is_integer())
-        return ungetbyte(env, c);
-    return ungetbyte(env, c.to_str(env));
-}
-
 Value IoObject::wait(Env *env, Args &&args) {
     raise_if_closed(env);
 
@@ -906,7 +742,7 @@ int IoObject::rewind(Env *env) {
     auto result = ::lseek(m_state.fileno, 0, SEEK_SET);
     if (result < 0 && errno) env->raise_errno();
     m_state.lineno = 0;
-    m_read_buffer.clear();
+    read_buffer().clear();
     return 0;
 }
 
@@ -916,26 +752,12 @@ int IoObject::set_pos(Env *env, Value position) {
     errno = 0;
     auto result = ::lseek(m_state.fileno, offset, SEEK_SET);
     if (result < 0 && errno) env->raise_errno();
-    m_read_buffer.clear();
-    return result;
-}
-
-Value IoObject::sysread(Env *env, Value amount, Optional<Value> buffer) {
-    if (amount.to_int(env).is_zero() && buffer && !buffer->is_nil())
-        return buffer.value();
-    if (!m_read_buffer.is_empty())
-        env->raise("IOError", "sysread for buffered IO");
-    auto result = read(env, amount, buffer);
-    if (result.is_nil()) {
-        if (buffer && !buffer->is_nil())
-            buffer->to_str(env)->clear(env);
-        env->raise("EOFError", "end of file reached");
-    }
+    read_buffer().clear();
     return result;
 }
 
 Value IoObject::sysseek(Env *env, Value amount, Optional<Value> whence) {
-    if (!m_read_buffer.is_empty())
+    if (!read_buffer().is_empty())
         env->raise("IOError", "sysseek for buffered IO");
     seek(env, amount, whence);
     return Value::integer(pos(env));
@@ -1154,27 +976,13 @@ int IoObject::pos(Env *env) {
     errno = 0;
     auto result = ::lseek(m_state.fileno, 0, SEEK_CUR);
     if (result < 0 && errno) env->raise_errno();
-    return result - m_read_buffer.size();
+    return result - read_buffer().size();
 }
 
 // This is a variant of getbyte that raises EOFError
-Value IoObject::readbyte(Env *env) {
-    auto result = getbyte(env);
-    if (result.is_nil())
-        env->raise("EOFError", "end of file reached");
-    return result;
-}
-
 // This is a variant of gets that raises EOFError
 // NATFIXME: Add arguments when those features are
 //  added to IOObject::gets()
-Value IoObject::readline(Env *env, Optional<Value> sep, Optional<Value> limit, Optional<Value> chomp) {
-    auto result = gets(env, sep, limit, chomp);
-    if (result.is_nil())
-        env->raise("EOFError", "end of file reached");
-    return result;
-}
-
 Value IoObject::readpartial(Env *env, Value count, Optional<Value> outbuf_arg) {
     StringObject *outbuf;
     const auto count_int = partial_read_prologue(env, count, outbuf_arg, &outbuf);
@@ -1253,7 +1061,7 @@ Value IoObject::reopen(Env *env, Value first, Optional<Value> second) {
         }
 
         m_state.closed = false;
-        m_read_buffer.clear();
+        read_buffer().clear();
         set_fmode(fmode_from_oflags(oflags));
         m_state.path = path.as_string();
 
@@ -1277,7 +1085,7 @@ Value IoObject::reopen(Env *env, Value first, Optional<Value> second) {
             if (other_io->fmode_readable()) {
                 pos = ::lseek(other_io->fileno(), 0, SEEK_CUR);
                 if (pos >= 0)
-                    pos -= static_cast<off_t>(other_io->m_read_buffer.size());
+                    pos -= static_cast<off_t>(other_io->read_buffer().size());
             }
 
             m_state.fmode = other_io->m_state.fmode;
@@ -1301,8 +1109,8 @@ Value IoObject::reopen(Env *env, Value first, Optional<Value> second) {
                 if (pos >= 0) {
                     if (::lseek(m_state.fileno, pos, SEEK_SET) < 0)
                         env->raise_errno();
-                    m_read_buffer.clear();
-                    other_io->m_read_buffer.clear();
+                    read_buffer().clear();
+                    other_io->read_buffer().clear();
                 }
             }
         }
@@ -1325,6 +1133,16 @@ void IoObject::build_constants(Env *, ClassObject *klass) {
 
 extern "C" IoState *nat_rust_io_state(IoObject *io) noexcept {
     return io->state();
+}
+
+extern "C" Rust::Status nat_rust_io_read_buffer(IoObject *io, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto *state = io->state();
+        if (!state->read_buffer)
+            state->read_buffer = StringObject::create("", Encoding::ASCII_8BIT);
+        return nat_llvm_pack(state->read_buffer);
+    },
+        native_exception, payload);
 }
 
 }

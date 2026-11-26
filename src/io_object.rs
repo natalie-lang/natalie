@@ -19,6 +19,10 @@ const FD_CLOEXEC: c_int = 1;
 const O_ACCMODE: c_int = 3;
 const O_WRONLY: c_int = 1;
 const O_RDONLY: c_int = 0;
+#[cfg(target_os = "macos")]
+const FIONREAD: core::ffi::c_ulong = 0x4004_667f;
+#[cfg(not(target_os = "macos"))]
+const FIONREAD: core::ffi::c_ulong = 0x541b;
 const F_SETFL: c_int = 4;
 const EINTR: c_int = 4;
 #[cfg(target_os = "macos")]
@@ -36,6 +40,7 @@ pub(crate) struct IoState {
     external_encoding: *mut c_void,
     internal_encoding: *mut c_void,
     path: *mut c_void,
+    read_buffer: *mut c_void,
     fileptr: *mut c_void,
     fmode: c_int,
     fileno: c_int,
@@ -55,11 +60,14 @@ extern "C" {
     fn posix_fadvise(fd: c_int, offset: i64, length: i64, advice: c_int) -> c_int;
     fn isatty(fd: c_int) -> c_int;
     fn write(fd: c_int, buffer: *const c_void, count: usize) -> isize;
+    fn pread(fd: c_int, buffer: *mut c_void, count: usize, offset: i64) -> isize;
+    fn ioctl(fd: c_int, request: core::ffi::c_ulong, ...) -> c_int;
     fn pwrite(fd: c_int, buffer: *const c_void, count: usize, offset: i64) -> isize;
     #[cfg_attr(target_os = "macos", link_name = "__error")]
     #[cfg_attr(not(target_os = "macos"), link_name = "__errno_location")]
     fn errno_location() -> *mut c_int;
     fn nat_rust_io_state(io: Value) -> *mut IoState;
+    fn nat_rust_io_read_buffer(io: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
     fn nat_rust_string_length(string: *mut c_void) -> usize;
 }
@@ -113,6 +121,31 @@ fn single_write(fd: c_int, string: Value, skip_empty: bool) -> Value {
     }
     let result = unsafe { write(fd, bytes.cast(), length) };
     if result < 0 { errno_value() } else { Value::from_fixnum(result as i64) }
+}
+
+// The byte offset of `needle` in `haystack`, ignoring encodings.
+fn byte_index(haystack: Value, needle: Value, start: usize) -> Option<usize> {
+    let (bytes, length) = string_span(haystack);
+    let (pattern, pattern_length) = string_span(needle);
+    if pattern_length > length {
+        return None;
+    }
+    let mut offset = start;
+    let last = length.wrapping_sub(pattern_length);
+    while offset <= last {
+        let mut matched: usize = 0;
+        while matched < pattern_length
+            && unsafe { bytes.wrapping_add(offset.wrapping_add(matched)).read() }
+                == unsafe { pattern.wrapping_add(matched).read() }
+        {
+            matched = matched.wrapping_add(1);
+        }
+        if matched == pattern_length {
+            return Some(offset);
+        }
+        offset = offset.wrapping_add(1);
+    }
+    None
 }
 
 unsafe fn write_objects(env: *mut c_void, receiver: Value, args: *const c_void, native_exception: *mut c_void) -> RubyResult<Value> {
@@ -256,6 +289,35 @@ unsafe fn operate(env: *mut c_void, receiver: Value, args: *const c_void, native
             if result < 0 { errno_value() } else { Value::from_fixnum(result as i64) }
         }
         23 => Value::from_bool(unsafe { fcntl(fd, F_GETFL) } & O_ACCMODE != O_RDONLY),
+        24 => {
+            let mut detail = 0;
+            let status = unsafe { nat_rust_io_read_buffer(receiver, native_exception, &mut detail) };
+            crate::read_value_outcome(status, detail)?
+        }
+        26 => {
+            let mut available: c_int = 0;
+            if unsafe { ioctl(fd, FIONREAD, &mut available as *mut c_int) } < 0 {
+                errno_value()
+            } else {
+                Value::from_fixnum(available as i64)
+            }
+        }
+        27 => {
+            let count = integer(argument(1)) as usize;
+            let (string, bytes) =
+                crate::string_object::allocate_sized_string(count, unsafe { nat_rust_binary_encoding() }, native_exception)?;
+            let state = unsafe { &mut *nat_rust_io_state(receiver) };
+            let result = unsafe { pread(state.fileno, bytes.cast(), count, integer(argument(2))) };
+            if result < 0 {
+                errno_value()
+            } else {
+                crate::array_object::array_pair(string, Value::from_fixnum(result as i64), native_exception)?
+            }
+        }
+        25 => match byte_index(argument(1), argument(2), integer(argument(3)) as usize) {
+            Some(offset) => Value::from_fixnum(offset as i64),
+            None => Value::NIL,
+        },
         _ => Value::NIL,
     };
     Ok(result)

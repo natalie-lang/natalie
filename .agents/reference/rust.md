@@ -786,6 +786,13 @@ boundary.
   back as the negated errno. `IoState.closed` is a `std::atomic<bool>` in C++
   and a plain `bool` in Rust: `AtomicBool::load` and `ptr::read_volatile` pull
   in panic paths in debug builds.
+- The IO read-ahead buffer is a binary `StringObject` in `IoState.read_buffer`
+  (C++ reaches it through the `IoReadBuffer` proxy). `IO#__io(24)` returns
+  it, so `gets`, `readline`, `getc`, `getbyte`, `each_byte`, `ungetc`,
+  `ungetbyte`, `eof?`, `sysread`, and `pread` are Ruby in `src/io.rb`. They
+  read through `__read`, a private alias of the native `read`, so subclass
+  overrides of `read` don't change them. `__io(25)` finds a separator by
+  bytes, ignoring encodings.
 - `IO#write` binds straight to `nat_rust_io_write`, which stringifies each
   argument, writes all bytes (retrying `EINTR` and `EAGAIN`), and calls the
   private Ruby `__write_failed(errno)` to choose between `IOError` and
