@@ -6070,3 +6070,71 @@ crate::rust_method::rust_method!(nat_rust_string_start_with_p, |env, s, args, _,
 crate::rust_method::rust_method!(nat_rust_string_end_with_p, |env, s, args, _, _, ne| affix_check(env, s, &args, true, ne));
 crate::rust_method::rust_method!(nat_rust_string_undump, |env, s, _, _, _, ne| string_outcome(|p| unsafe { nat_rust_undump_string(env, string_pointer(s), ne, p) }));
 crate::rust_method::rust_method!(nat_rust_string_ascii_only_p, |_, s, _, _, _, _| Ok(Value::from_bool(unsafe { nat_rust_string_ascii_only(string_pointer(s)) })));
+
+extern "C" {
+    fn nat_rust_string_validity_cache(string: Value) -> *mut c_int;
+    fn nat_rust_value_encoding(env: *mut c_void, value: Value) -> *mut c_void;
+}
+
+fn byte_length(string: Value) -> usize {
+    unsafe { nat_rust_string_length(string_pointer(string)) }
+}
+
+fn unpack_method(env: *mut c_void, string: Value, format: Value, offset: Option<Value>, single: bool, ne: *mut c_void) -> RubyResult<Value> {
+    let directives = crate::value::coerce_value(env, format, crate::value::ValueConversion::String, ne)?;
+    let size = byte_length(string);
+    let mut start = 0usize;
+    if let Some(offset) = offset {
+        let offset = crate::value::coerce_value(env, offset, crate::value::ValueConversion::Integer, ne)?;
+        let negative = crate::send_with_arguments(env, offset, c"negative?", &[], ne)?.is_truthy();
+        if negative {
+            return crate::integer_methods::integer_error(env, c"ArgumentError", c"offset can't be negative", ne);
+        }
+        let beyond = crate::send_with_arguments(env, offset, c">", &[Value::from_fixnum(size as i64)], ne)?.is_truthy();
+        if beyond {
+            return crate::integer_methods::integer_error(env, c"ArgumentError", c"offset outside of string", ne);
+        }
+        start = offset.as_fixnum().unwrap_or(0) as usize;
+        if start == size {
+            if single {
+                return Ok(Value::NIL);
+            }
+            let (handle, result) = crate::array_object::ArrayHandle::create(1, ne)?;
+            let _lock = crate::gc::GcLock::new();
+            unsafe { handle.push_locked(Value::NIL) };
+            return Ok(result);
+        }
+    }
+    string_outcome(|p| unsafe { crate::string_unpacker::nat_rust_string_unpack(env, string_pointer(string), string_pointer(directives), start, single, ne, p) })
+}
+
+crate::rust_method::rust_method!(nat_rust_string_ltlt, |env, s, args, _, _, ne| {
+    string_outcome(|p| unsafe { nat_rust_concat_strings(env, string_pointer(s), args.frame(), 1, false, ne, p) })?;
+    Ok(s)
+});
+crate::rust_method::rust_method!(nat_rust_string_bytesize, |_, s, _, _, _, _| Ok(Value::from_fixnum(byte_length(s) as i64)));
+crate::rust_method::rust_method!(nat_rust_string_empty_p, |_, s, _, _, _, _| Ok(Value::from_bool(byte_length(s) == 0)));
+crate::rust_method::rust_method!(nat_rust_string_encoding_method, |env, s, _, _, _, _| {
+    Ok(Value::from_bits(unsafe { nat_rust_value_encoding(env, s) } as u64))
+});
+crate::rust_method::rust_method!(nat_rust_string_length_method, |_, s, _, _, _, _| {
+    Ok(Value::from_fixnum(unsafe { nat_rust_string_character_count(string_pointer(s)) } as i64))
+});
+crate::rust_method::rust_method!(nat_rust_string_intern, |env, s, _, _, _, ne| {
+    let encoding = unsafe { nat_rust_value_encoding(env, s) };
+    let _lock = crate::gc::GcLock::new();
+    string_outcome(|p| unsafe { crate::symbol_object::nat_rust_intern_symbol(nat_rust_string_bytes(string_pointer(s)), byte_length(s), encoding, ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_string_to_s, |env, s, _, _, _, ne| {
+    let string_class = crate::top_level_constant(env, c"String", ne)?;
+    if crate::object::real_class(s).to_bits() == string_class.to_bits() {
+        return Ok(s);
+    }
+    let encoding = unsafe { nat_rust_value_encoding(env, s) };
+    string_from_bytes(unsafe { nat_rust_string_bytes(string_pointer(s)) }, byte_length(s), encoding, ne)
+});
+crate::rust_method::rust_method!(nat_rust_string_unpack_method, |env, s, args, keywords, _, ne| unpack_method(env, s, args.get(0), keywords.get(0), false, ne));
+crate::rust_method::rust_method!(nat_rust_string_unpack1, |env, s, args, keywords, _, ne| unpack_method(env, s, args.get(0), keywords.get(0), true, ne));
+crate::rust_method::rust_method!(nat_rust_string_valid_encoding_p, |_, s, _, _, _, _| {
+    Ok(Value::from_bool(unsafe { nat_rust_string_encoding_validity(string_pointer(s), nat_rust_string_validity_cache(s)) }))
+});

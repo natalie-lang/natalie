@@ -412,14 +412,6 @@ Rust::Status StringObject::initialize_checked(Env *env, Value self, Args &&args,
         native_exception, payload);
 }
 
-static Value concat_strings(Env *, StringObject *, Args &, bool);
-
-Value StringObject::ltlt(Env *env, Value arg) {
-    Args args { arg };
-    concat_strings(env, this, args, false);
-    return this;
-}
-
 extern "C" Rust::Status nat_rust_add_strings(Env *, const StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_append_as_bytes(Env *, StringObject *, Args *, size_t, std::exception_ptr *, uint64_t *) noexcept;
@@ -495,15 +487,6 @@ extern "C" Rust::Status nat_rust_interpolation_default_string(Env *env, uint64_t
         return nat_llvm_pack(KernelModule::inspect(env, nat_llvm_unpack(part)));
     },
         native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_concat_strings(Env *, StringObject *, Args *, size_t, bool, std::exception_ptr *, uint64_t *) noexcept;
-
-static Value concat_strings(Env *env, StringObject *receiver, Args &args, bool prepend) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_concat_strings(env, receiver, &args, args.size(), prepend, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 // Keep these tags in sync with string_object.rs.
@@ -735,10 +718,6 @@ Value StringObject::setbyte(Env *env, Value index, Value value) {
         m_validity = Validity::Unknown;
     }
     return result;
-}
-
-Value StringObject::size(Env *env) const {
-    return IntegerMethods::from_size_t(env, char_count(env));
 }
 
 extern "C" Rust::Status nat_rust_string_encode_operation(Env *, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
@@ -1081,20 +1060,6 @@ extern "C" void nat_rust_finish_undump(StringObject *result, size_t length, Enco
     result->force_validity(StringObject::Validity::Unknown);
 }
 
-nat_int_t StringObject::unpack_offset(Env *env, Optional<Value> offset_arg) const {
-    nat_int_t offset = -1;
-    if (offset_arg) {
-        offset = offset_arg->to_int(env).to_nat_int_t();
-        if (offset < 0)
-            env->raise("ArgumentError", "offset can't be negative");
-        else if (offset > (nat_int_t)bytesize())
-            env->raise("ArgumentError", "offset outside of string");
-    }
-    return offset;
-}
-
-extern "C" Rust::Status nat_rust_string_unpack(Env *, const StringObject *, StringObject *, size_t, bool, std::exception_ptr *, uint64_t *) noexcept;
-
 extern "C" Rust::Status nat_rust_pack_argument_error(Env *env, const char *message, size_t length, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status { env->raise("ArgumentError", String(message, length)); }, native_exception, payload);
 }
@@ -1133,25 +1098,6 @@ extern "C" Rust::Status nat_rust_unpack_pointer(Env *env, StringObject *source, 
         env->raise("ArgumentError", "non associated pointer");
     },
         native_exception, payload);
-}
-
-static Value unpack_string(Env *env, const StringObject *string, Value format, Optional<Value> offset_kwarg, bool single) {
-    auto *directives = format.to_str(env);
-    auto offset = string->unpack_offset(env, offset_kwarg);
-    if (offset == (nat_int_t)string->bytesize())
-        return single ? Value::nil() : Value(ArrayObject::create({ Value::nil() }));
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_string_unpack(env, string, directives, static_cast<size_t>(std::max(offset, (nat_int_t)0)), single, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value StringObject::unpack(Env *env, Value format, Optional<Value> offset_kwarg) const {
-    return unpack_string(env, this, format, offset_kwarg, false);
-}
-
-Value StringObject::unpack1(Env *env, Value format, Optional<Value> offset_kwarg) const {
-    return unpack_string(env, this, format, offset_kwarg, true);
 }
 
 extern "C" Rust::Status nat_rust_split_limit(Env *env, uint64_t limit, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -1683,6 +1629,10 @@ Value StringObject::ord(Env *env) const {
     uint64_t payload = 0;
     auto status = nat_rust_string_ord(env, this, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
+extern "C" StringObject::Validity *nat_rust_string_validity_cache(StringObject *string) noexcept {
+    return string->validity_cache();
 }
 
 }

@@ -132,7 +132,7 @@ public:
     const String &string() const { return m_string; }
 
     static Value size_fn(Env *env, Value self, Args &&, Block *) {
-        return self.as_string()->size(env);
+        return Value::integer(static_cast<nat_int_t>(self.as_string()->char_count(env)));
     }
 
     static Value bytesize_fn(Env *env, Value self, Args &&, Block *) {
@@ -179,6 +179,7 @@ public:
     }
 
     EncodingObject *encoding() const { return m_encoding.ptr(); }
+    Validity *validity_cache() const { return &m_validity; }
     void set_encoding(EncodingObject *encoding) { m_encoding = encoding; }
     bool is_ascii_only() const;
     void assert_compatible_string(Env *, const StringObject *) const;
@@ -280,7 +281,6 @@ public:
     }
 
     static Rust::Status initialize_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    Value ltlt(Env *, Value);
 
     bool eql(Value) const;
 
@@ -297,11 +297,8 @@ public:
     size_t char_count(Env *) const;
     Value scrub_in_place(Env *, Optional<Value>, Block *);
     Value setbyte(Env *, Value, Value);
-    Value size(Env *) const;
     StringObject *swapcase(Env *, Optional<Value>, Optional<Value>);
     static Value try_convert(Env *, Value);
-    Value unpack(Env *, Value, Optional<Value> = {}) const;
-    Value unpack1(Env *, Value, Optional<Value> = {}) const;
     StringObject *upcase(Env *, Optional<Value> = {}, Optional<Value> = {});
     Value downcase_in_place(Env *, Optional<Value> = {}, Optional<Value> = {});
     Value delete_prefix(Env *, Value);
@@ -405,8 +402,6 @@ public:
     iterator end() const {
         return iterator { this, StringView(&m_string, m_string.length(), 0) };
     }
-
-    nat_int_t unpack_offset(Env *, Optional<Value>) const;
 
 private:
     friend Rust::Status nat_rust_next_string_element(Env *, StringObject *, Rust::StringIteration, size_t *, std::exception_ptr *, uint64_t *) noexcept;
