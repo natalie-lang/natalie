@@ -667,10 +667,10 @@ class CompilerTest < Minitest::Test
     refute_includes stdout, '#include'
   end
 
-  def test_builtin_tempfile_cpp_extension
+  def test_builtin_zlib_cpp_extension
     assert_program(
-      'require "natalie/inline"; require "tempfile.cpp"; class NativeTempfile; __bind_method__ :initialize, :Tempfile_initialize; def file; @tmpfile; end; end; file = NativeTempfile.new("llvm", "/tmp").file; file.write("native works"); file.rewind; p file.read; path = file.path; file.close; File.unlink(path)',
-      "\"native works\"\n",
+      'require "natalie/inline"; require "zlib.cpp"; __ld_flags__ "-lz"; module NativeZlib; __bind_static_method__ :crc32, :Zlib_crc32; end; p NativeZlib.crc32("native works")',
+      "2689870241\n",
     )
   end
 
