@@ -180,9 +180,10 @@ private).
 Hash adapters reach the C++ `HashObject` fields through small bridges in
 `hash_object.cpp` (`nat_rust_hash_iteration_handle`, `nat_rust_hash_table_handle`,
 `nat_rust_hash_table_of`, `nat_rust_hash_defaults_of`). `HashTableHandle` is
-the friend that exposes private fields to those bridges. Methods that still
-insert or remove keys (`[]=`, `delete`, `replace`, `initialize`, `Hash.[]`)
-stay in C++ until `HashKey` allocation moves to Rust.
+the friend that exposes private fields to those bridges. `[]=`, `delete`, and
+`key?` call `nat_rust_hash_table_put`/`nat_rust_hash_table_lookup` with a
+table handle; methods that copy whole tables (`replace`, `compact`,
+`Hash.[]`) still go through C++ `copy_entries`.
 
 When a C++ helper still has internal callers but its binding moves, prefer
 pointing the C++ helper at the new Rust export (as `ArrayObject::try_convert`
