@@ -134,7 +134,6 @@ public:
     Value one(Env *, Args &&, Block *);
     Value ref(Env *, Value, Optional<Value> = {});
     Value refeq(Env *, Value, Value, Optional<Value> = {});
-    Value slice_in_place(Env *, Value, Optional<Value>);
     static Value try_convert(Env *, Value);
     Value sum(Env *, Args &&, Block *);
     Value to_h(Env *, Block *);
@@ -209,8 +208,6 @@ private:
     ArrayStorage m_vector {};
 
     nat_int_t _resolve_index(nat_int_t) const;
-    Value slice(Env *, Value, Optional<Value> length, bool remove);
-    Value slice_sequence(Env *, Value);
     Value take_end(Env *, Optional<Value>, bool front);
     Value copy_portion(uint64_t count, ArrayPortion);
     Value find_index(Env *, Optional<Value>, Block *, bool = false);

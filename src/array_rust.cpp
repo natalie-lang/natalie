@@ -186,8 +186,13 @@ Value ArrayObject::take_end(Env *env, Optional<Value> count, bool front) {
     return result;
 }
 
+extern "C" Rust::Status nat_rust_array_slice(Env *, uint64_t, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
+
 Value ArrayObject::ref(Env *env, Value index, Optional<Value> length) {
-    return slice(env, index, length, false);
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_array_slice(env, nat_llvm_pack(this), nat_llvm_pack(index), nat_llvm_pack(length.value_or(Value::nil())), length.has_value(), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 enum class ArrayAssignmentResult : uint8_t {
@@ -269,50 +274,6 @@ enum class SequenceSliceResult : uint8_t {
 
 extern "C" SequenceSliceResult nat_rust_array_storage_copy_sequence(const ArrayStorage *, ArrayStorage *, const int64_t *begin, const int64_t *end, int64_t step, bool exclude_end) noexcept;
 
-Value ArrayObject::slice_sequence(Env *env, Value index) {
-    auto *sequence = index.as_enumerator_arithmetic_sequence();
-    auto step = IntegerMethods::convert_to_nat_int_t(env, sequence->step());
-    auto begin_value = sequence->begin();
-    auto end_value = sequence->end();
-    auto convert = [&](Value value) -> int64_t {
-        return value.is_nil() ? 0 : IntegerMethods::convert_to_nat_int_t(env, value);
-    };
-    int64_t begin, end;
-    if (step < 0) {
-        end = convert(end_value);
-        begin = convert(begin_value);
-    } else {
-        begin = convert(begin_value);
-        end = convert(end_value);
-    }
-
-    SequenceSliceResult status;
-    ArrayObject *result;
-    {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        result = ArrayObject::create();
-        status = nat_rust_array_storage_copy_sequence(
-            &m_vector, &result->m_vector, begin_value.is_nil() ? nullptr : &begin,
-            end_value.is_nil() ? nullptr : &end, step, sequence->exclude_end());
-    }
-    switch (status) {
-    case SequenceSliceResult::Valid:
-        return result;
-    case SequenceSliceResult::Invalid:
-        return Value::nil();
-    case SequenceSliceResult::OutOfRange:
-        env->raise("RangeError", "{} out of range", index.inspected(env));
-    case SequenceSliceResult::ZeroStep:
-        env->raise("ArgumentError", "slice step cannot be zero");
-    }
-    NAT_UNREACHABLE();
-}
-
-Value ArrayObject::slice_in_place(Env *env, Value index, Optional<Value> length) {
-    assert_not_frozen(env);
-    return slice(env, index, length, true);
-}
-
 enum class ArraySliceEnd : uint8_t {
     Length = 0,
     Inclusive = 1,
@@ -331,54 +292,6 @@ enum class ArraySliceResult : uint8_t {
 };
 
 extern "C" ArraySliceResult nat_rust_array_slice_bounds(size_t, int64_t, int64_t, ArraySliceEnd, bool remove, ArraySliceBounds *) noexcept;
-
-Value ArrayObject::slice(Env *env, Value index_obj, Optional<Value> length, bool remove) {
-    auto extract = [&](nat_int_t start, nat_int_t end, ArraySliceEnd end_kind) -> Value {
-        std::unique_lock<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        ArraySliceBounds bounds;
-        auto status = nat_rust_array_slice_bounds(size(), start, end, end_kind, remove, &bounds);
-        if (status == ArraySliceResult::Invalid)
-            return Value::nil();
-        if (status == ArraySliceResult::Overflow) {
-            lock.unlock();
-            env->raise("ArgumentError", "array size too big");
-        }
-        if (remove && bounds.count != 0 && is_frozen()) {
-            lock.unlock();
-            assert_not_frozen(env);
-        }
-
-        auto *result = ArrayObject::create();
-        result->m_vector.concat_slice(m_vector, bounds.start, bounds.count);
-        if (remove)
-            m_vector.erase_range(bounds.start, bounds.start + bounds.count);
-        return result;
-    };
-
-    if (length) {
-        auto start = IntegerMethods::convert_to_nat_int_t(env, index_obj);
-        auto count = IntegerMethods::convert_to_nat_int_t(env, length.value());
-        return extract(start, count, ArraySliceEnd::Length);
-    }
-
-    if (index_obj.is_range()) {
-        auto *range = index_obj.as_range();
-        auto begin = range->begin();
-        auto end = range->end();
-        auto start = begin.is_nil() ? 0 : IntegerMethods::convert_to_nat_int_t(env, begin);
-        auto stop = end.is_nil() ? static_cast<nat_int_t>(size()) : IntegerMethods::convert_to_nat_int_t(env, end);
-        return extract(start, stop, range->exclude_end() ? ArraySliceEnd::Exclusive : ArraySliceEnd::Inclusive);
-    }
-
-    if (!remove && index_obj.is_enumerator_arithmetic_sequence())
-        return slice_sequence(env, index_obj);
-
-    if (!remove)
-        return nat_llvm_unpack(nat_rust_array_storage_at(&m_vector, IntegerMethods::convert_to_nat_int_t(env, index_obj)));
-
-    auto offset = IntegerMethods::convert_to_nat_int_t(env, index_obj);
-    return take_array_at(env, this, m_vector, offset);
-}
 
 nat_int_t ArrayObject::_resolve_index(nat_int_t index) const {
     return nat_rust_array_resolve_index(size(), index);

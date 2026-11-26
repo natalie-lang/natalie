@@ -3213,3 +3213,101 @@ crate::rust_method::rust_method!(nat_rust_array_uniq_bang, |env, array, _, _, bl
     replace_storage(env, array, &array_handle(values), ne)?;
     Ok(array)
 });
+
+fn extract_slice(env: *mut c_void, array: Value, start: i64, end: i64, end_kind: u8, remove: bool, ne: *mut c_void) -> RubyResult<Value> {
+    use crate::array_storage::{nat_rust_array_slice_bounds, SliceBounds, SliceResult};
+    let size = array_handle(array).len();
+    let mut bounds = SliceBounds { start: 0, count: 0 };
+    match unsafe { nat_rust_array_slice_bounds(size, start, end, end_kind, remove, &mut bounds) } {
+        SliceResult::Invalid => return Ok(Value::NIL),
+        SliceResult::Overflow => return crate::integer_methods::integer_error(env, c"ArgumentError", c"array size too big", ne),
+        SliceResult::Valid => {}
+    }
+    if remove && bounds.count != 0 {
+        crate::assert_not_frozen(env, array, ne)?;
+    }
+    let (result, value) = new_array(ne)?;
+    let _lock = crate::gc::GcLock::new();
+    unsafe {
+        crate::array_storage::nat_rust_array_storage_append(result.storage, storage_of(array), bounds.start, bounds.count);
+        if remove {
+            crate::array_storage::nat_rust_array_storage_erase(storage_of(array), bounds.start, bounds.start.wrapping_add(bounds.count));
+        }
+    }
+    Ok(value)
+}
+
+fn slice_sequence(env: *mut c_void, array: Value, sequence: Value, ne: *mut c_void) -> RubyResult<Value> {
+    use crate::array_storage::{nat_rust_array_storage_copy_sequence, SequenceSliceResult};
+    let fields = crate::arithmetic_sequence_object::fields(sequence);
+    let step = native_index(env, fields.step, ne)?;
+    let convert = |value: Value| -> RubyResult<i64> { if value.is_nil() { Ok(0) } else { native_index(env, value, ne) } };
+    let (begin, end) = if step < 0 {
+        let end = convert(fields.end)?;
+        (convert(fields.begin)?, end)
+    } else {
+        let begin = convert(fields.begin)?;
+        (begin, convert(fields.end)?)
+    };
+    let (result, value) = new_array(ne)?;
+    let status = {
+        let _lock = crate::gc::GcLock::new();
+        let begin_pointer = if fields.begin.is_nil() { core::ptr::null() } else { &begin as *const i64 };
+        let end_pointer = if fields.end.is_nil() { core::ptr::null() } else { &end as *const i64 };
+        unsafe { nat_rust_array_storage_copy_sequence(storage_of(array), result.storage, begin_pointer, end_pointer, step, fields.exclusive) }
+    };
+    match status {
+        SequenceSliceResult::Valid => Ok(value),
+        SequenceSliceResult::Invalid => Ok(Value::NIL),
+        SequenceSliceResult::ZeroStep => crate::integer_methods::integer_error(env, c"ArgumentError", c"slice step cannot be zero", ne),
+        SequenceSliceResult::OutOfRange => {
+            let inspected = crate::send_with_arguments(env, sequence, c"inspect", &[], ne)?;
+            let message = crate::send_with_arguments(env, inspected, c"+", &[crate::format_start(c" out of range", ne)?], ne)?;
+            let error = crate::top_level_constant(env, c"RangeError", ne)?;
+            let exception = crate::send_with_arguments(env, error, c"new", &[message], ne)?;
+            unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) }
+        }
+    }
+}
+
+pub(crate) fn slice_array(env: *mut c_void, array: Value, index: Value, length: Option<Value>, remove: bool, ne: *mut c_void) -> RubyResult<Value> {
+    const LENGTH: u8 = 0;
+    const INCLUSIVE: u8 = 1;
+    const EXCLUSIVE: u8 = 2;
+    if let Some(length) = length {
+        let start = native_index(env, index, ne)?;
+        let count = native_index(env, length, ne)?;
+        return extract_slice(env, array, start, count, LENGTH, remove, ne);
+    }
+    if let Some((begin, end, exclusive)) = crate::range_object::range_endpoints(index) {
+        let start = if begin.is_nil() { 0 } else { native_index(env, begin, ne)? };
+        let stop = if end.is_nil() { array_handle(array).len() as i64 } else { native_index(env, end, ne)? };
+        return extract_slice(env, array, start, stop, if exclusive { EXCLUSIVE } else { INCLUSIVE }, remove, ne);
+    }
+    if !remove && unsafe { crate::object::nat_rust_value_type(index) } == crate::object::ARITHMETIC_SEQUENCE {
+        return slice_sequence(env, array, index, ne);
+    }
+    let offset = native_index(env, index, ne)?;
+    if !remove {
+        return Ok(unsafe { crate::array_storage::nat_rust_array_storage_at(storage_of(array), offset) });
+    }
+    take_at(env, array, offset, ne)
+}
+
+crate::rust_method::rust_method!(nat_rust_array_ref, |env, array, args, _, _, ne| {
+    let length = if args.len() > 1 { Some(args.get(1)) } else { None };
+    slice_array(env, array, args.get(0), length, false, ne)
+});
+crate::rust_method::rust_method!(nat_rust_array_slice_bang, |env, array, args, _, _, ne| {
+    crate::assert_not_frozen(env, array, ne)?;
+    let length = if args.len() > 1 { Some(args.get(1)) } else { None };
+    slice_array(env, array, args.get(0), length, true, ne)
+});
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_array_slice(
+    env: *mut c_void, array: Value, index: Value, length: Value, has_length: bool, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let length = if has_length { Some(length) } else { None };
+    unsafe { write_value_outcome(slice_array(env, array, index, length, false, native_exception), payload) }
+}

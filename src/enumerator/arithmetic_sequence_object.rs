@@ -557,12 +557,12 @@ unsafe extern "C" fn nat_rust_iterate_arithmetic_sequence(
 }
 
 #[repr(C)]
-struct SequenceFields {
-    begin: Value,
-    end: Value,
-    step: Value,
+pub(crate) struct SequenceFields {
+    pub(crate) begin: Value,
+    pub(crate) end: Value,
+    pub(crate) step: Value,
     raw_step: Value,
-    exclusive: bool,
+    pub(crate) exclusive: bool,
 }
 
 extern "C" {
@@ -572,7 +572,7 @@ extern "C" {
     fn nat_rust_fiber_recursion_slot() -> *mut c_void;
 }
 
-fn fields(sequence: Value) -> SequenceFields {
+pub(crate) fn fields(sequence: Value) -> SequenceFields {
     let mut fields = SequenceFields { begin: Value::NIL, end: Value::NIL, step: Value::NIL, raw_step: Value::NIL, exclusive: false };
     unsafe { nat_rust_arithmetic_sequence_fields(sequence, &mut fields) };
     fields

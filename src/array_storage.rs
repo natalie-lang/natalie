@@ -175,8 +175,8 @@ const SLICE_EXCLUSIVE: u8 = 2;
 
 #[repr(C)]
 pub(crate) struct SliceBounds {
-    start: usize,
-    count: usize,
+    pub(crate) start: usize,
+    pub(crate) count: usize,
 }
 
 #[repr(u8)]
