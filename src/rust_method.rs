@@ -53,11 +53,12 @@ impl Keywords {
 pub(crate) type MethodBody =
     unsafe fn(*mut c_void, Value, MethodArgs, Keywords, *mut c_void, *mut c_void) -> crate::RubyResult<Value>;
 
-// Exports a method body. The body receives the environment, the receiver,
+// Exports a method body, a function or non-capturing closure. The body
+// receives the environment, the receiver,
 // the arguments, the keywords, the block (null when none was given), and the
 // native exception slot.
 macro_rules! rust_method {
-    ($export:ident, $body:path) => {
+    ($export:ident, $body:expr) => {
         /// # Safety
         ///
         /// The environment, receiver, argument frame, keyword array, and block

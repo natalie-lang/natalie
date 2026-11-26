@@ -113,10 +113,11 @@ with `true`, and backtraces, and MRI has none of them. Follow the shape of
 MRI's own Ruby-side code (for example `../ruby/io.rb`): a public method calls
 one native function, and argument checks, buffering, and error selection
 live in Rust. Use one of the two bridges below: a Rust method binding, or
-`__rust_call__` from Ruby that has `require 'natalie/inline'`. Some earlier ports in
-`src/io.rb`, `src/file.rb`, `src/dir.rb`, `src/process.rb`, and
-`src/io/buffer.rb` still define Ruby helpers and numbered `__name(n, ...)`
-methods. Move them onto these bridges as those files are revisited.
+`__rust_call__` from Ruby that has `require 'natalie/inline'`. The `ENV`,
+`Process`, `Dir`, `File`, `IO`, and `IO::Buffer` ports follow this rule.
+Older prelude helpers that predate the port (`__data_inspect_current` in
+`src/data.rb`, `__set_inspect_current` in `src/set.rb`, `__struct_values` in
+`src/struct.rb`) still need moving.
 
 ### Rust method bindings
 
@@ -889,13 +890,16 @@ self-hosted compiler uses to call LLVM working.
 - `Symbol#succ`, the case methods, `casecmp`, `casecmp?`, `end_with?`, and
   `length` are Ruby in `src/symbol.rb` over `Symbol#to_s`. `start_with?` stays
   native because a Regexp prefix must set the caller's `$~`.
-- `IO::Buffer` is Ruby in `src/io/buffer.rb` over `IO::Buffer.__buffer` and
-  `IO::Buffer#__buffer`, implemented in `src/io_buffer_object.rs`. The C++
-  `IoBufferObject` only embeds an `IoBufferState` (base, size, flags, source)
-  for the collector and calls Rust to release it. `get_value` and `set_value`
-  go through `String#unpack1` and `Array#pack`. Prelude class bodies run in
-  alphabetical file order, so `src/io/buffer.rb` can't use methods defined in
-  later files such as `numeric.rb` or `kernel.rb` at load time.
+- `IO::Buffer` methods bind straight to Rust with `gen.rust_binding`, in
+  `src/io_buffer_object.rs`. `src/io/buffer.rb` only defines MRI's constants
+  and error classes, using `__rust_call__` for `PAGE_SIZE` and
+  `HOST_ENDIAN`. The C++ `IoBufferObject` embeds an `IoBufferState` (base,
+  size, flags, source) for the collector and calls Rust to release it.
+  `get_value` and `set_value` go through `String#unpack1` and `Array#pack`.
+  `for`, `string`, and `locked` release or unlock after their block even when
+  it raises. Prelude class bodies run in alphabetical file order, so
+  `src/io/buffer.rb` can't use methods defined in later files such as
+  `numeric.rb` or `kernel.rb` at load time.
 - `IoObject` keeps its fields in a C-layout `IoState` that
   `src/io_object.rs` mirrors. `IoState.closed` is a `std::atomic<bool>` in
   C++ and a plain `bool` in Rust: `AtomicBool::load` and `ptr::read_volatile`
