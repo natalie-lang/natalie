@@ -1082,3 +1082,25 @@ pub(crate) unsafe extern "C" fn nat_rust_run_gc_cycle(
     }
     sweep
 }
+
+extern "C" {
+    fn nat_rust_gc_lock();
+    fn nat_rust_gc_unlock();
+}
+
+// Holds the collector's recursive lock until dropped, as native code does
+// with `g_gc_recursive_mutex`.
+pub(crate) struct GcLock;
+
+impl GcLock {
+    pub(crate) fn new() -> Self {
+        unsafe { nat_rust_gc_lock() };
+        GcLock
+    }
+}
+
+impl Drop for GcLock {
+    fn drop(&mut self) {
+        unsafe { nat_rust_gc_unlock() };
+    }
+}

@@ -356,3 +356,32 @@ pub(crate) unsafe extern "C" fn nat_rust_class_superclass(
     }
     unsafe { write_value_outcome(Ok(Value::NIL), payload) }
 }
+
+extern "C" {
+    fn nat_rust_class_data(class: Value) -> *const ClassData;
+}
+
+fn class_data(class: Value) -> *const ClassData {
+    unsafe { nat_rust_class_data(class) }
+}
+
+crate::rust_method::rust_method!(nat_rust_class_initialize_method, |env, class, args, _, block, ne| {
+    let superclass = if args.len() > 0 { args.get(0) } else { crate::top_level_constant(env, c"Object", ne)? };
+    let class_class = crate::top_level_constant(env, c"Class", ne)?;
+    let mut detail = 0;
+    let status = unsafe { nat_rust_class_initialize(env, class, class_data(class), superclass, class_class, block, ne, &mut detail) };
+    crate::read_value_outcome(status, detail)
+});
+crate::rust_method::rust_method!(nat_rust_class_superclass_method, |env, class, _, _, _, ne| {
+    let _lock = crate::gc::GcLock::new();
+    let (mut is_iclass, mut is_hollow) = (false, false);
+    let parent = unsafe {
+        module_object::nat_rust_read_ancestor_links(class.to_bits() as *mut c_void, &mut is_iclass, &mut is_hollow)
+    };
+    let mut detail = 0;
+    let status = unsafe { nat_rust_class_superclass(env, class_data(class), parent, ne, &mut detail) };
+    crate::read_value_outcome(status, detail)
+});
+crate::rust_method::rust_method!(nat_rust_class_singleton_class_p, |_, class, _, _, _, _| {
+    Ok(Value::from_bool(unsafe { (*class_data(class)).singleton }))
+});

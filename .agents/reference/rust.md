@@ -157,6 +157,10 @@ frame-local globals (`$~`, `$_`) must hand the caller's frame to the shared
 implementation with `crate::env::caller_environment(env)`; sending the Ruby
 method from Rust would set them in the wrong frame (see `Symbol#start_with?`).
 
+Rust code that needs the collector's recursive lock (what native code takes
+with `g_gc_recursive_mutex`) holds a `crate::gc::GcLock` for the scope, as
+`Class#superclass` does while it walks the ancestor chain.
+
 `rust_binding` also takes `module_function: true` for Kernel-style module
 functions (private instance method plus public singleton method), as
 `Kernel#sleep` and `Kernel#__dir__` use.

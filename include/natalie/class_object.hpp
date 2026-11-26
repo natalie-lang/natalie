@@ -67,8 +67,6 @@ public:
     Type object_type() { return m_class_data.object_type; }
 
     Value initialize(Env *, Optional<Value>, Block *);
-    static Rust::Status initialize_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-
     using AllocFunc = Value (*)(Env *, Value);
     AllocFunc alloc_func() const { return reinterpret_cast<AllocFunc>(m_class_data.allocation_hook); }
     void set_alloc_func(AllocFunc func) { m_class_data.allocation_hook = reinterpret_cast<void *>(func); }

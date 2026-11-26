@@ -589,9 +589,9 @@ gen.binding('Binding', 'source_location', 'BindingObject', 'source_location', ar
 gen.undefine_instance_method('Class', 'module_function')
 gen.undefine_instance_method('Class', 'append_features')
 gen.undefine_instance_method('Class', 'prepend_features')
-gen.static_binding_as_instance_method('Class', 'initialize', 'ClassObject', 'initialize_checked', argc: 0..1, pass_env: true, pass_block: true, return_type: :checked, visibility: :private)
-gen.binding('Class', 'superclass', 'ClassObject', 'superclass', argc: 0, pass_env: true, pass_block: false, return_type: :ObjectPointer)
-gen.binding('Class', 'singleton_class?', 'ClassObject', 'is_singleton', argc: 0, pass_env: false, pass_block: false, return_type: :bool)
+gen.rust_binding('Class', 'initialize', 'nat_rust_class_initialize_method', argc: 0..1, pass_block: true, visibility: :private)
+gen.rust_binding('Class', 'superclass', 'nat_rust_class_superclass_method', argc: 0)
+gen.rust_binding('Class', 'singleton_class?', 'nat_rust_class_singleton_class_p', argc: 0)
 
 gen.undefine_instance_method('Complex', 'new')
 # Hide these inherited methods before Numeric's Ruby definitions are loaded.

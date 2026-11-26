@@ -304,4 +304,12 @@ extern "C" Status nat_rust_ensure_no_extra_keywords(Env *env, uint64_t kwargs, s
         native_exception, payload);
 }
 
+extern "C" void nat_rust_gc_lock() noexcept {
+    g_gc_recursive_mutex.lock();
+}
+
+extern "C" void nat_rust_gc_unlock() noexcept {
+    g_gc_recursive_mutex.unlock();
+}
+
 }

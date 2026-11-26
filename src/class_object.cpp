@@ -128,17 +128,6 @@ Rust::Status ClassObject::initialize_checked(Env *env, Optional<Value> superclas
     return nat_rust_class_initialize(env, nat_llvm_pack(this), &m_class_data, nat_llvm_pack(superclass.value_or(global->Object())), nat_llvm_pack(global->Class()), block, native_exception, payload);
 }
 
-Rust::Status ClassObject::initialize_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 0, 1);
-        Optional<Value> superclass;
-        if (args.size() != 0)
-            superclass = args[0];
-        return self.as_class()->initialize_checked(env, superclass, block, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
 Value ClassObject::initialize(Env *env, Optional<Value> superclass, Block *block) {
     std::exception_ptr native_exception;
     uint64_t payload = NIL_VALUE;
