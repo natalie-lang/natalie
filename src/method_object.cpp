@@ -51,14 +51,6 @@ ProcObject *MethodObject::to_proc(Env *env) {
     return ProcObject::create(block);
 }
 
-Value MethodObject::ltlt(Env *env, Value other) {
-    return to_proc(env)->ltlt(env, other);
-}
-
-Value MethodObject::gtgt(Env *env, Value other) {
-    return to_proc(env)->gtgt(env, other);
-}
-
 struct MethodParts {
     uint64_t receiver;
     uint64_t module_or_class;

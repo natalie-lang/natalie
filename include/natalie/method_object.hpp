@@ -16,8 +16,6 @@ public:
 
     Value receiver() const { return m_object; }
     SymbolObject *missing_name() const { return m_method_missing_name; }
-    Value ltlt(Env *, Value);
-    Value gtgt(Env *, Value);
 
     virtual ProcObject *to_proc(Env *env) override;
 

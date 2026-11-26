@@ -51,8 +51,6 @@ public:
 
     Value call(Env *, Args && = {}, Block * = nullptr);
     Rust::Status call_checked(Env *, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    Value ltlt(Env *, Value);
-    Value gtgt(Env *, Value);
     Value ruby2_keywords(Env *);
 
     Env *env() { return m_block->env(); }
