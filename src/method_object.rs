@@ -220,3 +220,27 @@ crate::rust_method::rust_method!(nat_rust_method_object_unbind, |_, method, _, _
     let module = crate::object::singleton_or_class(parts.receiver);
     outcome(|p| unsafe { nat_rust_unbound_method_create(module, parts.method, ne, p) })
 });
+
+extern "C" {
+    fn nat_rust_method_descriptors(method: *const c_void) -> *const crate::method::ParamDescriptor;
+    fn nat_rust_block_descriptors(block: *const c_void) -> *const crate::method::ParamDescriptor;
+}
+
+pub(crate) fn parameters_array(
+    descriptors: *const crate::method::ParamDescriptor, arity: i32, as_proc: bool, ne: *mut c_void,
+) -> crate::RubyResult<Value> {
+    let (_, array) = crate::array_object::ArrayHandle::create(0, ne)?;
+    let mut detail = 0;
+    let status = unsafe { crate::method::nat_rust_method_parameters(descriptors, arity, as_proc, array.to_bits() as *mut c_void, ne, &mut detail) };
+    crate::read_outcome(status, detail)?;
+    Ok(array)
+}
+
+pub(crate) fn block_parameters(block: *const c_void, arity: i32, as_proc: bool, ne: *mut c_void) -> crate::RubyResult<Value> {
+    parameters_array(unsafe { nat_rust_block_descriptors(block) }, arity, as_proc, ne)
+}
+
+crate::rust_method::rust_method!(nat_rust_method_object_parameters, |_, method, _, _, _, ne| {
+    let parts = parts(method);
+    parameters_array(unsafe { nat_rust_method_descriptors(parts.method) }, parts.arity, false, ne)
+});

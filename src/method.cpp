@@ -119,7 +119,6 @@ struct MethodArity {
 };
 
 extern "C" bool nat_rust_method_arity_matches(const ParamDescriptor *, size_t positional, size_t total, MethodArity *mismatch) noexcept;
-extern "C" Rust::Status nat_rust_method_parameters(const ParamDescriptor *, int arity, bool as_proc, ArrayObject *, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_push_parameter(ArrayObject *array, const char *kind, const char *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
@@ -205,16 +204,12 @@ Value Method::call(Env *env, Value self, Args &&args, Block *block, Rust::Checke
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-ArrayObject *Method::parameters_array(Env *env) const {
-    return parameters_to_array(env, m_parameters, m_arity);
+extern "C" const ParamDescriptor *nat_rust_method_descriptors(const Method *method) noexcept {
+    return method->parameters();
 }
 
-ArrayObject *parameters_to_array(Env *env, const ParamDescriptor *params, int arity, bool as_proc) {
-    auto array = ArrayObject::create();
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_method_parameters(params, arity, as_proc, array, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    return array;
+extern "C" const ParamDescriptor *nat_rust_block_descriptors(const Block *block) noexcept {
+    return block->parameters();
 }
+
 }

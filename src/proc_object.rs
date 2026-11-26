@@ -146,3 +146,17 @@ crate::rust_method::rust_method!(nat_rust_proc_to_s, |env, proc, _, _, _, ne| {
     append(env, text, crate::format_start(c">", ne)?, ne)?;
     Ok(text)
 });
+
+crate::rust_method::rust_method!(nat_rust_proc_parameters, |_, proc, _, keywords, _, ne| {
+    let parts = parts(proc);
+    if parts.block.is_null() {
+        return Ok(crate::array_object::ArrayHandle::create(0, ne)?.1);
+    }
+    let mut as_proc = !parts.lambda;
+    if let Some(lambda) = keywords.get(0) {
+        if !lambda.is_nil() {
+            as_proc = !lambda.is_truthy();
+        }
+    }
+    crate::method_object::block_parameters(parts.block, parts.arity, as_proc, ne)
+});

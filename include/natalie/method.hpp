@@ -31,8 +31,6 @@ struct ParamDescriptor {
     const char *name; // nullptr for anonymous rest / block / nokey
 };
 
-ArrayObject *parameters_to_array(Env *env, const ParamDescriptor *params, int arity, bool as_proc = false);
-
 class Method : public Cell {
 public:
     Method(TM::String &&name, ModuleObject *owner, LexicalScope *lexical_scope, MethodFnPtr fn, int arity, int break_point = 0, const char *file = nullptr, size_t line = 0, const ParamDescriptor *parameters = nullptr, CheckedMethodFnPtr checked_fn = nullptr);
@@ -74,7 +72,6 @@ public:
     int arity() const { return m_arity; }
 
     const ParamDescriptor *parameters() const { return m_parameters; }
-    ArrayObject *parameters_array(Env *env) const;
 
     const Optional<String> &get_file() const { return m_file; }
     const Optional<size_t> &get_line() const { return m_line; }

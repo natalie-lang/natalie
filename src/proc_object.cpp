@@ -83,19 +83,6 @@ Value ProcObject::ruby2_keywords(Env *env) {
     return this;
 }
 
-Value ProcObject::parameters(Env *env, Optional<Value> lambda_opt) {
-    if (!m_block) return ArrayObject::create();
-    bool as_proc = !is_lambda();
-    if (lambda_opt) {
-        auto v = lambda_opt.value();
-        // Proc#parameters(lambda: nil) ignores the keyword entirely -- spec: see
-        // spec/core/proc/parameters_spec.rb.
-        if (!v.is_nil())
-            as_proc = !v.is_truthy();
-    }
-    return parameters_to_array(env, m_block->parameters(), m_block->arity(), as_proc);
-}
-
 struct ProcParts {
     Block *block;
     int64_t break_point;
