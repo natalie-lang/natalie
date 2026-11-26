@@ -227,8 +227,7 @@ copies the fields into a fixed-layout struct for Rust (`src/etc_support.c`
 for Etc). Rust then builds the Ruby values.
 
 All the `lib/*.rb` extensions are Rust extensions: `syslog`, `zlib`,
-`yaml`, `linenoise`, `socket`, `openssl`, and `ffi`. `lib/fiddle.rb` still
-uses inline C++ (`__define_method__`). `test/support/cpp_extension/doubler.cpp` keeps the `.cpp`
+`yaml`, `linenoise`, `socket`, `openssl`, `ffi`, and `fiddle`. `test/support/cpp_extension/doubler.cpp` keeps the `.cpp`
 extension path covered by the compiler and build-cache tests.
 
 The next phase is roadmap steps 3-5: moving object storage behind Rust-owned
@@ -335,8 +334,9 @@ because they touch C++ `Env`.
 Only programs linked by `compile_to_binary` link extensions so far; shared
 objects and relocatable output don't yet.
 
-No `lib/*.cpp` extensions remain. The `.cpp` extension path and the inline
-C++ macros are still supported for `lib/fiddle.rb` and user code.
+No `lib/*.cpp` extensions or inline C++ remain in `lib/`. The `.cpp`
+extension path and the inline C++ macros are still supported for user
+code.
 
 ## Build and layout
 

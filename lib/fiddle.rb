@@ -1,10 +1,10 @@
 require 'natalie/inline'
+require 'fiddle.rs'
 
-__inline__ '#include <dlfcn.h>'
 __ld_flags__ '-ldl'
 
 class Fiddle
-  class DLError
+  class DLError < StandardError
   end
 
   TYPE_VOID = :void
@@ -15,38 +15,32 @@ class Fiddle
   end
 
   class Handle
-    __define_method__ :initialize, [:path], <<-END
-      path.assert_type(env, Object::Type::String, "String");
-      auto handle = dlopen(path.as_string()->c_str(), RTLD_LAZY);
-      if (!handle) {
-          auto dl_error = Object::const_find(env, self.klass(), "DLError"_s, Object::ConstLookupSearchMode::NotStrict).value().as_class();
-          env->raise(dl_error, "{}", dlerror());
-      }
-      auto handle_ptr = VoidPObject::create(handle);
-      self->ivar_set(env, "@ptr"_s, handle_ptr);
-      return self;
-    END
+    __rust_call__('nat_rust_fiddle_native_class')
 
-    __define_method__ :[], [:name], <<-END
-      auto handle = self->ivar_get(env, "@ptr"_s).as_void_p()->void_ptr();
-      name.assert_type(env, Object::Type::String, "String");
-      auto symbol = dlsym(handle, name.as_string()->c_str());
-      return Value::integer((long long)symbol);
-    END
+    def initialize(path)
+      raise TypeError, "wrong argument type #{path.class} (expected String)" unless path.is_a?(String)
+
+      error = __rust_call__('nat_rust_fiddle_handle_open', path)
+      raise DLError, error if error
+    end
+
+    def [](name)
+      raise TypeError, "wrong argument type #{name.class} (expected String)" unless name.is_a?(String)
+
+      __rust_call__('nat_rust_fiddle_handle_symbol', name)
+    end
   end
 
   class Pointer
-    __define_method__ :to_s, <<-END
-      auto len = args.at(0, Value::nil());
-      if (!len.is_nil())
-        len.assert_integer(env);
-      auto ptr_obj = self->ivar_get(env, "@ptr"_s);
-      ptr_obj.assert_type(env, Object::Type::VoidP, "VoidP");
-      auto ptr = (const char *)ptr_obj.as_void_p()->void_ptr();
-      if (!len.is_nil())
-        return StringObject::create(ptr, (size_t)len.integer().to_nat_int_t());
-      return StringObject::create(ptr);
-    END
+    __rust_call__('nat_rust_fiddle_native_class')
+
+    def to_s(length = nil)
+      unless length.nil? || length.is_a?(Integer)
+        raise TypeError, "no implicit conversion of #{length.class} into Integer"
+      end
+
+      __rust_call__('nat_rust_fiddle_pointer_to_s', length)
+    end
   end
 
   class Function
@@ -56,63 +50,32 @@ class Fiddle
       @return_type = return_type
     end
 
+    # Only the signatures Natalie's REPL needs are supported.
     def call(*args)
       if args.size != @arg_types.size
         raise ArgumentError, "wrong number of arguments (given #{args.size}, expected #{@arg_types.size})"
       end
-      internal_method_name = "#{@return_type}_"
-      if @arg_types.empty?
-        internal_method_name += 'no_args'
+
+      case [@return_type, @arg_types]
+      when [:void, []]
+        __rust_call__('nat_rust_fiddle_call_pointer', @symbol, nil)
+        nil
+      when [:voidp, []]
+        result = __rust_call__('nat_rust_fiddle_call_pointer', @symbol, nil)
+        __rust_call__('nat_rust_fiddle_pointer_set', Pointer.allocate, result)
+      when [:voidp, [:voidp]]
+        argument = args.first
+        address =
+          if argument.is_a?(Pointer)
+            __rust_call__('nat_rust_fiddle_pointer_address_of', argument)
+          else
+            __rust_call__('nat_rust_fiddle_object_address', argument)
+          end
+        result = __rust_call__('nat_rust_fiddle_call_pointer', @symbol, address)
+        __rust_call__('nat_rust_fiddle_pointer_set', Pointer.allocate, result)
       else
-        internal_method_name += 'args_'
-        internal_method_name += @arg_types.join('_')
-      end
-      if defined?(internal_method_name)
-        send(internal_method_name, *args)
-      else
-        raise NoMethodError, "Fiddle: no method with name: #{internal_method_name}"
+        raise NoMethodError, "Fiddle: no method for #{@return_type} with arguments #{@arg_types.inspect}"
       end
     end
-
-    private
-
-    # NOTE: currently only supporting the few function signatures that we need for Natalie's REPL
-    # In the future, Natalie will have macros that will allow this to be generated at compile time.
-
-    __define_method__ :void_no_args, [], <<-END
-      auto symbol = self->ivar_get(env, "@symbol"_s).integer().to_nat_int_t();
-      auto fn = (void* (*)())symbol;
-      fn();
-      return Value::nil();
-    END
-
-    __define_method__ :voidp_no_args, [], <<-END
-      auto symbol = self->ivar_get(env, "@symbol"_s).integer().to_nat_int_t();
-      auto fn = (void* (*)())symbol;
-      auto result = fn();
-      auto pointer_class = Object::const_find(env, self.klass(), "Pointer"_s, Object::ConstLookupSearchMode::NotStrict).value().as_class();
-      auto pointer_obj = Object::create(Object::Type::Object, pointer_class);
-      auto pointer_ptr = VoidPObject::create(result);
-      pointer_obj->ivar_set(env, "@ptr"_s, pointer_ptr);
-      return pointer_obj;
-    END
-
-    __define_method__ :voidp_args_voidp, [:p1], <<-END
-      auto symbol = self->ivar_get(env, "@symbol"_s).integer().to_nat_int_t();
-      auto fn = (void* (*)(void*))symbol;
-      void *p1_ptr;
-      auto pointer_class = Object::const_find(env, self.klass(), "Pointer"_s, Object::ConstLookupSearchMode::NotStrict).value().as_class();
-      if (p1.is_a(env, pointer_class))
-          p1_ptr = p1->ivar_get(env, "@ptr"_s).as_void_p()->void_ptr();
-      else if (p1.is_void_p())
-          p1_ptr = p1.as_void_p()->void_ptr();
-      else
-          p1_ptr = (void*)(p1.object());
-      auto result = fn(p1_ptr);
-      auto pointer_obj = Object::create(Object::Type::Object, pointer_class);
-      auto pointer_ptr = VoidPObject::create(result);
-      pointer_obj->ivar_set(env, "@ptr"_s, pointer_ptr);
-      return pointer_obj;
-    END
   end
 end
