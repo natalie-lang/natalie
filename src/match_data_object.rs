@@ -473,9 +473,8 @@ unsafe extern "C" fn nat_rust_match_named_hash(
     unsafe { write_value_outcome(result, payload) }
 }
 
-// Keep this in sync with CaptureOffsets in match_data_object.cpp.
 #[repr(u8)]
-#[allow(dead_code)] // The native wrappers select the operation.
+#[derive(Clone, Copy)]
 enum CaptureOffsets {
     Begin,
     End,
@@ -668,3 +667,86 @@ unsafe extern "C" fn nat_rust_match_values_at(
     })();
     unsafe { write_value_outcome(result, payload) }
 }
+
+fn match_pointer(matched: Value) -> *const c_void {
+    matched.to_bits() as *const c_void
+}
+
+fn match_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = call(&mut detail);
+    crate::read_value_outcome(status, detail)
+}
+
+fn offsets(env: *mut c_void, matched: Value, key: Value, operation: CaptureOffsets, ne: *mut c_void) -> RubyResult<Value> {
+    match_outcome(|payload| unsafe { nat_rust_match_capture_offsets(env, match_pointer(matched), key, operation, ne, payload) })
+}
+
+fn captures_from(matched: Value, start: usize, ne: *mut c_void) -> RubyResult<Value> {
+    match_outcome(|payload| unsafe { nat_rust_match_capture_array(match_pointer(matched), start, ne, payload) })
+}
+
+crate::rust_method::rust_method!(nat_rust_match_data_eq, |_, matched, args, _, _, _| {
+    extern "C" {
+        fn nat_rust_value_is_match_data(value: Value) -> bool;
+    }
+    let other = args.get(0);
+    Ok(Value::from_bool(
+        unsafe { nat_rust_value_is_match_data(other) } && unsafe { nat_rust_match_equal(match_pointer(matched), match_pointer(other)) },
+    ))
+});
+crate::rust_method::rust_method!(nat_rust_match_data_begin, |env, matched, args, _, _, ne| offsets(env, matched, args.get(0), CaptureOffsets::Begin, ne));
+crate::rust_method::rust_method!(nat_rust_match_data_end, |env, matched, args, _, _, ne| offsets(env, matched, args.get(0), CaptureOffsets::End, ne));
+crate::rust_method::rust_method!(nat_rust_match_data_offset, |env, matched, args, _, _, ne| offsets(env, matched, args.get(0), CaptureOffsets::Characters, ne));
+crate::rust_method::rust_method!(nat_rust_match_data_byteoffset, |env, matched, args, _, _, ne| offsets(env, matched, args.get(0), CaptureOffsets::Bytes, ne));
+crate::rust_method::rust_method!(nat_rust_match_data_captures, |_, matched, _, _, _, ne| captures_from(matched, 1, ne));
+crate::rust_method::rust_method!(nat_rust_match_data_to_a, |_, matched, _, _, _, ne| captures_from(matched, 0, ne));
+crate::rust_method::rust_method!(nat_rust_match_data_deconstruct_keys, |env, matched, args, _, _, ne| {
+    match_outcome(|payload| unsafe { nat_rust_match_named_hash(env, match_pointer(matched), args.get(0), true, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_match_data_named_captures, |env, matched, _, keywords, _, ne| {
+    let symbolize = keywords.get(0).is_some_and(|value| value.is_truthy());
+    match_outcome(|payload| unsafe { nat_rust_match_named_hash(env, match_pointer(matched), Value::NIL, symbolize, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_match_data_hash, |env, matched, _, _, _, ne| {
+    match_outcome(|payload| unsafe { nat_rust_match_hash(env, match_pointer(matched), ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_match_data_inspect, |env, matched, _, _, _, ne| {
+    match_outcome(|payload| unsafe { nat_rust_match_inspect(env, match_pointer(matched), ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_match_data_match, |env, matched, args, _, _, ne| {
+    match_outcome(|payload| unsafe { nat_rust_match_extract(env, match_pointer(matched), args.get(0), false, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_match_data_match_length, |env, matched, args, _, _, ne| {
+    match_outcome(|payload| unsafe { nat_rust_match_extract(env, match_pointer(matched), args.get(0), true, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_match_data_names, |env, matched, _, _, _, ne| {
+    let regexp = unsafe { nat_rust_match_regexp(match_pointer(matched)) };
+    if regexp.is_nil() {
+        return crate::array_object::ArrayHandle::create(0, ne).map(|(_, array)| array);
+    }
+    crate::send_with_arguments(env, regexp, c"names", &[], ne)
+});
+crate::rust_method::rust_method!(nat_rust_match_data_post_match, |_, matched, _, _, _, ne| {
+    match_outcome(|payload| unsafe { nat_rust_match_surrounding(match_pointer(matched), true, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_match_data_pre_match, |_, matched, _, _, _, ne| {
+    match_outcome(|payload| unsafe { nat_rust_match_surrounding(match_pointer(matched), false, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_match_data_regexp_method, |_, matched, _, _, _, _| Ok(unsafe { nat_rust_match_regexp(match_pointer(matched)) }));
+crate::rust_method::rust_method!(nat_rust_match_data_size, |_, matched, _, _, _, _| {
+    Ok(Value::from_fixnum(unsafe { nat_rust_match_capture_count(match_pointer(matched)) } as i64))
+});
+crate::rust_method::rust_method!(nat_rust_match_data_string_method, |_, matched, _, _, _, _| {
+    Ok(Value::from_bits(unsafe { nat_rust_match_subject(match_pointer(matched)) } as u64))
+});
+crate::rust_method::rust_method!(nat_rust_match_data_to_s, |_, matched, _, _, _, ne| {
+    match_outcome(|payload| unsafe { nat_rust_match_capture(match_pointer(matched), 0, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_match_data_values_at, |env, matched, args, _, _, ne| {
+    match_outcome(|payload| unsafe { nat_rust_match_values_at(env, match_pointer(matched), args.frame(), args.len(), ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_match_data_ref, |env, matched, args, _, _, ne| {
+    let count = if args.len() > 1 { args.get(1) } else { Value::NIL };
+    match_outcome(|payload| unsafe { nat_rust_match_capture_ref(env, match_pointer(matched), args.get(0), count, ne, payload) })
+});

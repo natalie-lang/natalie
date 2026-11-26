@@ -42,31 +42,16 @@ public:
     ssize_t end_byte_index(size_t) const;
 
     Value array(int);
-    Value byteoffset(Env *, Value);
     Value group(int) const;
     ssize_t lookup_capture_name(Env *, Value, bool missing_ok) const;
     size_t named_capture_count() const;
-    Value offset(Env *, Value);
 
-    Value begin(Env *, Value) const;
     Value captures(Env *);
-    Value deconstruct_keys(Env *, Value);
-    Value end(Env *, Value) const;
-    bool eq(Env *, Value) const;
-    Value hash(Env *) const;
     bool has_captures() const { return size() > 1; }
-    Value inspect(Env *);
-    Value match(Env *, Value);
-    Value match_length(Env *, Value);
-    Value named_captures(Env *, Optional<Value>) const;
-    Value names(Env *) const;
     Value post_match(Env *);
     Value pre_match(Env *);
     Value regexp() const;
-    Value to_a(Env *);
     Value to_s(Env *) const;
-    ArrayObject *values_at(Env *, Args &&);
-    Value ref(Env *, Value, Optional<Value> = {});
 
     virtual void visit_children(Visitor &visitor) const override final;
 

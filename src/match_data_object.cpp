@@ -83,7 +83,6 @@ void MatchDataObject::visit_children(Visitor &visitor) const {
 
 extern "C" Rust::Status nat_rust_match_capture_array(const MatchDataObject *, size_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_match_capture(const MatchDataObject *, int64_t, std::exception_ptr *, uint64_t *) noexcept;
-extern "C" Rust::Status nat_rust_match_capture_ref(Env *, MatchDataObject *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" size_t nat_rust_match_capture_count(const MatchDataObject *match) noexcept {
     return match->size();
@@ -112,32 +111,11 @@ size_t MatchDataObject::bytesize() const {
     return region()->end[0] - region()->beg[0];
 }
 
-// Keep this in sync with CaptureOffsets in match_data_object.rs.
-enum class CaptureOffsets : uint8_t {
-    Begin,
-    End,
-    Characters,
-    Bytes,
-};
-
-extern "C" Rust::Status nat_rust_match_capture_offsets(Env *, const MatchDataObject *, uint64_t, CaptureOffsets, std::exception_ptr *, uint64_t *) noexcept;
-
 extern "C" Rust::Status nat_rust_match_capture_bounds_error(Env *env, int64_t index, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status {
         env->raise("IndexError", "index {} out of matches", index);
     },
         native_exception, payload);
-}
-
-static Value capture_offsets(Env *env, const MatchDataObject *match, Value key, CaptureOffsets operation) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_match_capture_offsets(env, match, nat_llvm_pack(key), operation, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value MatchDataObject::byteoffset(Env *env, Value key) {
-    return capture_offsets(env, this, key, CaptureOffsets::Bytes);
 }
 
 ssize_t MatchDataObject::beg_byte_index(size_t index) const {
@@ -161,37 +139,9 @@ Value MatchDataObject::group(int index) const {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Value MatchDataObject::offset(Env *env, Value key) {
-    return capture_offsets(env, this, key, CaptureOffsets::Characters);
-}
-
-Value MatchDataObject::begin(Env *env, Value key) const {
-    return capture_offsets(env, this, key, CaptureOffsets::Begin);
-}
-
 Value MatchDataObject::captures(Env *env) {
     return this->array(1);
 }
-
-Value MatchDataObject::end(Env *env, Value key) const {
-    return capture_offsets(env, this, key, CaptureOffsets::End);
-}
-
-extern "C" Rust::Status nat_rust_match_named_hash(Env *, const MatchDataObject *, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
-
-static Value match_named_hash(Env *env, const MatchDataObject *match, Value keys, bool symbolize) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_match_named_hash(env, match, nat_llvm_pack(keys), symbolize, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value MatchDataObject::deconstruct_keys(Env *env, Value keys) {
-    return match_named_hash(env, this, keys, true);
-}
-
-extern "C" bool nat_rust_match_equal(const MatchDataObject *, const MatchDataObject *) noexcept;
-extern "C" Rust::Status nat_rust_match_hash(Env *, const MatchDataObject *, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" bool nat_rust_match_inputs_equal(const MatchDataObject *left, const MatchDataObject *right) noexcept {
     auto *left_subject = left->string();
@@ -211,17 +161,6 @@ extern "C" Rust::Status nat_rust_match_hash_inputs(Env *env, const MatchDataObje
         return subject ? HashKeyHandler<TM::String>::hash(subject->string()) : 0;
     },
         native_exception, payload);
-}
-
-bool MatchDataObject::eq(Env *, Value other) const {
-    return other.is_match_data() && nat_rust_match_equal(this, other.as_match_data());
-}
-
-Value MatchDataObject::hash(Env *env) const {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_match_hash(env, this, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 extern "C" uint64_t nat_rust_match_regexp(const MatchDataObject *match) noexcept {
@@ -244,36 +183,6 @@ extern "C" Rust::Status nat_rust_match_append_inspected(Env *env, uint64_t outpu
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_match_inspect(Env *, const MatchDataObject *, std::exception_ptr *, uint64_t *) noexcept;
-
-Value MatchDataObject::inspect(Env *env) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_match_inspect(env, this, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-extern "C" Rust::Status nat_rust_match_extract(Env *, const MatchDataObject *, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
-
-static Value extract_match(Env *env, const MatchDataObject *match, Value key, bool length_only) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_match_extract(env, match, nat_llvm_pack(key), length_only, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value MatchDataObject::match(Env *env, Value key) {
-    return extract_match(env, this, key, false);
-}
-
-Value MatchDataObject::match_length(Env *env, Value key) {
-    return extract_match(env, this, key, true);
-}
-
-Value MatchDataObject::named_captures(Env *env, Optional<Value> symbolize_names) const {
-    return match_named_hash(env, this, Value::nil(), symbolize_names && symbolize_names->is_truthy());
-}
-
 size_t MatchDataObject::named_capture_count() const {
     return regexp_object() ? onig_number_of_names(regexp_object()->compiled()) : 0;
 }
@@ -284,7 +193,8 @@ extern "C" size_t nat_rust_match_named_count(const MatchDataObject *match) noexc
 
 extern "C" Rust::Status nat_rust_match_list_names(Env *env, const MatchDataObject *match, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
-        return nat_llvm_pack(match->names(env));
+        auto regexp = match->regexp();
+        return nat_llvm_pack(regexp.is_nil() ? Value(ArrayObject::create()) : regexp.as_regexp()->names(env));
     },
         native_exception, payload);
 }
@@ -315,12 +225,6 @@ extern "C" Rust::Status nat_rust_match_symbolize_key(Env *env, uint64_t name, st
         native_exception, payload);
 }
 
-Value MatchDataObject::names(Env *env) const {
-    if (!regexp_object())
-        return ArrayObject::create();
-    return regexp_object()->names(env);
-}
-
 extern "C" Rust::Status nat_rust_match_surrounding(const MatchDataObject *, bool, std::exception_ptr *, uint64_t *) noexcept;
 
 static Value surrounding_match(const MatchDataObject *match, bool after) {
@@ -344,29 +248,16 @@ Value MatchDataObject::regexp() const {
     return regexp_object();
 }
 
-Value MatchDataObject::to_a(Env *env) {
-    return this->array(0);
-}
-
 Value MatchDataObject::to_s(Env *env) const {
     assert(size() > 0);
     return group(0);
 }
-
-extern "C" Rust::Status nat_rust_match_values_at(Env *, const MatchDataObject *, const Args *, size_t, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_match_values_size_error(Env *env, size_t size, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status {
         env->raise("IndexError", "index {} too big", size);
     },
         native_exception, payload);
-}
-
-ArrayObject *MatchDataObject::values_at(Env *env, Args &&args) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_match_values_at(env, this, &args, args.size(), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_array();
 }
 
 ssize_t MatchDataObject::lookup_capture_name(Env *env, Value name, bool missing_ok) const {
@@ -398,13 +289,6 @@ extern "C" Rust::Status nat_rust_match_capture_index_error(Env *env, int64_t ind
         native_exception, payload);
 }
 
-Value MatchDataObject::ref(Env *env, Value index, Optional<Value> count) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_match_capture_ref(env, this, nat_llvm_pack(index), nat_llvm_pack(count.value_or(Value::nil())), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 String MatchDataObject::dbg_inspect(int indent) const {
     auto str = String::format("<MatchDataObject string={} regexp={} indices=[",
         string() ? string()->dbg_inspect() : "null",
@@ -419,6 +303,10 @@ String MatchDataObject::dbg_inspect(int indent) const {
     }
     str.append("]>");
     return str;
+}
+
+extern "C" bool nat_rust_value_is_match_data(uint64_t value) noexcept {
+    return nat_llvm_unpack(value).is_match_data();
 }
 
 }
