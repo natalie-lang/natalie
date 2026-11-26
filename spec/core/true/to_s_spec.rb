@@ -6,9 +6,7 @@ describe "TrueClass#to_s" do
   end
 
   it "returns a frozen string" do
-    NATFIXME 'TrueClass#to_s should return a frozen string', exception: SpecFailedException do
-      true.to_s.should.frozen?
-    end
+    true.to_s.should.frozen?
   end
 
   it "always returns the same string" do

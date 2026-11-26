@@ -876,6 +876,10 @@ self-hosted compiler uses to call LLVM working.
   instances. `strftime` replaces `%z` with the time's own offset, since
   Darwin uses the process timezone. Native callers (`lib/date.cpp`) use
   `TimeObject::build_string`.
+- `src/boolean_methods.rs` implements NilClass, TrueClass, and FalseClass.
+  `nil.to_s`, `true.to_s`, and `false.to_s` each return one cached frozen
+  string held in a Rust static; `gc.cpp` marks them through
+  `nat_rust_boolean_string`.
 - `src/fiber_object.rs` implements Fiber's attributes: `Fiber.[]`/`[]=`
   (looking up the resuming chain), `storage`/`storage=` and the storage
   check `Fiber.new` uses, `Fiber.blocking`/`blocking?`, the scheduler

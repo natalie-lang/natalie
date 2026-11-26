@@ -3,11 +3,14 @@
 #include <stdexcept>
 
 #include "natalie.hpp"
+#include "natalie/llvm_runtime.hpp"
 #include "natalie/rust_runtime.hpp"
 
 extern "C" void GC_disable() {
     Natalie::Heap::the().gc_disable();
 }
+
+extern "C" uint64_t nat_rust_boolean_string(size_t) noexcept;
 
 namespace Natalie {
 
@@ -160,9 +163,10 @@ void Collection::gather_roots(void *worklist) {
 
     // We don't collect symbols, but they each can have associated objects we do collect.
     SymbolObject::visit_all_symbols(visitor);
-    NilMethods::visit_string(visitor);
-    TrueMethods::visit_string(visitor);
-    FalseMethods::visit_string(visitor);
+    for (size_t index = 0; index < 3; index++) {
+        if (auto bits = nat_rust_boolean_string(index))
+            visitor.visit(nat_llvm_unpack(bits));
+    }
 
     if (mark_profiler_event)
         mark_profiler_event->end_now();
