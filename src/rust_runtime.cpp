@@ -276,17 +276,6 @@ extern "C" Status nat_rust_env_errno(Env *env, std::exception_ptr *native_except
     return capture_status([&]() -> Status { env->raise_errno(); }, native_exception, payload);
 }
 
-extern "C" Status nat_rust_process_operation(Env *, uint8_t, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
-
-Status process_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return capture_status([&] {
-        args.ensure_argc_between(env, 1, 3);
-        auto operation = static_cast<uint8_t>(IntegerMethods::convert_to_nat_int_t(env, args[0]));
-        return nat_rust_process_operation(env, operation, nat_llvm_pack(args.at(1, Value::nil())), nat_llvm_pack(args.at(2, Value::nil())), native_exception, payload);
-    },
-        native_exception, payload);
-}
-
 extern "C" Status nat_rust_set_process_status(Env *env, int pid, int status, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return capture_status([&] {
         set_status_object(env, pid, status);

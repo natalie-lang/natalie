@@ -88,42 +88,38 @@ module Process
     end
   end
 
-  class << self
-    private :__process
-  end
-
-  def pid = __process(0)
-  def ppid = __process(1)
-  def uid = __process(2)
-  def euid = __process(3)
-  def gid = __process(4)
-  def egid = __process(5)
+  def pid = __rust_call__('nat_rust_process_pid')
+  def ppid = __rust_call__('nat_rust_process_parent_pid')
+  def uid = __rust_call__('nat_rust_process_uid')
+  def euid = __rust_call__('nat_rust_process_euid')
+  def gid = __rust_call__('nat_rust_process_gid')
+  def egid = __rust_call__('nat_rust_process_egid')
 
   def uid=(id)
-    __process(6, __user_id(id), -1)
+    __rust_call__('nat_rust_process_set_user_ids', id, -1)
     id
   end
 
   def euid=(id)
-    __process(6, -1, __user_id(id))
+    __rust_call__('nat_rust_process_set_user_ids', -1, id)
     id
   end
 
   def gid=(id)
-    __process(7, __group_id(id), -1)
+    __rust_call__('nat_rust_process_set_group_ids', id, -1)
     id
   end
 
   def egid=(id)
-    __process(7, -1, __group_id(id))
+    __rust_call__('nat_rust_process_set_group_ids', -1, id)
     id
   end
 
-  def getpgid(pid) = __process(10, pid)
-  def getpgrp = __process(11)
-  def setpgrp = __process(12)
-  def setsid = __process(13)
-  def getpriority(kind, id) = __process(14, kind, id)
+  def getpgid(pid) = __rust_call__('nat_rust_process_getpgid', pid)
+  def getpgrp = __rust_call__('nat_rust_process_getpgrp')
+  def setpgrp = __rust_call__('nat_rust_process_setpgrp')
+  def setsid = __rust_call__('nat_rust_process_setsid')
+  def getpriority(kind, id) = __rust_call__('nat_rust_process_getpriority', kind, id)
 
   def getrlimit(resource)
     name =
@@ -143,12 +139,12 @@ module Process
       resource = Process.const_get(constant) if Process.constants.include?(constant)
       raise ArgumentError, "invalid resource name: #{name}" unless resource.is_a?(Integer)
     end
-    __process(15, resource)
+    __rust_call__('nat_rust_process_getrlimit', resource)
   end
 
-  def getsid(pid = nil) = __process(16, pid.nil? ? 0 : pid)
-  def clock_gettime(clock) = __process(17, clock)
-  def groups = __process(18)
+  def getsid(pid = nil) = __rust_call__('nat_rust_process_getsid', pid.nil? ? 0 : pid)
+  def clock_gettime(clock) = __rust_call__('nat_rust_process_clock_gettime', clock)
+  def groups = __rust_call__('nat_rust_process_groups')
 
   def kill(signal, *pids)
     raise ArgumentError, "wrong number of arguments (given #{pids.size + 1}, expected 2+)" if pids.empty?
@@ -162,40 +158,34 @@ module Process
       else
         raise ArgumentError, "bad signal type #{signal.class}"
       end
-    own_pid = __process(0)
+    own_pid = __rust_call__('nat_rust_process_pid')
     signal_self = false
     pids.each do |pid|
-      pid = __process(25, pid)
+      pid = __rust_call__('nat_rust_process_to_integer', pid)
       if pid == own_pid && number != 0
         signal_self = true
       else
-        __process(19, number, pid)
+        __rust_call__('nat_rust_process_kill', number, pid)
       end
     end
     raise SignalException, signal if signal_self
     pids.size
   end
 
-  def maxgroups
-    @maxgroups ||= __process(20)
-  end
-
+  def maxgroups = __rust_call__('nat_rust_process_max_groups')
   def maxgroups=(count)
-    limit = __process(25, count)
-    raise ArgumentError, "maxgroups #{limit.inspect} should be positive" unless limit.positive?
-    @maxgroups = [limit, __process(20)].min
-    count
+    __rust_call__('nat_rust_process_set_max_groups', count)
   end
 
-  def times = Tms.new(*__process(21))
-  def wait(pid = -1, flags = nil) = __process(22, pid, flags)
+  def times = Tms.new(*__rust_call__('nat_rust_process_times'))
+  def wait(pid = -1, flags = nil) = __rust_call__('nat_rust_process_wait', pid, flags)
 
   def fork
-    pid = __process(23)
+    pid = __rust_call__('nat_rust_process_fork')
     return pid unless pid.zero?
     return nil unless block_given?
     yield
-    __process(24, 0)
+    __rust_call__('nat_rust_process_exit', 0)
   end
 
   module_function :pid,
@@ -223,20 +213,6 @@ module Process
                   :times,
                   :wait,
                   :fork
-
-  class << self
-    private
-
-    def __user_id(id)
-      return id unless id.is_a?(String)
-      __process(8, id) || raise(ArgumentError, "can't find user for #{id}")
-    end
-
-    def __group_id(id)
-      return id unless id.is_a?(String)
-      __process(9, id) || raise(ArgumentError, "can't find group for #{id}")
-    end
-  end
 
   module UID
     def self.eid = Process.euid

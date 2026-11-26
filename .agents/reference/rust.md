@@ -873,11 +873,12 @@ self-hosted compiler uses to call LLVM working.
   layout. It returns the errno as an Integer on failure, so `File.stat`,
   `File.lstat`, and the `File`/`FileTest` predicates in Ruby either raise
   `SystemCallError.exception(path, errno)` or treat it as missing.
-- `Process` is Ruby in `src/process.rb` over one private primitive,
-  `Process.__process(operation, a, b)`, implemented in `src/process_module.rs`
-  (ids, process groups, rlimits, clocks, kill, times, waitpid, fork). The
-  operation numbers must match `ProcessOperation`. `waitpid` sets `$?` through
-  the C++ `set_status_object`, since Ruby code can't assign `$?`.
+- `Process` is Ruby in `src/process.rb` over `__rust_call__` into
+  `src/process_module.rs` (`nat_rust_process_pid`, `set_user_ids`,
+  `getrlimit`, `kill`, `wait`, `fork`, and the rest). Rust resolves user and
+  group names for `uid=` and friends, and keeps the `maxgroups=` value, so no
+  helper methods or module instance variables are visible. `wait` sets `$?`
+  through the C++ `set_status_object`, since Ruby code can't assign `$?`.
   `Kernel#fork` and Kernel#` are Ruby too; backtick reads from `IO.popen`.
 - `src/process_module.rs` also implements `Kernel#spawn` and `Process.spawn`.
   It builds argv and envp in malloc buffers and calls `posix_spawnp`, using

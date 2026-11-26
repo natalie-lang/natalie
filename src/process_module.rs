@@ -1,11 +1,12 @@
 // Process primitives behind src/process.rb, plus Kernel#spawn.
 
 use crate::{
+    rust_call::rust_call,
     args::{nat_rust_argument_value, Args},
     array_object::ArrayHandle,
     array_packer::nat_rust_pack_argument_error,
     byte_buffer::Bytes,
-    read_outcome, read_value_outcome, responds_to, send_without_arguments,
+    read_outcome, read_value_outcome, responds_to, send_with_arguments, send_without_arguments,
     value::{coerce_value, ValueConversion},
     write_value_outcome, RubyResult, Status, Value,
 };
@@ -22,6 +23,7 @@ extern "C" {
     ) -> c_int;
     fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
     fn nat_rust_string_length(string: *mut c_void) -> usize;
+    fn nat_rust_value_is_string(value: Value) -> bool;
     fn nat_rust_collect_array_element(array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_raise_errno_code(env: *mut c_void, code: c_int, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
@@ -419,10 +421,7 @@ fn groups(env: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> 
     result
 }
 
-// Keep these tags in sync with src/process.rb.
-#[repr(u8)]
-#[allow(dead_code)] // The native binding selects the operation.
-pub(crate) enum ProcessOperation {
+enum ProcessOperation {
     Pid,
     ParentPid,
     UserId,
@@ -431,8 +430,6 @@ pub(crate) enum ProcessOperation {
     EffectiveGroupId,
     SetUserIds,
     SetGroupIds,
-    UserIdForName,
-    GroupIdForName,
     ProcessGroup,
     CurrentProcessGroup,
     ResetProcessGroup,
@@ -443,7 +440,8 @@ pub(crate) enum ProcessOperation {
     Clock,
     Groups,
     Kill,
-    GroupLimit,
+    MaxGroups,
+    SetMaxGroups,
     Times,
     Wait,
     Fork,
@@ -464,15 +462,15 @@ fn operate(
         GroupId => Ok(Value::from_fixnum(unsafe { getgid() } as i64)),
         EffectiveGroupId => Ok(Value::from_fixnum(unsafe { getegid() } as i64)),
         SetUserIds => {
-            let (real, effective) = (int(first)? as u32, int(second)? as u32);
+            let real = resolve_id(env, first, false, native_exception)?;
+            let effective = resolve_id(env, second, false, native_exception)?;
             checked(env, unsafe { setreuid(real, effective) }, native_exception)
         }
         SetGroupIds => {
-            let (real, effective) = (int(first)? as u32, int(second)? as u32);
+            let real = resolve_id(env, first, true, native_exception)?;
+            let effective = resolve_id(env, second, true, native_exception)?;
             checked(env, unsafe { setregid(real, effective) }, native_exception)
         }
-        UserIdForName => id_for_name(env, first, false, native_exception),
-        GroupIdForName => id_for_name(env, first, true, native_exception),
         ProcessGroup => {
             let pid = int(first)? as c_int;
             checked(env, unsafe { getpgid(pid) }, native_exception)
@@ -516,7 +514,21 @@ fn operate(
             let (signal, pid) = (int(first)? as c_int, int(second)? as c_int);
             checked(env, unsafe { kill(pid, signal) }, native_exception)
         }
-        GroupLimit => Ok(Value::from_fixnum(unsafe { sysconf(NGROUPS_MAX_NAME) } as i64)),
+        MaxGroups => Ok(Value::from_fixnum(max_groups())),
+        SetMaxGroups => {
+            let limit = coerce_value(env, first, ValueConversion::Integer, native_exception)?;
+            match limit.as_fixnum() {
+                Some(count) if count > 0 => {
+                    let ceiling = unsafe { sysconf(NGROUPS_MAX_NAME) } as i64;
+                    unsafe { core::ptr::addr_of_mut!(MAX_GROUPS).write(count.min(ceiling)) };
+                    Ok(first)
+                }
+                _ => {
+                    let inspected = send_with_arguments(env, limit, c"inspect", &[], native_exception)?;
+                    raise_message(env, c"maxgroups ", inspected, c" should be positive", native_exception)
+                }
+            }
+        }
         Times => {
             let empty = || ResourceUsage {
                 user_time: TimeValue::ZERO,
@@ -559,13 +571,60 @@ fn operate(
     }
 }
 
-/// # Safety
-///
-/// The environment and values are live. Both outcome slots are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_process_operation(
-    env: *mut c_void, operation: ProcessOperation, first: Value, second: Value, native_exception: *mut c_void,
-    payload: *mut u64,
-) -> Status {
-    unsafe { write_value_outcome(operate(env, operation, first, second, native_exception), payload) }
+// Process.maxgroups after Process.maxgroups=, or zero for the system limit.
+static mut MAX_GROUPS: i64 = 0;
+
+fn max_groups() -> i64 {
+    let stored = unsafe { core::ptr::addr_of!(MAX_GROUPS).read() };
+    if stored > 0 { stored } else { unsafe { sysconf(NGROUPS_MAX_NAME) as i64 } }
 }
+
+fn raise_message(
+    env: *mut c_void, prefix: &core::ffi::CStr, detail: Value, suffix: &core::ffi::CStr, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let message = crate::format_start(prefix, native_exception)?;
+    send_with_arguments(env, message, c"<<", &[detail], native_exception)?;
+    send_with_arguments(env, message, c"<<", &[crate::format_start(suffix, native_exception)?], native_exception)?;
+    let class = crate::top_level_constant(env, c"ArgumentError", native_exception)?;
+    let exception = send_with_arguments(env, class, c"new", &[message], native_exception)?;
+    unsafe { crate::env::raise_prepared(env, exception.to_bits(), native_exception) }
+}
+
+// A user or group id, looking a String up by name.
+fn resolve_id(env: *mut c_void, value: Value, group: bool, native_exception: *mut c_void) -> RubyResult<u32> {
+    if unsafe { nat_rust_value_is_string(value) } {
+        let id = id_for_name(env, value, group, native_exception)?;
+        if id.is_nil() {
+            let prefix = if group { c"can't find group for " } else { c"can't find user for " };
+            raise_message(env, prefix, value, c"", native_exception)?;
+        }
+        return Ok(id.as_fixnum().unwrap_or(0) as u32);
+    }
+    Ok(integer_argument(env, value, native_exception)? as u32)
+}
+
+rust_call!(nat_rust_process_pid, |env, _, args, ne| operate(env, ProcessOperation::Pid, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_process_parent_pid, |env, _, args, ne| operate(env, ProcessOperation::ParentPid, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_process_uid, |env, _, args, ne| operate(env, ProcessOperation::UserId, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_process_euid, |env, _, args, ne| operate(env, ProcessOperation::EffectiveUserId, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_process_gid, |env, _, args, ne| operate(env, ProcessOperation::GroupId, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_process_egid, |env, _, args, ne| operate(env, ProcessOperation::EffectiveGroupId, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_process_set_user_ids, |env, _, args, ne| operate(env, ProcessOperation::SetUserIds, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_process_set_group_ids, |env, _, args, ne| operate(env, ProcessOperation::SetGroupIds, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_process_getpgid, |env, _, args, ne| operate(env, ProcessOperation::ProcessGroup, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_process_getpgrp, |env, _, args, ne| operate(env, ProcessOperation::CurrentProcessGroup, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_process_setpgrp, |env, _, args, ne| operate(env, ProcessOperation::ResetProcessGroup, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_process_setsid, |env, _, args, ne| operate(env, ProcessOperation::NewSession, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_process_getpriority, |env, _, args, ne| operate(env, ProcessOperation::Priority, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_process_getrlimit, |env, _, args, ne| operate(env, ProcessOperation::ResourceLimits, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_process_getsid, |env, _, args, ne| operate(env, ProcessOperation::Session, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_process_clock_gettime, |env, _, args, ne| operate(env, ProcessOperation::Clock, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_process_groups, |env, _, args, ne| operate(env, ProcessOperation::Groups, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_process_kill, |env, _, args, ne| operate(env, ProcessOperation::Kill, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_process_max_groups, |env, _, args, ne| operate(env, ProcessOperation::MaxGroups, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_process_set_max_groups, |env, _, args, ne| operate(env, ProcessOperation::SetMaxGroups, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_process_times, |env, _, args, ne| operate(env, ProcessOperation::Times, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_process_wait, |env, _, args, ne| operate(env, ProcessOperation::Wait, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_process_fork, |env, _, args, ne| operate(env, ProcessOperation::Fork, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_process_exit, |env, _, args, ne| operate(env, ProcessOperation::Exit, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_process_to_integer, |env, _, args, ne| operate(env, ProcessOperation::ToInteger, args.get(0), args.get(1), ne));

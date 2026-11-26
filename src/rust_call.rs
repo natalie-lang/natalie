@@ -36,7 +36,7 @@ pub(crate) type CallBody = fn(*mut c_void, Value, CallArgs, *mut c_void) -> crat
 // environment, the caller's self, the arguments, and the native exception
 // slot.
 macro_rules! rust_call {
-    ($export:ident, $body:path) => {
+    ($export:ident, $body:expr) => {
         /// # Safety
         ///
         /// The environment and argument values are live, and both outcome
