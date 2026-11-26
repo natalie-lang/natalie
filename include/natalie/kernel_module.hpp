@@ -14,8 +14,6 @@ class KernelModule {
 public:
     // module functions
     static Value binding(Env *env);
-    static Value caller(Env *env, Optional<Value> start = {}, Optional<Value> length = {});
-    static Value caller_locations(Env *env, Optional<Value> start = {}, Optional<Value> length = {});
     static Rust::Status catch_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status respond_to_missing_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Rust::Status respond_to_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;

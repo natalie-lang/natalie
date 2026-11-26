@@ -47,14 +47,6 @@ Value KernelModule::binding(Env *env) {
     return new BindingObject { env };
 }
 
-Value KernelModule::caller(Env *env, Optional<Value> start_arg, Optional<Value> length) {
-    return env->backtrace()->caller(env, start_arg.value_or(Value::integer(1)), length.value_or(Value::nil()), false);
-}
-
-Value KernelModule::caller_locations(Env *env, Optional<Value> start_arg, Optional<Value> length) {
-    return env->backtrace()->caller(env, start_arg.value_or(Value::integer(1)), length.value_or(Value::nil()), true);
-}
-
 extern "C" Rust::Status nat_rust_kernel_catch(Env *, Block *, uint64_t tag, std::exception_ptr *, uint64_t *) noexcept;
 
 Rust::Status KernelModule::catch_checked(Env *env, Value, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {

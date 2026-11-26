@@ -122,19 +122,12 @@ ArrayObject *Backtrace::to_ruby_backtrace_locations_array() {
     return render(true, 0, nat_rust_backtrace_len(m_data));
 }
 
-Value Backtrace::caller(Env *env, Value start, Value length, bool locations) {
-    Backtrace *volatile owner = this;
-    CallerWindow window;
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_select_caller(m_data, env, nat_llvm_pack(start), nat_llvm_pack(length), &window, &native_exception, &payload);
-    if (!Rust::unwrap(status, payload, native_exception))
-        return Value::nil();
-    return owner->render(locations, window.start, window.count);
-}
-
 TM::String Backtrace::dbg_inspect(int indent) const {
     return TM::String::format("<Backtrace {h} size={}>", this, nat_rust_backtrace_len(m_data));
+}
+
+extern "C" const void *nat_rust_backtrace_data(Backtrace *backtrace) noexcept {
+    return backtrace->data();
 }
 
 }

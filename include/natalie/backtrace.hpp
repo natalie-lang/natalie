@@ -17,7 +17,6 @@ public:
     static Backtrace *capture(Env *);
     ArrayObject *to_ruby_array();
     ArrayObject *to_ruby_backtrace_locations_array();
-    Value caller(Env *, Value start, Value length, bool locations);
 
     TM::String dbg_inspect(int indent = 0) const override;
 
@@ -26,6 +25,9 @@ private:
 
     // Capacity and alignment are checked by BacktraceData in Rust.
     alignas(8) std::byte m_data[24];
+
+public:
+    const void *data() const { return m_data; }
 };
 
 }

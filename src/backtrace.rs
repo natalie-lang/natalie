@@ -284,3 +284,30 @@ pub(crate) unsafe extern "C" fn nat_rust_render_backtrace(
     }
     Status::Ok
 }
+
+extern "C" {
+    fn nat_rust_env_capture_backtrace(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_backtrace_data(backtrace: *mut c_void) -> *const c_void;
+}
+
+fn caller_frames(env: *mut c_void, args: &crate::rust_method::MethodArgs, locations: bool, ne: *mut c_void) -> crate::RubyResult<Value> {
+    let start = if args.len() > 0 { args.get(0) } else { Value::from_fixnum(1) };
+    let length = if args.len() > 1 { args.get(1) } else { Value::NIL };
+    let mut detail = 0;
+    let status = unsafe { nat_rust_env_capture_backtrace(env, ne, &mut detail) };
+    let backtrace = crate::read_outcome(status, detail)? as *mut c_void;
+    let data = unsafe { nat_rust_backtrace_data(backtrace) }.cast::<BacktraceData>();
+    let mut window = CallerWindow { start: 0, count: 0 };
+    let status = unsafe { nat_rust_select_caller(data, env, start, length, &mut window, ne, &mut detail) };
+    if crate::read_outcome(status, detail)? == 0 {
+        return Ok(Value::NIL);
+    }
+    let (_, result) = crate::array_object::ArrayHandle::create(window.count, ne)?;
+    let status = unsafe { nat_rust_render_backtrace(data, result.to_bits() as *mut c_void, locations, window.start, window.count, ne, &mut detail) };
+    crate::read_outcome(status, detail)?;
+    core::hint::black_box(backtrace);
+    Ok(result)
+}
+
+crate::rust_method::rust_method!(nat_rust_kernel_caller, |env, _, args, _, _, ne| caller_frames(env, &args, false, ne));
+crate::rust_method::rust_method!(nat_rust_kernel_caller_locations, |env, _, args, _, _, ne| caller_frames(env, &args, true, ne));
