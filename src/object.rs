@@ -395,6 +395,7 @@ pub(crate) enum BuiltinClass {
     Regexp,
     Io,
     Encoding,
+    Symbol,
 }
 
 // Every object's header follows the Cell fields; object.cpp checks the
@@ -1135,6 +1136,7 @@ unsafe extern "C" fn nat_rust_trace_object_payload(
         REGEXP => unsafe { crate::regexp_object::trace_payload(object, visitor, native_exception, payload) },
         IO | FILE => unsafe { crate::io_object::trace_payload(object, visitor, native_exception, payload) },
         EXCEPTION => unsafe { crate::exception_object::trace_payload(object, visitor, native_exception, payload) },
+        SYMBOL => unsafe { crate::symbol_object::trace_payload(object, visitor, native_exception, payload) },
         ARITHMETIC_SEQUENCE => unsafe { crate::arithmetic_sequence_object::trace_payload(object, visitor, native_exception, payload) },
         BINDING => unsafe { crate::env::trace_binding_payload(object, visitor, native_exception, payload) },
         _ => Status::Ok,

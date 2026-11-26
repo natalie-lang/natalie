@@ -25,8 +25,19 @@ enum class SymbolNameType : uint8_t {
     Invalid, // anything that can't be written as a bare symbol literal
 };
 
-extern "C" Rust::Status nat_rust_create_interned_symbol(const char *, size_t, EncodingObject *, SymbolNameType, const char **, std::exception_ptr *, uint64_t *) noexcept;
+// Mirrors SymbolData in src/symbol_object.rs. `name` has TM::String's
+// layout; Rust owns the bytes and never frees them.
+struct SymbolData {
+    String name;
+    StringObject *name_cache;
+    EncodingObject *encoding;
+    SymbolNameType name_type;
+};
 
+extern "C" SymbolData *nat_rust_symbol_data(const void *) noexcept;
+
+// A handle for Symbols, which src/symbol_object.rs allocates and lays out. It
+// has no fields of its own.
 class SymbolObject : public Object {
 public:
     static SymbolObject *intern(const char *, size_t, EncodingObject * = nullptr);
@@ -35,59 +46,34 @@ public:
     StringObject *to_s(Env *);
     SymbolObject *to_sym(Env *env) { return this; }
     StringObject *inspect(Env *);
-
     Value to_proc(Env *);
 
     using NameType = SymbolNameType;
-
-    NameType name_type() const { return m_type; }
-
-    bool is_local_name() const { return m_type == NameType::Local; }
-    bool is_constant_name() const { return m_type == NameType::Const; }
-    bool is_global_name() const { return m_type == NameType::Global; }
-    bool is_ivar_name() const { return m_type == NameType::IVar; }
-    bool is_cvar_name() const { return m_type == NameType::CVar; }
-    bool is_invalid_name() const { return m_type == NameType::Invalid; }
+    NameType name_type() const { return data()->name_type; }
+    bool is_local_name() const { return name_type() == NameType::Local; }
+    bool is_constant_name() const { return name_type() == NameType::Const; }
+    bool is_global_name() const { return name_type() == NameType::Global; }
+    bool is_ivar_name() const { return name_type() == NameType::IVar; }
+    bool is_cvar_name() const { return name_type() == NameType::CVar; }
+    bool is_invalid_name() const { return name_type() == NameType::Invalid; }
 
     Value name(Env *) const;
 
-    const String &string() const { return m_name; }
-    EncodingObject *encoding(Env *env) const { return m_encoding; }
+    const String &string() const { return data()->name; }
+    EncodingObject *encoding(Env *env) const { return data()->encoding; }
 
     String dbg_inspect(int indent = 0) const;
-
-    void visit_children(Visitor &visitor) const {
-        Object::visit_children(visitor);
-        visitor.visit(m_string);
-        visitor.visit(m_encoding);
-    }
 
     bool is_collectible() {
         return false;
     }
 
     static void visit_all_symbols(Visitor &);
-    StringObject **name_cache() const { return &m_string; }
 
 private:
-    friend Rust::Status nat_rust_create_interned_symbol(const char *, size_t, EncodingObject *, NameType, const char **, std::exception_ptr *, uint64_t *) noexcept;
+    SymbolObject() = delete;
 
-    SymbolObject(String name, EncodingObject *encoding, NameType type)
-        : Object { Object::Type::Symbol, GlobalEnv::the()->Symbol() }
-        , m_name { std::move(name) }
-        , m_encoding { encoding }
-        , m_type { type } {
-        // Bootstrap interns names before the encoding registry is populated.
-        if (m_encoding == nullptr) m_encoding = EncodingObject::default_internal();
-        if (m_encoding == nullptr) m_encoding = EncodingObject::default_external();
-        freeze();
-    }
-
-    const TM::String m_name {};
-
-    mutable StringObject *m_string = nullptr;
-    EncodingObject *m_encoding = nullptr;
-    const NameType m_type;
+    SymbolData *data() const { return nat_rust_symbol_data(this); }
 };
 
 [[nodiscard]] __attribute__((always_inline)) inline SymbolObject *operator""_s(const char *cstring, size_t length) {

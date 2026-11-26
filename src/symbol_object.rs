@@ -7,7 +7,7 @@ use crate::{
 };
 use core::ffi::{c_int, c_void};
 use core::mem::size_of;
-use core::ptr::{addr_of_mut, null, null_mut};
+use core::ptr::{addr_of_mut, null_mut};
 
 extern "C" {
     fn calloc(count: usize, size: usize) -> *mut c_void;
@@ -16,10 +16,98 @@ extern "C" {
     fn memcmp(left: *const c_void, right: *const c_void, len: usize) -> c_int;
     fn nat_rust_default_symbol_encoding(ascii: bool) -> *mut c_void;
     fn nat_rust_symbol_allows_non_ascii(encoding: *mut c_void) -> bool;
-    fn nat_rust_create_interned_symbol(
-        bytes: *const u8, len: usize, encoding: *mut c_void, name_type: NameType,
-        stored_bytes: *mut *const u8, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
+    fn malloc(size: usize) -> *mut c_void;
+    fn memcpy(destination: *mut c_void, source: *const c_void, len: usize) -> *mut c_void;
+    fn nat_rust_encoding_default(kind: u8) -> *mut c_void;
+}
+
+// A Symbol is an object header followed by this data. Rust lays the object
+// out itself; symbol_object.hpp mirrors it for the C++ handle class. The name
+// has TM::String's layout (bytes, length, capacity) so C++ can read it as a
+// `const String &`. Symbols are never collected, so nothing frees it.
+#[repr(C)]
+struct SymbolData {
+    name_bytes: *mut u8,
+    name_length: usize,
+    name_capacity: usize,
+    name_cache: *mut c_void,
+    encoding: *mut c_void,
+    name_type: NameType,
+}
+
+const SYMBOL_DATA_OFFSET: usize = 48;
+const SYMBOL_SIZE: usize = SYMBOL_DATA_OFFSET + size_of::<SymbolData>();
+// Keep in sync with EncodingDefault in encoding_object.cpp.
+const DEFAULT_EXTERNAL: u8 = 0;
+const DEFAULT_INTERNAL: u8 = 1;
+
+fn symbol_data(symbol: *const c_void) -> *mut SymbolData {
+    symbol.cast::<u8>().wrapping_add(SYMBOL_DATA_OFFSET).cast_mut().cast()
+}
+
+/// The data of a Symbol, for the C++ handle class.
+#[no_mangle]
+extern "C" fn nat_rust_symbol_data(symbol: *const c_void) -> *mut SymbolData {
+    symbol_data(symbol)
+}
+
+/// # Safety
+///
+/// `symbol` must be a live Symbol.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_symbol_bytes(symbol: *const c_void, length: *mut usize) -> *const u8 {
+    let data = unsafe { &*symbol_data(symbol) };
+    unsafe { length.write(data.name_length) };
+    data.name_bytes
+}
+
+fn needs_quotes(symbol: *const c_void) -> bool {
+    matches!(unsafe { &(*symbol_data(symbol)).name_type }, NameType::Invalid)
+}
+
+// Allocates a frozen Symbol holding a copy of the name. Bootstrap interns
+// names before the encoding registry is populated, so a null encoding falls
+// back to the default internal, then external, encoding.
+fn create_symbol(
+    bytes: *const u8, len: usize, mut encoding: *mut c_void, name_type: NameType, native_exception: *mut c_void,
+) -> RubyResult<*mut c_void> {
+    let name = unsafe { malloc(len.wrapping_add(1)) }.cast::<u8>();
+    if name.is_null() {
+        unsafe { abort() };
+    }
+    unsafe {
+        memcpy(name.cast(), bytes.cast(), len);
+        name.wrapping_add(len).write(0);
+    }
+    if encoding.is_null() {
+        encoding = unsafe { nat_rust_encoding_default(DEFAULT_INTERNAL) };
+    }
+    if encoding.is_null() {
+        encoding = unsafe { nat_rust_encoding_default(DEFAULT_EXTERNAL) };
+    }
+    let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Symbol) };
+    let cell = crate::object::allocate_object(klass, SYMBOL, SYMBOL_SIZE, native_exception)?;
+    unsafe {
+        symbol_data(cell.cast()).write(SymbolData {
+            name_bytes: name,
+            name_length: len,
+            name_capacity: len,
+            name_cache: null_mut(),
+            encoding,
+            name_type,
+        });
+        crate::object::nat_rust_freeze_object_data(crate::object::object_header(cell.cast()));
+    }
+    Ok(cell.cast())
+}
+
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let data = unsafe { &*symbol_data(object) };
+    let status = unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(data.name_cache as u64), native_exception, payload) };
+    if !matches!(status, Status::Ok) {
+        return status;
+    }
+    unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(data.encoding as u64), native_exception, payload) }
 }
 
 // Keep this C ABI enum in sync with SymbolNameType in symbol_object.hpp.
@@ -205,15 +293,8 @@ unsafe fn intern(
     let non_ascii = !ascii && unsafe { nat_rust_symbol_allows_non_ascii(encoding) };
     let name = unsafe { &*core::ptr::slice_from_raw_parts(bytes, len) };
     let name_type = classify_name(name, non_ascii);
-    let mut stored_bytes = null();
-    let mut result = 0;
-    let status = unsafe {
-        nat_rust_create_interned_symbol(
-            bytes, len, encoding, name_type, &mut stored_bytes, native_exception, &mut result,
-        )
-    };
-    let symbol = read_outcome(status, result)? as *mut c_void;
-    let key = SymbolKey { bytes: stored_bytes, ..key };
+    let symbol = create_symbol(bytes, len, encoding, name_type, native_exception)?;
+    let key = SymbolKey { bytes: unsafe { (*symbol_data(symbol)).name_bytes }, ..key };
     // The allocator can run the collector before returning the new cell.
     let existing = unsafe { (*table).find(key) };
     if !existing.is_null() {
@@ -292,8 +373,6 @@ enum SymbolString {
 }
 
 extern "C" {
-    fn nat_rust_symbol_bytes(symbol: *const c_void, length: *mut usize) -> *const u8;
-    fn nat_rust_symbol_needs_quotes(symbol: *const c_void) -> bool;
     fn nat_rust_create_symbol_string(
         symbol: *const c_void, kind: SymbolString, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -348,7 +427,7 @@ unsafe extern "C" fn nat_rust_symbol_inspect(
 ) -> Status {
     let outcome = (|| {
         let result = format_start(c":", native_exception)?;
-        if unsafe { nat_rust_symbol_needs_quotes(symbol) } {
+        if needs_quotes(symbol) {
             let source = create_string(symbol, SymbolString::QuoteSource, native_exception)?;
             let quoted = quote_string(env, source.to_bits() as *mut c_void, false, native_exception)?;
             format_append(result, quoted, c"", native_exception)?;
@@ -566,8 +645,8 @@ crate::rust_method::rust_method!(nat_rust_symbol_start_with_p, |env, symbol, arg
     })
 });
 
-extern "C" {
-    fn nat_rust_symbol_name_cache(symbol: Value) -> *mut *mut c_void;
+unsafe fn nat_rust_symbol_name_cache(symbol: Value) -> *mut *mut c_void {
+    unsafe { &raw mut (*symbol_data(symbol_pointer(symbol))).name_cache }
 }
 
 crate::rust_method::rust_method!(nat_rust_symbol_all_symbols, |_, _, _, _, _, ne| {

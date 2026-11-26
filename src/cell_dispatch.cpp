@@ -90,6 +90,7 @@ static bool has_rust_payload(const Cell *cell) {
     case ObjectType::Range:
     case ObjectType::Rational:
     case ObjectType::Regexp:
+    case ObjectType::Symbol:
     case ObjectType::ThreadBacktraceLocation:
     case ObjectType::ThreadGroup:
     case ObjectType::ThreadMutex:

@@ -16,16 +16,6 @@ extern "C" bool nat_rust_symbol_allows_non_ascii(EncodingObject *encoding) noexc
         && !encoding->is_dummy();
 }
 
-extern "C" Rust::Status nat_rust_create_interned_symbol(const char *bytes, size_t length, EncodingObject *encoding, SymbolNameType type, const char **stored_bytes, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        String name(bytes, length);
-        auto *symbol = new SymbolObject { std::move(name), encoding, type };
-        *stored_bytes = symbol->string().c_str();
-        return nat_llvm_pack(symbol);
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_intern_symbol(const char *, size_t, EncodingObject *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_all_symbols(std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_visit_symbols(Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
@@ -57,15 +47,6 @@ enum class SymbolString : uint8_t {
     Frozen,
     QuoteSource,
 };
-
-extern "C" const char *nat_rust_symbol_bytes(const SymbolObject *symbol, size_t *length) noexcept {
-    *length = symbol->string().size();
-    return symbol->string().c_str();
-}
-
-extern "C" bool nat_rust_symbol_needs_quotes(const SymbolObject *symbol) noexcept {
-    return symbol->is_invalid_name();
-}
 
 extern "C" Rust::Status nat_rust_create_symbol_string(const SymbolObject *symbol, SymbolString kind, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
@@ -101,7 +82,7 @@ StringObject *SymbolObject::inspect(Env *env) {
 }
 
 String SymbolObject::dbg_inspect(int indent) const {
-    return String::format("<SymbolObject {h} name=\"{}\">", this, m_name);
+    return String::format("<SymbolObject {h} name=\"{}\">", this, string());
 }
 
 extern "C" Rust::Status nat_rust_symbol_to_proc(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
@@ -140,12 +121,8 @@ Value SymbolObject::name(Env *) const {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     std::exception_ptr native_exception;
     uint64_t payload = 0;
-    auto status = nat_rust_symbol_name(this, &m_string, &native_exception, &payload);
+    auto status = nat_rust_symbol_name(this, &data()->name_cache, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-extern "C" StringObject **nat_rust_symbol_name_cache(const SymbolObject *symbol) noexcept {
-    return symbol->name_cache();
 }
 
 }
