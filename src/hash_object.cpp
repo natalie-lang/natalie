@@ -107,10 +107,6 @@ bool HashObject::is_large() {
     return nat_rust_hash_table_capacity(m_table.data) >= 100;
 }
 
-bool HashObject::is_ruby2_keywords_hash(Env *env, Value hash) {
-    return hash.as_hash_or_raise(env)->m_is_ruby2_keywords_hash;
-}
-
 Value HashObject::ruby2_keywords_hash(Env *env, Value hash) {
     auto result = hash.as_hash_or_raise(env)->duplicate(env).as_hash();
     result->m_is_ruby2_keywords_hash = true;
@@ -312,43 +308,6 @@ extern "C" Rust::Status nat_rust_hash_invalid_pair_size(Env *env, size_t size, s
 }
 
 // Hash[]
-Value HashObject::square_new(Env *env, ClassObject *klass, Args &&args) {
-    if (args.size() == 1) {
-        Value value = args[0];
-        if (!value.is_hash() && value.respond_to(env, "to_hash"_s))
-            value = value.to_hash(env);
-        if (value.is_hash()) {
-            auto hash = HashObject::create(env, *value.as_hash());
-            nat_rust_hash_set_default(hash->m_default, NIL_VALUE);
-            if (hash->is_comparing_by_identity())
-                hash->rebuild(env, false);
-            hash->set_klass(klass);
-            return hash;
-        }
-
-        if (!value.is_array() && value.respond_to(env, "to_ary"_s))
-            value = value.to_ary(env);
-        if (value.is_array()) {
-            auto *hash = HashObject::create(klass);
-            // Keep the coerced Array on the native stack across key callbacks.
-            auto rows = nat_llvm_pack(value);
-            std::exception_ptr native_exception;
-            uint64_t payload;
-            auto status = nat_rust_hash_construct_pairs(env, hash, &rows, &native_exception, &payload);
-            Rust::unwrap(status, payload, native_exception);
-            return hash;
-        }
-    }
-    if (args.size() % 2 != 0)
-        env->raise("ArgumentError", "odd number of arguments for Hash");
-    auto *hash = HashObject::create(klass);
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_hash_construct_args(env, hash, &args, args.size(), &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    return hash;
-}
-
 extern "C" Rust::Status nat_rust_hash_inspect(Env *, const HashIterationHandle *, const RecursionFrame **, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_hash_render_inspection(Env *env, uint64_t bits, bool key, bool *label, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -689,6 +648,19 @@ extern "C" Rust::Status nat_rust_hash_new_with_identity(bool compare_by_identity
 
 extern "C" void nat_rust_hash_set_identity(HashObject *hash, bool compare_by_identity) noexcept {
     HashTableHandle::set_comparing_by_identity(hash, compare_by_identity);
+}
+
+extern "C" Rust::Status nat_rust_hash_new_of_class(ClassObject *klass, bool compare_by_identity, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto *result = HashObject::create(klass);
+        HashTableHandle::set_comparing_by_identity(result, compare_by_identity);
+        return nat_llvm_pack(result);
+    },
+        native_exception, payload);
+}
+
+extern "C" bool *nat_rust_hash_ruby2_keywords_flag(HashObject *hash) noexcept {
+    return hash->ruby2_keywords_flag();
 }
 
 }

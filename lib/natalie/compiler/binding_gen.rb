@@ -740,9 +740,9 @@ gen.rust_binding('GC', 'dump', 'nat_rust_gc_dump', argc: 0, ruby_method_type: :c
 gen.rust_binding('GC', 'print_stats', 'nat_rust_gc_print_stats', argc: 0, ruby_method_type: :class)
 gen.rust_binding('GC', 'start', 'nat_rust_gc_start_method', argc: :any, ruby_method_type: :class)
 
-gen.static_binding_as_class_method('Hash', '[]', 'HashObject', 'square_new', argc: :any, pass_env: true, pass_block: false, pass_klass: true, return_type: :Value)
-gen.static_binding_as_class_method('Hash', 'ruby2_keywords_hash?', 'HashObject', 'is_ruby2_keywords_hash', argc: 1, pass_env: true, pass_block: false, return_type: :bool)
-gen.static_binding_as_class_method('Hash', 'ruby2_keywords_hash', 'HashObject', 'ruby2_keywords_hash', argc: 1, pass_env: true, pass_block: false, return_type: :Value)
+gen.rust_binding('Hash', '[]', 'nat_rust_hash_square_new', argc: :any, ruby_method_type: :class)
+gen.rust_binding('Hash', 'ruby2_keywords_hash?', 'nat_rust_hash_ruby2_keywords_hash_p', argc: 1, ruby_method_type: :class)
+gen.rust_binding('Hash', 'ruby2_keywords_hash', 'nat_rust_hash_ruby2_keywords_hash', argc: 1, ruby_method_type: :class)
 gen.rust_binding('Hash', '==', 'nat_rust_hash_eq', argc: 1)
 gen.rust_binding('Hash', '>=', 'nat_rust_hash_gte', argc: 1)
 gen.rust_binding('Hash', '>', 'nat_rust_hash_gt', argc: 1)

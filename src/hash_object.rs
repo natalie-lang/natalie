@@ -2132,3 +2132,65 @@ crate::rust_method::rust_method!(nat_rust_hash_initialize, |env, h, args, keywor
     }
     Ok(h)
 });
+
+extern "C" {
+    fn nat_rust_hash_new_of_class(class: Value, compare_by_identity: bool, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_hash_ruby2_keywords_flag(hash: Value) -> *mut bool;
+}
+
+fn hash_argument(env: *mut c_void, value: Value, ne: *mut c_void) -> RubyResult<Value> {
+    if unsafe { crate::object::nat_rust_value_type(value) } == crate::object::HASH {
+        return Ok(value);
+    }
+    let message = crate::format_start(c"", ne)?;
+    let class = crate::send_with_arguments(env, value, c"class", &[], ne)?;
+    crate::send_with_arguments(env, message, c"<<", &[crate::send_with_arguments(env, class, c"inspect", &[], ne)?], ne)?;
+    crate::send_with_arguments(env, message, c"<<", &[crate::format_start(c" can't be coerced into Hash", ne)?], ne)?;
+    let error = crate::top_level_constant(env, c"TypeError", ne)?;
+    let exception = crate::send_with_arguments(env, error, c"new", &[message], ne)?;
+    unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) }
+}
+
+crate::rust_method::rust_method!(nat_rust_hash_square_new, |env, class, args, _, _, ne| {
+    use crate::object::{nat_rust_value_type, ARRAY, HASH};
+    if args.len() == 1 {
+        let mut value = args.get(0);
+        if unsafe { nat_rust_value_type(value) } != HASH && crate::responds_to(env, value, c"to_hash", ne)? {
+            value = crate::value::coerce_value(env, value, crate::value::ValueConversion::Hash, ne)?;
+        }
+        if unsafe { nat_rust_value_type(value) } == HASH {
+            let identity = compares_by_identity(value);
+            let result = hash_outcome(|p| unsafe { nat_rust_hash_new_of_class(class, identity, ne, p) })?;
+            copy_entries(env, value, result, false, ne)?;
+            if identity {
+                rebuild_hash(env, result, false, ne)?;
+            }
+            return Ok(result);
+        }
+        if unsafe { nat_rust_value_type(value) } != ARRAY && crate::responds_to(env, value, c"to_ary", ne)? {
+            value = crate::value::coerce_value(env, value, crate::value::ValueConversion::Array, ne)?;
+        }
+        if unsafe { nat_rust_value_type(value) } == ARRAY {
+            let result = hash_outcome(|p| unsafe { nat_rust_hash_new_of_class(class, false, ne, p) })?;
+            let rows = value;
+            hash_outcome(|p| unsafe { nat_rust_hash_construct_pairs(env, hash_pointer(result), &rows, ne, p) })?;
+            return Ok(result);
+        }
+    }
+    if args.len() % 2 != 0 {
+        return crate::integer_methods::integer_error(env, c"ArgumentError", c"odd number of arguments for Hash", ne);
+    }
+    let result = hash_outcome(|p| unsafe { nat_rust_hash_new_of_class(class, false, ne, p) })?;
+    hash_outcome(|p| unsafe { nat_rust_hash_construct_args(env, hash_pointer(result), args.frame(), args.len(), ne, p) })?;
+    Ok(result)
+});
+crate::rust_method::rust_method!(nat_rust_hash_ruby2_keywords_hash_p, |env, _, args, _, _, ne| {
+    let hash = hash_argument(env, args.get(0), ne)?;
+    Ok(Value::from_bool(unsafe { nat_rust_hash_ruby2_keywords_flag(hash).read() }))
+});
+crate::rust_method::rust_method!(nat_rust_hash_ruby2_keywords_hash, |env, _, args, _, _, ne| {
+    let hash = hash_argument(env, args.get(0), ne)?;
+    let copy = unsafe { crate::object::duplicate_value(env, hash, ne) }?;
+    unsafe { nat_rust_hash_ruby2_keywords_flag(copy).write(true) };
+    Ok(copy)
+});
