@@ -667,6 +667,8 @@ pub fn implicit_conversion_error(env: *mut c_void, value: Value, expected: &CStr
 // The surface Rust extensions (`require 'name.rs'`) compile against through
 // `--extern natalie_runtime`.
 pub mod ext {
+    use core::ffi::{c_char, c_void};
+
     pub use crate::integer_methods::{box_integer_magnitude, integer_error};
     pub use crate::rust_call::{CallArgs, CallBody};
     pub use crate::string_object::string_from_bytes;
@@ -675,4 +677,46 @@ pub mod ext {
         format_start, implicit_conversion_error, read_value_outcome, send_with_arguments, top_level_constant,
         write_value_outcome, RubyExit, RubyResult, Status,
     };
+
+    extern "C" {
+        fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
+        fn nat_rust_string_length(string: *mut c_void) -> usize;
+        fn nat_rust_undump_utf8_encoding() -> *mut c_void;
+        fn strlen(text: *const c_char) -> usize;
+    }
+
+    /// The bytes of a String value, which stay valid until the string changes.
+    pub fn string_bytes(string: Value) -> (*const u8, usize) {
+        let pointer = string.to_bits() as *mut c_void;
+        unsafe { (nat_rust_string_bytes(pointer), nat_rust_string_length(pointer)) }
+    }
+
+    /// A new UTF-8 String copied from a NUL-terminated C string.
+    pub fn string_from_c_str(text: *const c_char, native_exception: *mut c_void) -> RubyResult<Value> {
+        let length = if text.is_null() { 0 } else { unsafe { strlen(text) } };
+        let bytes = if text.is_null() { b"".as_ptr() } else { text.cast::<u8>() };
+        string_from_bytes(bytes, length, unsafe { nat_rust_undump_utf8_encoding() }, native_exception)
+    }
+
+    /// Converts a value with Ruby's implicit Integer conversion (`to_int`),
+    /// raising TypeError or RangeError like a native integer argument.
+    pub fn integer_argument(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<i64> {
+        let integer = crate::value::coerce_value(env, value, crate::value::ValueConversion::Integer, native_exception)?;
+        match integer.as_fixnum() {
+            Some(number) => Ok(number),
+            None => integer_error(env, c"RangeError", c"bignum too big to convert into 'long'", native_exception),
+        }
+    }
+
+    /// A new Array holding the given values.
+    pub fn new_array(values: &[Value], native_exception: *mut c_void) -> RubyResult<Value> {
+        let (handle, array) = crate::array_object::ArrayHandle::create(values.len(), native_exception)?;
+        let _lock = crate::gc::GcLock::new();
+        let mut index = 0;
+        while let Some(&value) = values.get(index) {
+            unsafe { handle.push_locked(value) };
+            index = index.wrapping_add(1);
+        }
+        Ok(array)
+    }
 }

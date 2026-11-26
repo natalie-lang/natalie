@@ -268,7 +268,7 @@ when the whole method moves to Rust.
 `require 'name.rs'` (or `require_relative`) compiles a Rust extension and
 links it into the program. The extension exports `rust_call!` functions,
 and the Ruby side calls them with `__rust_call__`; there's no init function.
-See `test/support/rust_extension/greeter.rs`.
+See `test/support/rust_extension/greeter.rs` and `lib/syslog.rs`.
 
 - The macro expander records the file in `required_rust_files` (required
   once per program, like `.cpp` files).
@@ -289,8 +289,7 @@ Only programs linked by `compile_to_binary` link extensions so far; shared
 objects and relocatable output don't yet.
 
 The current `.cpp` extensions are `lib/ffi.cpp`,
-`linenoise.cpp`, `openssl.cpp`, `socket.cpp`,
-`syslog.cpp`, `yaml.cpp`, and `zlib.cpp`. Move
+`linenoise.cpp`, `openssl.cpp`, `socket.cpp`, `yaml.cpp`, and `zlib.cpp`. Move
 each to a `.rs` extension, or into the runtime itself when it's core
 behavior. `ffi.cpp` has to keep the FFI path the
 self-hosted compiler uses to call LLVM working.
