@@ -1982,3 +1982,20 @@ crate::rust_method::rust_method!(nat_rust_module_include_p, |env, m, args, _, _,
     let next = unsafe { nat_rust_module_chain_next(ancestry) };
     Ok(Value::from_bool(sought.to_bits() != m.to_bits() && unsafe { nat_rust_ancestors_include(next, module_pointer(sought)) }))
 });
+
+extern "C" {
+    fn nat_rust_module_inspect_string(module: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_module_name_string(module: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+}
+
+crate::rust_method::rust_method!(nat_rust_module_name, |_, m, _, _, _, ne| {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_module_name_string(m, ne, &mut detail) };
+    crate::read_value_outcome(status, detail)
+});
+crate::rust_method::rust_method!(nat_rust_module_to_s, |_, m, _, _, _, ne| {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_module_inspect_string(m, ne, &mut detail) };
+    crate::read_value_outcome(status, detail)
+});
+crate::rust_method::rust_method!(nat_rust_module_mixin_notification, |_, _, _, _, _, _| Ok(Value::NIL));

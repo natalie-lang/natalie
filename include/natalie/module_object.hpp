@@ -80,7 +80,6 @@ public:
 
     Value append_features(Env *, Value);
     Value prepend_features(Env *, Value);
-    Value mixin_notification(Value) { return Value::nil(); }
     Value extend_object(Env *, Value);
 
     Rust::Status register_autoload_checked(Env *, SymbolObject *, Block *, StringObject *, std::exception_ptr *, uint64_t *) noexcept;
@@ -184,8 +183,6 @@ public:
     bool is_method_defined(Env *, Value);
 
     String inspect_module() const;
-    Value inspect(Env *) const;
-    Value name(Env *) const;
     virtual String backtrace_name() const;
 
     Value module_eval(Env *, Block *);

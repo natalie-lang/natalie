@@ -1086,15 +1086,6 @@ String ModuleObject::inspect_module() const {
     return format_module_name(this, true).value();
 }
 
-Value ModuleObject::inspect(Env *env) const {
-    return StringObject::create(inspect_module());
-}
-
-Value ModuleObject::name(Env *env) const {
-    auto result = format_module_name(this, false);
-    return result ? Value(StringObject::create(std::move(result.value()))) : Value::nil();
-}
-
 String ModuleObject::backtrace_name() const {
     auto local_name = name();
     if (!local_name)
@@ -1558,6 +1549,14 @@ void ModuleObject::visit_children(Visitor &visitor) const {
 
 extern "C" Rust::Status nat_rust_module_inspect_string(ModuleObject *module, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] { return nat_llvm_pack(StringObject::create(module->inspect_module())); }, native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_module_name_string(ModuleObject *module, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] {
+        auto result = format_module_name(module, false);
+        return nat_llvm_pack(result ? Value(StringObject::create(std::move(result.value()))) : Value::nil());
+    },
+        native_exception, payload);
 }
 
 }
