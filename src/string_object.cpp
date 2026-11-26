@@ -387,27 +387,11 @@ extern "C" Rust::Status nat_rust_check_search_regexp(Env *env, const StringObjec
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_initialize_string(Env *, StringObject *, uint64_t, bool, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_replace_string(Env *, StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_resolve_string_encoding(Env *env, uint64_t encoding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         return reinterpret_cast<uintptr_t>(EncodingObject::find_encoding(env, nat_llvm_unpack(encoding)));
-    },
-        native_exception, payload);
-}
-
-Rust::Status StringObject::initialize_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 0, 1, true);
-        auto *encoding_key = "encoding"_s;
-        auto *capacity_key = "capacity"_s;
-        args.check_keyword_args(env, {}, { encoding_key, capacity_key }, Args::KeywordRestType::None);
-        auto encoding = args.keyword_arg(env, encoding_key);
-        auto capacity = args.keyword_arg(env, capacity_key);
-        bool has_source = args.size(false) == 1;
-        auto source = has_source ? args[0] : Value::nil();
-        return nat_rust_initialize_string(env, self.as_string(), nat_llvm_pack(source), has_source, nat_llvm_pack(encoding), nat_llvm_pack(capacity), native_exception, payload);
     },
         native_exception, payload);
 }

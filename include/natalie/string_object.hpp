@@ -280,8 +280,6 @@ public:
         m_string.truncate(length);
     }
 
-    static Rust::Status initialize_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-
     bool eql(Value) const;
 
     StringObject *to_s();

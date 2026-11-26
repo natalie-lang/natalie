@@ -6138,3 +6138,14 @@ crate::rust_method::rust_method!(nat_rust_string_unpack1, |env, s, args, keyword
 crate::rust_method::rust_method!(nat_rust_string_valid_encoding_p, |_, s, _, _, _, _| {
     Ok(Value::from_bool(unsafe { nat_rust_string_encoding_validity(string_pointer(s), nat_rust_string_validity_cache(s)) }))
 });
+
+crate::rust_method::rust_method!(nat_rust_string_inspect_method, |env, s, _, _, _, ne| {
+    string_outcome(|p| unsafe { nat_rust_quote_string(env, string_pointer(s), false, ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_string_initialize_method, |env, s, args, keywords, _, ne| {
+    let has_source = args.len() == 1;
+    let source = if has_source { args.get(0) } else { Value::NIL };
+    let encoding = keywords.get(0).unwrap_or(Value::NIL);
+    let capacity = keywords.get(1).unwrap_or(Value::NIL);
+    string_outcome(|p| unsafe { nat_rust_initialize_string(env, string_pointer(s), source, has_source, encoding, capacity, ne, p) })
+});
