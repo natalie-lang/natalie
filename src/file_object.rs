@@ -219,3 +219,155 @@ pub(crate) unsafe extern "C" fn nat_rust_file_stat(
     let result = if descriptor { stat_descriptor(target, native_exception) } else { stat_path(target, follow, native_exception) };
     unsafe { write_value_outcome(result, payload) }
 }
+
+#[cfg(target_os = "macos")]
+type Mode = u16;
+#[cfg(not(target_os = "macos"))]
+type Mode = u32;
+#[cfg(target_os = "macos")]
+const AT_FDCWD: core::ffi::c_int = -2;
+#[cfg(not(target_os = "macos"))]
+const AT_FDCWD: core::ffi::c_int = -100;
+#[cfg(target_os = "macos")]
+const AT_EACCESS: core::ffi::c_int = 0x10;
+#[cfg(not(target_os = "macos"))]
+const AT_EACCESS: core::ffi::c_int = 0x200;
+
+#[repr(C)]
+struct TimeValue {
+    seconds: i64,
+    microseconds: core::ffi::c_long,
+}
+
+extern "C" {
+    fn faccessat(directory: core::ffi::c_int, path: *const c_char, mode: core::ffi::c_int, flags: core::ffi::c_int) -> core::ffi::c_int;
+    fn symlink(from: *const c_char, to: *const c_char) -> core::ffi::c_int;
+    fn rename(from: *const c_char, to: *const c_char) -> core::ffi::c_int;
+    fn link(from: *const c_char, to: *const c_char) -> core::ffi::c_int;
+    fn mkfifo(path: *const c_char, mode: Mode) -> core::ffi::c_int;
+    fn chmod(path: *const c_char, mode: Mode) -> core::ffi::c_int;
+    fn fchmod(fd: core::ffi::c_int, mode: Mode) -> core::ffi::c_int;
+    fn chown(path: *const c_char, uid: u32, gid: u32) -> core::ffi::c_int;
+    fn fchown(fd: core::ffi::c_int, uid: u32, gid: u32) -> core::ffi::c_int;
+    fn umask(mask: Mode) -> Mode;
+    fn readlink(path: *const c_char, buffer: *mut c_char, size: usize) -> isize;
+    fn realpath(path: *const c_char, resolved: *mut c_char) -> *mut c_char;
+    fn truncate(path: *const c_char, length: i64) -> core::ffi::c_int;
+    fn ftruncate(fd: core::ffi::c_int, length: i64) -> core::ffi::c_int;
+    fn unlink(path: *const c_char) -> core::ffi::c_int;
+    fn flock(fd: core::ffi::c_int, operation: core::ffi::c_int) -> core::ffi::c_int;
+    fn utimes(path: *const c_char, times: *const TimeValue) -> core::ffi::c_int;
+    fn lutimes(path: *const c_char, times: *const TimeValue) -> core::ffi::c_int;
+    fn free(address: *mut c_void);
+}
+
+// A NUL-terminated copy of a String argument.
+fn c_path(env: *mut c_void, path: Value, native_exception: *mut c_void) -> RubyResult<Bytes> {
+    let (bytes, length) = bytes_of(path.to_bits() as *mut c_void);
+    let mut copy = Bytes::new();
+    let mut index = 0;
+    while index < length {
+        let byte = at(bytes, index);
+        if byte == 0 {
+            pack_argument_error(env, b"string contains null byte", native_exception)?;
+        }
+        copy.push(byte);
+        index = index.wrapping_add(1);
+    }
+    copy.push(0);
+    Ok(copy)
+}
+
+fn errno_value() -> Value {
+    Value::from_fixnum(unsafe { errno_location().read() } as i64)
+}
+
+fn outcome(result: core::ffi::c_int) -> Value {
+    if result < 0 { errno_value() } else { Value::NIL }
+}
+
+fn integer(value: Value) -> i64 {
+    value.as_fixnum().unwrap_or(0)
+}
+
+const LINK_LIMIT: usize = 4096;
+
+unsafe fn file_operation(env: *mut c_void, args: *const c_void, native_exception: *mut c_void) -> RubyResult<Value> {
+    use crate::args::{nat_rust_argument_value, Args};
+    let argument = |index: usize| unsafe {
+        if index < Args::count(args) { nat_rust_argument_value(args, index) } else { Value::NIL }
+    };
+    let path = |index: usize| c_path(env, argument(index), native_exception);
+    let fd = |index: usize| integer(argument(index)) as core::ffi::c_int;
+    let result = match integer(argument(0)) {
+        0 => {
+            let file = path(1)?;
+            let flags = if argument(3).is_truthy() { AT_EACCESS } else { 0 };
+            let mode = integer(argument(2)) as core::ffi::c_int;
+            Value::from_bool(unsafe { faccessat(AT_FDCWD, file.data.cast(), mode, flags) } == 0)
+        }
+        1 => outcome(unsafe { symlink(path(1)?.data.cast(), path(2)?.data.cast()) }),
+        2 => outcome(unsafe { rename(path(1)?.data.cast(), path(2)?.data.cast()) }),
+        3 => outcome(unsafe { link(path(1)?.data.cast(), path(2)?.data.cast()) }),
+        4 => outcome(unsafe { mkfifo(path(1)?.data.cast(), integer(argument(2)) as Mode) }),
+        5 => outcome(unsafe { chmod(path(1)?.data.cast(), integer(argument(2)) as Mode) }),
+        6 => outcome(unsafe { fchmod(fd(1), integer(argument(2)) as Mode) }),
+        7 => outcome(unsafe { chown(path(1)?.data.cast(), integer(argument(2)) as u32, integer(argument(3)) as u32) }),
+        8 => outcome(unsafe { fchown(fd(1), integer(argument(2)) as u32, integer(argument(3)) as u32) }),
+        9 => Value::from_fixnum(unsafe { umask(integer(argument(1)) as Mode) } as i64),
+        10 => {
+            let file = path(1)?;
+            let mut buffer = [0 as c_char; LINK_LIMIT];
+            let size = unsafe { readlink(file.data.cast(), buffer.as_mut_ptr(), LINK_LIMIT) };
+            if size < 0 {
+                errno_value()
+            } else {
+                crate::string_object::string_from_bytes(
+                    buffer.as_ptr().cast(), size as usize, crate::string_object::utf8_encoding(), native_exception,
+                )?
+            }
+        }
+        11 => {
+            let file = path(1)?;
+            let resolved = unsafe { realpath(file.data.cast(), core::ptr::null_mut()) };
+            if resolved.is_null() {
+                errno_value()
+            } else {
+                let length = unsafe { strlen(resolved) };
+                let string = crate::string_object::string_from_bytes(
+                    resolved.cast(), length, crate::string_object::utf8_encoding(), native_exception,
+                );
+                unsafe { free(resolved.cast()) };
+                string?
+            }
+        }
+        12 => outcome(unsafe { truncate(path(1)?.data.cast(), integer(argument(2))) }),
+        13 => outcome(unsafe { ftruncate(fd(1), integer(argument(2))) }),
+        14 => outcome(unsafe { unlink(path(1)?.data.cast()) }),
+        15 => outcome(unsafe { flock(fd(1), integer(argument(2)) as core::ffi::c_int) }),
+        16 => {
+            let file = path(1)?;
+            let times = [
+                TimeValue { seconds: integer(argument(2)), microseconds: integer(argument(3)) as core::ffi::c_long },
+                TimeValue { seconds: integer(argument(4)), microseconds: integer(argument(5)) as core::ffi::c_long },
+            ];
+            let result = unsafe {
+                if argument(6).is_truthy() { utimes(file.data.cast(), times.as_ptr()) } else { lutimes(file.data.cast(), times.as_ptr()) }
+            };
+            outcome(result)
+        }
+        _ => Value::NIL,
+    };
+    Ok(result)
+}
+
+/// # Safety
+///
+/// The environment and native argument frame are live, and Ruby has already
+/// converted every argument. Both outcome slots are writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_file_operation(
+    env: *mut c_void, args: *const c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_value_outcome(file_operation(env, args, native_exception), payload) }
+}

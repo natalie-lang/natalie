@@ -737,6 +737,14 @@ boundary.
 - `src/ioutil.rs` parses IO mode strings such as `"r+b:UTF-8:EUC-JP"` into
   open flags, binary or text mode, and the byte ranges of the encoding
   names. The bridge looks up the encodings and raises for invalid modes.
+- The `File` path syscalls (`access` checks, links, `rename`, `mkfifo`,
+  `chmod`/`chown` and their descriptor forms, `umask`, `readlink`,
+  `realpath`, `truncate`, `unlink`, `flock`, `utime`, `lutime`) are Ruby in
+  `src/file.rb` over `File.__file(operation, ...)` in `src/file_object.rs`.
+  Ruby converts every argument first. Operations return nil, or the errno
+  as an Integer for Ruby to raise. `readable?`, `writable?`, and
+  `executable?` check the effective ids with `faccessat(AT_EACCESS)`; the
+  `_real?` forms check the real ids.
 - `Dir` is Ruby in `src/dir.rb` over `Dir.__dir`/`Dir#__dir`, implemented in
   `src/dir_object.rs` with `opendir`/`readdir` and friends. The C++
   `DirObject` only stores the `DIR *`, path, and encoding for the collector

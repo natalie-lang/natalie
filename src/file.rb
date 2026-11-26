@@ -226,9 +226,148 @@ class File
     !stat1.nil? && !stat2.nil? && stat1.dev == stat2.dev && stat1.ino == stat2.ino
   end
 
+  def self.path(path) = __path(path)
+  def self.absolute_path?(path) = __path(path).start_with?('/')
+  def self.readable?(path) = __file(0, __path(path), 4, true)
+  def self.readable_real?(path) = __file(0, __path(path), 4, false)
+  def self.writable?(path) = __file(0, __path(path), 2, true)
+  def self.writable_real?(path) = __file(0, __path(path), 2, false)
+  def self.executable?(path) = __file(0, __path(path), 1, true)
+  def self.executable_real?(path) = __file(0, __path(path), 1, false)
+
+  def self.symlink(from, to)
+    __checked(__file(1, __path(from), __path(to)))
+    0
+  end
+
+  def self.rename(from, to)
+    __checked(__file(2, __path(from), __path(to)))
+    0
+  end
+
+  def self.link(from, to)
+    __checked(__file(3, __path(from), __path(to)))
+    0
+  end
+
+  def self.mkfifo(path, mode = 0o666)
+    raise TypeError, "no implicit conversion of #{mode.class} into Integer" unless mode.is_a?(Integer)
+    __checked(__file(4, __path(path), mode))
+    0
+  end
+
+  def self.chmod(mode, *paths)
+    mode = __int(mode)
+    paths.each { |path| __checked(__file(5, __path(path), mode)) }
+    paths.size
+  end
+
+  def self.chown(uid, gid, *paths)
+    uid = __owner_id(uid)
+    gid = __owner_id(gid)
+    paths.each { |path| __checked(__file(7, __path(path), uid, gid)) }
+    paths.size
+  end
+
+  def self.umask(*args)
+    raise ArgumentError, "wrong number of arguments (given #{args.size}, expected 0..1)" if args.size > 1
+    return __file(9, __int(args.first)) unless args.empty?
+    mask = __file(9, 0)
+    __file(9, mask)
+    mask
+  end
+
+  def self.readlink(path) = __checked(__file(10, __path(path)))
+
+  def self.realpath(path, dir = nil)
+    path = __path(path)
+    path = "#{__path(dir)}/#{path}" unless dir.nil?
+    __checked(__file(11, path))
+  end
+
+  def self.realdirpath(path, dir = nil) = realpath(path, dir)
+
+  def self.truncate(path, length)
+    __checked(__file(12, __path(path), __int(length)))
+    0
+  end
+
+  def self.unlink(*paths)
+    paths.each { |path| __checked(__file(14, __path(path))) }
+    paths.size
+  end
+
+  def self.delete(*paths) = unlink(*paths)
+
+  def self.utime(atime, mtime, *paths)
+    times =
+      [atime, mtime].flat_map do |time|
+        time = Time.now if time.nil?
+        time = Time.at(time) unless time.is_a?(Time)
+        [time.to_i, time.usec]
+      end
+    paths.each { |path| __checked(__file(16, __path(path), *times, true)) }
+    paths.size
+  end
+
+  def self.lutime(atime, mtime, *paths)
+    now = Time.now
+    times =
+      [atime, mtime].flat_map do |time|
+        case time
+        when nil
+          [now.to_i, now.usec]
+        when Time
+          [time.to_i, time.usec]
+        when Integer
+          [time, 0]
+        when Float
+          [time.to_i, ((time - time.to_i) * 1_000_000).to_i]
+        else
+          raise TypeError, "can't convert #{time.class} into time"
+        end
+      end
+    paths.each { |path| __checked(__file(16, __path(path), *times, false)) }
+    paths.size
+  end
+
+  def self.__checked(result)
+    raise SystemCallError.exception(result) if result.is_a?(Integer)
+    result
+  end
+
+  def self.__integer(value)
+    return value if value.is_a?(Integer)
+    return value.to_int if value.respond_to?(:to_int)
+    raise TypeError, 'no implicit conversion from nil to integer' if value.nil?
+    raise TypeError, "no implicit conversion of #{value.class} into Integer"
+  end
+
+  def self.__int(value)
+    number = __integer(value)
+    raise RangeError, "bignum too big to convert into 'long'" if number.bit_length > 63
+    raise RangeError, "integer #{number} too small to convert to 'int'" if number < -(2**31)
+    raise RangeError, "integer #{number} too big to convert to 'int'" if number > (2**31) - 1
+    number
+  end
+
+  def self.__owner_id(value)
+    return -1 if value.nil?
+    id = __integer(value)
+    raise RangeError, "integer #{id} too small to convert to 'unsigned int'" if id < -(2**31)
+    raise RangeError, "integer #{id} too big to convert to 'unsigned int'" if id > (2**32) - 1
+    id
+  end
+
   def self.__path(path)
     path = path.to_path if !path.is_a?(String) && path.respond_to?(:to_path)
-    path = path.to_str if !path.is_a?(String) && path.respond_to?(:to_str)
+    if !path.is_a?(String) && path.respond_to?(:to_str)
+      converted = path.to_str
+      unless converted.is_a?(String)
+        raise TypeError, "can't convert #{path.class} to String (#{path.class}#to_str gives #{converted.class})"
+      end
+      path = converted
+    end
     __string_argument(path)
     path
   end
@@ -263,7 +402,17 @@ class File
     result.is_a?(Integer) ? nil : result
   end
 
-  private_class_method :__stat, :__path, :__string_argument, :__checked_stat, :__stat_path, :__io_for, :__object_stat
+  private_class_method :__file,
+                       :__checked,
+                       :__integer,
+                       :__owner_id,
+                       :__stat,
+                       :__path,
+                       :__string_argument,
+                       :__checked_stat,
+                       :__stat_path,
+                       :__io_for,
+                       :__object_stat
 
   def self.atime(path) = __stat_for(path).atime
   def self.ctime(path) = __stat_for(path).ctime
@@ -273,6 +422,35 @@ class File
     path.is_a?(IO) ? path.stat : File.stat(path)
   end
   private_class_method :__stat_for
+
+  def chmod(mode)
+    File.__send__(:__checked, File.__send__(:__file, 6, fileno, File.__send__(:__int, mode)))
+    0
+  end
+
+  def chown(uid, gid)
+    uid = File.__send__(:__owner_id, uid)
+    gid = File.__send__(:__owner_id, gid)
+    File.__send__(:__checked, File.__send__(:__file, 8, fileno, uid, gid))
+    0
+  end
+
+  def truncate(length)
+    File.__send__(:__checked, File.__send__(:__file, 13, fileno, File.__send__(:__int, length)))
+    0
+  end
+
+  def flock(operation)
+    operation = File.__send__(:__integer, operation)
+    while true
+      result = File.__send__(:__file, 15, fileno, operation)
+      return 0 if result.nil?
+      return false if result == Errno::EWOULDBLOCK::Errno
+      raise SystemCallError.exception(result) unless result == Errno::EINTR::Errno
+    end
+  end
+
+  def lstat = File.lstat(path)
 
   def atime = __open_stat.atime
   def ctime = __open_stat.ctime

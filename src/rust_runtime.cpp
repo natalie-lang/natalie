@@ -337,4 +337,14 @@ Status file_stat_checked(Env *env, Value, Args &&args, Block *, std::exception_p
         native_exception, payload);
 }
 
+extern "C" Status nat_rust_file_operation(Env *, const Args *, std::exception_ptr *, uint64_t *) noexcept;
+
+Status file_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return capture_status([&] {
+        args.ensure_argc_at_least(env, 1);
+        return nat_rust_file_operation(env, &args, native_exception, payload);
+    },
+        native_exception, payload);
+}
+
 }
