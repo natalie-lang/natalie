@@ -2272,7 +2272,7 @@ fn query_constant(env: *mut c_void, receiver: Value, name: Value, inherit: bool,
     // Callbacks during lookup may mutate the caller's string, so walk a private copy.
     let source_pointer = source.to_bits() as *mut c_void;
     let text = unsafe {
-        crate::string_object::string_from_bytes(nat_rust_string_bytes(source_pointer), nat_rust_string_length(source_pointer), encoding, ne)
+        crate::string_object::string_from_bytes(nat_rust_string_bytes(source_pointer), nat_rust_string_length(source_pointer), nat_rust_value_encoding(env, source), ne)
     }?;
     let pointer = text.to_bits() as *mut c_void;
     let (bytes, length) = unsafe { (nat_rust_string_bytes(pointer), nat_rust_string_length(pointer)) };
