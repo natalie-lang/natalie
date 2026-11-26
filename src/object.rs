@@ -55,6 +55,7 @@ const ENCODING: c_int = 7;
 const MATCH_DATA: c_int = 22;
 const THREAD_BACKTRACE_LOCATION: c_int = 35;
 pub(crate) const IO_BUFFER: c_int = 21;
+const BINDING: c_int = 3;
 pub(crate) const ENCODING_CONVERTER: c_int = 8;
 
 impl ObjectData {
@@ -374,6 +375,7 @@ pub(crate) enum BuiltinClass {
     False,
     Complex,
     Rational,
+    Binding,
 }
 
 // Every object's header follows the Cell fields; object.cpp checks the
@@ -1093,6 +1095,7 @@ unsafe extern "C" fn nat_rust_trace_object_payload(
         RATIONAL => unsafe { crate::rational_object::trace_payload(object, visitor, native_exception, payload) },
         IO_BUFFER => unsafe { crate::io_buffer_object::trace_payload(object, visitor, native_exception, payload) },
         ENCODING_CONVERTER => unsafe { crate::encoding::converter::trace_payload(object, visitor, native_exception, payload) },
+        BINDING => unsafe { crate::env::trace_binding_payload(object, visitor, native_exception, payload) },
         _ => Status::Ok,
     }
 }

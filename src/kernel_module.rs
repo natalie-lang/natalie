@@ -1625,14 +1625,7 @@ crate::rust_method::rust_method!(nat_rust_kernel_global_variables, |_, _, _, _, 
     read_value_outcome(status, detail)
 });
 
-crate::rust_method::rust_method!(nat_rust_kernel_binding, |env, _, _, _, _, ne| {
-    extern "C" {
-        fn nat_rust_binding_create(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    }
-    let mut detail = 0;
-    let status = unsafe { nat_rust_binding_create(env, ne, &mut detail) };
-    read_value_outcome(status, detail)
-});
+crate::rust_method::rust_method!(nat_rust_kernel_binding, |env, _, _, _, _, ne| crate::env::new_binding(env, ne));
 
 unsafe fn complex_conversion_error_status(env: *mut c_void, error: ComplexConversionError, input: Value, converted: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
     use crate::errors::{raise, Part};

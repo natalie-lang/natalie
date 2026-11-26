@@ -169,7 +169,6 @@ public:
 
     Enumerator::ArithmeticSequenceObject *as_enumerator_arithmetic_sequence() const;
     ArrayObject *as_array() const;
-    BindingObject *as_binding() const;
     ClassObject *as_class() const;
     DirObject *as_dir() const;
     EncodingObject *as_encoding() const;

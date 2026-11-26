@@ -134,6 +134,7 @@ enum class BuiltinClass : uint32_t {
     False,
     Complex,
     Rational,
+    Binding,
 };
 
 extern "C" ClassObject *nat_rust_builtin_class(BuiltinClass type) noexcept {
@@ -151,6 +152,8 @@ extern "C" ClassObject *nat_rust_builtin_class(BuiltinClass type) noexcept {
         return global->Object()->const_fetch("Complex"_s).as_class();
     case BuiltinClass::Rational:
         return global->Object()->const_fetch("Rational"_s).as_class();
+    case BuiltinClass::Binding:
+        return global->Binding();
     }
     NAT_UNREACHABLE();
 }
@@ -352,11 +355,6 @@ Enumerator::ArithmeticSequenceObject *Value::as_enumerator_arithmetic_sequence()
 ArrayObject *Value::as_array() const {
     assert(is_array());
     return reinterpret_cast<ArrayObject *>(m_value);
-}
-
-BindingObject *Value::as_binding() const {
-    assert(is_binding());
-    return reinterpret_cast<BindingObject *>(m_value);
 }
 
 MethodObject *Value::as_method() const {

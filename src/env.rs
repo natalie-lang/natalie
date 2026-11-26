@@ -699,12 +699,11 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_env_references(
 
 crate::rust_method::rust_method!(nat_rust_binding_source_location, |_, binding, _, _, _, ne| {
     extern "C" {
-        fn nat_rust_binding_location(binding: Value, line: *mut usize) -> *const core::ffi::c_char;
         fn strlen(text: *const core::ffi::c_char) -> usize;
         fn nat_rust_undump_utf8_encoding() -> *mut c_void;
     }
-    let mut line = 0usize;
-    let file = unsafe { nat_rust_binding_location(binding, &mut line) };
+    let env = binding_env(binding.to_bits() as *const c_void);
+    let (file, line) = unsafe { ((*env).file, (*env).line) };
     let length = if file.is_null() { 0 } else { unsafe { strlen(file) } };
     let bytes = if file.is_null() { b"".as_ptr() } else { file.cast::<u8>() };
     let path = crate::string_object::string_from_bytes(bytes, length, unsafe { nat_rust_undump_utf8_encoding() }, ne)?;
@@ -770,4 +769,37 @@ impl StackEnv {
     pub(crate) fn as_env(&mut self) -> *mut c_void {
         (self as *mut Self).cast()
     }
+}
+
+// A Binding is an object header followed by a copy of the Env it captured.
+// Rust lays the object out itself; there's no C++ class.
+const BINDING_ENV_OFFSET: usize = 48;
+const BINDING_SIZE: usize = BINDING_ENV_OFFSET + core::mem::size_of::<StackEnv>();
+const BINDING: core::ffi::c_int = 3;
+
+fn binding_env(binding: *const c_void) -> *mut StackEnv {
+    binding.cast::<u8>().wrapping_add(BINDING_ENV_OFFSET).cast_mut().cast()
+}
+
+/// A new Binding holding a copy of `env`, made like the C++ Env copy
+/// constructor: shared locals and lexical context, the same location.
+pub(crate) fn new_binding(env: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
+    let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Binding) };
+    let cell = crate::object::allocate_object(klass, BINDING, BINDING_SIZE, native_exception)?;
+    let source = env.cast::<StackEnv>();
+    let destination = binding_env(cell.cast());
+    unsafe {
+        (*destination).kind = ENV_CELL_KIND;
+        nat_rust_capture_env_references(&mut (*destination).references, &(*source).references);
+        (*destination).file = (*source).file;
+        (*destination).line = (*source).line;
+        (*destination).code_location_transparent = (*source).code_location_transparent;
+    }
+    Ok(Value::from_bits(cell as u64))
+}
+
+pub(crate) unsafe fn trace_binding_payload(
+    object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> crate::Status {
+    unsafe { nat_rust_trace_env_references(&(*binding_env(object)).references, visitor, native_exception, payload) }
 }

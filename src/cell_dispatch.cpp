@@ -38,8 +38,6 @@ static decltype(auto) with_concrete_cell(Cell *cell, Function &&function) {
         return function(static_cast<ArrayObject *>(object));
     case ObjectType::BigInt:
         return function(static_cast<BigInt *>(object));
-    case ObjectType::Binding:
-        return function(static_cast<BindingObject *>(object));
     case ObjectType::Class:
         if (static_cast<ClassObject *>(object)->is_iclass_node())
             return function(static_cast<IClassObject *>(object));
@@ -115,6 +113,7 @@ static bool has_rust_payload(const Cell *cell) {
     if (cell->cell_kind() != CellKind::Object)
         return false;
     switch (static_cast<const Object *>(cell)->type()) {
+    case ObjectType::Binding:
     case ObjectType::Complex:
     case ObjectType::EncodingConverter:
     case ObjectType::IoBuffer:

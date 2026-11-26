@@ -23,7 +23,6 @@ namespace Thread {
 };
 class ArrayObject;
 class Backtrace;
-class BindingObject;
 class Block;
 class ClassObject;
 class DirObject;
