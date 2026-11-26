@@ -51,7 +51,6 @@ class RegexpObject;
 class StringObject;
 class SymbolObject;
 class ThreadObject;
-class ThreadGroupObject;
 class TrueMethods;
 class Object;
 class UnboundMethodObject;

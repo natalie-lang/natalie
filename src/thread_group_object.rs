@@ -1,7 +1,8 @@
 use crate::{RubyResult, Status, Value};
 use core::ffi::c_void;
 
-// Shared with ThreadGroupObject in thread_group_object.hpp.
+// A ThreadGroup is an object header followed by this state. Rust lays the
+// object out itself; there's no C++ class.
 #[repr(C)]
 pub(crate) struct ThreadGroupState {
     threads: Value,
@@ -61,16 +62,6 @@ fn add(env: *mut c_void, group: Value, thread: Value, ne: *mut c_void) -> RubyRe
     Ok(group)
 }
 
-/// # Safety
-///
-/// The group and thread are live and both outcome slots are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_thread_group_add(
-    env: *mut c_void, group: Value, thread: Value, native_exception: *mut c_void, payload: *mut u64,
-) -> Status {
-    unsafe { crate::write_value_outcome(add(env, group, thread, native_exception), payload) }
-}
-
 crate::rust_method::rust_method!(nat_rust_thread_group_add_method, |env, group, args, _, _, ne| add(env, group, args.get(0), ne));
 crate::rust_method::rust_method!(nat_rust_thread_group_enclose, |_, group, _, _, _, _| {
     unsafe { (*state(group)).enclosed = true };
@@ -84,7 +75,65 @@ crate::rust_method::rust_method!(nat_rust_thread_group_list, |_, group, _, _, _,
 });
 crate::rust_method::rust_method!(nat_rust_thread_group_method, |_, thread, _, _, _, _| Ok(unsafe { nat_rust_thread_group_of(thread) }));
 
-// object_layout.cpp checks this offset.
+const THREAD_GROUP_STATE_OFFSET: usize = 48;
+const THREAD_GROUP_SIZE: usize = THREAD_GROUP_STATE_OFFSET + core::mem::size_of::<ThreadGroupState>();
+const THREAD_GROUP: core::ffi::c_int = 36;
+
+// ThreadGroup::Default, which the constant keeps alive.
+static mut DEFAULT_GROUP: u64 = 0;
+
 unsafe fn thread_group_state(group: Value) -> *mut ThreadGroupState {
-    (group.to_bits() as *const u8).wrapping_add(48) as *mut ThreadGroupState
+    (group.to_bits() as *const u8).wrapping_add(THREAD_GROUP_STATE_OFFSET) as *mut ThreadGroupState
+}
+
+fn allocate_thread_group(klass: *mut c_void, ne: *mut c_void) -> RubyResult<Value> {
+    let cell = crate::object::allocate_object(klass, THREAD_GROUP, THREAD_GROUP_SIZE, ne)?;
+    let group = Value::from_bits(cell as u64);
+    unsafe { (*state(group)).threads = Value::NIL };
+    Ok(group)
+}
+
+/// ThreadGroup.allocate.
+///
+/// # Safety
+///
+/// `klass` must be a live class and the outcome slots writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_construct_thread_group(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { crate::write_value_outcome(allocate_thread_group(klass.to_bits() as *mut c_void, native_exception), payload) }
+}
+
+/// Creates ThreadGroup::Default at startup.
+///
+/// # Safety
+///
+/// `klass` must be the ThreadGroup class.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_create_default_thread_group(klass: Value) -> Value {
+    extern "C" {
+        fn abort() -> !;
+    }
+    match allocate_thread_group(klass.to_bits() as *mut c_void, core::ptr::null_mut()) {
+        Ok(group) => {
+            unsafe { DEFAULT_GROUP = group.to_bits() };
+            group
+        }
+        Err(_) => unsafe { abort() },
+    }
+}
+
+/// Adds a new thread to ThreadGroup::Default.
+///
+/// # Safety
+///
+/// The thread is live and both outcome slots are writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_thread_group_add_default(env: *mut c_void, thread: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let group = Value::from_bits(unsafe { DEFAULT_GROUP });
+    unsafe { crate::write_value_outcome(add(env, group, thread, native_exception), payload) }
+}
+
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let threads = unsafe { (*state(Value::from_bits(object as u64))).threads };
+    unsafe { crate::nat_rust_visit_value(visitor, threads, native_exception, payload) }
 }

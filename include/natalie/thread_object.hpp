@@ -209,8 +209,8 @@ public:
     SuspendStatus suspend_status() const { return m_suspend_status; }
     void set_suspend_status(SuspendStatus status) { m_suspend_status = status; }
 
-    ThreadGroupObject *group() { return m_group; }
-    void set_group(ThreadGroupObject *group) { m_group = group; }
+    Object *group() { return m_group; }
+    void set_group(Object *group) { m_group = group; }
 
     void visit_children(Visitor &) const;
 
@@ -289,7 +289,7 @@ private:
     FiberObject *m_current_fiber { nullptr };
     std::atomic<Status> m_status { Status::Created };
     std::atomic<bool> m_joined { false };
-    ThreadGroupObject *m_group { nullptr };
+    Object *m_group { nullptr };
     ThreadAttributes m_attributes {};
 
     void *m_start_of_stack { nullptr };

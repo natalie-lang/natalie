@@ -450,11 +450,6 @@ Thread::Backtrace::LocationObject *Value::as_thread_backtrace_location() const {
     return reinterpret_cast<Thread::Backtrace::LocationObject *>(m_value);
 }
 
-ThreadGroupObject *Value::as_thread_group() const {
-    assert(is_thread_group());
-    return reinterpret_cast<ThreadGroupObject *>(m_value);
-}
-
 Thread::MutexObject *Value::as_thread_mutex() const {
     assert(is_thread_mutex());
     return reinterpret_cast<Thread::MutexObject *>(m_value);

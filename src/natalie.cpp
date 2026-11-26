@@ -11,6 +11,7 @@
 namespace Natalie {
 
 extern "C" uint64_t nat_rust_create_default_random(uint64_t) noexcept;
+extern "C" uint64_t nat_rust_create_default_thread_group(uint64_t) noexcept;
 
 extern "C" Rust::Status nat_rust_encoding_initialize_defaults(Env *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" void nat_rust_define_encodings(void *, void *(*)(void *, size_t, const char *const *, size_t) noexcept, void (*)(void *, const char *, void *) noexcept) noexcept;
@@ -244,8 +245,7 @@ Env *build_top_env() {
 
     ClassObject *ThreadGroup = Object->subclass(env, "ThreadGroup", Object::Type::ThreadGroup);
     Object->const_set("ThreadGroup"_s, ThreadGroup);
-    ThreadGroupObject::initialize_default();
-    ThreadGroup->const_set("Default"_s, ThreadGroupObject::get_default());
+    ThreadGroup->const_set("Default"_s, nat_llvm_unpack(nat_rust_create_default_thread_group(nat_llvm_pack(ThreadGroup))));
 
     ClassObject *ThreadMutex = Object->subclass(env, "Mutex", Object::Type::ThreadMutex);
     Thread->const_set("Mutex"_s, ThreadMutex);

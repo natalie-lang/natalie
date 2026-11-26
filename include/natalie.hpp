@@ -54,7 +54,6 @@
 #include "natalie/symbol_object.hpp"
 #include "natalie/thread/backtrace/location_object.hpp"
 #include "natalie/thread/mutex_object.hpp"
-#include "natalie/thread_group_object.hpp"
 #include "natalie/thread_object.hpp"
 #include "natalie/types.hpp"
 #include "natalie/unbound_method_object.hpp"

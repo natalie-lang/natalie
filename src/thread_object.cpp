@@ -173,11 +173,29 @@ void ThreadObject::prepare_main_thread() {
     tl_current_thread = thread;
 }
 
+extern "C" Rust::Status nat_rust_thread_group_add_default(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
+static void add_to_default_thread_group(Env *env, ThreadObject *thread) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_thread_group_add_default(env, nat_llvm_pack(thread), &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
+}
+
+extern "C" uint64_t nat_rust_thread_group_of(ThreadObject *thread) noexcept {
+    auto *group = thread->group();
+    return group ? nat_llvm_pack(group) : NIL_VALUE;
+}
+
+extern "C" void nat_rust_thread_set_group(ThreadObject *thread, Object *group) noexcept {
+    thread->set_group(group);
+}
+
 void ThreadObject::finish_main_thread_setup(Env *env, void *start_of_stack) {
     assert(start_of_stack);
     auto thread = s_main;
     thread->m_start_of_stack = start_of_stack;
-    ThreadGroupObject::get_default()->add(env, thread);
+    add_to_default_thread_group(env, thread);
     set_stack_for_thread(thread);
     thread->build_main_fiber();
     add_to_list(thread);
@@ -205,7 +223,7 @@ ThreadObject *ThreadObject::initialize(Env *env, Args &&args, Block *block) {
     if (!block)
         env->raise("ThreadError", "must be called with a block");
 
-    ThreadGroupObject::get_default()->add(env, this);
+    add_to_default_thread_group(env, this);
     add_to_list(this);
 
     // DANGER ZONE ===========================================
