@@ -159,7 +159,11 @@ class << ENV
 
   def reject!(&block)
     return enum_for(:reject!) { size } unless block
-    __remove_unless_kept(:reject!, &block)
+    hash = to_hash
+    names = hash.keys
+    return nil if hash.reject!(&block).nil?
+    names.each { |name| __rust_call__('nat_rust_env_delete', name) unless hash.key?(name) }
+    self
   end
 
   def replace(hash)
@@ -181,7 +185,11 @@ class << ENV
 
   def select!(&block)
     return enum_for(:select!) { size } unless block
-    __remove_unless_kept(:select!, &block)
+    hash = to_hash
+    names = hash.keys
+    return nil if hash.select!(&block).nil?
+    names.each { |name| __rust_call__('nat_rust_env_delete', name) unless hash.key?(name) }
+    self
   end
   alias filter! select!
 
@@ -223,15 +231,5 @@ class << ENV
 
   def values_at(*names)
     names.map { |name| self[name] }
-  end
-
-  private
-
-  def __remove_unless_kept(method, &block)
-    hash = to_hash
-    names = hash.keys
-    return nil if hash.public_send(method, &block).nil?
-    names.each { |name| __rust_call__('nat_rust_env_delete', name) unless hash.key?(name) }
-    self
   end
 end
