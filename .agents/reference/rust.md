@@ -87,6 +87,13 @@ subsystems move.
    `ObjectType::Collected` and skips them. With no vtable, cell layouts are
    plain data that Rust can describe once a family moves.
 
+   Rust reads object headers and state blocks directly: `ObjectData` sits at
+   offset 8 in every object (checked in `Object::Object`), and per-class
+   state blocks (`TimeState`, `IoState`, the module ancestry, ...) are read
+   at offsets listed in `src/object_layout.cpp`, whose `static_assert`s
+   (with `friend struct ObjectLayout;` in each class) fail the build if a
+   C++ layout change moves one. Prefer this over adding a C++ accessor.
+
 5. **Finish the runtime and its platform services.** Port the remaining
    object families and builtins, then remove their C++ adapters. Move thread
    and fiber machinery, IO and process integration, and FFI in compatible
