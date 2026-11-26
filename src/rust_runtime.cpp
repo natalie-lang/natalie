@@ -343,4 +343,12 @@ extern "C" bool nat_rust_set_native_data(uint64_t object, void *pointer, void (*
     return true;
 }
 
+extern "C" Env *nat_rust_env_create_for_caller(Env *env) noexcept {
+    return Env::create(env->caller());
+}
+
+extern "C" void *nat_rust_new_value_cell() noexcept {
+    return new Value;
+}
+
 }

@@ -982,6 +982,10 @@ pub(crate) fn magnitude_bits(value: Value) -> u32 {
     unsafe { nat_rust_integer_magnitude_bits(value, null_mut()) }
 }
 
+pub(crate) fn magnitude_bit(value: Value, index: u32) -> bool {
+    exponent_bit(value, index)
+}
+
 fn exponent_bit(exponent: Value, index: u32) -> bool {
     if let Some(number) = exponent.as_fixnum() {
         return BINARY_SCALES.get(index as usize).is_some_and(|mask| number as u64 & mask != 0);

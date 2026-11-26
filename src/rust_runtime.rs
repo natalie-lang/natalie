@@ -794,6 +794,38 @@ pub mod ext {
         string_from_bytes(bytes, length, unsafe { nat_rust_undump_utf8_encoding() }, native_exception)
     }
 
+    /// Converts a value with Ruby's implicit Integer conversion to its
+    /// magnitude and sign, raising RangeError when the magnitude needs more
+    /// than 64 bits.
+    pub fn integer_magnitude(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<(u64, bool)> {
+        let integer = crate::value::coerce_value(env, value, crate::value::ValueConversion::Integer, native_exception)?;
+        if let Some(number) = integer.as_fixnum() {
+            return Ok((number.unsigned_abs(), number < 0));
+        }
+        let bits = crate::integer_methods::magnitude_bits(integer);
+        if bits > 64 {
+            return integer_error(env, c"RangeError", c"bignum too big to convert into 'unsigned long long'", native_exception);
+        }
+        let mut magnitude: u64 = 0;
+        let mut index = bits;
+        while index > 0 {
+            index = index.wrapping_sub(1);
+            magnitude = magnitude.wrapping_mul(2) | crate::integer_methods::magnitude_bit(integer, index) as u64;
+        }
+        let negative = crate::integer_methods::compare_integers(integer, Value::from_fixnum(0)) == core::cmp::Ordering::Less;
+        Ok((magnitude, negative))
+    }
+
+    /// The value of a Float, or None for any other value.
+    pub fn float_value(value: Value) -> Option<f64> {
+        crate::float_object::float_operand(value)
+    }
+
+    /// A new Float.
+    pub fn new_float(number: f64, native_exception: *mut c_void) -> RubyResult<Value> {
+        crate::float_object::box_float(number, native_exception)
+    }
+
     /// A new Array holding the given values.
     pub fn new_array(values: &[Value], native_exception: *mut c_void) -> RubyResult<Value> {
         let (handle, array) = crate::array_object::ArrayHandle::create(values.len(), native_exception)?;

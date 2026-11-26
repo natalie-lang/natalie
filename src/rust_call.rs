@@ -107,3 +107,17 @@ fn define_native_constant(env: *mut c_void, module: Value, args: CallArgs, ne: *
 }
 
 rust_call!(nat_rust_define_native_constant, define_native_constant);
+
+extern "C" {
+    fn nat_rust_env_create_for_caller(env: *mut c_void) -> *mut c_void;
+    fn nat_rust_new_value_cell() -> *mut c_void;
+}
+
+// FFI::Pointer.from_env, .new_env, and .new_value for the REPL: the address
+// of the caller's env, of a new env whose outer env is the caller's, and of
+// a new heap Value cell.
+rust_call!(nat_rust_ffi_caller_env, |env, _, _, _| {
+    Ok(Value::from_fixnum(unsafe { crate::env::caller_environment(env) } as i64))
+});
+rust_call!(nat_rust_ffi_new_env, |env, _, _, _| Ok(Value::from_fixnum(unsafe { nat_rust_env_create_for_caller(env) } as i64)));
+rust_call!(nat_rust_ffi_new_value, |_, _, _, _| Ok(Value::from_fixnum(unsafe { nat_rust_new_value_cell() } as i64)));

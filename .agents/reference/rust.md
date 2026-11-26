@@ -226,9 +226,9 @@ When an extension needs a libc record whose layout differs by platform
 copies the fields into a fixed-layout struct for Rust (`src/etc_support.c`
 for Etc). Rust then builds the Ruby values.
 
-The `lib/*.rb` extension `ffi` still uses the C++ macros and sidecars.
-`syslog`, `zlib`, `yaml`, `linenoise`, `socket`, and `openssl` are Rust
-extensions. `test/support/cpp_extension/doubler.cpp` keeps the `.cpp`
+All the `lib/*.rb` extensions are Rust extensions: `syslog`, `zlib`,
+`yaml`, `linenoise`, `socket`, `openssl`, and `ffi`. `lib/fiddle.rb` still
+uses inline C++ (`__define_method__`). `test/support/cpp_extension/doubler.cpp` keeps the `.cpp`
 extension path covered by the compiler and build-cache tests.
 
 The next phase is roadmap steps 3-5: moving object storage behind Rust-owned
@@ -322,14 +322,21 @@ threads show as sleeping and can be killed.
 `lib/openssl.rs` keeps each OpenSSL handle in a native data object (BN,
 Cipher, Digest, PKey, X509 Certificate/Name/Store, SSLContext, SSLSocket);
 `lib/openssl_support.c` wraps the OpenSSL calls that are header macros.
+`lib/ffi.rs` keeps dlopen handles, prepared libffi calls, and pointer
+addresses in native data objects (`FFI::DynamicLibrary`, `FFI::Function`,
+`FFI::Pointer`). `lib/ffi.rb` resolves types to integer codes and converts
+arguments; `attach_function` defines a Ruby method that calls
+`nat_rust_ffi_function_call`. The REPL's `FFI::Pointer.from_env`,
+`.new_env`, and `.new_value` use runtime `rust_call!`s in `src/rust_call.rs`
+because they touch C++ `Env`.
 `lib/yaml_support.c` wraps libyaml's parser and emitter for `lib/yaml.rs`;
 `lib/yaml.rb` maps Ruby values to YAML events and tokens back to values.
 
 Only programs linked by `compile_to_binary` link extensions so far; shared
 objects and relocatable output don't yet.
 
-The last `.cpp` extension is `lib/ffi.cpp`. Its port has to keep the FFI
-path the self-hosted compiler uses to call LLVM working.
+No `lib/*.cpp` extensions remain. The `.cpp` extension path and the inline
+C++ macros are still supported for `lib/fiddle.rb` and user code.
 
 ## Build and layout
 
