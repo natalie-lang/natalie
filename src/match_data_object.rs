@@ -751,7 +751,7 @@ unsafe fn match_named_type_error(env: *mut c_void, value: Value, symbol: bool, n
 
 unsafe fn match_values_size_error(env: *mut c_void, size: usize, native_exception: *mut c_void, payload: *mut u64) -> Status {
     use crate::errors::{raise, Part};
-    let outcome = raise(env, c"IndexError", &[Part::Text(b"index "), Part::Integer(size as i64), Part::Text(b" too big")], native_exception);
+    let outcome = raise(env, c"IndexError", &[Part::Text(b"index "), Part::Unsigned(size as u64), Part::Text(b" too big")], native_exception);
     unsafe { crate::write_value_outcome(outcome, payload) }
 }
 

@@ -26,6 +26,7 @@ pub(crate) enum Part<'a> {
     /// UTF-8 bytes at an address.
     Bytes(*const u8, usize),
     Integer(i64),
+    Unsigned(u64),
 }
 
 pub(crate) fn message(env: *mut c_void, parts: &[Part], native_exception: *mut c_void) -> RubyResult<Value> {
@@ -43,25 +44,29 @@ pub(crate) fn message(env: *mut c_void, parts: &[Part], native_exception: *mut c
             Part::Inspect(value) => send_with_arguments(env, *value, c"inspect", &[], native_exception)?,
             Part::Display(value) => send_with_arguments(env, *value, c"to_s", &[], native_exception)?,
             Part::ClassOf(value) if value.is_nil() => crate::format_start(c"nil", native_exception)?,
-            Part::ClassOf(value) => {
-                let class = send_with_arguments(env, *value, c"class", &[], native_exception)?;
-                send_with_arguments(env, class, c"inspect", &[], native_exception)?
-            }
+            Part::ClassOf(value) => class_name(env, *value, native_exception)?,
             Part::DescribeSymbol(value) if unsafe { crate::object::nat_rust_value_type(*value) } == crate::object::SYMBOL => {
                 send_with_arguments(env, *value, c"inspect", &[], native_exception)?
             }
             Part::Describe(value) | Part::DescribeSymbol(value) if value.is_nil() || value.is_boolean() => {
                 send_with_arguments(env, *value, c"inspect", &[], native_exception)?
             }
-            Part::Describe(value) | Part::DescribeSymbol(value) => {
-                let class = send_with_arguments(env, *value, c"class", &[], native_exception)?;
-                send_with_arguments(env, class, c"inspect", &[], native_exception)?
+            Part::Describe(value) | Part::DescribeSymbol(value) => class_name(env, *value, native_exception)?,
+            Part::Unsigned(number) => {
+                let number = crate::integer_methods::box_integer_magnitude(*number, false, native_exception)?;
+                send_with_arguments(env, number, c"to_s", &[], native_exception)?
             }
             Part::Integer(number) => send_with_arguments(env, Value::from_fixnum(*number), c"to_s", &[], native_exception)?,
         };
         send_with_arguments(env, message, c"<<", &[piece], native_exception)?;
     }
     Ok(message)
+}
+
+// The value's real class (skipping singleton classes), read directly so
+// objects without a `class` method, like BasicObject, work too.
+fn class_name(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    send_with_arguments(env, crate::object::real_class(value), c"inspect", &[], native_exception)
 }
 
 /// Raises a NameError for `name`.
