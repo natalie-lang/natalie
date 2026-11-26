@@ -73,6 +73,20 @@ subsystems move.
    port the collector when Rust can own tracing and sweeping. Run GC stress
    and exercise callbacks and suspended threads or fibers in optimized builds.
 
+   Cells have no vtable. `Cell` stores a `CellKind` (one per non-Object cell
+   class, and `Object` for every object), and `src/cell_dispatch.cpp` maps a
+   cell to its concrete class: by kind, then for objects by `ObjectType`, with
+   `ClassData::iclass` telling an IClassObject from a ClassObject. The
+   collector destroys, traces, and inspects cells through
+   `cell_destroy`/`cell_visit_children`/`cell_is_collectible`/`cell_is_large`/
+   `cell_dbg_inspect`. A new cell class needs a `CellKind` (or an
+   `ObjectType`) and a case there. Object and Module methods that used to be
+   virtual (`cvar_get_maybe`, `to_proc`, `methods_table`, `superclass`, ...)
+   dispatch on type in their base implementations. Freshly allocated cells
+   are zeroed, so a collection during construction sees null fields or
+   `ObjectType::Collected` and skips them. With no vtable, cell layouts are
+   plain data that Rust can describe once a family moves.
+
 5. **Finish the runtime and its platform services.** Port the remaining
    object families and builtins, then remove their C++ adapters. Move thread
    and fiber machinery, IO and process integration, and FFI in compatible
