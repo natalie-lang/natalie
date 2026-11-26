@@ -28,7 +28,10 @@ class BuildDirTest < Minitest::Test
   def test_cached_entrypoint_options_coexist_with_native_dependencies
     Dir.mktmpdir('natalie-llvm-entrypoint-cache') do |dir|
       cache = File.join(dir, 'build')
-      code = "require 'socket'; Socket.gethostname; puts 'cached native entrypoint'; GC.start"
+      extension = File.expand_path('../support/cpp_extension/doubler.cpp', __dir__)
+      code =
+        "require 'natalie/inline'; require '#{extension}'; module Doubler; __bind_static_method__ :double, :Doubler_double, 1; end; " \
+          "Doubler.double(1); puts 'cached native entrypoint'; GC.start"
       2.times do |attempt|
         stdout, stderr, status = build(cache, '--profile-app', '--print-objects', '-e', code, chdir: dir)
         assert status.success?, stderr

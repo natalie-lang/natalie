@@ -226,9 +226,10 @@ When an extension needs a libc record whose layout differs by platform
 copies the fields into a fixed-layout struct for Rust (`src/etc_support.c`
 for Etc). Rust then builds the Ruby values.
 
-The `lib/*.rb` extensions `socket`, `openssl`, and `ffi` still use the C++
-macros and sidecars. `syslog`, `zlib`, `yaml`, and `linenoise` are Rust
-extensions.
+The `lib/*.rb` extensions `openssl` and `ffi` still use the C++ macros and
+sidecars. `syslog`, `zlib`, `yaml`, `linenoise`, and `socket` are Rust
+extensions. `test/support/cpp_extension/doubler.cpp` keeps the `.cpp`
+extension path covered by the compiler and build-cache tests.
 
 The next phase is roadmap steps 3-5: moving object storage behind Rust-owned
 data blocks. `StringObject`'s `TM::String` is the largest remaining one; its
@@ -313,6 +314,11 @@ A vendored C library can be required the same way:
 shows how to call Ruby from a C callback: keep the env for the call that
 runs the library, store a callback's Ruby error instead of unwinding through
 C frames, and return it once the library call returns.
+`lib/socket.rs` takes fds and packed sockaddr Strings, with
+`lib/socket_support.c` for the structs whose layout varies by platform and
+for errno and flag values. Its calls return nil when they would block, and
+`lib/socket.rb` waits with `IO#wait_readable` and retries, so blocked
+threads show as sleeping and can be killed.
 `lib/yaml_support.c` wraps libyaml's parser and emitter for `lib/yaml.rs`;
 `lib/yaml.rb` maps Ruby values to YAML events and tokens back to values.
 
@@ -320,7 +326,7 @@ Only programs linked by `compile_to_binary` link extensions so far; shared
 objects and relocatable output don't yet.
 
 The current `.cpp` extensions are `lib/ffi.cpp`,
-`openssl.cpp`, and `socket.cpp`. Move
+and `openssl.cpp`. Move
 each to a `.rs` extension, or into the runtime itself when it's core
 behavior. `ffi.cpp` has to keep the FFI path the
 self-hosted compiler uses to call LLVM working.

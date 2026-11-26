@@ -686,6 +686,10 @@ pub mod ext {
         fn nat_rust_native_data_class(env: *mut c_void, klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
         fn nat_rust_native_data(object: Value) -> *mut c_void;
         fn nat_rust_env_errno(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
+        fn nat_rust_raise_errno_code(env: *mut c_void, code: core::ffi::c_int, native_exception: *mut c_void, payload: *mut u64) -> Status;
+        #[cfg_attr(target_os = "macos", link_name = "__error")]
+        #[cfg_attr(not(target_os = "macos"), link_name = "__errno_location")]
+        fn errno_location() -> *mut core::ffi::c_int;
         fn nat_rust_set_native_data(object: Value, pointer: *mut c_void, cleanup: Option<unsafe extern "C" fn(*mut c_void)>) -> bool;
     }
 
@@ -724,6 +728,26 @@ pub mod ext {
         let status = unsafe { nat_rust_env_errno(env, native_exception, &mut detail) };
         read_value_outcome(status, detail)?;
         integer_error(env, c"SystemCallError", c"unknown error", native_exception)
+    }
+
+    /// The calling thread's current `errno`.
+    pub fn last_errno() -> core::ffi::c_int {
+        unsafe { *errno_location() }
+    }
+
+    /// Raises the SystemCallError for an errno value.
+    pub fn raise_errno_code<T>(env: *mut c_void, code: core::ffi::c_int, native_exception: *mut c_void) -> RubyResult<T> {
+        let mut detail = 0;
+        let status = unsafe { nat_rust_raise_errno_code(env, code, native_exception, &mut detail) };
+        read_value_outcome(status, detail)?;
+        integer_error(env, c"SystemCallError", c"unknown error", native_exception)
+    }
+
+    /// Raises a new instance of `class` with `message`.
+    pub fn raise_message<T>(env: *mut c_void, class: Value, message: Value, native_exception: *mut c_void) -> RubyResult<T> {
+        let exception = send_with_arguments(env, class, c"new", &[message], native_exception)?;
+        unsafe { crate::env::raise_prepared(env, exception.to_bits(), native_exception) }?;
+        Err(RubyExit::Exception(exception.to_bits()))
     }
 
     /// A new binary (ASCII-8BIT) String holding a copy of the bytes.

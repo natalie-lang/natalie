@@ -667,10 +667,11 @@ class CompilerTest < Minitest::Test
     refute_includes stdout, '#include'
   end
 
-  def test_builtin_cpp_extension
+  def test_cpp_extension
+    path = File.expand_path('../support/cpp_extension/doubler.cpp', __dir__)
     assert_program(
-      'require "natalie/inline"; require "socket.cpp"; module NativeSocket; __bind_static_method__ :pack, :Socket_pack_sockaddr_un, 1; end; p NativeSocket.pack("/tmp/native").include?("/tmp/native")',
-      "true\n",
+      "require 'natalie/inline'; require '#{path}'; module Doubler; __bind_static_method__ :double, :Doubler_double, 1; end; p Doubler.double(21)",
+      "42\n",
     )
   end
 
