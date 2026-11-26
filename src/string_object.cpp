@@ -230,13 +230,6 @@ extern "C" const char *nat_rust_string_bytes(StringObject *string) noexcept {
 
 extern "C" Rust::Status nat_rust_first_string_character(const StringObject *, std::exception_ptr *, uint64_t *) noexcept;
 
-Value StringObject::chr(Env *) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_first_string_character(this, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 SymbolObject *StringObject::to_symbol(Env *env) const {
     return SymbolObject::intern(m_string, m_encoding.ptr());
 }
@@ -378,21 +371,6 @@ bool StringObject::is_char_boundary(size_t byte_offset) const {
 
 extern "C" Rust::Status nat_rust_has_string_affix(Env *, Env *, const StringObject *, const Args *, size_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-static bool has_string_affix(Env *env, const StringObject *string, const Args &args, bool suffix) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_has_string_affix(env, env->caller(), string, &args, args.size(), suffix, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).is_truthy();
-}
-
-bool StringObject::start_with(Env *env, Args &&args) {
-    return has_string_affix(env, this, args, false);
-}
-
-bool StringObject::end_with(Env *env, Args &&args) const {
-    return has_string_affix(env, this, args, true);
-}
-
 extern "C" Rust::Status nat_rust_index_string(Env *, Env *, const StringObject *, uint64_t, uint64_t, bool, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_check_search_regexp(Env *env, const StringObject *haystack, uint64_t pattern, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -444,13 +422,6 @@ Value StringObject::ltlt(Env *env, Value arg) {
 
 extern "C" Rust::Status nat_rust_add_strings(Env *, const StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
-Value StringObject::add(Env *env, Value arg) const {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_add_strings(env, this, nat_llvm_pack(arg), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 extern "C" Rust::Status nat_rust_append_as_bytes(Env *, StringObject *, Args *, size_t, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_append_byte_type_error(Env *env, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -460,21 +431,7 @@ extern "C" Rust::Status nat_rust_append_byte_type_error(Env *env, uint64_t argum
         native_exception, payload);
 }
 
-Value StringObject::append_as_bytes(Env *env, Args &&args) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_append_as_bytes(env, this, &args, args.size(), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 extern "C" Rust::Status nat_rust_repeat_string(Env *, const StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
-
-Value StringObject::mul(Env *env, Value count) const {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_repeat_string(env, this, nat_llvm_pack(count), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
 
 extern "C" Rust::Status nat_rust_clear_string(Env *, StringObject *, std::exception_ptr *, uint64_t *) noexcept;
 
@@ -653,13 +610,6 @@ extern "C" Rust::Status nat_rust_empty_string_ord(Env *env, std::exception_ptr *
         native_exception, payload);
 }
 
-Value StringObject::ord(Env *env) const {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_string_ord(env, this, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 extern "C" Rust::Status nat_rust_binary_string(const StringObject *, std::exception_ptr *, uint64_t *) noexcept;
 
 size_t StringObject::char_count(Env *) const {
@@ -687,13 +637,6 @@ extern "C" Rust::Status nat_rust_scan_element(Env *env, uint64_t value, size_t *
         return nat_llvm_pack(match->has_captures() ? match->captures(env) : match->to_s(env));
     },
         native_exception, payload);
-}
-
-Value StringObject::scan(Env *env, Value pattern, Block *block) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_scan_string(env, env->caller(), this, nat_llvm_pack(pattern), block, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 extern "C" Rust::Status nat_rust_scrub_string(Env *, StringObject *, uint64_t, Block *, bool, std::exception_ptr *, uint64_t *) noexcept;
@@ -875,13 +818,6 @@ extern "C" Rust::Status nat_rust_coerce_string_index(Env *env, uint64_t argument
 
 extern "C" Rust::Status nat_rust_string_byteslice(Env *, StringObject *, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-Value StringObject::byteslice(Env *env, Value index, Optional<Value> count) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_string_byteslice(env, this, nat_llvm_pack(index), nat_llvm_pack(count.value_or(Value::nil())), count.has_value(), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 /**
  * String#bytesplice
  *
@@ -960,13 +896,6 @@ extern "C" Rust::Status nat_rust_write_string_buffer(StringObject *string, Encod
 
 extern "C" Rust::Status nat_rust_string_bytesplice(Env *, StringObject *, Args *, size_t, std::exception_ptr *, uint64_t *) noexcept;
 
-Value StringObject::bytesplice(Env *env, Args &&args) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_string_bytesplice(env, this, &args, args.size(), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 extern "C" Rust::Status nat_rust_assign_string_slice(Env *, StringObject *, uint64_t, uint64_t, bool, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_substitute_string(Env *, Env *, StringObject *, uint64_t, uint64_t, bool, Block *, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
@@ -1011,13 +940,6 @@ extern "C" Rust::Status nat_rust_replace_string_contents(Env *env, StringObject 
 }
 
 extern "C" Rust::Status nat_rust_string_getbyte(Env *, const StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
-
-Value StringObject::getbyte(Env *env, Value index) const {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_string_getbyte(env, this, nat_llvm_pack(index), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
 
 extern "C" Rust::Status nat_rust_invalid_replacement_name(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status {
@@ -1159,13 +1081,6 @@ extern "C" void nat_rust_finish_undump(StringObject *result, size_t length, Enco
     result->force_validity(StringObject::Validity::Unknown);
 }
 
-Value StringObject::undump(Env *env) const {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_undump_string(env, this, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 nat_int_t StringObject::unpack_offset(Env *env, Optional<Value> offset_arg) const {
     nat_int_t offset = -1;
     if (offset_arg) {
@@ -1278,21 +1193,7 @@ extern "C" bool nat_rust_split_space(StringObject *string, size_t *offset) noexc
 
 extern "C" Rust::Status nat_rust_split_string(Env *, StringObject *, uint64_t, uint64_t, bool, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
-Value StringObject::split(Env *env, Optional<Value> separator, Optional<Value> limit, Block *block) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    const auto status = nat_rust_split_string(env, this, nat_llvm_pack(separator.value_or(Value::nil())), nat_llvm_pack(limit.value_or(Value::nil())), limit.has_value(), block, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 extern "C" Rust::Status nat_rust_string_includes(Env *, const StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
-
-bool StringObject::include(Env *env, Value arg) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_string_includes(env, this, nat_llvm_pack(arg), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).is_truthy();
-}
 
 bool StringObject::include(const char *arg) const {
     return m_string.find(arg) != -1;
@@ -1312,13 +1213,6 @@ bool StringObject::include(Env *env, const nat_int_t codepoint) const {
 }
 
 extern "C" Rust::Status nat_rust_string_insert(Env *, StringObject *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
-
-Value StringObject::insert(Env *env, Value index, Value other) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_string_insert(env, this, nat_llvm_pack(index), nat_llvm_pack(other), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
 
 extern "C" Rust::Status nat_rust_string_lines(Env *, StringObject *, uint64_t, bool, uint64_t, Block *, bool, std::exception_ptr *, uint64_t *) noexcept;
 
@@ -1782,6 +1676,13 @@ static Value remove_string_end(Env *env, const StringObject *string, Optional<Va
 
 Value StringObject::chomp_in_place(Env *env, Optional<Value> record_separator) {
     return remove_string_end(env, this, record_separator, false, true);
+}
+
+Value StringObject::ord(Env *env) const {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_string_ord(env, this, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 }

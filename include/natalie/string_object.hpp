@@ -287,42 +287,27 @@ public:
     StringObject *to_s();
 
     bool is_char_boundary(size_t) const;
-    bool start_with(Env *, Args &&);
-    bool end_with(Env *, Args &&) const;
     bool is_empty() const { return m_string.is_empty(); }
 
-    Value getbyte(Env *, Value) const;
-
-    Value add(Env *, Value) const;
-    Value append_as_bytes(Env *, Args &&);
-    Value byteslice(Env *, Value, Optional<Value> = {});
-    Value bytesplice(Env *, Args &&);
     StringObject *capitalize(Env *, Optional<Value>, Optional<Value>);
-    Value chr(Env *);
     Value clear(Env *);
     Value crypt(Env *, Value);
     StringObject *downcase(Env *, Optional<Value> = {}, Optional<Value> = {});
     Value encode(Env *, Optional<Value> = {});
-    bool include(Env *, Value);
-    bool include(const char *) const;
-    bool include(Env *, nat_int_t) const;
-    Value insert(Env *, Value, Value);
-    Value mul(Env *, Value) const;
-    Value ord(Env *) const;
     size_t char_count(Env *) const;
-    Value scan(Env *, Value, Block * = nullptr);
     Value scrub_in_place(Env *, Optional<Value>, Block *);
     Value setbyte(Env *, Value, Value);
     Value size(Env *) const;
-    Value split(Env *, Optional<Value>, Optional<Value> = {}, Block * = nullptr);
     StringObject *swapcase(Env *, Optional<Value>, Optional<Value>);
     static Value try_convert(Env *, Value);
-    Value undump(Env *) const;
     Value unpack(Env *, Value, Optional<Value> = {}) const;
     Value unpack1(Env *, Value, Optional<Value> = {}) const;
     StringObject *upcase(Env *, Optional<Value> = {}, Optional<Value> = {});
     Value downcase_in_place(Env *, Optional<Value> = {}, Optional<Value> = {});
     Value delete_prefix(Env *, Value);
+    bool include(const char *) const;
+    bool include(Env *, nat_int_t) const;
+    Value ord(Env *) const;
     Value chomp_in_place(Env *, Optional<Value> = {});
 
     unsigned char at(size_t index) const {

@@ -6026,3 +6026,47 @@ crate::rust_method::rust_method!(nat_rust_string_gsub, |env, s, args, _, block, 
 crate::rust_method::rust_method!(nat_rust_string_gsub_bang, |env, s, args, _, block, ne| substitute_method(env, s, &args, block, true, true, ne));
 crate::rust_method::rust_method!(nat_rust_string_lines_method, |env, s, args, keywords, block, ne| lines_method(env, s, &args, &keywords, block, true, ne));
 crate::rust_method::rust_method!(nat_rust_string_each_line, |env, s, args, keywords, block, ne| lines_method(env, s, &args, &keywords, block, false, ne));
+
+fn affix_check(env: *mut c_void, string: Value, args: &crate::rust_method::MethodArgs, suffix: bool, ne: *mut c_void) -> RubyResult<Value> {
+    let caller = unsafe { crate::env::caller_environment(env) };
+    let result = string_outcome(|p| unsafe { nat_rust_has_string_affix(env, caller, string_pointer(string), args.frame(), args.len(), suffix, ne, p) })?;
+    Ok(Value::from_bool(result.is_truthy()))
+}
+
+crate::rust_method::rust_method!(nat_rust_string_mul, |env, s, args, _, _, ne| string_outcome(|p| unsafe { nat_rust_repeat_string(env, string_pointer(s), args.get(0), ne, p) }));
+crate::rust_method::rust_method!(nat_rust_string_add, |env, s, args, _, _, ne| string_outcome(|p| unsafe { nat_rust_add_strings(env, string_pointer(s), args.get(0), ne, p) }));
+crate::rust_method::rust_method!(nat_rust_string_append_as_bytes, |env, s, args, _, _, ne| {
+    string_outcome(|p| unsafe { nat_rust_append_as_bytes(env, string_pointer(s), args.frame(), args.len(), ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_string_byteslice_method, |env, s, args, _, _, ne| {
+    let (count, has_count) = second_argument(&args);
+    string_outcome(|p| unsafe { nat_rust_string_byteslice(env, string_pointer(s), args.get(0), count, has_count, ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_string_bytesplice_method, |env, s, args, _, _, ne| {
+    string_outcome(|p| unsafe { nat_rust_string_bytesplice(env, string_pointer(s), args.frame(), args.len(), ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_string_chr, |_, s, _, _, _, ne| string_outcome(|p| unsafe { nat_rust_first_string_character(string_pointer(s), ne, p) }));
+crate::rust_method::rust_method!(nat_rust_string_getbyte_method, |env, s, args, _, _, ne| {
+    string_outcome(|p| unsafe { nat_rust_string_getbyte(env, string_pointer(s), args.get(0), ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_string_include_p, |env, s, args, _, _, ne| {
+    let result = string_outcome(|p| unsafe { nat_rust_string_includes(env, string_pointer(s), args.get(0), ne, p) })?;
+    Ok(Value::from_bool(result.is_truthy()))
+});
+crate::rust_method::rust_method!(nat_rust_string_insert_method, |env, s, args, _, _, ne| {
+    string_outcome(|p| unsafe { nat_rust_string_insert(env, string_pointer(s), args.get(0), args.get(1), ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_string_ord_method, |env, s, _, _, _, ne| string_outcome(|p| unsafe { nat_rust_string_ord(env, string_pointer(s), ne, p) }));
+crate::rust_method::rust_method!(nat_rust_string_scan, |env, s, args, _, block, ne| {
+    let caller = unsafe { crate::env::caller_environment(env) };
+    string_outcome(|p| unsafe { nat_rust_scan_string(env, caller, string_pointer(s), args.get(0), block, ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_string_split, |env, s, args, _, block, ne| {
+    let (separator, _) = first_argument(&args);
+    let (limit, has_limit) = second_argument(&args);
+    string_outcome(|p| unsafe { nat_rust_split_string(env, string_pointer(s), separator, limit, has_limit, block, ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_string_start_with_p, |env, s, args, _, _, ne| affix_check(env, s, &args, false, ne));
+crate::rust_method::rust_method!(nat_rust_string_end_with_p, |env, s, args, _, _, ne| affix_check(env, s, &args, true, ne));
+crate::rust_method::rust_method!(nat_rust_string_undump, |env, s, _, _, _, ne| string_outcome(|p| unsafe { nat_rust_undump_string(env, string_pointer(s), ne, p) }));
+crate::rust_method::rust_method!(nat_rust_string_ascii_only_p, |_, s, _, _, _, _| Ok(Value::from_bool(unsafe { nat_rust_string_ascii_only(string_pointer(s)) })));
