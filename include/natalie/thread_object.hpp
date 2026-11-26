@@ -150,12 +150,12 @@ public:
         } catch (...) { }
     }
 
-    Value join(Env *);
+    void join_native();
 
     Value sleep(Env *, float, Thread::MutexObject * = nullptr);
 
     void set_value(Value value) { m_value = value; }
-    Value value(Env *);
+    Value value() const { return m_value.value_or(Value::nil()); }
 
     ThreadAttributes *attributes() { return &m_attributes; }
 
@@ -222,8 +222,6 @@ public:
     static void add_to_list(ThreadObject *);
     static void remove_from_list(ThreadObject *);
 
-    static Value stop(Env *);
-
     static bool i_am_main() { return tl_current_thread == s_main; }
 
     static TM::Vector<ThreadObject *> &list() { return s_list; }
@@ -234,26 +232,6 @@ public:
     static bool all_running();
 
     static void set_current_sleeping(bool is_sleeping) { current()->set_sleeping(is_sleeping); }
-
-    static bool default_report_on_exception() { return s_report_on_exception; }
-    static bool set_default_report_on_exception(bool report) {
-        s_report_on_exception = report;
-        return report;
-    }
-    static bool set_default_report_on_exception(Value report) {
-        s_report_on_exception = report.is_truthy();
-        return s_report_on_exception;
-    }
-
-    static bool global_abort_on_exception() { return s_abort_on_exception; }
-    static bool set_global_abort_on_exception(bool abrt) {
-        s_abort_on_exception = abrt;
-        return s_abort_on_exception;
-    }
-    static bool set_global_abort_on_exception(Value abrt) {
-        s_abort_on_exception = abrt.is_truthy();
-        return s_abort_on_exception;
-    }
 
     // Throws the current thread's next deliverable interrupt, if any.
     static void deliver_current_pending(Env *env, CheckpointKind kind);
@@ -333,8 +311,6 @@ private:
     inline static ThreadObject *s_main = nullptr;
     inline static pid_t s_process_id { 0 };
     inline static TM::Vector<ThreadObject *> s_list {};
-    inline static bool s_abort_on_exception { false };
-    inline static bool s_report_on_exception { true };
 
     // In addition to the sleep condition which can wake a sleeping thread,
     // we also need a way to wake a thread that is blocked on reading

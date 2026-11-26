@@ -979,3 +979,68 @@ rust_method!(nat_rust_mutex_sleep, |env, mutex, args, _, _, ne| {
 rust_method!(nat_rust_mutex_synchronize, |env, mutex, _, _, block, ne| synchronize(env, mutex, block, ne));
 rust_method!(nat_rust_mutex_try_lock, |_, mutex, _, _, _, _| Ok(Value::from_bool(try_lock(mutex))));
 rust_method!(nat_rust_mutex_unlock_method, |env, mutex, _, _, _, ne| unlock_mutex(env, mutex, ne));
+
+// Thread.abort_on_exception and Thread.report_on_exception, the defaults for
+// new threads.
+static mut GLOBAL_ABORT_ON_EXCEPTION: bool = false;
+static mut DEFAULT_REPORT_ON_EXCEPTION: bool = true;
+
+extern "C" {
+    fn nat_rust_thread_main() -> Value;
+    fn nat_rust_thread_join_native(thread: Value);
+    fn nat_rust_thread_value(thread: Value) -> Value;
+}
+
+/// # Safety
+///
+/// Reads a process-wide flag.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_thread_global_abort_on_exception() -> bool {
+    unsafe { GLOBAL_ABORT_ON_EXCEPTION }
+}
+
+/// # Safety
+///
+/// Reads a process-wide flag.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_thread_default_report_on_exception() -> bool {
+    unsafe { DEFAULT_REPORT_ON_EXCEPTION }
+}
+
+fn thread_join(env: *mut c_void, thread: Value, ne: Ne) -> RubyResult<Value> {
+    if thread.to_bits() == unsafe { nat_rust_thread_current() }.to_bits() {
+        return integer_error(env, c"ThreadError", c"Target thread must not be current thread", ne);
+    }
+    if unsafe { nat_rust_thread_is_main(thread) } {
+        return integer_error(env, c"ThreadError", c"Target thread must not be main thread", ne);
+    }
+    unsafe { nat_rust_thread_join_native(thread) };
+    let terminal = unsafe { nat_rust_thread_terminal_exception(thread) };
+    if !terminal.is_nil() {
+        return raise_value(env, terminal, ne);
+    }
+    Ok(thread)
+}
+
+rust_method!(nat_rust_thread_global_abort_on_exception_method, |_, _, _, _, _, _| {
+    Ok(Value::from_bool(unsafe { GLOBAL_ABORT_ON_EXCEPTION }))
+});
+rust_method!(nat_rust_thread_set_global_abort_on_exception, |_, _, args, _, _, _| {
+    unsafe { GLOBAL_ABORT_ON_EXCEPTION = args.get(0).is_truthy() };
+    Ok(args.get(0))
+});
+rust_method!(nat_rust_thread_default_report_on_exception_method, |_, _, _, _, _, _| {
+    Ok(Value::from_bool(unsafe { DEFAULT_REPORT_ON_EXCEPTION }))
+});
+rust_method!(nat_rust_thread_set_default_report_on_exception, |_, _, args, _, _, _| {
+    unsafe { DEFAULT_REPORT_ON_EXCEPTION = args.get(0).is_truthy() };
+    Ok(args.get(0))
+});
+rust_method!(nat_rust_thread_current_method, |_, _, _, _, _, _| Ok(unsafe { nat_rust_thread_current() }));
+rust_method!(nat_rust_thread_main_method, |_, _, _, _, _, _| Ok(unsafe { nat_rust_thread_main() }));
+rust_method!(nat_rust_thread_stop, |env, _, _, _, _, ne| sleep(env, -1.0, Value::NIL, ne).map(|_| Value::NIL));
+rust_method!(nat_rust_thread_join, |env, thread, _, _, _, ne| thread_join(env, thread, ne));
+rust_method!(nat_rust_thread_value_method, |env, thread, _, _, _, ne| {
+    thread_join(env, thread, ne)?;
+    Ok(unsafe { nat_rust_thread_value(thread) })
+});

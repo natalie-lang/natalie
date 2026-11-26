@@ -903,6 +903,12 @@ self-hosted compiler uses to call LLVM working.
   `ThreadKillError` preempts the queue; it's a `BasicObject` subclass, so
   `nat_rust_thread_is_kill_exception` checks its class natively. Native
   checkpoints call `ThreadObject::deliver_current_pending`.
+- `Thread.current`, `main`, `stop`, the process-wide
+  `abort_on_exception`/`report_on_exception` defaults (Rust statics, read
+  by the native thread entry through `nat_rust_thread_global_abort_on_exception`
+  and `nat_rust_thread_default_report_on_exception`), `Thread#join`, and
+  `Thread#value` are in Rust. `ThreadObject::join_native` still waits on the
+  `std::thread`, which C++ creates.
 - `Thread::Mutex` is implemented in `src/thread_object.rs` over a pthread
   mutex owned by `MutexObject` (`MutexState` holds a pointer to it and the
   owning thread and fiber). Locking only uses `trylock`, polling every

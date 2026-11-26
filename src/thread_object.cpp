@@ -6,6 +6,9 @@
 #include "natalie.hpp"
 #include "natalie/llvm_runtime.hpp"
 #include "natalie/rust_runtime.hpp"
+
+extern "C" bool nat_rust_thread_global_abort_on_exception() noexcept;
+extern "C" bool nat_rust_thread_default_report_on_exception() noexcept;
 #include "natalie/thread/mutex_object.hpp"
 #include "natalie/thread_object.hpp"
 
@@ -137,7 +140,7 @@ static void *nat_create_thread(void *thread_object) {
 
             // The user might have said we should abort the whole program
             // if any thread fails, so this is where we do that.
-            if (thread->abort_on_exception() || Natalie::ThreadObject::global_abort_on_exception())
+            if (thread->abort_on_exception() || nat_rust_thread_global_abort_on_exception())
                 Natalie::Value(Natalie::ThreadObject::main()).send(&e, Natalie::SymbolObject::intern("raise"), { exception });
 
             // Finally, we can exit the thread and run the cleanup handler.
@@ -156,11 +159,6 @@ thread_local ThreadObject *tl_current_thread = nullptr;
 
 ThreadObject *ThreadObject::current() {
     return tl_current_thread;
-}
-
-Value ThreadObject::stop(Env *env) {
-    tl_current_thread->sleep(env, -1.0);
-    return Value::nil();
 }
 
 void ThreadObject::prepare_main_thread() {
@@ -242,7 +240,7 @@ ThreadObject *ThreadObject::initialize(Env *env, Args &&args, Block *block) {
     m_attributes.file = env->file();
     m_attributes.line = env->line();
 
-    m_attributes.report_on_exception = s_report_on_exception;
+    m_attributes.report_on_exception = nat_rust_thread_default_report_on_exception();
 
     NAT_THREAD_DEBUG("Creating thread %p", this);
     m_thread = std::thread { nat_create_thread, (void *)this };
@@ -253,35 +251,23 @@ ThreadObject *ThreadObject::initialize(Env *env, Args &&args, Block *block) {
     return this;
 }
 
-Value ThreadObject::join(Env *env) {
-    if (is_current())
-        env->raise("ThreadError", "Target thread must not be current thread");
-
-    if (is_main())
-        env->raise("ThreadError", "Target thread must not be main thread");
-
+// Waits for the native thread to finish, once.
+void ThreadObject::join_native() {
     wait_until_running();
 
     if (m_joined)
-        return this;
+        return;
 
     try {
         m_thread.join();
     } catch (std::system_error &e) {
-        if (e.code() == std::errc::invalid_argument) {
-            // no biggie - thread was already joined
-        } else {
+        if (e.code() != std::errc::invalid_argument) {
             fprintf(stderr, "Unable to join thread: %s (%d)", e.what(), e.code().value());
             abort();
         }
     }
 
     m_joined = true;
-
-    if (m_terminal_exception)
-        env->raise_exception(m_terminal_exception);
-
-    return this;
 }
 
 // Walk the mask stack innermost-first; first matching entry wins. No match
@@ -297,11 +283,6 @@ Value ThreadObject::join(Env *env) {
 // when both are listed.
 // Throws a queued/terminal exception or returns Value::nil() if nothing was
 // deliverable. Callers in throw paths can ignore the return value.
-Value ThreadObject::value(Env *env) {
-    join(env);
-    return m_value.value_or(Value::nil());
-}
-
 // Example code: https://en.cppreference.com/w/cpp/thread/thread/native_handle
 Value ThreadObject::list(Env *env) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
@@ -719,6 +700,18 @@ Value ThreadObject::sleep(Env *env, float timeout, Thread::MutexObject *mutex_to
     auto mutex = mutex_to_unlock ? Value(mutex_to_unlock) : Value::nil();
     auto status = nat_rust_thread_sleep(env, timeout, nat_llvm_pack(mutex), &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
+extern "C" ThreadObject *nat_rust_thread_main() noexcept {
+    return ThreadObject::main();
+}
+
+extern "C" void nat_rust_thread_join_native(ThreadObject *thread) noexcept {
+    thread->join_native();
+}
+
+extern "C" uint64_t nat_rust_thread_value(ThreadObject *thread) noexcept {
+    return nat_llvm_pack(thread->value());
 }
 
 }
