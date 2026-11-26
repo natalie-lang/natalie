@@ -96,13 +96,25 @@ subsystems move.
    `crate::env::StackEnv` is an `Env` on the Rust stack with the C++ layout;
    `Kernel#catch` runs its block in one.
 
-   Float, Regexp, IO, File, Exception, Complex, Rational, Range, Enumerator::ArithmeticSequence, Proc, native data (VoidP), Method, UnboundMethod, MatchData, IO::Buffer, Encoding::Converter, Binding, File::Stat, Random, Time, Dir, ThreadGroup, Thread::Mutex, and Thread::Backtrace::Location have no C++ class: Rust allocates them (`object::allocate_object`,
-   which calls `Heap::allocate` and initializes the header), writes its
-   payload after the 48-byte header, and provides the `allocate`/copy entries
-   in object.cpp's tables (`nat_rust_construct_complex`,
-   `nat_rust_copy_complex_object`). cell_dispatch.cpp destroys it as a plain
-   Object and traces its payload through `nat_rust_trace_complex_object`.
-   Move other small families the same way.
+   Rust owns the layout of these object families, and they have no C++
+   class: Float, Regexp, IO, File, Exception, Complex, Rational, Range,
+   Enumerator::ArithmeticSequence, Proc, native data (VoidP), Method,
+   UnboundMethod, MatchData, IO::Buffer, Encoding::Converter, Binding,
+   File::Stat, Random, Time, Dir, ThreadGroup, Thread::Mutex, and
+   Thread::Backtrace::Location. For each one:
+   - Rust allocates it with `object::allocate_object` (which calls
+     `Heap::allocate` and initializes the header) and writes its payload
+     after the 48-byte header.
+   - Rust exports the `allocate` and copy entries for object.cpp's tables
+     (`nat_rust_construct_*`, `nat_rust_copy_*`).
+   - cell_dispatch.cpp lists the type in `has_rust_payload`, treats the
+     header as a plain Object, and calls `nat_rust_trace_object_payload` and
+     `nat_rust_drop_object_payload`, which switch on the type in
+     src/object.rs.
+   - C++ that still needs one uses free functions such as `float_new`,
+     `proc_block`, and `regexp_compiled` in the family's header.
+   - Classes that C++ creates take a `BuiltinClass` (object.rs, value.cpp).
+
    `ExceptionObject` survives only as a field-less C++ handle class, because
    native code throws and catches `ExceptionObject *`; its methods read the
    Rust `ExceptionData` through `nat_rust_exception_data`.
