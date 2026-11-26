@@ -384,8 +384,6 @@ class IO
     buffer.replace(string.force_encoding(buffer.encoding))
   end
 
-  def read_nonblock(length, buffer = nil, exception: true) = __read_nonblock(length, buffer, exception)
-
   def <<(object)
     write(object)
     self

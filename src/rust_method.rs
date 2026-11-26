@@ -1,0 +1,91 @@
+// Ruby methods bound directly to Rust with `gen.rust_binding` in
+// lib/natalie/compiler/binding_gen.rb. The generated C++ wrapper checks the
+// arity, pops the declared keywords, rejects unknown ones, and calls the
+// exported function with the argument frame and a keyword array.
+
+use crate::{
+    args::{nat_rust_argument_value, Args},
+    Value,
+};
+use core::ffi::c_void;
+
+// Keep this layout in sync with Rust::Keyword in rust_runtime.hpp.
+#[repr(C)]
+pub(crate) struct Keyword {
+    value: Value,
+    given: bool,
+}
+
+// The positional arguments of one call.
+#[derive(Clone, Copy)]
+pub(crate) struct MethodArgs {
+    frame: *const c_void,
+}
+
+impl MethodArgs {
+    pub(crate) fn len(&self) -> usize {
+        unsafe { Args::count(self.frame) }
+    }
+
+    // Missing arguments read as nil.
+    pub(crate) fn get(&self, index: usize) -> Value {
+        if index < self.len() { unsafe { nat_rust_argument_value(self.frame, index) } } else { Value::NIL }
+    }
+}
+
+// The declared keywords, in the order the binding lists them.
+#[derive(Clone, Copy)]
+pub(crate) struct Keywords {
+    values: *const Keyword,
+}
+
+impl Keywords {
+    // None when the caller didn't pass the keyword.
+    pub(crate) fn get(&self, index: usize) -> Option<Value> {
+        if self.values.is_null() {
+            return None;
+        }
+        let keyword = unsafe { &*self.values.wrapping_add(index) };
+        keyword.given.then_some(keyword.value)
+    }
+}
+
+pub(crate) type MethodBody =
+    unsafe fn(*mut c_void, Value, MethodArgs, Keywords, *mut c_void, *mut c_void) -> crate::RubyResult<Value>;
+
+// Exports a method body. The body receives the environment, the receiver,
+// the arguments, the keywords, the block (null when none was given), and the
+// native exception slot.
+macro_rules! rust_method {
+    ($export:ident, $body:path) => {
+        /// # Safety
+        ///
+        /// The environment, receiver, argument frame, keyword array, and block
+        /// are live. Both outcome slots are writable.
+        #[no_mangle]
+        pub(crate) unsafe extern "C" fn $export(
+            env: *mut core::ffi::c_void, receiver: crate::Value, frame: *const core::ffi::c_void,
+            keywords: *const crate::rust_method::Keyword, block: *mut core::ffi::c_void,
+            native_exception: *mut core::ffi::c_void, payload: *mut u64,
+        ) -> crate::Status {
+            let body: crate::rust_method::MethodBody = $body;
+            let args = crate::rust_method::MethodArgs::from_frame(frame);
+            let keywords = crate::rust_method::Keywords::from_raw(keywords);
+            unsafe { crate::write_value_outcome(body(env, receiver, args, keywords, block, native_exception), payload) }
+        }
+    };
+}
+
+pub(crate) use rust_method;
+
+impl MethodArgs {
+    pub(crate) fn from_frame(frame: *const c_void) -> Self {
+        Self { frame }
+    }
+}
+
+impl Keywords {
+    pub(crate) fn from_raw(values: *const Keyword) -> Self {
+        Self { values }
+    }
+}

@@ -111,6 +111,33 @@ live in Rust. Use one of the two bridges below. Some earlier ports in
 `src/io/buffer.rb` still define Ruby helpers and numbered `__name(n, ...)`
 methods. Move them onto these bridges as those files are revisited.
 
+### Rust method bindings
+
+`gen.rust_binding(rb_class, rb_method, rust_function, argc:, kwargs:,
+pass_block:, ruby_method_type:, visibility:, aliases:)` in
+`lib/natalie/compiler/binding_gen.rb` defines a Ruby method backed by an
+`extern "C"` Rust function, with no hand-written C++. The generator emits a
+checked wrapper that pops the declared keywords, checks the arity, rejects
+unknown keywords, and calls
+
+```
+rust_function(env, self, const Args *, const Rust::Keyword *, Block *, native_exception, payload)
+```
+
+`Rust::Keyword` is `{ value, given }`, one per declared keyword in order,
+because `false` and an absent keyword both need distinct representations.
+The keyword pointer is null when the binding declares none, and the block
+is null unless `pass_block: true` and a block was given.
+
+On the Rust side, write a body
+`unsafe fn(env, receiver, MethodArgs, Keywords, block, native_exception) -> RubyResult<Value>`
+and export it with `rust_method!(rust_function, body)` from
+`src/rust_method.rs`. `MethodArgs::get` reads missing arguments as nil, and
+`Keywords::get(index)` returns `None` for a keyword the caller didn't pass.
+`IO#read`, `readpartial`, `read_nonblock` (with `exception:`), and `write` in
+`src/io_object.rs` use it. Prefer this over the older pattern of a
+`Rust::name_checked` trampoline hand-written in `src/rust_runtime.cpp`.
+
 ### Primitive calls from the prelude
 
 The core prelude in `src/` can call Rust directly with MRI's builtin
@@ -833,15 +860,14 @@ such as ENV's Hash-like methods, and only needs a native operation.
   read through `__read`, a private alias of the native `read`, so subclass
   overrides of `read` don't change them. `__io(25)` finds a separator by
   bytes, ignoring encodings.
-- `IO#read` and `IO#readpartial` bind straight to `nat_rust_io_read` and
-  `nat_rust_io_partial_read`. `read_nonblock` is a one-line Ruby wrapper, as
-  in MRI's `io.rb`, that passes `exception:` to the private
-  `__read_nonblock` primitive. Rust converts the arguments, drains the
-  read-ahead buffer, chooses the error (`IOError`, `EOFError`,
-  `IO::EAGAINWaitReadable`, `Errno`), and fills the caller's buffer while
-  keeping its encoding. Blocking reads go through the C++ `blocking_read`,
-  which waits in `select_read` so thread interrupts still arrive.
-- `IO#write` binds straight to `nat_rust_io_write`, which stringifies each
+- `IO#read`, `IO#readpartial`, and `IO#read_nonblock` bind straight to Rust
+  through `gen.rust_binding`, with `read_nonblock` taking `kwargs:
+  [:exception]`. Rust converts the arguments, drains the read-ahead buffer,
+  chooses the error (`IOError`, `EOFError`, `IO::EAGAINWaitReadable`,
+  `Errno`), and fills the caller's buffer while keeping its encoding. Blocking
+  reads go through the C++ `blocking_read`, which waits in `select_read` so
+  thread interrupts still arrive.
+- `IO#write` binds straight to Rust (`gen.rust_binding`), which stringifies each
   argument, writes all bytes (retrying `EINTR` and `EAGAIN`), and calls the
   private Ruby `__write_failed(errno)` to choose between `IOError` and
   `Errno`. `syswrite`, `write_nonblock`, and `pwrite` are Ruby over `__io`.

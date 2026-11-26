@@ -46,6 +46,7 @@ mod primitive;
 mod proc_object;
 mod process_module;
 mod random_object;
+mod rust_method;
 mod range_object;
 mod rational_object;
 mod regexp_object;

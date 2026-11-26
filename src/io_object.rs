@@ -4,6 +4,7 @@
 
 use crate::{
     args::{nat_rust_argument_value, Args},
+    rust_method::{rust_method, Keywords, MethodArgs},
     array_packer::nat_rust_pack_argument_error,
     assert_not_frozen,
     byte_buffer::Bytes,
@@ -160,10 +161,6 @@ fn byte_index(haystack: Value, needle: Value, start: usize) -> Option<usize> {
         offset = offset.wrapping_add(1);
     }
     None
-}
-
-fn argument(args: *const c_void, index: usize) -> Value {
-    unsafe { if index < Args::count(args) { nat_rust_argument_value(args, index) } else { Value::NIL } }
 }
 
 fn binary_string(bytes: *const u8, length: usize, native_exception: *mut c_void) -> RubyResult<Value> {
@@ -323,11 +320,11 @@ fn check_readable_mode(env: *mut c_void, receiver: Value, native_exception: *mut
 }
 
 unsafe fn partial_read(
-    env: *mut c_void, receiver: Value, args: *const c_void, nonblock: bool, native_exception: *mut c_void,
+    env: *mut c_void, receiver: Value, args: MethodArgs, nonblock: bool, raise_exceptions: bool,
+    native_exception: *mut c_void,
 ) -> RubyResult<Value> {
-    let count = read_length(env, argument(args, 0), native_exception)?;
-    let buffer = output_buffer(env, argument(args, 1), native_exception)?;
-    let raise_exceptions = !nonblock || argument(args, 2).is_truthy();
+    let count = read_length(env, args.get(0), native_exception)?;
+    let buffer = output_buffer(env, args.get(1), native_exception)?;
     check_readable_mode(env, receiver, native_exception)?;
 
     let mut output = Bytes::new();
@@ -356,11 +353,11 @@ unsafe fn partial_read(
     }
 }
 
-unsafe fn read_io(env: *mut c_void, receiver: Value, args: *const c_void, native_exception: *mut c_void) -> RubyResult<Value> {
+unsafe fn read_io(env: *mut c_void, receiver: Value, args: MethodArgs, native_exception: *mut c_void) -> RubyResult<Value> {
     let state = unsafe { &*nat_rust_io_state(receiver) };
     check_open(env, state, native_exception)?;
-    let buffer = output_buffer(env, argument(args, 1), native_exception)?;
-    let length = argument(args, 0);
+    let buffer = output_buffer(env, args.get(1), native_exception)?;
+    let length = args.get(0);
     let mut output = Bytes::new();
 
     if !length.is_nil() {
@@ -402,37 +399,14 @@ unsafe fn read_io(env: *mut c_void, receiver: Value, args: *const c_void, native
 
 const READ_CHUNK: usize = 65_536;
 
-/// # Safety
-///
-/// The environment, receiver IO, and native argument frame are live. Both
-/// outcome slots are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_io_read(
-    env: *mut c_void, receiver: Value, args: *const c_void, native_exception: *mut c_void, payload: *mut u64,
-) -> Status {
-    unsafe { write_value_outcome(read_io(env, receiver, args, native_exception), payload) }
-}
-
-/// # Safety
-///
-/// The environment, receiver IO, and native argument frame are live. Both
-/// outcome slots are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_io_partial_read(
-    env: *mut c_void, receiver: Value, args: *const c_void, nonblock: bool, native_exception: *mut c_void,
-    payload: *mut u64,
-) -> Status {
-    unsafe { write_value_outcome(partial_read(env, receiver, args, nonblock, native_exception), payload) }
-}
-
-unsafe fn write_objects(env: *mut c_void, receiver: Value, args: *const c_void, native_exception: *mut c_void) -> RubyResult<Value> {
-    let count = unsafe { Args::count(args) };
+unsafe fn write_objects(env: *mut c_void, receiver: Value, args: MethodArgs, native_exception: *mut c_void) -> RubyResult<Value> {
+    let count = args.len();
     let mut total: i64 = 0;
     let mut index = 0;
     while index < count {
         let state = unsafe { &mut *nat_rust_io_state(receiver) };
         check_open(env, state, native_exception)?;
-        let object = unsafe { nat_rust_argument_value(args, index) };
+        let object = args.get(index);
         let string = coerce_value(env, object, ValueConversion::Stringify, native_exception)?;
         let (bytes, length) = string_span(string);
         if length != 0 {
@@ -449,17 +423,6 @@ unsafe fn write_objects(env: *mut c_void, receiver: Value, args: *const c_void, 
         index = index.wrapping_add(1);
     }
     Ok(Value::from_fixnum(total))
-}
-
-/// # Safety
-///
-/// The environment, receiver IO, and native argument frame are live. Both
-/// outcome slots are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_io_write(
-    env: *mut c_void, receiver: Value, args: *const c_void, native_exception: *mut c_void, payload: *mut u64,
-) -> Status {
-    unsafe { write_value_outcome(write_objects(env, receiver, args, native_exception), payload) }
 }
 
 // Operations return nil or a result on success and the negated errno on
@@ -610,3 +573,30 @@ pub(crate) unsafe extern "C" fn nat_rust_io_operation(
 ) -> Status {
     unsafe { write_value_outcome(operate(env, receiver, args, native_exception), payload) }
 }
+
+unsafe fn io_read(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void, ne: *mut c_void) -> RubyResult<Value> {
+    unsafe { read_io(env, receiver, args, ne) }
+}
+
+unsafe fn io_readpartial(
+    env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void, ne: *mut c_void,
+) -> RubyResult<Value> {
+    unsafe { partial_read(env, receiver, args, false, true, ne) }
+}
+
+// Keywords: exception.
+unsafe fn io_read_nonblock(
+    env: *mut c_void, receiver: Value, args: MethodArgs, keywords: Keywords, _: *mut c_void, ne: *mut c_void,
+) -> RubyResult<Value> {
+    let raise_exceptions = keywords.get(0).map_or(true, |value| value.is_truthy());
+    unsafe { partial_read(env, receiver, args, true, raise_exceptions, ne) }
+}
+
+unsafe fn io_write(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, _: *mut c_void, ne: *mut c_void) -> RubyResult<Value> {
+    unsafe { write_objects(env, receiver, args, ne) }
+}
+
+rust_method!(nat_rust_io_read, io_read);
+rust_method!(nat_rust_io_readpartial, io_readpartial);
+rust_method!(nat_rust_io_read_nonblock, io_read_nonblock);
+rust_method!(nat_rust_io_write, io_write);

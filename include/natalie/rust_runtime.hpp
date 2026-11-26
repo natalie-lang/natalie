@@ -92,6 +92,13 @@ Status capture(Operation operation, std::exception_ptr *native_exception, uint64
         native_exception, payload);
 }
 
+// A keyword argument passed to a Rust method binding. Keep this layout in
+// sync with Keyword in rust_runtime.rs.
+struct Keyword {
+    uint64_t value;
+    bool given;
+};
+
 uint64_t unwrap(Status status, uint64_t payload, const std::exception_ptr &native_exception);
 
 Status dig_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
@@ -100,10 +107,6 @@ Status dir_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_
 Status io_buffer_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 Status file_stat_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 Status file_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-Status io_read_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-Status io_readpartial_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-Status io_read_nonblock_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-Status io_write_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 Status io_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 Value dispatch_send(Env *, Value receiver, SymbolObject *, Args &&, Block *, MethodVisibility, const Value *caller, CheckedExit *);
 
