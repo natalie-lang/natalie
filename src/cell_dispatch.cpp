@@ -60,8 +60,6 @@ static decltype(auto) with_concrete_cell(Cell *cell, Function &&function) {
         return function(static_cast<IoObject *>(object));
     case ObjectType::MatchData:
         return function(static_cast<MatchDataObject *>(object));
-    case ObjectType::Method:
-        return function(static_cast<MethodObject *>(object));
     case ObjectType::Module:
         return function(static_cast<ModuleObject *>(object));
     case ObjectType::Proc:
@@ -74,8 +72,6 @@ static decltype(auto) with_concrete_cell(Cell *cell, Function &&function) {
         return function(static_cast<SymbolObject *>(object));
     case ObjectType::Thread:
         return function(static_cast<ThreadObject *>(object));
-    case ObjectType::UnboundMethod:
-        return function(static_cast<UnboundMethodObject *>(object));
     case ObjectType::VoidP:
         return function(static_cast<VoidPObject *>(object));
     case ObjectType::Collected:
@@ -102,6 +98,7 @@ static bool has_rust_payload(const Cell *cell) {
     case ObjectType::Dir:
     case ObjectType::EncodingConverter:
     case ObjectType::IoBuffer:
+    case ObjectType::Method:
     case ObjectType::Random:
     case ObjectType::Range:
     case ObjectType::Rational:
@@ -109,6 +106,7 @@ static bool has_rust_payload(const Cell *cell) {
     case ObjectType::ThreadGroup:
     case ObjectType::ThreadMutex:
     case ObjectType::Time:
+    case ObjectType::UnboundMethod:
         return true;
     default:
         return false;

@@ -973,18 +973,16 @@ enum class MethodBodyKind : uint32_t {
     Invalid,
 };
 
+extern "C" const void *nat_rust_method_object_method(uint64_t) noexcept;
+
 extern "C" MethodBodyKind nat_rust_read_method_body(uint64_t bits, void **body) noexcept {
     auto source = nat_llvm_unpack(bits);
     if (source.is_proc()) {
         *body = source.as_proc()->block();
         return MethodBodyKind::Proc;
     }
-    if (source.is_method()) {
-        *body = source.as_method()->method();
-        return MethodBodyKind::Method;
-    }
-    if (source.is_unbound_method()) {
-        *body = source.as_unbound_method()->method();
+    if (source.is_method() || source.is_unbound_method()) {
+        *body = const_cast<void *>(nat_rust_method_object_method(bits));
         return MethodBodyKind::Method;
     }
     return MethodBodyKind::Invalid;

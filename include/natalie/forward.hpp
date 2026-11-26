@@ -33,7 +33,6 @@ class IoObject;
 class KernelModule;
 class MatchDataObject;
 class Method;
-class MethodObject;
 class ModuleObject;
 struct ParamDescriptor;
 class NatalieProfiler;
@@ -46,7 +45,6 @@ class SymbolObject;
 class ThreadObject;
 class TrueMethods;
 class Object;
-class UnboundMethodObject;
 class VoidPObject;
 
 class Value;

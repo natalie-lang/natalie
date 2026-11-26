@@ -60,6 +60,8 @@ const BINDING: c_int = 3;
 const DIR: c_int = 6;
 const THREAD_GROUP: c_int = 36;
 const THREAD_MUTEX: c_int = 37;
+const METHOD: c_int = 23;
+const UNBOUND_METHOD: c_int = 40;
 pub(crate) const ENCODING_CONVERTER: c_int = 8;
 
 impl ObjectData {
@@ -383,6 +385,8 @@ pub(crate) enum BuiltinClass {
     FileStat,
     BacktraceLocation,
     Range,
+    Method,
+    UnboundMethod,
 }
 
 // Every object's header follows the Cell fields; object.cpp checks the
@@ -1108,6 +1112,7 @@ unsafe extern "C" fn nat_rust_trace_object_payload(
         THREAD_MUTEX => unsafe { crate::thread_object::trace_mutex_payload(object, visitor, native_exception, payload) },
         THREAD_BACKTRACE_LOCATION => unsafe { crate::backtrace_location::trace_payload(object, visitor, native_exception, payload) },
         RANGE => unsafe { crate::range_object::trace_payload(object, visitor, native_exception, payload) },
+        METHOD | UNBOUND_METHOD => unsafe { crate::method_object::trace_payload(object, visitor, native_exception, payload) },
         BINDING => unsafe { crate::env::trace_binding_payload(object, visitor, native_exception, payload) },
         _ => Status::Ok,
     }

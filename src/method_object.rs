@@ -48,9 +48,8 @@ struct MethodParts {
 }
 
 extern "C" {
-    fn nat_rust_method_object_parts(object: Value, parts: *mut MethodParts);
-    fn nat_rust_method_object_name(object: Value) -> Value;
-    fn nat_rust_method_object_create(receiver: Value, method: *const c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_method_info(method: *const c_void, owner: *mut Value, original: *mut *const c_void) -> i32;
+    fn nat_rust_method_symbol(method: *const c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_args_shift_first(env: *mut c_void, args: *mut c_void) -> Value;
     fn nat_rust_module_inspect_string(module: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
@@ -58,18 +57,119 @@ extern "C" {
 const METHOD: core::ffi::c_int = 23;
 const UNBOUND_METHOD: core::ffi::c_int = 40;
 
+// A Method or UnboundMethod is an object header followed by this data. Rust
+// lays the object out itself; there's no C++ class. A Method has a receiver
+// and, when it came from respond_to_missing?, the missing method's name; an
+// UnboundMethod has the module it came from.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct MethodData {
+    method: *const c_void,
+    receiver: Value,
+    module_or_class: Value,
+    missing_name: *mut c_void,
+}
+
+const METHOD_DATA_OFFSET: usize = 48;
+const METHOD_OBJECT_SIZE: usize = METHOD_DATA_OFFSET + core::mem::size_of::<MethodData>();
+
+fn method_data(object: Value) -> *mut MethodData {
+    (object.to_bits() as *mut u8).wrapping_add(METHOD_DATA_OFFSET).cast()
+}
+
+fn allocate_method_object(builtin: crate::object::BuiltinClass, kind: core::ffi::c_int, data: MethodData, ne: *mut c_void) -> crate::RubyResult<Value> {
+    let klass = unsafe { crate::object::nat_rust_builtin_class(builtin) };
+    let cell = crate::object::allocate_object(klass, kind, METHOD_OBJECT_SIZE, ne)?;
+    let object = Value::from_bits(cell as u64);
+    unsafe { method_data(object).write(data) };
+    Ok(object)
+}
+
+/// A new Method bound to `receiver`, with the missing method's name when it
+/// came from respond_to_missing?.
+pub(crate) fn new_method_object(receiver: Value, method: *const c_void, missing_name: *mut c_void, ne: *mut c_void) -> crate::RubyResult<Value> {
+    let data = MethodData { method, receiver, module_or_class: Value::NIL, missing_name };
+    allocate_method_object(crate::object::BuiltinClass::Method, METHOD, data, ne)
+}
+
+pub(crate) fn new_unbound_method(module: Value, method: *const c_void, ne: *mut c_void) -> crate::RubyResult<Value> {
+    let data = MethodData { method, receiver: Value::NIL, module_or_class: module, missing_name: core::ptr::null_mut() };
+    allocate_method_object(crate::object::BuiltinClass::UnboundMethod, UNBOUND_METHOD, data, ne)
+}
+
+/// A copy of an UnboundMethod, for dup and clone.
+///
+/// # Safety
+///
+/// `source` must be a live UnboundMethod and the outcome slots writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_copy_unbound_method(_: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let data = unsafe { method_data(source).read() };
+    unsafe { crate::write_value_outcome(new_unbound_method(data.module_or_class, data.method, native_exception), payload) }
+}
+
+/// The Method behind a Method or UnboundMethod object.
+///
+/// # Safety
+///
+/// `object` must be a live Method or UnboundMethod.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_method_object_method(object: Value) -> *const c_void {
+    unsafe { (*method_data(object)).method }
+}
+
+/// The receiver a Method object is bound to.
+///
+/// # Safety
+///
+/// `object` must be a live Method.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_method_object_receiver(object: Value) -> Value {
+    unsafe { (*method_data(object)).receiver }
+}
+
+/// Calls a Method object, for Method#to_proc blocks.
+///
+/// # Safety
+///
+/// The environment, Method object, argument frame, and block must stay live
+/// across the call, and the outcome slots must be writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_call_method_object(
+    env: *mut c_void, object: Value, args: *mut c_void, block: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let data = unsafe { method_data(object).read() };
+    unsafe { nat_rust_call_bound_method(env, data.receiver, data.method, data.missing_name, args, block, native_exception, payload) }
+}
+
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let data = unsafe { method_data(Value::from_bits(object as u64)).read() };
+    let values = [Value::from_bits(data.method as u64), data.receiver, data.module_or_class, Value::from_bits(data.missing_name as u64)];
+    let mut index = 0;
+    while let Some(&value) = values.get(index) {
+        let status = unsafe { crate::nat_rust_visit_value(visitor, value, native_exception, payload) };
+        if !matches!(status, Status::Ok) {
+            return status;
+        }
+        index = index.wrapping_add(1);
+    }
+    Status::Ok
+}
+
 fn parts(object: Value) -> MethodParts {
-    let mut parts = MethodParts {
-        receiver: Value::NIL,
-        module_or_class: Value::NIL,
-        owner: Value::NIL,
-        method: core::ptr::null(),
-        original: core::ptr::null(),
-        missing_name: core::ptr::null_mut(),
-        arity: 0,
-    };
-    unsafe { nat_rust_method_object_parts(object, &mut parts) };
-    parts
+    let data = unsafe { method_data(object).read() };
+    let mut owner = Value::NIL;
+    let mut original = core::ptr::null();
+    let arity = unsafe { nat_rust_method_info(data.method, &mut owner, &mut original) };
+    MethodParts {
+        receiver: data.receiver,
+        module_or_class: data.module_or_class,
+        owner,
+        method: data.method,
+        original,
+        missing_name: data.missing_name,
+        arity,
+    }
 }
 
 fn value_type(value: Value) -> core::ffi::c_int {
@@ -97,9 +197,15 @@ fn bind_method(env: *mut c_void, unbound: Value, receiver: Value, ne: *mut c_voi
         let exception = crate::send_with_arguments(env, class, c"new", &[message], ne)?;
         return unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) };
     }
-    outcome(|p| unsafe { nat_rust_method_object_create(receiver, parts.method, ne, p) })
+    new_method_object(receiver, parts.method, core::ptr::null_mut(), ne)
 }
 
+crate::rust_method::rust_method!(nat_rust_method_to_proc, |env, method, _, _, _, ne| {
+    extern "C" {
+        fn nat_rust_method_object_to_proc(env: *mut c_void, method: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    }
+    outcome(|p| unsafe { nat_rust_method_object_to_proc(env, method, ne, p) })
+});
 crate::rust_method::rust_method!(nat_rust_method_call_method, |env, method, args, _, block, ne| {
     call_method(env, method, args.frame().cast_mut(), block, ne)
 });
@@ -114,7 +220,7 @@ crate::rust_method::rust_method!(nat_rust_method_object_eq, |_, method, args, _,
 });
 crate::rust_method::rust_method!(nat_rust_method_object_owner, |_, method, _, _, _, _| Ok(parts(method).owner));
 crate::rust_method::rust_method!(nat_rust_method_object_arity, |_, method, _, _, _, _| Ok(Value::from_fixnum(parts(method).arity as i64)));
-crate::rust_method::rust_method!(nat_rust_method_object_name_method, |_, method, _, _, _, _| Ok(unsafe { nat_rust_method_object_name(method) }));
+crate::rust_method::rust_method!(nat_rust_method_object_name_method, |_, method, _, _, _, ne| outcome(|p| unsafe { nat_rust_method_symbol(parts(method).method, ne, p) }));
 crate::rust_method::rust_method!(nat_rust_unbound_method_eq, |_, method, args, _, _, _| {
     let other = args.get(0);
     if value_type(other) != UNBOUND_METHOD {
@@ -139,7 +245,6 @@ extern "C" {
     fn nat_rust_method_text(method: *const c_void, kind: u8, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_method_line(method: *const c_void) -> usize;
     fn nat_rust_method_body_owner(method: *mut c_void, is_class: *mut bool, is_singleton: *mut bool) -> *mut c_void;
-    fn nat_rust_unbound_method_create(module: Value, method: *const c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
 
 fn method_text(method: *const c_void, kind: u8, ne: *mut c_void) -> crate::RubyResult<Value> {
@@ -216,7 +321,7 @@ crate::rust_method::rust_method!(nat_rust_unbound_method_inspect, |env, method, 
 crate::rust_method::rust_method!(nat_rust_method_object_unbind, |_, method, _, _, _, ne| {
     let parts = parts(method);
     let module = crate::object::singleton_or_class(parts.receiver);
-    outcome(|p| unsafe { nat_rust_unbound_method_create(module, parts.method, ne, p) })
+    new_unbound_method(module, parts.method, ne)
 });
 
 extern "C" {

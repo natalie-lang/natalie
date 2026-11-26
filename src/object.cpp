@@ -77,6 +77,7 @@ extern "C" Rust::Status nat_rust_construct_thread_group(uint64_t, std::exception
 extern "C" Rust::Status nat_rust_construct_mutex(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_construct_range(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_range_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_copy_unbound_method(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_construct_backtrace_location(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_time_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_copy_random_object(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
@@ -836,7 +837,7 @@ static constexpr auto native_cell_copiers = [] {
     add(Type::Regexp, copy_cell_with_env<RegexpObject>);
     add(Type::String, copy_cell<StringObject>);
     add(Type::Time, nat_rust_copy_time_object);
-    add(Type::UnboundMethod, copy_cell<UnboundMethodObject>);
+    add(Type::UnboundMethod, nat_rust_copy_unbound_method);
     return table;
 }();
 
@@ -957,12 +958,14 @@ Value Object::defined_obj(Env *env, SymbolObject *name, bool strict) {
     }
 }
 
+ProcObject *method_object_to_proc(Env *, Value);
+
 ProcObject *Object::to_proc(Env *env) {
     switch (type()) {
     case Type::Proc:
         return static_cast<ProcObject *>(this);
     case Type::Method:
-        return static_cast<MethodObject *>(this)->MethodObject::to_proc(env);
+        return method_object_to_proc(env, this);
     case Type::Symbol:
         return static_cast<SymbolObject *>(this)->SymbolObject::to_proc(env);
     default:

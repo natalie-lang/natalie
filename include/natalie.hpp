@@ -42,7 +42,6 @@
 #include "natalie/local_jump_error_type.hpp"
 #include "natalie/match_data_object.hpp"
 #include "natalie/method.hpp"
-#include "natalie/method_object.hpp"
 #include "natalie/module_object.hpp"
 #include "natalie/native_profiler.hpp"
 #include "natalie/object.hpp"
@@ -53,7 +52,6 @@
 #include "natalie/symbol_object.hpp"
 #include "natalie/thread_object.hpp"
 #include "natalie/types.hpp"
-#include "natalie/unbound_method_object.hpp"
 #include "natalie/value.hpp"
 #include "natalie/void_p_object.hpp"
 

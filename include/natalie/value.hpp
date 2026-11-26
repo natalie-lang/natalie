@@ -178,7 +178,6 @@ public:
     HashObject *as_hash() const;
     IoObject *as_io() const;
     MatchDataObject *as_match_data() const;
-    MethodObject *as_method() const;
     ModuleObject *as_module() const;
     ProcObject *as_proc() const;
     Value range_begin() const;
@@ -188,7 +187,6 @@ public:
     StringObject *as_string() const;
     SymbolObject *as_symbol() const;
     ThreadObject *as_thread() const;
-    UnboundMethodObject *as_unbound_method() const;
     VoidPObject *as_void_p() const;
 
     ArrayObject *as_array_or_raise(Env *) const;

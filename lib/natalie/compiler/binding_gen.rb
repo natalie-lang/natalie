@@ -1050,7 +1050,7 @@ gen.rust_binding('Method', 'call', 'nat_rust_method_call_method', argc: :any, pa
 gen.rust_binding('Method', 'hash', 'nat_rust_method_object_hash', argc: 0)
 gen.rust_binding('Method', 'parameters', 'nat_rust_method_object_parameters', argc: 0)
 gen.rust_binding('Method', 'source_location', 'nat_rust_method_object_source_location', argc: 0)
-gen.binding('Method', 'to_proc', 'MethodObject', 'to_proc', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
+gen.rust_binding('Method', 'to_proc', 'nat_rust_method_to_proc', argc: 0)
 gen.rust_binding('Method', 'unbind', 'nat_rust_method_object_unbind', argc: 0)
 
 gen.rust_binding('Module', 'nesting', 'nat_rust_module_nesting', argc: 0, ruby_method_type: :class)

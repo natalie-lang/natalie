@@ -138,6 +138,8 @@ enum class BuiltinClass : uint32_t {
     FileStat,
     BacktraceLocation,
     Range,
+    Method,
+    UnboundMethod,
 };
 
 extern "C" ClassObject *nat_rust_builtin_class(BuiltinClass type) noexcept {
@@ -159,6 +161,10 @@ extern "C" ClassObject *nat_rust_builtin_class(BuiltinClass type) noexcept {
         return global->Binding();
     case BuiltinClass::FileStat:
         return global->Object()->const_fetch("File"_s).as_class()->const_fetch("Stat"_s).as_class();
+    case BuiltinClass::Method:
+        return global->Object()->const_fetch("Method"_s).as_class();
+    case BuiltinClass::UnboundMethod:
+        return global->Object()->const_fetch("UnboundMethod"_s).as_class();
     case BuiltinClass::Range:
         return global->Object()->const_fetch("Range"_s).as_class();
     case BuiltinClass::BacktraceLocation:
@@ -366,11 +372,6 @@ ArrayObject *Value::as_array() const {
     return reinterpret_cast<ArrayObject *>(m_value);
 }
 
-MethodObject *Value::as_method() const {
-    assert(is_method());
-    return reinterpret_cast<MethodObject *>(m_value);
-}
-
 ModuleObject *Value::as_module() const {
     assert(is_module());
     return reinterpret_cast<ModuleObject *>(m_value);
@@ -464,11 +465,6 @@ SymbolObject *Value::as_symbol() const {
 ThreadObject *Value::as_thread() const {
     assert(is_thread());
     return reinterpret_cast<ThreadObject *>(m_value);
-}
-
-UnboundMethodObject *Value::as_unbound_method() const {
-    assert(is_unbound_method());
-    return reinterpret_cast<UnboundMethodObject *>(m_value);
 }
 
 VoidPObject *Value::as_void_p() const {
