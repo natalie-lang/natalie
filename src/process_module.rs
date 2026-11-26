@@ -8,7 +8,7 @@ use crate::{
     byte_buffer::Bytes,
     read_outcome, read_value_outcome, responds_to, send_with_arguments, send_without_arguments,
     value::{coerce_value, ValueConversion},
-    write_value_outcome, RubyResult, Status, Value,
+    RubyResult, Status, Value,
 };
 use core::ffi::{c_char, c_int, c_void};
 
@@ -180,7 +180,7 @@ fn command_words(bytes: *const u8, length: usize, words: &mut StringList) -> boo
     true
 }
 
-unsafe fn spawn(env: *mut c_void, args: *const c_void, native_exception: *mut c_void) -> RubyResult<Value> {
+pub(crate) unsafe fn spawn(env: *mut c_void, args: *const c_void, native_exception: *mut c_void) -> RubyResult<Value> {
     let count = unsafe { Args::count(args) };
     let mut first = 0;
     let mut environment_list = None;
@@ -239,17 +239,6 @@ unsafe fn spawn(env: *mut c_void, args: *const c_void, native_exception: *mut c_
         return raise_errno(env, result, native_exception);
     }
     Ok(Value::from_fixnum(pid as i64))
-}
-
-/// # Safety
-///
-/// The environment and native argument frame are live. Both outcome slots
-/// are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_process_spawn(
-    env: *mut c_void, args: *const c_void, native_exception: *mut c_void, payload: *mut u64,
-) -> Status {
-    unsafe { write_value_outcome(spawn(env, args, native_exception), payload) }
 }
 
 #[repr(C)]

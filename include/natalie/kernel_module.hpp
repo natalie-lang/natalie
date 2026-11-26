@@ -24,12 +24,9 @@ public:
     static Value Integer(Env *env, Value value, Optional<Value> base, Optional<Value> exception);
     static Value Integer(Env *env, Value value, nat_int_t base = 0, bool exception = true);
     static Value Float(Env *env, Value value, bool exception = true);
-    static Value gets(Env *env);
-    static Value get_usage(Env *env);
     static Value global_variables(Env *env);
     static Value lambda(Env *env, Block *block);
     static Value proc(Env *env, Block *block);
-    static Value spawn(Env *, Args &&);
     static Value this_method(Env *env);
 
     // instance methods (mixed into Object)

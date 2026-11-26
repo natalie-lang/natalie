@@ -220,22 +220,6 @@ extern "C" Rust::Status nat_rust_float_conversion_error(Env *env, uint64_t input
         native_exception, payload);
 }
 
-Value KernelModule::gets(Env *env) {
-    char buf[2048];
-    if (!fgets(buf, 2048, stdin))
-        return Value::nil();
-    return StringObject::create(buf);
-}
-
-extern "C" Rust::Status nat_rust_kernel_get_usage(Env *, std::exception_ptr *, uint64_t *) noexcept;
-
-Value KernelModule::get_usage(Env *env) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_kernel_get_usage(env, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 Value KernelModule::global_variables(Env *env) {
     return GlobalEnv::the()->global_list(env);
 }
@@ -298,17 +282,8 @@ extern "C" Rust::Status nat_rust_rational_conversion_error(Env *env, RationalCon
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_process_spawn(Env *, const Args *, std::exception_ptr *, uint64_t *) noexcept;
-
 extern "C" Rust::Status nat_rust_raise_errno_code(Env *env, int code, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status { env->raise_errno(code); }, native_exception, payload);
-}
-
-Value KernelModule::spawn(Env *env, Args &&args) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_process_spawn(env, &args, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 Value KernelModule::this_method(Env *env) {

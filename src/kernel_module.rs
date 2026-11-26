@@ -1184,14 +1184,6 @@ fn resource_usage(env: *mut c_void, native_exception: *mut c_void) -> RubyResult
     Ok(hash)
 }
 
-/// # Safety
-///
-/// The environment is live and both outcome slots are writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_kernel_get_usage(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
-    unsafe { write_value_outcome(resource_usage(env, native_exception), payload) }
-}
-
 // Kernel#sleep(seconds = nil): defers to a fiber scheduler when one applies,
 // otherwise sleeps the thread. Integers, Floats, Rationals, and objects with
 // divmod are accepted.
@@ -1515,3 +1507,10 @@ crate::rust_method::rust_method!(nat_rust_kernel_hash, |env, object, _, _, _, ne
     let digest = unsafe { djb2(nat_rust_string_bytes(pointer), nat_rust_string_length(pointer)) };
     Ok(Value::from_fixnum(digest as i64))
 });
+
+crate::rust_method::rust_method!(nat_rust_kernel_gets, |env, _, _, _, _, ne| {
+    let input = crate::read_global(env, c"$stdin", ne)?;
+    crate::send_with_arguments(env, input, c"gets", &[], ne)
+});
+crate::rust_method::rust_method!(nat_rust_kernel_get_usage_method, |env, _, _, _, _, ne| resource_usage(env, ne));
+crate::rust_method::rust_method!(nat_rust_kernel_spawn, |env, _, args, _, _, ne| unsafe { crate::process_module::spawn(env, args.frame(), ne) });
