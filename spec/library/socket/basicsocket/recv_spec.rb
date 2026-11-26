@@ -74,9 +74,7 @@ describe "BasicSocket#recv" do
     socket.close
 
     t.join
-    NATFIXME 'no recorded result', exception: SpecFailedException do
-      ScratchPad.recorded.should == "firstline\377"
-    end
+    ScratchPad.recorded.should == "firstline\377"
   end
 
   it "allows an output buffer as third argument" do
