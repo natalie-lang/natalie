@@ -299,7 +299,6 @@ public:
     }
 
     static Rust::Status initialize_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status initialize_copy_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value ltlt(Env *, Value);
 
     bool eql(Value) const;
@@ -319,7 +318,6 @@ public:
 
     Value add(Env *, Value) const;
     Value append_as_bytes(Env *, Args &&);
-    static Rust::Status binary_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value bytes(Env *, Block *);
     Value byteslice(Env *, Value, Optional<Value> = {});
     Value bytesplice(Env *, Args &&);
@@ -334,7 +332,6 @@ public:
     Value chop(Env *) const;
     Value chop_in_place(Env *);
     Value clear(Env *);
-    static Rust::Status clear_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value cmp(Env *, Value);
     Value concat(Env *env, Args &&args);
     Value count(Env *env, Args &&args);
@@ -351,10 +348,6 @@ public:
     Value each_byte(Env *, Block *);
     Value encode(Env *, Optional<Value> = {});
     bool eq(Env *, Value arg);
-    static Rust::Status eqtilde_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status force_encoding_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status has_match_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status hex_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     bool include(Env *, Value);
     bool include(const char *) const;
     bool include(Env *, nat_int_t) const;
@@ -362,15 +355,11 @@ public:
     Value ljust(Env *, Value, Optional<Value>) const;
     Value lstrip(Env *) const;
     Value lstrip_in_place(Env *);
-    static Rust::Status match_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value mul(Env *, Value) const;
-    static Rust::Status oct_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value ord(Env *) const;
     Value partition(Env *, Value);
     Value rpartition(Env *, Value);
     Value prepend(Env *, Args &&);
-    static Rust::Status ref_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status refeq_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value reverse(Env *);
     Value reverse_in_place(Env *);
     Value rjust(Env *, Value, Optional<Value>) const;
@@ -382,33 +371,23 @@ public:
     Value scrub_in_place(Env *, Optional<Value>, Block *);
     Value setbyte(Env *, Value, Value);
     Value size(Env *) const;
-    static Rust::Status slice_in_place_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value split(Env *, Optional<Value>, Optional<Value> = {}, Block * = nullptr);
     Value squeeze(Env *env, Args &&selectors);
     Value squeeze_in_place(Env *env, Args &&selectors);
     Value strip(Env *) const;
     Value strip_in_place(Env *);
-    static Rust::Status sum_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     StringObject *swapcase(Env *, Optional<Value>, Optional<Value>);
     Value swapcase_in_place(Env *, Optional<Value>, Optional<Value>);
-    static Rust::Status to_c_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status to_f_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status to_i_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status to_r_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value tr(Env *, Value, Value) const;
     Value tr_in_place(Env *, Value, Value);
     Value tr_s(Env *, Value, Value) const;
     Value tr_s_in_place(Env *, Value, Value);
     static Value try_convert(Env *, Value);
-    static Rust::Status try_convert_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status uminus_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     Value undump(Env *) const;
     Value unpack(Env *, Value, Optional<Value> = {}) const;
     Value unpack1(Env *, Value, Optional<Value> = {}) const;
     StringObject *upcase(Env *, Optional<Value> = {}, Optional<Value> = {});
     Value upcase_in_place(Env *, Optional<Value> = {}, Optional<Value> = {});
-    static Rust::Status uplus_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status upto_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
     unsigned char at(size_t index) const {
         return m_string.at(index);

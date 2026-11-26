@@ -537,14 +537,6 @@ Rust::Status StringObject::initialize_checked(Env *env, Value self, Args &&args,
         native_exception, payload);
 }
 
-Rust::Status StringObject::initialize_copy_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 1);
-        return nat_rust_replace_string(env, self.as_string(), nat_llvm_pack(args[0]), native_exception, payload);
-    },
-        native_exception, payload);
-}
-
 Value StringObject::ltlt(Env *env, Value arg) {
     concat(env, { arg });
     return this;
@@ -591,14 +583,6 @@ Value StringObject::clear(Env *env) {
     uint64_t payload = 0;
     auto status = nat_rust_clear_string(env, this, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Rust::Status StringObject::clear_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 0);
-        return nat_rust_clear_string(env, self.as_string(), native_exception, payload);
-    },
-        native_exception, payload);
 }
 
 // Keep these tags in sync with string_object.rs.
@@ -760,14 +744,6 @@ extern "C" Rust::Status nat_rust_string_match_index(Env *, uint64_t, uint64_t, s
 extern "C" Rust::Status nat_rust_match_string(Env *, uint64_t, uint64_t, uint64_t, bool, Block *, bool, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_string_try_convert(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
-Rust::Status StringObject::eqtilde_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 1);
-        return nat_rust_string_match_index(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), native_exception, payload);
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_reverse_string_match(Env *env, uint64_t pattern, uint64_t subject, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         return nat_llvm_pack(nat_llvm_unpack(pattern).send(env, "=~"_s, { nat_llvm_unpack(subject) }));
@@ -806,23 +782,6 @@ extern "C" Rust::Status nat_rust_string_send_regexp_match(Env *env, uint64_t pat
         native_exception, payload);
 }
 
-static Rust::Status match_string(Env *env, Value self, Args &&args, Block *block, bool predicate, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 1, 2);
-        auto position = args.maybe_at(1);
-        return nat_rust_match_string(env, nat_llvm_pack(self), nat_llvm_pack(args[0]), nat_llvm_pack(position.value_or(Value::nil())), position.has_value(), block, predicate, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status StringObject::match_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return match_string(env, self, std::move(args), block, false, native_exception, payload);
-}
-
-Rust::Status StringObject::has_match_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return match_string(env, self, std::move(args), nullptr, true, native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_string_ord(Env *, const StringObject *, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_empty_string_ord(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -844,14 +803,6 @@ Value StringObject::prepend(Env *env, Args &&args) {
 }
 
 extern "C" Rust::Status nat_rust_binary_string(const StringObject *, std::exception_ptr *, uint64_t *) noexcept;
-
-Rust::Status StringObject::binary_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 0);
-        return nat_rust_binary_string(self.as_string(), native_exception, payload);
-    },
-        native_exception, payload);
-}
 
 Value StringObject::bytes(Env *env, Block *block) {
     return iterate_string(env, this, block, StringIteration::Byte, true);
@@ -1017,14 +968,6 @@ extern "C" void nat_rust_set_string_encoding(StringObject *string, EncodingObjec
     string->force_validity(StringObject::Validity::Unknown);
 }
 
-Rust::Status StringObject::force_encoding_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 1);
-        return nat_rust_force_string_encoding(env, self.as_string(), nat_llvm_pack(args[0]), native_exception, payload);
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_parse_string_integer(Env *, const StringObject *, int, int, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_require_ascii_numeric_encoding(Env *env, const StringObject *string, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -1053,44 +996,7 @@ extern "C" Rust::Status nat_rust_box_string_bigint(const StringObject *digits, i
     return Rust::capture([&] { return nat_llvm_pack(Integer(BigInt(digits->c_str(), base))); }, native_exception, payload);
 }
 
-static Rust::Status parse_string_integer(Env *env, Value self, Args &&args, int base, int fallback, size_t max_args, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 0, max_args);
-        auto radix = args.maybe_at(0);
-        return nat_rust_parse_string_integer(env, self.as_string(), base, fallback, nat_llvm_pack(radix.value_or(Value::nil())), radix.has_value(), native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status StringObject::hex_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return parse_string_integer(env, self, std::move(args), 16, 16, 0, native_exception, payload);
-}
-
-Rust::Status StringObject::oct_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return parse_string_integer(env, self, std::move(args), 0, 8, 0, native_exception, payload);
-}
-
-Rust::Status StringObject::to_i_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return parse_string_integer(env, self, std::move(args), 10, 10, 1, native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_slice_string(Env *, StringObject *, uint64_t, uint64_t, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
-
-static Rust::Status slice_string(Env *env, Value self, Args &&args, bool remove, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 1, 2);
-        return nat_rust_slice_string(env, self.as_string(), nat_llvm_pack(args[0]), nat_llvm_pack(args.at(1, Value::nil())), args.size() == 2, remove, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status StringObject::ref_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return slice_string(env, self, std::move(args), false, native_exception, payload);
-}
-
-Rust::Status StringObject::slice_in_place_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return slice_string(env, self, std::move(args), true, native_exception, payload);
-}
 
 /**
  * String#byteslice
@@ -1217,15 +1123,6 @@ Value StringObject::bytesplice(Env *env, Args &&args) {
 
 extern "C" Rust::Status nat_rust_assign_string_slice(Env *, StringObject *, uint64_t, uint64_t, bool, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
-Rust::Status StringObject::refeq_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 2, 3);
-        auto has_count = args.size() == 3;
-        return nat_rust_assign_string_slice(env, self.as_string(), nat_llvm_pack(args[0]), nat_llvm_pack(has_count ? args[1] : Value::nil()), has_count, nat_llvm_pack(args.last()), native_exception, payload);
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_substitute_string(Env *, Env *, StringObject *, uint64_t, uint64_t, bool, Block *, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_substitution_without_replacement(Env *env, StringObject *string, uint64_t pattern, bool global, bool inplace, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -1308,14 +1205,6 @@ extern "C" Rust::Status nat_rust_invalid_replacement_name(Env *env, std::excepti
 
 extern "C" Rust::Status nat_rust_string_to_complex(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
-Rust::Status StringObject::to_c_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 0);
-        return nat_rust_string_to_complex(env, nat_llvm_pack(self), native_exception, payload);
-    },
-        native_exception, payload);
-}
-
 // Keep these tags in sync with string_object.rs.
 enum class NumericParseError : uint8_t {
     Invalid,
@@ -1361,23 +1250,7 @@ extern "C" Rust::Status nat_rust_box_string_float(const char *text, std::excepti
     return Rust::capture([&] { return nat_llvm_pack(FloatObject::create(strtod(text, nullptr))); }, native_exception, payload);
 }
 
-Rust::Status StringObject::to_f_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 0);
-        return nat_rust_string_to_float(env, nat_llvm_pack(self), native_exception, payload);
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_parse_string_rational(Env *, const StringObject *, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
-
-Rust::Status StringObject::to_r_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 0);
-        return nat_rust_parse_string_rational(env, self.as_string(), false, false, native_exception, payload);
-    },
-        native_exception, payload);
-}
 
 // Keep these tags in sync with string_object.rs.
 enum class UndumpError : uint8_t {
@@ -1940,32 +1813,7 @@ extern "C" bool nat_rust_string_is_chilled(const StringObject *string) noexcept 
     return string->is_chilled();
 }
 
-static Rust::Status unary_string(Env *env, Value self, Args &&args, bool freeze, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 0);
-        return nat_rust_unary_string(env, nat_llvm_pack(self), freeze, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-Rust::Status StringObject::uplus_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return unary_string(env, self, std::move(args), false, native_exception, payload);
-}
-
-Rust::Status StringObject::uminus_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return unary_string(env, self, std::move(args), true, native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_string_upto(Env *, StringObject *, uint64_t, uint64_t, bool, Block *, std::exception_ptr *, uint64_t *) noexcept;
-
-Rust::Status StringObject::upto_checked(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 1, 2);
-        auto exclusive = args.maybe_at(1);
-        return nat_rust_string_upto(env, self.as_string(), nat_llvm_pack(args[0]), nat_llvm_pack(exclusive.value_or(Value::False())), exclusive.has_value(), block, native_exception, payload);
-    },
-        native_exception, payload);
-}
 
 extern "C" Rust::Status nat_rust_string_upto_enumerator(Env *env, StringObject *source, uint64_t target, uint64_t exclusive, bool has_exclusive, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
@@ -2231,28 +2079,11 @@ extern "C" Rust::Status nat_rust_box_string_checksum(uint64_t high, uint64_t low
     return Rust::capture([&] { return nat_llvm_pack(Integer((BigInt(high) << 64) + BigInt(low))); }, native_exception, payload);
 }
 
-Rust::Status StringObject::sum_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_between(env, 0, 1);
-        auto bits = args.maybe_at(0);
-        return nat_rust_sum_string_bytes(env, self.as_string(), nat_llvm_pack(bits.value_or(Value::nil())), bits.has_value(), native_exception, payload);
-    },
-        native_exception, payload);
-}
-
 Value StringObject::try_convert(Env *env, Value value) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
     auto status = nat_rust_string_try_convert(env, nat_llvm_pack(value), &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Rust::Status StringObject::try_convert_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 1);
-        return nat_rust_string_try_convert(env, nat_llvm_pack(args[0]), native_exception, payload);
-    },
-        native_exception, payload);
 }
 
 }

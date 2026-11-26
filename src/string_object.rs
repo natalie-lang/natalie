@@ -5796,3 +5796,80 @@ pub(crate) fn string_from_bytes(
     }
     Ok(string)
 }
+
+fn string_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = call(&mut detail);
+    read_value_outcome(status, detail)
+}
+
+fn string_pointer(string: Value) -> *mut c_void {
+    string.to_bits() as *mut c_void
+}
+
+fn second_argument(args: &crate::rust_method::MethodArgs) -> (Value, bool) {
+    if args.len() > 1 { (args.get(1), true) } else { (Value::NIL, false) }
+}
+
+fn first_argument(args: &crate::rust_method::MethodArgs) -> (Value, bool) {
+    if args.len() > 0 { (args.get(0), true) } else { (Value::NIL, false) }
+}
+
+fn slice_method(env: *mut c_void, string: Value, args: &crate::rust_method::MethodArgs, remove: bool, ne: *mut c_void) -> RubyResult<Value> {
+    let (count, supplied) = second_argument(args);
+    string_outcome(|payload| unsafe { nat_rust_slice_string(env, string_pointer(string), args.get(0), count, supplied, remove, ne, payload) })
+}
+
+fn integer_method(env: *mut c_void, string: Value, args: &crate::rust_method::MethodArgs, base: c_int, fallback: c_int, ne: *mut c_void) -> RubyResult<Value> {
+    let (radix, supplied) = first_argument(args);
+    string_outcome(|payload| unsafe { nat_rust_parse_string_integer(env, string_pointer(string), base, fallback, radix, supplied, ne, payload) })
+}
+
+fn match_method(env: *mut c_void, string: Value, args: &crate::rust_method::MethodArgs, block: *mut c_void, predicate: bool, ne: *mut c_void) -> RubyResult<Value> {
+    let (position, supplied) = second_argument(args);
+    string_outcome(|payload| unsafe { nat_rust_match_string(env, string, args.get(0), position, supplied, block, predicate, ne, payload) })
+}
+
+crate::rust_method::rust_method!(nat_rust_string_uplus, |env, s, _, _, _, ne| string_outcome(|p| unsafe { nat_rust_unary_string(env, s, false, ne, p) }));
+crate::rust_method::rust_method!(nat_rust_string_uminus, |env, s, _, _, _, ne| string_outcome(|p| unsafe { nat_rust_unary_string(env, s, true, ne, p) }));
+crate::rust_method::rust_method!(nat_rust_string_match_operator, |env, s, args, _, _, ne| {
+    string_outcome(|p| unsafe { nat_rust_string_match_index(env, s, args.get(0), ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_string_slice, |env, s, args, _, _, ne| slice_method(env, s, &args, false, ne));
+crate::rust_method::rust_method!(nat_rust_string_slice_bang, |env, s, args, _, _, ne| slice_method(env, s, &args, true, ne));
+crate::rust_method::rust_method!(nat_rust_string_assign_slice, |env, s, args, _, _, ne| {
+    let has_count = args.len() == 3;
+    let count = if has_count { args.get(1) } else { Value::NIL };
+    let value = args.get(args.len().wrapping_sub(1));
+    string_outcome(|p| unsafe { nat_rust_assign_string_slice(env, string_pointer(s), args.get(0), count, has_count, value, ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_string_b, |_, s, _, _, _, ne| string_outcome(|p| unsafe { nat_rust_binary_string(string_pointer(s), ne, p) }));
+crate::rust_method::rust_method!(nat_rust_string_clear, |env, s, _, _, _, ne| string_outcome(|p| unsafe { nat_rust_clear_string(env, string_pointer(s), ne, p) }));
+crate::rust_method::rust_method!(nat_rust_string_force_encoding, |env, s, args, _, _, ne| {
+    string_outcome(|p| unsafe { nat_rust_force_string_encoding(env, string_pointer(s), args.get(0), ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_string_hex, |env, s, args, _, _, ne| integer_method(env, s, &args, 16, 16, ne));
+crate::rust_method::rust_method!(nat_rust_string_oct, |env, s, args, _, _, ne| integer_method(env, s, &args, 0, 8, ne));
+crate::rust_method::rust_method!(nat_rust_string_to_i, |env, s, args, _, _, ne| integer_method(env, s, &args, 10, 10, ne));
+crate::rust_method::rust_method!(nat_rust_string_sum, |env, s, args, _, _, ne| {
+    let (bits, supplied) = first_argument(&args);
+    string_outcome(|p| unsafe { nat_rust_sum_string_bytes(env, string_pointer(s), bits, supplied, ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_string_to_c, |env, s, _, _, _, ne| string_outcome(|p| unsafe { nat_rust_string_to_complex(env, s, ne, p) }));
+crate::rust_method::rust_method!(nat_rust_string_to_f, |env, s, _, _, _, ne| string_outcome(|p| unsafe { nat_rust_string_to_float(env, s, ne, p) }));
+crate::rust_method::rust_method!(nat_rust_string_to_r, |env, s, _, _, _, ne| {
+    string_outcome(|p| unsafe { nat_rust_parse_string_rational(env, string_pointer(s), false, false, ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_string_try_convert_method, |env, _, args, _, _, ne| {
+    string_outcome(|p| unsafe { nat_rust_string_try_convert(env, args.get(0), ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_string_upto_method, |env, s, args, _, block, ne| {
+    let (exclusive, has_exclusive) = second_argument(&args);
+    let exclusive = if has_exclusive { exclusive } else { Value::from_bool(false) };
+    string_outcome(|p| unsafe { nat_rust_string_upto(env, string_pointer(s), args.get(0), exclusive, has_exclusive, block, ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_string_match_method, |env, s, args, _, block, ne| match_method(env, s, &args, block, false, ne));
+crate::rust_method::rust_method!(nat_rust_string_match_p, |env, s, args, _, _, ne| match_method(env, s, &args, core::ptr::null_mut(), true, ne));
+crate::rust_method::rust_method!(nat_rust_string_initialize_copy, |env, s, args, _, _, ne| {
+    string_outcome(|p| unsafe { nat_rust_replace_string(env, string_pointer(s), args.get(0), ne, p) })
+});
