@@ -31,7 +31,8 @@ public:
     EncodingObject(ClassObject *klass)
         : Object { Object::Type::Encoding, klass } { }
 
-    EncodingObject(Encoding, std::initializer_list<const String>);
+    EncodingObject(Encoding);
+    void add_name(const char *name) { m_names.push(String(name)); }
 
     // Try to get rid of this
     Encoding num() const { return m_num; }

@@ -1023,6 +1023,11 @@ self-hosted compiler uses to call LLVM working.
   for the collector; null strings are empty. `String#encode` configures an
   allocated converter directly, so same-encoding conversions with options
   skip the initializer's check. C++ callers use `StringObject::encode`.
+- `src/encoding.rs` holds every encoding's number and names
+  (`ENCODING_NAMES`). At startup `nat_rust_define_encodings` creates the
+  `EncodingObject`s through a C++ callback and defines `Encoding`'s
+  constants with CRuby's `set_encoding_const` rule, so names like `SJIS`,
+  `EucJP`, and `EUCJP` get the same constants as in MRI.
 - `src/encoding/multibyte.rs` decodes Shift_JIS, EUC-JP, and Big5 and
   converts codepoints using the WHATWG index tables in
   `src/encoding/cjk_tables.rs`, with CRuby's exceptions. Codepoints pack

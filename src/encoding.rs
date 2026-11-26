@@ -9,6 +9,8 @@ mod multibyte;
 mod single_byte;
 mod transcode;
 
+use core::ffi::CStr;
+
 /// # Safety
 ///
 /// The index must be less than the buffer length.
@@ -1057,4 +1059,189 @@ pub(crate) unsafe extern "C" fn nat_rust_compatible_value_encodings(
         return as_value(second_encoding);
     }
     Value::NIL
+}
+
+// Every encoding's number and names, primary name first, in definition order.
+const ENCODING_NAMES: &[(usize, &[&CStr])] = &[
+    (1, &[c"ASCII-8BIT", c"BINARY"]),
+    (2, &[c"US-ASCII", c"ASCII", c"ANSI_X3.4-1968", c"646"]),
+    (3, &[c"UTF-8", c"CP65001"]),
+    (6, &[c"UTF-16LE"]),
+    (7, &[c"UTF-16BE"]),
+    (53, &[c"UTF-16"]),
+    (4, &[c"UTF-32LE", c"UCS-4LE"]),
+    (5, &[c"UTF-32BE", c"UCS-4BE"]),
+    (54, &[c"UTF-32"]),
+    (55, &[c"UTF-7", c"CP65000"]),
+    (56, &[c"ISO-2022-JP", c"ISO2022-JP"]),
+    (10, &[c"IBM037", c"ebcdic-cp-us"]),
+    (11, &[c"IBM437", c"CP437"]),
+    (12, &[c"IBM720", c"CP720"]),
+    (13, &[c"IBM737", c"CP737"]),
+    (14, &[c"IBM775", c"CP775"]),
+    (15, &[c"IBM850", c"CP850"]),
+    (16, &[c"IBM852", c"CP852"]),
+    (17, &[c"IBM855", c"CP855"]),
+    (18, &[c"IBM857", c"CP857"]),
+    (19, &[c"IBM860", c"CP860"]),
+    (20, &[c"IBM861", c"CP861"]),
+    (21, &[c"IBM862", c"CP862"]),
+    (22, &[c"IBM863", c"CP863"]),
+    (23, &[c"IBM864", c"CP864"]),
+    (24, &[c"IBM865", c"CP865"]),
+    (25, &[c"IBM866", c"CP866"]),
+    (26, &[c"IBM869", c"CP869"]),
+    (8, &[c"Shift_JIS", c"SJIS"]),
+    (9, &[c"EUC-JP", c"eucJP"]),
+    (57, &[c"Big5", c"CP950"]),
+    (27, &[c"ISO-8859-1", c"ISO8859-1"]),
+    (28, &[c"ISO-8859-2", c"ISO8859-2"]),
+    (29, &[c"ISO-8859-3", c"ISO8859-3"]),
+    (30, &[c"ISO-8859-4", c"ISO8859-4"]),
+    (31, &[c"ISO-8859-5", c"ISO8859-5"]),
+    (32, &[c"ISO-8859-6", c"ISO8859-6"]),
+    (33, &[c"ISO-8859-7", c"ISO8859-7"]),
+    (34, &[c"ISO-8859-8", c"ISO8859-8"]),
+    (35, &[c"ISO-8859-9", c"ISO8859-9"]),
+    (36, &[c"ISO-8859-10", c"ISO8859-10"]),
+    (37, &[c"ISO-8859-11", c"ISO8859-11"]),
+    (38, &[c"ISO-8859-13", c"ISO8859-13"]),
+    (39, &[c"ISO-8859-14", c"ISO8859-14"]),
+    (40, &[c"ISO-8859-15", c"ISO8859-15"]),
+    (41, &[c"ISO-8859-16", c"ISO8859-16"]),
+    (42, &[c"KOI8-R", c"CP878"]),
+    (43, &[c"KOI8-U"]),
+    (44, &[c"Windows-1250", c"CP1250"]),
+    (45, &[c"Windows-1251", c"CP1251"]),
+    (46, &[c"Windows-1252", c"CP1252"]),
+    (47, &[c"Windows-1253", c"CP1253"]),
+    (48, &[c"Windows-1254", c"CP1254"]),
+    (49, &[c"Windows-1255", c"CP1255"]),
+    (50, &[c"Windows-1256", c"CP1256"]),
+    (51, &[c"Windows-1257", c"CP1257"]),
+    (52, &[c"Windows-1258", c"CP1258"]),
+];
+
+// Defines Encoding's constants for one name, following CRuby's
+// set_encoding_const: a valid constant name is used as is, other names have
+// their first letter capitalized and other characters replaced with `_`, and
+// names with lowercase letters also get an all-uppercase constant.
+fn encoding_constant_names(name: &CStr, mut define: impl FnMut(*const core::ffi::c_char)) {
+    const LIMIT: usize = 63;
+    let mut buffer = [0u8; LIMIT + 1];
+    let mut length: usize = 0;
+    let mut index: usize = 0;
+    let byte_at = |index: usize| unsafe { name.as_ptr().cast::<u8>().wrapping_add(index).read() };
+    while byte_at(index) != 0 {
+        if index >= LIMIT {
+            return;
+        }
+        if let Some(slot) = buffer.get_mut(index) {
+            *slot = byte_at(index);
+        }
+        length = length.wrapping_add(1);
+        index = index.wrapping_add(1);
+    }
+    let first = buffer.first().copied().unwrap_or(0);
+    if first.is_ascii_digit() || length == 0 {
+        return;
+    }
+    let mut has_lower = false;
+    let mut has_upper = false;
+    let mut valid = false;
+    if first.is_ascii_uppercase() {
+        has_upper = true;
+        let mut position: usize = 1;
+        let mut constant = true;
+        while position < length {
+            let byte = buffer.get(position).copied().unwrap_or(0);
+            if !(byte.is_ascii_alphanumeric() || byte == b'_') {
+                constant = false;
+                break;
+            }
+            if byte.is_ascii_lowercase() {
+                has_lower = true;
+            }
+            position = position.wrapping_add(1);
+        }
+        if constant {
+            valid = true;
+            define(buffer.as_ptr().cast());
+        }
+    }
+    if valid && !has_lower {
+        return;
+    }
+    let mut position: usize = 0;
+    while position < length {
+        let byte = buffer.get(position).copied().unwrap_or(0);
+        if byte.is_ascii_lowercase() {
+            has_lower = true;
+        }
+        if byte.is_ascii_uppercase() {
+            has_upper = true;
+        }
+        position = position.wrapping_add(1);
+    }
+    if !valid {
+        if let Some(slot) = buffer.first_mut() {
+            *slot = slot.to_ascii_uppercase();
+        }
+        let mut position: usize = 0;
+        while let Some(slot) = buffer.get_mut(position) {
+            if position >= length {
+                break;
+            }
+            if !slot.is_ascii_alphanumeric() {
+                *slot = b'_';
+            }
+            position = position.wrapping_add(1);
+        }
+        if has_upper {
+            define(buffer.as_ptr().cast());
+        }
+    }
+    if has_lower {
+        let mut position: usize = 0;
+        while let Some(slot) = buffer.get_mut(position) {
+            if position >= length {
+                break;
+            }
+            *slot = slot.to_ascii_uppercase();
+            position = position.wrapping_add(1);
+        }
+        define(buffer.as_ptr().cast());
+    }
+}
+
+/// Creates every encoding through `create`, then defines its constants
+/// through `define`.
+///
+/// # Safety
+///
+/// Both callbacks are safe to call with the given context.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_define_encodings(
+    context: *mut core::ffi::c_void,
+    create: unsafe extern "C" fn(*mut core::ffi::c_void, usize, *const *const core::ffi::c_char, usize) -> *mut core::ffi::c_void,
+    define: unsafe extern "C" fn(*mut core::ffi::c_void, *const core::ffi::c_char, *mut core::ffi::c_void),
+) {
+    let mut entry: usize = 0;
+    while let Some(&(number, names)) = ENCODING_NAMES.get(entry) {
+        let mut pointers = [core::ptr::null::<core::ffi::c_char>(); 8];
+        let mut count: usize = 0;
+        while let Some(name) = names.get(count) {
+            if let Some(slot) = pointers.get_mut(count) {
+                *slot = name.as_ptr();
+            }
+            count = count.wrapping_add(1);
+        }
+        let encoding = unsafe { create(context, number, pointers.as_ptr(), count.min(8)) };
+        let mut index: usize = 0;
+        while let Some(name) = names.get(index) {
+            encoding_constant_names(name, |constant| unsafe { define(context, constant, encoding) });
+            index = index.wrapping_add(1);
+        }
+        entry = entry.wrapping_add(1);
+    }
 }

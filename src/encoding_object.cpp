@@ -157,13 +157,11 @@ ArrayObject *EncodingObject::name_list(Env *env) {
     return ary;
 }
 
-EncodingObject::EncodingObject(Encoding num, std::initializer_list<const String> names)
+EncodingObject::EncodingObject(Encoding num)
     : EncodingObject {} {
     const auto index = static_cast<size_t>(num) - 1;
     assert(s_encoding_list.at(index) == nullptr);
     m_num = num;
-    for (const auto &name : names)
-        m_names.push(name);
     s_encoding_list[index] = this;
 }
 
