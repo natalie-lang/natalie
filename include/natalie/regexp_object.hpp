@@ -32,92 +32,21 @@ enum RegexOpts {
 #undef REGEX_OPTS_ENUM_VALUES
 };
 
-class RegexpObject : public Object {
-    friend struct ObjectLayout;
+// Regexps are laid out by src/regexp_object.rs. These wrap its entry points
+// and the Onigmo glue that needs C++ types.
 
-public:
-    static RegexpObject *create() {
-        return new RegexpObject();
-    }
-
-    static RegexpObject *create(ClassObject *klass) {
-        return new RegexpObject(klass);
-    }
-
-    static RegexpObject *create(Env *env, const RegexpObject &other) {
-        return new RegexpObject(env, other);
-    }
-
-    static RegexpObject *create(Env *env, const StringObject *pattern, int options = 0, EncodingObject *encoding = nullptr) {
-        return new RegexpObject(env, pattern, options, encoding);
-    }
-
-    static RegexpObject *create(Env *env, const String pattern, int options = 0, EncodingObject *encoding = nullptr) {
-        return new RegexpObject(env, pattern, options, encoding);
-    }
-
-    ~RegexpObject();
-
-    static Value compile(Env *env, ClassObject *klass, Value pattern, Optional<Value> flags = {}) {
-        if (!klass)
-            klass = GlobalEnv::the()->Regexp();
-        RegexpObject *regexp;
-        if (klass)
-            regexp = new RegexpObject { klass };
-        else
-            regexp = new RegexpObject;
-        if (flags)
-            regexp->send(env, "initialize"_s, { pattern, flags.value() });
-        else
-            regexp->send(env, "initialize"_s, { pattern });
-        return regexp;
-    }
-
-    static EncodingObject *onig_encoding_to_ruby_encoding(OnigEncoding encoding);
-    static OnigEncoding ruby_encoding_to_onig_encoding(NonNullPtr<const EncodingObject> encoding);
-    static Value quote(Env *, Value);
-
-    static Value literal(Env *env, const char *pattern, int options = 0, EncodingObject *encoding = nullptr) {
-        auto regex = new RegexpObject(env, pattern, options, encoding);
-        regex->freeze();
-        return regex;
-    }
-
-    Value hash(Env *env);
-
-    void initialize_internal(Env *, const StringObject *, int = 0, EncodingObject * = nullptr);
-
-    bool is_initialized() const { return compiled() != nullptr; }
-
-    void assert_initialized(Env *env) const {
-        if (!is_initialized())
-            env->raise("TypeError", "uninitialized Regexp");
-    }
-
-    const StringObject *pattern() const;
-    EncodingObject *encoding() const;
-    int options() const;
-
-    bool operator==(const RegexpObject &other) const;
-
-    Value match_at_byte_offset(Env *env, StringObject *, size_t, bool reverse = false);
-    Value names(Env *) const;
-
-    String dbg_inspect(int indent = 0) const;
-
-    void visit_children(Visitor &visitor) const;
-
-    regex_t *compiled() const;
-
-private:
-    RegexpObject();
-    RegexpObject(ClassObject *klass);
-    RegexpObject(Env *, const RegexpObject &);
-    RegexpObject(Env *, const StringObject *, int = 0, EncodingObject * = nullptr);
-    RegexpObject(Env *, const String, int = 0, EncodingObject * = nullptr);
-
-    // Inline Rust RegexpState.
-    alignas(8) std::byte m_data[24];
-};
+Value regexp_new(Env *, const StringObject *pattern, int options = 0, EncodingObject *encoding = nullptr);
+Value regexp_new(Env *, const String &pattern, int options = 0, EncodingObject *encoding = nullptr);
+Value regexp_compile(Env *, ClassObject *klass, Value pattern, Optional<Value> flags = {});
+Value regexp_quote(Env *, Value);
+EncodingObject *onig_encoding_to_ruby_encoding(OnigEncoding encoding);
+OnigEncoding ruby_encoding_to_onig_encoding(NonNullPtr<const EncodingObject> encoding);
+regex_t *regexp_compiled(Value regexp);
+const StringObject *regexp_pattern(Value regexp);
+EncodingObject *regexp_encoding(Value regexp);
+void regexp_assert_initialized(Env *, Value regexp);
+Value regexp_names(Env *, Value regexp);
+Value regexp_hash(Env *, Value regexp);
+bool regexp_equal(Value left, Value right);
 
 }

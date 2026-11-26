@@ -66,7 +66,7 @@ void *Cell::operator new(size_t size) {
 void Cell::operator delete(void *) {
     // sweep() deletes cells, and this delete will almost never be called by generated code.
     // However, it does get called in one place that I know of... when creating a
-    // RegexpObject, if the syntax is incorrect, an error is raised. Throwing an
+    // Regexp, if the syntax is incorrect, an error is raised. Throwing an
     // exception causes C++ to automatically call delete on the in-progress
     // object creation. We can just ignore that and let sweep() clean up the cell later.
 }

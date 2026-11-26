@@ -16,7 +16,6 @@ struct ObjectLayout {
     static_assert(offsetof(IoObject, m_state) == 48);
     static_assert(offsetof(ModuleObject, m_ancestry) == 88);
     static_assert(offsetof(ModuleObject, m_identity) == 56);
-    static_assert(offsetof(RegexpObject, m_data) == 48);
     static_assert(offsetof(ThrowCatchException, m_data) == 8);
     static_assert(offsetof(StringObject, m_string) == 48);
     static_assert(TM::String::bytes_offset() == 0 && TM::String::length_offset() == 8);

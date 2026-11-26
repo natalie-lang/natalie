@@ -253,7 +253,7 @@ extern "C" uint8_t nat_rust_quote_encoding_flags(const EncodingObject *encoding)
 }
 
 extern "C" bool nat_rust_quote_printable(const EncodingObject *encoding, uint32_t codepoint) noexcept {
-    const auto onig_encoding = RegexpObject::ruby_encoding_to_onig_encoding(encoding);
+    const auto onig_encoding = ruby_encoding_to_onig_encoding(encoding);
     return ONIGENC_IS_CODE_PRINT(onig_encoding, codepoint);
 }
 
@@ -303,7 +303,7 @@ extern "C" uint8_t nat_rust_succ_character_kind(OnigEncoding encoding, uint32_t 
 static String successive_string(const String &source, const EncodingObject *encoding) {
     if (source.is_empty())
         return {};
-    auto onig_encoding = encoding ? RegexpObject::ruby_encoding_to_onig_encoding(encoding) : ONIG_ENCODING_ASCII;
+    auto onig_encoding = encoding ? ruby_encoding_to_onig_encoding(encoding) : ONIG_ENCODING_ASCII;
     if (encoding && encoding->num() == Encoding::BIG5)
         onig_encoding = ONIG_ENCODING_BIG5;
     bool ascii_only = encoding && encoding->num() == Encoding::US_ASCII;
@@ -331,10 +331,10 @@ extern "C" Rust::Status nat_rust_index_string(Env *, Env *, const StringObject *
 
 extern "C" Rust::Status nat_rust_check_search_regexp(Env *env, const StringObject *haystack, uint64_t pattern, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
-        auto regexp = nat_llvm_unpack(pattern).as_regexp();
-        regexp->assert_initialized(env);
+        auto regexp = nat_llvm_unpack(pattern);
+        regexp_assert_initialized(env, regexp);
         haystack->assert_valid_encoding(env);
-        auto needle = regexp->pattern();
+        auto needle = regexp_pattern(regexp);
         if (!EncodingObject::compatible(haystack, needle))
             env->raise(fetch_nested_const({ "Encoding"_s, "CompatibilityError"_s }).as_class(), "incompatible encoding regexp match ({} regexp with {} string)",
                 needle->encoding()->name()->string(), haystack->encoding()->name()->string());
@@ -444,7 +444,7 @@ extern "C" Rust::Status nat_rust_string_try_convert(Env *, uint64_t, std::except
 
 extern "C" Rust::Status nat_rust_string_compile_match_pattern(Env *env, uint64_t source, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
-        return nat_llvm_pack(RegexpObject::create(env, nat_llvm_unpack(source).as_string()));
+        return nat_llvm_pack(regexp_new(env, nat_llvm_unpack(source).as_string()));
     },
         native_exception, payload);
 }
@@ -463,7 +463,7 @@ extern "C" Rust::Status nat_rust_scan_pattern(Env *env, uint64_t argument, std::
     return Rust::capture([&] {
         auto pattern = nat_llvm_unpack(argument);
         if (!pattern.is_regexp())
-            pattern = RegexpObject::compile(env, GlobalEnv::the()->Regexp(), RegexpObject::quote(env, pattern.to_str(env)));
+            pattern = regexp_compile(env, GlobalEnv::the()->Regexp(), regexp_quote(env, pattern.to_str(env)));
         return nat_llvm_pack(pattern);
     },
         native_exception, payload);
@@ -964,7 +964,7 @@ extern "C" Rust::Status nat_rust_map_string_case_character(Env *env, StringObjec
         *offset = view.offset() + view.size();
 
         auto *encoding = string->encoding();
-        const auto onig_encoding = RegexpObject::ruby_encoding_to_onig_encoding(encoding);
+        const auto onig_encoding = ruby_encoding_to_onig_encoding(encoding);
         const auto *bytes = reinterpret_cast<const unsigned char *>(string->c_str() + view.offset());
         if (((flags & CaseMapAscii) && encoding->decode_codepoint(view) >= 128)
             || (onig_encoding == ONIG_ENCODING_ASCII && (view.size() != 1 || bytes[0] >= 128))) {

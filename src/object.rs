@@ -392,6 +392,7 @@ pub(crate) enum BuiltinClass {
     ArithmeticSequence,
     Object,
     Float,
+    Regexp,
 }
 
 // Every object's header follows the Cell fields; object.cpp checks the
@@ -1120,6 +1121,7 @@ unsafe extern "C" fn nat_rust_trace_object_payload(
         METHOD | UNBOUND_METHOD => unsafe { crate::method_object::trace_payload(object, visitor, native_exception, payload) },
         MATCH_DATA => unsafe { crate::match_data_object::trace_payload(object, visitor, native_exception, payload) },
         PROC => unsafe { crate::proc_object::trace_payload(object, visitor, native_exception, payload) },
+        REGEXP => unsafe { crate::regexp_object::trace_payload(object, visitor, native_exception, payload) },
         ARITHMETIC_SEQUENCE => unsafe { crate::arithmetic_sequence_object::trace_payload(object, visitor, native_exception, payload) },
         BINDING => unsafe { crate::env::trace_binding_payload(object, visitor, native_exception, payload) },
         _ => Status::Ok,
@@ -1137,6 +1139,7 @@ unsafe extern "C" fn nat_rust_drop_object_payload(object: *mut c_void) {
         TIME => unsafe { crate::time_object::drop_payload(object) },
         DIR => unsafe { crate::dir_object::drop_payload(object) },
         MATCH_DATA => unsafe { crate::match_data_object::drop_payload(object) },
+        REGEXP => unsafe { crate::regexp_object::drop_payload(object) },
         crate::void_p_object::VOID_P => unsafe { crate::void_p_object::drop_payload(object) },
         _ => {}
     }

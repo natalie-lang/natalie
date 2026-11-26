@@ -179,7 +179,6 @@ public:
     Value range_begin() const;
     Value range_end() const;
     bool range_exclude_end() const;
-    RegexpObject *as_regexp() const;
     StringObject *as_string() const;
     SymbolObject *as_symbol() const;
     ThreadObject *as_thread() const;

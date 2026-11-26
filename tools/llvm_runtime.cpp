@@ -536,7 +536,7 @@ extern "C" Rust::Status nat_rust_create_literal_regexp(Env *env, const char *byt
         auto encoding = encoding_flag == 1 ? EncodingObject::get(Encoding::EUC_JP) : nullptr;
         auto source_encoding = EncodingObject::get(encoding_flag == 2 ? Encoding::ASCII_8BIT : Encoding::UTF_8);
         auto pattern = StringObject::create(String(bytes, size), source_encoding);
-        auto regex = RegexpObject::create(env, pattern, options, encoding);
+        auto regex = regexp_new(env, pattern, options, encoding);
         regex->freeze();
         return nat_llvm_pack(regex);
     },
@@ -559,7 +559,7 @@ extern "C" uint64_t nat_llvm_string_regexp(Env *env, uint64_t source, int option
         else if (encoding_flag == 2)
             encoding = EncodingObject::get(Encoding::UTF_8);
     }
-    auto regex = RegexpObject::create(env, pattern, options, encoding);
+    auto regex = regexp_new(env, pattern, options, encoding);
     regex->freeze();
     return nat_llvm_pack(regex);
 }

@@ -1710,7 +1710,84 @@ unsafe fn regexp_conversion(env: *mut c_void, argument: Value, native_exception:
     unsafe { crate::write_value_outcome(outcome, payload) }
 }
 
-// object_layout.cpp checks this offset.
+// A Regexp is an object header followed by its RegexpState. Rust lays the
+// object out itself; there's no C++ class.
+const REGEXP_STATE_OFFSET: usize = 48;
+const REGEXP_SIZE: usize = REGEXP_STATE_OFFSET + core::mem::size_of::<RegexpState>();
+
 unsafe fn regexp_state_address(owner: *const c_void) -> *const RegexpState {
-    (owner as *const u8).wrapping_add(48) as *const RegexpState
+    (owner as *const u8).wrapping_add(REGEXP_STATE_OFFSET) as *const RegexpState
+}
+
+/// The state of a Regexp, for the native callers that pass it to the
+/// `nat_rust_regexp_*` functions.
+#[no_mangle]
+extern "C" fn nat_rust_regexp_state(regexp: Value) -> *mut RegexpState {
+    regexp_state(regexp)
+}
+
+fn allocate_regexp(klass: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
+    let cell = crate::object::allocate_object(klass, crate::object::REGEXP, REGEXP_SIZE, native_exception)?;
+    let regexp = Value::from_bits(cell as u64);
+    unsafe { nat_rust_init_regexp(regexp_state(regexp)) };
+    Ok(regexp)
+}
+
+fn regexp_class() -> *mut c_void {
+    unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Regexp) }
+}
+
+/// Regexp.allocate, or the Regexp class when `klass` is null.
+///
+/// # Safety
+///
+/// `klass` must be null or a live class, and the outcome slots writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_construct_regexp(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let klass = if klass.to_bits() == 0 { regexp_class() } else { klass.to_bits() as *mut c_void };
+    unsafe { write_value_outcome(allocate_regexp(klass, native_exception), payload) }
+}
+
+/// A Regexp compiled from `pattern`, a String.
+///
+/// # Safety
+///
+/// The environment, pattern, and encoding (when not null) must be live, and
+/// the outcome slots writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_new_regexp(
+    env: *mut c_void, pattern: *mut c_void, options: c_int, encoding: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let regexp = allocate_regexp(regexp_class(), native_exception)?;
+        let status = unsafe { nat_rust_compile_regexp(regexp_state(regexp), env, pattern, options, encoding, native_exception, payload) };
+        read_outcome(status, unsafe { *payload })?;
+        Ok(regexp)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// A copy of a Regexp, for dup and clone. Like Regexp.new(source), it's a
+/// plain Regexp that doesn't share the source's state.
+///
+/// # Safety
+///
+/// `source` must be a live Regexp and the outcome slots writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_copy_regexp_object(env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = (|| {
+        let regexp = allocate_regexp(regexp_class(), native_exception)?;
+        let status = unsafe { nat_rust_copy_regexp(regexp_state(regexp), env, source.to_bits() as *const c_void, native_exception, payload) };
+        read_outcome(status, unsafe { *payload })?;
+        Ok(regexp)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+pub(crate) unsafe fn drop_payload(object: *mut c_void) {
+    unsafe { nat_rust_drop_regexp(regexp_state(Value::from_bits(object as u64))) };
+}
+
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { nat_rust_trace_regexp(regexp_state(Value::from_bits(object as u64)), visitor, native_exception, payload) }
 }

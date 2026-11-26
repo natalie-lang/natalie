@@ -19,7 +19,7 @@ extern "C" EncodingObject *nat_rust_value_encoding(Env *env, uint64_t value) noe
     if (object.is_symbol())
         return object.as_symbol()->encoding(env);
     if (object.is_regexp())
-        return object.as_regexp()->encoding();
+        return regexp_encoding(object);
     return nullptr;
 }
 

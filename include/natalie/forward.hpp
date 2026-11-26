@@ -33,7 +33,6 @@ struct ParamDescriptor;
 class NatalieProfiler;
 class NatalieProfilerEvent;
 class ParserObject;
-class RegexpObject;
 class StringObject;
 class SymbolObject;
 class ThreadObject;

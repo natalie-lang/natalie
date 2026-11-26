@@ -145,6 +145,7 @@ enum class BuiltinClass : uint32_t {
     ArithmeticSequence,
     Object,
     Float,
+    Regexp,
 };
 
 extern "C" ClassObject *nat_rust_builtin_class(BuiltinClass type) noexcept {
@@ -166,6 +167,8 @@ extern "C" ClassObject *nat_rust_builtin_class(BuiltinClass type) noexcept {
         return global->Binding();
     case BuiltinClass::FileStat:
         return global->Object()->const_fetch("File"_s).as_class()->const_fetch("Stat"_s).as_class();
+    case BuiltinClass::Regexp:
+        return global->Regexp();
     case BuiltinClass::Float:
         return global->Float();
     case BuiltinClass::Object:
@@ -440,11 +443,6 @@ Value Value::range_end() const {
 bool Value::range_exclude_end() const {
     assert(is_range());
     return nat_rust_read_range_exclusive(nat_rust_range_bounds(nat_llvm_pack(*this)));
-}
-
-RegexpObject *Value::as_regexp() const {
-    assert(is_regexp());
-    return reinterpret_cast<RegexpObject *>(m_value);
 }
 
 StringObject *Value::as_string() const {
