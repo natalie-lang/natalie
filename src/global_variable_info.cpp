@@ -47,10 +47,6 @@ extern "C" Status nat_rust_global_match_group(uint64_t matched, int group, std::
         native_exception, payload);
 }
 
-extern "C" bool nat_rust_global_is_match_data(uint64_t value) noexcept {
-    return nat_llvm_unpack(value).is_match_data();
-}
-
 extern "C" void nat_rust_global_set_verbose(bool verbose) noexcept {
     GlobalEnv::the()->set_verbose(verbose);
 }

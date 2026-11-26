@@ -50,6 +50,10 @@ pub(crate) const THREAD: c_int = 34;
 pub(crate) const STRING: c_int = 32;
 pub(crate) const SYMBOL: c_int = 33;
 pub(crate) const TIME: c_int = 38;
+const COMPLEX: c_int = 5;
+const ENCODING: c_int = 7;
+const MATCH_DATA: c_int = 22;
+const THREAD_BACKTRACE_LOCATION: c_int = 35;
 
 impl ObjectData {
     fn new(klass: *mut c_void, object_type: c_int) -> Self {
@@ -1013,4 +1017,31 @@ unsafe fn clone_argument_error(env: *mut c_void, value: Value, unfreeze: bool, n
         raise(env, c"ArgumentError", &[Part::Text(b"unexpected value for freeze: "), Part::ClassOf(value)], native_exception)
     };
     unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+macro_rules! type_predicates {
+    ($($name:ident => $($kind:ident)|+;)*) => {
+        $(
+            /// # Safety
+            ///
+            /// Heap values must refer to live objects.
+            pub(crate) unsafe fn $name(value: Value) -> bool {
+                matches!(unsafe { nat_rust_value_type(value) }, $($kind)|+)
+            }
+        )*
+    };
+}
+
+type_predicates! {
+    is_array => ARRAY;
+    is_backtrace_location => THREAD_BACKTRACE_LOCATION;
+    is_complex => COMPLEX;
+    is_encoding => ENCODING;
+    is_integer => INTEGER;
+    is_io => IO | FILE;
+    is_match_data => MATCH_DATA;
+    is_regexp => REGEXP;
+    is_string => STRING;
+    is_symbol => SYMBOL;
+    is_thread => THREAD;
 }

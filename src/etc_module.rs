@@ -44,7 +44,6 @@ extern "C" {
     fn nat_rust_env_errno(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_undump_utf8_encoding() -> *mut c_void;
     fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
-    fn nat_rust_value_is_string(value: Value) -> bool;
     #[cfg(target_os = "macos")]
     fn __error() -> *mut c_int;
     #[cfg(not(target_os = "macos"))]
@@ -82,7 +81,7 @@ fn native_integer(env: *mut c_void, value: Value, ne: *mut c_void) -> RubyResult
 }
 
 fn string_argument(env: *mut c_void, value: Value, ne: *mut c_void) -> RubyResult<*const c_char> {
-    if !unsafe { nat_rust_value_is_string(value) } {
+    if !unsafe { crate::object::is_string(value) } {
         crate::implicit_conversion_error(env, value, c"String", ne)?;
     }
     Ok(unsafe { nat_rust_string_bytes(value.to_bits() as *mut c_void) }.cast())

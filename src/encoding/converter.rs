@@ -68,7 +68,6 @@ extern "C" {
         env: *mut c_void, receiver: *mut c_void, result: *mut c_void, ne: Ne, payload: *mut u64,
     ) -> Status;
     fn nat_rust_ensure_no_extra_keywords(env: *mut c_void, kwargs: Value, ne: Ne, payload: *mut u64) -> Status;
-    fn nat_rust_value_is_integer(value: Value) -> bool;
     fn abort() -> !;
 }
 
@@ -459,7 +458,7 @@ unsafe fn converter_initialize(
     let mut replacement = core::ptr::null_mut();
     if args.len() > 2 {
         let option = args.get(2);
-        if unsafe { nat_rust_value_is_integer(option) } {
+        if unsafe { crate::object::is_integer(option) } {
             flags = integer(env, option, ne)? as i32;
         } else {
             let hash = coerce_value(env, option, ValueConversion::Hash, ne)?;

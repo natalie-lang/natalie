@@ -361,7 +361,6 @@ enum ComplexConversionError {
 }
 
 extern "C" {
-    fn nat_rust_value_is_string(value: Value) -> bool;
     fn nat_rust_is_numeric_instance(
         env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -402,7 +401,7 @@ fn real_argument(env: *mut c_void, value: Value, native_exception: *mut c_void) 
 }
 
 fn parse_complex_argument(env: *mut c_void, value: Value, raise: bool, native_exception: *mut c_void) -> RubyResult<Value> {
-    if !unsafe { nat_rust_value_is_string(value) } {
+    if !unsafe { crate::object::is_string(value) } {
         return Ok(value);
     }
     parse_complex(env, value, true, raise, native_exception)
@@ -579,7 +578,7 @@ fn rational_operand(
     if let Some(number) = float_operand(input) {
         return float_to_rational(env, number, native_exception);
     }
-    if unsafe { nat_rust_value_is_string(input) } {
+    if unsafe { crate::object::is_string(input) } {
         return parse_rational(env, input, raise, native_exception);
     }
     if matches!(argument, RationalArgument::Denominator) && numeric_argument(env, input, native_exception)? {
@@ -692,7 +691,7 @@ pub(crate) fn kernel_float(
         let number = integer_ratio_to_float(env, numerator, denominator, 0, native_exception)?;
         return box_float(number, native_exception);
     }
-    if unsafe { nat_rust_value_is_string(input) } {
+    if unsafe { crate::object::is_string(input) } {
         return parse_float(env, input, true, raise, native_exception);
     }
 
@@ -822,7 +821,7 @@ pub(crate) fn kernel_integer(
         Some(base) => integer_radix(env, base, native_exception)?,
         None => 0,
     };
-    if unsafe { nat_rust_value_is_string(input) } {
+    if unsafe { crate::object::is_string(input) } {
         return parse_integer(env, input, radix, raise, native_exception);
     }
     if radix != 0 {
@@ -1164,7 +1163,6 @@ fn kernel_sleep(env: *mut c_void, length: Option<Value>, ne: *mut c_void) -> Rub
     extern "C" {
         fn nat_rust_fiber_scheduler_is_relevant() -> bool;
         fn nat_rust_fiber_scheduler() -> Value;
-        fn nat_rust_value_is_integer(value: Value) -> bool;
     }
     if unsafe { nat_rust_fiber_scheduler_is_relevant() } {
         let scheduler = unsafe { nat_rust_fiber_scheduler() };
@@ -1180,7 +1178,7 @@ fn kernel_sleep(env: *mut c_void, length: Option<Value>, ne: *mut c_void) -> Rub
         let class = crate::top_level_constant(env, class, ne)?;
         Ok(send_with_arguments(env, length, c"is_a?", &[class], ne)?.is_truthy())
     };
-    let seconds = if unsafe { nat_rust_value_is_integer(length) } || is_a(c"Float")? || is_a(c"Rational")? {
+    let seconds = if unsafe { crate::object::is_integer(length) } || is_a(c"Float")? || is_a(c"Rational")? {
         crate::numeric_double(env, send_with_arguments(env, length, c"to_f", &[], ne)?, ne)?
     } else if crate::responds_to(env, length, c"divmod", ne)? {
         let parts = send_with_arguments(env, length, c"divmod", &[Value::from_fixnum(1)], ne)?;

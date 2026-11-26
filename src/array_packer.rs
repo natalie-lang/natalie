@@ -161,7 +161,6 @@ fn next_token(directives: &mut Directives) -> Option<PackToken> {
 extern "C" {
     fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
     fn nat_rust_string_length(string: *mut c_void) -> usize;
-    fn nat_rust_value_is_string(value: Value) -> bool;
     fn nat_rust_bignum_words(value: Value, count: *mut usize, negative: *mut bool) -> *const u32;
     fn nat_rust_collect_array_element(array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     pub(crate) fn nat_rust_unknown_pack_directive(
@@ -592,7 +591,7 @@ impl Packer {
         }
         if directive == b'M' && responds_to(self.env, item, c"to_s", self.native_exception)? {
             let converted = send_without_arguments(self.env, item, c"to_s", self.native_exception)?;
-            if unsafe { nat_rust_value_is_string(converted) } {
+            if unsafe { crate::object::is_string(converted) } {
                 return Ok(Some(converted));
             }
             return coerce_value(self.env, converted, ValueConversion::Stringify, self.native_exception).map(Some);
@@ -801,7 +800,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_pack(
 crate::rust_method::rust_method!(nat_rust_array_pack_method, |env, array, args, keywords, _, ne| {
     use crate::string_object::{nat_rust_ascii_encoding, nat_rust_binary_encoding, string_from_bytes};
     let mut directives = args.get(0);
-    if !unsafe { nat_rust_value_is_string(directives) } {
+    if !unsafe { crate::object::is_string(directives) } {
         directives = crate::value::coerce_value(env, directives, crate::value::ValueConversion::String, ne)?;
     }
     if unsafe { nat_rust_string_length(directives.to_bits() as *mut c_void) } == 0 {
@@ -809,7 +808,7 @@ crate::rust_method::rust_method!(nat_rust_array_pack_method, |env, array, args, 
     }
     let buffer = match keywords.get(0) {
         Some(buffer) => {
-            if !unsafe { nat_rust_value_is_string(buffer) } {
+            if !unsafe { crate::object::is_string(buffer) } {
                 let message = crate::format_start(c"buffer must be String, not ", ne)?;
                 let class = crate::send_with_arguments(env, buffer, c"class", &[], ne)?;
                 let name = crate::send_with_arguments(env, class, c"inspect", &[], ne)?;

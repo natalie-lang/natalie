@@ -200,7 +200,6 @@ impl FloatOperation {
 extern "C" {
     fn nat_rust_box_float(number: f64, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_read_float(value: Value, number: *mut f64) -> bool;
-    fn nat_rust_value_is_complex(value: Value) -> bool;
     fn nat_rust_float_operand_type_error(
         env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -222,7 +221,7 @@ fn float_arithmetic(
 ) -> RubyResult<Value> {
     let mut right_number = float_operand(right);
     if right_number.is_none() {
-        if matches!(operation, FloatOperation::Add) && unsafe { nat_rust_value_is_complex(right) } {
+        if matches!(operation, FloatOperation::Add) && unsafe { crate::object::is_complex(right) } {
             return send_operation(env, right, operation.method(), left, native_exception);
         }
         coerce_operands(env, &mut left, &mut right, native_exception)?;
@@ -254,7 +253,6 @@ unsafe extern "C" fn nat_rust_float_arithmetic(
 }
 
 extern "C" {
-    fn nat_rust_value_is_integer(value: Value) -> bool;
     fn nat_rust_compare_float_bignum(
         number: f64, integer: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -272,7 +270,7 @@ fn numeric_order(left: f64, right: Value, native_exception: *mut c_void) -> Ruby
     if let Some(number) = float_operand(right) {
         return Ok(NumericOrder::Ordered(left.partial_cmp(&number)));
     }
-    if right.as_fixnum().is_some() || unsafe { nat_rust_value_is_integer(right) } {
+    if right.as_fixnum().is_some() || unsafe { crate::object::is_integer(right) } {
         return Ok(NumericOrder::Ordered(compare_float_and_integer(left, right, native_exception)?));
     }
     Ok(NumericOrder::Other)

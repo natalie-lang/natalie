@@ -26,7 +26,6 @@ const PATH_LIMIT: usize = 4096;
 
 extern "C" {
     fn opendir(path: *const c_char) -> *mut c_void;
-    fn nat_rust_value_is_string(value: Value) -> bool;
     fn closedir(directory: *mut c_void) -> c_int;
     fn readdir(directory: *mut c_void) -> *const u8;
     fn telldir(directory: *mut c_void) -> c_long;
@@ -228,7 +227,7 @@ fn operate(
 // A path argument as MRI converts one: `to_path` first, then `to_str`.
 pub(crate) fn path_argument(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<Value> {
     let mut value = value;
-    if !unsafe { nat_rust_value_is_string(value) } && crate::responds_to(env, value, c"to_path", native_exception)? {
+    if !unsafe { crate::object::is_string(value) } && crate::responds_to(env, value, c"to_path", native_exception)? {
         value = crate::send_with_arguments(env, value, c"to_path", &[], native_exception)?;
     }
     coerce_value(env, value, ValueConversion::String, native_exception)

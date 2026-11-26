@@ -200,10 +200,6 @@ extern "C" bool nat_rust_match_key_at(uint64_t keys, size_t index, uint64_t *val
     return true;
 }
 
-extern "C" bool nat_rust_match_key_is_symbol(uint64_t key) noexcept {
-    return nat_llvm_unpack(key).is_symbol();
-}
-
 extern "C" Rust::Status nat_rust_match_symbolize_key(Env *env, uint64_t name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         return nat_llvm_pack(nat_llvm_unpack(name).as_string()->to_sym(env));
@@ -275,10 +271,6 @@ String MatchDataObject::dbg_inspect(int indent) const {
     }
     str.append("]>");
     return str;
-}
-
-extern "C" bool nat_rust_value_is_match_data(uint64_t value) noexcept {
-    return nat_llvm_unpack(value).is_match_data();
 }
 
 }

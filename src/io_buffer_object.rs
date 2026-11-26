@@ -61,10 +61,6 @@ extern "C" {
     fn nat_rust_io_buffer_state(buffer: Value) -> *mut BufferState;
     fn nat_rust_io_buffer_source_is_string(source: *mut c_void) -> bool;
     fn nat_rust_env_errno(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_value_is_string(value: Value) -> bool;
-    fn nat_rust_value_is_integer(value: Value) -> bool;
-    #[link_name = "nat_rust_io_value_is_symbol"]
-    fn nat_rust_buffer_value_is_symbol(value: Value) -> bool;
     fn abort() -> !;
 }
 
@@ -218,7 +214,7 @@ fn wrong_type<T>(env: *mut c_void, value: Value, expected: &CStr, ne: *mut c_voi
 // MRI's checks for sizes, offsets, and lengths: an Integer (no conversion)
 // that isn't negative and fits a long.
 fn non_negative(env: *mut c_void, value: Value, message: &CStr, ne: *mut c_void) -> RubyResult<usize> {
-    if !unsafe { nat_rust_value_is_integer(value) } {
+    if !unsafe { crate::object::is_integer(value) } {
         return integer_error(env, c"TypeError", c"not an Integer", ne);
     }
     match value.as_fixnum() {
@@ -313,7 +309,7 @@ fn file_descriptor(env: *mut c_void, io: Value, ne: *mut c_void) -> RubyResult<c
 }
 
 fn string_argument(env: *mut c_void, value: Value, ne: *mut c_void) -> RubyResult<Value> {
-    if unsafe { nat_rust_value_is_string(value) } {
+    if unsafe { crate::object::is_string(value) } {
         return Ok(value);
     }
     crate::value::conversion_error(env, value, c"String", crate::value::ConversionError::Implicit, ne)
@@ -346,9 +342,9 @@ const TYPES: [(&CStr, &CStr, usize); 18] = [
 
 // The pack directive and width for a type name like :U8 or :f64.
 fn data_type(env: *mut c_void, name: Value, ne: *mut c_void) -> RubyResult<(&'static CStr, usize)> {
-    let symbol = if unsafe { nat_rust_value_is_string(name) } {
+    let symbol = if unsafe { crate::object::is_string(name) } {
         send(env, name, c"to_sym", &[], ne)?
-    } else if unsafe { nat_rust_buffer_value_is_symbol(name) } {
+    } else if unsafe { crate::object::is_symbol(name) } {
         name
     } else {
         let message = send(env, name, c"inspect", &[], ne)?;
@@ -745,7 +741,7 @@ fn transfer_io(env: *mut c_void, receiver: Value, args: MethodArgs, kind: u8, ne
 
 unsafe fn buffer_each(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, block: *mut c_void, ne: Ne) -> RubyResult<Value> {
     let name = if args.len() > 0 { args.get(0) } else { intern_method_name(c"U8", ne)? };
-    let name = if unsafe { nat_rust_value_is_string(name) } { send(env, name, c"to_sym", &[], ne)? } else { name };
+    let name = if unsafe { crate::object::is_string(name) } { send(env, name, c"to_sym", &[], ne)? } else { name };
     if block.is_null() {
         let mut arguments = [intern_method_name(c"each", ne)?, name, Value::NIL, Value::NIL];
         let count = args.len().max(1).wrapping_add(1).min(arguments.len());

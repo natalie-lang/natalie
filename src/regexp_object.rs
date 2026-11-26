@@ -289,7 +289,7 @@ fn initialization_options(env: *mut c_void, option: Value, native_exception: *mu
             Err(_) => option_error(env, option, OptionError::IntegerRange, native_exception),
         };
     }
-    if unsafe { nat_rust_value_is_string(option) } {
+    if unsafe { crate::object::is_string(option) } {
         let string = option.to_bits() as *mut c_void;
         let length = unsafe { nat_rust_string_length(string) };
         let bytes = unsafe { &*core::ptr::slice_from_raw_parts(nat_rust_string_bytes(string), length) };
@@ -368,7 +368,7 @@ unsafe extern "C" fn nat_rust_regexp_initialize(
             return pattern_error(env, null_mut(), PatternError::AlreadyInitialized, native_exception);
         }
         let mut detail = 0;
-        let (pattern, options, encoding) = if unsafe { nat_rust_value_is_regexp(source) } {
+        let (pattern, options, encoding) = if unsafe { crate::object::is_regexp(source) } {
             if !option.is_nil() {
                 warn_on_options(env, option, true, native_exception)?;
             }
@@ -794,13 +794,13 @@ fn finish_text(output: &PatternBuffer, end: *const u8, encoding: *mut c_void, na
 }
 
 fn try_convert(env: *mut c_void, argument: Value, native_exception: *mut c_void) -> RubyResult<Value> {
-    if unsafe { nat_rust_value_is_regexp(argument) } {
+    if unsafe { crate::object::is_regexp(argument) } {
         return Ok(argument);
     }
     let mut detail = 0;
     let status = unsafe { regexp_conversion(env, argument, native_exception, &mut detail) };
     let converted = read_value_outcome(status, detail)?;
-    if converted.is_nil() || unsafe { nat_rust_value_is_regexp(converted) } {
+    if converted.is_nil() || unsafe { crate::object::is_regexp(converted) } {
         return Ok(converted);
     }
     let status = unsafe { regexp_conversion_error(env, argument, converted, native_exception, &mut detail) };
@@ -1349,8 +1349,6 @@ extern "C" {
         bytes: *const u8, length: usize, encoding: *mut c_void,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_value_is_regexp(value: Value) -> bool;
-    fn nat_rust_value_is_string(value: Value) -> bool;
     fn nat_rust_regexp_option_error(
         env: *mut c_void, option: Value, error: OptionError, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -1636,10 +1634,9 @@ crate::rust_method::rust_method!(nat_rust_regexp_encoding_method, |_, regexp, _,
 });
 crate::rust_method::rust_method!(nat_rust_regexp_eql, |env, regexp, args, _, _, ne| {
     extern "C" {
-        fn nat_rust_value_is_regexp(value: Value) -> bool;
     }
     let other = args.get(0);
-    if !unsafe { nat_rust_value_is_regexp(other) } {
+    if !unsafe { crate::object::is_regexp(other) } {
         return Ok(Value::from_bool(false));
     }
     let mut detail = 0;

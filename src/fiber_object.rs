@@ -28,7 +28,6 @@ extern "C" {
     fn nat_rust_fiber_status(fiber: Value) -> u8;
     fn nat_rust_fiber_scheduler() -> Value;
     fn nat_rust_fiber_set_scheduler(scheduler: Value);
-    fn nat_rust_value_is_string(value: Value) -> bool;
     fn nat_rust_env_warn_message(env: *mut c_void, message: Value, ne: Ne, payload: *mut u64) -> Status;
     fn strlen(text: *const c_char) -> usize;
 }
@@ -66,7 +65,7 @@ fn is_a(env: *mut c_void, value: Value, class: &CStr, ne: Ne) -> RubyResult<bool
 // Fiber storage keys are Symbols; Strings convert.
 fn storage_key(env: *mut c_void, key: Value, ne: Ne) -> RubyResult<Value> {
     let mut key = key;
-    if unsafe { nat_rust_value_is_string(key) } || crate::responds_to(env, key, c"to_str", ne)? {
+    if unsafe { crate::object::is_string(key) } || crate::responds_to(env, key, c"to_str", ne)? {
         let string = coerce_value(env, key, ValueConversion::String, ne)?;
         key = send_with_arguments(env, string, c"to_sym", &[], ne)?;
     }

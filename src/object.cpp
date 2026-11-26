@@ -757,6 +757,10 @@ static_assert(static_cast<int>(ObjectType::Class) == 4 && static_cast<int>(Objec
 static_assert(static_cast<int>(ObjectType::Rational) == 30 && static_cast<int>(ObjectType::Time) == 38);
 static_assert(static_cast<int>(ObjectType::EnumeratorArithmeticSequence) == 10);
 static_assert(static_cast<int>(ObjectType::Range) == 28);
+static_assert(static_cast<int>(ObjectType::Complex) == 5 && static_cast<int>(ObjectType::Encoding) == 7);
+static_assert(static_cast<int>(ObjectType::MatchData) == 22 && static_cast<int>(ObjectType::ThreadBacktraceLocation) == 35);
+static_assert(static_cast<int>(ObjectType::Io) == 20 && static_cast<int>(ObjectType::File) == 15 && static_cast<int>(ObjectType::Thread) == 34);
+static_assert(static_cast<int>(ObjectType::Regexp) == 31 && static_cast<int>(ObjectType::Integer) == 19);
 
 extern "C" const void *nat_rust_read_object_data(const Object *object) noexcept {
     return &object->m_data;

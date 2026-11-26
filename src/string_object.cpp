@@ -622,10 +622,6 @@ extern "C" Rust::Status nat_rust_string_byteslice(Env *, StringObject *, uint64_
  * bytesplice(range, str) → string
  * bytesplice(range, str, str_range) → string
  */
-extern "C" bool nat_rust_value_is_integer(uint64_t bits) noexcept {
-    return nat_llvm_unpack(bits).is_integer();
-}
-
 extern "C" bool nat_rust_bytesplice_boundary(StringObject *string, size_t offset) noexcept {
     return offset == string->length() || string->encoding()->is_valid_codepoint_boundary(string->string(), offset);
 }
@@ -1242,10 +1238,6 @@ static Value delete_string_affix(Env *env, StringObject *string, Value affix, bo
 }
 
 extern "C" Rust::Status nat_rust_partition_string(Env *, Env *, StringObject *, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" bool nat_rust_value_is_regexp(uint64_t value) noexcept {
-    return nat_llvm_unpack(value).is_regexp();
-}
 
 extern "C" size_t nat_rust_match_byte_span(uint64_t value, size_t *end) noexcept {
     auto match = nat_llvm_unpack(value).as_match_data();

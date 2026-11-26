@@ -30,8 +30,6 @@ extern "C" {
     fn floor(value: f64) -> f64;
     fn ceil(value: f64) -> f64;
     fn abort() -> !;
-    fn nat_rust_value_is_integer(value: Value) -> bool;
-    fn nat_rust_value_is_string(value: Value) -> bool;
     fn nat_rust_compare_integers(left: Value, right: Value) -> i32;
     fn nat_rust_offset_iteration_integer(value: Value, offset: i32, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_count_iteration_integers(low: Value, high: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
@@ -69,7 +67,7 @@ impl IntegerIteration {
         if matches!(self, Self::Times) {
             return Ok(Endpoint::Integer(receiver));
         }
-        if value.as_fixnum().is_some() || unsafe { nat_rust_value_is_integer(value) } {
+        if value.as_fixnum().is_some() || unsafe { crate::object::is_integer(value) } {
             return Ok(Endpoint::Integer(value));
         }
         let Some(number) = float_operand(value) else {
@@ -282,7 +280,7 @@ extern "C" {
 }
 
 pub(crate) fn is_integer(value: Value) -> bool {
-    value.as_fixnum().is_some() || unsafe { nat_rust_value_is_integer(value) }
+    value.as_fixnum().is_some() || unsafe { crate::object::is_integer(value) }
 }
 
 // Borrows an immutable magnitude until the operation finishes reading it.
@@ -1453,7 +1451,7 @@ pub(crate) fn integer_float(number: Value) -> Option<f64> {
     if let Some(number) = number.as_fixnum() {
         return Some(number as f64);
     }
-    if !unsafe { nat_rust_value_is_integer(number) } {
+    if !unsafe { crate::object::is_integer(number) } {
         return None;
     }
 
@@ -2109,7 +2107,7 @@ fn integer_fdiv(
     if result.is_nil() {
         return integer_error(env, c"TypeError", c"no implicit conversion to float from nil", native_exception);
     }
-    if unsafe { nat_rust_value_is_string(result) } {
+    if unsafe { crate::object::is_string(result) } {
         return integer_error(env, c"TypeError", c"no implicit conversion to float from string", native_exception);
     }
     let result = match integer_float(result) {

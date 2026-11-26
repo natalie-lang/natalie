@@ -168,10 +168,6 @@ extern "C" {
     fn errno_location() -> *mut core::ffi::c_int;
     fn nat_rust_create_file_stat(native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_stat_field(stat: Value, index: i64) -> Value;
-    #[link_name = "nat_rust_value_is_integer"]
-    fn nat_rust_file_value_is_integer(value: Value) -> bool;
-    #[link_name = "nat_rust_value_is_string"]
-    fn nat_rust_file_value_is_string(value: Value) -> bool;
     fn nat_rust_file_stat_buffer(stat: Value) -> *mut c_void;
 }
 
@@ -459,7 +455,7 @@ rust_call!(nat_rust_file_lstat_quiet, |env, _, args, ne| stat_object(env, args.g
 rust_call!(nat_rust_file_object_stat, |env, _, args, ne| stat_object(env, args.get(0), true, false, true, ne));
 rust_call!(nat_rust_file_object_stat_quiet, |env, _, args, ne| stat_object(env, args.get(0), true, true, true, ne));
 rust_call!(nat_rust_file_string_stat_quiet, |env, _, args, ne| {
-    if !unsafe { nat_rust_file_value_is_string(args.get(0)) } {
+    if !unsafe { crate::object::is_string(args.get(0)) } {
         return crate::value::conversion_error(env, args.get(0), c"String", crate::value::ConversionError::Implicit, ne);
     }
     stat_object(env, args.get(0), true, true, false, ne)
@@ -482,7 +478,7 @@ rust_call!(nat_rust_file_rename, |env, _, args, ne| two_paths(env, args, rename,
 rust_call!(nat_rust_file_link, |env, _, args, ne| two_paths(env, args, link, ne));
 rust_call!(nat_rust_file_mkfifo, |env, _, args, ne| {
     let mode = args.get(1);
-    if !unsafe { nat_rust_file_value_is_integer(mode) } {
+    if !unsafe { crate::object::is_integer(mode) } {
         return crate::value::conversion_error(env, mode, c"Integer", crate::value::ConversionError::Implicit, ne);
     }
     let mode = integer(mode) as Mode;
@@ -550,12 +546,12 @@ unsafe fn file_initialize(
     crate::ioutil::parse_open_options(env, args.get(1), kwargs, &mut options, ne)?;
     let permissions = if args.get(2).is_nil() { 0o666 } else { int_argument(env, args.get(2), ne)? };
     let target = args.get(0);
-    if unsafe { nat_rust_file_value_is_integer(target) } {
+    if unsafe { crate::object::is_integer(target) } {
         let fd = int_argument(env, target, ne)? as core::ffi::c_int;
         let mode = if args.get(1).is_nil() {
             crate::format_start(c"r", ne)?
         } else {
-            if !unsafe { nat_rust_file_value_is_string(args.get(1)) } {
+            if !unsafe { crate::object::is_string(args.get(1)) } {
                 return crate::value::conversion_error(env, args.get(1), c"String", crate::value::ConversionError::Implicit, ne);
             }
             args.get(1)
@@ -651,14 +647,13 @@ pub(crate) unsafe extern "C" fn nat_rust_file_expand_path_operation(
 
 crate::rust_method::rust_method!(nat_rust_file_stat_initialize, |env, object, args, _, _, ne| {
     extern "C" {
-        fn nat_rust_value_is_string(value: Value) -> bool;
         fn nat_rust_env_errno(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
     }
     let mut path = args.get(0);
-    if !unsafe { nat_rust_value_is_string(path) } && crate::responds_to(env, path, c"to_path", ne)? {
+    if !unsafe { crate::object::is_string(path) } && crate::responds_to(env, path, c"to_path", ne)? {
         path = crate::send_with_arguments(env, path, c"to_path", &[], ne)?;
     }
-    if !unsafe { nat_rust_value_is_string(path) } {
+    if !unsafe { crate::object::is_string(path) } {
         return crate::implicit_conversion_error(env, path, c"String", ne);
     }
     let (bytes, length) = bytes_of(path.to_bits() as *mut c_void);

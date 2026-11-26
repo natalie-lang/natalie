@@ -112,9 +112,6 @@ use crate::{
 use core::ffi::{c_void, CStr};
 
 extern "C" {
-    fn nat_rust_io_value_is_encoding(value: Value) -> bool;
-    fn nat_rust_value_is_string(value: Value) -> bool;
-    fn nat_rust_value_is_integer(value: Value) -> bool;
     fn nat_rust_env_warn_message(env: *mut c_void, message: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_ensure_no_extra_keywords(env: *mut c_void, kwargs: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
@@ -157,7 +154,7 @@ extern "C" {
 }
 
 fn find_encoding(env: *mut c_void, name: Value, ne: Ne) -> RubyResult<*mut c_void> {
-    if unsafe { nat_rust_io_value_is_encoding(name) } {
+    if unsafe { crate::object::is_encoding(name) } {
         return Ok(name.to_bits() as *mut c_void);
     }
     let name = coerce_value(env, name, ValueConversion::String, ne)?;
@@ -195,7 +192,7 @@ fn parse_mode_object(env: *mut c_void, mode: Value, options: &mut OpenOptions, n
     }
     options.has_mode = true;
     let mut mode = mode;
-    if !unsafe { nat_rust_value_is_integer(mode) } && !unsafe { nat_rust_value_is_string(mode) } {
+    if !unsafe { crate::object::is_integer(mode) } && !unsafe { crate::object::is_string(mode) } {
         if crate::responds_to(env, mode, c"to_str", ne)? {
             mode = coerce_value(env, mode, ValueConversion::String, ne)?;
         } else if crate::responds_to(env, mode, c"to_int", ne)? {
@@ -206,7 +203,7 @@ fn parse_mode_object(env: *mut c_void, mode: Value, options: &mut OpenOptions, n
         options.flags = flags as i32;
         return Ok(());
     }
-    if !unsafe { nat_rust_value_is_string(mode) } {
+    if !unsafe { crate::object::is_string(mode) } {
         crate::value::conversion_error(env, mode, c"String", crate::value::ConversionError::Implicit, ne)?;
     }
     let (bytes, length) = string_bytes(mode);
@@ -276,7 +273,7 @@ pub(crate) fn parse_open_options(env: *mut c_void, mode: Value, kwargs: Value, o
             ignoring_encoding(env, encoding, c", external_encoding is used", ne)?;
         } else if has_key(env, kwargs, c"internal_encoding", ne)? {
             ignoring_encoding(env, encoding, c", internal_encoding is used", ne)?;
-        } else if unsafe { nat_rust_io_value_is_encoding(encoding) } {
+        } else if unsafe { crate::object::is_encoding(encoding) } {
             options.external_encoding = encoding.to_bits() as *mut c_void;
         } else {
             let mut name = coerce_value(env, encoding, ValueConversion::String, ne)?;
@@ -300,7 +297,7 @@ pub(crate) fn parse_open_options(env: *mut c_void, mode: Value, kwargs: Value, o
         if !options.internal_encoding.is_null() {
             return argument_error(env, text(c"encoding specified twice", ne)?, ne);
         }
-        let name = if unsafe { nat_rust_io_value_is_encoding(encoding) } {
+        let name = if unsafe { crate::object::is_encoding(encoding) } {
             encoding
         } else {
             coerce_value(env, encoding, ValueConversion::String, ne)?

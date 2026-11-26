@@ -14,8 +14,6 @@ use core::ffi::{c_char, c_int, c_long, c_void, CStr};
 extern "C" {
     fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
     fn nat_rust_string_length(string: *mut c_void) -> usize;
-    fn nat_rust_value_is_string(value: Value) -> bool;
-    fn nat_rust_value_is_integer(value: Value) -> bool;
 }
 
 const HOUR: i64 = 3600;
@@ -120,7 +118,7 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 // An Integer is already a count of seconds, and an object without date
 // fields is read with to_i.
 fn wall_clock_seconds(env: *mut c_void, time: Value, native_exception: *mut c_void) -> RubyResult<Value> {
-    let integer = time.as_fixnum().is_some() || unsafe { nat_rust_value_is_integer(time) };
+    let integer = time.as_fixnum().is_some() || unsafe { crate::object::is_integer(time) };
     if integer || !responds_to(env, time, c"year", native_exception)? {
         return epoch_seconds(env, time, native_exception);
     }
@@ -140,7 +138,7 @@ fn wall_clock_seconds(env: *mut c_void, time: Value, native_exception: *mut c_vo
 fn normalize_timezone(
     env: *mut c_void, mut value: Value, conversion: ZoneConversion, time: Value, native_exception: *mut c_void,
 ) -> RubyResult<i64> {
-    if unsafe { nat_rust_value_is_string(value) } || responds_to(env, value, c"to_str", native_exception)? {
+    if unsafe { crate::object::is_string(value) } || responds_to(env, value, c"to_str", native_exception)? {
         let string = coerce_value(env, value, ValueConversion::String, native_exception)?;
         let (bytes, length) = string_bytes(string);
         return match parse_offset(bytes, length) {
@@ -185,7 +183,7 @@ fn normalize_timezone(
         }
     }
     if value.as_fixnum().is_some()
-        || unsafe { nat_rust_value_is_integer(value) }
+        || unsafe { crate::object::is_integer(value) }
         || responds_to(env, value, c"to_int", native_exception)?
     {
         let seconds = coerce_value(env, value, ValueConversion::Integer, native_exception)?.as_fixnum();
@@ -208,7 +206,7 @@ fn fixnum_field(env: *mut c_void, value: Value, native_exception: *mut c_void) -
 }
 
 fn normalize_field(env: *mut c_void, mut value: Value, native_exception: *mut c_void) -> RubyResult<i64> {
-    let integer = value.as_fixnum().is_some() || unsafe { nat_rust_value_is_integer(value) };
+    let integer = value.as_fixnum().is_some() || unsafe { crate::object::is_integer(value) };
     if !integer && responds_to(env, value, c"to_i", native_exception)? {
         value = send_without_arguments(env, value, c"to_i", native_exception)?;
     }
@@ -225,9 +223,9 @@ fn normalize_month(env: *mut c_void, mut value: Value, native_exception: *mut c_
     if value.is_nil() {
         return Ok(0);
     }
-    let integer = value.as_fixnum().is_some() || unsafe { nat_rust_value_is_integer(value) };
+    let integer = value.as_fixnum().is_some() || unsafe { crate::object::is_integer(value) };
     if !integer {
-        if unsafe { nat_rust_value_is_string(value) } || responds_to(env, value, c"to_str", native_exception)? {
+        if unsafe { crate::object::is_string(value) } || responds_to(env, value, c"to_str", native_exception)? {
             let string = coerce_value(env, value, ValueConversion::String, native_exception)?;
             let (bytes, length) = string_bytes(string);
             if length == 3 {
@@ -252,7 +250,7 @@ fn normalize_month(env: *mut c_void, mut value: Value, native_exception: *mut c_
             value = coerce_value(env, value, ValueConversion::Integer, native_exception)?;
         }
     }
-    if value.as_fixnum().is_none() && !unsafe { nat_rust_value_is_integer(value) } {
+    if value.as_fixnum().is_none() && !unsafe { crate::object::is_integer(value) } {
         conversion_error(env, value, c"Integer", ConversionError::Implicit, native_exception)?;
     }
     match value.as_fixnum() {
@@ -398,7 +396,7 @@ fn unreachable_result<T>() -> RubyResult<T> {
 }
 
 fn is_integer(value: Value) -> bool {
-    value.as_fixnum().is_some() || unsafe { nat_rust_value_is_integer(value) }
+    value.as_fixnum().is_some() || unsafe { crate::object::is_integer(value) }
 }
 
 fn is_zero(env: *mut c_void, value: Value, ne: Ne) -> RubyResult<bool> {
@@ -444,7 +442,7 @@ fn convert_unit(env: *mut c_void, unit: Value, ne: Ne) -> RubyResult<Value> {
 // "UTC", "Z", and "-00:00" make a UTC time. Other zones, including "+00:00"
 // and 0, make a time with a fixed offset.
 fn zone_means_utc(zone: Value) -> bool {
-    if !unsafe { nat_rust_value_is_string(zone) } {
+    if !unsafe { crate::object::is_string(zone) } {
         return false;
     }
     let (bytes, length) = string_bytes(zone);
@@ -563,7 +561,7 @@ fn build_time(env: *mut c_void, time: Value, fields: [Option<Value>; 6], ne: Ne)
         tm.min = bounded_field(env, min, 0, 59, ne)? as c_int;
     }
     if let Some(mut sec) = sec.filter(|sec| !sec.is_nil()) {
-        if unsafe { nat_rust_value_is_string(sec) } {
+        if unsafe { crate::object::is_string(sec) } {
             sec = kernel_integer(env, sec, Some(Value::from_fixnum(10)), true, ne)?;
         }
         if is_integer(sec) {
@@ -716,7 +714,7 @@ fn to_r(env: *mut c_void, time: Value, ne: Ne) -> RubyResult<Value> {
 }
 
 fn exact_operand(env: *mut c_void, other: Value, ne: Ne) -> RubyResult<Value> {
-    if other.is_nil() || unsafe { nat_rust_value_is_string(other) } || !responds_to(env, other, c"to_r", ne)? {
+    if other.is_nil() || unsafe { crate::object::is_string(other) } || !responds_to(env, other, c"to_r", ne)? {
         return exact_number_error(env, other, ne);
     }
     send_without_arguments(env, other, c"to_r", ne)
@@ -1064,13 +1062,12 @@ pub(crate) unsafe extern "C" fn nat_rust_time_format(
 
 fn date_strftime(env: *mut c_void, date: Value, args: crate::rust_call::CallArgs, ne: Ne) -> RubyResult<Value> {
     extern "C" {
-        fn nat_rust_value_is_string(value: Value) -> bool;
         fn nat_rust_value_encoding(env: *mut c_void, value: Value) -> *mut c_void;
         fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
         fn nat_rust_string_length(string: *mut c_void) -> usize;
     }
     let format = args.get(0);
-    if !unsafe { nat_rust_value_is_string(format) } {
+    if !unsafe { crate::object::is_string(format) } {
         return crate::implicit_conversion_error(env, format, c"String", ne);
     }
     let field = |name: &core::ffi::CStr| -> RubyResult<c_int> {

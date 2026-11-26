@@ -158,10 +158,6 @@ extern "C" Rust::Status nat_rust_exception_wrap_backtrace_string(uint64_t backtr
     return Rust::capture([&] { return nat_llvm_pack(ArrayObject::create({ nat_llvm_unpack(backtrace) })); }, native_exception, payload);
 }
 
-extern "C" bool nat_rust_value_is_backtrace_location(uint64_t value) noexcept {
-    return nat_llvm_unpack(value).is_thread_backtrace_location();
-}
-
 static Value exception_backtrace(ExceptionObject *exception, bool locations) {
     // Backtrace rendering allocates Ruby objects while Rust holds the payload.
     ExceptionObject *volatile owner = exception;

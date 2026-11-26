@@ -300,8 +300,4 @@ extern "C" void nat_rust_encoding_set_default(EncodingDefault kind, EncodingObje
     EncodingObject::set_default(static_cast<uint8_t>(kind), encoding);
 }
 
-extern "C" bool nat_rust_value_is_encoding(uint64_t value) noexcept {
-    return nat_llvm_unpack(value).is_encoding();
-}
-
 }

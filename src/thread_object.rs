@@ -45,7 +45,6 @@ extern "C" {
     fn nat_rust_thread_attributes(thread: Value) -> *mut ThreadAttributes;
     fn nat_rust_thread_status(thread: Value) -> u8;
     fn nat_rust_thread_storage(thread: Value, create: bool) -> *mut c_void;
-    fn nat_rust_value_is_string(value: Value) -> bool;
     fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
     fn nat_rust_string_length(string: *mut c_void) -> usize;
     fn strlen(text: *const c_char) -> usize;
@@ -69,7 +68,7 @@ fn empty_array(ne: Ne) -> RubyResult<Value> {
 // Thread locals are keyed by Symbol; Strings convert.
 fn local_key(env: *mut c_void, key: Value, ne: Ne) -> RubyResult<Value> {
     let mut key = key;
-    if unsafe { nat_rust_value_is_string(key) } || crate::responds_to(env, key, c"to_str", ne)? {
+    if unsafe { crate::object::is_string(key) } || crate::responds_to(env, key, c"to_str", ne)? {
         let string = coerce_value(env, key, ValueConversion::String, ne)?;
         key = send_with_arguments(env, string, c"to_sym", &[], ne)?;
     }
@@ -376,7 +375,6 @@ extern "C" {
     fn nat_rust_thread_set_sleeping(sleeping: bool);
     fn nat_rust_thread_wake_all();
     fn nat_rust_exception_set_cause(exception: Value, cause: Value);
-    fn nat_rust_value_is_thread(value: Value) -> bool;
     fn nat_rust_create_exception_for_raise(
         env: *mut c_void, args: *mut c_void, current: *mut c_void, ne: Ne, payload: *mut u64,
     ) -> Status;
@@ -755,7 +753,7 @@ rust_method!(nat_rust_thread_pending_interrupt_p, |env, thread, args, _, _, ne| 
 rust_method!(nat_rust_thread_exit, |env, _, _, _, _, ne| thread_kill(env, unsafe { nat_rust_thread_current() }, ne));
 rust_method!(nat_rust_thread_class_kill, |env, _, args, _, _, ne| {
     let thread = args.get(0);
-    if !unsafe { nat_rust_value_is_thread(thread) } {
+    if !unsafe { crate::object::is_thread(thread) } {
         let message = crate::format_start(c"wrong argument type ", ne)?;
         let class = send_with_arguments(env, thread, c"class", &[], ne)?;
         send_with_arguments(env, message, c"<<", &[send_with_arguments(env, class, c"inspect", &[], ne)?], ne)?;

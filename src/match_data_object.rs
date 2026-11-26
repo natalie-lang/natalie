@@ -120,7 +120,6 @@ extern "C" {
         env: *mut c_void, matched: *const c_void, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_match_key_at(keys: Value, index: usize, value: *mut Value) -> bool;
-    fn nat_rust_match_key_is_symbol(key: Value) -> bool;
     fn nat_rust_match_symbolize_key(
         env: *mut c_void, key: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -434,7 +433,7 @@ unsafe extern "C" fn nat_rust_match_named_hash(
         let mut index = 0;
         let mut name = Value::NIL;
         while index < count && unsafe { nat_rust_match_key_at(keys, index, &mut name) } {
-            if requested && !unsafe { nat_rust_match_key_is_symbol(name) } {
+            if requested && !unsafe { crate::object::is_symbol(name) } {
                 let status = unsafe { match_named_type_error(env, name, true, native_exception, &mut detail) };
                 return read_value_outcome(status, detail);
             }
@@ -673,11 +672,10 @@ fn captures_from(matched: Value, start: usize, ne: *mut c_void) -> RubyResult<Va
 
 crate::rust_method::rust_method!(nat_rust_match_data_eq, |_, matched, args, _, _, _| {
     extern "C" {
-        fn nat_rust_value_is_match_data(value: Value) -> bool;
     }
     let other = args.get(0);
     Ok(Value::from_bool(
-        unsafe { nat_rust_value_is_match_data(other) } && unsafe { nat_rust_match_equal(match_pointer(matched), match_pointer(other)) },
+        unsafe { crate::object::is_match_data(other) } && unsafe { nat_rust_match_equal(match_pointer(matched), match_pointer(other)) },
     ))
 });
 crate::rust_method::rust_method!(nat_rust_match_data_begin, |env, matched, args, _, _, ne| offsets(env, matched, args.get(0), CaptureOffsets::Begin, ne));

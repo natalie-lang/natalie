@@ -23,7 +23,6 @@ extern "C" {
     ) -> c_int;
     fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
     fn nat_rust_string_length(string: *mut c_void) -> usize;
-    fn nat_rust_value_is_string(value: Value) -> bool;
     fn nat_rust_collect_array_element(array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_raise_errno_code(env: *mut c_void, code: c_int, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
@@ -581,7 +580,7 @@ fn raise_message(
 
 // A user or group id, looking a String up by name.
 fn resolve_id(env: *mut c_void, value: Value, group: bool, native_exception: *mut c_void) -> RubyResult<u32> {
-    if unsafe { nat_rust_value_is_string(value) } {
+    if unsafe { crate::object::is_string(value) } {
         let id = id_for_name(env, value, group, native_exception)?;
         if id.is_nil() {
             let prefix = if group { c"can't find group for " } else { c"can't find user for " };

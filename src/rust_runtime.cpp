@@ -106,10 +106,6 @@ extern "C" Status nat_rust_box_complex(uint64_t real, uint64_t imaginary, std::e
         native_exception, payload);
 }
 
-extern "C" bool nat_rust_value_is_string(uint64_t value) noexcept {
-    return nat_llvm_unpack(value).is_string();
-}
-
 extern "C" Status nat_rust_string_create(const char *text, bool ascii, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return capture([&] { return nat_llvm_pack(ascii ? StringObject::create(text, Encoding::US_ASCII) : StringObject::create(text)); }, native_exception, payload);
 }

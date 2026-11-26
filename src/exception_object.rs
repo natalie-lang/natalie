@@ -91,8 +91,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_value_is_string(value: Value) -> bool;
-    fn nat_rust_value_is_backtrace_location(value: Value) -> bool;
     fn nat_rust_collect_array_element(array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_rescue_pattern_is_local_jump(
         pattern: Value,
@@ -491,7 +489,7 @@ pub(crate) unsafe extern "C" fn nat_rust_exception_set_backtrace(
             let mut index = 0;
             let mut all = true;
             while let Some(element) = array.get(index) {
-                all &= unsafe { nat_rust_value_is_backtrace_location(element) };
+                all &= unsafe { crate::object::is_backtrace_location(element) };
                 index = index.wrapping_add(1);
             }
             all
@@ -524,13 +522,13 @@ pub(crate) unsafe extern "C" fn nat_rust_exception_set_backtrace(
         }
         let mut index = 0;
         while let Some(element) = array.get(index) {
-            if !unsafe { nat_rust_value_is_string(element) } {
+            if !unsafe { crate::object::is_string(element) } {
                 return unsafe { exception_invalid_backtrace(env, native_exception, payload) };
             }
             index = index.wrapping_add(1);
         }
         value.to_bits()
-    } else if unsafe { nat_rust_value_is_string(value) } {
+    } else if unsafe { crate::object::is_string(value) } {
         let status = unsafe {
             nat_rust_exception_wrap_backtrace_string(value, native_exception, payload)
         };
@@ -600,7 +598,7 @@ fn class_name(exception: Value, native_exception: *mut c_void) -> RubyResult<(Va
 }
 
 fn expect_string(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<Value> {
-    if unsafe { nat_rust_value_is_string(value) } {
+    if unsafe { crate::object::is_string(value) } {
         return Ok(value);
     }
     conversion_error(env, value, c"String", ConversionError::Implicit, native_exception)
@@ -625,11 +623,11 @@ fn exception_to_s(env: *mut c_void, exception: Value, native_exception: *mut c_v
     if message.is_nil() {
         return class_name(exception, native_exception).map(|(name, _)| name);
     }
-    if unsafe { nat_rust_value_is_string(message) } {
+    if unsafe { crate::object::is_string(message) } {
         return Ok(message);
     }
     let converted = send_without_arguments(env, message, c"to_s", native_exception)?;
-    if unsafe { nat_rust_value_is_string(converted) } {
+    if unsafe { crate::object::is_string(converted) } {
         return Ok(converted);
     }
     conversion_error(env, message, c"String", ConversionError::BadResult(c"to_s", converted), native_exception)

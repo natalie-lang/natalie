@@ -102,14 +102,6 @@ extern "C" void nat_rust_thread_wake_all() noexcept {
     ThreadObject::wake_all();
 }
 
-extern "C" bool nat_rust_io_value_is_encoding(uint64_t value) noexcept {
-    return nat_llvm_unpack(value).is_encoding();
-}
-
-extern "C" bool nat_rust_io_value_is_io(uint64_t value) noexcept {
-    return nat_llvm_unpack(value).is_io();
-}
-
 extern "C" Rust::Status nat_rust_io_close_process(Env *env, IoObject *io, int *result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         auto *state = io->state();
@@ -225,14 +217,6 @@ extern "C" Rust::Status nat_rust_io_read_buffer(IoObject *io, std::exception_ptr
 extern "C" void nat_rust_io_set_string_bytes(StringObject *string, const char *bytes, size_t length) noexcept {
     String copy(bytes ? bytes : "", length);
     string->set_str(std::move(copy));
-}
-
-extern "C" bool nat_rust_io_value_is_symbol(uint64_t value) noexcept {
-    return nat_llvm_unpack(value).is_symbol();
-}
-
-extern "C" bool nat_rust_io_value_is_array(uint64_t value) noexcept {
-    return nat_llvm_unpack(value).is_array();
 }
 
 }

@@ -92,10 +92,6 @@ extern "C" bool nat_rust_read_float(uint64_t value, double *number) noexcept {
     return true;
 }
 
-extern "C" bool nat_rust_value_is_complex(uint64_t value) noexcept {
-    return nat_llvm_unpack(value).is_complex();
-}
-
 extern "C" Rust::Status nat_rust_float_operand_type_error(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         auto operand = nat_llvm_unpack(value);

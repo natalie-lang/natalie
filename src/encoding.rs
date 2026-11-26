@@ -1266,7 +1266,6 @@ mod methods {
         fn nat_rust_encoding_number(encoding: *const c_void) -> usize;
         fn nat_rust_encoding_default(kind: u8) -> *mut c_void;
         fn nat_rust_encoding_set_default(kind: u8, encoding: *mut c_void);
-        fn nat_rust_value_is_encoding(value: Value) -> bool;
         fn nl_langinfo(item: core::ffi::c_int) -> *const c_char;
         fn nat_rust_string_bytes(string: *mut c_void) -> *const u8;
         fn nat_rust_string_length(string: *mut c_void) -> usize;
@@ -1390,7 +1389,7 @@ mod methods {
     // Encoding.find(name): an Encoding, a special name ("external",
     // "internal", "locale", "filesystem"), or any name, ignoring case.
     pub(super) fn find(env: *mut c_void, name: Value, ne: Ne) -> RubyResult<Value> {
-        if unsafe { nat_rust_value_is_encoding(name) } {
+        if unsafe { crate::object::is_encoding(name) } {
             return Ok(name);
         }
         let text = crate::value::coerce_value(env, name, crate::value::ValueConversion::String, ne)?;
@@ -1431,7 +1430,7 @@ mod methods {
             unsafe { nat_rust_encoding_set_default(kind, core::ptr::null_mut()) };
             return Ok(Value::NIL);
         }
-        let found = if unsafe { nat_rust_value_is_encoding(value) } {
+        let found = if unsafe { crate::object::is_encoding(value) } {
             value
         } else {
             let name = crate::value::coerce_value(env, value, crate::value::ValueConversion::String, ne)?;

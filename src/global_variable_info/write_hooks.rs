@@ -22,8 +22,6 @@ pub(super) enum WriteHook {
 }
 
 extern "C" {
-    fn nat_rust_value_is_string(value: Value) -> bool;
-    fn nat_rust_global_is_match_data(value: Value) -> bool;
     fn nat_rust_global_set_verbose(verbose: bool);
     fn nat_rust_global_warn_deprecated(
         env: *mut c_void, name: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
@@ -58,7 +56,7 @@ impl WriteHook {
                 if value.is_nil() {
                     return Ok(value);
                 }
-                if !matches!(self, Self::Deprecated) && !unsafe { nat_rust_value_is_string(value) } {
+                if !matches!(self, Self::Deprecated) && !unsafe { crate::object::is_string(value) } {
                     return error();
                 }
                 if !matches!(self, Self::StringOrNil) {
@@ -76,7 +74,7 @@ impl WriteHook {
                 read_value_outcome(status, detail)
             }
             Self::LastMatch => {
-                if !value.is_nil() && !unsafe { nat_rust_global_is_match_data(value) } {
+                if !value.is_nil() && !unsafe { crate::object::is_match_data(value) } {
                     return error();
                 }
                 unsafe { nat_rust_env_set_last_match(env, value) };

@@ -678,10 +678,6 @@ extern "C" void nat_rust_exception_set_cause(ExceptionObject *exception, Excepti
     exception->set_cause(cause);
 }
 
-extern "C" bool nat_rust_value_is_thread(uint64_t value) noexcept {
-    return nat_llvm_unpack(value).is_thread();
-}
-
 extern "C" Rust::Status nat_rust_thread_deliver_pending(Env *, ThreadObject::CheckpointKind, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_thread_sleep(Env *, double, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 

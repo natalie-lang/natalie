@@ -23,7 +23,6 @@ pub(crate) struct MersenneTwister {
 extern "C" {
     fn malloc(size: usize) -> *mut c_void;
     fn free(address: *mut c_void);
-    fn nat_rust_value_is_integer(value: Value) -> bool;
 }
 
 impl MersenneTwister {
@@ -214,7 +213,7 @@ fn random_error(env: *mut c_void, error: RandomError, value: Value, native_excep
 }
 
 fn is_numeric_class(value: Value) -> bool {
-    value.as_fixnum().is_some() || float_operand(value).is_some() || unsafe { nat_rust_value_is_integer(value) }
+    value.as_fixnum().is_some() || float_operand(value).is_some() || unsafe { crate::object::is_integer(value) }
 }
 
 fn integer_operand(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<i64> {
@@ -303,7 +302,7 @@ fn random_value(
     if range_endpoints(argument).is_some() {
         return random_range(env, generator, argument, native_exception);
     }
-    if argument.as_fixnum().is_none() && unsafe { nat_rust_value_is_integer(argument) } {
+    if argument.as_fixnum().is_none() && unsafe { crate::object::is_integer(argument) } {
         if send_operation(env, argument, c"<", Value::from_fixnum(0), native_exception)?.is_truthy() {
             return random_error(env, RandomError::InvalidArgumentText, argument, native_exception);
         }
