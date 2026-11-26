@@ -128,13 +128,13 @@ fn string_bytes(string: Value) -> (*const u8, usize) {
 // open keywords. Keep this layout in sync with OpenOptions in ioutil.cpp.
 #[repr(C)]
 pub(crate) struct OpenOptions {
-    flags: i32,
+    pub(crate) flags: i32,
     read_mode: ReadMode,
-    has_mode: bool,
-    autoclose: bool,
-    external_encoding: *mut c_void,
-    internal_encoding: *mut c_void,
-    path: *mut c_void,
+    pub(crate) has_mode: bool,
+    pub(crate) autoclose: bool,
+    pub(crate) external_encoding: *mut c_void,
+    pub(crate) internal_encoding: *mut c_void,
+    pub(crate) path: *mut c_void,
 }
 
 type Ne = *mut c_void;
@@ -253,7 +253,7 @@ fn ignoring_encoding(env: *mut c_void, encoding: Value, used: &CStr, ne: Ne) -> 
     crate::read_outcome(status, detail).map(|_| ())
 }
 
-fn parse_open_options(env: *mut c_void, mode: Value, kwargs: Value, options: &mut OpenOptions, ne: Ne) -> RubyResult<()> {
+pub(crate) fn parse_open_options(env: *mut c_void, mode: Value, kwargs: Value, options: &mut OpenOptions, ne: Ne) -> RubyResult<()> {
     parse_mode_object(env, mode, options, ne)?;
     if let Some(mode) = take(env, kwargs, c"mode", ne)?.filter(|value| !value.is_nil()) {
         if options.has_mode {
@@ -369,7 +369,7 @@ pub(crate) unsafe extern "C" fn nat_rust_parse_open_options(
 
 const ACCESS_MODE: i32 = 3;
 
-fn empty_options() -> OpenOptions {
+pub(crate) fn empty_options() -> OpenOptions {
     OpenOptions {
         flags: READ_ONLY,
         read_mode: ReadMode::None,

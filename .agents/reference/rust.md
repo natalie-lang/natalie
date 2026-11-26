@@ -134,6 +134,9 @@ rust_function(env, self, const Args *, const Rust::Keyword *, Block *, native_ex
 
 `Rust::Keyword` is `{ value, given }`, one per declared keyword in order,
 because `false` and an absent keyword both need distinct representations.
+With `kwargs: true`, the binding accepts any keywords and passes the whole
+keyword Hash as the only entry, for methods that forward or parse open
+options.
 The keyword pointer is null when the binding declares none, and the block
 is null unless `pass_block: true` and a block was given.
 
@@ -918,10 +921,11 @@ self-hosted compiler uses to call LLVM working.
   `advise`, `pid`, `lineno`, `lineno=`, `autoclose?`, `binmode?`, `sync`,
   `sync=`, `inspect`, `close`, `closed?`, `fileno`, `to_io`, `path`,
   `binmode`, `autoclose=`, `close_on_exec=`, `external_encoding`,
-  `internal_encoding`, `set_encoding`, and `IO.try_convert`. C++ code
+  `internal_encoding`, `set_encoding`, `initialize`, `dup`, `IO.pipe`,
+  `IO.popen`, and `IO.try_convert`. C++ code
   that still calls `IoObject::close`, `binmode`, `set_close_on_exec`,
-  `autoclose`, `set_nonblock`, `set_encoding`, or `try_convert` reaches the
-  same Rust code
+  `autoclose`, `set_nonblock`, `set_encoding`, `initialize`, or `try_convert`
+  reaches the same Rust code
   through `nat_rust_io_*_operation`. `chomp:` and `exception:` arrive as binding
   keywords. Rust converts arguments, chooses the error (`IOError`,
   `EOFError`, `IO::EAGAINWaitReadable`/`WaitWritable`, `Errno`), and fills
@@ -932,6 +936,11 @@ self-hosted compiler uses to call LLVM working.
   `__rust_call__('nat_rust_io_read_options', options)`, and `IO.sysopen`
   opens the descriptor with `nat_rust_io_sysopen`, which raises `Errno` on
   failure.
+- `IO.pipe` allocates and calls `initialize` rather than `IO.new`, as MRI
+  does. `IO.popen` still starts the child with the C++ `popen2`. `pipe` and
+  `popen` close their IOs after the block even when it raises.
+  `lib/io/nonblock.rb` defines `nonblock?` and `nonblock=` with
+  `__rust_call__`; it no longer needs `lib/io/nonblock.cpp`.
 - The read-ahead buffer is a binary `StringObject` in `IoState.read_buffer`
   (C++ reaches it through the `IoReadBuffer` proxy). Line reads search it by
   bytes, ignoring encodings, and a limit that splits a character reads up to

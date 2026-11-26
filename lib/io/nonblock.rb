@@ -1,7 +1,9 @@
 require 'natalie/inline'
-require 'io/nonblock.cpp'
 
 class IO
-  __bind_method__ :nonblock?, :IO_is_nonblock
-  __bind_method__ :nonblock=, :IO_set_nonblock
+  def nonblock? = __rust_call__('nat_rust_io_nonblock_p')
+
+  def nonblock=(value)
+    __rust_call__('nat_rust_io_set_nonblock', value)
+  end
 end

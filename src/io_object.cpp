@@ -22,59 +22,8 @@ static inline bool flags_is_writable(const int flags) {
     return (flags & (O_RDONLY | O_WRONLY | O_RDWR)) != O_RDONLY;
 }
 
-static inline bool is_writable(const int fd) {
-    return flags_is_writable(fcntl(fd, F_GETFL));
-}
-
-static void throw_unless_writable(Env *env, IoObject *const self) {
-    // write(2) assigns EBADF to errno if not writable, we want an IOError instead
-    auto write_closed = self->ivar_get(env, "@write_closed"_s);
-    if (write_closed.is_truthy())
-        env->raise("IOError", "not opened for writing");
-    const auto old_errno = errno;
-    if (!is_writable(self->fileno(env)))
-        env->raise("IOError", "not opened for writing");
-    // errno may have been changed by fcntl, revert to the old value
-    env->raise_errno(old_errno);
-}
-
-Value IoObject::initialize(Env *env, Args &&args, Block *block) {
-    auto kwargs = args.pop_keyword_hash();
-    args.ensure_argc_between(env, 1, 2);
-    Value file_number = args.at(0);
-    Value flags_obj = args.at(1, Value::nil());
-    const ioutil::flags_struct wanted_flags { env, flags_obj, kwargs };
-    nat_int_t fileno = file_number.to_int(env).to_nat_int_t();
-    assert(fileno >= INT_MIN && fileno <= INT_MAX);
-    const auto actual_flags = ::fcntl(fileno, F_GETFL);
-    if (actual_flags < 0)
-        env->raise_errno();
-    if (wanted_flags.has_mode()) {
-        if ((flags_is_readable(wanted_flags.flags()) && !flags_is_readable(actual_flags)) || (flags_is_writable(wanted_flags.flags()) && !flags_is_writable(actual_flags)))
-            env->raise_errno(EINVAL);
-    }
-    set_fileno(fileno);
-    set_fmode(fmode_from_oflags(wanted_flags.has_mode() ? wanted_flags.flags() : actual_flags));
-    set_encoding(env, wanted_flags.external_encoding(), wanted_flags.internal_encoding());
-    m_state.autoclose = wanted_flags.autoclose();
-    m_state.path = wanted_flags.path();
-    if (block)
-        env->warn("{}::new() does not take block; use {}::open() instead", klass()->inspect_module(), klass()->inspect_module());
-    return this;
-}
-
 void IoObject::raise_if_closed(Env *env) const {
     if (m_state.closed) env->raise("IOError", "closed stream");
-}
-
-Value IoObject::dup(Env *env) const {
-    auto dup_fd = ::dup(fileno(env));
-    if (dup_fd < 0)
-        env->raise_errno();
-    auto dup_obj = _new(env, klass(), { Value::integer(dup_fd) }, nullptr).as_io();
-    dup_obj->set_close_on_exec(env, Value::True());
-    dup_obj->autoclose(env, Value::True());
-    return dup_obj;
 }
 
 int IoObject::fileno() const {
@@ -91,13 +40,6 @@ int IoObject::fmode_from_oflags(int oflags) {
 int IoObject::fileno(Env *env) const {
     raise_if_closed(env);
     return m_state.fileno;
-}
-
-bool IoObject::is_nonblock(Env *env) const {
-    const auto flags = ::fcntl(m_state.fileno, F_GETFL);
-    if (flags < 0)
-        env->raise_errno();
-    return (flags & O_NONBLOCK);
 }
 
 #define NAT_READ_BYTES 1024
@@ -139,6 +81,20 @@ extern "C" Rust::Status nat_rust_io_autoclose_operation(Env *, uint64_t, uint64_
 extern "C" Rust::Status nat_rust_io_nonblock_operation(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_io_try_convert_operation(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
+extern "C" Rust::Status nat_rust_io_open_process(Env *env, uint64_t command, uint64_t mode, int *fd, int *pid, FILE **fileptr, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture_status([&] {
+        pid_t child;
+        auto *file = popen2(nat_llvm_unpack(command).as_string()->c_str(), nat_llvm_unpack(mode).as_string()->c_str(), child);
+        if (!file)
+            env->raise_errno();
+        *fd = ::fileno(file);
+        *pid = child;
+        *fileptr = file;
+        return Rust::Status::Ok;
+    },
+        native_exception, payload);
+}
+
 extern "C" void nat_rust_thread_wake_all() noexcept {
     ThreadObject::wake_all();
 }
@@ -161,6 +117,18 @@ extern "C" Rust::Status nat_rust_io_close_process(Env *env, IoObject *io, int *r
         native_exception, payload);
 }
 
+extern "C" Rust::Status nat_rust_io_initialize(Env *, uint64_t, const Args *, const Rust::Keyword *, Block *, std::exception_ptr *, uint64_t *) noexcept;
+
+Value IoObject::initialize(Env *env, Args &&args, Block *block) {
+    auto kwargs = args.pop_keyword_hash();
+    const Rust::Keyword keywords[] = { Rust::Keyword { nat_llvm_pack(kwargs ? Value(kwargs) : Value::nil()), kwargs != nullptr } };
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_io_initialize(env, nat_llvm_pack(this), &args, keywords, block, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
+    return this;
+}
+
 Value IoObject::autoclose(Env *env, Value value) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
@@ -173,36 +141,6 @@ Value IoObject::binmode(Env *env) {
     uint64_t payload = 0;
     auto status = nat_rust_io_binmode_operation(env, nat_llvm_pack(this), nat_llvm_pack(Value::nil()), &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-int IoObject::write(Env *env, Value obj) {
-    raise_if_closed(env);
-
-    auto str = obj.to_s(env);
-    if (str->is_empty())
-        return 0;
-
-    size_t total_written = 0;
-    const char *buf = str->c_str();
-    auto size = str->bytesize();
-
-    while (total_written < size) {
-        ssize_t written = ::write(m_state.fileno, buf + total_written, size - total_written);
-        if (written == -1) {
-            switch (errno) {
-            case EINTR:
-            case EAGAIN:
-                continue;
-            default:
-                throw_unless_writable(env, this);
-            }
-        }
-        total_written += written;
-    }
-
-    if (fmode_sync()) ::fsync(m_state.fileno);
-
-    return total_written;
 }
 
 Value IoObject::close(Env *env) {
@@ -484,51 +422,6 @@ void IoObject::select_read(Env *env, timeval *timeout) const {
     }
 
     assert(ret != -1);
-}
-
-Value IoObject::pipe(Env *env, ClassObject *klass, Optional<Value> external_encoding, Optional<Value> internal_encoding, Block *block) {
-    int pipefd[2];
-    if (pipe2(pipefd, O_CLOEXEC | O_NONBLOCK) < 0)
-        env->raise_errno();
-
-    auto io_read = _new(env, klass, { Value::integer(pipefd[0]) }, nullptr);
-    auto io_write = _new(env, klass, { Value::integer(pipefd[1]) }, nullptr);
-    io_read.as_io()->set_encoding(env, external_encoding, internal_encoding);
-    auto pipes = ArrayObject::create({ io_read, io_write });
-
-    if (!block)
-        return pipes;
-
-    Defer close_pipes([&]() {
-        io_read->public_send(env, "close"_s);
-        io_write->public_send(env, "close"_s);
-    });
-    return block->run(env, { pipes }, nullptr);
-}
-
-Value IoObject::popen(Env *env, ClassObject *klass, Args &&args, Block *block) {
-    if (args.has_keyword_hash())
-        env->raise("NotImplementedError", "IO.popen with keyword arguments is not yet supported");
-    if (args.size() > 2)
-        env->raise("NotImplementedError", "IO.popen with env is not yet supported");
-    args.ensure_argc_between(env, 1, 3);
-    auto command = args.at(0).to_str(env);
-    if (*command->c_str() == '-')
-        env->raise("NotImplementedError", "IO.popen with \"-\" to fork is not yet supported");
-    auto type = args.at(1, StringObject::create("r")).to_str(env);
-    pid_t pid;
-    auto fileptr = popen2(command->c_str(), type->c_str(), pid);
-    if (!fileptr)
-        env->raise_errno();
-    auto io = _new(env, klass, { Value::integer(::fileno(fileptr)) }, nullptr);
-    io.as_io()->m_state.fileptr = fileptr;
-    io.as_io()->m_state.pid = pid;
-
-    if (!block)
-        return io;
-
-    Defer close_io([&]() { io->public_send(env, "close"_s); });
-    return block->run(env, { io }, nullptr);
 }
 
 // This is a variant of getbyte that raises EOFError

@@ -3,6 +3,7 @@
 // encodings and path.
 
 use crate::{
+    rust_call::rust_call,
     rust_method::{rust_method, Keywords, MethodArgs},
     array_packer::nat_rust_pack_argument_error,
     assert_not_frozen,
@@ -84,6 +85,13 @@ extern "C" {
     fn read(fd: c_int, buffer: *mut c_void, count: usize) -> isize;
     fn lseek(fd: c_int, offset: i64, whence: c_int) -> i64;
     fn close(fd: c_int) -> c_int;
+    fn dup(fd: c_int) -> c_int;
+    fn pipe(descriptors: *mut c_int) -> c_int;
+    fn nat_rust_env_warn_message(env: *mut c_void, message: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_io_open_process(
+        env: *mut c_void, command: Value, mode: Value, fd: *mut c_int, pid: *mut c_int, fileptr: *mut *mut c_void,
+        native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
     fn nat_rust_thread_wake_all();
     fn nat_rust_io_close_process(env: *mut c_void, io: Value, result: *mut c_int, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_io_value_is_io(value: Value) -> bool;
@@ -1554,3 +1562,178 @@ pub(crate) unsafe extern "C" fn nat_rust_io_external_encoding_operation(
 ) -> Status {
     unsafe { crate::write_value_outcome(external_encoding(env, receiver, ne), payload) }
 }
+
+const FD_CLOEXEC_FLAG: c_int = FD_CLOEXEC;
+const EINVAL: c_int = 22;
+
+fn readable_flags(flags: c_int) -> bool {
+    flags & O_ACCMODE != O_WRONLY
+}
+
+fn writable_flags(flags: c_int) -> bool {
+    flags & O_ACCMODE != O_RDONLY
+}
+
+fn fmode_from_flags(flags: c_int) -> c_int {
+    let mut fmode = 0;
+    if readable_flags(flags) {
+        fmode |= FMODE_READABLE;
+    }
+    if writable_flags(flags) {
+        fmode |= FMODE_WRITABLE;
+    }
+    fmode
+}
+
+fn warn_message(env: *mut c_void, message: Value, ne: Ne) -> RubyResult<()> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_env_warn_message(env, message, ne, &mut detail) };
+    crate::read_outcome(status, detail).map(|_| ())
+}
+
+// IO.new(fd, mode = nil, **options).
+unsafe fn io_initialize(env: *mut c_void, receiver: Value, args: MethodArgs, keywords: Keywords, block: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    let mut options = crate::ioutil::empty_options();
+    let kwargs = keywords.get(0).unwrap_or(Value::NIL);
+    crate::ioutil::parse_open_options(env, args.get(1), kwargs, &mut options, ne)?;
+    let fd = native_int(env, args.get(0), ne)? as c_int;
+    let actual = unsafe { fcntl(fd, F_GETFL) };
+    if actual < 0 {
+        return raise_errno(env, errno(), ne);
+    }
+    if options.has_mode
+        && ((readable_flags(options.flags) && !readable_flags(actual)) || (writable_flags(options.flags) && !writable_flags(actual)))
+    {
+        return raise_errno(env, EINVAL, ne);
+    }
+    let state = state_of(receiver);
+    state.fileno = fd;
+    state.fmode = fmode_from_flags(if options.has_mode { options.flags } else { actual });
+    let (external, internal) = (encoding_value(options.external_encoding), encoding_value(options.internal_encoding));
+    set_encoding(env, receiver, Some(external), Some(internal), ne)?;
+    let state = state_of(receiver);
+    state.autoclose = options.autoclose;
+    state.path = options.path;
+    if !block.is_null() {
+        let class = send_with_arguments(env, receiver, c"class", &[], ne)?;
+        let name = send_with_arguments(env, class, c"inspect", &[], ne)?;
+        let message = send_with_arguments(env, name, c"+", &[crate::format_start(c"::new() does not take block; use ", ne)?], ne)?;
+        send_with_arguments(env, message, c"<<", &[name], ne)?;
+        send_with_arguments(env, message, c"<<", &[crate::format_start(c"::open() instead", ne)?], ne)?;
+        warn_message(env, message, ne)?;
+    }
+    Ok(Value::NIL)
+}
+
+unsafe fn io_dup(env: *mut c_void, receiver: Value, _: MethodArgs, _: Keywords, _: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    let fd = open_state(env, receiver, ne)?.fileno;
+    let copy = unsafe { dup(fd) };
+    if copy < 0 {
+        return raise_errno(env, errno(), ne);
+    }
+    let class = send_with_arguments(env, receiver, c"class", &[], ne)?;
+    let io = send_with_arguments(env, class, c"new", &[Value::from_fixnum(copy as i64)], ne)?;
+    set_close_on_exec(env, io, Value::from_bool(true), ne)?;
+    set_autoclose(env, io, Value::from_bool(true), ne)?;
+    Ok(io)
+}
+
+// Runs the block with `value`, then closes each IO even if the block exits.
+fn yield_then_close(env: *mut c_void, block: *mut c_void, value: Value, ios: &[Value], ne: Ne) -> RubyResult<Value> {
+    let result = unsafe { crate::Block::new(env, block, ne) }.run(&[value]);
+    let mut index: usize = 0;
+    while let Some(&io) = ios.get(index) {
+        let closed = send_with_arguments(env, io, c"close", &[], ne);
+        if result.is_ok() {
+            closed?;
+        }
+        index = index.wrapping_add(1);
+    }
+    result
+}
+
+fn new_without_new(env: *mut c_void, class: Value, fd: c_int, ne: Ne) -> RubyResult<Value> {
+    let io = send_with_arguments(env, class, c"allocate", &[], ne)?;
+    let initialize = intern_method_name(c"initialize", ne)?;
+    send_with_arguments(env, io, c"__send__", &[initialize, Value::from_fixnum(fd as i64)], ne)?;
+    Ok(io)
+}
+
+// IO.pipe(external = nil, internal = nil). Both ends are close-on-exec and
+// nonblocking; blocking reads wait in select_read.
+unsafe fn io_pipe(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywords, block: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    let mut descriptors = [0 as c_int; 2];
+    if unsafe { pipe(descriptors.as_mut_ptr()) } < 0 {
+        return raise_errno(env, errno(), ne);
+    }
+    let mut index: usize = 0;
+    while let Some(&fd) = descriptors.get(index) {
+        unsafe {
+            fcntl(fd, F_SETFD, FD_CLOEXEC_FLAG);
+            fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+        }
+        index = index.wrapping_add(1);
+    }
+    // MRI doesn't go through IO.new, so an overridden `new` isn't called.
+    let read_end = new_without_new(env, receiver, descriptors[0], ne)?;
+    let write_end = new_without_new(env, receiver, descriptors[1], ne)?;
+    let external = if args.len() > 0 { Some(args.get(0)) } else { None };
+    let internal = if args.len() > 1 { Some(args.get(1)) } else { None };
+    if external.is_some() {
+        set_encoding(env, read_end, external, internal, ne)?;
+    }
+    let pipes = crate::array_object::array_pair(read_end, write_end, ne)?;
+    if block.is_null() {
+        return Ok(pipes);
+    }
+    yield_then_close(env, block, pipes, &[read_end, write_end], ne)
+}
+
+// IO.popen(command, mode = "r"), without the env, keyword, or fork forms.
+unsafe fn io_popen(env: *mut c_void, receiver: Value, args: MethodArgs, keywords: Keywords, block: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    if keywords.get(0).is_some() {
+        return integer_error(env, c"NotImplementedError", c"IO.popen with keyword arguments is not yet supported", ne);
+    }
+    if args.len() > 2 {
+        return integer_error(env, c"NotImplementedError", c"IO.popen with env is not yet supported", ne);
+    }
+    let command = coerce_value(env, args.get(0), ValueConversion::String, ne)?;
+    let (bytes, length) = string_span(command);
+    if length > 0 && unsafe { bytes.read() } == b'-' {
+        return integer_error(env, c"NotImplementedError", c"IO.popen with \"-\" to fork is not yet supported", ne);
+    }
+    let mode = if args.len() > 1 { coerce_value(env, args.get(1), ValueConversion::String, ne)? } else { crate::format_start(c"r", ne)? };
+    let (mut fd, mut pid): (c_int, c_int) = (-1, -1);
+    let mut fileptr: *mut c_void = core::ptr::null_mut();
+    let mut detail = 0;
+    let status = unsafe { nat_rust_io_open_process(env, command, mode, &mut fd, &mut pid, &mut fileptr, ne, &mut detail) };
+    crate::read_outcome(status, detail)?;
+    let io = send_with_arguments(env, receiver, c"new", &[Value::from_fixnum(fd as i64)], ne)?;
+    let state = state_of(io);
+    state.fileptr = fileptr;
+    state.pid = pid;
+    if block.is_null() {
+        return Ok(io);
+    }
+    yield_then_close(env, block, io, &[io], ne)
+}
+
+rust_method!(nat_rust_io_initialize, io_initialize);
+rust_method!(nat_rust_io_dup, io_dup);
+rust_method!(nat_rust_io_pipe, io_pipe);
+rust_method!(nat_rust_io_popen, io_popen);
+
+// IO#nonblock? and IO#nonblock= from lib/io/nonblock.rb.
+rust_call!(nat_rust_io_nonblock_p, |env, receiver, _, ne| {
+    let fd = open_state(env, receiver, ne)?.fileno;
+    let flags = unsafe { fcntl(fd, F_GETFL) };
+    if flags < 0 {
+        return raise_errno(env, errno(), ne);
+    }
+    Ok(Value::from_bool(flags & O_NONBLOCK != 0))
+});
+rust_call!(nat_rust_io_set_nonblock, |env, receiver, args, ne| {
+    open_state(env, receiver, ne)?;
+    set_nonblock(env, receiver, args.get(0).is_truthy(), ne)?;
+    Ok(args.get(0))
+});

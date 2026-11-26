@@ -117,19 +117,15 @@ public:
     }
 
     Value autoclose(Env *, Value);
+    Value initialize(Env *, Args &&, Block * = nullptr);
     Value binmode(Env *);
     Value close(Env *);
-    Value dup(Env *) const;
     int fileno() const;
     int fileno(Env *) const;
-    Value initialize(Env *, Args &&, Block * = nullptr);
     bool is_closed() const { return m_state.closed; }
     IoState *state() { return &m_state; }
     ssize_t blocking_read(Env *env, void *buf, int count) const;
     IoReadBuffer read_buffer() { return IoReadBuffer { m_state.read_buffer }; }
-    bool is_nonblock(Env *) const;
-    static Value pipe(Env *, ClassObject *, Optional<Value>, Optional<Value>, Block *);
-    static Value popen(Env *, ClassObject *, Args &&, Block *);
     Value set_close_on_exec(Env *, Value);
     Value set_encoding(Env *, Optional<EncodingObject *>, Optional<EncodingObject *>);
     Value set_encoding(Env *, Optional<Value>, Optional<Value> = {});
@@ -176,7 +172,6 @@ protected:
     }
 
     void raise_if_closed(Env *) const;
-    int write(Env *, Value);
 
     static int fmode_from_oflags(int oflags);
     void set_fmode(int fmode) { m_state.fmode = fmode; }

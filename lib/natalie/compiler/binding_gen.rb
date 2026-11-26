@@ -422,8 +422,12 @@ class BindingGen
 
     def write
       keywords =
-        Array(@kwargs).map do |kw|
-          "Rust::Keyword { nat_llvm_pack(kwarg_#{kw} ? kwarg_#{kw}.value() : Value::nil()), static_cast<bool>(kwarg_#{kw}) }"
+        if @kwargs == true
+          ['Rust::Keyword { nat_llvm_pack(kwargs ? Value(kwargs) : Value::nil()), kwargs != nullptr }']
+        else
+          Array(@kwargs).map do |kw|
+            "Rust::Keyword { nat_llvm_pack(kwarg_#{kw} ? kwarg_#{kw}.value() : Value::nil()), static_cast<bool>(kwarg_#{kw}) }"
+          end
         end
       keyword_array = keywords.empty? ? 'nullptr' : 'keywords'
       body = <<~FUNC
@@ -826,8 +830,8 @@ gen.static_binding_as_instance_method('Integer', 'truncate', 'IntegerMethods', '
 gen.static_binding_as_instance_method('Integer', '|', 'IntegerMethods', 'bitwise_or_checked', argc: 1, pass_env: true, pass_block: false, return_type: :checked)
 gen.static_binding_as_instance_method('Integer', 'zero?', 'IntegerMethods', 'zero_checked', argc: 0, pass_env: false, pass_block: false, return_type: :checked)
 
-gen.static_binding_as_class_method('IO', 'pipe', 'IoObject', 'pipe', argc: 0..2, pass_env: true, pass_block: true, pass_klass: true, return_type: :Value)
-gen.static_binding_as_class_method('IO', 'popen', 'IoObject', 'popen', argc: :any, pass_env: true, pass_block: true, pass_klass: true, return_type: :Value)
+gen.rust_binding('IO', 'pipe', 'nat_rust_io_pipe', argc: 0..2, ruby_method_type: :class, pass_block: true)
+gen.rust_binding('IO', 'popen', 'nat_rust_io_popen', argc: :any, ruby_method_type: :class, kwargs: true, pass_block: true)
 gen.static_binding_as_class_method('IO', 'select', 'IoObject', 'select', argc: 1..4, pass_env: true, pass_block: false, return_type: :Value)
 gen.rust_binding('IO', 'try_convert', 'nat_rust_io_try_convert', argc: 1, ruby_method_type: :class)
 gen.rust_binding('IO', 'autoclose=', 'nat_rust_io_set_autoclose', argc: 1)
@@ -835,10 +839,10 @@ gen.rust_binding('IO', 'binmode', 'nat_rust_io_binmode', argc: 0)
 gen.rust_binding('IO', 'close', 'nat_rust_io_close', argc: 0)
 gen.rust_binding('IO', 'closed?', 'nat_rust_io_closed', argc: 0)
 gen.rust_binding('IO', 'close_on_exec=', 'nat_rust_io_set_close_on_exec', argc: 1)
-gen.binding('IO', 'dup', 'IoObject', 'dup', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
+gen.rust_binding('IO', 'dup', 'nat_rust_io_dup', argc: 0)
 gen.rust_binding('IO', 'external_encoding', 'nat_rust_io_external_encoding', argc: 0)
 gen.rust_binding('IO', 'fileno', 'nat_rust_io_fileno', argc: 0, aliases: ['to_i'])
-gen.binding('IO', 'initialize', 'IoObject', 'initialize', argc: :any, pass_env: true, pass_block: true, return_type: :Value)
+gen.rust_binding('IO', 'initialize', 'nat_rust_io_initialize', argc: 1..2, kwargs: true, pass_block: true, visibility: :private)
 gen.rust_binding('IO', 'internal_encoding', 'nat_rust_io_internal_encoding', argc: 0)
 gen.rust_binding('IO', 'path', 'nat_rust_io_path', argc: 0, aliases: ['to_path'])
 gen.rust_binding('IO', 'pos=', 'nat_rust_io_set_pos', argc: 1)
