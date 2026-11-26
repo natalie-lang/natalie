@@ -315,6 +315,10 @@ extern "C" uint8_t nat_rust_fiber_status(FiberObject *fiber) noexcept {
     return static_cast<uint8_t>(fiber->status_value());
 }
 
+extern "C" bool nat_rust_fiber_scheduler_is_relevant() noexcept {
+    return FiberObject::scheduler_is_relevant();
+}
+
 extern "C" uint64_t nat_rust_fiber_scheduler() noexcept {
     return nat_llvm_pack(FiberObject::scheduler());
 }

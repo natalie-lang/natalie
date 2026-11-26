@@ -149,6 +149,10 @@ and export it with `rust_method!(rust_function, body)` from
 `src/io_object.rs` use it. Prefer this over the older pattern of a
 `Rust::name_checked` trampoline hand-written in `src/rust_runtime.cpp`.
 
+`rust_binding` also takes `module_function: true` for Kernel-style module
+functions (private instance method plus public singleton method), as
+`Kernel#sleep` and `Kernel#__dir__` use.
+
 ### Rust calls from native macros
 
 Ruby code that has `require 'natalie/inline'` can call an exported Rust

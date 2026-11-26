@@ -401,7 +401,18 @@ end
 
 class BindingGen
   class RustBinding < Binding
-    def initialize(rb_class, rb_method, rust_function, argc:, kwargs: nil, pass_block: false, ruby_method_type: :instance, visibility: :public, aliases: [])
+    def initialize(
+      rb_class,
+      rb_method,
+      rust_function,
+      argc:,
+      kwargs: nil,
+      pass_block: false,
+      ruby_method_type: :instance,
+      visibility: :public,
+      aliases: [],
+      module_function: false
+    )
       @rust_function = rust_function
       super(
         rb_class,
@@ -417,6 +428,7 @@ class BindingGen
         kwargs:,
         visibility:,
         aliases:,
+        module_function:,
       )
     end
 
@@ -945,7 +957,7 @@ gen.module_function_binding('Kernel', 'caller', 'KernelModule', 'caller', argc: 
 gen.module_function_binding('Kernel', 'caller_locations', 'KernelModule', 'caller_locations', argc: 0..2, pass_env: true, pass_block: false, return_type: :Value)
 gen.module_function_binding('Kernel', 'catch', 'KernelModule', 'catch_checked', argc: 0..1, pass_env: true, pass_block: true, return_type: :checked)
 gen.module_function_binding('Kernel', 'Complex', 'KernelModule', 'Complex_checked', argc: 1..2, pass_env: true, pass_block: false, return_type: :checked)
-gen.module_function_binding('Kernel', '__dir__', 'KernelModule', 'cur_dir', argc: 0, pass_env: true, pass_block: false, return_type: :Value)
+gen.rust_binding('Kernel', '__dir__', 'nat_rust_kernel_dir', argc: 0, module_function: true, visibility: :private)
 gen.module_function_binding('Kernel', 'exit', 'KernelModule', 'exit_checked', argc: 0..1, pass_env: true, pass_block: false, return_type: :checked)
 gen.module_function_binding('Kernel', 'exit!', 'KernelModule', 'exit_bang_checked', argc: 0..1, pass_env: true, pass_block: false, return_type: :checked)
 gen.module_function_binding('Kernel', 'Integer', 'KernelModule', 'Integer_checked', argc: 1..2, pass_env: true, pass_block: false, return_type: :checked)
@@ -962,7 +974,7 @@ gen.module_function_binding('Kernel', 'proc', 'KernelModule', 'proc', argc: 0, p
 gen.module_function_binding('Kernel', 'puts', 'KernelModule', 'puts_checked', argc: :any, pass_env: true, pass_block: false, return_type: :checked)
 gen.module_function_binding('Kernel', 'raise', 'KernelModule', 'raise_checked', argc: :any, pass_env: true, pass_block: false, aliases: ['fail'], return_type: :checked)
 gen.module_function_binding('Kernel', 'Rational', 'KernelModule', 'Rational_checked', argc: 1..2, pass_env: true, pass_block: false, return_type: :checked)
-gen.module_function_binding('Kernel', 'sleep', 'KernelModule', 'sleep', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
+gen.rust_binding('Kernel', 'sleep', 'nat_rust_kernel_sleep', argc: 0..1, module_function: true, visibility: :private)
 gen.module_function_binding('Kernel', 'spawn', 'KernelModule', 'spawn', argc: 1.., pass_env: true, pass_block: false, return_type: :Value)
 gen.module_function_binding('Kernel', 'srand', 'RandomObject', 'srand', argc: 0..1, pass_env: true, pass_block: false, return_type: :Value)
 gen.module_function_binding('Kernel', 'String', 'KernelModule', 'String_checked', argc: 1, pass_env: true, pass_block: false, return_type: :checked)

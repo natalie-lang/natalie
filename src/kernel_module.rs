@@ -1191,3 +1191,83 @@ fn resource_usage(env: *mut c_void, native_exception: *mut c_void) -> RubyResult
 pub(crate) unsafe extern "C" fn nat_rust_kernel_get_usage(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
     unsafe { write_value_outcome(resource_usage(env, native_exception), payload) }
 }
+
+// Kernel#sleep(seconds = nil): defers to a fiber scheduler when one applies,
+// otherwise sleeps the thread. Integers, Floats, Rationals, and objects with
+// divmod are accepted.
+fn kernel_sleep(env: *mut c_void, length: Option<Value>, ne: *mut c_void) -> RubyResult<Value> {
+    extern "C" {
+        fn nat_rust_fiber_scheduler_is_relevant() -> bool;
+        fn nat_rust_fiber_scheduler() -> Value;
+        fn nat_rust_value_is_integer(value: Value) -> bool;
+    }
+    if unsafe { nat_rust_fiber_scheduler_is_relevant() } {
+        let scheduler = unsafe { nat_rust_fiber_scheduler() };
+        return match length {
+            Some(length) => send_with_arguments(env, scheduler, c"kernel_sleep", &[length], ne),
+            None => send_with_arguments(env, scheduler, c"kernel_sleep", &[], ne),
+        };
+    }
+    let Some(length) = length.filter(|length| !length.is_nil()) else {
+        return crate::thread_object::sleep(env, -1.0, Value::NIL, ne);
+    };
+    let is_a = |class: &CStr| -> RubyResult<bool> {
+        let class = crate::top_level_constant(env, class, ne)?;
+        Ok(send_with_arguments(env, length, c"is_a?", &[class], ne)?.is_truthy())
+    };
+    let seconds = if unsafe { nat_rust_value_is_integer(length) } || is_a(c"Float")? || is_a(c"Rational")? {
+        crate::numeric_double(env, send_with_arguments(env, length, c"to_f", &[], ne)?, ne)?
+    } else if crate::responds_to(env, length, c"divmod", ne)? {
+        let parts = send_with_arguments(env, length, c"divmod", &[Value::from_fixnum(1)], ne)?;
+        let whole = send_with_arguments(env, parts, c"[]", &[Value::from_fixnum(0)], ne)?;
+        let fraction = send_with_arguments(env, parts, c"[]", &[Value::from_fixnum(1)], ne)?;
+        let whole = crate::numeric_double(env, send_with_arguments(env, whole, c"to_f", &[], ne)?, ne)?;
+        let fraction = crate::numeric_double(env, send_with_arguments(env, fraction, c"to_f", &[], ne)?, ne)?;
+        whole + fraction
+    } else {
+        let message = crate::format_start(c"can't convert ", ne)?;
+        let class = send_with_arguments(env, length, c"class", &[], ne)?;
+        send_with_arguments(env, message, c"<<", &[send_with_arguments(env, class, c"inspect", &[], ne)?], ne)?;
+        send_with_arguments(env, message, c"<<", &[crate::format_start(c" into time interval", ne)?], ne)?;
+        let error = crate::top_level_constant(env, c"TypeError", ne)?;
+        let exception = send_with_arguments(env, error, c"new", &[message], ne)?;
+        return unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) };
+    };
+    if seconds < 0.0 {
+        return crate::integer_methods::integer_error(env, c"ArgumentError", c"time interval must not be negative", ne);
+    }
+    crate::thread_object::sleep(env, seconds, Value::NIL, ne)
+}
+
+// Kernel#__dir__: the directory of the calling file, or "." under -e.
+fn kernel_dir(env: *mut c_void, ne: *mut c_void) -> RubyResult<Value> {
+    extern "C" {
+        fn strlen(text: *const core::ffi::c_char) -> usize;
+        fn nat_rust_file_expand_path_operation(
+            env: *mut c_void, path: Value, directory: Value, ne: *mut c_void, payload: *mut u64,
+        ) -> Status;
+    }
+    let (file, _) = unsafe { crate::env::env_file_line(env) };
+    if file.is_null() {
+        return crate::integer_methods::integer_error(env, c"RuntimeError", c"could not get current directory", ne);
+    }
+    let length = unsafe { strlen(file) };
+    let bytes = file.cast::<u8>();
+    if length == 2 && unsafe { bytes.read() == b'-' && bytes.wrapping_add(1).read() == b'e' } {
+        return crate::format_start(c".", ne);
+    }
+    let relative = crate::string_object::string_from_bytes(bytes, length, crate::string_object::utf8_encoding(), ne)?;
+    let mut detail = 0;
+    let status = unsafe { nat_rust_file_expand_path_operation(env, relative, Value::NIL, ne, &mut detail) };
+    let absolute = read_value_outcome(status, detail)?;
+    let slash = send_with_arguments(env, absolute, c"rindex", &[crate::format_start(c"/", ne)?], ne)?;
+    match slash.as_fixnum() {
+        Some(index) => send_with_arguments(env, absolute, c"[]", &[Value::from_fixnum(0), Value::from_fixnum(index)], ne),
+        None => Ok(absolute),
+    }
+}
+
+crate::rust_method::rust_method!(nat_rust_kernel_sleep, |env, _, args, _, _, ne| {
+    kernel_sleep(env, if args.len() > 0 { Some(args.get(0)) } else { None }, ne)
+});
+crate::rust_method::rust_method!(nat_rust_kernel_dir, |env, _, _, _, _, ne| kernel_dir(env, ne));

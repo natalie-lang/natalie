@@ -203,28 +203,6 @@ Value KernelModule::cur_callee(Env *env) {
     return Value::nil();
 }
 
-Value KernelModule::cur_dir(Env *env) {
-    if (env->file() == nullptr) {
-        env->raise("RuntimeError", "could not get current directory");
-    } else if (strcmp(env->file(), "-e") == 0) {
-        return StringObject::create(".");
-    } else {
-        Value relative = StringObject::create(env->file());
-        StringObject *absolute = FileObject::expand_path(env, relative).as_string();
-        size_t last_slash = 0;
-        bool found = false;
-        for (size_t i = 0; i < absolute->length(); i++) {
-            if (absolute->c_str()[i] == '/') {
-                found = true;
-                last_slash = i;
-            }
-        }
-        if (found)
-            absolute->truncate(last_slash);
-        return absolute;
-    }
-}
-
 Rust::Status KernelModule::Integer_checked(Env *env, Value, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return numeric_pair_checked(env, args, nat_rust_kernel_integer, native_exception, payload);
 }
@@ -415,41 +393,6 @@ extern "C" Rust::Status nat_rust_rational_conversion_error(Env *env, RationalCon
         NAT_UNREACHABLE();
     },
         native_exception, payload);
-}
-
-Value KernelModule::sleep(Env *env, Optional<Value> length_arg) {
-    if (FiberObject::scheduler_is_relevant()) {
-        if (length_arg.has_value()) {
-            return FiberObject::scheduler().send(env, "kernel_sleep"_s, { length_arg.value() });
-        } else {
-            return FiberObject::scheduler().send(env, "kernel_sleep"_s);
-        }
-    }
-
-    if (!length_arg || length_arg->is_nil())
-        return ThreadObject::current()->sleep(env, -1.0);
-
-    auto length = length_arg.value();
-
-    float secs;
-    if (length.is_integer()) {
-        secs = length.integer().to_nat_int_t();
-    } else if (length.is_float()) {
-        secs = length.as_float()->to_double();
-    } else if (length.is_rational()) {
-        secs = length.as_rational()->to_f(env).as_float()->to_double();
-    } else if (length.respond_to(env, "divmod"_s)) {
-        auto divmod = length.send(env, "divmod"_s, { Value::integer(1) }).as_array();
-        secs = divmod->at(0).to_f(env)->to_double();
-        secs += divmod->at(1).to_f(env)->to_double();
-    } else {
-        env->raise("TypeError", "can't convert {} into time interval", length.klass()->inspect_module());
-    }
-
-    if (secs < 0.0)
-        env->raise("ArgumentError", "time interval must not be negative");
-
-    return ThreadObject::current()->sleep(env, secs);
 }
 
 extern "C" Rust::Status nat_rust_process_spawn(Env *, const Args *, std::exception_ptr *, uint64_t *) noexcept;

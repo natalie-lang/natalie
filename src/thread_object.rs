@@ -702,7 +702,7 @@ fn monotonic_now() -> Timespec {
 // pass (forever when negative), and returns the whole seconds slept. Queued
 // interrupts are delivered before waiting, under the sleep lock so a raise
 // can't slip in unnoticed, and again after waking.
-fn sleep(env: *mut c_void, timeout: f64, mutex: Value, ne: Ne) -> RubyResult<Value> {
+pub(crate) fn sleep(env: *mut c_void, timeout: f64, mutex: Value, ne: Ne) -> RubyResult<Value> {
     let begin = monotonic_now();
     let thread = unsafe { nat_rust_thread_current() };
     interrupts(thread).wakeup = false;
