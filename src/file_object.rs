@@ -163,9 +163,8 @@ extern "C" {
     #[cfg_attr(target_os = "macos", link_name = "__error")]
     #[cfg_attr(not(target_os = "macos"), link_name = "__errno_location")]
     fn errno_location() -> *mut core::ffi::c_int;
-    fn nat_rust_create_file_stat(native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_stat_field(stat: Value, index: i64) -> Value;
-    fn nat_rust_file_stat_buffer(stat: Value) -> *mut c_void;
+    fn nat_file_stat_size() -> usize;
+    fn nat_file_stat_field(status: *const c_void, index: core::ffi::c_int, value: *mut i64) -> bool;
 }
 
 // Returns a new File::Stat, or the errno as an Integer.
@@ -174,10 +173,8 @@ fn stat_path(path: Value, follow: bool, native_exception: *mut c_void) -> RubyRe
     let mut copy = Bytes::new();
     extend_raw(&mut copy, bytes, length);
     copy.push(0);
-    let mut detail = 0;
-    let status = unsafe { nat_rust_create_file_stat(native_exception, &mut detail) };
-    let object = crate::read_value_outcome(status, detail)?;
-    let buffer = unsafe { nat_rust_file_stat_buffer(object) };
+    let object = new_file_stat(native_exception)?;
+    let buffer = file_stat_buffer(object);
     let result = unsafe { if follow { stat(copy.data.cast(), buffer) } else { lstat(copy.data.cast(), buffer) } };
     if result != 0 {
         return Ok(Value::from_fixnum(unsafe { errno_location().read() } as i64));
@@ -186,10 +183,8 @@ fn stat_path(path: Value, follow: bool, native_exception: *mut c_void) -> RubyRe
 }
 
 fn stat_descriptor(fd: Value, native_exception: *mut c_void) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_create_file_stat(native_exception, &mut detail) };
-    let object = crate::read_value_outcome(status, detail)?;
-    let buffer = unsafe { nat_rust_file_stat_buffer(object) };
+    let object = new_file_stat(native_exception)?;
+    let buffer = file_stat_buffer(object);
     if unsafe { fstat(fd.as_fixnum().unwrap_or(-1) as core::ffi::c_int, buffer) } != 0 {
         return Ok(Value::from_fixnum(unsafe { errno_location().read() } as i64));
     }
@@ -516,7 +511,13 @@ rust_call!(nat_rust_file_ftruncate, |env, receiver, args, ne| {
     checked(env, unsafe { ftruncate(fd, length) }, None, ne)
 });
 rust_call!(nat_rust_file_flock, |env, receiver, args, ne| file_flock(env, receiver, args.get(0), ne));
-rust_call!(nat_rust_file_stat_field, |_, receiver, args, _| Ok(unsafe { nat_rust_stat_field(receiver, integer(args.get(0))) }));
+rust_call!(nat_rust_file_stat_field, |_, receiver, args, ne| {
+    let mut value = 0;
+    if !unsafe { nat_file_stat_field(file_stat_buffer(receiver), integer(args.get(0)) as core::ffi::c_int, &mut value) } {
+        return Ok(Value::NIL);
+    }
+    crate::integer_methods::box_integer_magnitude(value.unsigned_abs(), value < 0, ne)
+});
 
 // A File::Stat for an open descriptor, raising the errno on failure.
 pub(crate) fn descriptor_stat(env: *mut c_void, fd: core::ffi::c_int, native_exception: *mut c_void) -> RubyResult<Value> {
@@ -657,7 +658,7 @@ crate::rust_method::rust_method!(nat_rust_file_stat_initialize, |env, object, ar
     let mut copy = Bytes::new();
     extend_raw(&mut copy, bytes, length);
     copy.push(0);
-    let buffer = unsafe { nat_rust_file_stat_buffer(object) };
+    let buffer = file_stat_buffer(object);
     if unsafe { stat(copy.data.cast(), buffer) } != 0 {
         let mut detail = 0;
         let status = unsafe { nat_rust_env_errno(env, ne, &mut detail) };
@@ -665,3 +666,33 @@ crate::rust_method::rust_method!(nat_rust_file_stat_initialize, |env, object, ar
     }
     Ok(object)
 });
+
+// A File::Stat is an object header followed by a struct stat, whose size
+// file_stat_support.c reports. Rust lays the object out itself; there's no
+// C++ class.
+const FILE_STAT_BUFFER_OFFSET: usize = 48;
+const FILE_STAT: core::ffi::c_int = 16;
+
+fn file_stat_buffer(stat: Value) -> *mut c_void {
+    (stat.to_bits() as *mut u8).wrapping_add(FILE_STAT_BUFFER_OFFSET).cast()
+}
+
+fn allocate_file_stat(klass: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
+    let size = FILE_STAT_BUFFER_OFFSET.wrapping_add(unsafe { nat_file_stat_size() });
+    let cell = crate::object::allocate_object(klass, FILE_STAT, size, native_exception)?;
+    Ok(Value::from_bits(cell as u64))
+}
+
+fn new_file_stat(native_exception: *mut c_void) -> RubyResult<Value> {
+    allocate_file_stat(unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::FileStat) }, native_exception)
+}
+
+/// File::Stat.allocate.
+///
+/// # Safety
+///
+/// `klass` must be a live class and the outcome slots writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_construct_file_stat(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { crate::write_value_outcome(allocate_file_stat(klass.to_bits() as *mut c_void, native_exception), payload) }
+}

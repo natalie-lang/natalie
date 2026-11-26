@@ -376,6 +376,7 @@ pub(crate) enum BuiltinClass {
     Complex,
     Rational,
     Binding,
+    FileStat,
 }
 
 // Every object's header follows the Cell fields; object.cpp checks the

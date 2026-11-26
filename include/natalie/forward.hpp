@@ -32,7 +32,6 @@ class ExceptionObject;
 class FalseMethods;
 class FiberObject;
 class FileObject;
-class FileStatObject;
 class FloatObject;
 class GlobalEnv;
 class HashObject;

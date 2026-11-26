@@ -135,6 +135,7 @@ enum class BuiltinClass : uint32_t {
     Complex,
     Rational,
     Binding,
+    FileStat,
 };
 
 extern "C" ClassObject *nat_rust_builtin_class(BuiltinClass type) noexcept {
@@ -154,6 +155,8 @@ extern "C" ClassObject *nat_rust_builtin_class(BuiltinClass type) noexcept {
         return global->Object()->const_fetch("Rational"_s).as_class();
     case BuiltinClass::Binding:
         return global->Binding();
+    case BuiltinClass::FileStat:
+        return global->Object()->const_fetch("File"_s).as_class()->const_fetch("Stat"_s).as_class();
     }
     NAT_UNREACHABLE();
 }
@@ -410,11 +413,6 @@ IoObject *Value::as_io() const {
 FileObject *Value::as_file() const {
     assert(is_file());
     return reinterpret_cast<FileObject *>(m_value);
-}
-
-FileStatObject *Value::as_file_stat() const {
-    assert(is_file_stat());
-    return reinterpret_cast<FileStatObject *>(m_value);
 }
 
 MatchDataObject *Value::as_match_data() const {

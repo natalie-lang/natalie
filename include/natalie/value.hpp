@@ -175,7 +175,6 @@ public:
     ExceptionObject *as_exception() const;
     FiberObject *as_fiber() const;
     FileObject *as_file() const;
-    FileStatObject *as_file_stat() const;
     FloatObject *as_float() const;
     HashObject *as_hash() const;
     IoObject *as_io() const;
