@@ -860,35 +860,6 @@ Value ModuleObject::instance_method(Env *env, Value name_value) {
     return UnboundMethodObject::create(this, method_info.method());
 }
 
-Value ModuleObject::public_instance_method(Env *env, Value name_value) {
-    auto name = name_value.to_symbol(env, Value::Conversion::Strict);
-    auto method_info = find_method(env, name);
-    assert_method_defined(env, name, method_info);
-
-    switch (method_info.visibility()) {
-    case MethodVisibility::Public:
-        return UnboundMethodObject::create(this, method_info.method());
-    case MethodVisibility::Protected:
-        if (type() == Type::Class)
-            env->raise_name_error(name, "method `{}' for class `{}' is protected", name->string(), inspect_module());
-        else
-            env->raise_name_error(name, "method `{}' for module `{}' is protected", name->string(), inspect_module());
-    case MethodVisibility::Private:
-        if (type() == Type::Class)
-            env->raise_name_error(name, "method `{}' for class `{}' is private", name->string(), inspect_module());
-        else
-            env->raise_name_error(name, "method `{}' for module `{}' is private", name->string(), inspect_module());
-    default:
-        NAT_UNREACHABLE();
-    }
-}
-
-enum ReflectedMethodVisibility : uint8_t {
-    ReflectedPrivate = 1 << static_cast<unsigned>(MethodVisibility::Private),
-    ReflectedProtected = 1 << static_cast<unsigned>(MethodVisibility::Protected),
-    ReflectedPublic = 1 << static_cast<unsigned>(MethodVisibility::Public),
-};
-
 struct MethodList {
     Env *env;
     ModuleObject *receiver;
@@ -969,11 +940,6 @@ bool ModuleObject::is_subclass_of(ModuleObject *other) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
     return other != this && nat_rust_ancestors_include(chain_super(), other);
-}
-
-bool ModuleObject::is_method_defined(Env *env, Value name_value) {
-    auto name = name_value.to_symbol(env, Value::Conversion::Strict);
-    return !!find_method(env, name);
 }
 
 extern "C" const void *nat_rust_module_identity(const ModuleObject *module) noexcept {
@@ -1459,6 +1425,15 @@ extern "C" Rust::Status nat_rust_module_name_string(ModuleObject *module, std::e
         return nat_llvm_pack(result ? Value(StringObject::create(std::move(result.value()))) : Value::nil());
     },
         native_exception, payload);
+}
+
+extern "C" bool nat_rust_module_lookup_method(ModuleObject *module, SymbolObject *name, Method **method, uint32_t *visibility) noexcept {
+    auto info = module->find_method(nullptr, name);
+    if (!info.is_defined())
+        return false;
+    *method = info.method();
+    *visibility = static_cast<uint32_t>(info.visibility());
+    return true;
 }
 
 }

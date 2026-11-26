@@ -2075,3 +2075,115 @@ crate::rust_method::rust_method!(nat_rust_module_constants, |env, m, args, _, _,
     crate::read_outcome(status, detail)?;
     Ok(result)
 });
+
+extern "C" {
+    fn nat_rust_module_lookup_method(module: Value, name: Value, method: *mut *const c_void, visibility: *mut u32) -> bool;
+    fn nat_rust_unbound_method_create(module: Value, method: *const c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_method_object_create(receiver: Value, method: *const c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_method_object_create_missing(receiver: Value, method: *const c_void, name: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+}
+
+pub(crate) fn symbol_argument(env: *mut c_void, value: Value, ne: *mut c_void) -> RubyResult<Value> {
+    use crate::object::{nat_rust_value_type, INTEGER, STRING, SYMBOL};
+    let value_type = unsafe { nat_rust_value_type(value) };
+    let stringish = value_type == STRING || (value_type != INTEGER && value_type != SYMBOL && crate::responds_to(env, value, c"to_str", ne)?);
+    match value_type {
+        SYMBOL => Ok(value),
+        _ if stringish => {
+            let string = crate::value::coerce_value(env, value, crate::value::ValueConversion::String, ne)?;
+            crate::send_with_arguments(env, string, c"to_sym", &[], ne)
+        }
+        _ => {
+            let message = crate::send_with_arguments(env, value, c"inspect", &[], ne)?;
+            let message = crate::send_with_arguments(env, message, c"+", &[crate::format_start(c" is not a symbol nor a string", ne)?], ne)?;
+            let error = crate::top_level_constant(env, c"TypeError", ne)?;
+            let exception = crate::send_with_arguments(env, error, c"new", &[message], ne)?;
+            unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) }
+        }
+    }
+}
+
+fn text(env: *mut c_void, parts: &[Value], ne: *mut c_void) -> RubyResult<Value> {
+    let message = crate::format_start(c"", ne)?;
+    let mut index = 0;
+    while let Some(&part) = parts.get(index) {
+        let piece = crate::send_with_arguments(env, part, c"to_s", &[], ne)?;
+        crate::send_with_arguments(env, message, c"<<", &[piece], ne)?;
+        index = index.wrapping_add(1);
+    }
+    Ok(message)
+}
+
+fn raise_name_error(env: *mut c_void, message: Value, name: Value, ne: *mut c_void) -> RubyResult<Value> {
+    let error = crate::top_level_constant(env, c"NameError", ne)?;
+    let exception = crate::send_with_arguments(env, error, c"new", &[message], ne)?;
+    let ivar = crate::value::intern_method_name(c"@name", ne)?;
+    crate::send_with_arguments(env, exception, c"instance_variable_set", &[ivar, name], ne)?;
+    unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) }
+}
+
+fn module_kind(module: Value) -> &'static core::ffi::CStr {
+    if unsafe { crate::object::nat_rust_value_type(module) } == crate::object::CLASS { c"class" } else { c"module" }
+}
+
+fn defined_method(env: *mut c_void, module: Value, name: Value, ne: *mut c_void) -> RubyResult<(*const c_void, u32)> {
+    let (mut method, mut visibility) = (core::ptr::null(), 0u32);
+    if unsafe { nat_rust_module_lookup_method(module, name, &mut method, &mut visibility) } {
+        return Ok((method, visibility));
+    }
+    let owner = module_outcome(|p| unsafe { nat_rust_module_inspect_string(module, ne, p) })?;
+    let message = text(
+        env,
+        &[crate::format_start(c"undefined method '", ne)?, name, crate::format_start(c"' for ", ne)?, crate::format_start(module_kind(module), ne)?, crate::format_start(c" '", ne)?, owner, crate::format_start(c"'", ne)?],
+        ne,
+    )?;
+    raise_name_error(env, message, name, ne)?;
+    Ok((core::ptr::null(), 0))
+}
+
+crate::rust_method::rust_method!(nat_rust_module_method_defined_p, |env, m, args, _, _, ne| {
+    let name = symbol_argument(env, args.get(0), ne)?;
+    let (mut method, mut visibility) = (core::ptr::null(), 0u32);
+    Ok(Value::from_bool(unsafe { nat_rust_module_lookup_method(m, name, &mut method, &mut visibility) }))
+});
+crate::rust_method::rust_method!(nat_rust_module_instance_method, |env, m, args, _, _, ne| {
+    let name = symbol_argument(env, args.get(0), ne)?;
+    let (method, _) = defined_method(env, m, name, ne)?;
+    module_outcome(|p| unsafe { nat_rust_unbound_method_create(m, method, ne, p) })
+});
+crate::rust_method::rust_method!(nat_rust_module_public_instance_method, |env, m, args, _, _, ne| {
+    let name = symbol_argument(env, args.get(0), ne)?;
+    let (method, visibility) = defined_method(env, m, name, ne)?;
+    let restriction = match visibility {
+        0 => c"' is private",
+        1 => c"' is protected",
+        _ => return module_outcome(|p| unsafe { nat_rust_unbound_method_create(m, method, ne, p) }),
+    };
+    let owner = module_outcome(|p| unsafe { nat_rust_module_inspect_string(m, ne, p) })?;
+    let message = text(
+        env,
+        &[crate::format_start(c"method `", ne)?, name, crate::format_start(c"' for ", ne)?, crate::format_start(module_kind(m), ne)?, crate::format_start(c" `", ne)?, owner, crate::format_start(restriction, ne)?],
+        ne,
+    )?;
+    raise_name_error(env, message, name, ne)
+});
+crate::rust_method::rust_method!(nat_rust_kernel_method, |env, object, args, _, _, ne| {
+    let name = symbol_argument(env, args.get(0), ne)?;
+    let module = crate::object::singleton_or_class(object);
+    let (mut method, mut visibility) = (core::ptr::null(), 0u32);
+    if unsafe { nat_rust_module_lookup_method(module, name, &mut method, &mut visibility) } {
+        return module_outcome(|p| unsafe { nat_rust_method_object_create(object, method, ne, p) });
+    }
+    if crate::send_with_arguments(env, object, c"respond_to_missing?", &[name, Value::from_bool(true)], ne)?.is_truthy() {
+        let missing = crate::value::intern_method_name(c"method_missing", ne)?;
+        if unsafe { nat_rust_module_lookup_method(module, missing, &mut method, &mut visibility) } {
+            return module_outcome(|p| unsafe { nat_rust_method_object_create_missing(object, method, name, ne, p) });
+        }
+    }
+    let inspected = crate::send_with_arguments(env, name, c"inspect", &[], ne)?;
+    let class_name = module_outcome(|p| unsafe { nat_rust_module_inspect_string(crate::object::real_class(object), ne, p) })?;
+    let message = text(env, &[crate::format_start(c"undefined method `", ne)?, inspected, crate::format_start(c"' for ", ne)?, class_name, crate::format_start(c":Class", ne)?], ne)?;
+    let error = crate::top_level_constant(env, c"NoMethodError", ne)?;
+    let exception = crate::send_with_arguments(env, error, c"new", &[message], ne)?;
+    unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) }
+});

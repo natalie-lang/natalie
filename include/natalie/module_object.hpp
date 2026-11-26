@@ -161,15 +161,11 @@ public:
     void define_method(Env *, SymbolObject *, Method *, MethodVisibility);
     MethodInfo find_method(Env *, SymbolObject *, ModuleObject ** = nullptr, const Method * = nullptr, bool * = nullptr);
     MethodInfo find_method(Env *, SymbolObject *, const Method *);
-    void assert_method_defined(Env *, SymbolObject *, MethodInfo);
-
     Value instance_method(Env *, Value);
-    Value public_instance_method(Env *, Value);
+    void assert_method_defined(Env *, SymbolObject *, MethodInfo);
 
     bool ancestors_includes(Env *, ModuleObject *);
     bool is_subclass_of(ModuleObject *);
-
-    bool is_method_defined(Env *, Value);
 
     String inspect_module() const;
     virtual String backtrace_name() const;

@@ -120,4 +120,8 @@ extern "C" Rust::Status nat_rust_unbound_method_create(ModuleObject *module, Met
     return Rust::capture([&] { return nat_llvm_pack(UnboundMethodObject::create(module, method)); }, native_exception, payload);
 }
 
+extern "C" Rust::Status nat_rust_method_object_create_missing(uint64_t receiver, Method *method, SymbolObject *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(MethodObject::create(nat_llvm_unpack(receiver), method, name)); }, native_exception, payload);
+}
+
 }

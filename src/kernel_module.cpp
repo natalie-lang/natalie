@@ -404,26 +404,6 @@ extern "C" Rust::Status nat_rust_tap_missing_block(Env *env, std::exception_ptr 
     return Rust::capture_status([&]() -> Rust::Status { env->raise("LocalJumpError", "no block given (yield)"); }, native_exception, payload);
 }
 
-Value KernelModule::method(Env *env, Value self, Value name) {
-    auto name_symbol = name.to_symbol(env, Value::Conversion::Strict);
-    auto singleton = self.singleton_class();
-    auto module = singleton ? singleton : self.klass();
-    auto method_info = module->find_method(env, name_symbol);
-    if (!method_info.is_defined()) {
-        auto respond_to_missing = module->find_method(env, "respond_to_missing?"_s);
-        if (respond_to_missing.is_defined()) {
-            if (respond_to_missing.method()->call(env, self, { name_symbol, Value::True() }, nullptr).is_truthy()) {
-                auto method_missing = module->find_method(env, "method_missing"_s);
-                if (method_missing.is_defined()) {
-                    return MethodObject::create(self, method_missing.method(), name_symbol);
-                }
-            }
-        }
-        env->raise("NoMethodError", "undefined method `{}' for {}:Class", name_symbol->inspected(env), self.klass()->inspect_module());
-    }
-    return MethodObject::create(self, method_info.method());
-}
-
 extern "C" Rust::Status nat_rust_take_send_name(Env *env, Args *args, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         args->ensure_argc_at_least(env, 1);
