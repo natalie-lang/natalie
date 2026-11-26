@@ -61,6 +61,8 @@ module Natalie
         repl: repl?,
         required_cpp_files: {
         },
+        required_rust_files: {
+        },
         required_ruby_files: {
         },
         source_path: @path,

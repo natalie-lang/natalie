@@ -1,3 +1,6 @@
+require 'digest'
+require 'fileutils'
+require 'shellwords'
 require 'tmpdir'
 require_relative 'llvm_backend/ir'
 require_relative 'llvm_backend/native_extensions'
@@ -225,7 +228,7 @@ module Natalie
       def link(objects)
         puts 'linking...' if @compiler.build_dir && !@compiler.build_quietly?
         NativeBuild::Linker.new(
-          in_paths: objects,
+          in_paths: objects + rust_extension_objects,
           out_path: @compiler.out_path,
           compiler: @compiler,
           compiler_context: @compiler_context,
@@ -236,6 +239,50 @@ module Natalie
 
       def library?
         initializer? || @compiler.repl?
+      end
+
+      RUST_RUNTIME_METADATA = File.join(ROOT_DIR, 'build/libnatalie_runtime.rmeta').freeze
+
+      # Compiles each required `.rs` extension against the runtime metadata.
+      # Objects are cached by source and flags under the build directory.
+      def rust_extension_objects
+        files = @compiler_context.fetch(:required_rust_files, {})
+        return [] if files.empty?
+
+        unless File.file?(RUST_RUNTIME_METADATA)
+          raise CompileError, 'Build the Rust runtime first: bundle exec rake build'
+        end
+
+        directory = File.join(@compiler.build_dir || Dir.tmpdir, 'rust_extensions')
+        FileUtils.mkdir_p(directory)
+        files.map do |path, name|
+          flags = rust_extension_flags
+          key = Digest::SHA256.hexdigest([File.read(path), flags, File.mtime(RUST_RUNTIME_METADATA).to_f].join("\0"))
+          object = File.join(directory, "#{name}-#{key[0, 16]}.o")
+          unless File.file?(object)
+            command = [ENV.fetch('RUSTC', 'rustc'), *flags, path, '-o', object]
+            puts command.shelljoin if @compiler.debug == 'cc-cmd'
+            output = `#{command.shelljoin} 2>&1`
+            raise CompileError, "Could not compile Rust extension #{path}:\n#{output}" unless $?.success?
+          end
+          object
+        end
+      end
+
+      def rust_extension_flags
+        mode = @compiler.build == 'release' ? %w[-C opt-level=3] : %w[-C debuginfo=2]
+        [
+          '--edition=2021',
+          '--crate-type=lib',
+          '--emit=obj',
+          '-C',
+          'panic=abort',
+          '-C',
+          'relocation-model=pic',
+          *mode,
+          '--extern',
+          "natalie_runtime=#{RUST_RUNTIME_METADATA}",
+        ]
       end
     end
   end

@@ -514,7 +514,7 @@ fn box_integer_words(words: *const u32, count: c_int, negative: bool, native_exc
     read_value_outcome(status, detail)
 }
 
-pub(crate) fn box_integer_magnitude(magnitude: u64, negative: bool, native_exception: *mut c_void) -> RubyResult<Value> {
+pub fn box_integer_magnitude(magnitude: u64, negative: bool, native_exception: *mut c_void) -> RubyResult<Value> {
     const LARGEST_FIXNUM: u64 = (1 << 62) - 1;
     if magnitude <= LARGEST_FIXNUM {
         let number = magnitude as i64;
@@ -966,7 +966,7 @@ extern "C" {
     ) -> Status;
 }
 
-pub(crate) fn integer_error<T>(
+pub fn integer_error<T>(
     env: *mut c_void, error: &CStr, message: &CStr, native_exception: *mut c_void,
 ) -> RubyResult<T> {
     let mut detail = 0;

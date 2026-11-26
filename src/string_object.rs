@@ -5781,7 +5781,7 @@ pub(crate) fn utf8_encoding() -> *mut c_void {
 }
 
 // Copies raw bytes into a new String with the given encoding.
-pub(crate) fn string_from_bytes(
+pub fn string_from_bytes(
     bytes: *const u8, length: usize, encoding: *mut c_void, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
     let (string, buffer) = allocate_sized_string(length, encoding, native_exception)?;

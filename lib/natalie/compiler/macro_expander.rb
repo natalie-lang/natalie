@@ -71,7 +71,7 @@ module Natalie
         send("macro_#{macro_name}", expr: expr, current_path: current_path, locals: locals, depth: depth)
       end
 
-      EXTENSIONS_TO_TRY = ['.rb', '.cpp', ''].freeze
+      EXTENSIONS_TO_TRY = ['.rb', '.cpp', '.rs', ''].freeze
 
       def macro_autoload(expr:, current_path:, **)
         args = expr.arguments&.arguments || []
@@ -305,6 +305,7 @@ module Natalie
 
       def load_file(path, require_once:, location:)
         return load_cpp_file(path, require_once: require_once, location: location) if path =~ /\.cpp$/
+        return load_rust_file(path) if path =~ /\.rs$/
 
         raise "Expected an absolute path, but got: #{path.inspect}" unless File.absolute_path?(path)
 
@@ -315,6 +316,15 @@ module Natalie
         end
 
         [:load_file, path, require_once]
+      end
+
+      # A Rust extension exports `rust_call!` functions that Ruby code reaches
+      # through `__rust_call__`. The backend compiles and links the file.
+      def load_rust_file(path)
+        return Prism.false_node(location: nil) if @compiler_context[:required_rust_files][path]
+
+        @compiler_context[:required_rust_files][path] = File.basename(path, '.rs')
+        Prism.true_node(location: nil)
       end
 
       def load_cpp_file(path, require_once:, location:)

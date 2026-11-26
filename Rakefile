@@ -452,6 +452,9 @@ SPECIAL_OBJECT_FILES = SPECIAL_SOURCES.pathmap('%p.o')
 OBJECT_FILES =
   PRIMARY_OBJECT_FILES + RUBY_OBJECT_FILES + SPECIAL_OBJECT_FILES + %w[build/llvm_runtime.o build/rust_runtime.rs.o]
 
+# Rust extensions (`require 'name.rs'`) compile against this metadata.
+RUST_RUNTIME_METADATA = 'build/libnatalie_runtime.rmeta'
+
 file 'build/rust_runtime.rs.o' => %w[
        src/rust_runtime.rs
        src/args.rs
@@ -525,15 +528,14 @@ file 'build/rust_runtime.rs.o' => %w[
     ENV.fetch('RUSTC', 'rustc'),
     '--edition=2021',
     '--crate-type=lib',
-    '--emit=obj',
+    '--crate-name=natalie_runtime',
+    "--emit=obj=#{t.name},metadata=#{RUST_RUNTIME_METADATA}",
     '-C',
     'panic=abort',
     '-C',
     'relocation-model=pic',
     *flags,
     t.source,
-    '-o',
-    t.name,
   )
 end
 

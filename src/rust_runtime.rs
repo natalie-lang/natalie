@@ -70,20 +70,20 @@ use value::{coerce_value, Value, ValueConversion};
 
 // Keep the C ABI tags in sync with rust_runtime.hpp.
 #[repr(u32)]
-pub(crate) enum Status {
+pub enum Status {
     Ok = 0,
     RubyException = 1,
     RubyThrow = 2,
     NativeException = 3,
 }
 
-enum RubyExit {
+pub enum RubyExit {
     Exception(u64),
     Throw(u64),
     NativeException,
 }
 
-type RubyResult<T> = Result<T, RubyExit>;
+pub type RubyResult<T> = Result<T, RubyExit>;
 
 extern "C" {
     fn nat_rust_box_complex(
@@ -274,7 +274,7 @@ fn read_outcome(status: Status, payload: u64) -> RubyResult<u64> {
     }
 }
 
-fn read_value_outcome(status: Status, payload: u64) -> RubyResult<Value> {
+pub fn read_value_outcome(status: Status, payload: u64) -> RubyResult<Value> {
     read_outcome(status, payload).map(Value::from_bits)
 }
 
@@ -335,7 +335,7 @@ pub(crate) fn send_without_arguments(
     read_value_outcome(status, detail)
 }
 
-pub(crate) fn send_with_arguments(
+pub fn send_with_arguments(
     env: *mut c_void, receiver: Value, method: &CStr, arguments: &[Value], native_exception: *mut c_void,
 ) -> RubyResult<Value> {
     let name = value::intern_method_name(method, native_exception)?;
@@ -377,7 +377,7 @@ pub(crate) fn assert_not_frozen(env: *mut c_void, value: Value, native_exception
     Ok(())
 }
 
-pub(crate) fn top_level_constant(env: *mut c_void, name: &CStr, native_exception: *mut c_void) -> RubyResult<Value> {
+pub fn top_level_constant(env: *mut c_void, name: &CStr, native_exception: *mut c_void) -> RubyResult<Value> {
     let mut detail = 0;
     let status = unsafe { nat_rust_top_level_constant(env, name.as_ptr(), native_exception, &mut detail) };
     read_value_outcome(status, detail)
@@ -446,7 +446,7 @@ fn numeric_double(env: *mut c_void, value: Value, native_exception: *mut c_void)
     Ok(f64::from_bits(read_outcome(status, detail)?))
 }
 
-fn format_start(prefix: &CStr, native_exception: *mut c_void) -> RubyResult<Value> {
+pub fn format_start(prefix: &CStr, native_exception: *mut c_void) -> RubyResult<Value> {
     let mut detail = 0;
     let status = unsafe { nat_rust_string_create(prefix.as_ptr(), false, native_exception, &mut detail) };
     read_value_outcome(status, detail)
@@ -480,7 +480,7 @@ unsafe fn write_outcome(outcome: RubyResult<u64>, payload: *mut u64) -> Status {
     status
 }
 
-unsafe fn write_value_outcome(outcome: RubyResult<Value>, payload: *mut u64) -> Status {
+pub unsafe fn write_value_outcome(outcome: RubyResult<Value>, payload: *mut u64) -> Status {
     unsafe { write_outcome(outcome.map(Value::to_bits), payload) }
 }
 
@@ -648,7 +648,7 @@ fn elements_equal(
 
 // Raises "no implicit conversion of X into Y", the message for a value of the
 // wrong type where an implicit conversion was expected.
-pub(crate) fn implicit_conversion_error(env: *mut c_void, value: Value, expected: &CStr, native_exception: *mut c_void) -> RubyResult<Value> {
+pub fn implicit_conversion_error(env: *mut c_void, value: Value, expected: &CStr, native_exception: *mut c_void) -> RubyResult<Value> {
     let name = if value.is_nil() {
         format_start(c"nil", native_exception)?
     } else {
@@ -662,4 +662,17 @@ pub(crate) fn implicit_conversion_error(env: *mut c_void, value: Value, expected
     let error = top_level_constant(env, c"TypeError", native_exception)?;
     let exception = send_with_arguments(env, error, c"new", &[message], native_exception)?;
     unsafe { env::raise_prepared(env, exception.to_bits(), native_exception) }
+}
+
+// The surface Rust extensions (`require 'name.rs'`) compile against through
+// `--extern natalie_runtime`.
+pub mod ext {
+    pub use crate::integer_methods::{box_integer_magnitude, integer_error};
+    pub use crate::rust_call::{CallArgs, CallBody};
+    pub use crate::string_object::string_from_bytes;
+    pub use crate::value::Value;
+    pub use crate::{
+        format_start, implicit_conversion_error, read_value_outcome, send_with_arguments, top_level_constant,
+        write_value_outcome, RubyExit, RubyResult, Status,
+    };
 }
