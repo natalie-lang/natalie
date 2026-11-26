@@ -136,9 +136,6 @@ extern "C" {
     fn nat_rust_collect_array_element(
         array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_array_values_range_error(
-        env: *mut c_void, args: *const c_void, index: usize, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_match_values_size_error(
         env: *mut c_void, size: usize, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -644,7 +641,7 @@ unsafe extern "C" fn nat_rust_match_values_at(
             if let Some(range) = range_endpoints(key) {
                 let mut detail = 0;
                 let Some((start, width)) = capture_range(env, length, range, native_exception)? else {
-                    let status = unsafe { nat_rust_array_values_range_error(env, args, arg, native_exception, &mut detail) };
+                    let status = unsafe { crate::array_object::array_values_range_error(env, args, arg, native_exception, &mut detail) };
                     return read_outcome(status, detail).map(|_| array);
                 };
                 let size = destination.len().saturating_add(width);

@@ -270,13 +270,6 @@ extern "C" Rust::Status nat_rust_array_initialize_from_array(Env *env, ArrayObje
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_array_initialize_size_error(Env *env, bool negative, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("ArgumentError", negative ? "negative array size" : "array size too big");
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_array_prepare_initialize(Env *env, const ArrayHandle *array, size_t length, uint64_t value, bool by_block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         array->owner->assert_not_frozen(env);
@@ -354,13 +347,6 @@ extern "C" Rust::Status nat_rust_array_values_operand(Env *env, const Args *args
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_array_values_range_error(Env *env, const Args *args, size_t index, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("RangeError", "{} out of range", (*args)[index].inspected(env));
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_array_values_append(Env *env, const ArrayHandle *source, const ArrayHandle *destination, size_t start, size_t count, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         std::unique_lock<std::recursive_mutex> lock(g_gc_recursive_mutex);
@@ -380,13 +366,6 @@ extern "C" Rust::Status nat_rust_array_fill_operand(Env *env, uint64_t start, bo
     return Rust::capture([&] {
         *output = convert_array_operand(env, nat_llvm_unpack(start), allow_range);
         return 0;
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_array_fill_range_error(Env *env, uint64_t range, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("RangeError", "{} out of range", nat_llvm_unpack(range).inspected(env));
     },
         native_exception, payload);
 }
@@ -529,13 +508,6 @@ extern "C" Rust::Status nat_rust_array_join_append(Env *env, uint64_t output, ui
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_array_join_recursive(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("ArgumentError", "recursive array join");
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_array_inspect(Env *, const ArrayHandle *, const RecursionFrame **, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_array_inspect_item(Env *env, uint64_t bits, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -607,13 +579,6 @@ extern "C" Rust::Status nat_rust_array_index_to_i64(Env *env, uint64_t index, st
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_array_fetch_error(Env *env, int64_t index, size_t size, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("IndexError", "index {} outside of array bounds: {}...{}", index, -static_cast<int64_t>(size), size);
-    },
-        native_exception, payload);
-}
-
 static Rust::Status fetch_array(Env *env, ArrayObject *array, Value index, Optional<Value> default_value, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     auto handle = ArrayHandle::from(array);
     uint64_t fallback = default_value ? nat_llvm_pack(default_value.value()) : 0;
@@ -654,13 +619,6 @@ extern "C" Rust::Status nat_rust_array_comparison(Env *env, uint64_t left, uint6
         if (result.is_nil())
             env->raise("ArgumentError", "comparison of {} with {} failed", lhs.klass()->inspect_module(), rhs.klass()->inspect_module());
         return static_cast<uint64_t>(IntegerMethods::convert_to_nat_int_t(env, result));
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_array_extreme_count_error(Env *env, int64_t count, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("ArgumentError", "negative size ({})", count);
     },
         native_exception, payload);
 }
@@ -745,13 +703,6 @@ extern "C" Rust::Status nat_rust_array_copy(const ArrayHandle *source, ArrayHand
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_array_product_size_error(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("RangeError", "too big to product");
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_array_product(Env *, uint64_t receiver, const Args *, size_t count, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" bool nat_rust_array_handle_from_value(uint64_t operand, ArrayHandle *handle) noexcept {
@@ -801,13 +752,6 @@ extern "C" Rust::Status nat_rust_array_flatten_convert(Env *env, uint64_t item, 
             return false;
         *handle = ArrayHandle::from(array.as_array());
         return true;
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_array_flatten_recursive_error(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise("ArgumentError", "tried to flatten recursive array");
     },
         native_exception, payload);
 }

@@ -56,11 +56,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_array_join_recursive(
-        env: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_array_inspect_item(
         env: *mut c_void,
         item: Value,
@@ -81,11 +76,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_array_flatten_recursive_error(
-        env: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_array_stage_operand(
         env: *mut c_void,
         args: *const c_void,
@@ -103,11 +93,6 @@ extern "C" {
     fn nat_rust_array_copy(
         source: &ArrayHandle,
         copy: *mut ArrayHandle,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_array_product_size_error(
-        env: *mut c_void,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -155,12 +140,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_array_initialize_size_error(
-        env: *mut c_void,
-        negative: bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_array_prepare_initialize(
         env: *mut c_void,
         array: *const ArrayHandle,
@@ -191,13 +170,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_array_values_range_error(
-        env: *mut c_void,
-        args: *const c_void,
-        index: usize,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_array_values_append(
         env: *mut c_void,
         source: *const ArrayHandle,
@@ -212,12 +184,6 @@ extern "C" {
         start: Value,
         allow_range: bool,
         operand: *mut ArrayOperand,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_array_fill_range_error(
-        env: *mut c_void,
-        range: Value,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -267,13 +233,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_array_fetch_error(
-        env: *mut c_void,
-        index: i64,
-        size: usize,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_array_store(
         env: *mut c_void,
         array: *mut c_void,
@@ -295,12 +254,6 @@ extern "C" {
         left: Value,
         right: Value,
         block_result: *const Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_array_extreme_count_error(
-        env: *mut c_void,
-        count: i64,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -417,7 +370,7 @@ fn flatten(
             if let Some(child) = child {
                 if depth < 0 && !mark_flatten_path(block, path, &child, true)? {
                     let status = unsafe {
-                        nat_rust_array_flatten_recursive_error(
+                        array_flatten_recursive_error(
                             block.env, block.native_exception, &mut payload,
                         )
                     };
@@ -476,7 +429,7 @@ fn stage_operand(
 fn product_size_error(block: &Block) -> RubyResult<Value> {
     let mut payload = 0;
     let status = unsafe {
-        nat_rust_array_product_size_error(block.env, block.native_exception, &mut payload)
+        array_product_size_error(block.env, block.native_exception, &mut payload)
     };
     read_value_outcome(status, payload)
 }
@@ -960,7 +913,7 @@ fn initialize(
         };
         if length < 0 || length as usize > MAX_CAPACITY {
             let status = unsafe {
-                nat_rust_array_initialize_size_error(block.env, length < 0, block.native_exception, &mut payload)
+                array_initialize_size_error(block.env, length < 0, block.native_exception, &mut payload)
             };
             return read_outcome(status, payload);
         }
@@ -1060,7 +1013,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_values_at(
                 }
                 if start < 0 {
                     let status = unsafe {
-                        nat_rust_array_values_range_error(env, args, index, native_exception, &mut payload)
+                        array_values_range_error(env, args, index, native_exception, &mut payload)
                     };
                     return read_outcome(status, payload);
                 }
@@ -1110,7 +1063,7 @@ fn fill(
         }
         if start < 0 {
             let status = unsafe {
-                nat_rust_array_fill_range_error(block.env, start_arg, block.native_exception, &mut payload)
+                array_fill_range_error(block.env, start_arg, block.native_exception, &mut payload)
             };
             return read_outcome(status, payload);
         }
@@ -1421,7 +1374,7 @@ unsafe fn join(
         with_joining(slot, array.owner, |recursive| {
             let mut payload = 0;
             if recursive {
-                let status = nat_rust_array_join_recursive(env, native_exception, &mut payload);
+                let status = array_join_recursive(env, native_exception, &mut payload);
                 return read_value_outcome(status, payload);
             }
             if array.len() == 0 {
@@ -1504,7 +1457,7 @@ fn fetch(
         return Ok(value);
     }
     let status = unsafe {
-        nat_rust_array_fetch_error(block.env, index, size, block.native_exception, &mut payload)
+        array_fetch_error(block.env, index, size, block.native_exception, &mut payload)
     };
     read_value_outcome(status, payload)
 }
@@ -2314,7 +2267,7 @@ fn ranked_extremes(
     let count = read_outcome(status, payload)? as i64;
     if count < 0 {
         let status = unsafe {
-            nat_rust_array_extreme_count_error(block.env, count, block.native_exception, &mut payload)
+            array_extreme_count_error(block.env, count, block.native_exception, &mut payload)
         };
         return read_value_outcome(status, payload);
     }
@@ -3500,3 +3453,51 @@ crate::rust_method::rust_method!(nat_rust_array_cycle, |env, array, args, _, blo
 crate::rust_method::rust_method!(nat_rust_array_sum, |env, array, args, _, block, ne| call_enumerable(env, array, c"sum", args.frame(), block, ne));
 crate::rust_method::rust_method!(nat_rust_array_to_h, |env, array, args, _, block, ne| call_enumerable(env, array, c"to_h", args.frame(), block, ne));
 crate::rust_method::rust_method!(nat_rust_array_zip, |env, array, args, _, block, ne| call_enumerable(env, array, c"zip", args.frame(), block, ne));
+
+pub(crate) unsafe fn array_initialize_size_error(env: *mut c_void, negative: bool, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = raise(env, c"ArgumentError", &[Part::Text(if negative { b"negative array size" } else { b"array size too big" })], native_exception);
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+pub(crate) unsafe fn array_values_range_error(env: *mut c_void, args: *const c_void, index: usize, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = raise(env, c"RangeError", &[Part::Inspect(unsafe { crate::args::nat_rust_argument_value(args, index) }), Part::Text(b" out of range")], native_exception);
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+pub(crate) unsafe fn array_fill_range_error(env: *mut c_void, range: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = raise(env, c"RangeError", &[Part::Inspect(range), Part::Text(b" out of range")], native_exception);
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+pub(crate) unsafe fn array_join_recursive(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = raise(env, c"ArgumentError", &[Part::Text(b"recursive array join")], native_exception);
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+pub(crate) unsafe fn array_fetch_error(env: *mut c_void, index: i64, size: usize, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = raise(env, c"IndexError", &[Part::Text(b"index "), Part::Integer(index), Part::Text(b" outside of array bounds: "), Part::Integer((size as i64).wrapping_neg()), Part::Text(b"..."), Part::Integer(size as i64)], native_exception);
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+pub(crate) unsafe fn array_extreme_count_error(env: *mut c_void, count: i64, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = raise(env, c"ArgumentError", &[Part::Text(b"negative size ("), Part::Integer(count), Part::Text(b")")], native_exception);
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+pub(crate) unsafe fn array_product_size_error(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = raise(env, c"RangeError", &[Part::Text(b"too big to product")], native_exception);
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+pub(crate) unsafe fn array_flatten_recursive_error(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = raise(env, c"ArgumentError", &[Part::Text(b"tried to flatten recursive array")], native_exception);
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
