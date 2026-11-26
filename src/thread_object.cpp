@@ -205,8 +205,8 @@ ThreadObject *ThreadObject::initialize(Env *env, Args &&args, Block *block) {
     if (!block)
         env->raise("ThreadError", "must be called with a block");
 
-    add_to_list(this);
     ThreadGroupObject::get_default()->add(env, this);
+    add_to_list(this);
 
     // DANGER ZONE ===========================================
     // Do not allocate any GC-managed object after this point
