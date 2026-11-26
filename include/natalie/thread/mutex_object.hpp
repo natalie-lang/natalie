@@ -1,14 +1,21 @@
 #pragma once
 
+#include <pthread.h>
+
 #include "natalie/fiber_object.hpp"
 #include "natalie/forward.hpp"
 #include "natalie/object.hpp"
 #include "natalie/symbol_object.hpp"
 #include "natalie/thread_object.hpp"
 
-#include <mutex>
-
 namespace Natalie {
+
+// Keep in sync with MutexState in src/thread_object.rs.
+struct MutexState {
+    pthread_mutex_t *lock { nullptr };
+    ThreadObject *thread { nullptr };
+    FiberObject *fiber { nullptr };
+};
 
 class Thread::MutexObject : public Object {
 public:
@@ -18,25 +25,17 @@ public:
     MutexObject(ClassObject *klass)
         : Object { Object::Type::ThreadMutex, klass } { }
 
-    Value lock(Env *, bool interruptible = true);
-    Value sleep(Env *, Optional<Value> = {});
-    Value synchronize(Env *, Block *);
-    bool try_lock();
-    Value unlock(Env *);
+    MutexState *state() { return &m_state; }
 
-    void unlock_without_checks() { m_mutex.unlock(); }
-
-    bool is_locked();
-    bool is_owned();
+    void record_owner();
+    void release();
+    void unlock_without_checks() { pthread_mutex_unlock(&m_mutex); }
 
     virtual void visit_children(Visitor &) const override;
 
 private:
-    void record_owner();
-
-    std::mutex m_mutex;
-    ThreadObject *m_thread { nullptr };
-    FiberObject *m_fiber { nullptr };
+    pthread_mutex_t m_mutex = PTHREAD_MUTEX_INITIALIZER;
+    MutexState m_state { &m_mutex, nullptr, nullptr };
 };
 
 }

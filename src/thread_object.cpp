@@ -703,10 +703,6 @@ extern "C" bool nat_rust_value_is_thread(uint64_t value) noexcept {
     return nat_llvm_unpack(value).is_thread();
 }
 
-extern "C" Rust::Status nat_rust_mutex_unlock(Env *env, Thread::MutexObject *mutex, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] { return nat_llvm_pack(mutex->unlock(env)); }, native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_thread_deliver_pending(Env *, ThreadObject::CheckpointKind, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_thread_sleep(Env *, double, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 

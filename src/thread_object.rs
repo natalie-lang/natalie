@@ -377,7 +377,6 @@ extern "C" {
     fn nat_rust_thread_wake_all();
     fn nat_rust_exception_set_cause(exception: Value, cause: Value);
     fn nat_rust_value_is_thread(value: Value) -> bool;
-    fn nat_rust_mutex_unlock(env: *mut c_void, mutex: Value, ne: Ne, payload: *mut u64) -> Status;
     fn nat_rust_create_exception_for_raise(
         env: *mut c_void, args: *mut c_void, current: *mut c_void, ne: Ne, payload: *mut u64,
     ) -> Status;
@@ -708,9 +707,7 @@ fn sleep(env: *mut c_void, timeout: f64, mutex: Value, ne: Ne) -> RubyResult<Val
     let thread = unsafe { nat_rust_thread_current() };
     interrupts(thread).wakeup = false;
     if !mutex.is_nil() {
-        let mut detail = 0;
-        let status = unsafe { nat_rust_mutex_unlock(env, mutex, ne, &mut detail) };
-        crate::read_outcome(status, detail)?;
+        unlock_mutex(env, mutex, ne)?;
     }
     {
         let state = interrupts(thread);
@@ -810,3 +807,175 @@ pub(crate) unsafe extern "C" fn nat_rust_thread_sleep(
 ) -> Status {
     unsafe { crate::write_value_outcome(sleep(env, timeout, mutex, ne), payload) }
 }
+
+// Thread::Mutex state, shared with the native MutexObject, which owns the
+// pthread mutex and marks the owner. The owner fields change only through
+// the bridges, which also keep the owning thread's mutex set in step.
+#[repr(C)]
+struct MutexState {
+    lock: *mut c_void,
+    thread: Value,
+    fiber: Value,
+}
+
+extern "C" {
+    fn nat_rust_mutex_state(mutex: Value) -> *mut MutexState;
+    fn nat_rust_mutex_record_owner(mutex: Value);
+    fn nat_rust_mutex_release(mutex: Value);
+    fn nat_rust_fiber_current() -> Value;
+    fn pthread_mutex_trylock(mutex: *mut c_void) -> c_int;
+    fn nanosleep(request: *const Timespec, remaining: *mut Timespec) -> c_int;
+}
+
+fn mutex_state(mutex: Value) -> &'static mut MutexState {
+    unsafe { &mut *nat_rust_mutex_state(mutex) }
+}
+
+fn try_lock(mutex: Value) -> bool {
+    if unsafe { pthread_mutex_trylock(mutex_state(mutex).lock) } != 0 {
+        return false;
+    }
+    unsafe { nat_rust_mutex_record_owner(mutex) };
+    true
+}
+
+fn is_locked(mutex: Value) -> bool {
+    let lock = mutex_state(mutex).lock;
+    if unsafe { pthread_mutex_trylock(lock) } == 0 {
+        unsafe { pthread_mutex_unlock(lock) };
+        return false;
+    }
+    true
+}
+
+fn is_owned(mutex: Value) -> bool {
+    let state = mutex_state(mutex);
+    is_locked(mutex)
+        && state.thread.to_bits() == unsafe { nat_rust_thread_current() }.to_bits()
+        && state.fiber.to_bits() == unsafe { nat_rust_fiber_current() }.to_bits()
+}
+
+fn pause() {
+    let request = Timespec { seconds: 0, nanoseconds: 100_000 };
+    unsafe { nanosleep(&request, core::ptr::null_mut()) };
+}
+
+// Mutex#lock is a blocking primitive, so waiting delivers :on_blocking
+// interrupts too. Reacquiring after Mutex#sleep is uninterruptible, since an
+// exception may already be unwinding.
+fn lock_mutex(env: *mut c_void, mutex: Value, interruptible: bool, ne: Ne) -> RubyResult<Value> {
+    if try_lock(mutex) {
+        return Ok(mutex);
+    }
+    let current = unsafe { nat_rust_thread_current() };
+    if mutex_state(mutex).thread.to_bits() == current.to_bits() {
+        return integer_error(env, c"ThreadError", c"deadlock; recursive locking", ne);
+    }
+    let _sleeping = Sleeping::start();
+    while !try_lock(mutex) {
+        if interruptible {
+            deliver_pending(env, current, Checkpoint::Blocking, ne)?;
+        }
+        pause();
+    }
+    Ok(mutex)
+}
+
+fn unlock_mutex(env: *mut c_void, mutex: Value, ne: Ne) -> RubyResult<Value> {
+    let owner = mutex_state(mutex).thread;
+    let owner_dead = owner.to_bits() != 0 && !owner.is_nil() && is_dead(owner);
+    if !is_locked(mutex) || owner_dead {
+        return integer_error(env, c"ThreadError", c"Attempt to unlock a mutex which is not locked", ne);
+    }
+    if owner.to_bits() != 0 && !owner.is_nil() && owner.to_bits() != unsafe { nat_rust_thread_current() }.to_bits() {
+        return integer_error(env, c"ThreadError", c"Attempt to unlock a mutex which is locked by another thread/fiber", ne);
+    }
+    unsafe { nat_rust_mutex_release(mutex) };
+    Ok(mutex)
+}
+
+// Reacquires the mutex on every exit from Mutex#sleep, including an
+// exception unwinding through it.
+struct Reacquire(Value);
+
+impl Drop for Reacquire {
+    fn drop(&mut self) {
+        if !is_owned(self.0) && !try_lock(self.0) {
+            // Waiting for a mutex counts as sleeping, so Thread#status
+            // reads "sleep" for anyone waiting on this thread.
+            let _sleeping = Sleeping::start();
+            while !try_lock(self.0) {
+                pause();
+            }
+        }
+    }
+}
+
+fn mutex_sleep(env: *mut c_void, mutex: Value, timeout: Option<Value>, ne: Ne) -> RubyResult<Value> {
+    let thread = unsafe { nat_rust_thread_current() };
+    let Some(timeout) = timeout.filter(|timeout| !timeout.is_nil()) else {
+        let reacquire = Reacquire(mutex);
+        sleep(env, -1.0, mutex, ne)?;
+        drop(reacquire);
+        deliver_pending(env, thread, Checkpoint::Blocking, ne)?;
+        return Ok(mutex);
+    };
+    let numeric = top_level_constant(env, c"Numeric", ne)?;
+    if send_with_arguments(env, timeout, c"is_a?", &[numeric], ne)?.is_truthy()
+        && send_with_arguments(env, timeout, c"negative?", &[], ne)?.is_truthy()
+    {
+        return integer_error(env, c"ArgumentError", c"time interval must not be negative", ne);
+    }
+    let whole = coerce_value(env, timeout, ValueConversion::Integer, ne)?.as_fixnum().unwrap_or(i64::MAX);
+    if whole < 0 {
+        return integer_error(env, c"ArgumentError", c"timeout must be positive", ne);
+    }
+    let float = top_level_constant(env, c"Float", ne)?;
+    let seconds = if send_with_arguments(env, timeout, c"is_a?", &[float], ne)?.is_truthy() {
+        crate::numeric_double(env, timeout, ne)?
+    } else {
+        whole as f64
+    };
+    let reacquire = Reacquire(mutex);
+    sleep(env, seconds, mutex, ne)?;
+    drop(reacquire);
+    deliver_pending(env, thread, Checkpoint::Blocking, ne)?;
+    Ok(Value::from_fixnum(whole))
+}
+
+// Releases the mutex when Mutex#synchronize's block finishes or unwinds.
+struct Unlock {
+    env: *mut c_void,
+    mutex: Value,
+    ne: Ne,
+}
+
+impl Drop for Unlock {
+    fn drop(&mut self) {
+        if is_owned(self.mutex) {
+            let _ = unlock_mutex(self.env, self.mutex, self.ne);
+        }
+    }
+}
+
+fn synchronize(env: *mut c_void, mutex: Value, block: *mut c_void, ne: Ne) -> RubyResult<Value> {
+    if block.is_null() {
+        return integer_error(env, c"ThreadError", c"must be called with a block", ne);
+    }
+    lock_mutex(env, mutex, true, ne)?;
+    let _unlock = Unlock { env, mutex, ne };
+    // A Thread#raise that landed outside any blocking call surfaces here.
+    deliver_pending(env, unsafe { nat_rust_thread_current() }, Checkpoint::NonBlocking, ne)?;
+    let mut block = unsafe { crate::Block::new(env, block, ne) };
+    block.run(&[])
+}
+
+rust_method!(nat_rust_mutex_lock, |env, mutex, _, _, _, ne| lock_mutex(env, mutex, true, ne));
+rust_method!(nat_rust_mutex_locked_p, |_, mutex, _, _, _, _| Ok(Value::from_bool(is_locked(mutex))));
+rust_method!(nat_rust_mutex_owned_p, |_, mutex, _, _, _, _| Ok(Value::from_bool(is_owned(mutex))));
+rust_method!(nat_rust_mutex_sleep, |env, mutex, args, _, _, ne| {
+    mutex_sleep(env, mutex, if args.len() > 0 { Some(args.get(0)) } else { None }, ne)
+});
+rust_method!(nat_rust_mutex_synchronize, |env, mutex, _, _, block, ne| synchronize(env, mutex, block, ne));
+rust_method!(nat_rust_mutex_try_lock, |_, mutex, _, _, _, _| Ok(Value::from_bool(try_lock(mutex))));
+rust_method!(nat_rust_mutex_unlock_method, |env, mutex, _, _, _, ne| unlock_mutex(env, mutex, ne));

@@ -895,6 +895,15 @@ self-hosted compiler uses to call LLVM working.
   `ThreadKillError` preempts the queue; it's a `BasicObject` subclass, so
   `nat_rust_thread_is_kill_exception` checks its class natively. Native
   checkpoints call `ThreadObject::deliver_current_pending`.
+- `Thread::Mutex` is implemented in `src/thread_object.rs` over a pthread
+  mutex owned by `MutexObject` (`MutexState` holds a pointer to it and the
+  owning thread and fiber). Locking only uses `trylock`, polling every
+  100µs while contended and delivering :on_blocking interrupts when the
+  lock is interruptible. The thread counts as sleeping while it waits,
+  including while `Mutex#sleep` reacquires the mutex: `Queue#push` spins on
+  the waiter's status while holding the queue's mutex, so a waiter that
+  read "run" there would deadlock. Owner bookkeeping (`record_owner`,
+  `release`) stays in C++ under the GC lock, alongside the thread's mutex set.
 - `File#initialize`, `File.absolute_path`, and `File.expand_path` bind
   straight to Rust in `src/file_object.rs`. `File.new` parses its options with
   `ioutil::parse_open_options` and opens a path with `open(2)`, or checks an
