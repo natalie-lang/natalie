@@ -48,14 +48,6 @@ public:
 
     void set_message(Value message) { m_data.message = message; }
 
-    static Rust::Status initialize_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status exception_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status eq_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status inspect_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status to_s_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status message_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static Rust::Status detailed_message_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
-
     StringObject *to_s(Env *env);
 
     Backtrace *backtrace() { return m_data.backtrace; }

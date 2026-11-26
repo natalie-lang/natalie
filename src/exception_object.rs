@@ -718,7 +718,6 @@ fn exception_detailed_message(
 }
 
 #[repr(u8)]
-#[allow(dead_code)] // The native binding selects the operation.
 pub(crate) enum ExceptionMessage {
     ToS,
     Message,
@@ -768,3 +767,58 @@ pub(crate) unsafe extern "C" fn nat_rust_exception_with_message(
     })();
     unsafe { write_value_outcome(outcome, payload) }
 }
+
+fn exception_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = call(&mut detail);
+    crate::read_value_outcome(status, detail)
+}
+
+fn message_operation(env: *mut c_void, exception: Value, operation: ExceptionMessage, argument: Value, ne: *mut c_void) -> RubyResult<Value> {
+    exception_outcome(|payload| unsafe { nat_rust_exception_message(env, exception, operation, argument, ne, payload) })
+}
+
+fn with_message(env: *mut c_void, exception: Value, args: &crate::rust_method::MethodArgs, copy: bool, ne: *mut c_void) -> RubyResult<Value> {
+    let has_message = args.len() > 0;
+    let message = if has_message { args.get(0) } else { Value::NIL };
+    exception_outcome(|payload| unsafe { nat_rust_exception_with_message(env, exception, message, has_message, copy, ne, payload) })
+}
+
+crate::rust_method::rust_method!(nat_rust_exception_initialize_method, |env, exception, args, _, _, ne| with_message(env, exception, &args, false, ne));
+crate::rust_method::rust_method!(nat_rust_exception_exception_method, |env, exception, args, _, _, ne| with_message(env, exception, &args, true, ne));
+crate::rust_method::rust_method!(nat_rust_exception_eq, |env, exception, args, _, _, ne| {
+    message_operation(env, exception, ExceptionMessage::Equal, args.get(0), ne)
+});
+crate::rust_method::rust_method!(nat_rust_exception_inspect, |env, exception, _, _, _, ne| {
+    message_operation(env, exception, ExceptionMessage::Inspect, Value::NIL, ne)
+});
+crate::rust_method::rust_method!(nat_rust_exception_to_s, |env, exception, _, _, _, ne| {
+    message_operation(env, exception, ExceptionMessage::ToS, Value::NIL, ne)
+});
+crate::rust_method::rust_method!(nat_rust_exception_message_method, |env, exception, _, _, _, ne| {
+    message_operation(env, exception, ExceptionMessage::Message, Value::NIL, ne)
+});
+crate::rust_method::rust_method!(nat_rust_exception_detailed_message, |env, exception, _, keywords, _, ne| {
+    let highlight = match keywords.get(0) {
+        Some(kwargs) if !kwargs.is_nil() => {
+            let name = crate::value::intern_method_name(c"highlight", ne)?;
+            crate::send_with_arguments(env, kwargs, c"[]", &[name], ne)?.is_truthy()
+        }
+        _ => false,
+    };
+    let operation = if highlight { ExceptionMessage::HighlightedDetail } else { ExceptionMessage::Detailed };
+    message_operation(env, exception, operation, Value::NIL, ne)
+});
+crate::rust_method::rust_method!(nat_rust_exception_backtrace_method, |_, exception, _, _, _, ne| {
+    exception_outcome(|payload| unsafe { nat_rust_exception_backtrace(exception.to_bits() as *mut c_void, false, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_exception_backtrace_locations, |_, exception, _, _, _, ne| {
+    exception_outcome(|payload| unsafe { nat_rust_exception_backtrace(exception.to_bits() as *mut c_void, true, ne, payload) })
+});
+crate::rust_method::rust_method!(nat_rust_exception_cause, |_, exception, _, _, _, _| {
+    let cause = unsafe { (*nat_rust_exception_data(exception.to_bits() as *mut c_void)).cause };
+    Ok(if cause.is_null() { Value::NIL } else { Value::from_bits(cause as u64) })
+});
+crate::rust_method::rust_method!(nat_rust_exception_set_backtrace_method, |env, exception, args, _, _, ne| {
+    exception_outcome(|payload| unsafe { nat_rust_exception_set_backtrace(env, exception.to_bits() as *mut c_void, args.get(0), ne, payload) })
+});
