@@ -366,3 +366,68 @@ pub(crate) unsafe extern "C" fn nat_rust_parse_open_options(
     let result = parse_open_options(env, mode, kwargs, options, native_exception).map(|_| Value::NIL);
     unsafe { crate::write_value_outcome(result, payload) }
 }
+
+const ACCESS_MODE: i32 = 3;
+
+fn empty_options() -> OpenOptions {
+    OpenOptions {
+        flags: READ_ONLY,
+        read_mode: ReadMode::None,
+        has_mode: false,
+        autoclose: false,
+        external_encoding: core::ptr::null_mut(),
+        internal_encoding: core::ptr::null_mut(),
+        path: core::ptr::null_mut(),
+    }
+}
+
+fn encoding_value(encoding: *mut c_void) -> Value {
+    if encoding.is_null() { Value::NIL } else { Value::from_bits(encoding as u64) }
+}
+
+extern "C" {
+    fn open(path: *const core::ffi::c_char, flags: i32, ...) -> i32;
+    #[cfg_attr(target_os = "macos", link_name = "__error")]
+    #[cfg_attr(not(target_os = "macos"), link_name = "__errno_location")]
+    fn errno_location() -> *mut i32;
+}
+
+// IO.read's keywords: [external_encoding, internal_encoding, readable].
+crate::rust_call::rust_call!(nat_rust_io_read_options, |env, _, args, ne| {
+    let mut options = empty_options();
+    parse_open_options(env, Value::NIL, args.get(0), &mut options, ne)?;
+    let readable = options.flags & ACCESS_MODE != WRITE_ONLY;
+    let (_, array) = crate::array_object::ArrayHandle::create(3, ne)?;
+    send(env, array, c"<<", &[encoding_value(options.external_encoding)], ne)?;
+    send(env, array, c"<<", &[encoding_value(options.internal_encoding)], ne)?;
+    send(env, array, c"<<", &[Value::from_bool(readable)], ne)?;
+    Ok(array)
+});
+
+// IO.sysopen(path, mode = nil, perm = 0666): the new descriptor.
+crate::rust_call::rust_call!(nat_rust_io_sysopen, |env, _, args, ne| {
+    let mut options = empty_options();
+    parse_open_options(env, args.get(1), Value::NIL, &mut options, ne)?;
+    let permissions = if args.get(2).is_nil() {
+        0o666
+    } else {
+        coerce_value(env, args.get(2), ValueConversion::Integer, ne)?.as_fixnum().unwrap_or(0) as u32
+    };
+    let path = crate::dir_object::path_argument(env, args.get(0), ne)?;
+    let (bytes, length) = string_bytes(path);
+    let mut copy = crate::byte_buffer::Bytes::new();
+    let mut index: usize = 0;
+    while index < length {
+        copy.push(byte(bytes, index));
+        index = index.wrapping_add(1);
+    }
+    copy.push(0);
+    let fd = unsafe { open(copy.data.cast(), options.flags, permissions as core::ffi::c_uint) };
+    if fd < 0 {
+        let code = unsafe { errno_location().read() };
+        let class = crate::top_level_constant(env, c"SystemCallError", ne)?;
+        let exception = send(env, class, c"exception", &[path, Value::from_fixnum(code as i64)], ne)?;
+        return unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) };
+    }
+    Ok(Value::from_fixnum(fd as i64))
+});

@@ -1,3 +1,5 @@
+require 'natalie/inline'
+
 class IO
   class TimeoutError < IOError
   end
@@ -42,6 +44,85 @@ class IO
       mode = opts.delete(:mode) || 'r'
       chomp = opts.delete(:chomp)
       File.open(path, mode, **opts) { |io| io.each_line(*args, **opts.merge(chomp: chomp), &block).to_a }
+    end
+  end
+
+  def self.binread(name, length = nil, offset = nil)
+    raise NotImplementedError, 'no support for pipe in IO.binread' if name.is_a?(String) && name.start_with?('|')
+    file = File.new(name)
+    begin
+      file.pos = offset unless offset.nil?
+      file.set_encoding(Encoding::BINARY)
+      file.read(length)
+    ensure
+      file.close
+    end
+  end
+
+  def self.read(name, length = nil, offset = nil, **options)
+    external, internal, readable = __rust_call__('nat_rust_io_read_options', options)
+    raise IOError, 'not opened for reading' unless readable
+    raise NotImplementedError, 'no support for pipe in IO.read' if name.is_a?(String) && name.start_with?('|')
+    file = File.new(name)
+    begin
+      file.set_encoding(external, internal)
+      unless offset.nil?
+        raise ArgumentError, "negative offset #{offset.inspect} given" if offset.is_a?(Integer) && offset.negative?
+        file.pos = offset
+      end
+      file.read(length)
+    ensure
+      file.close
+    end
+  end
+
+  def self.write(name, string, offset = nil, **options)
+    mode = File::WRONLY | File::CREAT
+    mode |= File::TRUNC if offset.nil?
+    mode = options.delete(:mode) if options.key?(:mode)
+    perm = options.delete(:perm)
+    raise NotImplementedError, 'no support for pipe in IO.write' if name.is_a?(String) && name.start_with?('|')
+    file =
+      if options.key?(:open_args)
+        arguments = options[:open_args].to_ary.dup
+        keywords = arguments.last.is_a?(Hash) ? arguments.pop : {}
+        File.new(name, *arguments, **keywords)
+      else
+        arguments = [name, mode]
+        arguments << perm unless perm.nil?
+        File.new(*arguments, **options)
+      end
+    begin
+      file.pos = offset unless offset.nil?
+      file.write(string)
+    ensure
+      file.close
+    end
+  end
+
+  def self.binwrite(*arguments, **options) = write(*arguments, **options, binmode: true)
+
+  def self.sysopen(path, mode = nil, perm = nil) = __rust_call__('nat_rust_io_sysopen', path, mode, perm)
+
+  def self.copy_stream(source, destination, length = nil, offset = nil)
+    data = +''
+    if source.is_a?(IO) || source.respond_to?(:to_io)
+      io = source.to_io
+      offset.nil? ? io.read(length, data) : io.pread(length, offset, data)
+    elsif source.respond_to?(:read)
+      source.read(length, data)
+    elsif source.respond_to?(:readpartial)
+      source.readpartial(length, data)
+    else
+      data = IO.read(source, length, offset)
+    end
+
+    if destination.is_a?(IO) || destination.respond_to?(:to_io)
+      destination.to_io.write(data)
+    elsif destination.respond_to?(:write)
+      destination.write(data)
+    else
+      IO.write(destination, data)
     end
   end
 

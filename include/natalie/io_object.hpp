@@ -117,11 +117,8 @@ public:
     }
 
     Value autoclose(Env *, Value);
-    static Value binread(Env *, Value, Optional<Value> = {}, Optional<Value> = {});
-    static Value binwrite(Env *, Args &&);
     Value binmode(Env *);
     Value close(Env *);
-    static Value copy_stream(Env *, Value, Value, Optional<Value> = {}, Optional<Value> = {});
     Value dup(Env *) const;
     int fileno() const;
     int fileno(Env *) const;
@@ -144,8 +141,6 @@ public:
         FMODE_SYNC = 0x4,
     };
     void set_nonblock(Env *, bool) const;
-    static Value sysopen(Env *, Value, Optional<Value> = {}, Optional<Value> = {});
-    static Value read_file(Env *, Args &&);
     Value reopen(Env *, Value, Optional<Value> = {});
     static Value select(Env *, Value, Optional<Value> = {}, Optional<Value> = {}, Optional<Value> = {});
     void select_read(Env *env, timeval *timeout = nullptr) const;
@@ -154,8 +149,6 @@ public:
     Value wait(Env *, Args &&);
     Value wait_readable(Env *, Optional<Value> = {});
     Value wait_writable(Env *, Optional<Value> = {});
-
-    static Value write_file(Env *, Args &&);
 
     void set_path(StringObject *path) { m_state.path = path; }
     void set_path(String path) { m_state.path = StringObject::create(path); }

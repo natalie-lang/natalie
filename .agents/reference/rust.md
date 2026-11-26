@@ -926,6 +926,12 @@ self-hosted compiler uses to call LLVM working.
   keywords. Rust converts arguments, chooses the error (`IOError`,
   `EOFError`, `IO::EAGAINWaitReadable`/`WaitWritable`, `Errno`), and fills
   caller buffers while keeping their encoding.
+- `IO.read`, `IO.write`, `IO.binread`, `IO.binwrite`, `IO.copy_stream`, and
+  `IO.sysopen` are public Ruby methods in `src/io.rb` that open a `File` and
+  forward the work. `IO.read` checks its keywords with
+  `__rust_call__('nat_rust_io_read_options', options)`, and `IO.sysopen`
+  opens the descriptor with `nat_rust_io_sysopen`, which raises `Errno` on
+  failure.
 - The read-ahead buffer is a binary `StringObject` in `IoState.read_buffer`
   (C++ reaches it through the `IoReadBuffer` proxy). Line reads search it by
   bytes, ignoring encodings, and a limit that splits a character reads up to

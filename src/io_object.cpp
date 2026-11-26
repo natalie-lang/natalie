@@ -22,10 +22,6 @@ static inline bool flags_is_writable(const int flags) {
     return (flags & (O_RDONLY | O_WRONLY | O_RDWR)) != O_RDONLY;
 }
 
-static inline bool is_readable(const int fd) {
-    return flags_is_readable(fcntl(fd, F_GETFL));
-}
-
 static inline bool is_writable(const int fd) {
     return flags_is_writable(fcntl(fd, F_GETFL));
 }
@@ -71,29 +67,6 @@ void IoObject::raise_if_closed(Env *env) const {
     if (m_state.closed) env->raise("IOError", "closed stream");
 }
 
-Value IoObject::binread(Env *env, Value filename, Optional<Value> length, Optional<Value> offset) {
-    ClassObject *File = GlobalEnv::the()->Object()->const_fetch("File"_s).as_class();
-    if (filename.is_string() && filename.as_string()->string()[0] == '|')
-        env->raise("NotImplementedError", "no support for pipe in IO.binread");
-    FileObject *file = _new(env, File, { filename }, nullptr).as_file();
-    if (offset && !offset->is_nil())
-        file->send(env, "pos="_s, { offset.value() });
-    file->set_encoding(env, Value(EncodingObject::get(Encoding::ASCII_8BIT)));
-    auto data = file->send(env, "read"_s, { length.value_or(Value::nil()) });
-    file->close(env);
-    return data;
-}
-
-Value IoObject::binwrite(Env *env, Args &&args) {
-    auto kwargs = args.pop_keyword_hash();
-    if (!kwargs)
-        kwargs = HashObject::create();
-    kwargs->put(env, "binmode"_s, Value::True());
-    auto args_array = args.to_array();
-    args_array->push(kwargs);
-    return write_file(env, Args { args_array, true });
-}
-
 Value IoObject::dup(Env *env) const {
     auto dup_fd = ::dup(fileno(env));
     if (dup_fd < 0)
@@ -125,72 +98,6 @@ bool IoObject::is_nonblock(Env *env) const {
     if (flags < 0)
         env->raise_errno();
     return (flags & O_NONBLOCK);
-}
-
-Value IoObject::read_file(Env *env, Args &&args) {
-    auto kwargs = args.pop_keyword_hash();
-    args.ensure_argc_between(env, 1, 3);
-    auto filename = args.at(0);
-    auto length = args.at(1, Value::nil());
-    auto offset = args.at(2, Value::nil());
-    const ioutil::flags_struct flags { env, Value::nil(), kwargs };
-    if (!flags_is_readable(flags.flags()))
-        env->raise("IOError", "not opened for reading");
-    if (filename.is_string() && filename.as_string()->string()[0] == '|')
-        env->raise("NotImplementedError", "no support for pipe in IO.read");
-    ClassObject *File = GlobalEnv::the()->Object()->const_fetch("File"_s).as_class();
-    FileObject *file = _new(env, File, { filename }, nullptr).as_file();
-    file->set_encoding(env, flags.external_encoding(), flags.internal_encoding());
-    if (!offset.is_nil()) {
-        if (offset.is_integer() && offset.integer().is_negative())
-            env->raise("ArgumentError", "negative offset {} given", offset.inspected(env));
-        file->send(env, "pos="_s, { offset });
-    }
-    auto data = file->send(env, "read"_s, { length });
-    file->close(env);
-    return data;
-}
-
-Value IoObject::write_file(Env *env, Args &&args) {
-    auto kwargs = args.pop_keyword_hash();
-    args.ensure_argc_between(env, 2, 3);
-
-    auto filename = args.at(0);
-    auto string = args.at(1);
-    auto offset = args.at(2, Value::nil());
-    auto mode = Value::integer(O_WRONLY | O_CREAT | O_CLOEXEC);
-    Value perm = Value::nil();
-
-    if (offset.is_nil())
-        mode = Value::integer(IntegerMethods::convert_to_nat_int_t(env, mode) | O_TRUNC);
-    if (kwargs && kwargs->has_key(env, "mode"_s))
-        mode = kwargs->delete_key(env, "mode"_s, nullptr);
-    if (kwargs && kwargs->has_key(env, "perm"_s))
-        perm = kwargs->delete_key(env, "perm"_s, nullptr);
-    if (filename.is_string() && filename.as_string()->string()[0] == '|')
-        env->raise("NotImplementedError", "no support for pipe in IO.write");
-
-    ClassObject *File = GlobalEnv::the()->Object()->const_fetch("File"_s).as_class();
-    FileObject *file = nullptr;
-
-    if (kwargs && kwargs->has_key(env, "open_args"_s)) {
-        auto next_args = ArrayObject::create({ filename });
-        next_args->concat(*kwargs->fetch(env, "open_args"_s).to_ary(env));
-        auto open_args_has_kw = next_args->last().is_hash();
-        file = _new(env, File, Args(next_args, open_args_has_kw), nullptr).as_file();
-    } else {
-        auto next_args = ArrayObject::create({ filename, mode });
-        if (!perm.is_nil())
-            next_args->push(perm);
-        if (kwargs)
-            next_args->push(kwargs);
-        file = _new(env, File, Args(next_args, kwargs != nullptr), nullptr).as_file();
-    }
-    if (!offset.is_nil())
-        file->send(env, "pos="_s, { offset });
-    Defer close { [&file, &env]() { file->close(env); } };
-    int bytes_written = file->write(env, string);
-    return Value::integer(bytes_written);
 }
 
 #define NAT_READ_BYTES 1024
@@ -268,36 +175,6 @@ Value IoObject::binmode(Env *env) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Value IoObject::copy_stream(Env *env, Value src, Value dst, Optional<Value> src_length, Optional<Value> src_offset) {
-    Value data = StringObject::create();
-    if (src.is_io() || src.respond_to(env, "to_io"_s)) {
-        auto src_io = src.to_io(env);
-        if (!is_readable(src_io->fileno(env)))
-            env->raise("IOError", "not opened for reading");
-        if (src_offset && !src_offset->is_nil()) {
-            // FIXME: src_length can be missing
-            src_io->send(env, "pread"_s, { src_length.value(), src_offset.value(), data });
-        } else {
-            src_io->send(env, "read"_s, { src_length.value_or(Value::nil()), data });
-        }
-    } else if (src.respond_to(env, "read"_s)) {
-        src.send(env, "read"_s, { src_length.value_or(Value::nil()), data });
-    } else if (src.respond_to(env, "readpartial"_s)) {
-        src.send(env, "readpartial"_s, { src_length.value_or(Value::nil()), data });
-    } else {
-        data = read_file(env, { src, src_length.value_or(Value::nil()), src_offset.value_or(Value::nil()) });
-    }
-
-    if (dst.is_io() || dst.respond_to(env, "to_io"_s)) {
-        auto dst_io = dst.to_io(env);
-        return Value::integer(dst_io->write(env, data));
-    } else if (dst.respond_to(env, "write"_s)) {
-        return dst.send(env, "write"_s, { data });
-    } else {
-        return write_file(env, { dst, data });
-    }
-}
-
 int IoObject::write(Env *env, Value obj) {
     raise_if_closed(env);
 
@@ -361,15 +238,6 @@ void IoObject::set_nonblock(Env *env, bool enable) const {
     uint64_t payload = 0;
     auto status = nat_rust_io_nonblock_operation(env, nat_llvm_pack(const_cast<IoObject *>(this)), nat_llvm_pack(bool_object(enable)), &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
-}
-
-Value IoObject::sysopen(Env *env, Value path, Optional<Value> flags_obj, Optional<Value> perm) {
-    const ioutil::flags_struct flags { env, flags_obj.value_or(Value::nil()), nullptr };
-    const auto modenum = ioutil::perm_to_mode(env, perm.value_or(Value::nil()));
-
-    path = ioutil::convert_using_to_path(env, path);
-    const auto fd = ::open(path.as_string()->c_str(), flags.flags(), modenum);
-    return Value::integer(fd);
 }
 
 IoObject *IoObject::to_io(Env *env) {
