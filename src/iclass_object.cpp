@@ -5,7 +5,6 @@ namespace Natalie {
 
 extern "C" void nat_rust_init_iclass(void *, ModuleObject *, ModuleObject *) noexcept;
 extern "C" ModuleObject *nat_rust_iclass_wrapped(const void *) noexcept;
-extern "C" Rust::Status nat_rust_trace_iclass(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
 IClassObject *IClassObject::create(ModuleObject *wrapped, ClassObject *super, ModuleObject *includer) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
@@ -40,14 +39,6 @@ Rust::ClassVariables *&IClassObject::class_vars_table() {
 
 const Rust::ClassVariables *IClassObject::class_vars_table() const {
     return static_cast<const ModuleObject *>(wrapped_module())->class_vars_table();
-}
-
-void IClassObject::visit_children(Visitor &visitor) const {
-    ClassObject::visit_children(visitor);
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_trace_iclass(iclass_data(), &visitor, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
 }
 
 TM::String IClassObject::dbg_inspect(int) const {

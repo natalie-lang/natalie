@@ -2587,3 +2587,42 @@ pub(crate) unsafe fn nat_rust_check_module_mutable(env: *mut c_void, receiver: V
 pub(crate) fn identity_of(module: *mut c_void) -> *mut ModuleIdentity {
     unsafe { module_identity(module) }.cast_mut().cast()
 }
+
+/// Traces a module's or class's ModuleData, and for classes its ClassData
+/// and an IClass's IClassData.
+///
+/// # Safety
+///
+/// `module` must be a live module or class and the outcome slots writable.
+pub(crate) unsafe fn trace_module_cell(module: *mut c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let data = unsafe { &*module_data(module) };
+    let outcome = (|| {
+        let mut detail = 0;
+        let identity = core::ptr::addr_of!(data.identity).cast();
+        read_outcome(unsafe { nat_rust_trace_module_owner(identity, visitor, native_exception, &mut detail) }, detail)?;
+        read_outcome(unsafe { nat_rust_trace_module_ancestry(ancestry_of(module), visitor, native_exception, &mut detail) }, detail)?;
+        if !data.constants.is_null() {
+            read_outcome(unsafe { crate::constant::nat_rust_trace_constant_table(data.constants.cast(), visitor, native_exception, &mut detail) }, detail)?;
+        }
+        if !data.methods.is_null() {
+            read_outcome(unsafe { crate::method::nat_rust_trace_method_table(data.methods.cast(), visitor, native_exception, &mut detail) }, detail)?;
+        }
+        if !data.method_cache.is_null() {
+            read_outcome(unsafe { crate::method::nat_rust_trace_method_cache(data.method_cache.cast(), visitor, native_exception, &mut detail) }, detail)?;
+        }
+        if !data.class_vars.is_null() {
+            read_outcome(unsafe { crate::class_variables::nat_rust_trace_cvars(data.class_vars.cast(), visitor, native_exception, &mut detail) }, detail)?;
+        }
+        let value = Value::from_bits(module as u64);
+        if unsafe { crate::object::nat_rust_value_type(value) } == crate::object::CLASS {
+            let class_data = unsafe { crate::class_object::nat_rust_class_data(value) };
+            read_outcome(unsafe { crate::class_object::nat_rust_trace_class_data(class_data, visitor, native_exception, &mut detail) }, detail)?;
+            if is_iclass(module) {
+                let iclass = module.cast::<u8>().wrapping_add(ICLASS_DATA_OFFSET).cast();
+                read_outcome(unsafe { crate::iclass_object::nat_rust_trace_iclass(iclass, visitor, native_exception, &mut detail) }, detail)?;
+            }
+        }
+        Ok(0)
+    })();
+    unsafe { crate::write_outcome(outcome, payload) }
+}

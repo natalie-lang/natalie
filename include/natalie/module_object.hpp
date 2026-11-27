@@ -156,8 +156,6 @@ public:
     void set_method_visibility(Env *, SymbolObject *, MethodVisibility);
     Value module_function(Env *, Args &&);
 
-    void visit_children(Visitor &) const;
-
     TM::String dbg_inspect(int indent = 0) const {
         return TM::String::format("<ModuleObject {h} name=\"{}\">", this, name().value_or("none"));
     }

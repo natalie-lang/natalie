@@ -1150,6 +1150,7 @@ unsafe fn nat_rust_gc_validate_start(env: *mut c_void, args: *const c_void, nati
 
 // CellKind values in gc/cell.hpp for the cells whose layout Rust owns. Their
 // data follows the 8-byte cell header.
+const OBJECT_CELL: u8 = 0;
 const BACKTRACE_CELL: u8 = 1;
 const BLOCK_CELL: u8 = 2;
 const CONSTANT_CELL: u8 = 3;
@@ -1187,6 +1188,13 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_rust_cell(
         LOCAL_VARIABLES_CELL => unsafe { crate::array_storage::nat_rust_trace_array_storage(data.cast(), visitor, native_exception, payload) },
         METHOD_CELL => unsafe { crate::method::trace_method_cell(cell, visitor, native_exception, payload) },
         THROW_CATCH_CELL => unsafe { crate::throw_catch_exception::nat_rust_trace_throw_data(data.cast(), visitor, native_exception, payload) },
+        OBJECT_CELL => match unsafe { crate::object::trace_object_cell(cell, visitor, native_exception, payload) } {
+            Some(status) => status,
+            None => {
+                unsafe { handled.write(false) };
+                crate::Status::Ok
+            }
+        },
         _ => {
             unsafe { handled.write(false) };
             crate::Status::Ok

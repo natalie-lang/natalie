@@ -74,8 +74,6 @@ public:
     Object *attached_object() const { return class_data().attached_object; }
     void set_attached_object(Object *obj) { class_data().attached_object = obj; }
 
-    void visit_children(Visitor &) const;
-
     String backtrace_name() const;
 
     TM::String dbg_inspect(int indent = 0) const {

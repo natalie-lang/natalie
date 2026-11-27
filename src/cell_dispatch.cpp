@@ -109,7 +109,7 @@ extern "C" Rust::Status nat_rust_trace_rust_cell(const Cell *, Cell::Visitor *, 
 extern "C" bool nat_rust_drop_rust_cell(Cell *) noexcept;
 
 void cell_visit_children(const Cell *cell, Cell::Visitor &visitor) {
-    if (cell->cell_kind() != CellKind::Object) {
+    {
         std::exception_ptr native_exception;
         uint64_t payload = 0;
         bool handled = false;

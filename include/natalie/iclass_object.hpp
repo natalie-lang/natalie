@@ -25,8 +25,6 @@ public:
     Rust::ClassVariables *&class_vars_table();
     const Rust::ClassVariables *class_vars_table() const;
 
-    void visit_children(Visitor &) const;
-
     TM::String dbg_inspect(int indent = 0) const;
 
     IClassObject(const IClassObject &) = delete;

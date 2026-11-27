@@ -12,7 +12,6 @@ static_assert(offsetof(Rust::ClassData, allocation_hook) == 16);
 extern "C" void nat_rust_init_class_data(Rust::ClassData *, ObjectType) noexcept;
 extern "C" void nat_rust_copy_class_data(Rust::ClassData *, const Rust::ClassData *) noexcept;
 extern "C" void nat_rust_mark_class_initialized(Rust::ClassData *, ObjectType) noexcept;
-extern "C" Rust::Status nat_rust_trace_class_data(const Rust::ClassData *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
 ClassObject *ClassObject::allocate_class(ClassObject *klass, size_t size) {
     auto *klass_object = static_cast<ClassObject *>(allocate(Type::Class, klass, size));
@@ -142,14 +141,6 @@ String ClassObject::backtrace_name() const {
     if (!local_name)
         return inspect_module();
     return String::format("<class:{}>", local_name.value());
-}
-
-void ClassObject::visit_children(Visitor &visitor) const {
-    ModuleObject::visit_children(visitor);
-    std::exception_ptr native_exception;
-    uint64_t payload = NIL_VALUE;
-    auto status = nat_rust_trace_class_data(&class_data(), &visitor, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
 }
 
 }

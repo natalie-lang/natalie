@@ -1277,3 +1277,29 @@ fn invoke_initialize_clone(env: *mut c_void, source: Value, copy: Value, freeze:
     let frame = unsafe { crate::args::Args::push(&source_args, arguments.len(), true, native_exception) }?;
     crate::send_frame(env, copy, c"initialize_clone", &frame, native_exception)
 }
+
+/// Traces an object cell, or returns None for the types C++ still traces
+/// (fibers and threads, which scan their stacks, and native data objects,
+/// which can carry a C++ visit callback).
+///
+/// # Safety
+///
+/// `object` must be a live object cell and the outcome slots writable.
+pub(crate) unsafe fn trace_object_cell(object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Option<Status> {
+    const FIBER: c_int = 14;
+    let object_type = unsafe { nat_rust_value_type(Value::from_bits(object as u64)) };
+    match object_type {
+        COLLECTED => return Some(Status::Ok),
+        FIBER | THREAD | crate::void_p_object::VOID_P => return None,
+        _ => {}
+    }
+    let outcome = (|| {
+        let mut detail = 0;
+        read_outcome(unsafe { nat_rust_trace_object_data(object_data(object), visitor, native_exception, &mut detail) }, detail)?;
+        if object_type == MODULE || object_type == CLASS {
+            read_outcome(unsafe { crate::module_object::trace_module_cell(object.cast_mut(), visitor, native_exception, &mut detail) }, detail)?;
+        }
+        read_outcome(unsafe { nat_rust_trace_object_payload(object, visitor, native_exception, &mut detail) }, detail)
+    })();
+    Some(unsafe { crate::write_outcome(outcome, payload) })
+}
