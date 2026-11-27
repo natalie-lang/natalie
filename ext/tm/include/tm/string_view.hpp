@@ -28,7 +28,7 @@ public:
      * ```
      */
     explicit StringView(const String *string)
-        : m_string { string }
+        : m_data { string->c_str() }
         , m_length { string->length() } { }
 
     /**
@@ -53,7 +53,7 @@ public:
      * ```
      */
     explicit StringView(const String *string, size_t offset)
-        : m_string { string }
+        : m_data { string->c_str() }
         , m_offset { offset }
         , m_length { string->length() - offset } {
         assert(offset <= string->length());
@@ -77,12 +77,27 @@ public:
      * ```
      */
     explicit StringView(const String *string, size_t offset, size_t length)
-        : m_string { string }
+        : m_data { string->c_str() }
         , m_offset { offset }
         , m_length { length } {
         assert(offset <= string->length());
         assert(length <= string->length() - offset);
     }
+
+    /**
+     * Constructs a StringView over `length` bytes of `data` starting at
+     * `offset`, for byte buffers that aren't a String.
+     *
+     * ```
+     * const char *bytes = "foo-bar-baz";
+     * auto view = StringView(bytes, 4, 3);
+     * assert_str_eq("bar", view);
+     * ```
+     */
+    explicit StringView(const char *data, size_t offset, size_t length)
+        : m_data { data }
+        , m_offset { offset }
+        , m_length { length } { }
 
     /**
      * Constructs a StringView by copying an existing StringView.
@@ -164,16 +179,16 @@ public:
      * ```
      */
     bool operator==(const char *other) const {
-        if (!other && !m_string)
+        if (!other && !m_data)
             return true;
         auto other_length = strlen(other);
-        if (!m_string && other_length == 0)
+        if (!m_data && other_length == 0)
             return true;
-        if (!m_string)
+        if (!m_data)
             return false;
         if (m_length != other_length)
             return false;
-        return memcmp(m_string->c_str() + m_offset, other, sizeof(char) * m_length) == 0;
+        return memcmp(m_data + m_offset, other, sizeof(char) * m_length) == 0;
     }
 
     bool operator!=(const char *other) const {
@@ -194,7 +209,7 @@ public:
      * ```
      */
     bool operator==(const char other) const {
-        return m_length == 1 && (*m_string)[m_offset] == other;
+        return m_length == 1 && m_data[m_offset] == other;
     }
 
     bool operator!=(const char other) const {
@@ -233,9 +248,9 @@ public:
             return false;
         if (m_length == 0)
             return true;
-        if (m_string == other.m_string && m_offset == other.m_offset) // shortcut
+        if (m_data == other.m_data && m_offset == other.m_offset) // shortcut
             return true;
-        return memcmp(m_string->c_str() + m_offset, other.m_string->c_str() + other.m_offset, sizeof(char) * m_length) == 0;
+        return memcmp(m_data + m_offset, other.m_data + other.m_offset, sizeof(char) * m_length) == 0;
     }
 
     bool operator!=(const StringView &other) const {
@@ -335,9 +350,9 @@ public:
      * ```
      */
     String to_string() const {
-        if (!m_string)
+        if (!m_data)
             return String();
-        return String { m_string->c_str() + m_offset, m_length };
+        return String { m_data + m_offset, m_length };
     }
 
     /**
@@ -384,8 +399,9 @@ public:
      * ```
      */
     char at(size_t index) const {
-        assert(m_string);
-        return m_string->at(m_offset + index);
+        assert(m_data);
+        assert(index < m_length);
+        return m_data[m_offset + index];
     }
 
     /**
@@ -401,8 +417,8 @@ public:
      * index is within the bounds of the string data!
      */
     char operator[](size_t index) const {
-        assert(m_string);
-        return (*m_string)[m_offset + index];
+        assert(m_data);
+        return m_data[m_offset + index];
     }
 
     /**
@@ -419,8 +435,8 @@ public:
      * ```
      */
     const char *dangerous_pointer_to_underlying_data() const {
-        assert(m_string);
-        return m_string->c_str() + m_offset;
+        assert(m_data);
+        return m_data + m_offset;
     }
 
     /**
@@ -437,7 +453,9 @@ public:
     bool is_empty() const { return m_length == 0; }
 
 private:
-    const String *m_string { nullptr };
+    // The bytes of the viewed String (or other buffer), captured when the
+    // view is made.
+    const char *m_data { nullptr };
     size_t m_offset { 0 };
     size_t m_length { 0 };
 };
