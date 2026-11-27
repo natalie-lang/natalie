@@ -162,8 +162,6 @@ public:
     void freeze();
     bool is_frozen() const { return type() == Type::Float || m_data.frozen; }
 
-    static bool equal(Value, Value);
-
     static Optional<Value> instance_eval_original_self();
 
     void assert_not_frozen(Env *);

@@ -933,19 +933,6 @@ void Object::assert_not_frozen(Env *env, Value receiver) {
     }
 }
 
-bool Object::equal(Value self, Value other) {
-    if (self.is_integer() && other.is_integer())
-        return self.integer().equals(other.integer());
-    else if (self.is_integer() || other.is_integer())
-        return false;
-
-    // We still need the pointer compare for the identical NaN equality
-    if (self.is_float() && other.is_float())
-        return self == other.object() || float_value(self) == float_value(other);
-
-    return other == self;
-}
-
 String Object::dbg_inspect(int indent) const {
     auto name = klass()->name();
     return String::format("<{} {h}>", name.value_or("Object"), this);
