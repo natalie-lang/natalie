@@ -269,10 +269,7 @@ extern "C" void nat_rust_drop_singleton_name(String *name) noexcept {
     delete name;
 }
 
-extern "C" void nat_rust_freeze_singleton_if_needed(uint64_t receiver, uint64_t singleton) noexcept {
-    if (nat_llvm_unpack(receiver)->is_frozen())
-        nat_llvm_unpack(singleton)->freeze();
-}
+extern "C" void nat_rust_freeze_singleton_if_needed(uint64_t receiver, uint64_t singleton) noexcept;
 
 extern "C" Rust::Status nat_rust_install_singleton(Env *env, uint64_t receiver, uint64_t singleton, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
@@ -329,15 +326,6 @@ extern "C" Rust::Status nat_rust_probe_compiled_constant_locked(ModuleObject *sc
     return Rust::capture([&] {
         std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
         return reinterpret_cast<uintptr_t>(nat_rust_probe_compiled_constant(scope, lexical, name, mode, object, basic_object, owner, snapshot));
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_raise_private_constant(Env *env, ModuleObject *scope, SymbolObject *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        if (scope == GlobalEnv::the()->Object())
-            env->raise_name_error(name, "private constant ::{} referenced", name->string());
-        env->raise_name_error(name, "private constant {}::{} referenced", scope->inspect_module(), name->string());
     },
         native_exception, payload);
 }
@@ -423,22 +411,6 @@ extern "C" Rust::Status nat_rust_lookup_type_definition(Env *env, uint64_t ns, u
         *payload = nat_llvm_pack(result.value_or(Value::nil()));
     }
     return status;
-}
-
-// Keep the tags in sync with src/object.rs.
-enum class DefinitionKind : uint32_t {
-    Other,
-    Class,
-    Module,
-};
-
-extern "C" DefinitionKind nat_rust_type_definition_kind(uint64_t bits) noexcept {
-    auto value = nat_llvm_unpack(bits);
-    if (value.is_class())
-        return DefinitionKind::Class;
-    if (value.is_module())
-        return DefinitionKind::Module;
-    return DefinitionKind::Other;
 }
 
 extern "C" Rust::Status nat_rust_type_definition_superclass(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -775,14 +747,6 @@ extern "C" Rust::Status nat_rust_lookup_send_method(Env *env, ModuleObject *scop
 
 extern "C" Rust::Status nat_rust_resolve_send_method(Env *, uint64_t, SymbolObject *, MethodVisibility, const uint64_t *caller, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_protected_caller(Env *env, uint64_t caller, ModuleObject *receiver_class, bool *allowed, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        *allowed = nat_llvm_unpack(caller).is_a(env, receiver_class);
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
 Method *Object::find_method(Env *env, SymbolObject *method_name, MethodVisibility visibility_at_least, Optional<Value> sent_from) const {
     auto caller = sent_from ? nat_llvm_pack(sent_from.value()) : NIL_VALUE;
     std::exception_ptr native_exception;
@@ -854,16 +818,6 @@ extern "C" Rust::Status nat_rust_copy_instance_variables(uint64_t source, uint64
     return Rust::capture_status([&] {
         nat_llvm_unpack(copy)->copy_instance_variables(nat_llvm_unpack(source));
         return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_invoke_initialize_dup(Env *env, uint64_t source, uint64_t copy, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        Rust::CheckedExit exit;
-        nat_llvm_unpack(copy).send(env, "initialize_dup"_s, { nat_llvm_unpack(source) }, nullptr, &exit);
-        *payload = exit.payload;
-        return exit.status;
     },
         native_exception, payload);
 }

@@ -453,14 +453,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_protected_caller(
-        env: *mut c_void,
-        caller: Value,
-        receiver_class: *mut c_void,
-        allowed: *mut bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_push_parameter(
         array: *mut c_void,
         kind: *const c_char,
@@ -758,3 +750,11 @@ pub(crate) unsafe extern "C" fn nat_rust_drop_method_strings(data: *mut MethodDa
 
 const _: () = assert!(core::mem::size_of::<MethodReferences>() <= core::mem::size_of::<[u64; 7]>());
 const _: () = assert!(core::mem::size_of::<MethodData>() == 152);
+
+// A protected method is callable from a self of the receiver's class.
+unsafe fn nat_rust_protected_caller(
+    _env: *mut c_void, caller: Value, receiver_class: *mut c_void, allowed: *mut bool, _native_exception: *mut c_void, _payload: *mut u64,
+) -> Status {
+    unsafe { allowed.write(crate::object::nat_rust_value_is_a(caller, Value::from_bits(receiver_class as u64))) };
+    Status::Ok
+}

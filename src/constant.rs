@@ -68,10 +68,6 @@ extern "C" {
         snapshot: *mut ConstantSnapshot,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_raise_private_constant(
-        env: *mut c_void, scope: *mut c_void, name: *mut c_void,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_handle_missing_compiled_constant(
         env: *mut c_void, scope: *mut c_void, name: *mut c_void, failure: MissingConstant,
         native_exception: *mut c_void, payload: *mut u64,
@@ -1079,4 +1075,20 @@ unsafe fn nat_rust_validate_constant_name(env: *mut c_void, name: *mut c_void, n
 unsafe fn nat_rust_constant_module(value: Value) -> *mut c_void {
     let kind = unsafe { crate::object::nat_rust_value_type(value) };
     if kind == crate::object::MODULE || kind == crate::object::CLASS { value.to_bits() as *mut c_void } else { core::ptr::null_mut() }
+}
+
+unsafe fn nat_rust_raise_private_constant(env: *mut c_void, scope: *mut c_void, name: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::Part;
+    let symbol = Value::from_bits(name as u64);
+    let object = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Object) };
+    let outcome: RubyResult<u64> = if scope == object {
+        crate::errors::raise_name_error(env, symbol, &[Part::Text(b"private constant ::"), crate::symbol_object::name_part(symbol), Part::Text(b" referenced")], native_exception)
+    } else {
+        crate::errors::raise_name_error(
+            env, symbol,
+            &[Part::Text(b"private constant "), Part::Inspect(Value::from_bits(scope as u64)), Part::Text(b"::"), crate::symbol_object::name_part(symbol), Part::Text(b" referenced")],
+            native_exception,
+        )
+    };
+    unsafe { crate::write_outcome(outcome, payload) }
 }

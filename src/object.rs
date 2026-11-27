@@ -287,9 +287,6 @@ extern "C" {
     fn nat_rust_copy_instance_variables(
         source: Value, copy: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_invoke_initialize_dup(
-        env: *mut c_void, source: Value, copy: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_attach_cloned_singleton(copy: Value, singleton: Value);
     pub(crate) fn nat_rust_freeze_value(value: Value);
     fn nat_rust_copy_chilled_string_state(source: Value, copy: Value);
@@ -307,7 +304,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_type_definition_kind(value: Value) -> DefinitionKind;
     fn nat_rust_type_definition_superclass(
         env: *mut c_void,
         value: Value,
@@ -330,7 +326,6 @@ extern "C" {
         payload: *mut u64,
     ) -> Status;
     fn nat_rust_drop_singleton_name(name: *mut c_void);
-    fn nat_rust_freeze_singleton_if_needed(receiver: Value, singleton: Value);
     fn nat_rust_install_singleton(
         env: *mut c_void,
         receiver: Value,
@@ -1215,5 +1210,30 @@ unsafe extern "C" fn nat_rust_drop_object_payload(object: *mut c_void) {
         BIGINT => unsafe { crate::bignum::drop_payload(object) },
         crate::void_p_object::VOID_P => unsafe { crate::void_p_object::drop_payload(object) },
         _ => {}
+    }
+}
+
+unsafe fn nat_rust_type_definition_kind(value: Value) -> DefinitionKind {
+    match unsafe { nat_rust_value_type(value) } {
+        CLASS => DefinitionKind::Class,
+        MODULE => DefinitionKind::Module,
+        _ => DefinitionKind::Other,
+    }
+}
+
+unsafe fn nat_rust_invoke_initialize_dup(env: *mut c_void, source: Value, copy: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = crate::send_with_arguments(env, copy, c"initialize_dup", &[source], native_exception);
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// A frozen object's singleton class is frozen too.
+///
+/// # Safety
+///
+/// Both values must be live.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_freeze_singleton_if_needed(receiver: Value, singleton: Value) {
+    if unsafe { nat_rust_value_is_frozen(receiver) } {
+        unsafe { nat_rust_freeze_value(singleton) };
     }
 }
