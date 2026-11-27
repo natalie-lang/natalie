@@ -86,7 +86,11 @@ subsystems move.
    ThrowCatchException) are traced and
    released by `nat_rust_trace_rust_cell`/`nat_rust_drop_rust_cell` in
    `src/gc.rs` before the C++ switch runs; their C++ classes have no
-   destructor or `visit_children` of their own. Object and Module methods that used to be
+   destructor or `visit_children` of their own. Object cells are traced there
+   too (`trace_object_cell`: the header, module and class tables, then the
+   type's payload), except fibers and threads, which scan their stacks, and
+   VoidP objects, whose visit callback is a C++ function. Object destruction
+   still goes through the C++ switch. Object and Module methods that used to be
    virtual (`cvar_get_maybe`, `to_proc`, `methods_table`, `superclass`, ...)
    dispatch on type in their base implementations. Freshly allocated cells
    are zeroed, so a collection during construction sees null fields or
