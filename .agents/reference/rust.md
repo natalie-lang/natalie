@@ -449,6 +449,13 @@ adding a C++ `env->raise` bridge. Most of the old error bridges are gone; the
 ones left format with C++ helpers (`EncodingObject::encode_codepoint`)
 or raise LocalJumpError, KeyError, or errno-based errors.
 
+Rust makes native blocks with `block::native_block(receiver, body, data,
+arity)`: `body` is an `extern "C"` Rust function that gets the block's self
+and `data`, and C++ (`nat_rust_native_block` in src/block.cpp) keeps both in
+the block's closure. `block::sized_enumerator` uses it for `enum_for` size
+callbacks (String, Hash, Array, Integer iteration, Range#each, Kernel#loop),
+so no C++ `size_fn` helpers are needed.
+
 Encoding lookups by name are in src/encoding.rs: `find_encoding`
 (Encoding.find), `special_encoding` ("external", "internal", "locale",
 "filesystem"), and `encoding_named` (plain names, ignoring case; C++ calls it
