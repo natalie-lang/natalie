@@ -35,6 +35,13 @@ Value IntegerMethods::sub(Env *env, Integer self, Value other) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
+Value IntegerMethods::mod(Env *env, Integer self, Value other) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_integer_arithmetic(env, nat_llvm_pack(self), nat_llvm_pack(other), IntegerArithmetic::Modulo, &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
+}
+
 Value IntegerMethods::div(Env *env, Integer self, Value other) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;

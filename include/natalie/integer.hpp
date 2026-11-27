@@ -50,97 +50,13 @@ public:
 
     static bool will_multiplication_overflow(nat_int_t, nat_int_t);
 
-    Integer operator+=(const Integer);
-    Integer operator-=(const Integer);
-    Integer operator*=(const Integer);
-    Integer operator/=(const Integer);
-    Integer operator%=(const Integer);
-    Integer operator>>=(const Integer);
-
-    // Unary operators
-    // Integer operator+() const;
-    Integer operator-() const;
-
-    // Binary operators
-    Integer operator+(const Integer) const;
-    Integer operator-(const Integer) const;
-    Integer operator*(const Integer) const;
-    Integer operator/(const Integer) const;
-    Integer operator%(const Integer) const;
-    Integer modulo_c(const Integer) const;
-
-    double operator+(const double &) const;
-    double operator-(const double &) const;
-    double operator*(const double &) const;
-    double operator/(const double &) const;
-
-    Integer operator+(const nat_int_t &other) const { return *this + Integer(other); }
-    Integer operator-(const nat_int_t &other) const { return *this - Integer(other); }
-    Integer operator*(const nat_int_t &other) const { return *this * Integer(other); }
-    Integer operator/(const nat_int_t &other) const { return *this / Integer(other); }
-    Integer operator%(const nat_int_t &other) const { return *this % Integer(other); }
-    Integer modulo_c(const nat_int_t &other) const { return this->modulo_c(Integer(other)); }
-
-    Integer operator+(const int &other) const { return *this + Integer(other); }
-    Integer operator-(const int &other) const { return *this - Integer(other); }
-    Integer operator*(const int &other) const { return *this * Integer(other); }
-    Integer operator/(const int &other) const { return *this / Integer(other); }
-    Integer operator%(const int &other) const { return *this % Integer(other); }
-    Integer modulo_c(const int &other) const { return this->modulo_c(Integer(other)); }
-
-    // Increment and decrement operators
-    Integer operator++(); // pre-increment
-    Integer operator--(); // pre-decrement
-    // Integer operator++(int); // post-increment
-    // Integer operator--(int); // post-decrement
-
-    // Relational operators
-    bool operator<(const Integer) const;
-    bool operator>(const Integer) const;
-    bool operator<=(const Integer) const;
-    bool operator>=(const Integer) const;
-    bool operator==(const Integer) const;
-    bool operator!=(const Integer) const;
-
-    bool operator<(const nat_int_t &other) const { return *this < Integer(other); }
-    bool operator>(const nat_int_t &other) const { return *this > Integer(other); }
-    bool operator<=(const nat_int_t &other) const { return *this <= Integer(other); }
-    bool operator>=(const nat_int_t &other) const { return *this >= Integer(other); }
-    bool operator==(const nat_int_t &other) const { return *this == Integer(other); }
-    bool operator!=(const nat_int_t &other) const { return *this != Integer(other); }
-
-    bool operator<(const int &other) const { return *this < Integer(other); }
-    bool operator>(const int &other) const { return *this > Integer(other); }
-    bool operator<=(const int &other) const { return *this <= Integer(other); }
-    bool operator>=(const int &other) const { return *this >= Integer(other); }
-    bool operator==(const int &other) const { return *this == Integer(other); }
-    bool operator!=(const int &other) const { return *this != Integer(other); }
-
-    bool operator<(const double &) const;
-    bool operator>(const double &) const;
-    bool operator<=(const double &) const;
-    bool operator>=(const double &) const;
-    bool operator==(const double &) const;
-    bool operator!=(const double &) const;
-
-    bool operator<(const Value &) const = delete;
-    bool operator>(const Value &) const = delete;
-    bool operator<=(const Value &) const = delete;
-    bool operator>=(const Value &) const = delete;
-    bool operator==(const Value &) const = delete;
-    bool operator!=(const Value &) const = delete;
-
-    // Bitwise operators
-    Integer operator&(const Integer) const;
-    Integer operator|(const Integer) const;
-    Integer operator^(const Integer) const;
-    Integer operator~() const;
-    Integer operator<<(const Integer) const;
-    Integer operator>>(const Integer) const;
-
     // Other
-    explicit operator bool() const { return *this == 0; }
-    bool is_zero() const { return *this == 0; }
+    bool is_zero() const { return m_value == 1; }
+    bool equals(const Integer other) const {
+        if (is_fixnum() || other.is_fixnum())
+            return m_value == other.m_value;
+        return *bignum() == *other.bignum();
+    }
     bool is_fixnum() const { return (m_value & 0x1) == 0x1; }
     bool is_bignum() const { return (m_value & 0x1) == 0x0; }
     bool is_negative() const;
@@ -157,7 +73,7 @@ public:
     nat_int_t to_nat_int_t() const {
         if (is_fixnum())
             return static_cast<nat_int_t>(m_value) >> 1;
-        else if (*this >= LLONG_MIN && *this <= LLONG_MAX)
+        else if (*bignum() >= LLONG_MIN && *bignum() <= LLONG_MAX)
             return bignum()->to_long_long();
         else
             NAT_UNREACHABLE();
@@ -166,7 +82,7 @@ public:
     TM::Optional<nat_int_t> to_nat_int_t_or_none() const {
         if (is_fixnum())
             return static_cast<nat_int_t>(m_value) >> 1;
-        else if (*this >= LLONG_MIN && *this <= LLONG_MAX)
+        else if (*bignum() >= LLONG_MIN && *bignum() <= LLONG_MAX)
             return bignum()->to_long_long();
         else
             return TM::Optional<nat_int_t> {};

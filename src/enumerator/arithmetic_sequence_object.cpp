@@ -81,11 +81,11 @@ extern "C" Rust::Status nat_rust_progression_operation(Env *env, uint64_t receiv
         case ProgressionOperation::ToInteger:
             return nat_llvm_pack(value.to_int(env));
         case ProgressionOperation::IntegerDifference:
-            return nat_llvm_pack(value.integer() - arg.integer());
+            return nat_llvm_pack(IntegerMethods::sub(env, value.integer(), arg));
         case ProgressionOperation::IntegerQuotient:
-            return nat_llvm_pack(value.integer() / arg.integer());
+            return nat_llvm_pack(IntegerMethods::div(env, value.integer(), arg));
         case ProgressionOperation::IntegerRemainder:
-            return nat_llvm_pack(value.integer() % arg.integer());
+            return nat_llvm_pack(IntegerMethods::mod(env, value.integer(), arg));
         }
         TM_UNREACHABLE();
     },

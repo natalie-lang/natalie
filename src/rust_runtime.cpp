@@ -175,9 +175,9 @@ extern "C" Status nat_rust_comparison_sign(Env *env, uint64_t result, std::excep
         auto value = nat_llvm_unpack(result);
         if (value.is_integer()) {
             auto integer = value.integer();
-            if (integer == 0)
+            if (integer.is_zero())
                 return 0;
-            return integer < 0 ? -1 : 1;
+            return integer.is_negative() ? -1 : 1;
         }
         if (value.send(env, ">"_s, { Value::integer(0) }).is_truthy())
             return 1;

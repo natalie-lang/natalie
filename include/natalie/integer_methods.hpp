@@ -34,7 +34,7 @@ public:
     template <class T>
     static T convert_to_native_type(Env *env, Value arg) {
         auto integer = arg.to_int(env);
-        if (is_bignum(integer) && (integer < LLONG_MIN || integer > LLONG_MAX))
+        if (!integer.to_nat_int_t_or_none())
             env->raise("RangeError", "bignum too big to convert into '{}'", typeinfo<T>().name());
         const auto result = integer.to_nat_int_t();
         if (!std::numeric_limits<T>::is_signed && result < 0)
@@ -51,6 +51,7 @@ public:
     static Value to_f(Integer self);
     static Value sub(Env *, Integer, Value);
     static Value div(Env *, Integer, Value);
+    static Value mod(Env *, Integer, Value);
     static Value chr(Env *, Integer, Optional<Value> = {});
     static Value numerator(Integer self) { return self; }
     static Value ord(Integer self) { return self; }

@@ -1076,7 +1076,7 @@ void Object::assert_not_frozen(Env *env, Value receiver) {
 
 bool Object::equal(Value self, Value other) {
     if (self.is_integer() && other.is_integer())
-        return self.integer() == other.integer();
+        return self.integer().equals(other.integer());
     else if (self.is_integer() || other.is_integer())
         return false;
 
