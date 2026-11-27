@@ -467,13 +467,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_reflected_method_visibility(
-        list: *mut c_void,
-        name: *mut c_void,
-        visibility: *mut u8,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_append_module(
         result: *mut c_void,
         module: *mut c_void,
@@ -2022,7 +2015,6 @@ crate::rust_method::rust_method!(nat_rust_module_constants, |env, m, args, _, _,
 });
 
 extern "C" {
-    fn nat_rust_module_lookup_method(module: Value, name: Value, method: *mut *const c_void, visibility: *mut u32) -> bool;
 }
 
 pub(crate) fn symbol_argument(env: *mut c_void, value: Value, ne: *mut c_void) -> RubyResult<Value> {
@@ -2648,4 +2640,50 @@ pub(crate) unsafe fn drop_module_cell(module: *mut c_void) {
 /// wrapped module's).
 pub(crate) fn constants_slot(module: *mut c_void) -> *mut *mut c_void {
     unsafe { core::ptr::addr_of_mut!((*module_data(nat_rust_constant_owner(module))).constants) }
+}
+
+/// The method `name` resolves to from `module` and its visibility. The
+/// method is null for an undefined (`undef_method`) entry; None means no
+/// entry at all.
+pub(crate) fn find_method(module: *mut c_void, name: *mut c_void) -> Option<(*mut c_void, u32)> {
+    let _lock = crate::gc::GcLock::new();
+    let mut entry = crate::method::TableMethod { method: ptr::null_mut(), visibility: 0 };
+    let cache = unsafe { core::ptr::addr_of_mut!((*module_data(module)).method_cache) }.cast();
+    let version = unsafe { (*crate::global_env::global_env_data()).method_cache_version };
+    let found = unsafe {
+        nat_rust_find_method(module, name, ptr::null_mut(), ptr::null(), ptr::null_mut(), cache, version, ptr::null_mut(), &mut entry)
+    };
+    found.then_some((entry.method, entry.visibility))
+}
+
+/// Looks up a defined method, writing it and its visibility.
+///
+/// # Safety
+///
+/// `module` must be a live module and the output slots writable.
+pub(crate) unsafe fn nat_rust_module_lookup_method(module: Value, name: Value, method: *mut *const c_void, visibility: *mut u32) -> bool {
+    match find_method(module.to_bits() as *mut c_void, name.to_bits() as *mut c_void) {
+        Some((found, found_visibility)) if !found.is_null() => {
+            unsafe {
+                method.write(found);
+                visibility.write(found_visibility);
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+unsafe fn nat_rust_reflected_method_visibility(list: *mut c_void, name: *mut c_void, visibility: *mut u8, _native_exception: *mut c_void, _payload: *mut u64) -> Status {
+    let receiver = unsafe { (*list.cast::<MethodList>()).receiver };
+    let bit = match find_method(receiver, name) {
+        Some((method, found_visibility)) if !method.is_null() => match found_visibility {
+            0 => 1,
+            1 => 2,
+            _ => 4,
+        },
+        _ => 0,
+    };
+    unsafe { visibility.write(bit) };
+    Status::Ok
 }

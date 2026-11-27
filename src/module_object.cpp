@@ -508,15 +508,6 @@ struct MethodList {
     ModuleObject *receiver;
 };
 
-extern "C" Rust::Status nat_rust_reflected_method_visibility(MethodList *list, SymbolObject *name, uint8_t *visibility, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        auto info = list->receiver->find_method(list->env, name);
-        *visibility = info.is_defined() ? 1 << static_cast<unsigned>(info.visibility()) : 0;
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_collect_ancestors(ModuleObject *, ArrayObject *, bool included_only, std::exception_ptr *, uint64_t *) noexcept;
 
 // Keep these tags in sync with AncestorRelation in src/module_object.rs.
@@ -822,15 +813,6 @@ extern "C" Rust::Status nat_rust_module_undefine_method(Env *, uint64_t, uint64_
 
 Rust::Status ModuleObject::undefine_method_checked(Env *env, Value name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return nat_rust_module_undefine_method(env, nat_llvm_pack(this), nat_llvm_pack(name), native_exception, payload);
-}
-
-extern "C" bool nat_rust_module_lookup_method(ModuleObject *module, SymbolObject *name, Method **method, uint32_t *visibility) noexcept {
-    auto info = module->find_method(nullptr, name);
-    if (!info.is_defined())
-        return false;
-    *method = info.method();
-    *visibility = static_cast<uint32_t>(info.visibility());
-    return true;
 }
 
 }

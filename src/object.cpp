@@ -673,16 +673,6 @@ static_assert(static_cast<int>(MethodVisibility::Private) == 0
     && static_cast<int>(MethodVisibility::Protected) == 1
     && static_cast<int>(MethodVisibility::Public) == 2);
 
-extern "C" Rust::Status nat_rust_lookup_send_method(Env *env, ModuleObject *scope, SymbolObject *name, MethodVisibility *visibility, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&]() -> uint64_t {
-        assert(scope);
-        auto info = scope->find_method(env, name);
-        *visibility = info.visibility();
-        return info.is_defined() ? reinterpret_cast<uintptr_t>(info.method()) : 0;
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_resolve_send_method(Env *, uint64_t, SymbolObject *, MethodVisibility, const uint64_t *caller, std::exception_ptr *, uint64_t *) noexcept;
 
 Method *Object::find_method(Env *env, SymbolObject *method_name, MethodVisibility visibility_at_least, Optional<Value> sent_from) const {

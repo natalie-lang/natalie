@@ -12,7 +12,7 @@ use core::ptr::null_mut;
 #[repr(C)]
 pub(crate) struct TableMethod {
     pub(crate) method: *mut c_void,
-    visibility: u32,
+    pub(crate) visibility: u32,
 }
 
 pub(crate) type MethodTable = SymbolTable<TableMethod>;

@@ -73,10 +73,6 @@ impl Value {
 }
 
 extern "C" {
-    fn nat_rust_lookup_send_method(
-        env: *mut c_void, scope: *mut c_void, name: *mut c_void, visibility: *mut c_int,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_intern_method_name(
         name: *const c_char, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -791,4 +787,17 @@ unsafe fn nat_rust_dig_take_key(_env: *mut c_void, args: *mut c_void, has_more: 
     let remaining = unsafe { crate::args::nat_rust_argument_window(args, &mut start, &mut has_keywords) };
     unsafe { has_more.write(remaining != 0) };
     key
+}
+
+// The method `name` resolves to from `scope` (null when undefined), and its
+// visibility.
+unsafe fn nat_rust_lookup_send_method(
+    _env: *mut c_void, scope: *mut c_void, name: *mut c_void, visibility: *mut c_int, _native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let (method, found_visibility) = crate::module_object::find_method(scope, name).unwrap_or((core::ptr::null_mut(), 0));
+    unsafe {
+        visibility.write(found_visibility as c_int);
+        payload.write(method as u64);
+    }
+    Status::Ok
 }
