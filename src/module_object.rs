@@ -137,40 +137,80 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_module_owner(
     unsafe { nat_rust_visit_cell(visitor, (*identity).owner, native_exception, payload) }
 }
 
+/// A module's constant path, such as "A::B". For inspect, anonymous parts
+/// read "#<Class:0x...>" or "#<Module:0x...>". None when `inspect` is false
+/// and the module has no name or is a singleton class.
+pub(crate) fn module_name(module: *mut c_void, inspect: bool, native_exception: *mut c_void) -> RubyResult<Option<Value>> {
+    let _lock = crate::gc::GcLock::new();
+    let identity = unsafe { module_identity(module) }.cast::<ModuleIdentity>();
+    if !inspect && (unsafe { (*identity).name.is_null() } || unsafe { nat_rust_cvar_singleton_scope(module) }) {
+        return Ok(None);
+    }
+    let result = crate::string_object::string_from_bytes(ptr::null(), 0, crate::string_object::utf8_encoding(), native_exception)?;
+    let object = unsafe { (*crate::global_env::global_env_data()).classes[9] };
+    append_module_path(result, module, object, native_exception)?;
+    Ok(Some(result))
+}
+
+fn append_module_path(result: Value, module: *mut c_void, object: *mut c_void, native_exception: *mut c_void) -> RubyResult<()> {
+    let string = result.to_bits() as *mut c_void;
+    let identity = unsafe { module_identity(module) }.cast::<ModuleIdentity>();
+    let (name, length, owner) = unsafe { ((*identity).name, (*identity).length, (*identity).owner) };
+    if !name.is_null() {
+        if !owner.is_null() && owner != object {
+            append_module_path(result, owner, object, native_exception)?;
+            crate::string_object::append_bytes(string, b"::".as_ptr(), 2, native_exception)?;
+        }
+        return crate::string_object::append_bytes(string, name, length, native_exception);
+    }
+    let value = Value::from_bits(module as u64);
+    if unsafe { crate::object::nat_rust_value_type(value) } == crate::object::CLASS {
+        crate::string_object::append_bytes(string, b"#<Class:".as_ptr(), 8, native_exception)?;
+    } else {
+        crate::string_object::append_bytes(string, b"#<".as_ptr(), 2, native_exception)?;
+        append_module_path(result, crate::object::real_class(value).to_bits() as *mut c_void, object, native_exception)?;
+        crate::string_object::append_bytes(string, b":".as_ptr(), 1, native_exception)?;
+    }
+    let mut digits = [0u8; 18];
+    let mut start = digits.len();
+    let mut rest = module as u64;
+    loop {
+        start = start.wrapping_sub(1);
+        if let Some(slot) = digits.get_mut(start) {
+            *slot = *b"0123456789abcdef".get((rest & 0xf) as usize).unwrap_or(&b'0');
+        }
+        rest >>= 4;
+        if rest == 0 {
+            break;
+        }
+    }
+    start = start.wrapping_sub(2);
+    if let Some(slot) = digits.get_mut(start) {
+        *slot = b'0';
+    }
+    if let Some(slot) = digits.get_mut(start.wrapping_add(1)) {
+        *slot = b'x';
+    }
+    crate::string_object::append_bytes(string, digits.as_ptr().wrapping_add(start), digits.len().wrapping_sub(start), native_exception)?;
+    crate::string_object::append_bytes(string, b">".as_ptr(), 1, native_exception)
+}
+
 /// # Safety
 ///
-/// The caller holds the GC lock and supplies live modules, a native string
-/// builder and writable outcome slots.
+/// `module` must be a live module and the outcome slots writable.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_format_module_name(
-    mut module: *mut c_void, object: *mut c_void, inspect: bool, result: *mut c_void,
-    native_exception: *mut c_void, payload: *mut u64,
-) -> Status {
-    let outcome = (|| {
-        let first = unsafe { module_identity(module) }.cast::<ModuleIdentity>();
-        if !inspect && (unsafe { (*first).name.is_null() } || unsafe { nat_rust_cvar_singleton_scope(module) }) {
-            return Ok(0);
-        }
-        let mut separator = false;
-        while !module.is_null() {
-            let identity = unsafe { module_identity(module) }.cast::<ModuleIdentity>();
-            let (name, length, owner) = unsafe { ((*identity).name, (*identity).length, (*identity).owner) };
-            let mut detail = 0;
-            let status = unsafe {
-                nat_rust_prepend_module_name(
-                    result, module, name, length, separator, native_exception, &mut detail,
-                )
-            };
-            read_outcome(status, detail)?;
-            if name.is_null() || owner == object {
-                break;
-            }
-            separator = true;
-            module = owner;
-        }
-        Ok(1)
-    })();
-    unsafe { crate::write_outcome(outcome, payload) }
+pub(crate) unsafe extern "C" fn nat_rust_module_inspect_string(module: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = module_name(module.to_bits() as *mut c_void, true, native_exception).map(|name| name.unwrap_or(Value::NIL));
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// `module` must be a live module and the outcome slots writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_module_name_string(module: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = module_name(module.to_bits() as *mut c_void, false, native_exception).map(|name| name.unwrap_or(Value::NIL));
+    unsafe { crate::write_value_outcome(outcome, payload) }
 }
 
 pub(crate) struct ModuleAncestry {
@@ -322,10 +362,6 @@ extern "C" {
     fn malloc(size: usize) -> *mut c_void;
     fn free(address: *mut c_void);
     fn memcpy(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
-    fn nat_rust_prepend_module_name(
-        result: *mut c_void, module: *mut c_void, name: *const u8, length: usize,
-        separator: bool, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_insert_mixin_node(
         receiver: *mut c_void,
         after: *mut c_void,
@@ -1901,8 +1937,6 @@ crate::rust_method::rust_method!(nat_rust_module_include_p, |env, m, args, _, _,
 });
 
 extern "C" {
-    fn nat_rust_module_inspect_string(module: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_module_name_string(module: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
 
 crate::rust_method::rust_method!(nat_rust_module_name, |_, m, _, _, _, ne| {

@@ -716,36 +716,13 @@ ModuleObject *ModuleObject::owner() const {
     return nat_rust_module_owner(module_data()->identity);
 }
 
-extern "C" Rust::Status nat_rust_prepend_module_name(String *result, const ModuleObject *module, const char *name, size_t length, bool separator, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        if (separator)
-            result->prepend("::");
-        if (name)
-            result->prepend(String(name, length));
-        else if (module->type() == Object::Type::Class)
-            result->prepend(String::format("#<Class:{}>", module->pointer_id()));
-        else
-            result->prepend(String::format("#<{}:{}>", module->klass()->inspect_module(), module->pointer_id()));
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_format_module_name(const ModuleObject *, ModuleObject *, bool inspect, String *, std::exception_ptr *, uint64_t *) noexcept;
-
-static Optional<String> format_module_name(const ModuleObject *module, bool inspect) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    String result;
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_format_module_name(module, GlobalEnv::the()->Object(), inspect, &result, &native_exception, &payload);
-    if (Rust::unwrap(status, payload, native_exception) == 0)
-        return {};
-    return result;
-}
+extern "C" Rust::Status nat_rust_module_inspect_string(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 String ModuleObject::inspect_module() const {
-    return format_module_name(this, true).value();
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_module_inspect_string(nat_llvm_pack(const_cast<ModuleObject *>(this)), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_string()->string();
 }
 
 const Rust::MethodTable *ModuleObject::methods_table() const {
@@ -1036,18 +1013,6 @@ void ModuleObject::visit_children(Visitor &visitor) const {
         auto status = nat_rust_trace_cvars(module_data()->class_vars, &visitor, &native_exception, &payload);
         Rust::unwrap(status, payload, native_exception);
     }
-}
-
-extern "C" Rust::Status nat_rust_module_inspect_string(ModuleObject *module, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] { return nat_llvm_pack(StringObject::create(module->inspect_module())); }, native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_module_name_string(ModuleObject *module, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto result = format_module_name(module, false);
-        return nat_llvm_pack(result ? Value(StringObject::create(std::move(result.value()))) : Value::nil());
-    },
-        native_exception, payload);
 }
 
 extern "C" bool nat_rust_module_lookup_method(ModuleObject *module, SymbolObject *name, Method **method, uint32_t *visibility) noexcept {
