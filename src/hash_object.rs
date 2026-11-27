@@ -1594,7 +1594,7 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_compact_in_place(handle: &HashTabl
 }
 
 // The hash and environment must remain live throughout the lookup.
-unsafe fn lookup(
+pub(crate) unsafe fn lookup(
     env: *mut c_void,
     hash: *mut c_void,
     key: Value,

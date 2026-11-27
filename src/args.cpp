@@ -226,80 +226,19 @@ struct KeywordNames {
     size_t optional_len;
 };
 
-enum class KeywordError : uint32_t {
-    None = 0,
-    Missing,
-    Forbidden,
-    Unknown,
-};
-
 static_assert(static_cast<int>(Args::KeywordRestType::None) == 0
     && static_cast<int>(Args::KeywordRestType::Present) == 1
     && static_cast<int>(Args::KeywordRestType::Forbidden) == 2);
 
-struct KeywordCheck {
-    Env *env;
-    HashObject *kwargs;
-    std::vector<Value> invalid;
-};
-
-extern "C" bool nat_rust_keyword_declared(uint64_t, const KeywordNames *) noexcept;
-extern "C" Rust::Status nat_rust_validate_keywords(KeywordCheck *, const KeywordNames *, Args::KeywordRestType, KeywordError *, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_collect_missing_keyword(KeywordCheck *check, SymbolObject *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        if (!check->kwargs || !check->kwargs->has_key(check->env, name))
-            check->invalid.push_back(name);
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_collect_unknown_keywords(KeywordCheck *check, const KeywordNames *names, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        for (auto &pair : *check->kwargs) {
-            if (!nat_rust_keyword_declared(nat_llvm_pack(pair.key()), names))
-                check->invalid.push_back(pair.key());
-        }
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
-extern "C" bool nat_rust_has_invalid_keywords(const KeywordCheck *check) noexcept {
-    return !check->invalid.empty();
-}
-
-extern "C" bool nat_rust_has_keyword_entries(const KeywordCheck *check) noexcept {
-    return check->kwargs && !check->kwargs->is_empty();
-}
+extern "C" Rust::Status nat_rust_check_keyword_args(Env *, uint64_t kwargs, const KeywordNames *, Args::KeywordRestType, std::exception_ptr *, uint64_t *) noexcept;
 
 void Args::check_keyword_args(Env *env, const Vector<SymbolObject *> &required_keywords, const Vector<SymbolObject *> &optional_keywords, KeywordRestType keyword_rest_type) const {
     KeywordNames names { required_keywords.data(), required_keywords.size(), optional_keywords.data(), optional_keywords.size() };
-    KeywordCheck check { env, keyword_hash(), {} };
-    KeywordError diagnostic;
+    auto *kwargs = keyword_hash();
     std::exception_ptr native_exception;
     uint64_t payload = 0;
-    auto status = nat_rust_validate_keywords(&check, &names, keyword_rest_type, &diagnostic, &native_exception, &payload);
+    auto status = nat_rust_check_keyword_args(env, nat_llvm_pack(kwargs ? Value(kwargs) : Value::nil()), &names, keyword_rest_type, &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
-
-    if (diagnostic == KeywordError::None)
-        return;
-    if (diagnostic == KeywordError::Forbidden)
-        env->raise("ArgumentError", "no keywords accepted");
-
-    auto &invalid = check.invalid;
-    const char *kind = diagnostic == KeywordError::Missing ? "missing" : "unknown";
-    if (invalid.size() == 1)
-        env->raise("ArgumentError", "{} keyword: {}", kind, invalid.front().inspected(env));
-
-    auto message = String::format("{} keywords: ", kind);
-    message.append(invalid.front().inspected(env));
-    for (size_t i = 1; i < invalid.size(); ++i) {
-        message.append(", ");
-        message.append(invalid[i].inspected(env));
-    }
-    env->raise("ArgumentError", std::move(message));
 }
 
 String Args::argc_error_suffix(const Vector<String> &keywords) const {
@@ -367,44 +306,13 @@ HashObject *Args::keyword_arg_rest(Env *env, std::initializer_list<SymbolObject 
     return keyword_arg_rest(env, Vector<SymbolObject *>(without));
 }
 
-struct KeywordRestCursor {
-    HashObject::iterator current;
-    HashObject::iterator end;
-};
-
-extern "C" Rust::Status nat_rust_build_keyword_rest(Env *, KeywordRestCursor *, HashObject *result, SymbolObject *const *excluded, size_t excluded_len, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" bool nat_rust_keyword_rest_entry(KeywordRestCursor *cursor, uint64_t *key, uint64_t *value) noexcept {
-    if (cursor->current == cursor->end)
-        return false;
-    *key = nat_llvm_pack(cursor->current->key());
-    *value = nat_llvm_pack(cursor->current->val());
-    return true;
-}
-
-extern "C" void nat_rust_keyword_rest_advance(KeywordRestCursor *cursor) noexcept {
-    ++cursor->current;
-}
-
-extern "C" Rust::Status nat_rust_keyword_rest_insert(Env *env, HashObject *result, uint64_t key, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        result->put(env, nat_llvm_unpack(key), nat_llvm_unpack(value));
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
+extern "C" Rust::Status nat_rust_keyword_rest(Env *, uint64_t kwargs, SymbolObject *const *excluded, size_t excluded_len, std::exception_ptr *, uint64_t *) noexcept;
 
 HashObject *Args::keyword_arg_rest(Env *env, const Vector<SymbolObject *> &without) const {
-    auto hash = keyword_hash();
-    auto result = HashObject::create();
-    if (!hash)
-        return result;
-
-    KeywordRestCursor cursor { hash->begin(), hash->end() };
+    auto *kwargs = keyword_hash();
     std::exception_ptr native_exception;
     uint64_t payload = NIL_VALUE;
-    auto status = nat_rust_build_keyword_rest(env, &cursor, result, without.data(), without.size(), &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    return result;
+    auto status = nat_rust_keyword_rest(env, nat_llvm_pack(kwargs ? Value(kwargs) : Value::nil()), without.data(), without.size(), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_hash();
 }
 }

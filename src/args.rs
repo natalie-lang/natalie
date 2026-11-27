@@ -154,6 +154,10 @@ pub(crate) unsafe extern "C" fn nat_rust_project_block_args(
 }
 
 // Keep these layouts in sync with the keyword bridge in args.cpp.
+extern "C" {
+    fn abort() -> !;
+}
+
 #[repr(C)]
 pub(crate) struct KeywordNames {
     required: *const *mut c_void,
@@ -162,44 +166,6 @@ pub(crate) struct KeywordNames {
     optional_len: usize,
 }
 
-#[repr(u32)]
-pub(crate) enum KeywordError {
-    None = 0,
-    Missing,
-    Forbidden,
-    Unknown,
-}
-
-extern "C" {
-    fn nat_rust_collect_missing_keyword(
-        check: *mut c_void,
-        name: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_collect_unknown_keywords(
-        check: *mut c_void,
-        names: &KeywordNames,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_has_invalid_keywords(check: *const c_void) -> bool;
-    fn nat_rust_has_keyword_entries(check: *const c_void) -> bool;
-    fn nat_rust_keyword_rest_entry(
-        cursor: *mut c_void,
-        key: *mut Value,
-        value: *mut Value,
-    ) -> bool;
-    fn nat_rust_keyword_rest_advance(cursor: *mut c_void);
-    fn nat_rust_keyword_rest_insert(
-        env: *mut c_void,
-        result: *mut c_void,
-        key: Value,
-        value: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-}
 
 unsafe fn keyword_list_contains(key: Value, list: *const *mut c_void, len: usize) -> bool {
     let mut index = 0usize;
@@ -224,82 +190,110 @@ pub(crate) unsafe extern "C" fn nat_rust_keyword_declared(key: Value, names: &Ke
     }
 }
 
-/// # Safety
-///
-/// The cursor, result, environment, and output slots remain live across
-/// insertion. The exclusion list contains live symbol pointers.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_build_keyword_rest(
-    env: *mut c_void,
-    cursor: *mut c_void,
-    result: *mut c_void,
-    excluded: *const *mut c_void,
-    excluded_len: usize,
-    native_exception: *mut c_void,
-    payload: *mut u64,
-) -> Status {
-    let mut key = Value::NIL;
-    let mut value = Value::NIL;
-    while unsafe { nat_rust_keyword_rest_entry(cursor, &mut key, &mut value) } {
-        if !unsafe { keyword_list_contains(key, excluded, excluded_len) } {
-            let status = unsafe {
-                nat_rust_keyword_rest_insert(env, result, key, value, native_exception, payload)
-            };
-            if !matches!(status, Status::Ok) {
-                return status;
-            }
-        }
-        // Insertion can invoke Ruby, so advance after it returns.
-        unsafe { nat_rust_keyword_rest_advance(cursor) };
+// The keys of a keyword Hash, as an Array.
+fn hash_keys(env: *mut c_void, hash: Value, native_exception: *mut c_void) -> RubyResult<crate::array_object::ArrayHandle> {
+    let keys = crate::send_with_arguments(env, hash, c"keys", &[], native_exception)?;
+    match crate::array_object::ArrayHandle::from_value(keys) {
+        Some(keys) => Ok(keys),
+        None => unsafe { abort() },
     }
-    Status::Ok
 }
 
+/// `**rest`: a new Hash of the keyword arguments other than `excluded`.
+///
 /// # Safety
 ///
-/// The check context, name lists, and output slots must remain live during
-/// native hash access. The rest tag is an Args::KeywordRestType.
+/// `kwargs` is nil or a live Hash, and the exclusion list holds live symbols.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_validate_keywords(
-    check: *mut c_void,
-    names: &KeywordNames,
-    rest: core::ffi::c_int,
-    diagnostic: *mut KeywordError,
-    native_exception: *mut c_void,
-    payload: *mut u64,
+pub(crate) unsafe extern "C" fn nat_rust_keyword_rest(
+    env: *mut c_void, kwargs: Value, excluded: *const *mut c_void, excluded_len: usize, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let result = crate::hash_object::create_hash(native_exception)?;
+        if kwargs.is_nil() {
+            return Ok(result);
+        }
+        let keys = hash_keys(env, kwargs, native_exception)?;
+        let mut index = 0;
+        while let Some(key) = keys.get(index) {
+            index = index.wrapping_add(1);
+            if unsafe { keyword_list_contains(key, excluded, excluded_len) } {
+                continue;
+            }
+            if let Some(value) = unsafe { crate::hash_object::lookup(env, kwargs.to_bits() as *mut c_void, key, native_exception) }? {
+                crate::hash_object::store_entry(env, result, key, value, native_exception)?;
+            }
+        }
+        Ok(result)
+    })();
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+/// Checks keyword arguments against the declared names, raising MRI's
+/// ArgumentError for missing, unknown, or forbidden keywords.
+///
+/// # Safety
+///
+/// `kwargs` is nil or a live Hash. The rest tag is an Args::KeywordRestType.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_check_keyword_args(
+    env: *mut c_void, kwargs: Value, names: &KeywordNames, rest: core::ffi::c_int, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     const REST_PRESENT: core::ffi::c_int = 1;
     const REST_FORBIDDEN: core::ffi::c_int = 2;
-
-    let mut index = 0usize;
-    while index < names.required_len {
-        let name = unsafe { names.required.wrapping_add(index).read() };
-        let status = unsafe { nat_rust_collect_missing_keyword(check, name, native_exception, payload) };
-        if !matches!(status, Status::Ok) {
-            return status;
+    use crate::errors::{raise, Part};
+    let outcome = (|| {
+        let (invalid, invalid_array) = crate::array_object::ArrayHandle::create(0, native_exception)?;
+        let push = |value: Value| {
+            let mut detail = 0;
+            let status = unsafe { crate::array_object::nat_rust_collect_array_element(invalid_array, value, native_exception, &mut detail) };
+            read_outcome(status, detail).map(|_| ())
+        };
+        let mut index = 0usize;
+        while index < names.required_len {
+            let name = Value::from_bits(unsafe { names.required.wrapping_add(index).read() } as u64);
+            let present = !kwargs.is_nil() && unsafe { crate::hash_object::lookup(env, kwargs.to_bits() as *mut c_void, name, native_exception) }?.is_some();
+            if !present {
+                push(name)?;
+            }
+            index = index.wrapping_add(1);
         }
-        index = index.wrapping_add(1);
-    }
-
-    let error = if names.required_len != 0 && unsafe { nat_rust_has_invalid_keywords(check) } {
-        KeywordError::Missing
-    } else if rest == REST_PRESENT || !unsafe { nat_rust_has_keyword_entries(check) } {
-        KeywordError::None
-    } else if rest == REST_FORBIDDEN {
-        KeywordError::Forbidden
-    } else {
-        let status = unsafe { nat_rust_collect_unknown_keywords(check, names, native_exception, payload) };
-        if !matches!(status, Status::Ok) {
-            return status;
-        }
-        if unsafe { nat_rust_has_invalid_keywords(check) } {
-            KeywordError::Unknown
+        let kind: &[u8] = if invalid.len() > 0 {
+            b"missing"
         } else {
-            KeywordError::None
+            let has_entries = !kwargs.is_nil() && hash_keys(env, kwargs, native_exception)?.len() > 0;
+            if rest == REST_PRESENT || !has_entries {
+                return Ok(0);
+            }
+            if rest == REST_FORBIDDEN {
+                return raise(env, c"ArgumentError", &[Part::Text(b"no keywords accepted")], native_exception);
+            }
+            let keys = hash_keys(env, kwargs, native_exception)?;
+            let mut index = 0;
+            while let Some(key) = keys.get(index) {
+                if !unsafe { nat_rust_keyword_declared(key, names) } {
+                    push(key)?;
+                }
+                index = index.wrapping_add(1);
+            }
+            if invalid.len() == 0 {
+                return Ok(0);
+            }
+            b"unknown"
+        };
+        let message = crate::errors::message(env, &[Part::Text(kind), Part::Text(if invalid.len() == 1 { b" keyword: " } else { b" keywords: " })], native_exception)?;
+        let mut index = 0;
+        while let Some(name) = invalid.get(index) {
+            if index > 0 {
+                crate::send_with_arguments(env, message, c"<<", &[crate::format_start(c", ", native_exception)?], native_exception)?;
+            }
+            let inspected = crate::send_with_arguments(env, name, c"inspect", &[], native_exception)?;
+            crate::send_with_arguments(env, message, c"<<", &[inspected], native_exception)?;
+            index = index.wrapping_add(1);
         }
-    };
-    unsafe { diagnostic.write(error) };
-    Status::Ok
+        raise(env, c"ArgumentError", &[Part::Display(message)], native_exception)
+    })();
+    unsafe { crate::write_outcome(outcome, payload) }
 }
 
 type FrameCallback = unsafe extern "C" fn(
