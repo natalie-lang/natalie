@@ -432,13 +432,6 @@ fn string_modified<T>(env: *mut c_void, native_exception: *mut c_void) -> RubyRe
 }
 
 extern "C" {
-    fn nat_rust_substitution_without_replacement(
-        env: *mut c_void, string: *mut c_void, pattern: Value, global: bool, inplace: bool,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_coerce_substitution_replacement(
-        env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 enum SubstitutionReplacement {
@@ -634,9 +627,6 @@ extern "C" {
     fn nat_rust_string_line_enumerator(
         env: *mut c_void, string: *mut c_void, separator: Value, supplied: bool, chomp: Value,
         native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_encode_line_separator(
-        env: *mut c_void, separator: Value, encoding: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
 }
 
@@ -2851,9 +2841,6 @@ enum NumericParseError {
 
 extern "C" {
     fn memchr(bytes: *const c_void, byte: c_int, length: usize) -> *const c_void;
-    fn nat_rust_complex_polar(
-        env: *mut c_void, magnitude: Value, angle: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 fn numeric_parse_error(
@@ -4396,14 +4383,6 @@ unsafe extern "C" fn nat_rust_select_string_characters(
 }
 
 extern "C" {
-    fn nat_rust_default_scrub_replacement(
-        encoding: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_check_scrub_replacement(
-        env: *mut c_void, encoding: *mut c_void, replacement: *mut c_void,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_next_scrub_chunk(string: *mut c_void, encoding: *mut c_void, offset: *mut usize) -> bool;
 }
 
 fn check_scrub_replacement(
@@ -6714,6 +6693,99 @@ unsafe fn nat_rust_string_case_is_byte_encoding(encoding: *mut c_void, ascii: bo
             || (nat_rust_encoding_property(number, EncodingProperty::SingleByte) != 0 && crate::encoding::is_ascii_compatible(number));
     }
     number == 1 || number == 2
+}
+
+unsafe fn nat_rust_complex_polar(env: *mut c_void, magnitude: Value, angle: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = crate::top_level_constant(env, c"Complex", native_exception)
+        .and_then(|complex| crate::send_with_arguments(env, complex, c"polar", &[magnitude, angle], native_exception));
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+unsafe fn nat_rust_encode_line_separator(env: *mut c_void, separator: Value, encoding: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = crate::send_with_arguments(env, separator, c"encode", &[Value::from_bits(encoding as u64)], native_exception);
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+// sub and gsub without a replacement or block: gsub returns an enumerator,
+// sub needs its second argument.
+unsafe fn nat_rust_substitution_without_replacement(
+    env: *mut c_void, string: *mut c_void, pattern: Value, global: bool, inplace: bool, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        if !global {
+            return crate::errors::raise(env, c"ArgumentError", &[crate::errors::Part::Text(b"wrong number of arguments (given 1, expected 2)")], native_exception);
+        }
+        let method = crate::value::intern_method_name(if inplace { c"gsub!" } else { c"gsub" }, native_exception)?;
+        crate::send_with_arguments(env, Value::from_bits(string as u64), c"enum_for", &[method, pattern], native_exception)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+// A sub/gsub replacement: a String or Hash as is, else to_hash, else to_str.
+unsafe fn nat_rust_coerce_substitution_replacement(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = (|| {
+        let kind = unsafe { crate::object::nat_rust_value_type(value) };
+        if kind == crate::object::STRING || kind == crate::object::HASH {
+            return Ok(value);
+        }
+        if crate::responds_to(env, value, c"to_hash", native_exception)? {
+            let hash = crate::send_with_arguments(env, value, c"to_hash", &[], native_exception)?;
+            if unsafe { crate::object::nat_rust_value_type(hash) } == crate::object::HASH {
+                return Ok(hash);
+            }
+            if !hash.is_nil() {
+                return raise(
+                    env, c"TypeError",
+                    &[Part::Text(b"can't convert "), Part::ClassOf(value), Part::Text(b" to Hash ("), Part::ClassOf(value), Part::Text(b"#to_hash gives "), Part::ClassOf(hash), Part::Text(b")")],
+                    native_exception,
+                );
+            }
+        }
+        coerce_value(env, value, ValueConversion::String, native_exception)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+// Advances past one character in `encoding`; false when the bytes there
+// aren't a valid character.
+unsafe fn nat_rust_next_scrub_chunk(string: *mut c_void, encoding: *mut c_void, offset: *mut usize) -> bool {
+    extern "C" {
+        fn nat_rust_encoding_next_codepoint(encoding: usize, bytes: *const u8, length: usize, index: *mut usize, size: *mut c_int, codepoint: *mut i64) -> bool;
+    }
+    let (mut size, mut codepoint) = (0, 0);
+    unsafe { nat_rust_encoding_next_codepoint(encoding_number(encoding), string_bytes_address(string), string_length_at(string), offset, &mut size, &mut codepoint) }
+}
+
+// U+FFFD where the encoding has it, else "?".
+unsafe fn nat_rust_default_scrub_replacement(encoding: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::encoding::{nat_rust_encoding_codepoint, CodepointOperation};
+    let number = unsafe { encoding_number(encoding) };
+    let mut bytes = [0u8; 4];
+    let length = if nat_rust_encoding_codepoint(number, CodepointOperation::InRange, 0xFFFD) != 0 {
+        unsafe { crate::encoding::nat_rust_encoding_encode(number, 0xFFFD, bytes.as_mut_ptr()) }
+    } else {
+        bytes[0] = b'?';
+        1
+    };
+    unsafe { write_value_outcome(string_from_bytes(bytes.as_ptr(), length, encoding, native_exception), payload) }
+}
+
+unsafe fn nat_rust_check_scrub_replacement(env: *mut c_void, encoding: *mut c_void, replacement: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = (|| {
+        if !string_is_valid(replacement) {
+            let inspected = crate::send_with_arguments(env, Value::from_bits(replacement as u64), c"inspect", &[], native_exception)?;
+            return raise(env, c"ArgumentError", &[Part::Text(b"replacement must be valid byte sequence '"), Part::Display(inspected), Part::Text(b"'")], native_exception);
+        }
+        let replacement_encoding = unsafe { string_encoding(replacement) };
+        let ascii_only = unsafe { nat_rust_string_ascii_only(replacement) };
+        if replacement_encoding != encoding && !(crate::encoding::is_ascii_compatible(unsafe { encoding_number(encoding) }) && ascii_only) {
+            return incompatible_encodings(env, encoding, replacement_encoding, native_exception);
+        }
+        Ok(0)
+    })();
+    unsafe { write_outcome(outcome, payload) }
 }
 
 fn string_data(string: *mut c_void) -> *mut StringData {

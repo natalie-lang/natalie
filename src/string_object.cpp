@@ -424,32 +424,6 @@ extern "C" Rust::Status nat_rust_scan_pattern(Env *env, uint64_t argument, std::
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_default_scrub_replacement(EncodingObject *encoding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        constexpr nat_int_t replacement = 0xFFFD;
-        if (encoding->in_encoding_codepoint_range(replacement))
-            return nat_llvm_pack(StringObject::create(encoding->encode_codepoint(replacement), encoding));
-        return nat_llvm_pack(StringObject::create("?", encoding));
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_check_scrub_replacement(Env *env, EncodingObject *encoding, StringObject *replacement, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        if (!replacement->valid_encoding())
-            env->raise("ArgumentError", "replacement must be valid byte sequence '{}'", replacement->inspect(env)->string());
-        if (replacement->encoding() != encoding && !(encoding->is_ascii_compatible() && replacement->is_ascii_only()))
-            encoding->raise_compatibility_error(env, replacement->encoding());
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
-extern "C" bool nat_rust_next_scrub_chunk(StringObject *string, EncodingObject *encoding, size_t *offset) noexcept {
-    auto [valid, length, codepoint] = encoding->next_codepoint(string->view(), offset);
-    return valid;
-}
-
 extern "C" Rust::Status nat_rust_string_setbyte(Env *, StringObject *, uint64_t, uint64_t, size_t *, uint8_t *, bool *, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_string_encode_operation(Env *, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
@@ -500,50 +474,11 @@ extern "C" Rust::Status nat_rust_assign_string_slice(Env *, StringObject *, uint
 
 extern "C" Rust::Status nat_rust_substitute_string(Env *, Env *, StringObject *, uint64_t, uint64_t, bool, Block *, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_substitution_without_replacement(Env *env, StringObject *string, uint64_t pattern, bool global, bool inplace, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        if (!global)
-            env->raise("ArgumentError", "wrong number of arguments (given 1, expected 2)");
-        return nat_llvm_pack(string->enum_for(env, inplace ? "gsub!" : "gsub", { nat_llvm_unpack(pattern) }));
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_coerce_substitution_replacement(Env *env, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto value = nat_llvm_unpack(argument);
-        if (value.is_string() || value.is_hash())
-            return argument;
-        auto to_hash = "to_hash"_s;
-        if (value.respond_to(env, to_hash)) {
-            auto hash = value.send(env, to_hash);
-            if (hash.is_hash())
-                return nat_llvm_pack(hash);
-            if (!hash.is_nil())
-                env->raise("TypeError", "can't convert {} to Hash ({}#to_hash gives {})",
-                    value.klass()->inspect_module(), value.klass()->inspect_module(), hash.klass()->inspect_module());
-        }
-        return nat_llvm_pack(value.to_str2(env));
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_string_getbyte(Env *, const StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_string_to_complex(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 // Keep these tags in sync with string_object.rs.
-extern "C" Rust::Status nat_rust_complex_polar(Env *env, uint64_t magnitude, uint64_t angle, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        auto complex = GlobalEnv::the()->Object()->const_get(env, "Complex"_s);
-        Rust::CheckedExit exit;
-        auto result = complex.send(env, "polar"_s, Args { nat_llvm_unpack(magnitude), nat_llvm_unpack(angle) }, nullptr, &exit);
-        *payload = exit.status == Rust::Status::Ok ? nat_llvm_pack(result) : exit.payload;
-        return exit.status;
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_string_to_float(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_parse_string_rational(Env *, const StringObject *, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
@@ -645,13 +580,6 @@ extern "C" Rust::Status nat_rust_string_line_enumerator(Env *env, StringObject *
             args.push(hash);
         }
         return nat_llvm_pack(string->enum_for(env, "each_line", Args(args, do_chomp)));
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_encode_line_separator(Env *env, uint64_t separator, EncodingObject *encoding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(nat_llvm_unpack(separator).as_string()->encode(env, Value(encoding)));
     },
         native_exception, payload);
 }
