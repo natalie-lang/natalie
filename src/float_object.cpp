@@ -36,14 +36,6 @@ void build_float_constants(ClassObject *klass) {
     klass->const_set("RADIX"_s, float_new(std::numeric_limits<double>::radix));
 }
 
-extern "C" Rust::Status nat_rust_float_from_decimal_integer(uint64_t quotient, int precision, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto text = String::format("{}e-{}", nat_llvm_unpack(quotient).integer().to_string(), precision);
-        return nat_llvm_pack(float_new(strtod(text.c_str(), nullptr)));
-    },
-        native_exception, payload);
-}
-
 // Keep these tags in sync with float_object.rs.
 enum class FloatFormat : uint8_t {
     Display,
@@ -63,13 +55,6 @@ Value float_to_s(double number) {
     return format_float(number, FloatFormat::Display);
 }
 
-extern "C" Rust::Status nat_rust_box_shifted_float_integer(int64_t significand, uint32_t shift, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(Integer(BigInt(significand) << shift));
-    },
-        native_exception, payload);
-}
-
 // Keep these tags in sync with float_object.rs.
 extern "C" Rust::Status nat_rust_float_operand_type_error(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
@@ -83,20 +68,6 @@ extern "C" Rust::Status nat_rust_float_operand_type_error(Env *env, uint64_t val
 extern "C" Rust::Status nat_rust_float_argument_pi(std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         return nat_llvm_pack(fetch_nested_const({ "Math"_s, "PI"_s }));
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_compare_float_bignum(double number, uint64_t integer, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&]() -> int64_t {
-        auto whole = std::trunc(number);
-        BigInt integral { whole };
-        auto other = nat_llvm_unpack(integer).integer().to_bigint();
-        if (integral < other)
-            return -1;
-        if (integral > other)
-            return 1;
-        return (number > whole) - (number < whole);
     },
         native_exception, payload);
 }

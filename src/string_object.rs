@@ -2099,8 +2099,6 @@ unsafe extern "C" fn nat_rust_unary_string(
 }
 
 extern "C" {
-    fn nat_rust_box_string_bigint(digits: Value, base: c_int, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_box_string_checksum(high: u64, low: u64, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
 
 fn check_numeric_encoding(env: *mut c_void, string: *mut c_void, native_exception: *mut c_void) -> RubyResult<()> {
@@ -2245,9 +2243,9 @@ fn box_normalized_integer(
         }
         offset = offset.wrapping_add(1);
     }
-    let mut detail = 0;
-    let status = unsafe { nat_rust_box_string_bigint(buffer, base as c_int, native_exception, &mut detail) };
-    read_value_outcome(status, detail)
+    let _ = native_exception;
+    let text = unsafe { string_bytes_address(buffer.to_bits() as *mut c_void) };
+    Ok(crate::bignum::Owned::parse(text.cast(), base as c_int).into_value())
 }
 
 /// # Safety
@@ -2317,9 +2315,8 @@ unsafe extern "C" fn nat_rust_sum_string_bytes(
         if sum <= (i64::MAX as u128 >> 1) {
             return Ok(Value::from_fixnum(sum as i64));
         }
-        let mut detail = 0;
-        let status = unsafe { nat_rust_box_string_checksum((sum >> 64) as u64, sum as u64, native_exception, &mut detail) };
-        read_value_outcome(status, detail)
+        let words = [sum as u32, (sum >> 32) as u32, (sum >> 64) as u32, (sum >> 96) as u32];
+        Ok(crate::bignum::Owned::from_words(words.as_ptr(), words.len(), false).into_value())
     })();
     unsafe { write_value_outcome(outcome, payload) }
 }

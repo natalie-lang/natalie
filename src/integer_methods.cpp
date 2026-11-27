@@ -8,12 +8,6 @@ namespace Natalie {
 
 extern "C" Rust::Status nat_rust_format_integer(Env *, uint64_t, int, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" const uint32_t *nat_rust_bignum_words(uint64_t value, size_t *count, bool *negative) noexcept {
-    auto *bigint = nat_llvm_unpack(value).integer().bigint_pointer();
-    *negative = bigint->is_negative();
-    return bigint->words(*count);
-}
-
 extern "C" Rust::Status nat_rust_integer_text_string(const char *bytes, size_t length, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         return nat_llvm_pack(StringObject::create(String(bytes, length), Encoding::US_ASCII));
@@ -41,41 +35,6 @@ enum class IntegerArithmetic : uint8_t {
 
 extern "C" Rust::Status nat_rust_integer_arithmetic(Env *, uint64_t, uint64_t, IntegerArithmetic, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_integer_arithmetic_native(uint64_t left, uint64_t right, IntegerArithmetic operation, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto lhs = nat_llvm_unpack(left).integer();
-        auto rhs = nat_llvm_unpack(right).integer();
-        switch (operation) {
-        case IntegerArithmetic::Add:
-            return nat_llvm_pack(lhs + rhs);
-        case IntegerArithmetic::Subtract:
-            return nat_llvm_pack(lhs - rhs);
-        case IntegerArithmetic::Multiply:
-            return nat_llvm_pack(lhs * rhs);
-        default:
-            NAT_UNREACHABLE();
-        }
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_integer_truncated_divmod(uint64_t left, uint64_t right, uint64_t *quotient, uint64_t *remainder, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto lhs = nat_llvm_unpack(left).integer();
-        auto rhs = nat_llvm_unpack(right).integer();
-        BigInt raw_quotient;
-        BigInt raw_remainder;
-        BigInt::div_mod(raw_quotient, raw_remainder, lhs.to_bigint(), rhs.to_bigint());
-        bool remainder_nonzero = raw_remainder != 0ll;
-        if (quotient)
-            *quotient = nat_llvm_pack(Integer(std::move(raw_quotient)));
-        if (remainder)
-            *remainder = nat_llvm_pack(Integer(std::move(raw_remainder)));
-        return remainder_nonzero;
-    },
-        native_exception, payload);
-}
-
 Value IntegerMethods::sub(Env *env, Integer self, Value other) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
@@ -88,10 +47,6 @@ Value IntegerMethods::div(Env *env, Integer self, Value other) {
     uint64_t payload = 0;
     auto status = nat_rust_integer_arithmetic(env, nat_llvm_pack(self), nat_llvm_pack(other), IntegerArithmetic::Divide, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-extern "C" bool nat_rust_bignum_magnitude_bit(uint64_t exponent, uint32_t index) noexcept {
-    return nat_llvm_unpack(exponent).integer().bigint_pointer()->get_bit(index);
 }
 
 extern "C" Rust::Status nat_rust_integer_comparison_error(Env *env, uint64_t right, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -113,23 +68,6 @@ enum class IntegerIteration : uint8_t {
 };
 
 extern "C" Rust::Status nat_rust_integer_iteration_size(Env *, uint64_t, uint64_t, IntegerIteration, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" int32_t nat_rust_compare_integers(uint64_t left, uint64_t right) noexcept {
-    auto lhs = nat_llvm_unpack(left).integer();
-    auto rhs = nat_llvm_unpack(right).integer();
-    return (lhs > rhs) - (lhs < rhs);
-}
-
-extern "C" Rust::Status nat_rust_offset_iteration_integer(uint64_t value, int32_t offset, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] { return nat_llvm_pack(nat_llvm_unpack(value).integer() + Integer(offset)); }, native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_count_iteration_integers(uint64_t low, uint64_t high, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(nat_llvm_unpack(high).integer() - nat_llvm_unpack(low).integer() + Integer(1));
-    },
-        native_exception, payload);
-}
 
 extern "C" Rust::Status nat_rust_integer_iteration_past_endpoint(Env *env, uint64_t current, uint64_t endpoint, bool descending, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&]() -> uint64_t {
@@ -177,13 +115,6 @@ extern "C" Rust::Status nat_rust_integer_iteration_enumerator(Env *env, uint64_t
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_integer_from_words(const uint32_t *words, int count, bool negative, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(Integer(BigInt(words, count, negative)));
-    },
-        native_exception, payload);
-}
-
 [[noreturn]] static void raise_integer_coercion_error(Env *env, Value value) {
     if (value.is_nil() || value.is_true() || value.is_false() || value.is_symbol() || value.is_float())
         env->raise("TypeError", "{} can't be coerced into Integer", value.inspected(env));
@@ -206,14 +137,6 @@ extern "C" Rust::Status nat_rust_integer_bitwise_delegate(Env *env, uint64_t lef
         return nat_llvm_pack(lhs.send(env, symbol, { nat_llvm_unpack(right) }));
     },
         native_exception, payload);
-}
-
-extern "C" uint32_t nat_rust_integer_magnitude_bits(uint64_t number, bool *negative_power_of_two) noexcept {
-    auto *bigint = nat_llvm_unpack(number).integer().bigint_pointer();
-    auto width = bigint->bitlength();
-    if (negative_power_of_two)
-        *negative_power_of_two = bigint->is_negative() && bigint->count_trailing_zeros() == width - 1;
-    return static_cast<uint32_t>(width);
 }
 
 // Keep these tags in sync with integer_methods.rs.

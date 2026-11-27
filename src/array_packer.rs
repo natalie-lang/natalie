@@ -226,7 +226,6 @@ pub(crate) unsafe fn nat_rust_unknown_pack_directive(
 }
 
 extern "C" {
-    fn nat_rust_bignum_words(value: Value, count: *mut usize, negative: *mut bool) -> *const u32;
     fn nat_rust_collect_array_element(array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
 
@@ -487,7 +486,7 @@ fn low_bits(value: Value) -> u64 {
     }
     let mut count = 0;
     let mut negative = false;
-    let words = unsafe { nat_rust_bignum_words(value, &mut count, &mut negative) };
+    let words = unsafe { crate::bignum::nat_rust_bignum_words(value, &mut count, &mut negative) };
     let word = |index: usize| if index < count { (unsafe { words.wrapping_add(index).read() }) as u64 } else { 0 };
     let magnitude = word(0) | word(1) << 32;
     if negative { magnitude.wrapping_neg() } else { magnitude }
@@ -499,7 +498,7 @@ fn is_negative(value: Value) -> bool {
     }
     let mut count = 0;
     let mut negative = false;
-    unsafe { nat_rust_bignum_words(value, &mut count, &mut negative) };
+    unsafe { crate::bignum::nat_rust_bignum_words(value, &mut count, &mut negative) };
     negative
 }
 
@@ -523,7 +522,7 @@ fn push_ber(output: &mut Bytes, value: Value) {
     } else {
         let mut length = 0;
         let mut negative = false;
-        words = unsafe { nat_rust_bignum_words(value, &mut length, &mut negative) };
+        words = unsafe { crate::bignum::nat_rust_bignum_words(value, &mut length, &mut negative) };
         count = length;
     }
     let total_bits = count.wrapping_mul(32);

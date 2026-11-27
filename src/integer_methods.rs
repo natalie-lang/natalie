@@ -30,9 +30,6 @@ extern "C" {
     fn floor(value: f64) -> f64;
     fn ceil(value: f64) -> f64;
     fn abort() -> !;
-    fn nat_rust_compare_integers(left: Value, right: Value) -> i32;
-    fn nat_rust_offset_iteration_integer(value: Value, offset: i32, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_count_iteration_integers(low: Value, high: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_integer_iteration_past_endpoint(
         env: *mut c_void, current: Value, endpoint: Value, descending: bool, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -96,7 +93,7 @@ pub(crate) fn compare_integers(left: Value, right: Value) -> Ordering {
     if let (Some(left), Some(right)) = (left.as_fixnum(), right.as_fixnum()) {
         return left.cmp(&right);
     }
-    unsafe { nat_rust_compare_integers(left, right) }.cmp(&0)
+    crate::bignum::compare(left, right).cmp(&0)
 }
 
 fn step_integer(current: Value, offset: i32, native_exception: *mut c_void) -> RubyResult<Value> {
@@ -106,9 +103,8 @@ fn step_integer(current: Value, offset: i32, native_exception: *mut c_void) -> R
             return Ok(Value::from_fixnum(next));
         }
     }
-    let mut detail = 0;
-    let status = unsafe { nat_rust_offset_iteration_integer(current, offset, native_exception, &mut detail) };
-    read_value_outcome(status, detail)
+    let _ = native_exception;
+    Ok(crate::bignum::arithmetic(current, Value::from_fixnum(i64::from(offset)), crate::bignum::Arithmetic::Add))
 }
 
 fn past_dynamic(
@@ -187,9 +183,8 @@ fn iteration_size(
                     return Ok(Value::from_fixnum(size as i64));
                 }
             }
-            let mut detail = 0;
-            let status = unsafe { nat_rust_count_iteration_integers(low, high, native_exception, &mut detail) };
-            read_value_outcome(status, detail)
+            let span = crate::bignum::arithmetic(high, low, crate::bignum::Arithmetic::Subtract);
+            Ok(crate::bignum::arithmetic(span, Value::from_fixnum(1), crate::bignum::Arithmetic::Add))
         },
         Endpoint::Unbounded => box_float(f64::INFINITY, native_exception),
         Endpoint::Empty => Ok(Value::from_fixnum(0)),
@@ -266,9 +261,6 @@ enum IntegerBits {
 
 
 extern "C" {
-    fn nat_rust_integer_from_words(
-        words: *const u32, count: c_int, negative: bool, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_integer_coercion_error(
         env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -276,7 +268,6 @@ extern "C" {
         env: *mut c_void, left: Value, right: Value, method: *const c_char, original: Value,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_integer_magnitude_bits(number: Value, negative_power_of_two: *mut bool) -> u32;
 }
 
 pub(crate) fn is_integer(value: Value) -> bool {
@@ -297,7 +288,7 @@ impl BitWords {
         }
         let mut count = 0;
         let mut negative = false;
-        let words = unsafe { nat_rust_bignum_words(number, &mut count, &mut negative) };
+        let words = unsafe { crate::bignum::nat_rust_bignum_words(number, &mut count, &mut negative) };
         Self::Magnitude { words, count, negative, borrow: negative }
     }
 
@@ -476,7 +467,10 @@ impl IntegerBits {
         }
         let mut negative_power_of_two = false;
         let correction = if matches!(self, Self::Length) { &mut negative_power_of_two } else { core::ptr::null_mut() };
-        let width = unsafe { nat_rust_integer_magnitude_bits(value, correction) };
+        let (width, power_of_two) = crate::bignum::magnitude_bits(value);
+        if !correction.is_null() {
+            unsafe { correction.write(power_of_two) };
+        }
         let width = if matches!(self, Self::Size) { u64::from(width).wrapping_add(7) / 8 } else { u64::from(width).wrapping_sub(u64::from(negative_power_of_two)) };
         Value::from_fixnum(width as i64)
     }
@@ -504,9 +498,8 @@ fn allocate_integer_words(env: *mut c_void, capacity: usize, native_exception: *
 }
 
 fn box_integer_words(words: *const u32, count: c_int, negative: bool, native_exception: *mut c_void) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_integer_from_words(words, count, negative, native_exception, &mut detail) };
-    read_value_outcome(status, detail)
+    let _ = native_exception;
+    Ok(crate::bignum::Owned::from_words(words, count as usize, negative).into_value())
 }
 
 pub fn box_integer_magnitude(magnitude: u64, negative: bool, native_exception: *mut c_void) -> RubyResult<Value> {
@@ -534,7 +527,7 @@ fn shift_integer_words(
     } else {
         let mut count = 0;
         let mut negative = false;
-        let words = unsafe { nat_rust_bignum_words(value, &mut count, &mut negative) };
+        let words = unsafe { crate::bignum::nat_rust_bignum_words(value, &mut count, &mut negative) };
         (words, count, negative)
     };
 
@@ -727,12 +720,6 @@ pub(crate) enum IntegerArithmetic {
 }
 
 extern "C" {
-    fn nat_rust_integer_arithmetic_native(
-        left: Value, right: Value, operation: IntegerArithmetic, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_integer_truncated_divmod(
-        left: Value, right: Value, quotient: *mut Value, remainder: *mut Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 pub(crate) fn truncated_division(
@@ -752,16 +739,15 @@ pub(crate) fn truncated_division(
 
     let mut quotient = Value::NIL;
     let mut remainder = Value::NIL;
-    let mut detail = 0;
-    let status = unsafe {
-        nat_rust_integer_truncated_divmod(
-            left, right,
-            if want_quotient { &mut quotient } else { null_mut() },
-            if want_remainder { &mut remainder } else { null_mut() },
-            native_exception, &mut detail,
-        )
-    };
-    Ok((quotient, remainder, read_outcome(status, detail)? != 0))
+    let _ = native_exception;
+    let (whole, rest) = crate::bignum::truncated_divmod(left, right);
+    if want_quotient {
+        quotient = whole;
+    }
+    if want_remainder {
+        remainder = rest;
+    }
+    Ok((quotient, remainder, rest.as_fixnum() != Some(0)))
 }
 
 impl IntegerArithmetic {
@@ -795,9 +781,14 @@ impl IntegerArithmetic {
             return Ok(Value::from_fixnum(0));
         }
 
-        let mut detail = 0;
-        let status = unsafe { nat_rust_integer_arithmetic_native(left, right, self, native_exception, &mut detail) };
-        read_value_outcome(status, detail)
+        let _ = native_exception;
+        let operation = match self {
+            Self::Add => crate::bignum::Arithmetic::Add,
+            Self::Subtract => crate::bignum::Arithmetic::Subtract,
+            Self::Multiply => crate::bignum::Arithmetic::Multiply,
+            _ => unsafe { abort() },
+        };
+        Ok(crate::bignum::arithmetic(left, right, operation))
     }
 
     fn float_result(self, env: *mut c_void, left: Value, right: f64, native_exception: *mut c_void) -> RubyResult<Value> {
@@ -955,7 +946,6 @@ unsafe extern "C" fn nat_rust_compare_integer(
 }
 
 extern "C" {
-    fn nat_rust_bignum_magnitude_bit(exponent: Value, index: u32) -> bool;
 }
 
 pub fn integer_error<T>(
@@ -992,7 +982,7 @@ pub(crate) fn magnitude_bits(value: Value) -> u32 {
     if let Some(number) = value.as_fixnum() {
         return 64u32.wrapping_sub(number.unsigned_abs().leading_zeros());
     }
-    unsafe { nat_rust_integer_magnitude_bits(value, null_mut()) }
+    crate::bignum::magnitude_bits(value).0
 }
 
 pub(crate) fn magnitude_bit(value: Value, index: u32) -> bool {
@@ -1003,7 +993,7 @@ fn exponent_bit(exponent: Value, index: u32) -> bool {
     if let Some(number) = exponent.as_fixnum() {
         return BINARY_SCALES.get(index as usize).is_some_and(|mask| number as u64 & mask != 0);
     }
-    unsafe { nat_rust_bignum_magnitude_bit(exponent, index) }
+    crate::bignum::magnitude_bit(exponent, index)
 }
 
 fn power_decimal_width(env: *mut c_void, base: Value, native_exception: *mut c_void) -> RubyResult<u64> {
@@ -1292,7 +1282,6 @@ extern "C" {
     fn malloc(length: usize) -> *mut c_void;
     fn free(pointer: *mut c_void);
     fn memcpy(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
-    fn nat_rust_bignum_words(value: Value, count: *mut usize, negative: *mut bool) -> *const u32;
     fn nat_rust_integer_text_string(
         bytes: *const u8, length: usize, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -1408,7 +1397,7 @@ pub(crate) fn with_integer_text<T>(
 
     let mut count = 0;
     let mut negative = false;
-    let words = unsafe { nat_rust_bignum_words(number, &mut count, &mut negative) };
+    let words = unsafe { crate::bignum::nat_rust_bignum_words(number, &mut count, &mut negative) };
     if count == 0 {
         return finish(c"0".as_ptr().cast(), 1);
     }
@@ -1481,7 +1470,7 @@ pub(crate) fn integer_float(number: Value) -> Option<f64> {
 
     let mut count = 0;
     let mut negative = false;
-    let words = unsafe { nat_rust_bignum_words(number, &mut count, &mut negative) };
+    let words = unsafe { crate::bignum::nat_rust_bignum_words(number, &mut count, &mut negative) };
     Some(unsafe { nat_rust_integer_words_to_double(words, count, negative) })
 }
 
@@ -1576,7 +1565,7 @@ fn integer_bit_at(number: Value, offset: Value) -> Value {
     } else {
         let mut count = 0;
         let mut negative = false;
-        let words = unsafe { nat_rust_bignum_words(number, &mut count, &mut negative) };
+        let words = unsafe { crate::bignum::nat_rust_bignum_words(number, &mut count, &mut negative) };
         let index = offset / 32;
         if index >= count {
             negative
@@ -1674,7 +1663,7 @@ fn beginless_slice(
         // An integer's sign does not change the number of low zero bits.
         let mut count = 0;
         let mut negative = false;
-        let words = unsafe { nat_rust_bignum_words(number, &mut count, &mut negative) };
+        let words = unsafe { crate::bignum::nat_rust_bignum_words(number, &mut count, &mut negative) };
         let mut index = 0usize;
         while index < count {
             let word = unsafe { words.add(index).read() };

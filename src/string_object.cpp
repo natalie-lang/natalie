@@ -314,10 +314,6 @@ extern "C" Rust::Status nat_rust_force_string_encoding(Env *, StringObject *, ui
 
 extern "C" Rust::Status nat_rust_parse_string_integer(Env *, const StringObject *, int, int, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_box_string_bigint(const StringObject *digits, int base, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] { return nat_llvm_pack(Integer(BigInt(digits->c_str(), base))); }, native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_slice_string(Env *, StringObject *, uint64_t, uint64_t, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
 
 /**
@@ -611,10 +607,6 @@ static Value delete_string_affix(Env *env, StringObject *string, Value affix, bo
 extern "C" Rust::Status nat_rust_partition_string(Env *, Env *, StringObject *, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_sum_string_bytes(Env *, const StringObject *, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_box_string_checksum(uint64_t high, uint64_t low, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] { return nat_llvm_pack(Integer((BigInt(high) << 64) + BigInt(low))); }, native_exception, payload);
-}
 
 Value StringObject::try_convert(Env *env, Value value) {
     std::exception_ptr native_exception;

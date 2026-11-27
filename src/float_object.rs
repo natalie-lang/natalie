@@ -1,4 +1,4 @@
-use crate::{box_complex, box_rational, coerce_operands, integer_methods::{integer_float, round_decimal_fraction, DecimalRounding, BINARY_SCALES}, send_operation, array_object::array_pair, nat_rust_string_create, read_outcome, read_value_outcome, write_value_outcome, zero_division, NumericComparison, RubyResult, Status, Value};
+use crate::{box_complex, box_rational, coerce_operands, integer_methods::{integer_float, round_decimal_fraction, DecimalRounding, BINARY_SCALES}, send_operation, array_object::array_pair, nat_rust_string_create, read_value_outcome, write_value_outcome, zero_division, NumericComparison, RubyResult, Status, Value};
 use core::cmp::Ordering;
 use core::ffi::{c_char, c_int, c_void, CStr};
 use core::ptr::null_mut;
@@ -303,9 +303,6 @@ unsafe extern "C" fn nat_rust_float_arithmetic(
 }
 
 extern "C" {
-    fn nat_rust_compare_float_bignum(
-        number: f64, integer: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_call_infinite_predicate(
         env: *mut c_void, receiver: Value, found: *mut bool, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -343,10 +340,8 @@ pub(crate) fn compare_float_and_integer(left: f64, right: Value, native_exceptio
     if !left.is_finite() {
         return Ok(left.partial_cmp(&0.0));
     }
-    let mut detail = 0;
-    let status = unsafe { nat_rust_compare_float_bignum(left, right, native_exception, &mut detail) };
-    let order = (read_outcome(status, detail)? as i64).cmp(&0);
-    Ok(Some(order))
+    let _ = native_exception;
+    Ok(Some(crate::bignum::compare_float(left, right).cmp(&0)))
 }
 
 fn compare_float(
@@ -527,9 +522,6 @@ unsafe extern "C" fn nat_rust_float_to_integer(
 }
 
 extern "C" {
-    fn nat_rust_box_shifted_float_integer(
-        significand: i64, shift: u32, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 // The exact value is significand * 2^exponent. When the exponent is
@@ -586,9 +578,8 @@ fn box_shifted_integer(significand: i64, shift: u32, native_exception: *mut c_vo
             return Ok(Value::from_fixnum(value as i64));
         }
     }
-    let mut detail = 0;
-    let status = unsafe { nat_rust_box_shifted_float_integer(significand, shift, native_exception, &mut detail) };
-    read_value_outcome(status, detail)
+    let _ = native_exception;
+    Ok(crate::bignum::Owned::from_i64(significand).shifted_left(u64::from(shift)).into_value())
 }
 
 pub(crate) fn float_to_rational(env: *mut c_void, number: f64, native_exception: *mut c_void) -> RubyResult<Value> {
@@ -783,9 +774,6 @@ extern "C" {
     fn floor(number: f64) -> f64;
     fn ceil(number: f64) -> f64;
     fn frexp(number: f64, exponent: *mut c_int) -> f64;
-    fn nat_rust_float_from_decimal_integer(
-        coefficient: Value, precision: c_int, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 impl DecimalRounding {
@@ -838,9 +826,7 @@ impl DecimalRounding {
         if precision < 0 {
             return Ok(coefficient);
         }
-        let mut detail = 0;
-        let status = unsafe { nat_rust_float_from_decimal_integer(coefficient, precision, native_exception, &mut detail) };
-        read_value_outcome(status, detail)
+        box_float(crate::bignum::decimal_float(coefficient, precision as u32), native_exception)
     }
 }
 
