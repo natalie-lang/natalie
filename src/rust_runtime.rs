@@ -173,7 +173,7 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_yield(
+    pub(crate) fn nat_rust_yield(
         env: *mut c_void,
         block: *mut c_void,
         start: usize,

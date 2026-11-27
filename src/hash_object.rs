@@ -1,6 +1,7 @@
 use crate::args::nat_rust_argument_value;
 use crate::array_object::{array_pair, fetch_values, store_value, ArrayHandle};
 use crate::value::identity_hash;
+use crate::send_with_arguments;
 use crate::{
     append_hash, box_hash, elements_equal, hash_as_i64, nat_rust_string_append_parts, nat_rust_string_create, nat_rust_visit_cell, nat_rust_visit_value,
     read_outcome, read_value_outcome, value_hash, with_comparison, with_hashing, with_inspection, write_outcome,
@@ -491,31 +492,10 @@ impl Drop for HashIteration {
 }
 
 extern "C" {
-    fn nat_rust_hash_render_inspection(
-        env: *mut c_void,
-        item: Value,
-        key: bool,
-        label: *mut bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_hash_enumerator(
         env: *mut c_void,
         hash: *mut c_void,
         name: *const c_char,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_hash_to_h_without_block(
-        env: *mut c_void,
-        source: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_hash_redundant_component(
-        env: *mut c_void,
-        owner: *mut c_void,
-        item: Value,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -730,10 +710,7 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_inspect(
             let _iteration = HashIteration::enter(handle.depth);
             walk_entries(handle, |entry| {
                 let mut label = false;
-                let status = nat_rust_hash_render_inspection(
-                    env, (*entry).key, true, &mut label, native_exception, &mut payload,
-                );
-                let key = read_value_outcome(status, payload)?;
+                let key = render_inspection(env, (*entry).key, true, &mut label, native_exception)?;
                 let prefix = if first { core::ptr::null() } else { c", ".as_ptr() };
                 let separator = if label { c": " } else { c" => " };
                 let status = nat_rust_string_append_parts(
@@ -742,10 +719,7 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_inspect(
                 read_outcome(status, payload)?;
                 first = false;
 
-                let status = nat_rust_hash_render_inspection(
-                    env, (*entry).value, false, &mut label, native_exception, &mut payload,
-                );
-                let value = read_value_outcome(status, payload)?;
+                let value = render_inspection(env, (*entry).value, false, &mut label, native_exception)?;
                 let status = nat_rust_string_append_parts(
                     output, core::ptr::null(), value, core::ptr::null(), native_exception, &mut payload,
                 );
@@ -938,11 +912,7 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_digest(
                 return Ok(Value::NIL);
             }
             let component = |item| {
-                let mut payload = 0;
-                let status = nat_rust_hash_redundant_component(
-                    env, handle.owner, item, native_exception, &mut payload,
-                );
-                if read_outcome(status, payload)? != 0 {
+                if send_with_arguments(env, Value::from_bits(handle.owner as u64), c"eql?", &[item], native_exception)?.is_truthy() {
                     return Ok(None);
                 }
                 let value = value_hash(env, item, native_exception)?;
@@ -1056,7 +1026,7 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_to_h(
     payload: *mut u64,
 ) -> Status {
     if block.is_null() {
-        return unsafe { nat_rust_hash_to_h_without_block(env, source, native_exception, payload) };
+        return unsafe { write_value_outcome(to_h_without_block(env, source, native_exception), payload) };
     }
 
     let mut block = unsafe { Block::new(env, block, native_exception) };
@@ -1209,30 +1179,6 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_trace_default(
     unsafe { write_outcome(result, payload) }
 }
 
-extern "C" {
-    fn nat_rust_hash_fetch_error(
-        env: *mut c_void,
-        hash: *mut c_void,
-        key: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_hash_send_default(
-        env: *mut c_void,
-        hash: *mut c_void,
-        key: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_hash_call_default_proc(
-        env: *mut c_void,
-        hash: *mut c_void,
-        proc: Value,
-        key: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-}
 
 /// # Safety
 ///
@@ -1692,11 +1638,7 @@ unsafe fn fetch(
         return Ok(value);
     }
 
-    let mut payload = 0;
-    let status = unsafe {
-        nat_rust_hash_fetch_error(block.env, hash, key, block.native_exception, &mut payload)
-    };
-    read_value_outcome(status, payload)
+    key_error(block.env, hash, key, block.native_exception)
 }
 
 /// # Safety
@@ -1716,11 +1658,7 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_ref(
             return Ok(value);
         }
 
-        let mut payload = 0;
-        let status = unsafe {
-            nat_rust_hash_send_default(env, hash, key, native_exception, &mut payload)
-        };
-        read_value_outcome(status, payload)
+        send_with_arguments(env, Value::from_bits(hash as u64), c"default", &[key], native_exception)
     })();
     unsafe { write_value_outcome(result, payload) }
 }
@@ -1743,13 +1681,7 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_get_default(
     let result = if defaults.proc.is_nil() {
         Ok(defaults.value)
     } else if let Some(&key) = unsafe { key.as_ref() } {
-        let mut payload = 0;
-        let status = unsafe {
-            nat_rust_hash_call_default_proc(
-                env, hash, defaults.proc, key, native_exception, &mut payload,
-            )
-        };
-        read_value_outcome(status, payload)
+        crate::proc_object::call_proc_values(env, defaults.proc, &[Value::from_bits(hash as u64), key], native_exception)
     } else {
         Ok(Value::NIL)
     };
@@ -2348,4 +2280,60 @@ unsafe fn hash_invalid_pair_size(env: *mut c_void, size: usize, native_exception
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"ArgumentError", &[Part::Text(b"invalid number of elements ("), Part::Integer(size as i64), Part::Text(b" for 1..2)")], native_exception);
     unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+// How Hash#inspect shows a key or value. Symbol keys become labels
+// (`key: value`), quoted when the name needs it.
+fn render_inspection(env: *mut c_void, item: Value, key: bool, label: &mut bool, native_exception: *mut c_void) -> RubyResult<Value> {
+    *label = key && unsafe { crate::object::nat_rust_value_type(item) } == crate::object::SYMBOL;
+    if *label {
+        let inspected = send_with_arguments(env, item, c"inspect", &[], native_exception)?;
+        let pointer = inspected.to_bits() as *mut c_void;
+        let length = unsafe { crate::string_object::string_length_at(pointer) };
+        if length > 1 && unsafe { crate::string_object::string_bytes_address(pointer).add(1).read() } == b'"' {
+            return crate::string_object::copy_string_span(pointer, 1, length.wrapping_sub(1), native_exception);
+        }
+        return send_with_arguments(env, item, c"to_s", &[], native_exception);
+    }
+    let mut rendered = send_with_arguments(env, item, c"inspect", &[], native_exception)?;
+    if unsafe { crate::object::is_string(rendered) } {
+        return Ok(rendered);
+    }
+    rendered = if crate::responds_to(env, rendered, c"to_s", native_exception)? {
+        send_with_arguments(env, rendered, c"to_s", &[], native_exception)?
+    } else {
+        crate::format_start(c"?", native_exception)?
+    };
+    if !unsafe { crate::object::is_string(rendered) } {
+        rendered = crate::kernel_module::default_inspect(env, rendered, native_exception)?;
+    }
+    Ok(rendered)
+}
+
+// Hash#to_h without a block: the receiver, or a plain Hash copy of a
+// subclass instance.
+fn to_h_without_block(env: *mut c_void, source: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
+    let source = Value::from_bits(source as u64);
+    let base = Value::from_bits(unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Hash) } as u64);
+    if crate::object::real_class(source).to_bits() == base.to_bits() {
+        return Ok(source);
+    }
+    let copy = crate::object::copy_cell(env, source, native_exception)?;
+    crate::object::set_class(copy, base);
+    Ok(copy)
+}
+
+fn key_error(env: *mut c_void, hash: *mut c_void, key: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    let message = crate::format_start(c"key not found: ", native_exception)?;
+    let inspected = send_with_arguments(env, key, c"inspect", &[], native_exception)?;
+    send_with_arguments(env, message, c"<<", &[inspected], native_exception)?;
+    let options = create_hash(native_exception)?;
+    store_entry(env, options, crate::value::intern_method_name(c"receiver", native_exception)?, Value::from_bits(hash as u64), native_exception)?;
+    store_entry(env, options, crate::value::intern_method_name(c"key", native_exception)?, key, native_exception)?;
+    let arguments = [message, options];
+    let source = crate::args::ArgsSource::tagged(&arguments);
+    let frame = unsafe { crate::args::Args::push(&source, arguments.len(), true, native_exception) }?;
+    let class = crate::top_level_constant(env, c"KeyError", native_exception)?;
+    let exception = crate::send_frame(env, class, c"new", &frame, native_exception)?;
+    unsafe { crate::env::raise_prepared(env, exception.to_bits(), native_exception) }
 }

@@ -147,6 +147,22 @@ unsafe extern "C" fn nat_rust_call_proc_object(
     unsafe { nat_rust_call_proc(env, parts.block, args, passed_block, target, native_exception, payload) }
 }
 
+/// Calls a Proc with these arguments, catching a lambda's own return.
+pub(crate) fn call_proc_values(env: *mut c_void, proc: Value, arguments: &[Value], native_exception: *mut c_void) -> RubyResult<Value> {
+    let parts = parts(proc);
+    let source = crate::args::ArgsSource::tagged(arguments);
+    let args = unsafe { crate::args::Args::push(&source, arguments.len(), false, native_exception) }?;
+    let mut payload = 0;
+    let mut status = unsafe {
+        crate::nat_rust_yield(env, parts.block, args.start(), args.len(), Value::NIL, false, native_exception, &mut payload)
+    };
+    if parts.lambda && parts.break_point != 0 && matches!(status, Status::RubyException) && unsafe { matches_jump(payload, parts.break_point) } {
+        let exception = payload;
+        status = unsafe { nat_rust_method_exit_value(env, exception, native_exception, &mut payload) };
+    }
+    crate::read_value_outcome(status, payload)
+}
+
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
     let block = unsafe { (*proc_data(Value::from_bits(object as u64))).block };
     unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(block as u64), native_exception, payload) }

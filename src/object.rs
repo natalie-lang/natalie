@@ -731,6 +731,17 @@ unsafe fn allocate_instance(
     read_value_outcome(status, result)
 }
 
+/// A copy of a heap object without calling initialize_copy, as Hash#to_h
+/// needs before changing the copy's class.
+pub(crate) fn copy_cell(env: *mut c_void, source: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    let object_type = unsafe { (*heap_data(source)).object_type };
+    unsafe { copy_object_cell(env, source, object_type, native_exception) }
+}
+
+pub(crate) fn set_class(value: Value, klass: Value) {
+    unsafe { (*heap_data(value).cast_mut()).klass = klass.to_bits() as *mut c_void };
+}
+
 fn copy_source_data(source: Value) -> *const ObjectData {
     let data = heap_data(source);
     if unsafe { data.as_ref() }.is_some_and(|data| data.object_type == BIGINT) {

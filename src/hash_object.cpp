@@ -159,13 +159,6 @@ HashObject *HashObject::create(Env *env, const HashObject &other) {
     return hash;
 }
 
-extern "C" Rust::Status nat_rust_hash_call_default_proc(Env *env, HashObject *hash, uint64_t proc, uint64_t key, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        return proc_call_checked(env, nat_llvm_unpack(proc), { hash, nat_llvm_unpack(key) }, nullptr, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
 Value HashObject::set_default(Env *env, Value value) {
     assert_not_frozen(env);
     nat_rust_hash_set_default(data()->defaults, nat_llvm_pack(value));
@@ -243,31 +236,6 @@ HashObject *HashObject::create_from_words(Env *env, size_t count, const uint64_t
 // Hash[]
 extern "C" Rust::Status nat_rust_hash_inspect(Env *, const HashIterationHandle *, const RecursionFrame **, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_hash_render_inspection(Env *env, uint64_t bits, bool key, bool *label, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto item = nat_llvm_unpack(bits);
-        *label = key && item.is_symbol();
-        if (*label) {
-            auto symbol = item.as_symbol();
-            if (symbol->is_invalid_name())
-                return nat_llvm_pack(symbol->inspect(env)->delete_prefix(env, StringObject::create(":")));
-            return nat_llvm_pack(symbol->to_s(env));
-        }
-
-        auto rendered = item.send(env, "inspect"_s);
-        if (rendered.is_string())
-            return nat_llvm_pack(rendered);
-        if (rendered.respond_to(env, "to_s"_s))
-            rendered = rendered.send(env, "to_s"_s);
-        else
-            rendered = StringObject::create("?");
-        if (!rendered.is_string())
-            rendered = StringObject::format("#<{}:{}>", rendered.klass()->inspect_module(), String::hex(Object::object_id(rendered), String::HexFormat::LowercaseAndPrefixed));
-        return nat_llvm_pack(rendered);
-    },
-        native_exception, payload);
-}
-
 String HashObject::dbg_inspect(int indent) const {
     auto str = String::format("<HashObject {h} size={} {", this, size());
     size_t index = 0;
@@ -286,16 +254,6 @@ String HashObject::dbg_inspect(int indent) const {
 }
 
 extern "C" Rust::Status nat_rust_hash_ref(Env *, HashObject *, uint64_t key, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_hash_send_default(Env *env, HashObject *hash, uint64_t key, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        Rust::CheckedExit exit;
-        auto value = hash->send(env, "default"_s, Args { nat_llvm_unpack(key) }, nullptr, MethodVisibility::Private, {}, &exit);
-        *payload = exit.status == Rust::Status::Ok ? nat_llvm_pack(value) : exit.payload;
-        return exit.status;
-    },
-        native_exception, payload);
-}
 
 Value HashObject::ref(Env *env, Value key) {
     std::exception_ptr native_exception;
@@ -399,13 +357,6 @@ Value HashObject::keep_if(Env *env, Block *block) {
 extern "C" Rust::Status nat_rust_hash_fetch(Env *, Block *, std::exception_ptr *, HashObject *, uint64_t key, const uint64_t *default_value, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_hash_fetch_values(Env *, Block *, std::exception_ptr *, HashObject *, const Args *, size_t count, uint64_t *payload) noexcept;
 
-extern "C" Rust::Status nat_rust_hash_fetch_error(Env *env, HashObject *hash, uint64_t key, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        env->raise_key_error(hash, nat_llvm_unpack(key));
-    },
-        native_exception, payload);
-}
-
 static Rust::Status fetch_hash(Env *env, HashObject *hash, Value key, Optional<Value> default_value, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     uint64_t fallback = default_value ? nat_llvm_pack(default_value.value()) : 0;
     return nat_rust_hash_fetch(env, block, native_exception, hash, nat_llvm_pack(key), default_value ? &fallback : nullptr, payload);
@@ -432,19 +383,11 @@ Value HashObject::collect_entries(Env *env, bool keys) {
 
 extern "C" Rust::Status nat_rust_hash_to_h(Env *, Block *, HashObject *, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_hash_to_h_without_block(Env *env, HashObject *source, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] { return nat_llvm_pack(HashIterationHandle::to_h_without_block(env, source)); }, native_exception, payload);
-}
-
 Value HashObject::values(Env *env) {
     return collect_entries(env, false);
 }
 
 extern "C" Rust::Status nat_rust_hash_digest(Env *, const HashIterationHandle *, const RecursionFrame **, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_hash_redundant_component(Env *env, HashObject *owner, uint64_t bits, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] { return owner->eql(env, nat_llvm_unpack(bits)); }, native_exception, payload);
-}
 
 bool HashObject::has_key(Env *env, Value key) {
     return get(env, key).has_value();
