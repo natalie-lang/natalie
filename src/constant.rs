@@ -70,33 +70,12 @@ extern "C" {
         owner: Value, name: *mut c_void, inherit: bool,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_assign_constant_locked(
-        env: *mut c_void, owner: Value, name: *mut c_void, value: Value,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_constant_module_singleton(module: *mut c_void) -> *mut c_void;
-    fn nat_rust_assign_constant_name(
-        module: *mut c_void, name: *mut c_void, attached: *mut c_void, cyclic_owner: *mut c_void,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_apply_constant_mutation_locked(
         env: *mut c_void,
         owner: Value,
         name: *mut c_void,
         operation: ConstantMutation,
         deprecated: *mut bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_probe_constant_path(
-        scope: *mut c_void,
-        name: *mut c_void,
-        object: *mut c_void,
-        basic_object: *mut c_void,
-        inherit: bool,
-        first: bool,
-        is_module: bool,
-        owner: *mut *mut c_void,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -1210,4 +1189,75 @@ unsafe fn nat_rust_create_autoload_cell(
         Ok(cell as u64)
     })();
     unsafe { crate::write_outcome(outcome, payload) }
+}
+
+unsafe fn nat_rust_probe_constant_path(
+    scope: *mut c_void, name: *mut c_void, object: *mut c_void, basic_object: *mut c_void, inherit: bool, first: bool, is_module: bool,
+    owner: *mut *mut c_void, _native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let _lock = crate::gc::GcLock::new();
+    let constant = unsafe { nat_rust_find_constant_path_member(scope, name, object, basic_object, inherit, first, is_module, owner) };
+    unsafe { payload.write(constant as u64) };
+    Status::Ok
+}
+
+unsafe fn nat_rust_constant_module_singleton(module: *mut c_void) -> *mut c_void {
+    crate::object::existing_singleton_class(Value::from_bits(module as u64)).map_or(core::ptr::null_mut(), |class| class.to_bits() as *mut c_void)
+}
+
+// Names a module after the constant it was assigned to: "#<Class:Owner>"
+// for a singleton class, "Owner::Name" when its owner can't be named yet,
+// otherwise just the constant's name.
+unsafe fn nat_rust_assign_constant_name(
+    module: *mut c_void, name: *mut c_void, attached: *mut c_void, cyclic_owner: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let mut full = crate::byte_buffer::Bytes::new();
+        let push_string = |full: &mut crate::byte_buffer::Bytes, string: Value| {
+            let pointer = string.to_bits() as *mut c_void;
+            let (bytes, length) = unsafe { (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) };
+            let mut index = 0;
+            while index < length {
+                full.push(unsafe { bytes.wrapping_add(index).read() });
+                index = index.wrapping_add(1);
+            }
+        };
+        let symbol_name = crate::symbol_object::symbol_name(name, native_exception)?;
+        if !attached.is_null() {
+            full.extend(b"#<Class:");
+            push_string(&mut full, crate::module_object::module_name(attached, true, native_exception)?.unwrap_or(Value::NIL));
+            full.push(b'>');
+        } else if !cyclic_owner.is_null() {
+            push_string(&mut full, crate::module_object::module_name(cyclic_owner, true, native_exception)?.unwrap_or(Value::NIL));
+            full.extend(b"::");
+            push_string(&mut full, symbol_name);
+        } else {
+            push_string(&mut full, symbol_name);
+        }
+        let _lock = crate::gc::GcLock::new();
+        unsafe { crate::module_object::nat_rust_set_local_module_name(crate::module_object::identity_of(module), full.data, full.length) };
+        Ok(0)
+    })();
+    unsafe { crate::write_outcome(outcome, payload) }
+}
+
+/// Assigns a constant in `owner`, raising FrozenError first for a frozen
+/// owner when `env` is given.
+///
+/// # Safety
+///
+/// `owner` must be a live module and the outcome slots writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_assign_constant_locked(
+    env: *mut c_void, owner: Value, name: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let _lock = crate::gc::GcLock::new();
+    let module = owner.to_bits() as *mut c_void;
+    if !env.is_null() {
+        if let Err(exit) = crate::assert_not_frozen_for(env, owner, owner, native_exception) {
+            return unsafe { crate::write_outcome(Err(exit), payload) };
+        }
+    }
+    let object = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Object) };
+    unsafe { nat_rust_install_constant(env, module, object, crate::module_object::constants_slot(module).cast(), name, value, native_exception, payload) }
 }

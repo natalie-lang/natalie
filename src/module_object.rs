@@ -2643,3 +2643,9 @@ pub(crate) unsafe fn drop_module_cell(module: *mut c_void) {
         crate::class_variables::nat_rust_cvar_table_drop((*data).class_vars.cast());
     }
 }
+
+/// The constant table slot a module stores constants in (an IClass's
+/// wrapped module's).
+pub(crate) fn constants_slot(module: *mut c_void) -> *mut *mut c_void {
+    unsafe { core::ptr::addr_of_mut!((*module_data(nat_rust_constant_owner(module))).constants) }
+}

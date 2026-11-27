@@ -152,16 +152,6 @@ Constant *ModuleObject::get_own_constant(SymbolObject *name) const {
     return nat_rust_const_table_get(module_data()->constants, name);
 }
 
-extern "C" Constant *nat_rust_find_constant_path_member(ModuleObject *, SymbolObject *, ModuleObject *, ModuleObject *, bool, bool, bool, ModuleObject **) noexcept;
-
-extern "C" Rust::Status nat_rust_probe_constant_path(ModuleObject *scope, SymbolObject *name, ModuleObject *object, ModuleObject *basic_object, bool inherit, bool first, bool is_module, ModuleObject **owner, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return reinterpret_cast<uintptr_t>(nat_rust_find_constant_path_member(scope, name, object, basic_object, inherit, first, is_module, owner));
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_module_const_query(Env *, uint64_t, uint64_t, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
 
 static Rust::Status query_constant_path(Env *env, Value receiver, Value name, Optional<Value> inherited, bool defined_only, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -233,35 +223,7 @@ Rust::Status ModuleObject::handle_missing_constant_checked(Env *env, Value name,
 
 ClassObject *ModuleObject::as_class() { return static_cast<ClassObject *>(this); }
 
-extern "C" ClassObject *nat_rust_constant_module_singleton(ModuleObject *module) noexcept {
-    return module->singleton_class();
-}
-
-extern "C" Rust::Status nat_rust_assign_constant_name(ModuleObject *module, SymbolObject *name, ModuleObject *attached, ModuleObject *cyclic_owner, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        if (attached)
-            module->set_name(String::format("#<Class:{}>", attached->inspect_module()));
-        else if (cyclic_owner)
-            module->set_name(String::format("{}::{}", cyclic_owner->inspect_module(), name->string()));
-        else
-            module->set_name(name->string());
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_install_constant(Env *, ModuleObject *, ModuleObject *, Rust::Constants **, SymbolObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_assign_constant_locked(Env *env, uint64_t owner, SymbolObject *name, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        auto *module = nat_llvm_unpack(owner).as_module();
-        if (env)
-            module->assert_not_frozen(env, module);
-        return nat_rust_install_constant(env, module, GlobalEnv::the()->Object(), &module->constants_table(), name, value, native_exception, payload);
-    },
-        native_exception, payload);
-}
+extern "C" Rust::Status nat_rust_assign_constant_locked(Env *, uint64_t, SymbolObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 Value ModuleObject::const_set(SymbolObject *name, Value val) {
     std::exception_ptr native_exception;
