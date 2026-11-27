@@ -146,6 +146,7 @@ enum class BuiltinClass : uint32_t {
     Encoding,
     Symbol,
     Array,
+    Hash,
 };
 
 extern "C" ClassObject *nat_rust_builtin_class(BuiltinClass type) noexcept {
@@ -167,6 +168,8 @@ extern "C" ClassObject *nat_rust_builtin_class(BuiltinClass type) noexcept {
         return global->Binding();
     case BuiltinClass::FileStat:
         return global->Object()->const_fetch("File"_s).as_class()->const_fetch("Stat"_s).as_class();
+    case BuiltinClass::Hash:
+        return global->Hash();
     case BuiltinClass::Array:
         return global->Array();
     case BuiltinClass::Symbol:

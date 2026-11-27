@@ -544,13 +544,6 @@ extern "C" Rust::Status nat_rust_hash_coerce_pair(Env *env, uint64_t pair, uint6
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_create_hash(std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(HashObject::create());
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_hash_store_pair(Env *env, HashObject *destination, uint64_t key, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         destination->put(env, nat_llvm_unpack(key), nat_llvm_unpack(value));
@@ -592,52 +585,5 @@ extern "C" Rust::Status nat_rust_hash_merge_source(Env *env, uint64_t argument, 
 extern "C" Rust::Status nat_rust_hash_select_keys(Env *, const HashIterationHandle *, HashObject *, const Args *, size_t, bool except, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" bool nat_rust_hash_compact_in_place(const HashTableHandle *) noexcept;
-
-extern "C" void nat_rust_hash_iteration_handle(HashObject *hash, HashIterationHandle *handle) noexcept {
-    *handle = HashIterationHandle::from(hash);
-}
-
-extern "C" const void *nat_rust_hash_table_of(HashObject *hash) noexcept {
-    return HashTableHandle::from(hash).table;
-}
-
-extern "C" const void *nat_rust_hash_defaults_of(HashObject *hash) noexcept {
-    return HashTableHandle::defaults(hash);
-}
-
-extern "C" Rust::Status nat_rust_hash_new_like(HashObject *hash, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto *result = HashObject::create();
-        HashTableHandle::set_comparing_by_identity(result, hash->is_comparing_by_identity());
-        return nat_llvm_pack(result);
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_hash_new_with_identity(bool compare_by_identity, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto *result = HashObject::create();
-        HashTableHandle::set_comparing_by_identity(result, compare_by_identity);
-        return nat_llvm_pack(result);
-    },
-        native_exception, payload);
-}
-
-extern "C" void nat_rust_hash_set_identity(HashObject *hash, bool compare_by_identity) noexcept {
-    HashTableHandle::set_comparing_by_identity(hash, compare_by_identity);
-}
-
-extern "C" Rust::Status nat_rust_hash_new_of_class(ClassObject *klass, bool compare_by_identity, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto *result = HashObject::create(klass);
-        HashTableHandle::set_comparing_by_identity(result, compare_by_identity);
-        return nat_llvm_pack(result);
-    },
-        native_exception, payload);
-}
-
-extern "C" bool *nat_rust_hash_ruby2_keywords_flag(HashObject *hash) noexcept {
-    return hash->ruby2_keywords_flag();
-}
 
 }

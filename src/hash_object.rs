@@ -560,7 +560,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_create_hash(native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_hash_merge_source(
         env: *mut c_void,
         argument: Value,
@@ -572,7 +571,7 @@ extern "C" {
 
 pub(crate) fn create_hash(native_exception: *mut c_void) -> RubyResult<Value> {
     let mut detail = 0;
-    let status = unsafe { nat_rust_create_hash(native_exception, &mut detail) };
+    let status = unsafe { nat_rust_hash_new_with_identity(false, native_exception, &mut detail) };
     read_value_outcome(status, detail)
 }
 
@@ -1826,14 +1825,15 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_fetch_values(
 }
 
 extern "C" {
-    fn nat_rust_hash_iteration_handle(hash: Value, handle: *mut HashIterationHandle);
     fn nat_rust_fiber_recursion_slot() -> *mut c_void;
 }
 
 fn iteration_handle(hash: Value) -> HashIterationHandle {
-    let mut handle = HashIterationHandle { owner: core::ptr::null_mut(), head: core::ptr::null(), depth: core::ptr::null_mut(), data_offset: 0 };
-    unsafe { nat_rust_hash_iteration_handle(hash, &mut handle) };
-    handle
+    let owner = hash.to_bits() as *mut c_void;
+    let data = hash_data(owner);
+    let head = unsafe { (*data).key_list };
+    let data_offset = if head.is_null() { 0 } else { unsafe { nat_rust_hash_key_data_offset(head) } };
+    unsafe { HashIterationHandle { owner, head: &raw const (*data).key_list, depth: &raw mut (*data).iteration_depth, data_offset } }
 }
 
 fn hash_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
@@ -1877,10 +1877,38 @@ crate::rust_method::rust_method!(nat_rust_hash_update, |env, h, args, _, b, ne| 
     hash_outcome(|p| unsafe { nat_rust_hash_merge(env, b, h.to_bits() as *mut c_void, true, args.frame(), args.len(), ne, p) })
 });
 
-extern "C" {
-    fn nat_rust_hash_table_of(hash: Value) -> *const c_void;
-    fn nat_rust_hash_defaults_of(hash: Value) -> *const c_void;
-    fn nat_rust_hash_new_like(hash: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+unsafe fn nat_rust_hash_table_of(hash: Value) -> *const c_void {
+    unsafe { (&raw const (*hash_data(hash.to_bits() as *const c_void)).table).cast() }
+}
+
+unsafe fn nat_rust_hash_defaults_of(hash: Value) -> *const c_void {
+    unsafe { (&raw const (*hash_data(hash.to_bits() as *const c_void)).defaults).cast() }
+}
+
+unsafe fn nat_rust_hash_ruby2_keywords_flag(hash: Value) -> *mut bool {
+    unsafe { &raw mut (*hash_data(hash.to_bits() as *const c_void)).is_ruby2_keywords_hash }
+}
+
+unsafe fn nat_rust_hash_set_identity(hash: Value, compare_by_identity: bool) {
+    unsafe { nat_rust_hash_table_set_identity(nat_rust_hash_table_of(hash).cast_mut().cast(), compare_by_identity) };
+}
+
+// An empty Hash of `class`, comparing keys by identity when asked.
+unsafe fn nat_rust_hash_new_of_class(class: Value, compare_by_identity: bool, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let status = unsafe { nat_rust_construct_hash(class, native_exception, payload) };
+    if matches!(status, Status::Ok) {
+        unsafe { nat_rust_hash_set_identity(Value::from_bits(*payload), compare_by_identity) };
+    }
+    status
+}
+
+unsafe fn nat_rust_hash_new_with_identity(compare_by_identity: bool, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let class = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Hash) };
+    unsafe { nat_rust_hash_new_of_class(Value::from_bits(class as u64), compare_by_identity, native_exception, payload) }
+}
+
+unsafe fn nat_rust_hash_new_like(hash: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { nat_rust_hash_new_with_identity(compares_by_identity(hash), native_exception, payload) }
 }
 
 fn hash_len(hash: Value) -> usize {
@@ -1959,9 +1987,6 @@ crate::rust_method::rust_method!(nat_rust_hash_compare_by_identity_p, |_, h, _, 
 });
 crate::rust_method::rust_method!(nat_rust_hash_to_hash, |_, h, _, _, _, _| Ok(h));
 
-extern "C" {
-    fn nat_rust_hash_new_with_identity(compare_by_identity: bool, native_exception: *mut c_void, payload: *mut u64) -> Status;
-}
 
 fn table_handle(hash: Value) -> HashTableHandle {
     let owner = hash.to_bits() as *mut c_void;
@@ -2132,9 +2157,6 @@ crate::rust_method::rust_method!(nat_rust_hash_set_default_proc_method, |env, h,
     Ok(value)
 });
 
-extern "C" {
-    fn nat_rust_hash_set_identity(hash: Value, compare_by_identity: bool);
-}
 
 fn defaults_mut(hash: Value) -> *mut HashDefault {
     unsafe { nat_rust_hash_defaults_of(hash) }.cast_mut().cast()
@@ -2206,10 +2228,6 @@ crate::rust_method::rust_method!(nat_rust_hash_initialize, |env, h, args, keywor
     Ok(h)
 });
 
-extern "C" {
-    fn nat_rust_hash_new_of_class(class: Value, compare_by_identity: bool, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_hash_ruby2_keywords_flag(hash: Value) -> *mut bool;
-}
 
 fn hash_argument(env: *mut c_void, value: Value, ne: *mut c_void) -> RubyResult<Value> {
     if unsafe { crate::object::nat_rust_value_type(value) } == crate::object::HASH {
