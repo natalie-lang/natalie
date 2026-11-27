@@ -70,24 +70,6 @@ extern "C" Rust::Status nat_rust_create_singleton_subclass(ClassObject *parent_s
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_finish_subclass(ClassObject *subclass, ClassObject *parent, ClassObject *singleton, const String *name, size_t singleton_depth, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        if (singleton)
-            subclass->set_singleton_class(singleton);
-        if (name && !name->is_empty()) {
-            String full_name;
-            for (size_t depth = 0; depth < singleton_depth; ++depth)
-                full_name.append("#<Class:");
-            full_name.append(*name);
-            full_name.append_char('>', singleton_depth);
-            subclass->set_name(std::move(full_name));
-        }
-        subclass->set_chain_super(parent);
-        return reinterpret_cast<uintptr_t>(&subclass->class_data());
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_validate_superclass(Env *, uint64_t superclass, uint64_t class_class, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_class_initialize(Env *, uint64_t self, const Rust::ClassData *, uint64_t superclass, uint64_t class_class, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
@@ -127,12 +109,12 @@ ClassObject *ClassObject::allocate_subclass(Env *env, String name, Type object_t
     return subclass;
 }
 
-extern "C" Rust::Status nat_rust_initialize_subclass(ClassObject *, ClassObject *, const String *, ObjectType, bool has_type, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" Rust::Status nat_rust_initialize_subclass(ClassObject *, ClassObject *, const char *, size_t, ObjectType, bool has_type, std::exception_ptr *, uint64_t *) noexcept;
 
 void ClassObject::initialize_subclass_without_checks(ClassObject *subclass, Env *env, const String name, Optional<Type> object_type) {
     std::exception_ptr native_exception;
     uint64_t payload = NIL_VALUE;
-    auto status = nat_rust_initialize_subclass(subclass, this, &name, object_type.value_or(Type::Object), object_type.has_value(), &native_exception, &payload);
+    auto status = nat_rust_initialize_subclass(subclass, this, name.c_str(), name.size(), object_type.value_or(Type::Object), object_type.has_value(), &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
 }
 

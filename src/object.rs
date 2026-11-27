@@ -312,13 +312,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_prepare_singleton_name(
-        env: *mut c_void,
-        receiver: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_drop_singleton_name(name: *mut c_void);
 }
 
 /// # Safety
@@ -532,14 +525,6 @@ unsafe fn lookup_singleton(value: Value) -> SingletonLookup {
     SingletonLookup::Object(Value::from_bits(class_of(value, data) as u64))
 }
 
-struct SingletonName(*mut c_void);
-
-impl Drop for SingletonName {
-    fn drop(&mut self) {
-        unsafe { nat_rust_drop_singleton_name(self.0) };
-    }
-}
-
 pub(crate) unsafe fn singleton_class(
     env: *mut c_void,
     receiver: Value,
@@ -556,10 +541,7 @@ pub(crate) unsafe fn singleton_class(
         SingletonLookup::Object(candidate) => Some(candidate),
     };
 
-    let status = unsafe {
-        nat_rust_prepare_singleton_name(env, receiver, native_exception, &mut result)
-    };
-    let name = SingletonName(read_outcome(status, result)? as *mut c_void);
+    let name = singleton_name(env, receiver, native_exception)?;
     let parent = if let Some(parent) = parent_hint {
         parent
     } else {
@@ -575,7 +557,8 @@ pub(crate) unsafe fn singleton_class(
         initialize_subclass(
             singleton.to_bits() as *mut c_void,
             parent.to_bits() as *mut c_void,
-            name.0,
+            name.data,
+            name.length,
             0,
             None,
             native_exception,
@@ -1245,7 +1228,7 @@ unsafe fn copy_chilled_string_state(source: Value, copy: Value) {
     crate::string_object::copy_chilled(source, copy);
 }
 
-unsafe fn set_singleton_class(object: Value, singleton: Value) {
+pub(crate) unsafe fn set_singleton_class(object: Value, singleton: Value) {
     unsafe {
         crate::class_object::attach_singleton(singleton, object);
         (*object_data(object.to_bits() as *const c_void).cast_mut()).singleton_class = singleton.to_bits() as *mut c_void;
@@ -1271,4 +1254,30 @@ unsafe fn nat_rust_install_singleton(env: *mut c_void, receiver: Value, singleto
 /// The class whose constants a value's `::` lookups search.
 pub(crate) fn constant_namespace_class(value: Value) -> *mut c_void {
     real_class(value).to_bits() as *mut c_void
+}
+
+// "#<Class:X>" for a new singleton class of `receiver`, or empty (no name)
+// when the receiver has no inspect method.
+fn singleton_name(env: *mut c_void, receiver: Value, native_exception: *mut c_void) -> RubyResult<crate::byte_buffer::Bytes> {
+    let mut name = crate::byte_buffer::Bytes::new();
+    let object_type = unsafe { nat_rust_value_type(receiver) };
+    let inspected = if object_type == MODULE || object_type == CLASS {
+        crate::module_object::module_name(receiver.to_bits() as *mut c_void, true, native_exception)?.unwrap_or(Value::NIL)
+    } else if crate::responds_to(env, receiver, c"inspect", native_exception)? {
+        crate::send_with_arguments(env, receiver, c"inspect", &[], native_exception)?
+    } else {
+        return Ok(name);
+    };
+    name.extend(b"#<Class:");
+    if unsafe { is_string(inspected) } {
+        let string = inspected.to_bits() as *mut c_void;
+        let (bytes, length) = unsafe { (crate::string_object::string_bytes_address(string), crate::string_object::string_length_at(string)) };
+        let mut index = 0;
+        while index < length {
+            name.push(unsafe { bytes.wrapping_add(index).read() });
+            index = index.wrapping_add(1);
+        }
+    }
+    name.push(b'>');
+    Ok(name)
 }

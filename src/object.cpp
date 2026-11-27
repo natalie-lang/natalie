@@ -253,22 +253,6 @@ void Object::set_singleton_class(ClassObject *klass) {
     m_data.singleton_class = klass;
 }
 
-extern "C" Rust::Status nat_rust_prepare_singleton_name(Env *env, uint64_t receiver, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&]() -> uint64_t {
-        auto self = nat_llvm_unpack(receiver);
-        if (self.is_module())
-            return reinterpret_cast<uintptr_t>(new String { String::format("#<Class:{}>", self.as_module()->inspect_module()) });
-        if (self.respond_to(env, "inspect"_s))
-            return reinterpret_cast<uintptr_t>(new String { String::format("#<Class:{}>", self.inspected(env)) });
-        return 0;
-    },
-        native_exception, payload);
-}
-
-extern "C" void nat_rust_drop_singleton_name(String *name) noexcept {
-    delete name;
-}
-
 extern "C" Rust::Status nat_rust_singleton_class(Env *, uint64_t receiver, std::exception_ptr *, uint64_t *) noexcept;
 
 Rust::Status Object::singleton_class_checked(Env *env, Value self, std::exception_ptr *native_exception, uint64_t *payload) noexcept {

@@ -1,5 +1,5 @@
 use crate::{
-    module_object, nat_rust_visit_cell, read_outcome, read_value_outcome, write_value_outcome,
+    module_object, nat_rust_visit_cell, read_value_outcome, write_value_outcome,
     RubyResult, Status, Value,
 };
 use core::{
@@ -128,15 +128,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_finish_subclass(
-        subclass: *mut c_void,
-        parent: *mut c_void,
-        singleton: *mut c_void,
-        name: *const c_void,
-        singleton_depth: usize,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
 }
 
 pub(crate) unsafe fn create_singleton_cell(
@@ -157,7 +148,8 @@ pub(crate) unsafe fn create_singleton_cell(
 pub(crate) unsafe fn initialize_subclass(
     subclass: *mut c_void,
     parent: *mut c_void,
-    name: *const c_void,
+    name: *const u8,
+    name_length: usize,
     singleton_depth: usize,
     object_type: Option<c_int>,
     native_exception: *mut c_void,
@@ -165,7 +157,6 @@ pub(crate) unsafe fn initialize_subclass(
     let mut parent_data = ptr::null();
     let parent_singleton = unsafe { nat_rust_subclass_parent(parent, &mut parent_data) };
     let parent_type = unsafe { (*parent_data).object_type };
-    let mut payload = 0;
     let singleton = if parent_singleton.is_null() {
         ptr::null_mut()
     } else {
@@ -177,6 +168,7 @@ pub(crate) unsafe fn initialize_subclass(
                 singleton,
                 parent_singleton,
                 name,
+                name_length,
                 singleton_depth.wrapping_add(1),
                 None,
                 native_exception,
@@ -184,18 +176,7 @@ pub(crate) unsafe fn initialize_subclass(
         }?;
         singleton
     };
-    let status = unsafe {
-        nat_rust_finish_subclass(
-            subclass,
-            parent,
-            singleton,
-            name,
-            singleton_depth,
-            native_exception,
-            &mut payload,
-        )
-    };
-    let data = read_outcome(status, payload)? as *mut ClassData;
+    let data = unsafe { finish_subclass(subclass, parent, singleton, name, name_length, singleton_depth) };
     unsafe { nat_rust_mark_class_initialized(data, object_type.unwrap_or(parent_type)) };
     Ok(Value::from_bits(subclass as u64))
 }
@@ -209,7 +190,8 @@ pub(crate) unsafe fn initialize_subclass(
 pub(crate) unsafe extern "C" fn nat_rust_initialize_subclass(
     subclass: *mut c_void,
     parent: *mut c_void,
-    name: *const c_void,
+    name: *const u8,
+    name_length: usize,
     object_type: c_int,
     has_type: bool,
     native_exception: *mut c_void,
@@ -220,6 +202,7 @@ pub(crate) unsafe extern "C" fn nat_rust_initialize_subclass(
             subclass,
             parent,
             name,
+            name_length,
             0,
             has_type.then_some(object_type),
             native_exception,
@@ -307,6 +290,7 @@ pub(crate) unsafe extern "C" fn nat_rust_class_initialize(
                 receiver.to_bits() as *mut c_void,
                 superclass.to_bits() as *mut c_void,
                 ptr::null(),
+                0,
                 0,
                 None,
                 native_exception,
@@ -447,4 +431,41 @@ pub(crate) unsafe fn attach_singleton(class: Value, object: Value) {
         (*data).singleton = true;
         (*data).attached_object = object.to_bits() as *mut c_void;
     }
+}
+
+// Attaches the subclass's singleton class, names it (wrapped in one
+// "#<Class:...>" per singleton level), and links it below `parent`.
+unsafe fn finish_subclass(
+    subclass: *mut c_void, parent: *mut c_void, singleton: *mut c_void, name: *const u8, name_length: usize, singleton_depth: usize,
+) -> *mut ClassData {
+    extern "C" {
+        fn abort() -> !;
+    }
+    if !singleton.is_null() {
+        unsafe { crate::object::set_singleton_class(Value::from_bits(subclass as u64), Value::from_bits(singleton as u64)) };
+    }
+    if !name.is_null() && name_length != 0 {
+        let mut full = crate::byte_buffer::Bytes::new();
+        let mut level = 0;
+        while level < singleton_depth {
+            full.extend(b"#<Class:");
+            level = level.wrapping_add(1);
+        }
+        let mut index = 0;
+        while index < name_length {
+            full.push(unsafe { name.wrapping_add(index).read() });
+            index = index.wrapping_add(1);
+        }
+        while level > 0 {
+            full.push(b'>');
+            level = level.wrapping_sub(1);
+        }
+        if full.failed {
+            unsafe { abort() };
+        }
+        let _lock = crate::gc::GcLock::new();
+        unsafe { crate::module_object::nat_rust_set_local_module_name(crate::module_object::identity_of(subclass), full.data, full.length) };
+    }
+    unsafe { crate::module_object::nat_rust_set_module_chain_next(crate::module_object::ancestry_of(subclass).cast_mut(), parent) };
+    unsafe { nat_rust_class_data(Value::from_bits(subclass as u64)) }.cast_mut()
 }

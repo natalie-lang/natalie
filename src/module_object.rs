@@ -2460,7 +2460,7 @@ fn module_data(module: *mut c_void) -> *mut ModuleData {
     module.cast::<u8>().wrapping_add(MODULE_DATA_OFFSET).cast()
 }
 
-fn ancestry_of(module: *mut c_void) -> *const ModuleAncestry {
+pub(crate) fn ancestry_of(module: *mut c_void) -> *const ModuleAncestry {
     unsafe { core::ptr::addr_of!((*module_data(module)).ancestry) }.cast()
 }
 
@@ -2583,4 +2583,8 @@ pub(crate) unsafe extern "C" fn nat_rust_method_definition_defaults(receiver: Va
 /// `receiver` must be a live module and the outcome slots writable.
 pub(crate) unsafe fn nat_rust_check_module_mutable(env: *mut c_void, receiver: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
     unsafe { crate::write_outcome(crate::assert_not_frozen_for(env, receiver, receiver, native_exception).map(|()| 0), payload) }
+}
+
+pub(crate) fn identity_of(module: *mut c_void) -> *mut ModuleIdentity {
+    unsafe { module_identity(module) }.cast_mut().cast()
 }
