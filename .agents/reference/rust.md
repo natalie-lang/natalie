@@ -80,7 +80,11 @@ subsystems move.
    collector destroys, traces, and inspects cells through
    `cell_destroy`/`cell_visit_children`/`cell_is_collectible`/`cell_is_large`/
    `cell_dbg_inspect`. A new cell class needs a `CellKind` (or an
-   `ObjectType`) and a case there. Object and Module methods that used to be
+   `ObjectType`) and a case there. Non-object cells whose layout Rust owns
+   (Block, Env, LocalVariables, Method, ThrowCatchException) are traced and
+   released by `nat_rust_trace_rust_cell`/`nat_rust_drop_rust_cell` in
+   `src/gc.rs` before the C++ switch runs; their C++ classes have no
+   destructor or `visit_children` of their own. Object and Module methods that used to be
    virtual (`cvar_get_maybe`, `to_proc`, `methods_table`, `superclass`, ...)
    dispatch on type in their base implementations. Freshly allocated cells
    are zeroed, so a collection during construction sees null fields or
