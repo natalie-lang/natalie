@@ -910,16 +910,7 @@ Optional<Value> Object::instance_eval_original_self() {
 }
 
 void Object::assert_not_frozen(Env *env) {
-    if (is_frozen()) {
-        env->raise("FrozenError", "can't modify frozen {}: {}", klass()->inspect_module(), inspected(env));
-    } else if (type() == Type::String && static_cast<StringObject *>(this)->is_chilled()) {
-        if (static_cast<StringObject *>(this)->chilled() == StringObject::Chilled::String) {
-            env->deprecation_warn("literal string will be frozen in the future");
-        } else {
-            env->deprecation_warn("string returned by :{}.to_s will be frozen in the future", static_cast<StringObject *>(this)->string());
-        }
-        static_cast<StringObject *>(this)->unset_chilled();
-    }
+    Value(this).assert_not_frozen(env);
 }
 
 void Object::assert_not_frozen(Env *env, Value receiver) {

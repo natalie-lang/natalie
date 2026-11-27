@@ -329,6 +329,14 @@ pub(crate) fn assert_not_frozen(env: *mut c_void, value: Value, native_exception
     Ok(())
 }
 
+/// # Safety
+///
+/// The outcome slots must be writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_assert_not_frozen(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { write_outcome(assert_not_frozen(env, value, native_exception).map(|()| 0), payload) }
+}
+
 pub fn top_level_constant(env: *mut c_void, name: &CStr, native_exception: *mut c_void) -> RubyResult<Value> {
     let mut detail = 0;
     let status = unsafe { nat_rust_top_level_constant(env, name.as_ptr(), native_exception, &mut detail) };

@@ -279,17 +279,13 @@ void Value::assert_type(Env *env, ObjectType expected_type, const char *expected
         env->raise_type_error(*this, expected_class_name);
 }
 
-void Value::assert_not_frozen(Env *env) const {
-    if (is_integer())
-        env->raise("FrozenError", "can't modify frozen Integer: {}", integer().to_string());
-    if (is_nil())
-        env->raise("FrozenError", "can't modify frozen NilClass: nil");
-    if (is_true())
-        env->raise("FrozenError", "can't modify frozen TrueClass: true");
-    if (is_false())
-        env->raise("FrozenError", "can't modify frozen FalseClass: false");
+extern "C" Rust::Status nat_rust_assert_not_frozen(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
-    object()->assert_not_frozen(env);
+void Value::assert_not_frozen(Env *env) const {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_assert_not_frozen(env, nat_llvm_pack(*this), &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
 }
 
 extern "C" bool nat_rust_ancestor_contains_locked(ModuleObject *root, ModuleObject *sought) noexcept {
