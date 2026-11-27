@@ -1,14 +1,15 @@
 class SystemCallError < StandardError
   def initialize(*args)
     if self.class == SystemCallError
-      msg, errno, location = case args.size
-                             when 1
-                               ["Unknown error #{args[0]}", args[0]]
-                             when 2, 3
-                               args
-                             else
-                               raise ArgumentError, "wrong number of arguments (given #{args.size}, expected 0..3)"
-                             end
+      msg, errno, location =
+        case args.size
+        when 1
+          ["Unknown error #{args[0]}", args[0]]
+        when 2, 3
+          args
+        else
+          raise ArgumentError, "wrong number of arguments (given #{args.size}, expected 0..3)"
+        end
     else
       raise ArgumentError, "wrong number of arguments (given #{args.size}, expected 0..2)" if args.size > 2
       msg, location = args
@@ -21,9 +22,7 @@ class SystemCallError < StandardError
       end
       errno = errno_int
     end
-    unless errno.is_a?(Integer)
-      raise TypeError, "no implicit conversion of #{errno.class} into Integer"
-    end
+    raise TypeError, "no implicit conversion of #{errno.class} into Integer" unless errno.is_a?(Integer)
     intmsg = SystemCallError::ERRORS.values.filter_map { |(number, message)| message if number == errno }.first
     intmsg ||= "Unknown error #{errno}"
     intmsg = "#{intmsg} @ #{location}" if location
@@ -46,14 +45,12 @@ class SystemCallError < StandardError
       end
     detail, num, location = ordered_args
 
-    klass_name, num_message_pair = ERRORS.detect { |_, (n, _)| n == num }
+    klass_name = ERRORS.detect { |_, (n, _)| n == num }&.first
 
     if klass_name
-      message = num_message_pair.fetch(1)
-      message = "#{message} - #{detail}" if detail
-      Errno.const_get(klass_name).new(message, location)
+      Errno.const_get(klass_name).new(detail, location)
     else
-      new("Unknown error #{num}")
+      new(detail, num, location)
     end
   end
 
