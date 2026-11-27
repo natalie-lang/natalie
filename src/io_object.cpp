@@ -39,24 +39,12 @@ extern "C" Rust::Status nat_rust_io_open_process(Env *env, uint64_t command, uin
         native_exception, payload);
 }
 
-extern "C" int nat_rust_thread_wake_pipe() noexcept {
-    return ThreadObject::wake_pipe_read_fileno();
-}
-
-extern "C" void nat_rust_thread_clear_wake_pipe() noexcept {
-    ThreadObject::clear_wake_pipe();
-}
-
 extern "C" Rust::Status nat_rust_thread_deliver_blocking(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         ThreadObject::deliver_current_pending(env, ThreadObject::CheckpointKind::Blocking);
         return Rust::Status::Ok;
     },
         native_exception, payload);
-}
-
-extern "C" void nat_rust_thread_wake_all() noexcept {
-    ThreadObject::wake_all();
 }
 
 extern "C" Rust::Status nat_rust_io_close_process(Env *env, FILE *fileptr, int pid, int *result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {

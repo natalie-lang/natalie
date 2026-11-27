@@ -154,6 +154,8 @@ static void *nat_create_thread(void *thread_object) {
 
 namespace Natalie {
 
+extern "C" Rust::Status nat_rust_setup_wake_pipe(Env *, std::exception_ptr *, uint64_t *) noexcept;
+
 extern "C" Rust::Status nat_rust_allocate_zeroed_object(uint64_t, int, size_t, std::exception_ptr *, uint64_t *) noexcept;
 
 ThreadObject *ThreadObject::create(ClassObject *klass) {
@@ -204,7 +206,10 @@ void ThreadObject::finish_main_thread_setup(Env *env, void *start_of_stack) {
     set_stack_for_thread(thread);
     thread->build_main_fiber();
     add_to_list(thread);
-    setup_wake_pipe(env);
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_setup_wake_pipe(env, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
 }
 
 void ThreadObject::build_main_fiber() {
@@ -423,30 +428,6 @@ void ThreadObject::visit_children(Visitor &visitor) const {
 void ThreadObject::wait_until_running() const {
     while (data()->status == Status::Created)
         sched_yield();
-}
-
-void ThreadObject::setup_wake_pipe(Env *env) {
-    int pipefd[2];
-    if (pipe2(pipefd, O_CLOEXEC | O_NONBLOCK) < 0)
-        env->raise_errno();
-    s_wake_pipe_read_fileno = pipefd[0];
-    s_wake_pipe_write_fileno = pipefd[1];
-}
-
-void ThreadObject::wake_all() {
-    assert(::write(s_wake_pipe_write_fileno, "!", 1) != -1);
-}
-
-void ThreadObject::clear_wake_pipe() {
-    // arbitrarily-chosen buffer size just to avoid several single-byte reads
-    constexpr int BUF_SIZE = 8;
-    char buf[BUF_SIZE];
-    ssize_t bytes;
-    do {
-        // This fd is non-blocking, so this can set errno to EAGAIN,
-        // but we don't care -- we just want the buffer to be empty.
-        bytes = ::read(s_wake_pipe_read_fileno, buf, BUF_SIZE);
-    } while (bytes > 0);
 }
 
 bool ThreadObject::all_launched() {

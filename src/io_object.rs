@@ -40,9 +40,9 @@ const EAGAIN: c_int = 35;
 #[cfg(not(target_os = "macos"))]
 const EAGAIN: c_int = 11;
 #[cfg(target_os = "macos")]
-const O_NONBLOCK: c_int = 0x4;
+pub(crate) const O_NONBLOCK: c_int = 0x4;
 #[cfg(not(target_os = "macos"))]
-const O_NONBLOCK: c_int = 0x800;
+pub(crate) const O_NONBLOCK: c_int = 0x800;
 
 // An IO or File is an object header followed by its IoState. Rust lays the
 // object out itself; there's no C++ class.
@@ -80,8 +80,6 @@ extern "C" {
     fn lseek(fd: c_int, offset: i64, whence: c_int) -> i64;
     fn close(fd: c_int) -> c_int;
     fn select(count: c_int, read: *mut FdSet, write: *mut FdSet, error: *mut FdSet, timeout: *mut Timeout) -> c_int;
-    fn nat_rust_thread_wake_pipe() -> c_int;
-    fn nat_rust_thread_clear_wake_pipe();
     fn nat_rust_thread_deliver_blocking(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn dup(fd: c_int) -> c_int;
     fn dup2(fd: c_int, target: c_int) -> c_int;
@@ -92,7 +90,6 @@ extern "C" {
         env: *mut c_void, command: Value, mode: Value, fd: *mut c_int, pid: *mut c_int, fileptr: *mut *mut c_void,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_thread_wake_all();
     fn nat_rust_io_close_process(env: *mut c_void, fileptr: *mut c_void, pid: c_int, result: *mut c_int, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
 
@@ -1349,7 +1346,7 @@ fn close_io(env: *mut c_void, receiver: Value, ne: Ne) -> RubyResult<Value> {
         return Ok(Value::NIL);
     }
     // A thread blocked reading this descriptor must not keep using it.
-    unsafe { nat_rust_thread_wake_all() };
+    crate::thread_object::nat_rust_thread_wake_all();
     let result = if !state.fileptr.is_null() && state.pid > 0 {
         let mut detail = 0;
         let mut result: c_int = 0;
@@ -1793,7 +1790,7 @@ impl Drop for Sleeping {
 // Clears the wake pipe and runs this thread's pending :on_blocking
 // interrupts, which can raise or kill it.
 fn deliver_interrupts(env: *mut c_void, ne: Ne) -> RubyResult<()> {
-    unsafe { nat_rust_thread_clear_wake_pipe() };
+    crate::thread_object::nat_rust_thread_clear_wake_pipe();
     let mut detail = 0;
     let status = unsafe { nat_rust_thread_deliver_blocking(env, ne, &mut detail) };
     crate::read_outcome(status, detail).map(|_| ())
@@ -1802,7 +1799,7 @@ fn deliver_interrupts(env: *mut c_void, ne: Ne) -> RubyResult<()> {
 // Waits until the descriptor is readable. The thread wake pipe stays in the
 // set so another thread can interrupt the wait.
 fn select_read(env: *mut c_void, receiver: Value, ne: Ne) -> RubyResult<()> {
-    let wake = unsafe { nat_rust_thread_wake_pipe() };
+    let wake = crate::thread_object::nat_rust_thread_wake_pipe();
     loop {
         let state = state_of(receiver);
         if state.closed {
@@ -1946,7 +1943,7 @@ fn select_ios(env: *mut c_void, read_ios: Value, write_ios: Value, error_ios: Va
         }
     }
     let (read_ios, write_ios, error_ios) = (io_array(env, read_ios, ne)?, io_array(env, write_ios, ne)?, io_array(env, error_ios, ne)?);
-    let wake = unsafe { nat_rust_thread_wake_pipe() };
+    let wake = crate::thread_object::nat_rust_thread_wake_pipe();
     let _sleeping = Sleeping::start();
     let (mut read_set, mut write_set, mut error_set);
     loop {

@@ -365,7 +365,6 @@ extern "C" {
     fn nat_rust_thread_wait_until_running(thread: Value);
     fn nat_rust_thread_kill_exception(env: *mut c_void) -> Value;
     fn nat_rust_thread_is_kill_exception(exception: Value) -> bool;
-    fn nat_rust_thread_wake_all();
     fn nat_rust_exception_set_cause(exception: Value, cause: Value);
     fn nat_rust_create_exception_for_raise(
         env: *mut c_void, args: *mut c_void, current: *mut c_void, ne: Ne, payload: *mut u64,
@@ -574,7 +573,7 @@ fn thread_raise(env: *mut c_void, thread: Value, args: MethodArgs, ne: Ne) -> Ru
     }
     notify(thread, false);
     // Threads blocked in read or select need the wake pipe.
-    unsafe { nat_rust_thread_wake_all() };
+    nat_rust_thread_wake_all();
     Ok(Value::NIL)
 }
 
@@ -617,7 +616,7 @@ fn thread_kill(env: *mut c_void, thread: Value, ne: Ne) -> RubyResult<Value> {
     // Parked here, the kill preempts the queue at the next checkpoint.
     unsafe { nat_rust_thread_set_terminal_exception(thread, exception) };
     thread_wakeup(env, thread, ne)?;
-    unsafe { nat_rust_thread_wake_all() };
+    nat_rust_thread_wake_all();
     Ok(thread)
 }
 
@@ -1225,4 +1224,61 @@ pub(crate) fn current_fiber() -> *mut c_void {
         return core::ptr::null_mut();
     }
     unsafe { (*thread_data(thread)).current_fiber }
+}
+
+// A non-blocking pipe that wakes threads blocked in select: IO waits watch
+// the read end, and wake_all writes a byte to the write end.
+static WAKE_PIPE_READ: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(-1);
+static WAKE_PIPE_WRITE: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(-1);
+
+extern "C" {
+    fn pipe(fds: *mut core::ffi::c_int) -> core::ffi::c_int;
+    fn fcntl(fd: core::ffi::c_int, command: core::ffi::c_int, ...) -> core::ffi::c_int;
+    fn read(fd: core::ffi::c_int, buffer: *mut c_void, count: usize) -> isize;
+    fn write(fd: core::ffi::c_int, buffer: *const c_void, count: usize) -> isize;
+}
+
+/// Creates the wake pipe, raising SystemCallError if that fails.
+///
+/// # Safety
+///
+/// `env` is a live frame and the outcome slots are writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_setup_wake_pipe(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    const F_SETFD: core::ffi::c_int = 2;
+    const F_SETFL: core::ffi::c_int = 4;
+    const FD_CLOEXEC: core::ffi::c_int = 1;
+    let mut fds = [-1 as core::ffi::c_int; 2];
+    let created = unsafe { pipe(fds.as_mut_ptr()) } == 0;
+    let [read_end, write_end] = fds;
+    let configured = created
+        && unsafe {
+            fcntl(read_end, F_SETFL, crate::io_object::O_NONBLOCK) != -1
+                && fcntl(write_end, F_SETFL, crate::io_object::O_NONBLOCK) != -1
+                && fcntl(read_end, F_SETFD, FD_CLOEXEC) != -1
+                && fcntl(write_end, F_SETFD, FD_CLOEXEC) != -1
+        };
+    if !configured {
+        return unsafe { crate::write_outcome(crate::ext::raise_errno::<u64>(env, native_exception), payload) };
+    }
+    WAKE_PIPE_READ.swap(read_end, core::sync::atomic::Ordering::SeqCst);
+    WAKE_PIPE_WRITE.swap(write_end, core::sync::atomic::Ordering::SeqCst);
+    Status::Ok
+}
+
+pub(crate) fn nat_rust_thread_wake_pipe() -> core::ffi::c_int {
+    WAKE_PIPE_READ.fetch_add(0, core::sync::atomic::Ordering::SeqCst)
+}
+
+/// Wakes every thread blocked waiting on IO.
+pub(crate) fn nat_rust_thread_wake_all() {
+    let fd = WAKE_PIPE_WRITE.fetch_add(0, core::sync::atomic::Ordering::SeqCst);
+    unsafe { write(fd, b"!".as_ptr().cast(), 1) };
+}
+
+/// Drains the wake pipe.
+pub(crate) fn nat_rust_thread_clear_wake_pipe() {
+    let fd = nat_rust_thread_wake_pipe();
+    let mut buffer = [0u8; 8];
+    while unsafe { read(fd, buffer.as_mut_ptr().cast(), buffer.len()) } > 0 {}
 }

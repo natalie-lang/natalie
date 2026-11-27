@@ -291,11 +291,6 @@ public:
     // Throws the current thread's next deliverable interrupt, if any.
     static void deliver_current_pending(Env *env, CheckpointKind kind);
 
-    static void setup_wake_pipe(Env *env);
-    static int wake_pipe_read_fileno() { return s_wake_pipe_read_fileno; }
-    static void wake_all();
-    static void clear_wake_pipe();
-
     static ClassObject *thread_kill_class() { return s_thread_kill_class; }
     static ClassObject *thread_kill_class(Env *env) {
         if (!s_thread_kill_class)
@@ -322,17 +317,6 @@ private:
 
     inline static ThreadObject *s_main = nullptr;
     inline static pid_t s_process_id { 0 };
-
-    // In addition to the sleep condition which can wake a sleeping thread,
-    // we also need a way to wake a thread that is blocked on reading
-    // from a file descriptor. Any time select(2) is called, we can
-    // add this s_wake_pipe_read_fileno to the fd_set so we have
-    // a way to unblock the call. This is also signaled when any
-    // IO object is closed, since we'll need to wake up any blocking
-    // select() calls and check if the IO object was closed.
-    // TODO: we'll need to rebuild these after a fork :-/
-    inline static int s_wake_pipe_read_fileno { -1 };
-    inline static int s_wake_pipe_write_fileno { -1 };
 
     // We use this special class as an off-the-books exception class
     // for killing threads. It cannot be rescued in user code, but it
