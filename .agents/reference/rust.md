@@ -748,7 +748,9 @@ use.
   the replacement buffer directly before installing it on the receiver.
 - Rust validates case conversion options and assembles the result for
   `capitalize`, `upcase`, `downcase`, `swapcase`, and their bang variants.
-  The bridge uses Onigmo's encoding-specific case tables.
+  It calls Onigmo's encoding-specific case tables directly through
+  src/onigmo.rs, which mirrors `OnigEncodingType` and maps Natalie encoding
+  numbers to Onigmo encodings (`onig_encoding`, `nat_rust_onig_encoding`).
 - Rust compares String bytes and resolves encoding ties. Reverse comparison
   callbacks share the fiber's recursion guard. String and Symbol case
   comparisons share the ASCII traversal and full case folding.
@@ -757,11 +759,11 @@ use.
   the encoding suffix for dumps of ASCII-incompatible strings.
 - Rust parses escape sequences and encoding suffixes for `String#undump`.
   It validates Unicode scalars and shares UTF-8 emission with regexp
-  preprocessing. The bridge resolves encoding names and tags the result.
+  preprocessing, then resolves the encoding name and tags the result.
 - Rust advances encoded characters and carries across them for
   `String#succ`, `String#succ!`, and the shared String and Symbol range
-  iterator. The native bridge supplies Onigmo character boundaries and
-  classification.
+  iterator, using Onigmo character boundaries and classification from
+  src/onigmo.rs.
 - `String#upto` and String and Symbol ranges share a Rust traversal for
   bounded and endless iteration. Rust advances decimal strings directly
   with their original padding and yields through checked outcomes.
