@@ -26,16 +26,6 @@ extern "C" {
     fn nat_rust_global_warn_deprecated(
         env: *mut c_void, name: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_global_to_integer(
-        env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_global_responds_to_write(
-        env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_global_write_error(
-        env: *mut c_void, name: *mut c_void, hook: WriteHook, value: Value,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 impl WriteHook {
@@ -43,13 +33,7 @@ impl WriteHook {
         self, env: *mut c_void, name: *mut c_void, value: Value, native_exception: *mut c_void,
     ) -> RubyResult<Value> {
         let mut detail = 0;
-        let error = || {
-            let mut detail = 0;
-            let status = unsafe {
-                nat_rust_global_write_error(env, name, self, value, native_exception, &mut detail)
-            };
-            read_value_outcome(status, detail)
-        };
+        let error = || write_error(env, name, self, value, native_exception);
         match self {
             Self::None => Ok(value),
             Self::StringOrNil | Self::DeprecatedString | Self::Deprecated => {
@@ -68,10 +52,7 @@ impl WriteHook {
                 Ok(value)
             }
             Self::ToInteger => {
-                let status = unsafe {
-                    nat_rust_global_to_integer(env, value, native_exception, &mut detail)
-                };
-                read_value_outcome(status, detail)
+                crate::value::coerce_value(env, value, crate::value::ValueConversion::Integer, native_exception)
             }
             Self::LastMatch => {
                 if !value.is_nil() && !unsafe { crate::object::is_match_data(value) } {
@@ -81,10 +62,7 @@ impl WriteHook {
                 Ok(value)
             }
             Self::Stdout => {
-                let status = unsafe {
-                    nat_rust_global_responds_to_write(env, value, native_exception, &mut detail)
-                };
-                if read_value_outcome(status, detail)?.is_truthy() { Ok(value) } else { error() }
+                if crate::responds_to(env, value, c"write", native_exception)? { Ok(value) } else { error() }
             }
             Self::Verbose => {
                 let verbose = value.is_truthy();
@@ -101,6 +79,24 @@ impl WriteHook {
                 };
                 read_value_outcome(status, detail)
             }
+        }
+    }
+}
+
+fn write_error(env: *mut c_void, name: *mut c_void, hook: WriteHook, value: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    use crate::errors::{raise, Part};
+    match hook {
+        WriteHook::LastMatch => raise(
+            env, c"TypeError", &[Part::Text(b"wrong argument type "), Part::Inspect(crate::object::real_class(value)), Part::Text(b" (expected MatchData)")], native_exception,
+        ),
+        WriteHook::Stdout => raise(
+            env, c"TypeError", &[Part::Text(b"$stdout must have write method, "), Part::Inspect(crate::object::real_class(value)), Part::Text(b" given")], native_exception,
+        ),
+        WriteHook::ExceptionBacktrace => raise(env, c"ArgumentError", &[Part::Text(b"$! not set")], native_exception),
+        _ => {
+            let mut length = 0;
+            let bytes = unsafe { crate::symbol_object::nat_rust_symbol_bytes(name, &mut length) };
+            raise(env, c"TypeError", &[Part::Text(b"value of "), Part::Bytes(bytes, length), Part::Text(b" must be String")], native_exception)
         }
     }
 }

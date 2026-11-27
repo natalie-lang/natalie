@@ -27,39 +27,6 @@ extern "C" Status nat_rust_global_warn_deprecated(Env *env, SymbolObject *name, 
         native_exception, payload);
 }
 
-extern "C" Status nat_rust_global_to_integer(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(nat_llvm_unpack(value).to_int(env));
-    },
-        native_exception, payload);
-}
-
-extern "C" Status nat_rust_global_responds_to_write(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(bool_object(nat_llvm_unpack(value).respond_to(env, "write"_s)));
-    },
-        native_exception, payload);
-}
-
-extern "C" Status nat_rust_global_write_error(Env *env, SymbolObject *name, WriteGlobalHook hook, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Status {
-        switch (hook) {
-        case WriteGlobalHook::StringOrNil:
-        case WriteGlobalHook::DeprecatedString:
-            env->raise("TypeError", "value of {} must be String", name->string());
-        case WriteGlobalHook::LastMatch:
-            env->raise("TypeError", "wrong argument type {} (expected MatchData)", nat_llvm_unpack(value).klass()->inspect_module());
-        case WriteGlobalHook::Stdout:
-            env->raise("TypeError", "$stdout must have write method, {} given", nat_llvm_unpack(value).klass()->inspect_module());
-        case WriteGlobalHook::ExceptionBacktrace:
-            env->raise("ArgumentError", "$! not set");
-        default:
-            abort();
-        }
-    },
-        native_exception, payload);
-}
-
 GlobalVariableInfo::GlobalVariableInfo(SymbolObject *name, Optional<Value> value, bool readonly)
     : Cell { CellKind::GlobalVariableInfo } {
     nat_rust_init_global_data(m_data, name, nat_llvm_pack(value.value_or(Value::nil())), value.has_value(), readonly);
