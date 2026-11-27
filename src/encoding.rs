@@ -1276,6 +1276,69 @@ pub(crate) extern "C" fn nat_rust_encoding_set_default(kind: u8, encoding: *mut 
     }
 }
 
+const ASCII_8BIT: usize = 1;
+const DEFAULT_EXTERNAL: u8 = 0;
+const DEFAULT_INTERNAL: u8 = 1;
+
+#[no_mangle]
+pub(crate) extern "C" fn nat_rust_binary_encoding() -> *mut core::ffi::c_void {
+    nat_rust_encoding_object(ASCII_8BIT)
+}
+
+#[no_mangle]
+pub(crate) extern "C" fn nat_rust_ascii_encoding() -> *mut core::ffi::c_void {
+    nat_rust_encoding_object(US_ASCII)
+}
+
+#[no_mangle]
+pub(crate) extern "C" fn nat_rust_undump_utf8_encoding() -> *mut core::ffi::c_void {
+    nat_rust_encoding_object(UTF_8)
+}
+
+#[no_mangle]
+pub(crate) extern "C" fn nat_rust_default_internal_encoding() -> *mut core::ffi::c_void {
+    nat_rust_encoding_default(DEFAULT_INTERNAL)
+}
+
+#[no_mangle]
+pub(crate) extern "C" fn nat_rust_converter_default_internal() -> *mut core::ffi::c_void {
+    nat_rust_encoding_default(DEFAULT_INTERNAL)
+}
+
+#[no_mangle]
+pub(crate) extern "C" fn nat_rust_default_symbol_encoding(ascii: bool) -> *mut core::ffi::c_void {
+    nat_rust_encoding_object(if ascii { US_ASCII } else { UTF_8 })
+}
+
+/// Whether a Symbol in `encoding` may hold non-ASCII identifier characters.
+///
+/// # Safety
+///
+/// `encoding` must be null or a live Encoding.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_symbol_allows_non_ascii(encoding: *mut core::ffi::c_void) -> bool {
+    if encoding.is_null() {
+        return false;
+    }
+    let number = unsafe { crate::string_object::encoding_number(encoding) };
+    number != ASCII_8BIT && is_ascii_compatible(number) && !is_dummy(number)
+}
+
+/// The encoding String#inspect writes in: the default internal, else the
+/// default external, else UTF-8, using US-ASCII when that isn't ASCII
+/// compatible.
+#[no_mangle]
+pub(crate) extern "C" fn nat_rust_inspect_encoding() -> *mut core::ffi::c_void {
+    let mut encoding = nat_rust_encoding_default(DEFAULT_INTERNAL);
+    if encoding.is_null() {
+        encoding = nat_rust_encoding_default(DEFAULT_EXTERNAL);
+    }
+    if encoding.is_null() {
+        return nat_rust_encoding_object(UTF_8);
+    }
+    if is_ascii_compatible(unsafe { crate::string_object::encoding_number(encoding) }) { encoding } else { nat_rust_encoding_object(US_ASCII) }
+}
+
 // An Encoding is an object header followed by its number. Rust lays the
 // object out itself; its names come from ENCODING_NAMES.
 pub(crate) const ENCODING_NUMBER_OFFSET: usize = 48;

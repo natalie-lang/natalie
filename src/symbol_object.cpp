@@ -5,17 +5,6 @@
 
 namespace Natalie {
 
-extern "C" EncodingObject *nat_rust_default_symbol_encoding(bool ascii) noexcept {
-    return EncodingObject::get(ascii ? Encoding::US_ASCII : Encoding::UTF_8);
-}
-
-extern "C" bool nat_rust_symbol_allows_non_ascii(EncodingObject *encoding) noexcept {
-    return encoding
-        && encoding->num() != Encoding::ASCII_8BIT
-        && encoding->is_ascii_compatible()
-        && !encoding->is_dummy();
-}
-
 extern "C" Rust::Status nat_rust_intern_symbol(const char *, size_t, EncodingObject *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_all_symbols(std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_visit_symbols(Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;

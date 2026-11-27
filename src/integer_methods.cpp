@@ -226,10 +226,6 @@ enum class CharacterEncoding : uint8_t {
 
 extern "C" Rust::Status nat_rust_integer_chr(Env *, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" EncodingObject *nat_rust_default_internal_encoding() noexcept {
-    return EncodingObject::default_internal();
-}
-
 extern "C" CharacterEncoding nat_rust_chr_encoding_kind(const EncodingObject *encoding) noexcept {
     switch (encoding->num()) {
     case Encoding::US_ASCII:

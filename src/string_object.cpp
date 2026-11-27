@@ -270,19 +270,6 @@ extern "C" Rust::Status nat_rust_translate_string(Env *, const StringObject *, u
 
 extern "C" Rust::Status nat_rust_quote_string(Env *, const StringObject *, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" EncodingObject *nat_rust_inspect_encoding() noexcept {
-    auto *encoding = EncodingObject::default_internal();
-    if (!encoding)
-        encoding = EncodingObject::default_external();
-    if (!encoding)
-        return EncodingObject::get(Encoding::UTF_8);
-    return encoding->is_ascii_compatible() ? encoding : EncodingObject::get(Encoding::US_ASCII);
-}
-
-extern "C" EncodingObject *nat_rust_binary_encoding() noexcept {
-    return EncodingObject::get(Encoding::ASCII_8BIT);
-}
-
 extern "C" const char *nat_rust_encoding_name_at(size_t, size_t) noexcept;
 
 // Keep these bits in sync with string_object.rs.
@@ -720,10 +707,6 @@ extern "C" Rust::Status nat_rust_find_dump_encoding(Env *env, const char *name, 
         native_exception, payload);
 }
 
-extern "C" EncodingObject *nat_rust_undump_utf8_encoding() noexcept {
-    return EncodingObject::get(Encoding::UTF_8);
-}
-
 extern "C" Rust::Status nat_rust_unknown_pack_directive(Env *env, StringObject *directives, signed char directive, bool unpack, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status {
         unsigned char byte = static_cast<unsigned char>(directive);
@@ -1013,10 +996,6 @@ extern "C" Rust::Status nat_rust_string_upto_enumerator(Env *env, StringObject *
         return nat_llvm_pack(has_exclusive ? source->send(env, "enum_for"_s, { "upto"_s, other, nat_llvm_unpack(exclusive) }) : source->send(env, "enum_for"_s, { "upto"_s, other }));
     },
         native_exception, payload);
-}
-
-extern "C" EncodingObject *nat_rust_ascii_encoding() noexcept {
-    return EncodingObject::get(Encoding::US_ASCII);
 }
 
 extern "C" Rust::Status nat_rust_reverse_string(Env *, StringObject *, bool, std::exception_ptr *, uint64_t *) noexcept;

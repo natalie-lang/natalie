@@ -4,10 +4,6 @@
 
 namespace Natalie {
 
-extern "C" EncodingObject *nat_rust_converter_default_internal() noexcept {
-    return EncodingObject::default_internal();
-}
-
 // Looks up an encoding the way Encoding.find does, or only by name. Returns
 // null when there is none.
 extern "C" Rust::Status nat_rust_converter_find_encoding(Env *env, uint64_t encoding, bool by_name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
