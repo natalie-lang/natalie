@@ -152,15 +152,6 @@ extern "C" Rust::Status nat_rust_env_capture_backtrace(Env *env, std::exception_
     return Rust::capture([&] { return reinterpret_cast<uintptr_t>(env->backtrace()); }, native_exception, payload);
 }
 
-void Env::raise_key_error(Value receiver, Value key) {
-    auto message = StringObject::create(String::format("key not found: {}", key.inspected(this)));
-    auto key_error_class = GlobalEnv::the()->Object()->const_fetch("KeyError"_s).as_class();
-    ExceptionObject *exception = ExceptionObject::create(key_error_class, message);
-    exception->ivar_set(this, "@receiver"_s, receiver);
-    exception->ivar_set(this, "@key"_s, key);
-    this->raise_exception(exception);
-}
-
 void Env::raise_local_jump_error(Value exit_value, LocalJumpErrorType type, nat_int_t break_point) {
     throw prepare_local_jump_error(exit_value, type, break_point);
 }
@@ -289,28 +280,6 @@ void Env::ensure_block_given(Block *block) {
     }
 }
 
-void Env::ensure_no_missing_keywords(HashObject *kwargs, std::initializer_list<const String> names) {
-    if (std::empty(names))
-        return;
-    Vector<SymbolObject *> missing;
-    for (auto name : names) {
-        auto symbol = SymbolObject::intern(name);
-        if (!kwargs || !kwargs->has_key(this, symbol))
-            missing.push(symbol);
-    }
-    if (missing.is_empty())
-        return;
-    if (missing.size() == 1)
-        raise("ArgumentError", "missing keyword: {}", missing[0]->inspected(this));
-    String message { "missing keywords: " };
-    message.append(missing[0]->inspected(this));
-    for (size_t i = 1; i < missing.size(); i++) {
-        message.append(", ");
-        message.append(missing[i]->inspected(this));
-    }
-    raise("ArgumentError", std::move(message));
-}
-
 void Env::ensure_no_extra_keywords(HashObject *kwargs) {
     if (!kwargs || kwargs->is_empty())
         return;
@@ -348,19 +317,8 @@ extern "C" void nat_rust_match_scope_unlock() noexcept {
     g_gc_recursive_mutex.unlock();
 }
 
-void Env::set_last_match(Object *match) {
-    nat_rust_env_set_last_match(this, nat_llvm_pack(match ? Value(match) : Value::nil()));
-}
-
 void Env::propagate_last_match_to_caller() {
     nat_rust_env_propagate_last_match(this);
-}
-
-Value Env::exception_object() {
-    auto e = exception();
-    if (!e)
-        return Value::nil();
-    return e;
 }
 
 ExceptionObject *Env::exception() {

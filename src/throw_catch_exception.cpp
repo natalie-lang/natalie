@@ -21,17 +21,6 @@ ThrowCatchException::~ThrowCatchException() {
     nat_rust_drop_throw_data(m_data);
 }
 
-Value ThrowCatchException::get_name() const {
-    return nat_llvm_unpack(nat_rust_throw_data_tag(m_data));
-}
-
-Optional<Value> ThrowCatchException::get_value() const {
-    uint64_t value;
-    if (!nat_rust_throw_data_value(m_data, &value))
-        return {};
-    return nat_llvm_unpack(value);
-}
-
 extern "C" Rust::Status nat_rust_catch_tags_equal(uint64_t tag, uint64_t candidate, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] { return Object::equal(nat_llvm_unpack(tag), nat_llvm_unpack(candidate)); }, native_exception, payload);
 }

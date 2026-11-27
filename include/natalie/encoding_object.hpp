@@ -41,8 +41,6 @@ public:
     ArrayObject *names(Env *) const;
 
     // Rust decodes characters and maps codepoints by encoding number.
-    bool is_ascii_compatible() const;
-    bool is_dummy() const;
 
     // The byte-oriented operations take a view of the bytes; the String
     // overloads view the whole String.
@@ -69,10 +67,7 @@ public:
     // Returns the size of one code unit in bytes (1 for byte-oriented, 2 for UTF-16, 4 for UTF-32).
 
     [[noreturn]] void raise_encoding_invalid_byte_sequence_error(Env *, size_t string_size, size_t index) const;
-    [[noreturn]] void raise_compatibility_error(Env *, const EncodingObject *) const;
 
-    static EncodingObject *compatible(EncodingObject *, bool ascii1, EncodingObject *, bool ascii2);
-    static EncodingObject *compatible(const StringObject *, const StringObject *);
     static ArrayObject *list(Env *env);
     // The defaults live in src/encoding.rs; kinds are 0 external,
     // 1 internal, 2 locale, 3 filesystem.

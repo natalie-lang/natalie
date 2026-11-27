@@ -510,10 +510,6 @@ static Value coerce_value(Env *env, Value input, ValueConversion conversion) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-ArrayObject *Value::to_ary(Env *env) {
-    return coerce_value(env, *this, ValueConversion::Array).as_array();
-}
-
 Value Value::to_f(Env *env) {
     return coerce_value(env, *this, ValueConversion::Float);
 }

@@ -93,7 +93,6 @@ public:
     [[noreturn]] void raise(ClassObject *, String);
     [[noreturn]] void raise(const char *, String);
     [[noreturn]] void raise_exception(ExceptionObject *);
-    [[noreturn]] void raise_key_error(Value, Value);
     [[noreturn]] void raise_local_jump_error(Value, LocalJumpErrorType, nat_int_t break_point = 0);
     ExceptionObject *prepare_local_jump_error(Value, LocalJumpErrorType, nat_int_t break_point);
     [[noreturn]] void raise_errno();
@@ -159,14 +158,11 @@ public:
     }
 
     void ensure_block_given(Block *);
-    void ensure_no_missing_keywords(HashObject *, std::initializer_list<const String>);
-    void ensure_no_missing_keywords(Value kwargs, std::initializer_list<const String> list) { return ensure_no_missing_keywords(kwargs.as_hash(), list); }
     void ensure_no_extra_keywords(HashObject *);
     void ensure_no_extra_keywords(Value kwargs) { return ensure_no_extra_keywords(kwargs.as_hash()); }
 
     Value last_match();
     void share_match_scope(Env *captured);
-    void set_last_match(Object *match);
 
     void build_vars(size_t);
 
@@ -203,7 +199,6 @@ public:
 
     static void propagate_last_match_to_caller(Env *env) { env->propagate_last_match_to_caller(); }
 
-    Value exception_object();
     ExceptionObject *exception();
     void set_exception(ExceptionObject *exception) { m_references.exception = exception; }
 

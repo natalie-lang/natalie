@@ -30,14 +30,6 @@ extern "C" EncodingObject *nat_rust_compatible_encodings(EncodingObject *, bool,
 extern "C" EncodingObject *nat_rust_compatible_string_encodings(const StringObject *, const StringObject *) noexcept;
 extern "C" uint64_t nat_rust_compatible_value_encodings(Env *, uint64_t, uint64_t) noexcept;
 
-EncodingObject *EncodingObject::compatible(EncodingObject *enc1, bool ascii1, EncodingObject *enc2, bool ascii2) {
-    return nat_rust_compatible_encodings(enc1, ascii1, enc2, ascii2);
-}
-
-EncodingObject *EncodingObject::compatible(const StringObject *s1, const StringObject *s2) {
-    return nat_rust_compatible_string_encodings(s1, s2);
-}
-
 ArrayObject *EncodingObject::list(Env *) {
     auto ary = ArrayObject::create(EncodingCount);
     for (size_t number = 1; number <= EncodingCount; number++)
@@ -72,11 +64,6 @@ void EncodingObject::raise_encoding_invalid_byte_sequence_error(Env *env, size_t
     env->raise(InvalidByteSequenceError, message);
 }
 
-void EncodingObject::raise_compatibility_error(Env *env, const EncodingObject *other_encoding) const {
-    auto exception_class = fetch_nested_const({ "Encoding"_s, "CompatibilityError"_s }).as_class();
-    env->raise(exception_class, "incompatible character encodings: {} and {}", name()->string(), other_encoding->name()->string());
-}
-
 // Keep these tags in sync with src/encoding.rs.
 enum class EncodingProperty : uint8_t {
     AsciiCompatible,
@@ -105,14 +92,6 @@ extern "C" bool nat_rust_encoding_valid_string(size_t, const char *, size_t) noe
 extern "C" int nat_rust_encoding_expected_byte_count(size_t, const char *, size_t, size_t) noexcept;
 
 static_assert(static_cast<size_t>(Encoding::UTF_8) == 3 && static_cast<size_t>(Encoding::UTF_16BE) == 7 && static_cast<size_t>(Encoding::UTF_32) == 54 && static_cast<size_t>(Encoding::BIG5) == 57);
-
-bool EncodingObject::is_ascii_compatible() const {
-    return nat_rust_encoding_property(static_cast<size_t>(num()), EncodingProperty::AsciiCompatible);
-}
-
-bool EncodingObject::is_dummy() const {
-    return nat_rust_encoding_property(static_cast<size_t>(num()), EncodingProperty::Dummy);
-}
 
 // Keep these markers in sync with src/encoding/single_byte.rs.
 static const char *view_bytes(StringView view) {

@@ -18,9 +18,6 @@ public:
     ThrowCatchException(const ThrowCatchException &) = delete;
     ThrowCatchException &operator=(const ThrowCatchException &) = delete;
 
-    Value get_name() const;
-    Optional<Value> get_value() const;
-
     void visit_children(Visitor &visitor) const;
 
     TM::String dbg_inspect(int indent = 0) const {

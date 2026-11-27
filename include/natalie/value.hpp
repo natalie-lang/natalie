@@ -163,7 +163,6 @@ public:
     HashObject *as_hash_or_raise(Env *) const;
     StringObject *as_string_or_raise(Env *) const;
 
-    ArrayObject *to_ary(Env *env);
     Value to_f(Env *env);
     Value to_io(Env *env);
     Integer to_int(Env *env);
