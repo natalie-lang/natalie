@@ -784,7 +784,7 @@ unsafe fn copy_bounds(
 // Keep these tags in sync with ArrayPortion in the C++ bridge.
 const PORTION_FIRST: u8 = 0;
 const PORTION_LAST: u8 = 1;
-const PORTION_DROP: u8 = 2;
+pub(crate) const PORTION_DROP: u8 = 2;
 
 /// # Safety
 ///

@@ -604,17 +604,6 @@ extern "C" Rust::Status nat_rust_array_sort_less(Env *env, uint64_t left, uint64
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_array_pair(uint64_t first, uint64_t second, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(ArrayObject::create({ nat_llvm_unpack(first), nat_llvm_unpack(second) }));
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_array_copy_tail(const ArrayHandle *array, uint64_t offset, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] { return nat_llvm_pack(array->copy_tail(offset)); }, native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_array_enumerator(Env *env, ArrayObject *array, const char *name, bool sized, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         auto *size_block = sized ? Block::create(*env, array, ArrayObject::size_fn, 0) : nullptr;
@@ -648,42 +637,7 @@ extern "C" Rust::Status nat_rust_array_stage_operand(Env *env, const Args *args,
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_array_create(size_t capacity, ArrayHandle *handle, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto *array = ArrayObject::create(capacity);
-        *handle = ArrayHandle::from(array);
-        return nat_llvm_pack(array);
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_array_copy(const ArrayHandle *source, ArrayHandle *copy, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        *copy = source->copy();
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_array_product(Env *, uint64_t receiver, const Args *, size_t count, Block *, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" bool nat_rust_array_handle_from_value(uint64_t operand, ArrayHandle *handle) noexcept {
-    auto value = nat_llvm_unpack(operand);
-    if (!value.is_array())
-        return false;
-    *handle = ArrayHandle::from(value.as_array());
-    return true;
-}
-
-extern "C" Rust::Status nat_rust_array_prepare_set(bool small, ArrayHandle *result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        if (!small)
-            return nat_llvm_pack(HashObject::create());
-        *result = ArrayHandle::from(ArrayObject::create());
-        return nat_llvm_pack(result->owner);
-    },
-        native_exception, payload);
-}
 
 extern "C" Rust::Status nat_rust_array_union_values(Env *env, HashObject *hash, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] { return nat_llvm_pack(hash->values(env)); }, native_exception, payload);
@@ -726,10 +680,6 @@ bool ArrayObject::eql(Env *env, Value other) {
 
     auto right = other.as_array();
     return compare_equal(env, { this, &storage() }, { right, &right->storage() }, true);
-}
-
-extern "C" Rust::Status nat_rust_array_new_of_class(ClassObject *klass, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] { return nat_llvm_pack(ArrayObject::create(0, nullptr, klass)); }, native_exception, payload);
 }
 
 }

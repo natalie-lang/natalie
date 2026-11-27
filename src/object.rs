@@ -396,6 +396,7 @@ pub(crate) enum BuiltinClass {
     Io,
     Encoding,
     Symbol,
+    Array,
 }
 
 // Every object's header follows the Cell fields; object.cpp checks the

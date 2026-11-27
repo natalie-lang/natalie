@@ -23,12 +23,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_array_copy_tail(
-        array: &ArrayHandle,
-        offset: u64,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_array_assert_mutable(
         env: *mut c_void,
         array: *mut c_void,
@@ -84,19 +78,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_array_create(
-        capacity: usize,
-        handle: *mut ArrayHandle,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_array_copy(
-        source: &ArrayHandle,
-        copy: *mut ArrayHandle,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_array_handle_from_value(value: Value, handle: *mut ArrayHandle) -> bool;
     fn nat_rust_array_lookup_set(
         env: *mut c_void,
         hash: *mut c_void,
@@ -110,12 +91,6 @@ extern "C" {
         args: *const c_void,
         index: usize,
         handle: *mut ArrayHandle,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_array_prepare_set(
-        small: bool,
-        result: *mut ArrayHandle,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -254,12 +229,6 @@ extern "C" {
         left: Value,
         right: Value,
         block_result: *const Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_array_pair(
-        first: Value,
-        second: Value,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -517,13 +486,21 @@ pub(crate) unsafe extern "C" fn nat_rust_array_product(
     unsafe { write_value_outcome(result, payload) }
 }
 
+// A small set is an Array searched linearly; a large one is a Hash.
 fn prepare_set(small: bool, block: &Block) -> RubyResult<(ArrayHandle, Value)> {
-    let mut result = ArrayHandle::null();
+    if !small {
+        return Ok((ArrayHandle::null(), crate::hash_object::create_hash(block.native_exception)?));
+    }
+    ArrayHandle::create(10, block.native_exception)
+}
+
+fn new_array_of_class(class: Value, capacity: usize, native_exception: *mut c_void) -> RubyResult<Value> {
+    extern "C" {
+        fn nat_rust_allocate_array(klass: Value, capacity: usize, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    }
     let mut payload = 0;
-    let status = unsafe {
-        nat_rust_array_prepare_set(small, &mut result, block.native_exception, &mut payload)
-    };
-    Ok((result, read_value_outcome(status, payload)?))
+    let status = unsafe { nat_rust_allocate_array(class, capacity, native_exception, &mut payload) };
+    read_value_outcome(status, payload)
 }
 
 fn append_union_operand(
@@ -1194,20 +1171,24 @@ impl ArrayHandle {
     }
 
     pub(crate) fn create(capacity: usize, native_exception: *mut c_void) -> RubyResult<(Self, Value)> {
-        let mut handle = Self::null();
-        let mut payload = 0;
-        let status = unsafe {
-            nat_rust_array_create(capacity, &mut handle, native_exception, &mut payload)
-        };
-        Ok((handle, read_value_outcome(status, payload)?))
+        let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Array) };
+        let array = new_array_of_class(Value::from_bits(klass as u64), capacity, native_exception)?;
+        Ok((Self::from_value(array).unwrap_or(Self::null()), array))
     }
 
     pub(crate) fn copy(&self, native_exception: *mut c_void) -> RubyResult<Self> {
-        let mut copy = Self::null();
-        let mut payload = 0;
-        let status = unsafe { nat_rust_array_copy(self, &mut copy, native_exception, &mut payload) };
-        read_outcome(status, payload)?;
+        let (copy, _) = Self::create(self.len(), native_exception)?;
+        let _lock = crate::gc::GcLock::new();
+        unsafe { crate::array_storage::nat_rust_array_storage_append(copy.storage, self.storage, 0, self.len()) };
         Ok(copy)
+    }
+
+    // A new Array holding the elements after the first `offset`.
+    fn copy_tail(&self, offset: u64, native_exception: *mut c_void) -> RubyResult<Value> {
+        let (copy, result) = Self::create(10, native_exception)?;
+        let _lock = crate::gc::GcLock::new();
+        unsafe { crate::array_storage::nat_rust_array_storage_copy_portion(self.storage, copy.storage, offset, crate::array_storage::PORTION_DROP) };
+        Ok(result)
     }
 
     fn assert_mutable(&self, env: *mut c_void, native_exception: *mut c_void) -> RubyResult<()> {
@@ -1219,8 +1200,11 @@ impl ArrayHandle {
     }
 
     pub(crate) fn from_value(value: Value) -> Option<Self> {
-        let mut handle = Self::null();
-        unsafe { nat_rust_array_handle_from_value(value, &mut handle) }.then_some(handle)
+        if !unsafe { crate::object::is_array(value) } {
+            return None;
+        }
+        let owner = value.to_bits() as *mut c_void;
+        Some(Self { owner, storage: crate::array_storage::nat_rust_array_storage_of(owner) })
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -1748,9 +1732,13 @@ pub(crate) unsafe extern "C" fn nat_rust_array_bsearch(
 }
 
 pub(crate) fn array_pair(first: Value, second: Value, native_exception: *mut c_void) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_array_pair(first, second, native_exception, &mut detail) };
-    read_value_outcome(status, detail)
+    let (pair, result) = ArrayHandle::create(2, native_exception)?;
+    let _lock = crate::gc::GcLock::new();
+    unsafe {
+        pair.push_locked(first);
+        pair.push_locked(second);
+    }
+    Ok(result)
 }
 
 fn array_conversion(
@@ -2022,11 +2010,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_traverse(
             ArrayTraversal::ReverseEach => reverse_each(array, &mut block)?,
             ArrayTraversal::DropWhile => {
                 let offset = drop_while(array, &mut block)?;
-                let mut tail = 0;
-                let status = unsafe {
-                    nat_rust_array_copy_tail(array, offset, native_exception, &mut tail)
-                };
-                return read_value_outcome(status, tail);
+                return array.copy_tail(offset, native_exception);
             }
         }
         Ok(Value::from_bits(array.owner as u64))
@@ -2277,11 +2261,7 @@ fn ranked_extremes(
         return Ok(result);
     }
 
-    let mut source = ArrayHandle::null();
-    let status = unsafe {
-        nat_rust_array_copy(array, &mut source, block.native_exception, &mut payload)
-    };
-    read_outcome(status, payload)?;
+    let source = array.copy(block.native_exception)?;
     let mut index = 0;
     while let Some(item) = source.get(index) {
         let mut position = 0;
@@ -3294,10 +3274,7 @@ crate::rust_method::rust_method!(nat_rust_array_sort_by_bang, |env, array, _, _,
     Ok(array)
 });
 crate::rust_method::rust_method!(nat_rust_array_square_new, |_, class, args, _, _, ne| {
-    extern "C" {
-        fn nat_rust_array_new_of_class(class: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    }
-    let result = array_outcome(|p| unsafe { nat_rust_array_new_of_class(class, ne, p) })?;
+    let result = new_array_of_class(class, 0, ne)?;
     let handle = array_handle(result);
     let _lock = crate::gc::GcLock::new();
     let mut index = 0;
