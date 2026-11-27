@@ -310,3 +310,25 @@ const MODULE_EVAL_SCOPE_OFFSET: usize = 224;
 pub(crate) unsafe fn module_eval_slot() -> *mut *mut crate::module_object::ModuleEvalScope {
     crate::thread_object::current_fiber().cast::<u8>().wrapping_add(MODULE_EVAL_SCOPE_OFFSET).cast()
 }
+
+const INSTANCE_EVAL_SCOPE_OFFSET: usize = 232;
+const MISSING_DISPATCH_OFFSET: usize = 240;
+
+/// The current fiber's innermost instance_eval scope slot.
+///
+/// # Safety
+///
+/// Threads must be set up.
+pub(crate) unsafe fn instance_eval_slot() -> *mut *mut crate::object::InstanceEvalScope {
+    crate::thread_object::current_fiber().cast::<u8>().wrapping_add(INSTANCE_EVAL_SCOPE_OFFSET).cast()
+}
+
+/// The current fiber's method_missing dispatch slot, or null before threads
+/// are set up.
+pub(crate) fn missing_dispatch_slot() -> *mut *mut crate::value::MissingDispatch {
+    let fiber = crate::thread_object::current_fiber();
+    if fiber.is_null() {
+        return core::ptr::null_mut();
+    }
+    fiber.cast::<u8>().wrapping_add(MISSING_DISPATCH_OFFSET).cast()
+}

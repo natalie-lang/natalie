@@ -61,7 +61,6 @@ extern "C" {
 }
 
 extern "C" {
-    fn nat_rust_constant_namespace_class(value: Value) -> *mut c_void;
     fn nat_rust_probe_compiled_constant_locked(
         scope: *mut c_void, lexical: *mut c_void, name: *mut c_void, mode: LookupMode,
         object: *mut c_void, basic_object: *mut c_void, owner: *mut *mut c_void,
@@ -246,7 +245,7 @@ pub(crate) unsafe extern "C" fn nat_rust_read_compiled_constant(
             if !module.is_null() {
                 module
             } else if matches!(mode, LookupMode::Own) {
-                unsafe { nat_rust_constant_namespace_class(namespace) }
+                crate::object::constant_namespace_class(namespace)
             } else {
                 let status = unsafe {
                     invalid_constant_namespace(env, namespace, native_exception, &mut result)

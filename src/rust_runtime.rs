@@ -306,18 +306,23 @@ pub(crate) fn assert_not_frozen(env: *mut c_void, value: Value, native_exception
         return errors::raise(env, c"FrozenError", &[errors::Part::Display(message)], native_exception);
     }
     if chilled {
-        if crate::string_object::chilled_by_symbol(value) {
-            errors::deprecation_warn(
-                env,
-                &[errors::Part::Text(b"string returned by :"), errors::Part::Display(value), errors::Part::Text(b".to_s will be frozen in the future")],
-                native_exception,
-            )?;
-        } else {
-            errors::deprecation_warn(env, &[errors::Part::Text(b"literal string will be frozen in the future")], native_exception)?;
-        }
+        warn_chilled(env, value, native_exception)?;
         crate::string_object::unset_chilled(value);
     }
     Ok(())
+}
+
+/// Warns that a chilled String will be frozen in the future.
+pub(crate) fn warn_chilled(env: *mut c_void, string: Value, native_exception: *mut c_void) -> RubyResult<()> {
+    if crate::string_object::chilled_by_symbol(string) {
+        errors::deprecation_warn(
+            env,
+            &[errors::Part::Text(b"string returned by :"), errors::Part::Display(string), errors::Part::Text(b".to_s will be frozen in the future")],
+            native_exception,
+        )
+    } else {
+        errors::deprecation_warn(env, &[errors::Part::Text(b"literal string will be frozen in the future")], native_exception)
+    }
 }
 
 fn frozen_message(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<Value> {

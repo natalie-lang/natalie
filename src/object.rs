@@ -233,7 +233,7 @@ pub(crate) unsafe extern "C" fn nat_rust_instance_evaluate(
     native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
-    let slot = unsafe { nat_rust_instance_eval_slot() };
+    let slot = unsafe { crate::fiber_object::instance_eval_slot() };
     let previous = unsafe { slot.read() };
     let mut scope = InstanceEvalScope { original_self };
     let _guard = EvalScopeGuard { slot, previous };
@@ -263,7 +263,6 @@ enum AllocationError {
 }
 
 extern "C" {
-    fn nat_rust_instance_eval_slot() -> *mut *mut InstanceEvalScope;
     fn nat_rust_native_cell_allocators(count: *mut usize) -> *const NativeCellAllocator;
     fn nat_rust_run_allocation_hook(
         env: *mut c_void,
@@ -284,12 +283,6 @@ extern "C" {
     fn nat_rust_heap_allocate(size: usize) -> *mut u8;
     fn nat_rust_ancestor_contains_locked(root: *mut c_void, sought: *mut c_void) -> bool;
     fn nat_rust_native_cell_copiers(count: *mut usize) -> *const Option<CopyCell>;
-    fn nat_rust_copy_instance_variables(
-        source: Value, copy: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_attach_cloned_singleton(copy: Value, singleton: Value);
-    pub(crate) fn nat_rust_freeze_value(value: Value);
-    fn nat_rust_copy_chilled_string_state(source: Value, copy: Value);
     fn nat_rust_invoke_initialize_clone(
         env: *mut c_void, source: Value, copy: Value, freeze: Value,
         native_exception: *mut c_void, payload: *mut u64,
@@ -326,13 +319,6 @@ extern "C" {
         payload: *mut u64,
     ) -> Status;
     fn nat_rust_drop_singleton_name(name: *mut c_void);
-    fn nat_rust_install_singleton(
-        env: *mut c_void,
-        receiver: Value,
-        singleton: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
 }
 
 /// # Safety
@@ -775,7 +761,7 @@ unsafe fn copy_singleton_classes(
         }
         let original = Value::from_bits(singleton as u64);
         let singleton_copy = unsafe { copy_object_cell(env, original, CLASS, native_exception) }?;
-        unsafe { nat_rust_attach_cloned_singleton(copy, singleton_copy) };
+        unsafe { attach_cloned_singleton(copy, singleton_copy) };
         source = copy_source_data(original);
         copy = singleton_copy;
     }
@@ -878,7 +864,7 @@ pub(crate) unsafe fn clone_object(
     if freeze.is_true() || (freeze.is_nil() && unsafe { (*data).frozen }) {
         unsafe { nat_rust_freeze_value(copy) };
     } else if unsafe { (*data).object_type == STRING } {
-        unsafe { nat_rust_copy_chilled_string_state(source, copy) };
+        unsafe { copy_chilled_string_state(source, copy) };
     }
     Ok(copy)
 }
@@ -1240,4 +1226,49 @@ pub(crate) unsafe extern "C" fn nat_rust_freeze_singleton_if_needed(receiver: Va
 // A block's self; BlockReferences comes first in the block's payload.
 unsafe fn nat_rust_block_self(block: *mut c_void) -> Value {
     unsafe { crate::block::nat_rust_block_receiver(block.cast::<u8>().add(8).cast()) }
+}
+
+/// Freezes a heap object.
+///
+/// # Safety
+///
+/// `value` must be a live heap object.
+pub(crate) unsafe fn nat_rust_freeze_value(value: Value) {
+    unsafe { nat_rust_freeze_object_data(object_data(value.to_bits() as *const c_void).cast_mut()) };
+}
+
+unsafe fn attach_cloned_singleton(copy: Value, singleton: Value) {
+    unsafe { set_singleton_class(copy, singleton) };
+}
+
+unsafe fn copy_chilled_string_state(source: Value, copy: Value) {
+    crate::string_object::copy_chilled(source, copy);
+}
+
+unsafe fn set_singleton_class(object: Value, singleton: Value) {
+    unsafe {
+        crate::class_object::attach_singleton(singleton, object);
+        (*object_data(object.to_bits() as *const c_void).cast_mut()).singleton_class = singleton.to_bits() as *mut c_void;
+    }
+}
+
+unsafe fn nat_rust_copy_instance_variables(source: Value, copy: Value, _native_exception: *mut c_void, _payload: *mut u64) -> Status {
+    let _lock = crate::gc::GcLock::new();
+    unsafe { nat_rust_copy_object_ivars(object_data(copy.to_bits() as *const c_void).cast_mut(), heap_data(source)) };
+    Status::Ok
+}
+
+unsafe fn nat_rust_install_singleton(env: *mut c_void, receiver: Value, singleton: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe {
+        set_singleton_class(receiver, singleton);
+        nat_rust_freeze_singleton_if_needed(receiver, singleton);
+    }
+    let chilled = unsafe { is_string(receiver) && crate::string_object::string_is_chilled(receiver.to_bits() as *const c_void) };
+    let outcome = if chilled { crate::warn_chilled(env, receiver, native_exception).map(|()| singleton) } else { Ok(singleton) };
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// The class whose constants a value's `::` lookups search.
+pub(crate) fn constant_namespace_class(value: Value) -> *mut c_void {
+    real_class(value).to_bits() as *mut c_void
 }

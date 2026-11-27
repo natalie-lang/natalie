@@ -6152,6 +6152,13 @@ pub(crate) fn chilled_by_symbol(string: Value) -> bool {
     unsafe { (*string_data(string.to_bits() as *mut c_void)).chilled == 2 }
 }
 
+pub(crate) fn copy_chilled(source: Value, copy: Value) {
+    let chilled = unsafe { (*string_data(source.to_bits() as *mut c_void)).chilled };
+    if chilled != 0 {
+        unsafe { (*string_data(copy.to_bits() as *mut c_void)).chilled = chilled };
+    }
+}
+
 pub(crate) fn unset_chilled(string: Value) {
     unsafe { (*string_data(string.to_bits() as *mut c_void)).chilled = 0 };
 }

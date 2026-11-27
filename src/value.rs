@@ -77,7 +77,6 @@ extern "C" {
         env: *mut c_void, scope: *mut c_void, name: *mut c_void, visibility: *mut c_int,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_missing_dispatch_slot() -> *mut *mut MissingDispatch;
     fn nat_rust_intern_method_name(
         name: *const c_char, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -135,7 +134,7 @@ pub(crate) struct MissingDispatch {
 }
 
 fn current_missing_reason() -> MethodAccess {
-    let slot = unsafe { nat_rust_missing_dispatch_slot() };
+    let slot = crate::fiber_object::missing_dispatch_slot();
     if !slot.is_null() {
         if let Some(scope) = unsafe { slot.read().as_ref() } {
             return scope.reason;
@@ -157,7 +156,7 @@ unsafe fn send_missing_from_frame(
     reason: MethodAccess, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
     let mut scope = MissingDispatch { reason };
-    let slot = unsafe { nat_rust_missing_dispatch_slot() };
+    let slot = crate::fiber_object::missing_dispatch_slot();
     let _scope = if slot.is_null() {
         None
     } else {

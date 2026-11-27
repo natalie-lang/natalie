@@ -435,3 +435,16 @@ pub(crate) unsafe fn class_kind(class: Value) -> (bool, bool, *mut c_void) {
     let data = unsafe { &*nat_rust_class_data(class) };
     (data.singleton, data.iclass, data.attached_object)
 }
+
+/// Marks `class` as the singleton class attached to `object`.
+///
+/// # Safety
+///
+/// `class` must be a live class.
+pub(crate) unsafe fn attach_singleton(class: Value, object: Value) {
+    let data = unsafe { nat_rust_class_data(class) }.cast_mut();
+    unsafe {
+        (*data).singleton = true;
+        (*data).attached_object = object.to_bits() as *mut c_void;
+    }
+}

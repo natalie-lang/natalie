@@ -269,25 +269,6 @@ extern "C" void nat_rust_drop_singleton_name(String *name) noexcept {
     delete name;
 }
 
-extern "C" void nat_rust_freeze_singleton_if_needed(uint64_t receiver, uint64_t singleton) noexcept;
-
-extern "C" Rust::Status nat_rust_install_singleton(Env *env, uint64_t receiver, uint64_t singleton, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto self = nat_llvm_unpack(receiver);
-        self->set_singleton_class(nat_llvm_unpack(singleton).as_class());
-        nat_rust_freeze_singleton_if_needed(receiver, singleton);
-        if (self.is_string() && self.as_string()->is_chilled()) {
-            if (self.as_string()->chilled() == StringObject::Chilled::String) {
-                env->deprecation_warn("literal string will be frozen in the future");
-            } else {
-                env->deprecation_warn("string returned by :{}.to_s will be frozen in the future", self.as_string()->string());
-            }
-        }
-        return singleton;
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_singleton_class(Env *, uint64_t receiver, std::exception_ptr *, uint64_t *) noexcept;
 
 Rust::Status Object::singleton_class_checked(Env *env, Value self, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -315,10 +296,6 @@ static_assert(static_cast<int>(Object::ConstLookupSearchMode::NotStrict) == 0
 static_assert(static_cast<int>(Object::ConstLookupFailureMode::None) == 0
     && static_cast<int>(Object::ConstLookupFailureMode::Raise) == 1
     && static_cast<int>(Object::ConstLookupFailureMode::ConstMissing) == 2);
-
-extern "C" ModuleObject *nat_rust_constant_namespace_class(uint64_t bits) noexcept {
-    return nat_llvm_unpack(bits).klass();
-}
 
 extern "C" Constant *nat_rust_probe_compiled_constant(ModuleObject *, LexicalScope *, SymbolObject *, Object::ConstLookupSearchMode, ModuleObject *, ModuleObject *, ModuleObject **, void *) noexcept;
 
@@ -722,11 +699,6 @@ static_assert(static_cast<int>(MethodVisibility::Private) == 0
     && static_cast<int>(MethodVisibility::Protected) == 1
     && static_cast<int>(MethodVisibility::Public) == 2);
 
-extern "C" Rust::MissingDispatch **nat_rust_missing_dispatch_slot() noexcept {
-    auto *fiber = tl_current_thread ? FiberObject::current() : nullptr;
-    return fiber ? fiber->missing_dispatch_slot() : nullptr;
-}
-
 extern "C" Rust::Status nat_rust_lookup_send_method(Env *env, ModuleObject *scope, SymbolObject *name, MethodVisibility *visibility, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&]() -> uint64_t {
         assert(scope);
@@ -806,14 +778,6 @@ extern "C" const CopyCell *nat_rust_native_cell_copiers(size_t *count) noexcept 
     return native_cell_copiers.data();
 }
 
-extern "C" Rust::Status nat_rust_copy_instance_variables(uint64_t source, uint64_t copy, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        nat_llvm_unpack(copy)->copy_instance_variables(nat_llvm_unpack(source));
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_duplicate_object_cell(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 Value Object::duplicate(Env *env) const {
@@ -821,20 +785,6 @@ Value Object::duplicate(Env *env) const {
     uint64_t payload = 0;
     auto status = nat_rust_duplicate_object_cell(env, nat_llvm_pack(const_cast<Object *>(this)), &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-extern "C" void nat_rust_attach_cloned_singleton(uint64_t copy, uint64_t singleton) noexcept {
-    nat_llvm_unpack(copy)->set_singleton_class(nat_llvm_unpack(singleton).as_class());
-}
-
-extern "C" void nat_rust_freeze_value(uint64_t value) noexcept {
-    nat_llvm_unpack(value)->freeze();
-}
-
-extern "C" void nat_rust_copy_chilled_string_state(uint64_t source, uint64_t copy) noexcept {
-    auto *original = nat_llvm_unpack(source).as_string();
-    if (original->is_chilled())
-        nat_llvm_unpack(copy).as_string()->set_chilled(original->chilled());
 }
 
 extern "C" Rust::Status nat_rust_invoke_initialize_clone(Env *env, uint64_t source, uint64_t copy, uint64_t freeze_bits, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -892,10 +842,6 @@ Value Object::to_proc(Env *env) {
 
 void Object::freeze() {
     nat_rust_freeze_object_data(&m_data);
-}
-
-extern "C" Rust::InstanceEvalScope **nat_rust_instance_eval_slot() noexcept {
-    return FiberObject::current()->instance_eval_slot();
 }
 
 extern "C" uint64_t nat_rust_instance_eval_original_self(const Rust::InstanceEvalScope *) noexcept;
