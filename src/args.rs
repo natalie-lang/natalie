@@ -5,13 +5,6 @@ use crate::{
 };
 use core::{ffi::c_void, marker::PhantomData};
 
-extern "C" {
-    /// Reads a valid index of a live argument frame on the current fiber.
-    /// Nested Ruby calls can grow the backing stack, so resolve each read afresh.
-    pub(crate) fn nat_rust_argument_value(args: *const c_void, index: usize) -> Value;
-    fn nat_rust_argument_window(args: *const c_void, start: *mut usize, has_keywords: *mut bool) -> usize;
-}
-
 #[no_mangle]
 pub(crate) extern "C" fn nat_rust_argc_matches(count: usize, min: usize, max: usize) -> bool {
     count >= min && count <= max
@@ -346,16 +339,6 @@ unsafe extern "C" fn nat_rust_append_arguments(stack: *mut ArrayStorage, source:
     }
 }
 
-extern "C" {
-    fn nat_rust_push_args(
-        count: usize,
-        source: &ArgsSource,
-        start: *mut usize,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_pop_args(start: usize);
-}
 
 // The C++ fiber traces the values. Rust owns the lifetime of this frame.
 pub(crate) struct Args {
@@ -592,4 +575,54 @@ unsafe fn nat_rust_resize_block_args(_env: *mut c_void, array: Value, target: us
     }
     unsafe { payload.write(array.to_bits()) };
     Status::Ok
+}
+
+// Appends `count` values from `source` to the argument stack, recording
+// where they start.
+unsafe fn nat_rust_push_args(count: usize, source: &ArgsSource, start: *mut usize, _native_exception: *mut c_void, _payload: *mut u64) -> Status {
+    let stack = unsafe { nat_rust_current_arg_stack() };
+    unsafe { start.write((*stack).len()) };
+    let _lock = crate::gc::GcLock::new();
+    unsafe { nat_rust_append_arguments(stack, source, count) };
+    Status::Ok
+}
+
+/// Drops the argument stack back to `start`.
+///
+/// # Safety
+///
+/// The current fiber's argument stack must be live.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_pop_args(start: usize) {
+    unsafe { (*nat_rust_current_arg_stack()).truncate(start) };
+}
+
+// A C++ Args starts with its cursor.
+unsafe fn native_cursor(args: *const c_void) -> &'static ArgsCursor {
+    unsafe { &*args.cast::<ArgsCursor>() }
+}
+
+/// The window a C++ Args covers on the argument stack.
+///
+/// # Safety
+///
+/// `args` must be a live C++ Args.
+pub(crate) unsafe fn nat_rust_argument_window(args: *const c_void, start: *mut usize, has_keywords: *mut bool) -> usize {
+    let cursor = unsafe { native_cursor(args) };
+    unsafe {
+        start.write(cursor.start);
+        has_keywords.write(cursor.keyword_index != -1);
+    }
+    cursor.len
+}
+
+/// Argument `index` of a C++ Args. Nested Ruby calls can grow the backing
+/// stack, so each read resolves it afresh.
+///
+/// # Safety
+///
+/// `args` must be a live C++ Args with more than `index` arguments.
+pub(crate) unsafe fn nat_rust_argument_value(args: *const c_void, index: usize) -> Value {
+    let cursor = unsafe { native_cursor(args) };
+    unsafe { (*nat_rust_current_arg_stack()).get(cursor.start.wrapping_add(index)).unwrap_or(Value::NIL) }
 }

@@ -39,6 +39,13 @@ impl ArrayStorage {
         self.size
     }
 
+    // Drops the values past `size`; a larger size changes nothing.
+    pub(crate) fn truncate(&mut self, size: usize) {
+        if size < self.size {
+            self.size = size;
+        }
+    }
+
     pub(crate) fn get(&self, index: usize) -> Option<Value> {
         if index < self.size {
             Some(unsafe { self.get_unchecked(index) })

@@ -6,20 +6,10 @@
 
 namespace Natalie {
 
-extern "C" size_t nat_rust_argument_window(const Args *args, size_t *start, bool *has_keywords) noexcept {
-    *start = args->start_index();
-    *has_keywords = args->has_keyword_hash();
-    return args->size();
-}
-
 extern "C" size_t nat_rust_argument_offset(const Rust::ArgsCursor *, size_t stack_len, size_t index) noexcept;
 
 Value Args::operator[](size_t index) const {
     return (*tl_current_arg_stack)[m_cursor.start + index];
-}
-
-extern "C" uint64_t nat_rust_argument_value(const Args *args, size_t index) noexcept {
-    return nat_llvm_pack((*args)[index]);
 }
 
 Value Args::at(size_t index) const {
@@ -47,19 +37,7 @@ static Rust::ArgsCursor make_cursor(size_t start, size_t size, bool has_keyword_
 
 extern "C" void nat_rust_append_arguments(ArrayStorage *, const Rust::ArgsSource *, size_t) noexcept;
 
-extern "C" Rust::Status nat_rust_push_args(size_t count, const Rust::ArgsSource *source, size_t *start, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    *start = tl_current_arg_stack->size();
-    return Rust::capture_status([&] {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        nat_rust_append_arguments(tl_current_arg_stack, source, count);
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
-extern "C" void nat_rust_pop_args(size_t start) noexcept {
-    tl_current_arg_stack->set_size(start);
-}
+extern "C" void nat_rust_pop_args(size_t start) noexcept;
 
 Args::Args()
     : m_cursor { make_cursor(tl_current_arg_stack->size(), 0, false) } { }
