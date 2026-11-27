@@ -1306,7 +1306,8 @@ use.
 - `IoObject` keeps its fields in a C-layout `IoState` that
   `src/io_object.rs` mirrors. `IoState.closed` is a `std::atomic<bool>` in
   C++ and a plain `bool` in Rust: `AtomicBool::load` and `ptr::read_volatile`
-  pull in panic paths in debug builds. When Rust does need an atomic access (as for
+  pull in panic paths in debug builds. `wrapping_shl` on small integers does too, through
+  `unchecked_shl`'s precondition check; use a lookup instead. When Rust does need an atomic access (as for
   `ThreadData.status`), read with `fetch_add(0, SeqCst)` and write with
   `swap`: neither has an invalid-ordering panic branch.
 - These IO methods bind straight to Rust with `gen.rust_binding`: `read`,
