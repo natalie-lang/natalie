@@ -52,19 +52,12 @@ public:
     };
 
     static Method *create(const TM::String &name, ModuleObject *owner, LexicalScope *lexical_scope, MethodFnPtr fn, int arity, int break_point = 0, const char *file = nullptr, size_t line = 0, const ParamDescriptor *parameters = nullptr, CheckedMethodFnPtr checked_fn = nullptr);
-    static Method *create(const TM::String &name, ModuleObject *owner, Block *block);
-    static Method *from_other(const TM::String &name, ModuleObject *owner, Method *other);
 
     Method(const Method &) = delete;
     Method &operator=(const Method &) = delete;
 
     MethodFnPtr fn() { return data()->fn; }
     Block::CheckedFn checked_fn() const { return data()->checked_fn; }
-    void set_fn(MethodFnPtr fn, Block::CheckedFn checked_fn = nullptr) {
-        data()->fn = fn;
-        data()->checked_fn = checked_fn;
-    }
-
     Env *env() const;
 
     Value call(Env *env, Value self, Args &&args, Block *block, Rust::CheckedExit *exit = nullptr) const;

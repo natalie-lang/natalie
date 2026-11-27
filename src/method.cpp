@@ -12,8 +12,6 @@ struct MethodInvocation {
 };
 
 extern "C" void nat_rust_init_method_references(void *, ModuleObject *, LexicalScope *, Env *, const uint64_t *) noexcept;
-extern "C" void nat_rust_copy_method_closure(void *, const void *, Method *) noexcept;
-extern "C" void nat_rust_set_method_env(void *, Env *) noexcept;
 extern "C" void nat_rust_read_method_invocation(const void *, MethodInvocation *) noexcept;
 extern "C" Env *nat_rust_method_env(const void *) noexcept;
 extern "C" ModuleObject *nat_rust_method_owner(const void *) noexcept;
@@ -42,45 +40,6 @@ Method *Method::create(const TM::String &name, ModuleObject *owner, LexicalScope
     }
     data->parameters = parameters;
     nat_rust_init_method_references(data->references, owner, lexical_scope, nullptr, nullptr);
-    return method;
-}
-
-Method *Method::create(const TM::String &name, ModuleObject *owner, Block *block) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    auto *method = allocate();
-    auto *data = method->data();
-    data->name.set_str(name);
-    data->arity = block->arity();
-    data->parameters = block->parameters();
-    uint64_t bound_self = block->is_from_method() ? nat_llvm_pack(block->self()) : 0;
-    nat_rust_init_method_references(data->references, owner, block->lexical_scope(), nullptr, block->is_from_method() ? &bound_self : nullptr);
-    auto *closure = Env::create(*block->env());
-    assert(closure);
-    nat_rust_set_method_env(data->references, closure);
-    block->copy_fn_pointer_to_method(method);
-
-    if (block->has_return())
-        data->break_point = -1;
-
-    if (block->env()->file()) {
-        data->file.set_str(block->env()->file());
-        data->line = block->env()->line();
-        data->has_line = true;
-    }
-    return method;
-}
-
-Method *Method::from_other(const TM::String &name, ModuleObject *owner, Method *other) {
-    auto *method = create(name, owner, other->lexical_scope(), other->data()->fn, other->arity(), 0, nullptr, 0, nullptr, other->data()->checked_fn);
-    auto *data = method->data();
-    auto *source = other->data();
-    nat_rust_copy_method_closure(data->references, source->references, other);
-    if (source->file.bytes)
-        data->file.set_str(source->file.c_str(), source->file.size());
-    data->line = source->line;
-    data->has_line = source->has_line;
-    data->break_point = source->break_point;
-    data->parameters = source->parameters;
     return method;
 }
 

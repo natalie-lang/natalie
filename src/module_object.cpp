@@ -377,10 +377,13 @@ SymbolObject *ModuleObject::define_method(Env *env, SymbolObject *name, MethodFn
     return define_method(env, name, env->lexical_scope(), fn, arity, break_point, definition_defaults().visibility, parameters);
 }
 
+extern "C" Rust::Status nat_rust_define_block_body(Env *, uint64_t, SymbolObject *, Block *, std::exception_ptr *, uint64_t *) noexcept;
+
 SymbolObject *ModuleObject::define_method(Env *env, SymbolObject *name, Block *block) {
-    assert_not_frozen(env, this);
-    Method *method = Method::create(name->string(), this, block);
-    install_method_body(env, name, method, definition_defaults().visibility);
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_define_block_body(env, nat_llvm_pack(this), name, block, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
     return name;
 }
 

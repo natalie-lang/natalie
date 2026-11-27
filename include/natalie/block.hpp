@@ -70,8 +70,6 @@ public:
 
     LexicalScope *lexical_scope() const { return env()->lexical_scope(); }
 
-    void copy_fn_pointer_to_method(Method *);
-
     TM::String dbg_inspect(int indent = 0) const {
         return TM::String::format("<Block {h} fn={h}>", this, reinterpret_cast<void *>(data()->fn));
     }
