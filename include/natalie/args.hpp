@@ -125,8 +125,6 @@ private:
     // Args cannot be heap-allocated, because the GC is not aware of it.
     void *operator new(size_t size) = delete;
 
-    String argc_error_suffix(const Vector<String> &keywords) const;
-
     Rust::ArgsCursor m_cursor;
     size_t m_args_original_start_index { m_cursor.start };
     size_t m_args_original_size { m_cursor.len };

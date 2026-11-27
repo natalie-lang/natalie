@@ -514,3 +514,55 @@ pub(crate) unsafe extern "C" fn nat_rust_with_args(
         )
     }
 }
+
+// A TM::String: its bytes, then its length.
+#[repr(C)]
+pub(crate) struct NativeString {
+    bytes: *const u8,
+    length: usize,
+}
+
+/// Raises MRI's ArgumentError when `count` is outside `min..=max`; `max` of
+/// usize::MAX means no upper bound. `keywords` names required keywords for
+/// the message.
+///
+/// # Safety
+///
+/// `keywords` points at `keywords_len` live TM::Strings.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_check_argc(
+    env: *mut c_void, count: usize, min: usize, max: usize, keywords: *const NativeString, keywords_len: usize,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    use crate::errors::Part;
+    if nat_rust_argc_matches(count, min, max) {
+        return Status::Ok;
+    }
+    let outcome = (|| {
+        let given = Value::from_nonnegative_fixnum(count);
+        let low = Value::from_nonnegative_fixnum(min);
+        let message = crate::errors::message(env, &[Part::Text(b"wrong number of arguments (given "), Part::Display(given), Part::Text(b", expected "), Part::Display(low)], native_exception)?;
+        let append = |text: Value| crate::send_with_arguments(env, message, c"<<", &[text], native_exception).map(|_| ());
+        if max == usize::MAX {
+            append(crate::format_start(c"+", native_exception)?)?;
+        } else if max != min {
+            append(crate::format_start(c"..", native_exception)?)?;
+            append(crate::send_with_arguments(env, Value::from_nonnegative_fixnum(max), c"to_s", &[], native_exception)?)?;
+        }
+        if keywords_len > 0 {
+            append(crate::format_start(if keywords_len == 1 { c"; required keyword: " } else { c"; required keywords: " }, native_exception)?)?;
+            let mut index = 0;
+            while index < keywords_len {
+                if index > 0 {
+                    append(crate::format_start(c", ", native_exception)?)?;
+                }
+                let name = unsafe { &*keywords.add(index) };
+                append(crate::string_object::string_from_bytes(name.bytes, name.length, crate::string_object::utf8_encoding(), native_exception)?)?;
+                index = index.wrapping_add(1);
+            }
+        }
+        append(crate::format_start(c")", native_exception)?)?;
+        crate::errors::raise(env, c"ArgumentError", &[Part::Display(message)], native_exception)
+    })();
+    unsafe { crate::write_outcome(outcome, payload) }
+}

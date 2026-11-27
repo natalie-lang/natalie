@@ -184,14 +184,21 @@ static Vector<String> keyword_names(std::initializer_list<const String> keywords
     return names;
 }
 
+extern "C" Rust::Status nat_rust_check_argc(Env *, size_t count, size_t min, size_t max, const String *keywords, size_t keywords_len, std::exception_ptr *, uint64_t *) noexcept;
+
+static void check_argc(Env *env, size_t count, size_t min, size_t max, const Vector<String> &keywords) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_check_argc(env, count, min, max, keywords.data(), keywords.size(), &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
+}
+
 void Args::ensure_argc_is(Env *env, size_t expected, bool has_keywords, std::initializer_list<const String> keywords) const {
     ensure_argc_is(env, expected, has_keywords, keyword_names(keywords));
 }
 
 void Args::ensure_argc_is(Env *env, size_t expected, bool has_keywords, const Vector<String> &keywords) const {
-    auto count = size(!has_keywords);
-    if (!Rust::nat_rust_argc_matches(count, expected, expected))
-        env->raise("ArgumentError", "wrong number of arguments (given {}, expected {}{})", count, expected, argc_error_suffix(keywords));
+    check_argc(env, size(!has_keywords), expected, expected, keywords);
 }
 
 void Args::ensure_argc_between(Env *env, size_t expected_low, size_t expected_high, bool has_keywords, std::initializer_list<const String> keywords) const {
@@ -199,9 +206,7 @@ void Args::ensure_argc_between(Env *env, size_t expected_low, size_t expected_hi
 }
 
 void Args::ensure_argc_between(Env *env, size_t expected_low, size_t expected_high, bool has_keywords, const Vector<String> &keywords) const {
-    auto count = size(!has_keywords);
-    if (!Rust::nat_rust_argc_matches(count, expected_low, expected_high))
-        env->raise("ArgumentError", "wrong number of arguments (given {}, expected {}..{}{})", count, expected_low, expected_high, argc_error_suffix(keywords));
+    check_argc(env, size(!has_keywords), expected_low, expected_high, keywords);
 }
 
 void Args::ensure_argc_at_least(Env *env, size_t expected, bool has_keywords, std::initializer_list<const String> keywords) const {
@@ -209,9 +214,7 @@ void Args::ensure_argc_at_least(Env *env, size_t expected, bool has_keywords, st
 }
 
 void Args::ensure_argc_at_least(Env *env, size_t expected, bool has_keywords, const Vector<String> &keywords) const {
-    auto count = size(!has_keywords);
-    if (!Rust::nat_rust_argc_matches(count, expected, SIZE_MAX))
-        env->raise("ArgumentError", "wrong number of arguments (given {}, expected {}+{})", count, expected, argc_error_suffix(keywords));
+    check_argc(env, size(!has_keywords), expected, SIZE_MAX, keywords);
 }
 
 void Args::check_keyword_args(Env *env, std::initializer_list<SymbolObject *> required_keywords, std::initializer_list<SymbolObject *> optional_keywords, KeywordRestType keyword_rest_type) const {
@@ -239,21 +242,6 @@ void Args::check_keyword_args(Env *env, const Vector<SymbolObject *> &required_k
     uint64_t payload = 0;
     auto status = nat_rust_check_keyword_args(env, nat_llvm_pack(kwargs ? Value(kwargs) : Value::nil()), &names, keyword_rest_type, &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
-}
-
-String Args::argc_error_suffix(const Vector<String> &keywords) const {
-    if (keywords.is_empty())
-        return "";
-    auto kw_data = keywords.data();
-    if (keywords.size() == 1)
-        return String::format("; required keyword: {}", kw_data[0]);
-    String out { "; required keywords: " };
-    out.append(kw_data[0]);
-    for (size_t i = 1; i < keywords.size(); i++) {
-        out.append(", ");
-        out.append(kw_data[i]);
-    }
-    return out;
 }
 
 Value *Args::data() const {
