@@ -63,7 +63,6 @@ static decltype(auto) with_concrete_cell(Cell *cell, Function &&function) {
 }
 
 extern "C" Rust::Status nat_rust_trace_object_payload(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
-extern "C" void nat_rust_drop_object_payload(Cell *) noexcept;
 extern "C" void *nat_rust_void_p_visit(const Cell *) noexcept;
 
 // Rust lays out these objects itself: an object header followed by a
@@ -132,10 +131,8 @@ void cell_visit_children(const Cell *cell, Cell::Visitor &visitor) {
 }
 
 void cell_destroy(Cell *cell) {
-    if (cell->cell_kind() != CellKind::Object && nat_rust_drop_rust_cell(cell))
+    if (nat_rust_drop_rust_cell(cell))
         return;
-    if (has_rust_payload(cell))
-        nat_rust_drop_object_payload(cell);
     with_concrete_cell(cell, [](auto *concrete) {
         using Concrete = std::remove_pointer_t<decltype(concrete)>;
         concrete->~Concrete();

@@ -6,27 +6,21 @@
 
 namespace Natalie {
 
-extern "C" void nat_rust_const_table_drop(Rust::Constants *) noexcept;
 extern "C" Rust::Constants *nat_rust_const_table_copy(const Rust::Constants *) noexcept;
 extern "C" Constant *nat_rust_const_table_get(const Rust::Constants *, SymbolObject *) noexcept;
 extern "C" void nat_rust_const_table_set(Rust::Constants **, SymbolObject *, Constant *) noexcept;
 extern "C" void nat_rust_const_table_remove(Rust::Constants *, SymbolObject *) noexcept;
-extern "C" void nat_rust_cvar_table_drop(Rust::ClassVariables *) noexcept;
 extern "C" Rust::ClassVariables *nat_rust_cvar_table_copy(const Rust::ClassVariables *) noexcept;
-extern "C" void nat_rust_method_table_drop(Rust::MethodTable *) noexcept;
 extern "C" Rust::MethodTable *nat_rust_method_table_copy(const Rust::MethodTable *) noexcept;
 extern "C" void nat_rust_method_table_set(Rust::MethodTable **, SymbolObject *, Method *, uint32_t) noexcept;
 extern "C" bool nat_rust_mutate_method_table(Rust::MethodTable **, SymbolObject *, bool remove, uint32_t visibility) noexcept;
 extern "C" Rust::Status nat_rust_snapshot_method_names(const Rust::MethodTable *, uint32_t, ArrayObject *, std::exception_ptr *, uint64_t *) noexcept;
-extern "C" void nat_rust_method_cache_drop(Rust::MethodCache *) noexcept;
 extern "C" bool nat_rust_ancestors_include(ModuleObject *, ModuleObject *) noexcept;
 extern "C" void nat_rust_init_module_identity(void *, ModuleObject *) noexcept;
-extern "C" void nat_rust_drop_module_identity(void *) noexcept;
 extern "C" const char *nat_rust_local_module_name(const void *, size_t *) noexcept;
 extern "C" void nat_rust_set_local_module_name(void *, const char *, size_t) noexcept;
 extern "C" ModuleObject *nat_rust_module_owner(const void *) noexcept;
 extern "C" void nat_rust_init_module_ancestry(void *, ClassObject *) noexcept;
-extern "C" void nat_rust_drop_module_ancestry(void *) noexcept;
 extern "C" ClassObject *nat_rust_module_chain_next(const void *) noexcept;
 extern "C" void nat_rust_set_module_chain_next(void *, ClassObject *) noexcept;
 extern "C" ClassObject *nat_rust_module_origin(const void *) noexcept;
@@ -81,15 +75,6 @@ ModuleObject *ModuleObject::create(const ModuleObject &other) {
     auto *module = allocate(other.type(), other.klass(), sizeof(Object) + sizeof(ModuleData));
     module->initialize_module_data(&other);
     return module;
-}
-
-ModuleObject::~ModuleObject() {
-    nat_rust_drop_module_identity(module_data()->identity);
-    nat_rust_drop_module_ancestry(module_data()->ancestry);
-    nat_rust_const_table_drop(module_data()->constants);
-    nat_rust_method_table_drop(module_data()->methods);
-    nat_rust_method_cache_drop(module_data()->method_cache);
-    nat_rust_cvar_table_drop(module_data()->class_vars);
 }
 
 extern "C" Rust::Status nat_rust_module_initialize(Env *, uint64_t self, Block *, std::exception_ptr *, uint64_t *) noexcept;

@@ -1221,6 +1221,7 @@ pub(crate) unsafe extern "C" fn nat_rust_drop_rust_cell(cell: *mut c_void) -> bo
         LOCAL_VARIABLES_CELL => unsafe { crate::array_storage::nat_rust_array_storage_drop(data.cast()) },
         METHOD_CELL => unsafe { crate::method::drop_method_cell(cell) },
         THROW_CATCH_CELL => unsafe { crate::throw_catch_exception::nat_rust_drop_throw_data(data.cast()) },
+        OBJECT_CELL => return unsafe { crate::object::drop_object_cell(cell) },
         _ => return false,
     }
     true

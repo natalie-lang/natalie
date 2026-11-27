@@ -2626,3 +2626,20 @@ pub(crate) unsafe fn trace_module_cell(module: *mut c_void, visitor: *mut c_void
     })();
     unsafe { crate::write_outcome(outcome, payload) }
 }
+
+/// Releases a module's or class's tables.
+///
+/// # Safety
+///
+/// `module` must be a module or class being destroyed.
+pub(crate) unsafe fn drop_module_cell(module: *mut c_void) {
+    let data = module_data(module);
+    unsafe {
+        nat_rust_drop_module_identity(core::ptr::addr_of_mut!((*data).identity).cast());
+        nat_rust_drop_module_ancestry(core::ptr::addr_of_mut!((*data).ancestry).cast());
+        crate::constant::nat_rust_const_table_drop((*data).constants.cast());
+        crate::method::nat_rust_method_table_drop((*data).methods.cast());
+        crate::method::nat_rust_method_cache_drop((*data).method_cache.cast());
+        crate::class_variables::nat_rust_cvar_table_drop((*data).class_vars.cast());
+    }
+}

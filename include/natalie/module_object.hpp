@@ -63,8 +63,6 @@ public:
     static ModuleObject *create(const ModuleObject &other);
 
     Object &operator=(Object &&other) = delete;
-    ~ModuleObject();
-
     Value include(Env *, Args &&args);
     void include_once(Env *, ModuleObject *);
 

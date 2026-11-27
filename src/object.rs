@@ -1303,3 +1303,27 @@ pub(crate) unsafe fn trace_object_cell(object: *const c_void, visitor: *mut c_vo
     })();
     Some(unsafe { crate::write_outcome(outcome, payload) })
 }
+
+/// Releases an object cell, or returns false for fibers and threads, whose
+/// C++ destructors release native resources.
+///
+/// # Safety
+///
+/// `object` must be an object cell being destroyed.
+pub(crate) unsafe fn drop_object_cell(object: *mut c_void) -> bool {
+    const FIBER: c_int = 14;
+    let object_type = unsafe { nat_rust_value_type(Value::from_bits(object as u64)) };
+    match object_type {
+        COLLECTED => return true,
+        FIBER | THREAD => return false,
+        _ => {}
+    }
+    unsafe {
+        nat_rust_drop_object_payload(object);
+        if object_type == MODULE || object_type == CLASS {
+            crate::module_object::drop_module_cell(object);
+        }
+        nat_rust_dispose_object_data(object_data(object).cast_mut());
+    }
+    true
+}
