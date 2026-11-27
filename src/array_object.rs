@@ -62,31 +62,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_array_values_operand(
-        env: *mut c_void,
-        args: *const c_void,
-        index: usize,
-        operand: *mut ArrayOperand,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_array_values_append(
-        env: *mut c_void,
-        source: *const ArrayHandle,
-        destination: *const ArrayHandle,
-        start: usize,
-        count: usize,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_array_fill_operand(
-        env: *mut c_void,
-        start: Value,
-        allow_range: bool,
-        operand: *mut ArrayOperand,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
 }
 
 fn flatten_child(block: &Block, item: Value) -> RubyResult<Option<ArrayHandle>> {
@@ -153,14 +128,8 @@ fn flatten(
     // A coercion can change earlier slots or shorten the receiver. Take its
     // live prefix only once we know that some element needs flattening.
     let prefix = index.min(source.len());
-    let mut payload = 0;
     if prefix != 0 {
-        let status = unsafe {
-            nat_rust_array_values_append(
-                block.env, source, result, 0, prefix, block.native_exception, &mut payload,
-            )
-        };
-        read_outcome(status, payload)?;
+        append_padded(block.env, source, result, 0, prefix, block.native_exception)?;
     }
     if depth < 0 {
         mark_flatten_path(block, path, source, true)?;
@@ -179,6 +148,7 @@ fn flatten(
             };
             if let Some(child) = child {
                 if depth < 0 && !mark_flatten_path(block, path, &child, true)? {
+                    let mut payload = 0;
                     let status = unsafe {
                         array_flatten_recursive_error(
                             block.env, block.native_exception, &mut payload,
@@ -769,13 +739,67 @@ pub(crate) unsafe extern "C" fn nat_rust_array_initialize(
     unsafe { write_outcome(result, payload) }
 }
 
-#[repr(C)]
 #[derive(Default)]
 pub(crate) struct ArrayOperand {
     start: i64,
     end: i64,
     is_range: bool,
     exclude_end: bool,
+}
+
+// An index argument, or with `allow_range` a Range or anything that answers
+// begin, end, and exclude_end?. Missing range ends mean the whole array.
+fn array_operand(env: *mut c_void, operand: Value, allow_range: bool, native_exception: *mut c_void) -> RubyResult<ArrayOperand> {
+    if allow_range {
+        if let Some((begin, end, exclude_end)) = range_components(env, operand, native_exception)? {
+            let start = if begin.is_nil() { 0 } else { crate::integer_methods::integer_to_i64(env, begin, native_exception)? };
+            let stop = if end.is_nil() { -1 } else { crate::integer_methods::integer_to_i64(env, end, native_exception)? };
+            return Ok(ArrayOperand { start, end: stop, is_range: true, exclude_end: !end.is_nil() && exclude_end });
+        }
+    }
+    let start = crate::integer_methods::integer_to_i64(env, operand, native_exception)?;
+    Ok(ArrayOperand { start, ..ArrayOperand::default() })
+}
+
+fn range_components(env: *mut c_void, operand: Value, native_exception: *mut c_void) -> RubyResult<Option<(Value, Value, bool)>> {
+    if let Some(endpoints) = crate::range_object::range_endpoints(operand) {
+        return Ok(Some(endpoints));
+    }
+    let kind = unsafe { crate::object::nat_rust_value_type(operand) };
+    if operand.as_fixnum().is_some() || kind == crate::object::ARITHMETIC_SEQUENCE {
+        return Ok(None);
+    }
+    let respond = |name| crate::responds_to(env, operand, name, native_exception);
+    if !respond(c"begin")? {
+        return Ok(None);
+    }
+    let begin = crate::send_with_arguments(env, operand, c"begin", &[], native_exception)?;
+    if !respond(c"end")? {
+        return Ok(None);
+    }
+    let end = crate::send_with_arguments(env, operand, c"end", &[], native_exception)?;
+    if !respond(c"exclude_end?")? {
+        return Ok(None);
+    }
+    let exclude_end = crate::send_with_arguments(env, operand, c"exclude_end?", &[], native_exception)?.is_truthy();
+    Ok(Some((begin, end, exclude_end)))
+}
+
+// Appends `count` elements of `source` from `start`, padding with nil past
+// its end.
+fn append_padded(
+    env: *mut c_void, source: &ArrayHandle, destination: &ArrayHandle, start: usize, count: usize, native_exception: *mut c_void,
+) -> RubyResult<()> {
+    let appended = {
+        let _lock = crate::gc::GcLock::new();
+        unsafe { crate::array_storage::nat_rust_array_storage_append_padded(destination.storage, source.storage, start, count) }
+    };
+    if !appended {
+        let index = destination.len().wrapping_add(count).wrapping_sub(1);
+        use crate::errors::{raise, Part};
+        return raise(env, c"IndexError", &[Part::Text(b"index "), Part::Unsigned(index as u64), Part::Text(b" too big")], native_exception);
+    }
+    Ok(())
 }
 
 /// # Safety
@@ -798,11 +822,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_values_at(
         let mut index = 0;
         let mut payload = 0;
         while index < count {
-            let mut operand = ArrayOperand::default();
-            let status = unsafe {
-                nat_rust_array_values_operand(env, args, index, &mut operand, native_exception, &mut payload)
-            };
-            read_outcome(status, payload)?;
+            let operand = array_operand(env, unsafe { nat_rust_argument_value(args, index) }, true, native_exception)?;
             let (start, width) = if operand.is_range {
                 let mut start = operand.start;
                 if start < 0 {
@@ -821,10 +841,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_values_at(
                 (resolve_index(len, operand.start).unwrap_or(len), 1)
             };
             if width != 0 {
-                let status = unsafe {
-                    nat_rust_array_values_append(env, source, destination, start, width, native_exception, &mut payload)
-                };
-                read_outcome(status, payload)?;
+                append_padded(env, source, unsafe { &*destination }, start, width, native_exception)?;
             }
             index = index.wrapping_add(1);
         }
@@ -845,12 +862,7 @@ fn fill(
     let mut payload = 0;
     let mut operand = ArrayOperand::default();
     if !start_arg.is_nil() {
-        let status = unsafe {
-            nat_rust_array_fill_operand(
-                block.env, start_arg, allow_range, &mut operand, block.native_exception, &mut payload,
-            )
-        };
-        read_outcome(status, payload)?;
+        operand = array_operand(block.env, start_arg, allow_range, block.native_exception)?;
     }
 
     let mut start = operand.start;

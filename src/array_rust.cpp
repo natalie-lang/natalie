@@ -201,75 +201,9 @@ extern "C" Rust::Status nat_rust_array_warn_unused_initialize_block(Env *env, st
         native_exception, payload);
 }
 
-struct ArrayOperand {
-    int64_t start;
-    int64_t end;
-    bool is_range;
-    bool exclude_end;
-};
-
 extern "C" Rust::Status nat_rust_array_values_at(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const Args *, size_t, uint64_t *) noexcept;
 
-static bool array_range_components(Env *env, Value operand, Value &begin, Value &end, bool &exclude_end) {
-    if (operand.is_range()) {
-        begin = operand.range_begin();
-        end = operand.range_end();
-        exclude_end = operand.range_exclude_end();
-        return true;
-    }
-    if (operand.is_fixnum() || operand.is_enumerator_arithmetic_sequence() || !operand.respond_to(env, "begin"_s))
-        return false;
-    begin = operand.send(env, "begin"_s);
-    if (!operand.respond_to(env, "end"_s))
-        return false;
-    end = operand.send(env, "end"_s);
-    if (!operand.respond_to(env, "exclude_end?"_s))
-        return false;
-    exclude_end = operand.send(env, "exclude_end?"_s).is_truthy();
-    return true;
-}
-
-static ArrayOperand convert_array_operand(Env *env, Value operand, bool allow_range) {
-    Value begin, end;
-    bool exclude_end = false;
-    if (allow_range && array_range_components(env, operand, begin, end, exclude_end)) {
-        auto start = begin.is_nil() ? 0 : IntegerMethods::convert_to_nat_int_t(env, begin);
-        auto stop = end.is_nil() ? -1 : IntegerMethods::convert_to_nat_int_t(env, end);
-        return { start, stop, true, !end.is_nil() && exclude_end };
-    }
-    return { IntegerMethods::convert_to_nat_int_t(env, operand), 0, false, false };
-}
-
-extern "C" Rust::Status nat_rust_array_values_operand(Env *env, const Args *args, size_t index, ArrayOperand *output, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        *output = convert_array_operand(env, (*args)[index], true);
-        return 0;
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_array_values_append(Env *env, const ArrayHandle *source, const ArrayHandle *destination, size_t start, size_t count, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        std::unique_lock<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        if (!nat_rust_array_storage_append_padded(destination->storage, source->storage, start, count)) {
-            auto index = destination->storage->size() + count - 1;
-            lock.unlock();
-            env->raise("IndexError", "index {} too big", index);
-        }
-        return 0;
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_array_fill(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t value, uint64_t start, uint64_t length, bool allow_range, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_array_fill_operand(Env *env, uint64_t start, bool allow_range, ArrayOperand *output, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        *output = convert_array_operand(env, nat_llvm_unpack(start), allow_range);
-        return 0;
-    },
-        native_exception, payload);
-}
 
 Value ArrayObject::fill(Env *env, Optional<Value> object, Optional<Value> start, Optional<Value> length, Block *block) {
     if (block && length)
