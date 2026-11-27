@@ -156,33 +156,6 @@ using Rust::StringIteration;
 
 extern "C" Rust::Status nat_rust_iterate_string(Env *, StringObject *, Block *, StringIteration, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_string_iteration_enumerator(Env *env, StringObject *string, StringIteration mode, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        SymbolObject *name;
-        switch (mode) {
-        case StringIteration::Byte:
-            name = "each_byte"_s;
-            break;
-        case StringIteration::Character:
-            name = "each_char"_s;
-            break;
-        case StringIteration::EachCodepoint:
-            name = "each_codepoint"_s;
-            break;
-        case StringIteration::Grapheme:
-            name = "each_grapheme_cluster"_s;
-            break;
-        case StringIteration::Codepoint:
-        default:
-            abort();
-        }
-        auto size = mode == StringIteration::Byte ? StringObject::bytesize_fn : StringObject::size_fn;
-        auto size_block = Block::create(*env, string, size, 0);
-        return nat_llvm_pack(string->send(env, "enum_for"_s, { name }, size_block));
-    },
-        native_exception, payload);
-}
-
 // Keep these tags in sync with string_object.rs.
 enum class StringAlignment : uint8_t {
     Left,

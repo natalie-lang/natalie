@@ -10,19 +10,11 @@ use crate::{
     Block, Comparison, RecursionFrame, RubyExit, RubyResult, Status, Value,
     ORDERED_HASH_SEED,
 };
-use core::ffi::{c_char, c_void, CStr};
+use core::ffi::{c_void, CStr};
 
 const SMALL_ARRAY_LEN: usize = 16;
 
 extern "C" {
-    fn nat_rust_array_enumerator(
-        env: *mut c_void,
-        array: *mut c_void,
-        name: *const c_char,
-        sized: bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_array_join_append(
         env: *mut c_void,
         output: Value,
@@ -1862,11 +1854,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_traverse(
             ArrayTraversal::ReverseEach => (c"reverse_each", true),
             ArrayTraversal::DropWhile => (c"drop_while", false),
         };
-        return unsafe {
-            nat_rust_array_enumerator(
-                env, array.owner, name.as_ptr(), sized, native_exception, payload,
-            )
-        };
+        return unsafe { write_value_outcome(array_enumerator(env, array.owner, name, sized, native_exception), payload) };
     }
 
     let mut block = unsafe { Block::new(env, block, native_exception) };
@@ -1923,11 +1911,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_map(
     let array = unsafe { &*array };
     if block.is_null() {
         let name = if in_place { c"map!" } else { c"map" };
-        return unsafe {
-            nat_rust_array_enumerator(
-                env, array.owner, name.as_ptr(), true, native_exception, payload,
-            )
-        };
+        return unsafe { write_value_outcome(array_enumerator(env, array.owner, name, true, native_exception), payload) };
     }
 
     let mut block = unsafe { Block::new(env, block, native_exception) };
@@ -2033,11 +2017,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_filter(
         ArrayFilter::DeleteIf => (c"delete_if", false, FilterReturn::AlwaysSelf),
     };
     if block.is_null() {
-        return unsafe {
-            nat_rust_array_enumerator(
-                env, array.owner, name.as_ptr(), true, native_exception, payload,
-            )
-        };
+        return unsafe { write_value_outcome(array_enumerator(env, array.owner, name, true, native_exception), payload) };
     }
 
     let mut block = unsafe { Block::new(env, block, native_exception) };
@@ -3133,7 +3113,7 @@ crate::rust_method::rust_method!(nat_rust_array_initialize_method, |env, array, 
 });
 crate::rust_method::rust_method!(nat_rust_array_sort_by_bang, |env, array, _, _, block, ne| {
     if block.is_null() {
-        return array_outcome(|p| unsafe { nat_rust_array_enumerator(env, array.to_bits() as *mut c_void, c"sort_by!".as_ptr(), true, ne, p) });
+        return array_enumerator(env, array.to_bits() as *mut c_void, c"sort_by!", true, ne);
     }
     crate::assert_not_frozen(env, array, ne)?;
     let count = array_handle(array).len();
@@ -3351,4 +3331,15 @@ unsafe fn array_flatten_recursive_error(env: *mut c_void, native_exception: *mut
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"ArgumentError", &[Part::Text(b"tried to flatten recursive array")], native_exception);
     unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+fn array_enumerator(env: *mut c_void, array: *mut c_void, name: &CStr, sized: bool, native_exception: *mut c_void) -> RubyResult<Value> {
+    let size = if sized { Some(array_size_block as crate::block::NativeBlockBody) } else { None };
+    crate::block::sized_enumerator(env, Value::from_bits(array as u64), name, &[], size, Value::NIL, native_exception)
+}
+
+unsafe extern "C" fn array_size_block(_: *mut c_void, array: Value, _: Value, _: *mut c_void, payload: *mut u64) -> Status {
+    let length = ArrayHandle::from_value(array).map_or(0, |handle| handle.len());
+    unsafe { payload.write(Value::from_nonnegative_fixnum(length).to_bits()) };
+    Status::Ok
 }

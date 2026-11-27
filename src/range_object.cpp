@@ -7,22 +7,6 @@ namespace Natalie {
 
 extern "C" Rust::Status nat_rust_range_to_a(Env *, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-static Value range_size(Env *env, Value self, Args &&, Block *) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_range_to_a(env, nat_llvm_pack(self.range_begin()), nat_llvm_pack(self.range_end()), self.range_exclude_end(), &native_exception, &payload);
-    return Value::integer(nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_array()->size());
-}
-
-extern "C" Rust::Status nat_rust_range_each_enumerator(Env *env, uint64_t receiver, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto self = nat_llvm_unpack(receiver);
-        auto *size_block = Block::create(*env, self, range_size, 0);
-        return nat_llvm_pack(self.send(env, "enum_for"_s, { "each"_s }, size_block));
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_range_bsearch_enumerator(Env *env, uint64_t receiver, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         return nat_llvm_pack(nat_llvm_unpack(receiver).send(env, "enum_for"_s, { "bsearch"_s }));

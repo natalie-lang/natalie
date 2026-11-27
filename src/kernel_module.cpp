@@ -219,21 +219,6 @@ bool KernelModule::is_a(Env *env, Value self, Value module) {
     return self.is_a(env, module.as_module());
 }
 
-extern "C" Rust::Status nat_rust_loop_enumerator(Env *env, uint64_t receiver, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        auto self = nat_llvm_unpack(receiver);
-        auto infinity_fn = [](Env *env, Value, Args &&, Block *) -> Value {
-            return float_new(std::numeric_limits<double>::infinity());
-        };
-        auto size_block = Block::create(*env, self, infinity_fn, 0);
-        Rust::CheckedExit exit;
-        auto result = self.send(env, "enum_for"_s, Args { "loop"_s }, size_block, &exit);
-        *payload = exit.status == Rust::Status::Ok ? nat_llvm_pack(result) : exit.payload;
-        return exit.status;
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_is_stop_iteration(Env *env, uint64_t exception, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         auto stop_iteration = find_top_level_const(env, "StopIteration"_s);

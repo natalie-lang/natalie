@@ -59,10 +59,6 @@ public:
 
     static HashObject *create_from_words(Env *, size_t, const uint64_t *);
 
-    static Value size_fn(Env *env, Value self, Args &&, Block *) {
-        return Value::integer(static_cast<nat_int_t>(self.as_hash()->size()));
-    }
-
     static Value ruby2_keywords_hash(Env *, Value);
     bool *ruby2_keywords_flag() { return &data()->is_ruby2_keywords_hash; }
 

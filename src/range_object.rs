@@ -230,7 +230,6 @@ unsafe extern "C" fn nat_rust_range_format(
 
 extern "C" {
     fn nat_rust_range_bsearch_enumerator(env: *mut c_void, receiver: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_range_each_enumerator(env: *mut c_void, receiver: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_collect_array_element(array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_range_make_sequence(
         env: *mut c_void, begin: Value, end: Value, step: Value, exclusive: bool, native_exception: *mut c_void, payload: *mut u64,
@@ -389,7 +388,7 @@ unsafe extern "C" fn nat_rust_range_each(
     native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     let outcome = if block.is_null() {
-        range_operation(nat_rust_range_each_enumerator, env, receiver, native_exception)
+        crate::block::sized_enumerator(env, receiver, c"each", &[], Some(range_size_block), Value::NIL, native_exception)
     } else {
         let mut block = unsafe { Block::new(env, block, native_exception) };
         iterate_range(env, begin, end, exclusive, native_exception, |item| {
@@ -867,5 +866,17 @@ unsafe fn nat_rust_range_error(env: *mut c_void, error: RangeErrorKind, ne: Ne, 
         RangeErrorKind::NegativeLastCount => (c"ArgumentError", c"negative array size"),
     };
     let outcome = crate::integer_methods::integer_error::<Value>(env, class, message, ne);
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+// Range#each's enumerator size: the length of the range's elements.
+unsafe extern "C" fn range_size_block(env: *mut c_void, range: Value, _: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = (|| {
+        let Some((begin, end, exclusive)) = range_endpoints(range) else { return Ok(Value::NIL) };
+        let mut detail = 0;
+        let status = unsafe { nat_rust_range_to_a(env, begin, end, exclusive, native_exception, &mut detail) };
+        let array = read_value_outcome(status, detail)?;
+        Ok(Value::from_nonnegative_fixnum(crate::array_object::ArrayHandle::from_value(array).map_or(0, |handle| handle.len())))
+    })();
     unsafe { write_value_outcome(outcome, payload) }
 }

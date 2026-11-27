@@ -116,10 +116,6 @@ enum StringIteration {
 }
 
 extern "C" {
-    fn nat_rust_string_iteration_enumerator(
-        env: *mut c_void, string: *mut c_void, mode: StringIteration,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 fn next_element(
@@ -170,10 +166,14 @@ unsafe extern "C" fn nat_rust_iterate_string(
             let (_, array) = ArrayHandle::create(capacity, native_exception)?;
             IterationDestination::Array(array)
         } else {
-            let status = unsafe {
-                nat_rust_string_iteration_enumerator(env, string, mode, native_exception, &mut detail)
+            let (method, size): (&core::ffi::CStr, crate::block::NativeBlockBody) = match mode {
+                StringIteration::Byte => (c"each_byte", string_bytesize_block),
+                StringIteration::Character => (c"each_char", string_size_block),
+                StringIteration::EachCodepoint => (c"each_codepoint", string_size_block),
+                StringIteration::Grapheme => (c"each_grapheme_cluster", string_size_block),
+                StringIteration::Codepoint => unsafe { abort() },
             };
-            return read_value_outcome(status, detail);
+            return crate::block::sized_enumerator(env, Value::from_bits(string as u64), method, &[], Some(size), Value::NIL, native_exception);
         };
 
         let mut offset = 0;
@@ -7112,4 +7112,14 @@ pub(crate) unsafe fn string_encoding_index(string: *mut c_void) -> usize {
 // object_layout.cpp checks this offset.
 pub(crate) unsafe fn string_is_chilled(string: *const c_void) -> bool {
     unsafe { *((string as *const u8).wrapping_add(80) as *const u32) != 0 }
+}
+
+unsafe extern "C" fn string_size_block(_: *mut c_void, string: Value, _: Value, _: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { payload.write(Value::from_nonnegative_fixnum(character_count(string.to_bits() as *mut c_void)).to_bits()) };
+    Status::Ok
+}
+
+unsafe extern "C" fn string_bytesize_block(_: *mut c_void, string: Value, _: Value, _: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { payload.write(Value::from_nonnegative_fixnum(string_length_at(string.to_bits() as *mut c_void)).to_bits()) };
+    Status::Ok
 }

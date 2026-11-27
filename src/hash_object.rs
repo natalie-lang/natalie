@@ -8,7 +8,7 @@ use crate::{
     write_value_outcome, Block, Comparison, RecursionFrame, RubyResult, Status, Value,
     ORDERED_HASH_SEED,
 };
-use core::ffi::{c_char, c_void};
+use core::ffi::c_void;
 
 // Part of HashData. Both values are traced,
 // including the static value hidden while a default proc is installed.
@@ -492,13 +492,6 @@ impl Drop for HashIteration {
 }
 
 extern "C" {
-    fn nat_rust_hash_enumerator(
-        env: *mut c_void,
-        hash: *mut c_void,
-        name: *const c_char,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
 }
 
 pub(crate) fn create_hash(native_exception: *mut c_void) -> RubyResult<Value> {
@@ -971,9 +964,9 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_iterate(
         HashTraversal::KeepIf => (c"keep_if", false, false),
     };
     if block.is_null() {
-        return unsafe {
-            nat_rust_hash_enumerator(env, handle.owner, name.as_ptr(), native_exception, payload)
-        };
+        let owner = Value::from_bits(handle.owner as u64);
+        let outcome = crate::block::sized_enumerator(env, owner, name, &[], Some(hash_size_block), Value::NIL, native_exception);
+        return unsafe { write_value_outcome(outcome, payload) };
     }
 
     let mut block = unsafe { Block::new(env, block, native_exception) };
@@ -2336,4 +2329,9 @@ fn key_error(env: *mut c_void, hash: *mut c_void, key: Value, native_exception: 
     let class = crate::top_level_constant(env, c"KeyError", native_exception)?;
     let exception = crate::send_frame(env, class, c"new", &frame, native_exception)?;
     unsafe { crate::env::raise_prepared(env, exception.to_bits(), native_exception) }
+}
+
+unsafe extern "C" fn hash_size_block(_: *mut c_void, hash: Value, _: Value, _: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { payload.write(Value::from_nonnegative_fixnum(hash_len(hash)).to_bits()) };
+    Status::Ok
 }

@@ -327,17 +327,6 @@ enum class HashTraversal : uint8_t {
 
 extern "C" Rust::Status nat_rust_hash_iterate(Env *, Block *, const HashIterationHandle *, HashTraversal, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_hash_enumerator(Env *env, HashObject *hash, const char *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        auto *size_block = Block::create(*env, hash, HashObject::size_fn, 0);
-        Rust::CheckedExit exit;
-        auto result = Value { hash }.send(env, "enum_for"_s, Args { SymbolObject::intern({ name, std::strlen(name) }) }, size_block, &exit);
-        *payload = exit.status == Rust::Status::Ok ? nat_llvm_pack(result) : exit.payload;
-        return exit.status;
-    },
-        native_exception, payload);
-}
-
 Value HashObject::delete_if(Env *env, Block *block) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;

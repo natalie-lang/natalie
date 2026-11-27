@@ -70,15 +70,6 @@ public:
     String string() const { return data()->string.to_string(); }
     StringView view() const { return data()->string.view(); }
 
-    static Value size_fn(Env *env, Value self, Args &&, Block *) {
-        return Value::integer(static_cast<nat_int_t>(self.as_string()->char_count(env)));
-    }
-
-    static Value bytesize_fn(Env *env, Value self, Args &&, Block *) {
-        auto bytesize = self.as_string()->bytesize();
-        return Value::integer(bytesize);
-    }
-
     const char *c_str() const { return data()->string.c_str(); }
     size_t bytesize() const { return data()->string.length(); }
     size_t length() const { return data()->string.length(); }

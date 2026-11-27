@@ -57,12 +57,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_loop_enumerator(
-        env: *mut c_void,
-        receiver: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
 }
 
 /// # Safety
@@ -320,7 +314,8 @@ pub(crate) unsafe extern "C" fn nat_rust_kernel_loop(
     payload: *mut u64,
 ) -> Status {
     if block.is_null() {
-        return unsafe { nat_rust_loop_enumerator(env, receiver, native_exception, payload) };
+        let outcome = crate::block::sized_enumerator(env, receiver, c"loop", &[], Some(infinite_size_block), Value::NIL, native_exception);
+        return unsafe { crate::write_value_outcome(outcome, payload) };
     }
     let mut block = unsafe { Block::new(env, block, native_exception) };
     unsafe { write_value_outcome(run_loop(&mut block), payload) }
@@ -1700,4 +1695,8 @@ unsafe fn tap_missing_block(env: *mut c_void, native_exception: *mut c_void, pay
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"LocalJumpError", &[Part::Text(b"no block given (yield)")], native_exception);
     unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+unsafe extern "C" fn infinite_size_block(_: *mut c_void, _: Value, _: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { crate::write_value_outcome(crate::float_object::box_float(f64::INFINITY, native_exception), payload) }
 }

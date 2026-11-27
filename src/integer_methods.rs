@@ -30,9 +30,6 @@ extern "C" {
     fn floor(value: f64) -> f64;
     fn ceil(value: f64) -> f64;
     fn abort() -> !;
-    fn nat_rust_integer_iteration_enumerator(
-        env: *mut c_void, receiver: Value, limit: Value, mode: IntegerIteration, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 impl IntegerIteration {
@@ -115,9 +112,13 @@ fn iterate_integer(
     env: *mut c_void, receiver: Value, limit: Value, mode: IntegerIteration, block: *mut c_void, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
     if block.is_null() {
-        let mut detail = 0;
-        let status = unsafe { nat_rust_integer_iteration_enumerator(env, receiver, limit, mode, native_exception, &mut detail) };
-        return read_value_outcome(status, detail);
+        let (method, size): (&CStr, crate::block::NativeBlockBody) = match mode {
+            IntegerIteration::Times => (c"times", times_size_block),
+            IntegerIteration::Upto => (c"upto", upto_size_block),
+            IntegerIteration::Downto => (c"downto", downto_size_block),
+        };
+        let arguments: &[Value] = if matches!(mode, IntegerIteration::Times) { &[] } else { core::slice::from_ref(&limit) };
+        return crate::block::sized_enumerator(env, receiver, method, arguments, Some(size), limit, native_exception);
     }
 
     let endpoint = mode.endpoint(env, receiver, limit, false, native_exception)?;
@@ -2411,4 +2412,16 @@ unsafe fn nat_rust_encode_chr(encoding: *mut c_void, codepoint: u32, native_exce
     let mut bytes = [0u8; 8];
     let length = unsafe { crate::encoding::nat_rust_encoding_encode(crate::string_object::encoding_number(encoding), i64::from(codepoint), bytes.as_mut_ptr()) };
     unsafe { write_value_outcome(crate::string_object::string_from_bytes(bytes.as_ptr(), length, encoding, native_exception), payload) }
+}
+
+unsafe extern "C" fn times_size_block(env: *mut c_void, receiver: Value, limit: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { write_value_outcome(iteration_size(env, receiver, limit, IntegerIteration::Times, native_exception), payload) }
+}
+
+unsafe extern "C" fn upto_size_block(env: *mut c_void, receiver: Value, limit: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { write_value_outcome(iteration_size(env, receiver, limit, IntegerIteration::Upto, native_exception), payload) }
+}
+
+unsafe extern "C" fn downto_size_block(env: *mut c_void, receiver: Value, limit: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { write_value_outcome(iteration_size(env, receiver, limit, IntegerIteration::Downto, native_exception), payload) }
 }

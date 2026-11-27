@@ -182,3 +182,40 @@ pub(crate) unsafe extern "C" fn nat_rust_run_block(
 unsafe fn block_references(block: *const c_void) -> *const c_void {
     (block as *const u8).wrapping_add(8) as *const c_void
 }
+
+/// The body of a block made by `native_block`: it gets the block's self and
+/// the data value given when the block was made.
+pub(crate) type NativeBlockBody = unsafe extern "C" fn(*mut c_void, Value, Value, *mut c_void, *mut u64) -> crate::Status;
+
+extern "C" {
+    fn nat_rust_native_block(receiver: Value, body: NativeBlockBody, data: Value, arity: core::ffi::c_int) -> *mut c_void;
+}
+
+/// A Proc-style block, such as an Enumerator size callback, whose body is
+/// a Rust function.
+pub(crate) fn native_block(receiver: Value, body: NativeBlockBody, data: Value, arity: core::ffi::c_int) -> *mut c_void {
+    unsafe { nat_rust_native_block(receiver, body, data, arity) }
+}
+
+/// `receiver.enum_for(method, *arguments)` with `size` as its size block.
+pub(crate) fn sized_enumerator(
+    env: *mut c_void, receiver: Value, method: &core::ffi::CStr, arguments: &[Value], size: Option<NativeBlockBody>, data: Value,
+    native_exception: *mut c_void,
+) -> crate::RubyResult<Value> {
+    let name = crate::value::intern_method_name(method, native_exception)?;
+    let mut all = [Value::NIL; 3];
+    let mut count: usize = 0;
+    for slot in all.iter_mut() {
+        let value = if count == 0 { Some(name) } else { arguments.get(count.wrapping_sub(1)).copied() };
+        match value {
+            Some(value) => *slot = value,
+            None => break,
+        }
+        count = count.wrapping_add(1);
+    }
+    let block = match size {
+        Some(body) => native_block(receiver, body, data, 0),
+        None => core::ptr::null_mut(),
+    };
+    crate::send_with_block(env, receiver, c"enum_for", all.get(..count).unwrap_or(&[]), block, native_exception)
+}
