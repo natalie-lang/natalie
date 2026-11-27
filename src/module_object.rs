@@ -305,23 +305,11 @@ pub(crate) enum LexicalClassVariableOperation {
 }
 
 extern "C" {
-    fn nat_rust_warn_attribute_boolean(
-        env: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_attribute_name(
-        env: *mut c_void, name: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_install_attribute(
         env: *mut c_void, module: Value, name: *mut c_void, writer: bool,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_cvar_singleton_scope(module: *mut c_void) -> bool;
-    fn nat_rust_class_variable_name(
-        env: *mut c_void,
-        name: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_reflect_cvar_locked(
         env: *mut c_void,
         receiver: Value,
@@ -345,21 +333,6 @@ extern "C" {
         after: *mut c_void,
         wrapped: *mut c_void,
         origin: bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_validate_mixin_argument(
-        env: *mut c_void,
-        module: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_call_mixin_hook(
-        env: *mut c_void,
-        module: Value,
-        target: Value,
-        prepend: bool,
-        after: bool,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -419,12 +392,6 @@ extern "C" {
         owner: Value,
         name: *mut c_void,
         visibility: *mut u32,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_define_method_name(
-        env: *mut c_void,
-        name: Value,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -2398,4 +2365,75 @@ unsafe fn module_ancestry(node: *const c_void) -> *const c_void {
 // object_layout.cpp checks this offset.
 unsafe fn module_identity(module: *const c_void) -> *const c_void {
     (module as *const u8).wrapping_add(56) as *const c_void
+}
+
+unsafe fn nat_rust_validate_mixin_argument(env: *mut c_void, module: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::Part;
+    let outcome: RubyResult<u64> = if unsafe { crate::object::nat_rust_value_type(module) } == crate::object::MODULE {
+        Ok(0)
+    } else {
+        crate::errors::raise(env, c"TypeError", &[Part::Text(b"wrong argument type "), Part::ClassOf(module), Part::Text(b" (expected Module)")], native_exception)
+    };
+    unsafe { crate::write_outcome(outcome, payload) }
+}
+
+// append_features/included, or prepend_features/prepended.
+unsafe fn nat_rust_call_mixin_hook(env: *mut c_void, module: Value, target: Value, prepend: bool, after: bool, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let hook = match (prepend, after) {
+        (true, true) => c"prepended",
+        (true, false) => c"prepend_features",
+        (false, true) => c"included",
+        (false, false) => c"append_features",
+    };
+    let outcome = crate::send_with_arguments(env, module, hook, &[target], native_exception);
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+unsafe fn nat_rust_warn_attribute_boolean(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    extern "C" {
+        fn nat_rust_env_warn_message(env: *mut c_void, message: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    }
+    let outcome = (|| {
+        if !crate::read_global(env, c"$VERBOSE", native_exception)?.is_truthy() {
+            return Ok(0);
+        }
+        let message = crate::format_start(c"optional boolean argument is obsoleted", native_exception)?;
+        let mut detail = 0;
+        let status = unsafe { nat_rust_env_warn_message(env, message, native_exception, &mut detail) };
+        crate::read_outcome(status, detail).map(|_| 0)
+    })();
+    unsafe { crate::write_outcome(outcome, payload) }
+}
+
+// An attr_* name: a Symbol (or String) naming a local or a constant.
+unsafe fn nat_rust_attribute_name(env: *mut c_void, name: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::Part;
+    let outcome = (|| {
+        let symbol = symbol_argument(env, name, native_exception)?;
+        if !crate::symbol_object::is_local_name(symbol) && !crate::symbol_object::is_constant_name(symbol) {
+            return crate::errors::raise_name_error(
+                env, symbol, &[Part::Text(b"invalid attribute name '"), crate::symbol_object::name_part(symbol), Part::Text(b"'")], native_exception,
+            );
+        }
+        Ok(symbol)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+unsafe fn nat_rust_define_method_name(env: *mut c_void, name: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { write_value_outcome(symbol_argument(env, name, native_exception), payload) }
+}
+
+unsafe fn nat_rust_class_variable_name(env: *mut c_void, name: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::Part;
+    let outcome = (|| {
+        let symbol = symbol_argument(env, name, native_exception)?;
+        if !crate::symbol_object::is_class_variable_name(symbol) {
+            return crate::errors::raise_name_error(
+                env, symbol, &[Part::Text(b"`"), crate::symbol_object::name_part(symbol), Part::Text(b"' is not allowed as a class variable name")], native_exception,
+            );
+        }
+        Ok(symbol.to_bits())
+    })();
+    unsafe { crate::write_outcome(outcome, payload) }
 }

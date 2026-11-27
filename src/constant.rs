@@ -98,12 +98,6 @@ extern "C" {
         module: *mut c_void, name: *mut c_void, attached: *mut c_void, cyclic_owner: *mut c_void,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_validate_constant_name(
-        env: *mut c_void,
-        name: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_apply_constant_mutation_locked(
         env: *mut c_void,
         owner: Value,
@@ -1069,4 +1063,15 @@ unsafe fn constant_not_defined(env: *mut c_void, owner: Value, name: *mut c_void
 // object_layout.cpp checks this offset.
 unsafe fn constant_data(constant: *mut c_void) -> *mut c_void {
     (constant as *const u8).wrapping_add(8) as *mut c_void
+}
+
+unsafe fn nat_rust_validate_constant_name(env: *mut c_void, name: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::Part;
+    let symbol = Value::from_bits(name as u64);
+    let outcome: RubyResult<u64> = if crate::symbol_object::is_constant_name(symbol) {
+        Ok(0)
+    } else {
+        crate::errors::raise_name_error(env, symbol, &[Part::Text(b"wrong constant name "), crate::symbol_object::name_part(symbol)], native_exception)
+    };
+    unsafe { crate::write_outcome(outcome, payload) }
 }

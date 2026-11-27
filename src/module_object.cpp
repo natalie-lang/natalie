@@ -102,27 +102,6 @@ extern "C" Rust::Status nat_rust_module_initialize(Env *, uint64_t self, Block *
 
 extern "C" Rust::Status nat_rust_apply_mixins(Env *, uint64_t target, const Args *, size_t, bool prepend, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_validate_mixin_argument(Env *env, uint64_t bits, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        auto value = nat_llvm_unpack(bits);
-        if (value.type() != Object::Type::Module)
-            env->raise("TypeError", "wrong argument type {} (expected Module)", value.klass()->inspect_module());
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_call_mixin_hook(Env *env, uint64_t module, uint64_t target, bool prepend, bool after, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        auto *hook = prepend ? (after ? "prepended"_s : "prepend_features"_s) : (after ? "included"_s : "append_features"_s);
-        Rust::CheckedExit exit;
-        nat_llvm_unpack(module).send(env, hook, { nat_llvm_unpack(target) }, nullptr, &exit);
-        *payload = exit.payload;
-        return exit.status;
-    },
-        native_exception, payload);
-}
-
 Value ModuleObject::include(Env *env, Args &&args) {
     std::exception_ptr native_exception;
     uint64_t payload = NIL_VALUE;
@@ -573,16 +552,6 @@ enum class ClassVariableOperation : uint32_t {
     Remove,
 };
 
-extern "C" Rust::Status nat_rust_class_variable_name(Env *env, uint64_t name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto *symbol = nat_llvm_unpack(name).to_symbol(env, Value::Conversion::Strict);
-        if (!symbol->is_cvar_name())
-            env->raise_name_error(symbol, "`{}' is not allowed as a class variable name", symbol->string());
-        return reinterpret_cast<uintptr_t>(symbol);
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_apply_reflected_cvar(Env *, uint64_t, ModuleObject *, SymbolObject *, uint64_t, ClassVariableOperation, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_reflect_cvar_locked(Env *env, uint64_t receiver, SymbolObject *name, uint64_t value, ClassVariableOperation operation, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -887,24 +856,6 @@ String ModuleObject::backtrace_name() const {
     return String::format("<module:{}>", local_name.value());
 }
 
-extern "C" Rust::Status nat_rust_warn_attribute_boolean(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        env->verbose_warn("optional boolean argument is obsoleted");
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_attribute_name(Env *env, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto *name = nat_llvm_unpack(argument).to_symbol(env, Value::Conversion::Strict);
-        if (!name->is_local_name() && !name->is_constant_name())
-            env->raise_name_error(name, "invalid attribute name '{}'", name->string());
-        return nat_llvm_pack(name);
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_run_attribute(Env *, uint64_t, SymbolObject *, const Args *, bool, std::exception_ptr *, uint64_t *) noexcept;
 
 template <bool Writer>
@@ -939,13 +890,6 @@ enum class AttributeOperation : uint32_t {
 };
 
 extern "C" Rust::Status nat_rust_define_attributes(Env *, uint64_t, const Args *, size_t, AttributeOperation, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_define_method_name(Env *env, uint64_t name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(nat_llvm_unpack(name).to_symbol(env, Value::Conversion::Strict));
-    },
-        native_exception, payload);
-}
 
 // Keep these tags in sync with src/module_object.rs.
 enum class MethodBodyKind : uint32_t {
@@ -1113,15 +1057,6 @@ enum class ConstantMutation : uint32_t {
     Public,
     Deprecate,
 };
-
-extern "C" Rust::Status nat_rust_validate_constant_name(Env *env, SymbolObject *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        if (!name->is_constant_name())
-            env->raise_name_error(name, "wrong constant name {}", name->string());
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
 
 extern "C" Rust::Status nat_rust_warn_deprecated_constant(Env *env, uint64_t owner, SymbolObject *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {

@@ -667,3 +667,25 @@ unsafe fn symbol_proc_no_receiver(env: *mut c_void, native_exception: *mut c_voi
     let outcome = raise(env, c"ArgumentError", &[Part::Text(b"no receiver given")], native_exception);
     unsafe { crate::write_value_outcome(outcome, payload) }
 }
+
+fn name_type(symbol: Value) -> &'static NameType {
+    unsafe { &(*symbol_data(symbol.to_bits() as *const c_void)).name_type }
+}
+
+pub(crate) fn is_local_name(symbol: Value) -> bool {
+    matches!(name_type(symbol), NameType::Local)
+}
+
+pub(crate) fn is_constant_name(symbol: Value) -> bool {
+    matches!(name_type(symbol), NameType::Const)
+}
+
+pub(crate) fn is_class_variable_name(symbol: Value) -> bool {
+    matches!(name_type(symbol), NameType::CVar)
+}
+
+// The name's bytes, for messages.
+pub(crate) fn name_part(symbol: Value) -> crate::errors::Part<'static> {
+    let data = unsafe { &*symbol_data(symbol.to_bits() as *const c_void) };
+    crate::errors::Part::Bytes(data.name_bytes, data.name_length)
+}
