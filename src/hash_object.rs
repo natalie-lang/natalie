@@ -506,34 +506,9 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_hash_assert_mutable(
-        env: *mut c_void,
-        hash: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_hash_to_h_without_block(
         env: *mut c_void,
         source: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_hash_prepare_to_h(
-        source: *mut c_void,
-        handle: *mut HashIterationHandle,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_hash_duplicate(
-        env: *mut c_void,
-        hash: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_hash_delete_key(
-        env: *mut c_void,
-        hash: *mut c_void,
-        key: Value,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -541,29 +516,6 @@ extern "C" {
         env: *mut c_void,
         owner: *mut c_void,
         item: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_hash_coerce_pair(
-        env: *mut c_void,
-        value: Value,
-        key: *mut Value,
-        entry_value: *mut Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_hash_store_pair(
-        env: *mut c_void,
-        destination: *mut c_void,
-        key: Value,
-        value: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_hash_merge_source(
-        env: *mut c_void,
-        argument: Value,
-        source: *mut HashIterationHandle,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -1262,14 +1214,6 @@ extern "C" {
         env: *mut c_void,
         key: Value,
         entry_key: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_hash_lookup(
-        env: *mut c_void,
-        hash: *mut c_void,
-        key: Value,
-        found: *mut bool,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -2098,7 +2042,14 @@ fn table_lookup(env: *mut c_void, hash: Value, key: Value, remove: bool, ne: *mu
 }
 
 crate::rust_method::rust_method!(nat_rust_hash_store, |env, h, args, _, _, ne| {
-    let (mut key, value) = (args.get(0), args.get(1));
+    let value = args.get(1);
+    store_entry(env, h, args.get(0), value, ne)?;
+    Ok(value)
+});
+
+// Hash#[]=: an unfrozen String key is copied unless the hash compares by
+// identity.
+pub(crate) fn store_entry(env: *mut c_void, h: Value, mut key: Value, value: Value, ne: *mut c_void) -> RubyResult<()> {
     let _lock = crate::gc::GcLock::new();
     crate::assert_not_frozen(env, h, ne)?;
     let is_string = unsafe { crate::object::nat_rust_value_type(key) } == crate::object::STRING;
@@ -2107,8 +2058,74 @@ crate::rust_method::rust_method!(nat_rust_hash_store, |env, h, args, _, _, ne| {
     }
     let handle = table_handle(h);
     hash_outcome(|p| unsafe { nat_rust_hash_table_put(env, &handle, key, value, false, ne, p) })?;
-    Ok(value)
-});
+    Ok(())
+}
+
+unsafe fn nat_rust_hash_store_pair(env: *mut c_void, destination: *mut c_void, key: Value, value: Value, ne: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { write_outcome(store_entry(env, Value::from_bits(destination as u64), key, value, ne).map(|_| 0), payload) }
+}
+
+unsafe fn nat_rust_hash_delete_key(env: *mut c_void, hash: *mut c_void, key: Value, ne: *mut c_void, payload: *mut u64) -> Status {
+    let hash = Value::from_bits(hash as u64);
+    let outcome = crate::assert_not_frozen(env, hash, ne).and_then(|_| table_lookup(env, hash, key, true, ne)).map(|_| 0);
+    unsafe { write_outcome(outcome, payload) }
+}
+
+unsafe fn nat_rust_hash_assert_mutable(env: *mut c_void, hash: *mut c_void, ne: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { write_outcome(crate::assert_not_frozen(env, Value::from_bits(hash as u64), ne).map(|_| 0), payload) }
+}
+
+unsafe fn nat_rust_hash_lookup(env: *mut c_void, hash: *mut c_void, key: Value, found: *mut bool, ne: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = table_lookup(env, Value::from_bits(hash as u64), key, false, ne).map(|value| {
+        unsafe { found.write(value.is_some()) };
+        value.unwrap_or(Value::NIL)
+    });
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+unsafe fn nat_rust_hash_duplicate(env: *mut c_void, hash: *mut c_void, ne: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { write_value_outcome(crate::object::duplicate_value(env, Value::from_bits(hash as u64), ne), payload) }
+}
+
+// A new Hash for to_h with a block, and the source's iteration handle.
+unsafe fn nat_rust_hash_prepare_to_h(source: *mut c_void, handle: *mut HashIterationHandle, ne: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = create_hash(ne).map(|destination| {
+        unsafe { handle.write(iteration_handle(Value::from_bits(source as u64))) };
+        destination
+    });
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+unsafe fn nat_rust_hash_merge_source(env: *mut c_void, argument: Value, source: *mut HashIterationHandle, ne: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = crate::value::coerce_value(env, argument, crate::value::ValueConversion::Hash, ne).map(|hash| {
+        unsafe { source.write(iteration_handle(hash)) };
+        0
+    });
+    unsafe { write_outcome(outcome, payload) }
+}
+
+// The [key, value] that a to_h block returns, converted with to_ary.
+unsafe fn nat_rust_hash_coerce_pair(env: *mut c_void, pair: Value, key: *mut Value, value: *mut Value, ne: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = (|| {
+        let mut result = pair;
+        if !unsafe { crate::object::is_array(result) } && crate::responds_to(env, result, c"to_ary", ne)? {
+            result = crate::value::coerce_value(env, result, crate::value::ValueConversion::Array, ne)?;
+        }
+        let Some(array) = crate::array_object::ArrayHandle::from_value(result) else {
+            return raise(env, c"TypeError", &[Part::Text(b"wrong element type "), Part::ClassOf(result), Part::Text(b" (expected array)")], ne);
+        };
+        if array.len() != 2 {
+            return raise(env, c"ArgumentError", &[Part::Text(b"element has wrong array length (expected 2, was "), Part::Unsigned(array.len() as u64), Part::Text(b")")], ne);
+        }
+        unsafe {
+            key.write(array.get(0).unwrap_or(Value::NIL));
+            value.write(array.get(1).unwrap_or(Value::NIL));
+        }
+        Ok(0)
+    })();
+    unsafe { write_outcome(outcome, payload) }
+}
 crate::rust_method::rust_method!(nat_rust_hash_delete, |env, h, args, _, block, ne| {
     crate::assert_not_frozen(env, h, ne)?;
     if let Some(value) = table_lookup(env, h, args.get(0), true, ne)? {

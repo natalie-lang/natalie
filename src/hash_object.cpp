@@ -437,22 +437,6 @@ extern "C" Rust::Status nat_rust_hash_enumerator(Env *env, HashObject *hash, con
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_hash_assert_mutable(Env *env, HashObject *hash, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        hash->assert_not_frozen(env);
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_hash_delete_key(Env *env, HashObject *hash, uint64_t key, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        hash->delete_key(env, nat_llvm_unpack(key), nullptr);
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
 Value HashObject::delete_if(Env *env, Block *block) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
@@ -471,15 +455,6 @@ Value HashObject::keep_if(Env *env, Block *block) {
 
 extern "C" Rust::Status nat_rust_hash_fetch(Env *, Block *, std::exception_ptr *, HashObject *, uint64_t key, const uint64_t *default_value, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_hash_fetch_values(Env *, Block *, std::exception_ptr *, HashObject *, const Args *, size_t count, uint64_t *payload) noexcept;
-
-extern "C" Rust::Status nat_rust_hash_lookup(Env *env, HashObject *hash, uint64_t key, bool *found, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto value = hash->get(env, nat_llvm_unpack(key));
-        *found = value.has_value();
-        return nat_llvm_pack(value.value_or(Value::nil()));
-    },
-        native_exception, payload);
-}
 
 extern "C" Rust::Status nat_rust_hash_fetch_error(Env *env, HashObject *hash, uint64_t key, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status {
@@ -518,40 +493,6 @@ extern "C" Rust::Status nat_rust_hash_to_h_without_block(Env *env, HashObject *s
     return Rust::capture([&] { return nat_llvm_pack(HashIterationHandle::to_h_without_block(env, source)); }, native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_hash_prepare_to_h(HashObject *source, HashIterationHandle *handle, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto *destination = HashObject::create();
-        *handle = HashIterationHandle::from(source);
-        return nat_llvm_pack(destination);
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_hash_coerce_pair(Env *env, uint64_t pair, uint64_t *key, uint64_t *value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        auto result = nat_llvm_unpack(pair);
-        if (!result.is_array() && result.respond_to(env, "to_ary"_s))
-            result = result.to_ary(env);
-        if (!result.is_array())
-            env->raise("TypeError", "wrong element type {} (expected array)", result.klass()->inspect_module());
-        auto array = result.as_array();
-        if (array->size() != 2)
-            env->raise("ArgumentError", "element has wrong array length (expected 2, was {})", array->size());
-        *key = nat_llvm_pack((*array)[0]);
-        *value = nat_llvm_pack((*array)[1]);
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_hash_store_pair(Env *env, HashObject *destination, uint64_t key, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        destination->put(env, nat_llvm_unpack(key), nat_llvm_unpack(value));
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
 Value HashObject::values(Env *env) {
     return collect_entries(env, false);
 }
@@ -568,19 +509,7 @@ bool HashObject::has_key(Env *env, Value key) {
 
 extern "C" Rust::Status nat_rust_hash_has_value(Env *, const HashIterationHandle *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_hash_duplicate(Env *env, HashObject *hash, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] { return nat_llvm_pack(hash->duplicate(env)); }, native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_hash_merge(Env *, Block *, HashObject *, bool in_place, const Args *, size_t, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_hash_merge_source(Env *env, uint64_t argument, HashIterationHandle *source, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        *source = HashIterationHandle::from(nat_llvm_unpack(argument).to_hash(env));
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
 
 extern "C" Rust::Status nat_rust_hash_select_keys(Env *, const HashIterationHandle *, HashObject *, const Args *, size_t, bool except, std::exception_ptr *, uint64_t *) noexcept;
 
