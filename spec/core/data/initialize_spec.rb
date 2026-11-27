@@ -107,7 +107,7 @@ describe "Data#initialize" do
 
     it "is called with keyword arguments when given alternative positional arguments" do
       ScratchPad.clear
-      NATFIXME 'it is called with keyword arguments when given alternative positional arguments', exception: ArgumentError, message: 'wrong number of arguments (given 3, expected 0)' do
+      NATFIXME 'it is called with keyword arguments when given alternative positional arguments', exception: ArgumentError, message: 'wrong number of arguments (given 2, expected 0)' do
         DataSpecs::DataWithOverriddenInitialize[42, "m"]
         ScratchPad.recorded.should == [:initialize, [], {amount: 42, unit: "m"}]
       end

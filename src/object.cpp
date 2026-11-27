@@ -201,16 +201,6 @@ extern "C" Rust::Status nat_rust_run_allocation_hook(Env *env, void *hook, uint6
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_invoke_initialize(Env *env, uint64_t object, Args *args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        Rust::CheckedExit exit;
-        nat_llvm_unpack(object)->send(env, "initialize"_s, std::move(*args), block, MethodVisibility::Private, {}, &exit);
-        *payload = exit.payload;
-        return exit.status;
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_object_new(Env *, uint64_t klass, Args *, Block *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_object_allocate(Env *, uint64_t klass, std::exception_ptr *, uint64_t *) noexcept;
 

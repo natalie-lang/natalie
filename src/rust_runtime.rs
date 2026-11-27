@@ -286,6 +286,13 @@ pub(crate) fn send_with_block(
     unsafe { value::forward_send(env, receiver, name.to_bits() as *mut c_void, &frame, block.cast(), false, native_exception) }
 }
 
+pub(crate) fn send_frame_with_block(
+    env: *mut c_void, receiver: Value, method: &CStr, frame: &Args, block: *mut c_void, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let name = value::intern_method_name(method, native_exception)?;
+    unsafe { value::forward_send(env, receiver, name.to_bits() as *mut c_void, frame, block, false, native_exception) }
+}
+
 pub(crate) fn send_frame(
     env: *mut c_void, receiver: Value, method: &CStr, frame: &Args, native_exception: *mut c_void,
 ) -> RubyResult<Value> {

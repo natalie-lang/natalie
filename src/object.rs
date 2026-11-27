@@ -271,14 +271,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_invoke_initialize(
-        env: *mut c_void,
-        object: Value,
-        args: *mut c_void,
-        block: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     pub(crate) fn nat_rust_builtin_class(builtin: BuiltinClass) -> *mut c_void;
     fn nat_rust_heap_allocate(size: usize) -> *mut u8;
     fn nat_rust_ancestor_contains_locked(root: *mut c_void, sought: *mut c_void) -> bool;
@@ -887,11 +879,8 @@ pub(crate) unsafe extern "C" fn nat_rust_object_new(
 ) -> Status {
     let outcome = (|| {
         let object = unsafe { allocate_instance(env, klass, AllocationMode::New, native_exception) }?;
-        let mut result = 0;
-        let status = unsafe {
-            nat_rust_invoke_initialize(env, object, args, block, native_exception, &mut result)
-        };
-        read_outcome(status, result)?;
+        let frame = unsafe { crate::args::Args::copy_window(args, None, native_exception) }?;
+        crate::send_frame_with_block(env, object, c"initialize", &frame, block, native_exception)?;
         Ok(object)
     })();
     unsafe { write_value_outcome(outcome, payload) }
