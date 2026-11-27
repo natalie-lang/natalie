@@ -51,14 +51,6 @@ extern "C" Rust::Status nat_rust_kernel_integer(Env *, uint64_t, uint64_t, bool,
 
 using NumericPairConversion = decltype(&nat_rust_kernel_complex);
 
-extern "C" Rust::Status nat_rust_is_numeric_instance(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto numeric = GlobalEnv::the()->Object()->const_get(env, "Numeric"_s);
-        return KernelModule::is_a(env, nat_llvm_unpack(value), numeric);
-    },
-        native_exception, payload);
-}
-
 Value KernelModule::Integer(Env *env, Value value, Optional<Value> base, Optional<Value> exception) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
@@ -69,56 +61,6 @@ Value KernelModule::Integer(Env *env, Value value, Optional<Value> base, Optiona
 
 Value KernelModule::Integer(Env *env, Value value, nat_int_t base, bool exception) {
     return Integer(env, value, Optional<Value> { Value::integer(base) }, exception ? Value::True() : Value::False());
-}
-
-extern "C" Rust::Status nat_rust_integer_radix_int(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return static_cast<int64_t>(IntegerMethods::convert_to_int(env, nat_llvm_unpack(value)));
-    },
-        native_exception, payload);
-}
-
-// Keep these tags in sync with kernel_module.rs.
-enum class IntegerConversionError : uint8_t {
-    BaseForNonString,
-    InvalidBase,
-    InvalidBaseResult,
-    FloatBaseRange,
-    NoConversion,
-    InvalidConversion,
-};
-
-extern "C" Rust::Status nat_rust_integer_conversion_error(Env *env, IntegerConversionError error, uint64_t input, uint64_t converted, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        auto value = nat_llvm_unpack(input);
-        auto type = value.klass()->inspect_module();
-        switch (error) {
-        case IntegerConversionError::BaseForNonString:
-            env->raise("ArgumentError", "base specified for non string value");
-        case IntegerConversionError::InvalidBase:
-            if (value.is_nil())
-                env->raise("TypeError", "no implicit conversion from nil to integer");
-            env->raise("TypeError", "no implicit conversion of {} into Integer", value.is_true() || value.is_false() ? value.inspected(env) : type);
-        case IntegerConversionError::InvalidBaseResult:
-            env->raise("TypeError", "can't convert {} to Integer ({}#to_int gives {})", type, type, nat_llvm_unpack(converted).klass()->inspect_module());
-        case IntegerConversionError::FloatBaseRange: {
-            double number = float_value(value);
-            char text[40];
-            if (std::isnan(number))
-                env->raise("RangeError", "float NaN out of range of integer");
-            if (std::isinf(number))
-                env->raise("RangeError", "float {}Inf out of range of integer", std::signbit(number) ? "-" : "");
-            snprintf(text, sizeof(text), "%.10g", number);
-            env->raise("RangeError", "float {} out of range of integer", text);
-        }
-        case IntegerConversionError::NoConversion:
-            env->raise("TypeError", "can't convert {} into Integer", value.is_nil() || value.is_true() || value.is_false() ? value.inspected(env) : type);
-        case IntegerConversionError::InvalidConversion:
-            env->raise("TypeError", "can't convert {} to Integer ({}#to_i gives {})", type, type, nat_llvm_unpack(converted).klass()->inspect_module());
-        }
-        NAT_UNREACHABLE();
-    },
-        native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_kernel_float(Env *, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
@@ -143,19 +85,6 @@ extern "C" Rust::Status nat_rust_kernel_raise(Env *, Args *, std::exception_ptr 
 
 extern "C" Rust::Status nat_rust_raise_errno_code(Env *env, int code, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status { env->raise_errno(code); }, native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_create_uncaught_throw(Env *env, uint64_t tag, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        auto name = nat_llvm_unpack(tag);
-        auto klass = GlobalEnv::the()->Object()->const_fetch("UncaughtThrowError"_s).as_class();
-        auto message = StringObject::format("uncaught throw {}", name.inspected(env));
-        auto status = Object::new_checked(env, klass, { name, nat_llvm_unpack(value), message }, nullptr, native_exception, payload);
-        if (status == Rust::Status::Ok)
-            *payload = reinterpret_cast<uintptr_t>(nat_llvm_unpack(*payload).as_exception());
-        return status;
-    },
-        native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_kernel_throw(Env *, uint64_t tag, uint64_t value, std::exception_ptr *, uint64_t *) noexcept;
@@ -217,14 +146,6 @@ bool KernelModule::is_a(Env *env, Value self, Value module) {
         env->raise("TypeError", "class or module required");
 
     return self.is_a(env, module.as_module());
-}
-
-extern "C" Rust::Status nat_rust_is_stop_iteration(Env *env, uint64_t exception, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto stop_iteration = find_top_level_const(env, "StopIteration"_s);
-        return Value(reinterpret_cast<ExceptionObject *>(exception)).is_a(env, stop_iteration);
-    },
-        native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_stop_iteration_result(Env *env, uint64_t exception, std::exception_ptr *native_exception, uint64_t *payload) noexcept {

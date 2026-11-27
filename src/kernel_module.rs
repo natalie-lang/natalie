@@ -38,19 +38,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_create_uncaught_throw(
-        env: *mut c_void,
-        tag: Value,
-        value: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_is_stop_iteration(
-        env: *mut c_void,
-        exception: u64,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_stop_iteration_result(
         env: *mut c_void,
         exception: u64,
@@ -246,11 +233,10 @@ unsafe fn throw(
     if unsafe { has_catch(env, tag, native_exception) }? {
         Err(unsafe { throw_catch_exception::new_exit(tag, value, native_exception) }?)
     } else {
-        let mut payload = 0;
-        let status =
-            unsafe { nat_rust_create_uncaught_throw(env, tag, value, native_exception, &mut payload) };
-        let exception = read_outcome(status, payload)?;
-        unsafe { raise_prepared(env, exception, native_exception) }
+        let message = crate::errors::message(env, &[crate::errors::Part::Text(b"uncaught throw "), crate::errors::Part::Inspect(tag)], native_exception)?;
+        let class = crate::top_level_constant(env, c"UncaughtThrowError", native_exception)?;
+        let exception = send_with_arguments(env, class, c"new", &[tag, value, message], native_exception)?;
+        unsafe { raise_prepared(env, exception.to_bits(), native_exception) }
     }
 }
 
@@ -281,13 +267,11 @@ fn run_loop(block: &mut Block) -> RubyResult<Value> {
             _ => return Err(exit),
         };
 
-        let mut payload = 0;
-        let status = unsafe {
-            nat_rust_is_stop_iteration(block.env, exception, block.native_exception, &mut payload)
-        };
-        if read_outcome(status, payload)? == 0 {
+        let stop_iteration = crate::top_level_constant(block.env, c"StopIteration", block.native_exception)?;
+        if !unsafe { crate::object::nat_rust_value_is_a(Value::from_bits(exception), stop_iteration) } {
             return Err(exit);
         }
+        let mut payload = 0;
 
         let status = unsafe {
             nat_rust_stop_iteration_result(
@@ -355,9 +339,6 @@ enum ComplexConversionError {
 }
 
 extern "C" {
-    fn nat_rust_is_numeric_instance(
-        env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 fn complex_conversion_error(
@@ -379,9 +360,8 @@ fn numeric_argument(env: *mut c_void, value: Value, native_exception: *mut c_voi
     if !responds_to(env, value, c"real?", native_exception)? {
         return Ok(false);
     }
-    let mut detail = 0;
-    let status = unsafe { nat_rust_is_numeric_instance(env, value, native_exception, &mut detail) };
-    Ok(read_outcome(status, detail)? != 0)
+    let numeric = crate::top_level_constant(env, c"Numeric", native_exception)?;
+    Ok(unsafe { crate::object::nat_rust_value_is_a(value, numeric) })
 }
 
 fn real_argument(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<bool> {
@@ -732,24 +712,49 @@ enum IntegerConversionError {
     InvalidConversion,
 }
 
-extern "C" {
-    fn abort() -> !;
-    fn nat_rust_integer_radix_int(
-        env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_integer_conversion_error(
-        env: *mut c_void, error: IntegerConversionError, input: Value, converted: Value,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-}
-
 fn integer_conversion_error<T>(
     env: *mut c_void, error: IntegerConversionError, input: Value, converted: Value, native_exception: *mut c_void,
 ) -> RubyResult<T> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_integer_conversion_error(env, error, input, converted, native_exception, &mut detail) };
-    read_outcome(status, detail)?;
-    unsafe { abort() }
+    use crate::errors::{raise, Part};
+    match error {
+        IntegerConversionError::BaseForNonString => raise(env, c"ArgumentError", &[Part::Text(b"base specified for non string value")], native_exception),
+        IntegerConversionError::InvalidBase if input.is_nil() => {
+            raise(env, c"TypeError", &[Part::Text(b"no implicit conversion from nil to integer")], native_exception)
+        }
+        IntegerConversionError::InvalidBase => {
+            raise(env, c"TypeError", &[Part::Text(b"no implicit conversion of "), Part::Describe(input), Part::Text(b" into Integer")], native_exception)
+        }
+        IntegerConversionError::InvalidBaseResult => raise(
+            env, c"TypeError",
+            &[Part::Text(b"can't convert "), Part::ClassOf(input), Part::Text(b" to Integer ("), Part::ClassOf(input), Part::Text(b"#to_int gives "), Part::ClassOf(converted), Part::Text(b")")],
+            native_exception,
+        ),
+        IntegerConversionError::FloatBaseRange => {
+            extern "C" {
+                fn snprintf(buffer: *mut core::ffi::c_char, size: usize, format: *const core::ffi::c_char, ...) -> c_int;
+            }
+            let number = float_operand(input).unwrap_or(0.0);
+            if number.is_nan() {
+                return raise(env, c"RangeError", &[Part::Text(b"float NaN out of range of integer")], native_exception);
+            }
+            if number.is_infinite() {
+                let text: &[u8] = if number < 0.0 { b"float -Inf out of range of integer" } else { b"float Inf out of range of integer" };
+                return raise(env, c"RangeError", &[Part::Text(text)], native_exception);
+            }
+            let mut text = [0u8; 40];
+            let length = unsafe { snprintf(text.as_mut_ptr().cast(), text.len(), c"%.10g".as_ptr(), number) };
+            let length = (length.max(0) as usize).min(text.len().wrapping_sub(1));
+            raise(env, c"RangeError", &[Part::Text(b"float "), Part::Bytes(text.as_ptr(), length), Part::Text(b" out of range of integer")], native_exception)
+        }
+        IntegerConversionError::NoConversion => {
+            raise(env, c"TypeError", &[Part::Text(b"can't convert "), Part::Describe(input), Part::Text(b" into Integer")], native_exception)
+        }
+        IntegerConversionError::InvalidConversion => raise(
+            env, c"TypeError",
+            &[Part::Text(b"can't convert "), Part::ClassOf(input), Part::Text(b" to Integer ("), Part::ClassOf(input), Part::Text(b"#to_i gives "), Part::ClassOf(converted), Part::Text(b")")],
+            native_exception,
+        ),
+    }
 }
 
 fn integer_radix(env: *mut c_void, input: Value, native_exception: *mut c_void) -> RubyResult<c_int> {
@@ -775,9 +780,15 @@ fn integer_radix(env: *mut c_void, input: Value, native_exception: *mut c_void) 
     if let Some(base) = base.as_fixnum().and_then(|base| c_int::try_from(base).ok()) {
         return Ok(base);
     }
-    let mut detail = 0;
-    let status = unsafe { nat_rust_integer_radix_int(env, base, native_exception, &mut detail) };
-    Ok(read_outcome(status, detail)? as c_int)
+    let number = crate::integer_methods::integer_to_i64(env, base, native_exception)?;
+    match c_int::try_from(number) {
+        Ok(number) => Ok(number),
+        Err(_) => crate::errors::raise(
+            env, c"RangeError",
+            &[crate::errors::Part::Text(b"integer "), crate::errors::Part::Integer(number), crate::errors::Part::Text(if number < 0 { b" too small to convert to 'int'" } else { b" too big to convert to 'int'" })],
+            native_exception,
+        ),
+    }
 }
 
 fn convert_to_integer(env: *mut c_void, input: Value, raise: bool, native_exception: *mut c_void) -> RubyResult<Value> {
