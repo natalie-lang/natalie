@@ -87,7 +87,6 @@ public:
 
     static EncodingObject *compatible(EncodingObject *, bool ascii1, EncodingObject *, bool ascii2);
     static EncodingObject *compatible(const StringObject *, const StringObject *);
-    static Value find(Env *, Value);
     static ArrayObject *list(Env *env);
     // The defaults live in src/encoding.rs; kinds are 0 external,
     // 1 internal, 2 locale, 3 filesystem.
@@ -98,8 +97,6 @@ public:
     static void set_default(uint8_t kind, EncodingObject *encoding) { nat_rust_encoding_set_default(kind, encoding); }
 
     static EncodingObject *get(Encoding encoding) { return nat_rust_encoding_object(static_cast<size_t>(encoding)); }
-    static EncodingObject *find_encoding_by_name(Env *env, String name);
-    static EncodingObject *find_encoding(Env *env, Value encoding);
 
     TM::String dbg_inspect(int indent = 0) const {
         return TM::String::format("<EncodingObject {h} name={}>", this, name_string());

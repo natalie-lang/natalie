@@ -1919,16 +1919,13 @@ fn install_string_parts<const N: usize>(
     read_value_outcome(status, detail)
 }
 
-extern "C" {
-    fn nat_rust_resolve_string_encoding(
-        env: *mut c_void, encoding: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-}
-
+// Encoding.find, with an unset default internal meaning BINARY.
 pub(crate) fn resolve_string_encoding(env: *mut c_void, encoding: Value, native_exception: *mut c_void) -> RubyResult<*mut c_void> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_resolve_string_encoding(env, encoding, native_exception, &mut detail) };
-    Ok(read_outcome(status, detail)? as *mut c_void)
+    let found = crate::encoding::find_encoding(env, encoding, native_exception)?;
+    if found.is_nil() {
+        return Ok(unsafe { nat_rust_binary_encoding() });
+    }
+    Ok(found.to_bits() as *mut c_void)
 }
 
 /// # Safety
@@ -5022,9 +5019,6 @@ enum UndumpError {
 }
 
 extern "C" {
-    fn nat_rust_find_dump_encoding(
-        env: *mut c_void, name: *const u8, size: usize, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_undump_utf8_encoding() -> *mut c_void;
 }
 
@@ -5246,8 +5240,14 @@ unsafe extern "C" fn nat_rust_undump_string(
         };
         if let Some((start, size)) = parsed.encoding_name {
             let name = unsafe { crate::string_object::string_bytes_address(source).add(start) };
-            let status = unsafe { nat_rust_find_dump_encoding(env, name, size, native_exception, &mut detail) };
-            encoding = read_outcome(status, detail)? as *mut c_void;
+            let found = match crate::encoding::special_encoding(name, size) {
+                Some(found) => found.to_bits() as *mut c_void,
+                None => crate::encoding::encoding_named(name, size),
+            };
+            if found.is_null() || Value::from_bits(found as u64).is_nil() {
+                return crate::errors::raise(env, c"RuntimeError", &[crate::errors::Part::Text(b"dumped string has unknown encoding name")], native_exception);
+            }
+            encoding = found;
         } else if parsed.unicode {
             encoding = unsafe { nat_rust_undump_utf8_encoding() };
         }

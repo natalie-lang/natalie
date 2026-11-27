@@ -20,9 +20,11 @@ extern "C" uint64_t nat_llvm_float(double number) {
 
 extern "C" Rust::Status nat_rust_load_string_literal(Env *, const char *, uint64_t, const char *, int, StringObject **, std::exception_ptr *, uint64_t *) noexcept;
 
+extern "C" EncodingObject *nat_rust_encoding_named(const char *) noexcept;
+
 extern "C" Rust::Status nat_rust_create_literal_string(Env *env, const char *bytes, uint64_t size, const char *encoding_name, int status, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
-        auto encoding = EncodingObject::find_encoding_by_name(env, TM::String(encoding_name));
+        auto encoding = nat_rust_encoding_named(encoding_name);
         auto string = StringObject::create(bytes, size, encoding);
         if (status == 1)
             string->set_chilled(StringObject::Chilled::String);

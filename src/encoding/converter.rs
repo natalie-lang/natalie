@@ -56,7 +56,6 @@ pub(crate) struct ConverterState {
 extern "C" {
     fn nat_rust_encoding_object(number: usize) -> *mut c_void;
     fn nat_rust_converter_default_internal() -> *mut c_void;
-    fn nat_rust_converter_find_encoding(env: *mut c_void, value: Value, by_name: bool, ne: Ne, payload: *mut u64) -> Status;
     fn nat_rust_replace_string_contents(
         env: *mut c_void, receiver: *mut c_void, result: *mut c_void, ne: Ne, payload: *mut u64,
     ) -> Status;
@@ -128,10 +127,19 @@ fn replace_contents(env: *mut c_void, string: Value, result: Value, ne: Ne) -> R
     crate::read_outcome(status, detail).map(|_| ())
 }
 
+// An encoding the way Encoding.find looks one up, or only by name; null when
+// there is none.
 fn find_encoding(env: *mut c_void, encoding: Value, by_name: bool, ne: Ne) -> RubyResult<*mut c_void> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_converter_find_encoding(env, encoding, by_name, ne, &mut detail) };
-    Ok(crate::read_outcome(status, detail)? as *mut c_void)
+    if unsafe { crate::object::is_encoding(encoding) } {
+        return Ok(encoding.to_bits() as *mut c_void);
+    }
+    if by_name {
+        let name = crate::value::coerce_value(env, encoding, crate::value::ValueConversion::String, ne)?;
+        let name = name.to_bits() as *mut c_void;
+        return Ok(crate::encoding::encoding_named(unsafe { crate::string_object::string_bytes_address(name) }, unsafe { crate::string_object::string_length_at(name) }));
+    }
+    let found = crate::encoding::find_encoding(env, encoding, ne)?;
+    Ok(if unsafe { crate::object::is_encoding(found) } { found.to_bits() as *mut c_void } else { core::ptr::null_mut() })
 }
 
 fn symbol(name: &CStr, ne: Ne) -> RubyResult<Value> {

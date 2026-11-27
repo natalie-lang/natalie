@@ -38,64 +38,6 @@ EncodingObject *EncodingObject::compatible(const StringObject *s1, const StringO
     return nat_rust_compatible_string_encodings(s1, s2);
 }
 
-// Typically returns an EncodingObject, but can return nil.
-Value EncodingObject::find(Env *env, Value name) {
-    if (name.is_encoding())
-        return name;
-    auto string = name.to_str(env)->string().lowercase();
-    if (string == "internal") {
-        auto intenc = EncodingObject::default_internal();
-        if (!intenc) return Value::nil();
-        return intenc;
-    } else if (string == "external") {
-        return EncodingObject::default_external();
-    } else if (string == "locale") {
-        return EncodingObject::locale();
-    } else if (string == "filesystem") {
-        return EncodingObject::filesystem();
-    }
-    for (auto value : *list(env)) {
-        auto encoding = value.as_encoding();
-        for (size_t index = 0; auto name = encoding_name(encoding, index); index++) {
-            if (String(name).casecmp(string) == 0)
-                return encoding;
-        }
-    }
-    env->raise("ArgumentError", "unknown encoding name - {}", name.to_s(env)->string());
-}
-
-// Lookup an EncodingObject by its string-name, or return null.
-EncodingObject *EncodingObject::find_encoding_by_name(Env *env, String name) {
-    auto lcase_name = name.lowercase();
-    ArrayObject *list = EncodingObject::list(env);
-    for (size_t i = 0; i < list->size(); i++) {
-        EncodingObject *encoding = (*list)[i].as_encoding();
-        ArrayObject *names = encoding->names(env);
-        for (size_t n = 0; n < names->size(); n++) {
-            StringObject *name_obj = (*names)[n].as_string();
-            auto name = name_obj->string().lowercase();
-            if (name == lcase_name) {
-                return encoding;
-            }
-        }
-    }
-    return nullptr;
-}
-
-// If an EncodingObject then return it, if a StringObject,
-// return the encoding matching the string.  Sets a default if the lookup fails.
-EncodingObject *EncodingObject::find_encoding(Env *env, Value encoding) {
-    Value enc_or_nil = EncodingObject::find(env, encoding);
-    if (enc_or_nil.is_encoding())
-        return enc_or_nil.as_encoding();
-
-    auto enc = EncodingObject::find_encoding_by_name(env, String("BINARY"));
-    if (!enc)
-        env->raise("ArgumentError", "unknown encoding name - {}", encoding.to_s(env)->string());
-
-    return enc;
-}
-
 ArrayObject *EncodingObject::list(Env *) {
     auto ary = ArrayObject::create(EncodingCount);
     for (size_t number = 1; number <= EncodingCount; number++)

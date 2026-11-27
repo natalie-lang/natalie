@@ -1370,6 +1370,21 @@ unsafe extern "C" fn nat_rust_encoding_num(encoding: *const core::ffi::c_void) -
 
 // Encoding's Ruby methods, computed from ENCODING_NAMES and the encoding's
 // number. The default encodings stay in the native EncodingObject statics.
+pub(crate) use methods::{encoding_named, find as find_encoding, special_encoding};
+
+/// The encoding with this NUL-terminated name, ignoring case, or null.
+///
+/// # Safety
+///
+/// `name` must be a NUL-terminated string.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_encoding_named(name: *const core::ffi::c_char) -> *mut core::ffi::c_void {
+    extern "C" {
+        fn strlen(text: *const core::ffi::c_char) -> usize;
+    }
+    encoding_named(name.cast(), unsafe { strlen(name) })
+}
+
 mod methods {
     use super::{is_ascii_compatible, is_dummy, ENCODING_NAMES};
     use crate::{rust_method::rust_method, send_with_arguments, RubyResult, Value};
@@ -1504,34 +1519,52 @@ mod methods {
         }
     }
 
+    // The default an alias like "external" names, case-insensitively. An
+    // unset default internal is nil.
+    pub(crate) fn special_encoding(bytes: *const u8, length: usize) -> Option<Value> {
+        let specials: [(&CStr, u8); 4] =
+            [(c"internal", INTERNAL), (c"external", EXTERNAL), (c"locale", LOCALE), (c"filesystem", FILESYSTEM)];
+        let mut special = 0;
+        while let Some(&(word, kind)) = specials.get(special) {
+            if equal_ignoring_case(word, bytes, length) {
+                return Some(default(kind));
+            }
+            special = special.wrapping_add(1);
+        }
+        None
+    }
+
+    /// The encoding with this name, ignoring case, or null.
+    pub(crate) fn encoding_named(bytes: *const u8, length: usize) -> *mut c_void {
+        let mut entry = 0;
+        while let Some(&(number, names)) = ENCODING_NAMES.get(entry) {
+            let mut index = 0;
+            while let Some(candidate) = names.get(index) {
+                if equal_ignoring_case(candidate, bytes, length) {
+                    return encoding(number).to_bits() as *mut c_void;
+                }
+                index = index.wrapping_add(1);
+            }
+            entry = entry.wrapping_add(1);
+        }
+        core::ptr::null_mut()
+    }
+
     // Encoding.find(name): an Encoding, a special name ("external",
     // "internal", "locale", "filesystem"), or any name, ignoring case.
-    pub(super) fn find(env: *mut c_void, name: Value, ne: Ne) -> RubyResult<Value> {
+    pub(crate) fn find(env: *mut c_void, name: Value, ne: Ne) -> RubyResult<Value> {
         if unsafe { crate::object::is_encoding(name) } {
             return Ok(name);
         }
         let text = crate::value::coerce_value(env, name, crate::value::ValueConversion::String, ne)?;
         let pointer = text.to_bits() as *mut c_void;
         let (bytes, length) = unsafe { (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) };
-        let specials: [(&CStr, u8); 4] =
-            [(c"internal", INTERNAL), (c"external", EXTERNAL), (c"locale", LOCALE), (c"filesystem", FILESYSTEM)];
-        let mut special = 0;
-        while let Some(&(word, kind)) = specials.get(special) {
-            if equal_ignoring_case(word, bytes, length) {
-                return Ok(default(kind));
-            }
-            special = special.wrapping_add(1);
+        if let Some(found) = special_encoding(bytes, length) {
+            return Ok(found);
         }
-        let mut entry = 0;
-        while let Some(&(number, names)) = ENCODING_NAMES.get(entry) {
-            let mut index = 0;
-            while let Some(candidate) = names.get(index) {
-                if equal_ignoring_case(candidate, bytes, length) {
-                    return Ok(encoding(number));
-                }
-                index = index.wrapping_add(1);
-            }
-            entry = entry.wrapping_add(1);
+        let found = encoding_named(bytes, length);
+        if !found.is_null() {
+            return Ok(Value::from_bits(found as u64));
         }
         let message = string(c"unknown encoding name - ", ne)?;
         push(env, message, send_with_arguments(env, name, c"to_s", &[], ne)?, ne)?;

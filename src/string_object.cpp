@@ -306,13 +306,6 @@ extern "C" Rust::Status nat_rust_check_search_regexp(Env *env, const StringObjec
 
 extern "C" Rust::Status nat_rust_replace_string(Env *, StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_resolve_string_encoding(Env *env, uint64_t encoding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return reinterpret_cast<uintptr_t>(EncodingObject::find_encoding(env, nat_llvm_unpack(encoding)));
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_add_strings(Env *, const StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_append_as_bytes(Env *, StringObject *, Args *, size_t, std::exception_ptr *, uint64_t *) noexcept;
@@ -451,27 +444,6 @@ extern "C" Rust::Status nat_rust_parse_string_rational(Env *, const StringObject
 
 // Keep these tags in sync with string_object.rs.
 extern "C" Rust::Status nat_rust_undump_string(Env *, const StringObject *, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_find_dump_encoding(Env *env, const char *name, size_t size, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto key = String(name, size).lowercase();
-        EncodingObject *encoding = nullptr;
-        if (key == "external")
-            encoding = EncodingObject::default_external();
-        else if (key == "internal")
-            encoding = EncodingObject::default_internal();
-        else if (key == "locale")
-            encoding = EncodingObject::locale();
-        else if (key == "filesystem")
-            encoding = EncodingObject::filesystem();
-        else
-            encoding = EncodingObject::find_encoding_by_name(env, std::move(key));
-        if (!encoding)
-            env->raise("RuntimeError", "dumped string has unknown encoding name");
-        return reinterpret_cast<uintptr_t>(encoding);
-    },
-        native_exception, payload);
-}
 
 extern "C" Rust::Status nat_rust_unknown_pack_directive(Env *env, StringObject *directives, signed char directive, bool unpack, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status {
