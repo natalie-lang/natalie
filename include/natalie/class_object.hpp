@@ -51,7 +51,6 @@ public:
     ClassObject *subclass(Env *, String, Type);
     static ClassObject *subclass_from_value(Env *, Value, const char *);
 
-    void initialize_subclass(ClassObject *, Env *, String, Optional<Type> = {});
     void initialize_subclass_without_checks(ClassObject *, Env *, String, Optional<Type> = {});
 
     static ClassObject *bootstrap_class_class(Env *);

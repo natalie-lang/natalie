@@ -109,8 +109,6 @@ private:
 
     ArrayStorage &storage() const { return *nat_rust_array_storage_of(this); }
 
-    nat_int_t _resolve_index(nat_int_t) const;
-    Value take_end(Env *, Optional<Value>, bool front);
     Value copy_portion(uint64_t count, ArrayPortion);
     Value find_index(Env *, Optional<Value>, Block *, bool = false);
 };

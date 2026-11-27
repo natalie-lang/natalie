@@ -66,7 +66,6 @@ public:
     Integer operator-(const Integer) const;
     Integer operator*(const Integer) const;
     Integer operator/(const Integer) const;
-    Integer div_c(const Integer) const;
     Integer operator%(const Integer) const;
     Integer modulo_c(const Integer) const;
 

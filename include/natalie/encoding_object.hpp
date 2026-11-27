@@ -71,12 +71,8 @@ public:
 
     // Returns the expected number of bytes for a character starting at the given position.
     // Used by Encoding::Converter to detect read-again bytes and incomplete input.
-    int expected_byte_count(const String &string, size_t index) const;
 
     // Returns the size of one code unit in bytes (1 for byte-oriented, 2 for UTF-16, 4 for UTF-32).
-    int code_unit_size() const;
-
-    bool is_compatible_with(EncodingObject *) const;
 
     [[noreturn]] void raise_encoding_invalid_byte_sequence_error(Env *, const String &, size_t) const;
     [[noreturn]] void raise_compatibility_error(Env *, const EncodingObject *) const;

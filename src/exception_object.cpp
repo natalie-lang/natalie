@@ -108,13 +108,6 @@ extern "C" Rust::Status nat_rust_create_exception_for_raise(Env *env, Args *args
         native_exception, payload);
 }
 
-ExceptionObject *ExceptionObject::create_for_raise(Env *env, Args &&args, ExceptionObject *current_exception) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_create_exception_for_raise(env, &args, current_exception, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_exception();
-}
-
 struct ExceptionClassName {
     bool named;
     bool runtime_error;

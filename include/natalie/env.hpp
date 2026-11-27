@@ -103,7 +103,6 @@ public:
     [[noreturn]] void raise_invalid_byte_sequence_error(const EncodingObject *);
     [[noreturn]] void raise_name_error(SymbolObject *name, String);
     [[noreturn]] void raise_name_error(StringObject *name, String);
-    [[noreturn]] void raise_not_comparable_error(Value lhs, Value rhs);
 
     // Old error message style, e.g.:
     // - no implicit conversion from nil to string
@@ -172,7 +171,6 @@ public:
 
     Value last_match();
     void share_match_scope(Env *captured);
-    bool has_last_match();
     void set_last_match(Object *match);
 
     void build_vars(size_t);
@@ -182,8 +180,6 @@ public:
 
     Env *caller() { return m_references.caller; }
     void set_caller(Env *caller) { m_references.caller = caller; }
-
-    Env *non_block_env();
 
     Block *nearest_block(bool allow_null = false);
 
@@ -229,12 +225,6 @@ public:
     TM::String dbg_inspect(int indent = 0) const {
         return TM::String::format("<Env {h} outer={h}>", this, m_references.outer);
     }
-
-    Value output_file_separator();
-    Value output_record_separator();
-    Value last_line();
-    Value set_last_line(Value);
-    Value set_last_lineno(Value);
 
 private:
     friend const Rust::EnvReferences *nat_rust_env_references(const Env *) noexcept;

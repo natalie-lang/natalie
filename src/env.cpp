@@ -98,28 +98,8 @@ Value Env::global_alias(SymbolObject *new_name, SymbolObject *old_name) {
 }
 
 // Return the file separator `$,` or nil
-Value Env::output_file_separator() {
-    return global_get("$,"_s);
-}
-
 // Return the record separator `$\` or nil
-Value Env::output_record_separator() {
-    return global_get("$\\"_s);
-}
-
 // Return the last line `$_` or nil
-Value Env::last_line() {
-    return global_get("$_"_s);
-}
-
-Value Env::set_last_line(Value val) {
-    return global_set("$_"_s, val);
-}
-
-Value Env::set_last_lineno(Value val) {
-    return global_set("$."_s, val);
-}
-
 const Method *Env::current_method() {
     return nat_rust_env_current_method(this);
 }
@@ -269,19 +249,6 @@ void Env::raise_name_error(StringObject *name, String message) {
     this->raise_exception(exception);
 }
 
-void Env::raise_not_comparable_error(Value lhs, Value rhs) {
-    String lhs_class = lhs.klass()->inspect_module();
-    String rhs_inspect;
-    if (rhs.is_integer() || rhs.is_float() || rhs.is_falsey()) {
-        rhs_inspect = rhs.inspected(this);
-    } else {
-        rhs_inspect = rhs.klass()->inspect_module();
-    }
-
-    String message = String::format("comparison of {} with {} failed", lhs_class, rhs_inspect);
-    raise("ArgumentError", std::move(message));
-}
-
 void Env::raise_type_error(const Value obj, const char *expected) {
     if (obj.is_nil()) {
         auto lowercase_expected = StringObject::create(expected);
@@ -381,12 +348,6 @@ extern "C" void nat_rust_match_scope_unlock() noexcept {
     g_gc_recursive_mutex.unlock();
 }
 
-bool Env::has_last_match() {
-    bool present;
-    nat_rust_env_last_match(this, &present);
-    return present;
-}
-
 void Env::set_last_match(Object *match) {
     nat_rust_env_set_last_match(this, nat_llvm_pack(match ? Value(match) : Value::nil()));
 }
@@ -430,10 +391,6 @@ Value Env::var_set(const char *name, size_t index, bool allocate, Value val) {
         abort();
     }
     return val;
-}
-
-Env *Env::non_block_env() {
-    return nat_rust_env_non_block_frame(this);
 }
 
 void Env::visit_children(Visitor &visitor) const {

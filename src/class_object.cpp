@@ -134,11 +134,6 @@ ClassObject *ClassObject::allocate_subclass(Env *env, String name, Type object_t
     return subclass;
 }
 
-void ClassObject::initialize_subclass(ClassObject *subclass, Env *env, String name, Optional<Type> object_type) {
-    validate_superclass(env, this);
-    initialize_subclass_without_checks(subclass, env, std::move(name), object_type);
-}
-
 extern "C" Rust::Status nat_rust_initialize_subclass(ClassObject *, ClassObject *, const String *, ObjectType, bool has_type, std::exception_ptr *, uint64_t *) noexcept;
 
 void ClassObject::initialize_subclass_without_checks(ClassObject *subclass, Env *env, const String name, Optional<Type> object_type) {

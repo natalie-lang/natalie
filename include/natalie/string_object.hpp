@@ -128,7 +128,6 @@ public:
     void assert_valid_encoding(Env *) const;
     void assert_ascii_compatible_encoding(Env *) const;
     void assert_compatible_encoding_for_operation(Env *) const;
-    EncodingObject *assert_compatible_string_and_update_encoding(Env *, StringObject *);
 
     void prepend_char(Env *, char);
 
@@ -159,9 +158,7 @@ public:
     std::pair<bool, StringView> prev_char_result(size_t *) const;
     StringView prev_char(size_t *) const;
     StringView prev_char(Env *, size_t *) const;
-    std::pair<bool, StringView> peek_char_result(size_t) const;
     std::pair<bool, StringView> next_char_result(size_t *) const;
-    StringView peek_char(size_t) const;
     StringView next_char(size_t *) const;
     StringView next_char(Env *, size_t *) const;
 
@@ -238,7 +235,6 @@ public:
     bool include(const char *) const;
     bool include(Env *, nat_int_t) const;
     Value ord(Env *) const;
-    Value chomp_in_place(Env *, Optional<Value> = {});
 
     unsigned char at(size_t index) const {
         return data()->string.at(index);

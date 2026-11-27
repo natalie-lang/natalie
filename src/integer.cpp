@@ -129,13 +129,6 @@ Integer Integer::operator/(const Integer other) const {
     return quotient - correction;
 }
 
-Integer Integer::div_c(const Integer other) const {
-    if (is_bignum() || other.is_bignum())
-        return to_bigint().c_div(other.to_bigint());
-
-    return to_nat_int_t() / other.to_nat_int_t();
-}
-
 Integer Integer::operator%(const Integer other) const {
     if (is_bignum() || other.is_bignum())
         return to_bigint() % other.to_bigint();

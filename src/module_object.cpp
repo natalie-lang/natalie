@@ -192,10 +192,6 @@ void ModuleObject::include_once(Env *, ModuleObject *module) {
     splice_mixin(this, module, false);
 }
 
-void ModuleObject::prepend_once(Env *, ModuleObject *module) {
-    splice_mixin(this, module, true);
-}
-
 Optional<Value> ModuleObject::const_get(SymbolObject *name) const {
     auto constant = get_own_constant(name);
     if (!constant)
@@ -206,14 +202,6 @@ Optional<Value> ModuleObject::const_get(SymbolObject *name) const {
 Constant *ModuleObject::get_own_constant(SymbolObject *name) const {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     return nat_rust_const_table_get(module_data()->constants, name);
-}
-
-Constant *ModuleObject::get_constant(SymbolObject *name, ModuleObject **found_in_module) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    auto constant = nat_rust_const_table_get(constants_table(), name);
-    if (found_in_module && constant)
-        *found_in_module = defined_class();
-    return constant;
 }
 
 extern "C" Rust::Status nat_rust_intern_constant_component(Env *env, uint64_t name, const char *path, size_t remaining, size_t length, bool is_symbol, EncodingObject *encoding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -317,13 +305,6 @@ extern "C" ModuleObject *nat_rust_constant_owner(ModuleObject *module) noexcept 
     return module->defined_class();
 }
 
-Constant *ModuleObject::find_constant_in_class_hierarchy(SymbolObject *name, bool include_object, ModuleObject **found_in_module) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    auto object_boundary = include_object ? nullptr : GlobalEnv::the()->Object();
-    auto basic_object_boundary = include_object ? nullptr : GlobalEnv::the()->BasicObject();
-    return nat_rust_find_in_constant_hierarchy(this, name, object_boundary, basic_object_boundary, found_in_module);
-}
-
 extern "C" StringObject *nat_rust_find_autoload(ModuleObject *, SymbolObject *, bool inherit) noexcept;
 
 extern "C" Rust::Status nat_rust_probe_autoload_locked(uint64_t owner, SymbolObject *name, bool inherit, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -336,15 +317,6 @@ extern "C" Rust::Status nat_rust_probe_autoload_locked(uint64_t owner, SymbolObj
 }
 
 extern "C" Rust::Status nat_rust_query_autoload(Env *, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
-
-Optional<Value> ModuleObject::handle_missing_constant(Env *env, Value name, ConstLookupFailureMode failure_mode) {
-    Optional<Value> result;
-    std::exception_ptr native_exception;
-    uint64_t payload = NIL_VALUE;
-    auto status = handle_missing_constant_checked(env, name, failure_mode, &result, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    return result;
-}
 
 Rust::Status ModuleObject::handle_missing_constant_checked(Env *env, Value name, ConstLookupFailureMode failure_mode, Optional<Value> *result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
@@ -501,13 +473,6 @@ extern "C" Rust::Status nat_rust_read_aliased_method(Env *env, uint64_t owner, S
 }
 
 extern "C" Rust::Status nat_rust_make_method_alias(Env *, uint64_t owner, SymbolObject *, SymbolObject *, std::exception_ptr *, uint64_t *) noexcept;
-
-void ModuleObject::make_method_alias(Env *env, SymbolObject *new_name, SymbolObject *old_name) {
-    std::exception_ptr native_exception;
-    uint64_t payload = NIL_VALUE;
-    auto status = nat_rust_make_method_alias(env, nat_llvm_pack(this), new_name, old_name, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-}
 
 void ModuleObject::method_alias(Env *env, SymbolObject *new_name, SymbolObject *old_name) {
     Object::method_alias(env, this, new_name, old_name);
@@ -779,17 +744,6 @@ struct MethodList {
 
 extern "C" const Rust::MethodTable *nat_rust_methods_table(const ModuleObject *module) noexcept {
     return module->methods_table();
-}
-
-ArrayObject *ModuleObject::snapshot_method_names(uint32_t visibility_mask) const {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    const ModuleObject *volatile owner = this;
-    auto *result = ArrayObject::create();
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_snapshot_method_names(owner->methods_table(), visibility_mask, result, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    return result;
 }
 
 extern "C" Rust::Status nat_rust_reflected_method_visibility(MethodList *list, SymbolObject *name, uint8_t *visibility, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -1087,10 +1041,6 @@ Value ModuleObject::private_method(Env *env, Args &&args) {
 
 Value ModuleObject::protected_method(Env *env, Args &&args) {
     return change_method_visibility(env, args, MethodVisibility::Protected, false);
-}
-
-Value ModuleObject::public_method(Env *env, Args &&args) {
-    return change_method_visibility(env, args, MethodVisibility::Public, false);
 }
 
 Value ModuleObject::private_class_method(Env *env, Args &&args) {

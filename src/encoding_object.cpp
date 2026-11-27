@@ -176,10 +176,6 @@ bool EncodingObject::is_single_byte_encoding() const {
     return nat_rust_encoding_property(static_cast<size_t>(num()), EncodingProperty::SingleByte);
 }
 
-int EncodingObject::code_unit_size() const {
-    return static_cast<int>(nat_rust_encoding_property(static_cast<size_t>(num()), EncodingProperty::CodeUnitSize));
-}
-
 bool EncodingObject::valid_codepoint(nat_int_t codepoint) const {
     return nat_rust_encoding_codepoint(static_cast<size_t>(num()), CodepointOperation::Valid, codepoint);
 }
@@ -257,16 +253,6 @@ nat_int_t EncodingObject::decode_codepoint(StringView &str) const {
 
 bool EncodingObject::is_char_boundary(const String &string, size_t byte_offset) const {
     return nat_rust_encoding_is_char_boundary(static_cast<size_t>(num()), string.c_str(), string.size(), byte_offset);
-}
-
-int EncodingObject::expected_byte_count(const String &string, size_t index) const {
-    return nat_rust_encoding_expected_byte_count(static_cast<size_t>(num()), string.c_str(), string.size(), index);
-}
-
-bool EncodingObject::is_compatible_with(EncodingObject *other_encoding) const {
-    if (other_encoding == this) return true;
-
-    return is_ascii_compatible() && other_encoding->is_ascii_compatible();
 }
 
 // Keep in sync with the default kinds in src/encoding.rs.

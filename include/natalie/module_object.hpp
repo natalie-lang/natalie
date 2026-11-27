@@ -69,19 +69,14 @@ public:
     void include_once(Env *, ModuleObject *);
 
     Value prepend(Env *, Args &&args);
-    void prepend_once(Env *, ModuleObject *);
 
     Rust::Status register_autoload_checked(Env *, SymbolObject *, Block *, StringObject *, std::exception_ptr *, uint64_t *) noexcept;
 
-    Optional<Value> handle_missing_constant(Env *, Value, ConstLookupFailureMode);
     Rust::Status handle_missing_constant_checked(Env *, Value, ConstLookupFailureMode, Optional<Value> *, std::exception_ptr *, uint64_t *) noexcept;
-
-    Constant *get_constant(SymbolObject *, ModuleObject **found_in_module);
 
     // An IClassObject forwards these to its wrapped module. For all other
     // modules they return the module's own storage.
     const Rust::MethodTable *methods_table() const;
-    ArrayObject *snapshot_method_names(uint32_t visibility_mask) const;
     Rust::Constants *&constants_table();
     const Rust::Constants *constants_table() const;
     Rust::ClassVariables *&class_vars_table();
@@ -93,7 +88,6 @@ public:
     ModuleObject *defined_class();
 
     bool is_iclass() const;
-    Constant *find_constant_in_class_hierarchy(SymbolObject *, bool include_object, ModuleObject **);
 
     Optional<Value> const_get(SymbolObject *) const;
     Value const_get(Env *, Value, Optional<Value> = {});
@@ -104,7 +98,6 @@ public:
 
     void remove_const(SymbolObject *);
 
-    void make_method_alias(Env *, SymbolObject *, SymbolObject *);
     void method_alias(Env *, SymbolObject *, SymbolObject *);
 
     void prepare_body_env(Env *caller, Env &body_env);
@@ -160,7 +153,6 @@ public:
 
     Value private_method(Env *, Args &&);
     Value protected_method(Env *, Args &&);
-    Value public_method(Env *, Args &&);
     Value private_class_method(Env *, Args &&);
     Value public_class_method(Env *, Args &&);
     void set_method_visibility(Env *, SymbolObject *, MethodVisibility);

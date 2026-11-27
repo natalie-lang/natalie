@@ -122,10 +122,6 @@ Value Rust::dispatch_send(Env *env, Value receiver, SymbolObject *name, Args &&a
     return nat_llvm_unpack(unwrap(status, payload, native_exception));
 }
 
-Value Value::immediate_send(Env *env, SymbolObject *name, Args &&args, Block *block, MethodVisibility visibility, Rust::CheckedExit *exit) {
-    return Rust::dispatch_send(env, *this, name, std::move(args), block, visibility, nullptr, exit);
-}
-
 // Keep these tags in sync with BuiltinClass in src/object.rs.
 enum class BuiltinClass : uint32_t {
     Integer,
@@ -243,12 +239,6 @@ Integer Value::integer() const {
     return Integer(reinterpret_cast<BigInt *>(m_value));
 }
 
-Integer Value::integer_or_raise(Env *env) const {
-    if (!is_integer())
-        env->raise_type_error(*this, "Integer");
-    return integer();
-}
-
 static_assert(static_cast<int>(ObjectType::Integer) == 19 && static_cast<int>(ObjectType::Nil) == 25);
 static_assert(static_cast<int>(ObjectType::False) == 13 && static_cast<int>(ObjectType::True) == 39);
 
@@ -346,18 +336,14 @@ extern "C" Rust::Status nat_rust_value_send(Env *env, uint64_t receiver, SymbolO
         native_exception, payload);
 }
 
-bool Value::is_fiber() const { return type() == ObjectType::Fiber; }
 bool Value::is_enumerator_arithmetic_sequence() const { return type() == ObjectType::EnumeratorArithmeticSequence; }
 bool Value::is_array() const { return type() == ObjectType::Array; }
-bool Value::is_binding() const { return type() == ObjectType::Binding; }
 bool Value::is_method() const { return type() == ObjectType::Method; }
 bool Value::is_module() const {
     auto kind = type();
     return kind == ObjectType::Module || kind == ObjectType::Class;
 }
 bool Value::is_class() const { return type() == ObjectType::Class; }
-bool Value::is_complex() const { return type() == ObjectType::Complex; }
-bool Value::is_dir() const { return type() == ObjectType::Dir; }
 bool Value::is_encoding() const { return type() == ObjectType::Encoding; }
 bool Value::is_exception() const { return type() == ObjectType::Exception; }
 bool Value::is_float() const { return type() == ObjectType::Float; }
@@ -366,29 +352,15 @@ bool Value::is_io() const {
     auto kind = type();
     return kind == ObjectType::Io || kind == ObjectType::File;
 }
-bool Value::is_file() const { return type() == ObjectType::File; }
-bool Value::is_file_stat() const { return type() == ObjectType::FileStat; }
-bool Value::is_match_data() const { return type() == ObjectType::MatchData; }
 bool Value::is_proc() const { return type() == ObjectType::Proc; }
-bool Value::is_random() const { return type() == ObjectType::Random; }
 bool Value::is_range() const { return type() == ObjectType::Range; }
-bool Value::is_rational() const { return type() == ObjectType::Rational; }
 bool Value::is_regexp() const { return type() == ObjectType::Regexp; }
 bool Value::is_symbol() const { return type() == ObjectType::Symbol; }
 bool Value::is_string() const { return type() == ObjectType::String; }
 bool Value::is_thread() const { return type() == ObjectType::Thread; }
-bool Value::is_thread_backtrace_location() const { return type() == ObjectType::ThreadBacktraceLocation; }
-bool Value::is_thread_group() const { return type() == ObjectType::ThreadGroup; }
-bool Value::is_thread_mutex() const { return type() == ObjectType::ThreadMutex; }
-bool Value::is_time() const { return type() == ObjectType::Time; }
 bool Value::is_unbound_method() const { return type() == ObjectType::UnboundMethod; }
-bool Value::is_void_p() const { return type() == ObjectType::VoidP; }
-
 bool Value::is_truthy() const { return !is_falsey(); }
 bool Value::is_falsey() const { return is_false() || is_nil(); }
-bool Value::is_numeric() const { return is_integer() || is_float(); }
-bool Value::is_boolean() const { return is_true() || is_false(); }
-
 ArrayObject *Value::as_array() const {
     assert(is_array());
     return reinterpret_cast<ArrayObject *>(m_value);
@@ -412,11 +384,6 @@ EncodingObject *Value::as_encoding() const {
 ExceptionObject *Value::as_exception() const {
     assert(is_exception());
     return reinterpret_cast<ExceptionObject *>(m_value);
-}
-
-FiberObject *Value::as_fiber() const {
-    assert(is_fiber());
-    return reinterpret_cast<FiberObject *>(m_value);
 }
 
 HashObject *Value::as_hash() const {
@@ -471,12 +438,6 @@ ClassObject *Value::as_class_or_raise(Env *env) const {
     return reinterpret_cast<ClassObject *>(m_value);
 }
 
-EncodingObject *Value::as_encoding_or_raise(Env *env) const {
-    if (!is_encoding())
-        env->raise("TypeError", "{} can't be coerced into Encoding", klass()->inspect_module());
-    return reinterpret_cast<EncodingObject *>(m_value);
-}
-
 ExceptionObject *Value::as_exception_or_raise(Env *env) const {
     if (!is_exception())
         env->raise("TypeError", "{} can't be coerced into Exception", klass()->inspect_module());
@@ -487,12 +448,6 @@ HashObject *Value::as_hash_or_raise(Env *env) const {
     if (!is_hash())
         env->raise("TypeError", "{} can't be coerced into Hash", klass()->inspect_module());
     return reinterpret_cast<HashObject *>(m_value);
-}
-
-ModuleObject *Value::as_module_or_raise(Env *env) const {
-    if (!is_module())
-        env->raise("TypeError", "{} can't be coerced into Module", klass()->inspect_module());
-    return reinterpret_cast<ModuleObject *>(m_value);
 }
 
 StringObject *Value::as_string_or_raise(Env *env) const {

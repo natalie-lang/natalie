@@ -88,13 +88,6 @@ void ArrayStorage::concat_slice(const ArrayStorage &other, size_t start, size_t 
     nat_rust_array_storage_append(this, &other, start, count);
 }
 
-static uint64_t array_count(Env *env, Value value, const char *negative_error) {
-    auto count = IntegerMethods::convert_to_nat_int_t(env, value);
-    if (count < 0)
-        env->raise("ArgumentError", negative_error);
-    return static_cast<uint64_t>(count);
-}
-
 static void append_array(Env *env, ArrayObject *target, ArrayObject *source) {
     auto *volatile source_owner = source;
     std::unique_lock<std::recursive_mutex> lock(g_gc_recursive_mutex);
@@ -160,24 +153,6 @@ Value ArrayObject::shift() {
     return take_array_at(nullptr, this, storage(), 0);
 }
 
-Value ArrayObject::take_end(Env *env, Optional<Value> count, bool front) {
-    assert_not_frozen(env);
-    if (!count)
-        return take_array_at(env, this, storage(), front ? 0 : -1);
-
-    auto requested = array_count(env, count.value(), "negative array size");
-
-    std::unique_lock<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    auto *result = ArrayObject::create();
-    // MRI rechecks freezing after coercion for a nonempty shift only.
-    if (!nat_rust_array_storage_take_end(&storage(), &result->storage(), requested, front, front && is_frozen())) {
-        lock.unlock();
-        assert_not_frozen(env);
-        NAT_UNREACHABLE();
-    }
-    return result;
-}
-
 extern "C" Rust::Status nat_rust_array_slice(Env *, uint64_t, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
 Value ArrayObject::ref(Env *env, Value index, Optional<Value> length) {
@@ -225,10 +200,6 @@ enum class ArraySliceResult : uint8_t {
 };
 
 extern "C" ArraySliceResult nat_rust_array_slice_bounds(size_t, int64_t, int64_t, ArraySliceEnd, bool remove, ArraySliceBounds *) noexcept;
-
-nat_int_t ArrayObject::_resolve_index(nat_int_t index) const {
-    return nat_rust_array_resolve_index(size(), index);
-}
 
 // Keep this descriptor on the native stack so the collector sees the
 // owning cell as well as the pointer Rust uses to access the buffer.

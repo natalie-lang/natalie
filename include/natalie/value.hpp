@@ -86,8 +86,6 @@ public:
         return send(env, name, Args(args), block);
     }
 
-    Value immediate_send(Env *env, SymbolObject *name, Args &&args, Block *block, MethodVisibility visibility, Rust::CheckedExit * = nullptr);
-
     ClassObject *klass() const;
 
     bool can_have_singleton_class() const { return !is_integer() && !is_float() && !is_symbol(); }
@@ -105,7 +103,6 @@ public:
     StringObject *to_str2(Env *env);
 
     Integer integer() const;
-    Integer integer_or_raise(Env *) const;
 
     ObjectType type() const;
 
@@ -130,48 +127,31 @@ public:
     bool is_a(Env *, Value) const;
     bool respond_to(Env *, SymbolObject *, bool include_all = true);
 
-    bool is_fiber() const;
     bool is_enumerator_arithmetic_sequence() const;
     bool is_array() const;
-    bool is_binding() const;
     bool is_method() const;
     bool is_module() const;
     bool is_class() const;
-    bool is_complex() const;
-    bool is_dir() const;
     bool is_encoding() const;
     bool is_exception() const;
     bool is_float() const;
     bool is_hash() const;
     bool is_io() const;
-    bool is_file() const;
-    bool is_file_stat() const;
-    bool is_match_data() const;
     bool is_proc() const;
-    bool is_random() const;
     bool is_range() const;
-    bool is_rational() const;
     bool is_regexp() const;
     bool is_symbol() const;
     bool is_string() const;
     bool is_thread() const;
-    bool is_thread_backtrace_location() const;
-    bool is_thread_group() const;
-    bool is_thread_mutex() const;
-    bool is_time() const;
     bool is_unbound_method() const;
-    bool is_void_p() const;
 
     bool is_truthy() const;
     bool is_falsey() const;
-    bool is_numeric() const;
-    bool is_boolean() const;
 
     ArrayObject *as_array() const;
     ClassObject *as_class() const;
     EncodingObject *as_encoding() const;
     ExceptionObject *as_exception() const;
-    FiberObject *as_fiber() const;
     HashObject *as_hash() const;
     ModuleObject *as_module() const;
     Value range_begin() const;
@@ -183,10 +163,8 @@ public:
 
     ArrayObject *as_array_or_raise(Env *) const;
     ClassObject *as_class_or_raise(Env *) const;
-    EncodingObject *as_encoding_or_raise(Env *) const;
     ExceptionObject *as_exception_or_raise(Env *) const;
     HashObject *as_hash_or_raise(Env *) const;
-    ModuleObject *as_module_or_raise(Env *) const;
     StringObject *as_string_or_raise(Env *) const;
 
     ArrayObject *to_ary(Env *env);
