@@ -31,13 +31,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_create_exception_for_raise(
-        env: *mut c_void,
-        args: *mut c_void,
-        current: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
 }
 
 /// # Safety
@@ -1695,4 +1688,47 @@ unsafe fn tap_missing_block(env: *mut c_void, native_exception: *mut c_void, pay
 
 unsafe extern "C" fn infinite_size_block(_: *mut c_void, _: Value, _: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
     unsafe { crate::write_value_outcome(crate::float_object::box_float(f64::INFINITY, native_exception), payload) }
+}
+
+// The exception for Kernel#raise: takes cause: out of the keywords, checks
+// the remaining argument count, and builds the exception from the rest.
+/// # Safety
+///
+/// `args` must be a live C++ Args and the outcome slots writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_create_exception_for_raise(env: *mut c_void, args: *mut c_void, current: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let mut start = 0;
+    let mut has_keywords = false;
+    let length = unsafe { crate::args::nat_rust_argument_window(args, &mut start, &mut has_keywords) };
+    let mut count = length;
+    let mut kwargs = Value::NIL;
+    if has_keywords && length > 0 {
+        let last = unsafe { crate::args::nat_rust_argument_value(args, length.wrapping_sub(1)) };
+        if unsafe { crate::object::nat_rust_value_type(last) } == crate::object::HASH {
+            kwargs = last;
+            count = length.wrapping_sub(1);
+        }
+    }
+    let outcome = (|| {
+        let mut cause = Value::NIL;
+        let mut has_cause = false;
+        if !kwargs.is_nil() {
+            let key = crate::value::intern_method_name(c"cause", native_exception)?;
+            if let Some(value) = unsafe { crate::hash_object::lookup(env, kwargs.to_bits() as *mut c_void, key, native_exception) }? {
+                cause = value;
+                has_cause = true;
+                send_with_arguments(env, kwargs, c"delete", &[key], native_exception)?;
+            }
+        }
+        let mut detail = 0;
+        let status = unsafe { crate::args::nat_rust_check_argc(env, count, 0, 3, core::ptr::null(), 0, native_exception, &mut detail) };
+        read_outcome(status, detail)?;
+        let empty = kwargs.is_nil() || send_with_arguments(env, kwargs, c"empty?", &[], native_exception)?.is_truthy();
+        let keywords = if empty { core::ptr::null_mut() } else { kwargs.to_bits() as *mut c_void };
+        let status = unsafe {
+            crate::exception_object::nat_rust_exception_for_raise(env, args, count, keywords, cause, has_cause, current, native_exception, &mut detail)
+        };
+        read_outcome(status, detail)
+    })();
+    unsafe { crate::write_outcome(outcome, payload) }
 }

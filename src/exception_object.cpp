@@ -34,26 +34,6 @@ ExceptionObject *ExceptionObject::create(ClassObject *klass, Value message) {
     return reinterpret_cast<ExceptionObject *>(Rust::unwrap(status, payload, native_exception));
 }
 
-extern "C" Rust::Status nat_rust_exception_for_raise(Env *, const Args *, size_t, HashObject *, uint64_t cause, bool has_cause, ExceptionObject *, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_create_exception_for_raise(Env *env, Args *args, ExceptionObject *current_exception, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        auto *kwargs = args->pop_keyword_hash();
-        auto cause = kwargs ? kwargs->remove(env, "cause"_s) : Optional<Value>();
-        args->ensure_argc_between(env, 0, 3);
-        if (kwargs && kwargs->is_empty())
-            kwargs = nullptr;
-
-        // The cause has been removed from the argument hash. Keep it visible
-        // while exception conversion or initialization calls back into Ruby.
-        uint64_t volatile cause_owner = nat_llvm_pack(cause.value_or(Value::nil()));
-        auto status = nat_rust_exception_for_raise(env, args, args->size(), kwargs, cause_owner, cause.has_value(), current_exception, native_exception, payload);
-        static_cast<void>(cause_owner);
-        return status;
-    },
-        native_exception, payload);
-}
-
 // Operation 0 is ExceptionMessage::ToS in exception_object.rs.
 extern "C" Rust::Status nat_rust_exception_message(Env *, uint64_t, uint8_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
