@@ -97,11 +97,13 @@ subsystems move.
    `Kernel#catch` runs its block in one.
 
    Rust owns the layout of these object families, and they have no C++
-   class: Float, Regexp, IO, File, Exception, Encoding, Symbol, Hash, Array, String, Complex, Rational, Range,
-   Enumerator::ArithmeticSequence, Proc, native data (VoidP), Method,
-   UnboundMethod, MatchData, IO::Buffer, Encoding::Converter, Binding,
-   File::Stat, Random, Time, Dir, ThreadGroup, Thread::Mutex, and
-   Thread::Backtrace::Location. For each one:
+   class: Float, Regexp, IO, File, Exception, Encoding, Symbol, Hash, Array,
+   String, Complex, Rational, Range, Enumerator::ArithmeticSequence, Proc,
+   native data (VoidP), Method, UnboundMethod, MatchData, IO::Buffer,
+   Encoding::Converter, Binding, File::Stat, Random, Time, Dir, ThreadGroup,
+   Thread::Mutex, and Thread::Backtrace::Location. Plain objects (Object,
+   and the Enumerator cells that are plain objects) come from
+   `nat_rust_allocate_zeroed_object` too. For each family:
    - Rust allocates it with `object::allocate_object` (which calls
      `Heap::allocate` and initializes the header) and writes its payload
      after the 48-byte header.
@@ -137,6 +139,12 @@ subsystems move.
    for IClasses. `ModuleObject::create`/`ClassObject::create` fill it in, and
    `~ModuleObject` and the `visit_children` methods still run through
    cell_dispatch.cpp.
+
+   Only Fiber and Thread still have C++ fields. With the layouts in Rust,
+   most remaining C++ bridges for these families can move: Rust reads the
+   payload directly (`ArrayHandle::from_value`, `table_handle` for hashes)
+   instead of asking C++. Array's bridges have moved this way, apart from
+   the few that build `Block`s or format with C++ helpers.
 
 5. **Finish the runtime and its platform services.** Port the remaining
    object families and builtins, then remove their C++ adapters. Move thread
