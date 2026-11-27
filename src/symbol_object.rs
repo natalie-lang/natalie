@@ -422,6 +422,15 @@ unsafe extern "C" fn nat_rust_symbol_name(
     unsafe { write_value_outcome(outcome, payload) }
 }
 
+/// Symbol#name: the symbol's frozen, cached name String.
+pub(crate) fn symbol_name(symbol: *const c_void, native_exception: *mut c_void) -> RubyResult<Value> {
+    let _lock = crate::gc::GcLock::new();
+    let cache = unsafe { &raw mut (*symbol_data(symbol)).name_cache };
+    let mut detail = 0;
+    let status = unsafe { nat_rust_symbol_name(symbol, cache, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
 /// # Safety
 ///
 /// The environment and symbol must be live and both outcome slots writable.
@@ -522,11 +531,6 @@ enum SymbolMatch {
     Predicate,
 }
 
-extern "C" {
-    fn nat_rust_get_symbol_name(
-        env: *mut c_void, symbol: *const c_void, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-}
 
 /// # Safety
 ///
@@ -538,15 +542,13 @@ unsafe fn nat_rust_match_symbol(
     block: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
-        let mut detail = 0;
         let pattern = if matches!(operation, SymbolMatch::Index) {
             argument
         } else {
             string_match_pattern(env, argument, false, native_exception)?
         };
 
-        let status = unsafe { nat_rust_get_symbol_name(env, symbol, native_exception, &mut detail) };
-        let subject = read_value_outcome(status, detail)?;
+        let subject = symbol_name(symbol, native_exception)?;
         let position = supplied.then_some(position);
         match operation {
             SymbolMatch::Match => dispatch_regexp_match(env, pattern, subject, position, block, native_exception),
@@ -569,9 +571,7 @@ unsafe fn nat_rust_slice_symbol(
     native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     let result = (|| {
-        let mut detail = 0;
-        let status = unsafe { nat_rust_get_symbol_name(env, symbol, native_exception, &mut detail) };
-        let name = read_value_outcome(status, detail)?;
+        let name = symbol_name(symbol, native_exception)?;
         slice_string(env, name.to_bits() as *mut c_void, index, supplied.then_some(count), false, native_exception)
     })();
     unsafe { write_value_outcome(result, payload) }

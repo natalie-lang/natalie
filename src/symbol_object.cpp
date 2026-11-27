@@ -82,10 +82,6 @@ Value SymbolObject::to_proc(Env *) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-extern "C" Rust::Status nat_rust_get_symbol_name(Env *env, const SymbolObject *symbol, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] { return nat_llvm_pack(symbol->name(env)); }, native_exception, payload);
-}
-
 Value SymbolObject::name(Env *) const {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     std::exception_ptr native_exception;
