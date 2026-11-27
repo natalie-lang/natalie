@@ -6253,7 +6253,7 @@ pub(crate) unsafe fn encoding_number(encoding: *const core::ffi::c_void) -> usiz
 
 // A String is an object header followed by this data. Rust lays the object
 // out itself; string_object.hpp mirrors it for the C++ handle class. The
-// bytes are a TM::String, which C++ allocates and frees.
+// bytes are a TM::String, whose buffer comes from malloc.
 #[repr(C)]
 struct StringData {
     bytes: *mut u8,
@@ -6305,9 +6305,9 @@ pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, 
 
 pub(crate) unsafe fn drop_payload(object: *mut c_void) {
     extern "C" {
-        fn nat_rust_free_string_bytes(bytes: *mut c_void);
+        fn free(pointer: *mut c_void);
     }
-    unsafe { nat_rust_free_string_bytes(nat_rust_string_data(object)) };
+    unsafe { free((*nat_rust_string_data(object).cast::<StringData>()).bytes.cast()) };
 }
 
 pub(crate) unsafe fn string_encoding_index(string: *mut c_void) -> usize {

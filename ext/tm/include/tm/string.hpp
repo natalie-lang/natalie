@@ -4,9 +4,11 @@
 #include <assert.h>
 #include <ctype.h>
 #include <limits.h>
+#include <new>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <typeinfo>
 
@@ -241,10 +243,10 @@ public:
     }
 
     /**
-     * Constructs a new String by taking ownership of a given buffer.
+     * Constructs a new String by taking ownership of a buffer from malloc.
      *
      * ```
-     * auto buf = new char[12];
+     * auto buf = static_cast<char *>(malloc(12));
      * strncpy(buf, "hello world", 12);
      * auto str = String(std::move(buf), 11);
      * assert_eq(11, str.size());
@@ -307,7 +309,7 @@ public:
     }
 
     ~String() {
-        delete[] m_str;
+        free(m_str);
     }
 
     /**
@@ -341,7 +343,7 @@ public:
         if (m_str == other.m_str)
             m_length = other.m_length;
         else {
-            delete[] m_str;
+            free(m_str);
 
             m_str = other.m_str;
             m_length = other.m_length;
@@ -659,8 +661,8 @@ public:
             m_length = length;
             return;
         }
-        delete[] m_str;
-        m_str = new char[length + 1];
+        free(m_str);
+        m_str = allocate(length + 1);
         memcpy(m_str, str, sizeof(char) * length);
         m_str[length] = 0;
         m_length = length;
@@ -1375,7 +1377,7 @@ public:
     void truncate(const size_t length) {
         assert(length <= m_length);
         if (length == 0) {
-            delete[] m_str;
+            free(m_str);
             m_str = nullptr;
             m_length = 0;
             m_capacity = 0;
@@ -1929,15 +1931,24 @@ public:
     }
 
 protected:
+    // The bytes come from malloc so that code outside C++ (the Rust runtime)
+    // can own and free a String's buffer.
+    static char *allocate(size_t size) {
+        auto bytes = static_cast<char *>(malloc(size));
+        if (!bytes)
+            throw std::bad_alloc {};
+        return bytes;
+    }
+
     void grow(const size_t new_capacity) {
         assert(new_capacity >= m_length);
         auto old_str = m_str;
-        m_str = new char[new_capacity + 1];
+        m_str = allocate(new_capacity + 1);
         if (old_str)
             memcpy(m_str, old_str, sizeof(char) * (m_capacity + 1));
         else
             m_str[0] = '\0';
-        delete[] old_str;
+        free(old_str);
         m_capacity = new_capacity;
     }
 

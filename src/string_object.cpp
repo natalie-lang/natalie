@@ -17,10 +17,6 @@ extern "C" void nat_rust_copy_object_header(void *, const void *) noexcept;
 
 static_assert(sizeof(StringObject::Chilled) == 4 && sizeof(StringObject::Validity) == 4);
 
-extern "C" void nat_rust_free_string_bytes(void *string) noexcept {
-    static_cast<String *>(string)->~String();
-}
-
 StringObject *StringObject::allocate(ClassObject *klass, EncodingObject *encoding) {
     assert(encoding);
     std::exception_ptr native_exception;

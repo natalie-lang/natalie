@@ -129,8 +129,8 @@ subsystems move.
    through `data()`. `ArrayObject` works the same way over the
    `ArrayStorage` that follows the header (`storage()`), and `StringObject`
    over `StringObject::Data` (a TM::String plus encoding, chilled state, and
-   validity). C++ still allocates and frees the TM::String bytes; Rust's
-   drop calls `nat_rust_free_string_bytes`.
+   validity). TM::String allocates its buffer with `malloc`, so Rust can own
+   it: dropping a String frees the bytes from Rust.
 
    Modules, classes, and IClasses have no C++ fields either, but C++ still
    initializes and destroys their payloads. Rust allocates them with a
