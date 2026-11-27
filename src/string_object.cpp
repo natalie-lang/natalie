@@ -225,14 +225,6 @@ extern "C" Rust::Status nat_rust_check_string_encoding(Env *env, StringObject *s
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_collect_array_element(uint64_t array, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        nat_llvm_unpack(array).as_array()->push(nat_llvm_unpack(value));
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
 // Keep these tags in sync with string_object.rs.
 enum class StringAlignment : uint8_t {
     Left,
@@ -256,14 +248,6 @@ extern "C" Rust::Status nat_rust_pad_string(Env *, const StringObject *, uint64_
 
 extern "C" Rust::Status nat_rust_remove_string_end(Env *, StringObject *, uint64_t, bool, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_chomp_separator(Env *env, uint64_t argument, bool supplied, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto separator = supplied ? nat_llvm_unpack(argument) : env->global_get("$/"_s);
-        return nat_llvm_pack(separator.is_nil() ? Value::nil() : Value(separator.to_str(env)));
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_validate_string_affix(Env *env, StringObject *string, StringObject *affix, bool require_valid, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         string->assert_compatible_string(env, affix);
@@ -284,14 +268,6 @@ Value StringObject::to_sym(Env *env) const {
 
 extern "C" Rust::Status nat_rust_translate_string(Env *, const StringObject *, uint64_t, uint64_t, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_append_translated_codepoint(StringObject *output, uint64_t codepoint, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        output->append(output->encoding()->encode_codepoint(codepoint));
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_quote_string(Env *, const StringObject *, bool, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" EncodingObject *nat_rust_inspect_encoding() noexcept {
@@ -309,28 +285,7 @@ extern "C" EncodingObject *nat_rust_binary_encoding() noexcept {
 
 extern "C" const char *nat_rust_encoding_name_at(size_t, size_t) noexcept;
 
-extern "C" const char *nat_rust_quote_encoding_name(const EncodingObject *encoding, size_t *length) noexcept {
-    auto name = nat_rust_encoding_name_at(static_cast<size_t>(encoding->num()), 0);
-    *length = strlen(name);
-    return name;
-}
-
 // Keep these bits in sync with string_object.rs.
-extern "C" uint8_t nat_rust_quote_encoding_flags(const EncodingObject *encoding) noexcept {
-    uint8_t flags = (encoding->is_ascii_compatible() ? 1 : 0) | (encoding->is_dummy() ? 2 : 0);
-    switch (encoding->num()) {
-    case Encoding::UTF_8:
-        return flags | 4 | 8;
-    case Encoding::UTF_16BE:
-    case Encoding::UTF_16LE:
-    case Encoding::UTF_32BE:
-    case Encoding::UTF_32LE:
-        return flags | 4;
-    default:
-        return flags;
-    }
-}
-
 extern "C" bool nat_rust_quote_printable(const EncodingObject *encoding, uint32_t codepoint) noexcept {
     const auto onig_encoding = ruby_encoding_to_onig_encoding(encoding);
     return ONIGENC_IS_CODE_PRINT(onig_encoding, codepoint);

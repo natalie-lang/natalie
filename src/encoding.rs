@@ -630,7 +630,7 @@ pub(crate) fn is_ascii_compatible(encoding: usize) -> bool {
     }
 }
 
-fn is_dummy(encoding: usize) -> bool {
+pub(crate) fn is_dummy(encoding: usize) -> bool {
     matches!(family(encoding), Family::Marked { .. } | Family::Dummy) || encoding == IBM037
 }
 
@@ -941,6 +941,11 @@ extern "C" {
 }
 
 const US_ASCII: usize = 2;
+pub(crate) const UTF_8: usize = 3;
+pub(crate) const UTF_32LE: usize = 4;
+pub(crate) const UTF_32BE: usize = 5;
+pub(crate) const UTF_16LE: usize = 6;
+pub(crate) const UTF_16BE: usize = 7;
 
 fn encoding_number(encoding: *mut core::ffi::c_void) -> usize {
     unsafe { crate::string_object::encoding_number(encoding) }
@@ -1253,7 +1258,7 @@ const ENCODING_TYPE: core::ffi::c_int = 7;
 
 /// The name of an encoding at `index`, or null past its last name.
 #[no_mangle]
-extern "C" fn nat_rust_encoding_name_at(number: usize, index: usize) -> *const core::ffi::c_char {
+pub(crate) extern "C" fn nat_rust_encoding_name_at(number: usize, index: usize) -> *const core::ffi::c_char {
     let mut entry: usize = 0;
     while let Some(&(candidate, names)) = ENCODING_NAMES.get(entry) {
         if candidate == number {

@@ -1599,6 +1599,18 @@ pub(crate) unsafe extern "C" fn nat_rust_array_bsearch(
     unsafe { write_value_outcome(result, payload) }
 }
 
+/// Pushes a value onto an Array.
+///
+/// # Safety
+///
+/// `array` must be a live Array and the outcome slots writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_collect_array_element(array: Value, value: Value, _: *mut c_void, _: *mut u64) -> Status {
+    let _lock = crate::gc::GcLock::new();
+    unsafe { array_handle(array).push_locked(value) };
+    Status::Ok
+}
+
 pub(crate) fn array_pair(first: Value, second: Value, native_exception: *mut c_void) -> RubyResult<Value> {
     let (pair, result) = ArrayHandle::create(2, native_exception)?;
     let _lock = crate::gc::GcLock::new();

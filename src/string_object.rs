@@ -1,3 +1,4 @@
+use crate::array_object::nat_rust_collect_array_element;
 use crate::{
     args::nat_rust_argument_value, box_complex,
     encoding::{previous_string_codepoint, quote_character, string_char_boundary, string_next_character, string_single_byte_encoding},
@@ -125,9 +126,6 @@ extern "C" {
     ) -> Status;
     fn nat_rust_check_string_encoding(
         env: *mut c_void, string: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_collect_array_element(
-        array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
 }
 
@@ -1443,10 +1441,6 @@ unsafe extern "C" fn nat_rust_trim_string(
 }
 
 extern "C" {
-    fn nat_rust_chomp_separator(
-        env: *mut c_void, argument: Value, supplied: bool,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_validate_string_affix(
         env: *mut c_void, string: *mut c_void, affix: *mut c_void, require_valid: bool,
         native_exception: *mut c_void, payload: *mut u64,
@@ -4233,9 +4227,6 @@ impl Drop for SelectorIntersection {
 }
 
 extern "C" {
-    fn nat_rust_append_translated_codepoint(
-        output: *mut c_void, codepoint: u64, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 struct TranslationAlphabet {
@@ -4508,8 +4499,6 @@ const QUOTE_UTF8: u8 = 8;
 extern "C" {
     fn nat_rust_inspect_encoding() -> *mut c_void;
     pub(crate) fn nat_rust_binary_encoding() -> *mut c_void;
-    fn nat_rust_quote_encoding_name(encoding: *mut c_void, length: *mut usize) -> *const u8;
-    fn nat_rust_quote_encoding_flags(encoding: *mut c_void) -> u8;
     fn nat_rust_quote_printable(encoding: *mut c_void, codepoint: u32) -> bool;
 }
 
@@ -6366,6 +6355,47 @@ unsafe fn zero_bytes(bytes: *mut u8, length: usize) {
         fn memset(destination: *mut c_void, value: c_int, len: usize) -> *mut c_void;
     }
     unsafe { memset(bytes.cast(), 0, length) };
+}
+
+// The separator for chomp: the argument when given, else `$/`, converted
+// with to_str; nil means no separator.
+unsafe fn nat_rust_chomp_separator(env: *mut c_void, argument: Value, supplied: bool, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = (|| {
+        let separator = if supplied { argument } else { crate::read_global(env, c"$/", native_exception)? };
+        if separator.is_nil() {
+            return Ok(Value::NIL);
+        }
+        coerce_value(env, separator, ValueConversion::String, native_exception)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+unsafe fn nat_rust_append_translated_codepoint(output: *mut c_void, codepoint: u64, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let mut bytes = [0u8; 4];
+    let encoding = unsafe { encoding_number(string_encoding(output)) };
+    let length = unsafe { crate::encoding::nat_rust_encoding_encode(encoding, codepoint as i64, bytes.as_mut_ptr()) };
+    unsafe { write_outcome(append_bytes(output, bytes.as_ptr(), length, native_exception).map(|_| 0), payload) }
+}
+
+unsafe fn nat_rust_quote_encoding_name(encoding: *mut c_void, length: *mut usize) -> *const u8 {
+    extern "C" {
+        fn strlen(text: *const core::ffi::c_char) -> usize;
+    }
+    let name = crate::encoding::nat_rust_encoding_name_at(unsafe { encoding_number(encoding) }, 0);
+    unsafe { length.write(strlen(name)) };
+    name.cast()
+}
+
+// Keep these bits in sync with their uses in quote_string.
+unsafe fn nat_rust_quote_encoding_flags(encoding: *mut c_void) -> u8 {
+    let number = unsafe { encoding_number(encoding) };
+    let mut flags = u8::from(crate::encoding::is_ascii_compatible(number)) | (u8::from(crate::encoding::is_dummy(number)) << 1);
+    match number {
+        crate::encoding::UTF_8 => flags |= 4 | 8,
+        crate::encoding::UTF_16LE | crate::encoding::UTF_16BE | crate::encoding::UTF_32LE | crate::encoding::UTF_32BE => flags |= 4,
+        _ => {}
+    }
+    flags
 }
 
 fn string_data(string: *mut c_void) -> *mut StringData {
