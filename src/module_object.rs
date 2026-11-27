@@ -2821,3 +2821,29 @@ unsafe fn nat_rust_copy_method_for_owner(owner: Value, name: *mut c_void, method
     unsafe { payload.write(crate::method::method_from_other(bytes, length, owner.to_bits() as *mut c_void, method) as u64) };
     Status::Ok
 }
+
+/// Defines a native method `name` in `receiver`.
+///
+/// # Safety
+///
+/// `env` and `receiver` must be live and the outcome slots writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_define_native_method(
+    env: *mut c_void, receiver: Value, name: *mut c_void, scope: *mut c_void, function: *const c_void, arity: c_int, break_point: c_int,
+    visibility: u32, parameters: *const c_void, checked_function: *const c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    if let Err(exit) = crate::assert_not_frozen(env, receiver, native_exception) {
+        return unsafe { crate::write_outcome(Err(exit), payload) };
+    }
+    let (bytes, length) = symbol_bytes(name);
+    let (file, line) = unsafe { crate::env::env_file_line(env) };
+    let method = unsafe {
+        crate::method::method_from_function(bytes, length, receiver.to_bits() as *mut c_void, scope, function, checked_function, arity, break_point, file, line, parameters)
+    };
+    let initialize = match crate::value::intern_method_name(c"initialize", native_exception) {
+        Ok(symbol) => symbol.to_bits() as *mut c_void == name,
+        Err(exit) => return unsafe { crate::write_outcome(Err(exit), payload) },
+    };
+    let module_function = unsafe { (*nat_rust_method_definition_defaults(receiver)).module_function };
+    unsafe { nat_rust_install_method_body(env, receiver, name, method, visibility, initialize, module_function, native_exception, payload) }
+}

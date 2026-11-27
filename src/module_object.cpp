@@ -358,10 +358,14 @@ void ModuleObject::install_method_body(Env *env, SymbolObject *name, Method *met
     Rust::unwrap(status, payload, native_exception);
 }
 
+extern "C" Rust::Status nat_rust_define_native_method(Env *, uint64_t, SymbolObject *, LexicalScope *, MethodFnPtr, int, int, uint32_t, const ParamDescriptor *, CheckedMethodFnPtr, std::exception_ptr *, uint64_t *) noexcept;
+
 SymbolObject *ModuleObject::define_method(Env *env, SymbolObject *name, LexicalScope *lexical_scope, MethodFnPtr fn, int arity, int break_point, MethodVisibility visibility, const ParamDescriptor *parameters, CheckedMethodFnPtr checked_fn) {
-    assert_not_frozen(env, this);
-    Method *method = Method::create(name->string(), this, lexical_scope, fn, arity, break_point, env->file(), env->line(), parameters, checked_fn);
-    install_method_body(env, name, method, visibility);
+    assert(fn || checked_fn);
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_define_native_method(env, nat_llvm_pack(this), name, lexical_scope, fn, arity, break_point, static_cast<uint32_t>(visibility), parameters, checked_fn, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
     return name;
 }
 

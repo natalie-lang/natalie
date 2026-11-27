@@ -987,3 +987,36 @@ pub(crate) unsafe fn method_from_other(name: *const u8, length: usize, owner: *m
     }
     method
 }
+
+/// A Method calling a native function.
+///
+/// # Safety
+///
+/// `owner` must be live; `name` must point to `length` bytes and `file`
+/// (if not null) be NUL-terminated.
+pub(crate) unsafe fn method_from_function(
+    name: *const u8, length: usize, owner: *mut c_void, scope: *mut c_void, function: *const c_void, checked_function: *const c_void,
+    arity: core::ffi::c_int, break_point: core::ffi::c_int, file: *const core::ffi::c_char, line: usize, parameters: *const c_void,
+) -> *mut c_void {
+    extern "C" {
+        fn strlen(text: *const core::ffi::c_char) -> usize;
+    }
+    let _lock = crate::gc::GcLock::new();
+    let method = unsafe { nat_rust_allocate_method() };
+    let data = unsafe { &mut *method_data(method) };
+    set_buffer(&mut data.name, name, length);
+    data.function = function;
+    data.checked_function = checked_function;
+    data.arity = arity;
+    data.break_point = break_point;
+    if !file.is_null() {
+        set_buffer(&mut data.file, file.cast(), unsafe { strlen(file) });
+    }
+    if line != 0 {
+        data.line = line;
+        data.has_line = true;
+    }
+    data.parameters = parameters;
+    unsafe { nat_rust_init_method_references(method_references(method), owner, scope, core::ptr::null_mut(), core::ptr::null()) };
+    method
+}

@@ -11,37 +11,11 @@ struct MethodInvocation {
     bool has_bound_self;
 };
 
-extern "C" void nat_rust_init_method_references(void *, ModuleObject *, LexicalScope *, Env *, const uint64_t *) noexcept;
 extern "C" void nat_rust_read_method_invocation(const void *, MethodInvocation *) noexcept;
 extern "C" Env *nat_rust_method_env(const void *) noexcept;
 extern "C" ModuleObject *nat_rust_method_owner(const void *) noexcept;
 extern "C" LexicalScope *nat_rust_method_scope(const void *) noexcept;
 extern "C" Method *nat_rust_method_original(const void *) noexcept;
-
-Method *Method::allocate() {
-    return static_cast<Method *>(nat_rust_allocate_method());
-}
-
-Method *Method::create(const TM::String &name, ModuleObject *owner, LexicalScope *lexical_scope, MethodFnPtr fn, int arity, int break_point, const char *file, size_t line, const ParamDescriptor *parameters, CheckedMethodFnPtr checked_fn) {
-    assert(fn || checked_fn);
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    auto *method = allocate();
-    auto *data = method->data();
-    data->name.set_str(name);
-    data->fn = fn;
-    data->checked_fn = checked_fn;
-    data->arity = arity;
-    data->break_point = break_point;
-    if (file)
-        data->file.set_str(file);
-    if (line) {
-        data->line = line;
-        data->has_line = true;
-    }
-    data->parameters = parameters;
-    nat_rust_init_method_references(data->references, owner, lexical_scope, nullptr, nullptr);
-    return method;
-}
 
 Env *Method::env() const {
     return nat_rust_method_env(data()->references);

@@ -32,8 +32,6 @@ struct ParamDescriptor {
     const char *name; // nullptr for anonymous rest / block / nokey
 };
 
-extern "C" void *nat_rust_allocate_method() noexcept;
-
 // A handle for Method cells, which src/method.rs allocates and lays out.
 class Method : public Cell {
 public:
@@ -50,8 +48,6 @@ public:
         bool has_line;
         const ParamDescriptor *parameters;
     };
-
-    static Method *create(const TM::String &name, ModuleObject *owner, LexicalScope *lexical_scope, MethodFnPtr fn, int arity, int break_point = 0, const char *file = nullptr, size_t line = 0, const ParamDescriptor *parameters = nullptr, CheckedMethodFnPtr checked_fn = nullptr);
 
     Method(const Method &) = delete;
     Method &operator=(const Method &) = delete;
@@ -85,6 +81,5 @@ public:
 private:
     Method() = delete;
     Data *data() const { return reinterpret_cast<Data *>(reinterpret_cast<uintptr_t>(this) + 8); }
-    static Method *allocate();
 };
 }
