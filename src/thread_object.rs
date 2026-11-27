@@ -360,12 +360,11 @@ const CLOCK_REALTIME: c_int = 0;
 extern "C" {
     fn realloc(pointer: *mut c_void, size: usize) -> *mut c_void;
     fn nat_rust_thread_interrupts(thread: Value) -> *mut ThreadInterrupts;
-    fn nat_rust_thread_current() -> Value;
+    pub(crate) fn nat_rust_thread_current() -> Value;
     fn nat_rust_thread_is_main(thread: Value) -> bool;
     fn nat_rust_thread_wait_until_running(thread: Value);
     fn nat_rust_thread_kill_exception(env: *mut c_void) -> Value;
     fn nat_rust_thread_is_kill_exception(exception: Value) -> bool;
-    fn nat_rust_thread_set_sleeping(sleeping: bool);
     fn nat_rust_thread_wake_all();
     fn nat_rust_exception_set_cause(exception: Value, cause: Value);
     fn nat_rust_create_exception_for_raise(
@@ -1196,4 +1195,13 @@ unsafe fn nat_rust_thread_status(thread: Value) -> u8 {
         STATUS_ABORTING => if data.sleeping { 1 } else { 2 },
         _ => if data.terminal_exception.fetch_add(0, core::sync::atomic::Ordering::SeqCst) != 0 { 4 } else { 3 },
     }
+}
+
+/// Marks the current thread as sleeping (or not) for Thread#status.
+///
+/// # Safety
+///
+/// The current thread must be set up.
+pub(crate) unsafe fn nat_rust_thread_set_sleeping(sleeping: bool) {
+    unsafe { (*thread_data(nat_rust_thread_current())).sleeping = sleeping };
 }

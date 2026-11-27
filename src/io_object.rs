@@ -82,7 +82,6 @@ extern "C" {
     fn select(count: c_int, read: *mut FdSet, write: *mut FdSet, error: *mut FdSet, timeout: *mut Timeout) -> c_int;
     fn nat_rust_thread_wake_pipe() -> c_int;
     fn nat_rust_thread_clear_wake_pipe();
-    fn nat_rust_thread_set_sleeping(sleeping: bool);
     fn nat_rust_thread_deliver_blocking(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn dup(fd: c_int) -> c_int;
     fn dup2(fd: c_int, target: c_int) -> c_int;
@@ -1780,14 +1779,14 @@ struct Sleeping;
 
 impl Sleeping {
     fn start() -> Self {
-        unsafe { nat_rust_thread_set_sleeping(true) };
+        unsafe { crate::thread_object::nat_rust_thread_set_sleeping(true) };
         Self
     }
 }
 
 impl Drop for Sleeping {
     fn drop(&mut self) {
-        unsafe { nat_rust_thread_set_sleeping(false) };
+        unsafe { crate::thread_object::nat_rust_thread_set_sleeping(false) };
     }
 }
 

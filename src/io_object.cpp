@@ -47,10 +47,6 @@ extern "C" void nat_rust_thread_clear_wake_pipe() noexcept {
     ThreadObject::clear_wake_pipe();
 }
 
-extern "C" void nat_rust_thread_set_sleeping(bool sleeping) noexcept {
-    ThreadObject::set_current_sleeping(sleeping);
-}
-
 extern "C" Rust::Status nat_rust_thread_deliver_blocking(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         ThreadObject::deliver_current_pending(env, ThreadObject::CheckpointKind::Blocking);
