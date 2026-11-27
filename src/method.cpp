@@ -4,14 +4,6 @@
 
 namespace Natalie {
 
-struct MethodInvocation {
-    Env *env;
-    LexicalScope *scope;
-    uint64_t bound_self;
-    bool has_bound_self;
-};
-
-extern "C" void nat_rust_read_method_invocation(const void *, MethodInvocation *) noexcept;
 extern "C" Env *nat_rust_method_env(const void *) noexcept;
 extern "C" ModuleObject *nat_rust_method_owner(const void *) noexcept;
 extern "C" LexicalScope *nat_rust_method_scope(const void *) noexcept;
@@ -44,76 +36,23 @@ bool Method::is_alias() const {
     return nat_rust_method_references_alias(data()->references);
 }
 
-struct MethodArity {
-    size_t min;
-    size_t max;
-    bool rest;
-    bool keywords;
-};
-
-extern "C" bool nat_rust_method_arity_matches(const ParamDescriptor *, size_t positional, size_t total, MethodArity *mismatch) noexcept;
-
-extern "C" Rust::Status nat_rust_finish_method(Env *, int64_t, Rust::Status, uint64_t *, Rust::CheckedExit *, std::exception_ptr *) noexcept;
 extern "C" const Method *nat_rust_root_method(const Method *) noexcept;
 
 String Method::original_name() const {
     return nat_rust_root_method(this)->name();
 }
 
+extern "C" Rust::Status nat_rust_call_native_method_fn(MethodFnPtr fn, Env *env, uint64_t self, Args *args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(fn(env, nat_llvm_unpack(self), std::move(*args), block)); }, native_exception, payload);
+}
+
+extern "C" Rust::Status nat_rust_call_method(Env *, const Method *, uint64_t self, Args *, Block *, Rust::CheckedExit *, std::exception_ptr *, uint64_t *) noexcept;
+
 Value Method::call(Env *env, Value self, Args &&args, Block *block, Rust::CheckedExit *exit) const {
     assert(data()->fn || data()->checked_fn);
-    MethodInvocation invocation;
-    nat_rust_read_method_invocation(data()->references, &invocation);
-
-    // Bodies compiled as blocks do not enforce positional method arity.
-    // Parameter descriptors retain the full bounds, including optional args.
-    MethodArity arity;
-    if (invocation.env && data()->parameters && !nat_rust_method_arity_matches(data()->parameters, args.size(false), args.size(), &arity)) {
-        Vector<String> required_keywords;
-        for (auto param = data()->parameters; param->kind != ParamKind::End; ++param) {
-            if (param->kind == ParamKind::KeyReq)
-                required_keywords.push(String(param->name));
-        }
-        if (arity.rest)
-            args.ensure_argc_at_least(env, arity.min, arity.keywords, required_keywords);
-        else if (arity.min == arity.max)
-            args.ensure_argc_is(env, arity.min, arity.keywords, required_keywords);
-        else
-            args.ensure_argc_between(env, arity.min, arity.max, arity.keywords, required_keywords);
-    }
-
-    Env e { invocation.env };
-    e.set_caller(env);
-    e.set_method(this);
-    e.set_lexical_scope(invocation.scope);
-    e.set_file(env->file());
-    e.set_line(env->line());
-    e.set_block(block);
-
-    if (invocation.has_bound_self)
-        self = nat_llvm_unpack(invocation.bound_self);
-
-    auto with_calling_env = [&](auto invoke) {
-        if (block && !block->calling_env()) {
-            Defer clear_calling_env([&]() {
-                block->clear_calling_env();
-            });
-            block->set_calling_env(env);
-            return invoke();
-        }
-        return invoke();
-    };
-    auto call_fn = [&] { return with_calling_env([&] { return data()->fn(&e, self, std::move(args), block); }); };
-    if (!data()->checked_fn && data()->break_point != -1 && data()->break_point <= 0)
-        return call_fn();
-
     std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = data()->checked_fn
-        ? with_calling_env([&] { return data()->checked_fn(&e, self, std::move(args), block, &native_exception, &payload); })
-        : Rust::capture([&] { return nat_llvm_pack(call_fn()); }, &native_exception, &payload);
-    if (status != Rust::Status::Ok)
-        status = nat_rust_finish_method(env, data()->break_point, status, &payload, data()->checked_fn ? exit : nullptr, &native_exception);
+    uint64_t payload = 0;
+    auto status = nat_rust_call_method(env, this, nat_llvm_pack(self), &args, block, exit, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 

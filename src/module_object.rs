@@ -2790,7 +2790,7 @@ fn symbol_bytes(name: *mut c_void) -> (*const u8, usize) {
 /// `receiver` and `block` must be live and the outcome slots writable.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_define_block_body(env: *mut c_void, receiver: Value, name: *mut c_void, block: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
-    if let Err(exit) = crate::assert_not_frozen(env, receiver, native_exception) {
+    if let Err(exit) = crate::assert_not_frozen_for(env, receiver, receiver, native_exception) {
         return unsafe { crate::write_outcome(Err(exit), payload) };
     }
     let (bytes, length) = symbol_bytes(name);
@@ -2832,7 +2832,7 @@ pub(crate) unsafe extern "C" fn nat_rust_define_native_method(
     env: *mut c_void, receiver: Value, name: *mut c_void, scope: *mut c_void, function: *const c_void, arity: c_int, break_point: c_int,
     visibility: u32, parameters: *const c_void, checked_function: *const c_void, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
-    if let Err(exit) = crate::assert_not_frozen(env, receiver, native_exception) {
+    if let Err(exit) = crate::assert_not_frozen_for(env, receiver, receiver, native_exception) {
         return unsafe { crate::write_outcome(Err(exit), payload) };
     }
     let (bytes, length) = symbol_bytes(name);

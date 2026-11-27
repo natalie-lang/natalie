@@ -328,3 +328,19 @@ pub(crate) unsafe fn block_method_parts(block: *const c_void) -> BlockMethodPart
         parameters: data.parameters,
     }
 }
+
+/// The env a block was most recently called from, or null.
+///
+/// # Safety
+///
+/// `block` must be a live Block cell.
+pub(crate) unsafe fn block_calling_env(block: *const c_void) -> *mut c_void {
+    unsafe { (*block_data(block).cast::<BlockReferences>()).calling_env }
+}
+
+/// # Safety
+///
+/// `block` must be a live Block cell.
+pub(crate) unsafe fn set_block_calling_env(block: *mut c_void, env: *mut c_void) {
+    unsafe { (*block_data(block).cast::<BlockReferences>()).calling_env = env };
+}

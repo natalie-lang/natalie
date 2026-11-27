@@ -18,6 +18,14 @@ pub(crate) struct ArgsCursor {
     keyword_index: isize,
 }
 
+impl ArgsCursor {
+    /// The frame's stack start, length, and whether its last value is the
+    /// keyword hash.
+    pub(crate) fn window(&self) -> (usize, usize, bool) {
+        (self.start, self.len, self.keyword_index != -1)
+    }
+}
+
 /// # Safety
 ///
 /// The cursor must describe the current argument frame.
@@ -494,6 +502,12 @@ pub(crate) struct NativeString {
     bytes: *const u8,
     length: usize,
     capacity: usize,
+}
+
+impl NativeString {
+    pub(crate) fn borrowed(bytes: *const u8, length: usize) -> Self {
+        Self { bytes, length, capacity: 0 }
+    }
 }
 
 /// Raises MRI's ArgumentError when `count` is outside `min..=max`; `max` of

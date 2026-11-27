@@ -775,6 +775,20 @@ impl StackEnv {
         }
     }
 
+    /// The frame a method body runs in: a child of the method's closure
+    /// (if any), called from `caller`, at the caller's location.
+    pub(crate) fn method_frame(
+        outer: *mut c_void, caller: *mut c_void, method: *const c_void, scope: *mut c_void, block: *mut c_void,
+        file: *const core::ffi::c_char, line: usize,
+    ) -> Self {
+        let mut references = EnvReferences::new(outer);
+        references.caller = caller;
+        references.method = method;
+        references.lexical_scope = scope;
+        references.block = block;
+        StackEnv { kind: ENV_CELL_KIND, stack_marked: false, references, file, line, code_location_transparent: false }
+    }
+
     pub(crate) fn as_env(&mut self) -> *mut c_void {
         (self as *mut Self).cast()
     }

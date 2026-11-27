@@ -1020,3 +1020,106 @@ pub(crate) unsafe fn method_from_function(
     unsafe { nat_rust_init_method_references(method_references(method), owner, scope, core::ptr::null_mut(), core::ptr::null()) };
     method
 }
+
+type CheckedMethodFn = unsafe extern "C" fn(*mut c_void, Value, *mut c_void, *mut c_void, *mut c_void, *mut u64) -> Status;
+
+extern "C" {
+    // Calls a C++ method body, capturing anything it throws.
+    fn nat_rust_call_native_method_fn(
+        function: *const c_void, env: *mut c_void, receiver: Value, args: *mut c_void, block: *mut c_void, native_exception: *mut c_void,
+        payload: *mut u64,
+    ) -> Status;
+}
+
+// Raises ArgumentError for a call whose argument count `parameters` rejects,
+// naming the required keywords.
+unsafe fn raise_method_argc(
+    env: *mut c_void, parameters: *const ParamDescriptor, arity: &MethodArity, positional: usize, total: usize, native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    extern "C" {
+        fn malloc(size: usize) -> *mut c_void;
+        fn free(pointer: *mut c_void);
+        fn strlen(text: *const c_char) -> usize;
+    }
+    let mut required = 0usize;
+    let mut cursor = parameters;
+    while unsafe { (*cursor).kind } != END {
+        if unsafe { (*cursor).kind } == REQUIRED_KEYWORD {
+            required = required.wrapping_add(1);
+        }
+        cursor = cursor.wrapping_add(1);
+    }
+    let names = if required == 0 {
+        core::ptr::null_mut()
+    } else {
+        unsafe { malloc(required.wrapping_mul(core::mem::size_of::<crate::args::NativeString>())) }.cast::<crate::args::NativeString>()
+    };
+    let mut written = 0usize;
+    cursor = parameters;
+    while !names.is_null() && unsafe { (*cursor).kind } != END {
+        if unsafe { (*cursor).kind } == REQUIRED_KEYWORD {
+            let name = unsafe { (*cursor).name };
+            let length = if name.is_null() { 0 } else { unsafe { strlen(name) } };
+            unsafe { names.wrapping_add(written).write(crate::args::NativeString::borrowed(name.cast(), length)) };
+            written = written.wrapping_add(1);
+        }
+        cursor = cursor.wrapping_add(1);
+    }
+    let count = if arity.keywords { positional } else { total };
+    let max = if arity.rest { usize::MAX } else { arity.max };
+    let status = unsafe { crate::args::nat_rust_check_argc(env, count, arity.min, max, names, written, native_exception, payload) };
+    unsafe { free(names.cast()) };
+    status
+}
+
+/// Calls `method` on `receiver` with a native `Args` frame: checks its
+/// arity, runs the body in a new frame, and turns `return`/`break` exits
+/// that target this method into results.
+///
+/// # Safety
+///
+/// `env`, `method`, `args`, and `block` (if not null) must be live, and the
+/// output slots writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_call_method(
+    env: *mut c_void, method: *const c_void, receiver: Value, args: *mut c_void, block: *mut c_void, exit: *mut CheckedExit,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let data = unsafe { &*method_data(method) };
+    let references = unsafe { &*method_references(method) };
+    if !references.env.is_null() && !data.parameters.is_null() {
+        let (_, total, has_keywords) = unsafe { (*args.cast::<crate::args::ArgsCursor>()).window() };
+        let positional = total.wrapping_sub(usize::from(has_keywords));
+        let parameters = data.parameters.cast::<ParamDescriptor>();
+        let mut arity = MethodArity { min: 0, max: 0, rest: false, keywords: false };
+        if !unsafe { nat_rust_method_arity_matches(parameters, positional, total, &mut arity) } {
+            let status = unsafe { raise_method_argc(env, parameters, &arity, positional, total, native_exception, payload) };
+            if !matches!(status, Status::Ok) {
+                return status;
+            }
+        }
+    }
+    let (file, line) = unsafe { crate::env::env_file_line(env) };
+    let mut frame = crate::env::StackEnv::method_frame(references.env, env, method, references.scope, block, file, line);
+    let receiver = references.bound_self.unwrap_or(receiver);
+    let set_calling_env = !block.is_null() && unsafe { crate::block::block_calling_env(block) }.is_null();
+    if set_calling_env {
+        unsafe { crate::block::set_block_calling_env(block, env) };
+    }
+    let checked = !data.checked_function.is_null();
+    let status = if checked {
+        let function: CheckedMethodFn = unsafe { core::mem::transmute(data.checked_function) };
+        unsafe { function(frame.as_env(), receiver, args, block, native_exception, payload) }
+    } else {
+        unsafe { nat_rust_call_native_method_fn(data.function, frame.as_env(), receiver, args, block, native_exception, payload) }
+    };
+    if set_calling_env {
+        unsafe { crate::block::set_block_calling_env(block, core::ptr::null_mut()) };
+    }
+    let catches_exits = checked || data.break_point == -1 || data.break_point > 0;
+    if matches!(status, Status::Ok) || !catches_exits {
+        return status;
+    }
+    unsafe { nat_rust_finish_method(env, i64::from(data.break_point), status, payload, if checked { exit } else { core::ptr::null_mut() }, native_exception) }
+}
