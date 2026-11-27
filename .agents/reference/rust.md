@@ -501,8 +501,12 @@ use.
   Rust block wrapper to pass positional arguments as a slice. Rust owns the
   argument frame and restores its starting offset with `Drop`. Each fiber's
   argument stack uses Rust's tagged value buffer, including growth, bulk
-  copying, and tracing. The bridge supplies the active fiber and locks
-  append operations against collection. LLVM sends, yields, and `super` use
+  copying, and tracing. C++ only supplies the active fiber's stack
+  (`nat_rust_current_arg_stack`); Rust pushes and pops frames, reads a C++
+  `Args` through its leading `ArgsCursor`, builds block argument arrays,
+  and formats arity and keyword errors (`nat_rust_check_argc`,
+  `nat_rust_check_keyword_args`, `nat_rust_keyword_rest`). args.cpp keeps
+  only the C++ `Args` API that native code calls. LLVM sends, yields, and `super` use
   the same frame for fixed, splatted, and forwarded arguments. Forwarding
   reads from stack offsets so copying stays valid when appending grows the
   buffer.
