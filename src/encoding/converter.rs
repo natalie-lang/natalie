@@ -57,8 +57,6 @@ extern "C" {
     fn nat_rust_encoding_object(number: usize) -> *mut c_void;
     fn nat_rust_converter_default_internal() -> *mut c_void;
     fn nat_rust_converter_find_encoding(env: *mut c_void, value: Value, by_name: bool, ne: Ne, payload: *mut u64) -> Status;
-    fn nat_rust_set_string_encoding(string: *mut c_void, encoding: *mut c_void);
-    fn nat_rust_truncate_string(string: *mut c_void, length: usize);
     fn nat_rust_replace_string_contents(
         env: *mut c_void, receiver: *mut c_void, result: *mut c_void, ne: Ne, payload: *mut u64,
     ) -> Status;
@@ -557,7 +555,7 @@ unsafe fn converter_primitive_convert(
         if offset as usize > string_length(pointer(destination)) {
             return integer_error(env, c"ArgumentError", c"destination byteoffset is too big", ne);
         }
-        unsafe { nat_rust_truncate_string(pointer(destination), offset as usize) };
+        unsafe { crate::string_object::nat_rust_truncate_string(pointer(destination), offset as usize) };
     }
     // Bytes to read again from the last call go before the new source.
     let mut input = Bytes::new();
@@ -808,7 +806,7 @@ fn encode_in_place(
         return converter_not_found(env, source_value, destination_value, ne);
     }
     if source == destination && options.flags == 0 {
-        unsafe { nat_rust_set_string_encoding(pointer(string), destination) };
+        unsafe { crate::string_object::nat_rust_set_string_encoding(pointer(string), destination) };
         return Ok(string);
     }
     if number_of(source) == BINARY && number_of(destination) == BINARY {

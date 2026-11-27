@@ -376,9 +376,6 @@ extern "C" {
     fn nat_rust_create_symbol_string(
         symbol: *const c_void, kind: SymbolString, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_append_string_bytes(
-        output: *mut c_void, bytes: *const u8, length: usize, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 fn create_string(symbol: *const c_void, kind: SymbolString, native_exception: *mut c_void) -> RubyResult<Value> {
@@ -436,7 +433,7 @@ unsafe extern "C" fn nat_rust_symbol_inspect(
             let bytes = unsafe { nat_rust_symbol_bytes(symbol, &mut length) };
             let mut detail = 0;
             let status = unsafe {
-                nat_rust_append_string_bytes(result.to_bits() as *mut c_void, bytes, length, native_exception, &mut detail)
+                crate::string_object::nat_rust_append_string_bytes(result.to_bits() as *mut c_void, bytes, length, native_exception, &mut detail)
             };
             read_outcome(status, detail)?;
         }

@@ -95,7 +95,6 @@ extern "C" {
     ) -> Status;
     fn nat_rust_thread_wake_all();
     fn nat_rust_io_close_process(env: *mut c_void, fileptr: *mut c_void, pid: c_int, result: *mut c_int, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_io_set_string_bytes(string: Value, bytes: *const u8, length: usize);
 }
 
 fn errno_value() -> Value {
@@ -234,7 +233,7 @@ fn deliver(buffer: Value, bytes: *const u8, length: usize, native_exception: *mu
     if buffer.is_nil() {
         return binary_string(bytes, length, native_exception);
     }
-    unsafe { nat_rust_io_set_string_bytes(buffer, bytes, length) };
+    unsafe { set_string_bytes(buffer, bytes, length) };
     Ok(buffer)
 }
 
@@ -315,7 +314,7 @@ fn drain_pending(receiver: Value, output: &mut Bytes, count: usize) {
     append_raw(output, bytes, taken);
     let mut rest = Bytes::new();
     append_raw(&mut rest, bytes.wrapping_add(taken), length.wrapping_sub(taken));
-    unsafe { nat_rust_io_set_string_bytes(pending, rest.data, rest.length) };
+    unsafe { set_string_bytes(pending, rest.data, rest.length) };
 }
 
 fn check_readable_mode(env: *mut c_void, receiver: Value, native_exception: *mut c_void) -> RubyResult<()> {
@@ -353,7 +352,7 @@ unsafe fn partial_read(
                 return Ok(Value::NIL);
             }
             if !buffer.is_nil() {
-                unsafe { nat_rust_io_set_string_bytes(buffer, core::ptr::null(), 0) };
+                unsafe { set_string_bytes(buffer, core::ptr::null(), 0) };
             }
             end_of_file(env, native_exception)
         }
@@ -379,7 +378,7 @@ unsafe fn read_io(env: *mut c_void, receiver: Value, args: MethodArgs, native_ex
         }
         if output.length == 0 && count != 0 {
             if !buffer.is_nil() {
-                unsafe { nat_rust_io_set_string_bytes(buffer, core::ptr::null(), 0) };
+                unsafe { set_string_bytes(buffer, core::ptr::null(), 0) };
             }
             return Ok(Value::NIL);
         }
@@ -397,7 +396,7 @@ unsafe fn read_io(env: *mut c_void, receiver: Value, args: MethodArgs, native_ex
         }
     }
     if !buffer.is_nil() {
-        unsafe { nat_rust_io_set_string_bytes(buffer, output.data, output.length) };
+        unsafe { set_string_bytes(buffer, output.data, output.length) };
         return Ok(buffer);
     }
     // IO#external_encoding falls back to the default external encoding.
@@ -511,6 +510,17 @@ fn write_failed(env: *mut c_void, receiver: Value, code: c_int, ne: *mut c_void)
     raise_errno(env, code, ne)
 }
 
+// Replaces a buffer String's bytes. Allocation failure aborts, as it did in
+// the C++ helper this replaced.
+unsafe fn set_string_bytes(string: Value, bytes: *const u8, length: usize) {
+    if crate::string_object::set_bytes(string.to_bits() as *mut c_void, if bytes.is_null() { b"".as_ptr() } else { bytes }, length, core::ptr::null_mut()).is_err() {
+        extern "C" {
+            fn abort() -> !;
+        }
+        unsafe { abort() };
+    }
+}
+
 fn pending_buffer(receiver: Value, ne: *mut c_void) -> RubyResult<Value> {
     if state_of(receiver).read_buffer.is_null() {
         let buffer = string_from_bytes(b"".as_ptr(), 0, unsafe { crate::string_object::nat_rust_binary_encoding() }, ne)?;
@@ -530,7 +540,7 @@ fn prepend_pending(receiver: Value, bytes: *const u8, length: usize, ne: *mut c_
     let mut combined = Bytes::new();
     append_raw(&mut combined, bytes, length);
     append_raw(&mut combined, old, old_length);
-    unsafe { nat_rust_io_set_string_bytes(pending, combined.data, combined.length) };
+    unsafe { set_string_bytes(pending, combined.data, combined.length) };
     Ok(())
 }
 
@@ -622,7 +632,7 @@ fn read_line(
         if byte_index(pending, separator, 0).is_some() {
             let (bytes, length) = string_span(pending);
             append_raw(&mut line, bytes, length);
-            unsafe { nat_rust_io_set_string_bytes(pending, core::ptr::null(), 0) };
+            unsafe { set_string_bytes(pending, core::ptr::null(), 0) };
         } else {
             let chunk = read_bytes(env, receiver, chunk_size, ne)?;
             if chunk.length == 0 {
@@ -1065,7 +1075,7 @@ unsafe fn io_pread(env: *mut c_void, receiver: Value, args: MethodArgs, _: Keywo
     if buffer.is_nil() {
         return string_from_bytes(output.data, result as usize, crate::string_object::utf8_encoding(), ne);
     }
-    unsafe { nat_rust_io_set_string_bytes(buffer, output.data, result as usize) };
+    unsafe { set_string_bytes(buffer, output.data, result as usize) };
     Ok(buffer)
 }
 
@@ -1227,7 +1237,7 @@ const SEEK_END: c_int = 2;
 fn clear_pending(receiver: Value) {
     let state = state_of(receiver);
     if !state.read_buffer.is_null() {
-        unsafe { nat_rust_io_set_string_bytes(Value::from_bits(state.read_buffer as u64), core::ptr::null(), 0) };
+        unsafe { set_string_bytes(Value::from_bits(state.read_buffer as u64), core::ptr::null(), 0) };
     }
 }
 

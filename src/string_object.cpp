@@ -156,10 +156,6 @@ using Rust::StringIteration;
 
 extern "C" Rust::Status nat_rust_iterate_string(Env *, StringObject *, Block *, StringIteration, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" int nat_rust_string_byte_at(StringObject *string, size_t offset) noexcept {
-    return offset < string->length() ? static_cast<unsigned char>(string->c_str()[offset]) : -1;
-}
-
 extern "C" Rust::Status nat_rust_next_string_element(Env *env, StringObject *string, StringIteration mode, size_t *offset, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&]() -> uint64_t {
         auto encoding = string->encoding();
@@ -252,17 +248,6 @@ extern "C" Rust::Status nat_rust_compatible_string_encoding(Env *env, StringObje
         if (!encoding)
             string->encoding()->raise_compatibility_error(env, padding->encoding());
         return reinterpret_cast<uint64_t>(encoding);
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_allocate_sized_string(size_t size, EncodingObject *encoding, char **bytes, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto *string = StringObject::create(String(size, '\0'), encoding);
-        *bytes = const_cast<char *>(string->c_str());
-        if (size)
-            (*bytes)[size] = '\0';
-        return nat_llvm_pack(string);
     },
         native_exception, payload);
 }
@@ -593,14 +578,6 @@ extern "C" bool nat_rust_next_scrub_chunk(StringObject *string, EncodingObject *
     return valid;
 }
 
-extern "C" Rust::Status nat_rust_append_string_span(StringObject *output, StringObject *input, size_t start, size_t length, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        output->append(input->c_str() + start, length);
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_string_setbyte(Env *, StringObject *, uint64_t, uint64_t, size_t *, uint8_t *, bool *, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_coerce_string_byte(Env *env, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -621,11 +598,6 @@ Value StringObject::encode(Env *env, Optional<Value> destination) {
 }
 
 extern "C" Rust::Status nat_rust_force_string_encoding(Env *, StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" void nat_rust_set_string_encoding(StringObject *string, EncodingObject *encoding) noexcept {
-    string->set_encoding(encoding);
-    string->force_validity(StringObject::Validity::Unknown);
-}
 
 extern "C" Rust::Status nat_rust_parse_string_integer(Env *, const StringObject *, int, int, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
@@ -690,21 +662,6 @@ extern "C" Rust::Status nat_rust_string_byteslice(Env *, StringObject *, uint64_
  */
 extern "C" bool nat_rust_bytesplice_boundary(StringObject *string, size_t offset) noexcept {
     return offset == string->length() || string->encoding()->is_valid_codepoint_boundary(string->view(), offset);
-}
-
-extern "C" Rust::Status nat_rust_write_string_buffer(StringObject *string, EncodingObject *encoding, size_t size, size_t capacity, const void *context, void (*write)(const void *, char *), std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        String updated(size, '\0');
-        updated.set_capacity(capacity);
-        auto *bytes = const_cast<char *>(updated.c_str());
-        write(context, bytes);
-        bytes[size] = '\0';
-        string->set_str(std::move(updated));
-        string->set_encoding(encoding);
-        string->force_validity(StringObject::Validity::Unknown);
-        return nat_llvm_pack(string);
-    },
-        native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_string_bytesplice(Env *, StringObject *, Args *, size_t, std::exception_ptr *, uint64_t *) noexcept;
@@ -810,12 +767,6 @@ extern "C" Rust::Status nat_rust_find_dump_encoding(Env *env, const char *name, 
 
 extern "C" EncodingObject *nat_rust_undump_utf8_encoding() noexcept {
     return EncodingObject::get(Encoding::UTF_8);
-}
-
-extern "C" void nat_rust_finish_undump(StringObject *result, size_t length, EncodingObject *encoding) noexcept {
-    result->truncate(length);
-    result->set_encoding(encoding);
-    result->force_validity(StringObject::Validity::Unknown);
 }
 
 extern "C" Rust::Status nat_rust_unknown_pack_directive(Env *env, StringObject *directives, signed char directive, bool unpack, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -994,11 +945,6 @@ extern "C" Rust::Status nat_rust_string_trim_codepoint(Env *env, StringObject *s
         native_exception, payload);
 }
 
-extern "C" void nat_rust_truncate_string(StringObject *string, size_t length) noexcept {
-    string->truncate(length);
-    string->force_validity(StringObject::Validity::Unknown);
-}
-
 // Keep these tags in sync with string_object.rs.
 enum class StringCase : uint8_t {
     Upper,
@@ -1073,14 +1019,6 @@ extern "C" Rust::Status nat_rust_map_string_case_character(Env *env, StringObjec
         if (written < 0)
             env->raise("ArgumentError", "input string invalid");
         return static_cast<uint64_t>(written);
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_append_string_bytes(StringObject *output, const char *bytes, size_t length, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        output->append(bytes, length);
-        return Rust::Status::Ok;
     },
         native_exception, payload);
 }

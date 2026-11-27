@@ -84,9 +84,4 @@ void build_io_constants(ClassObject *klass) {
     klass->const_set("WRITABLE"_s, Value::integer(4));
 }
 
-extern "C" void nat_rust_io_set_string_bytes(StringObject *string, const char *bytes, size_t length) noexcept {
-    String copy(bytes ? bytes : "", length);
-    string->set_str(std::move(copy));
-}
-
 }

@@ -46,7 +46,7 @@ impl StringBuffer {
         self.reserve(if doubled > length { doubled } else { length })
     }
 
-    fn terminate(&mut self) {
+    pub(crate) fn terminate(&mut self) {
         unsafe { self.bytes.wrapping_add(self.length).write(0) };
     }
 
