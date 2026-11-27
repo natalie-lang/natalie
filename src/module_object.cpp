@@ -38,37 +38,64 @@ extern "C" ClassObject *nat_rust_module_origin(const void *) noexcept;
 extern "C" void nat_rust_register_mixin_proxy(void *receiver, void *after, void *wrapped, IClassObject *, bool origin) noexcept;
 extern "C" Rust::Status nat_rust_trace_module_ancestry(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
-ModuleObject::ModuleObject()
-    : ModuleObject { Object::Type::Module, GlobalEnv::the()->Module() } { }
+extern "C" Rust::Status nat_rust_allocate_zeroed_object(uint64_t, int, size_t, std::exception_ptr *, uint64_t *) noexcept;
 
-ModuleObject::ModuleObject(const char *name)
-    : ModuleObject {} {
-    this->set_name(name);
+static_assert(sizeof(Object) == 48 && sizeof(ModuleData) == 112);
+
+ModuleObject *ModuleObject::allocate(Type type, ClassObject *klass, size_t size) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_allocate_zeroed_object(klass ? nat_llvm_pack(klass) : 0, static_cast<int>(type), size, &native_exception, &payload);
+    return static_cast<ModuleObject *>(nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).object());
 }
 
-ModuleObject::ModuleObject(Type type, ClassObject *klass)
-    : Object { type, klass } {
-    nat_rust_init_module_identity(m_identity, nullptr);
-    nat_rust_init_module_ancestry(m_ancestry, nullptr);
+// Fills in the zeroed ModuleData, copying the tables of `other` when given.
+void ModuleObject::initialize_module_data(const ModuleObject *other) {
+    module_data()->definition_defaults = { MethodVisibility::Public, false };
+    nat_rust_init_module_identity(module_data()->identity, other ? other->owner() : nullptr);
+    nat_rust_init_module_ancestry(module_data()->ancestry, other ? other->chain_super() : nullptr);
+    if (!other)
+        return;
+    module_data()->constants = nat_rust_const_table_copy(other->module_data()->constants);
+    module_data()->methods = nat_rust_method_table_copy(other->module_data()->methods);
+    module_data()->class_vars = nat_rust_cvar_table_copy(other->module_data()->class_vars);
 }
 
-ModuleObject::ModuleObject(const ModuleObject &other)
-    : Object { other.type(), other.klass() } {
+ModuleObject *ModuleObject::create() {
+    return create(Object::Type::Module, GlobalEnv::the()->Module());
+}
+
+ModuleObject *ModuleObject::create(const char *name) {
+    auto *module = create();
+    module->set_name(name);
+    return module;
+}
+
+ModuleObject *ModuleObject::create(Type type, ClassObject *klass) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    nat_rust_init_module_identity(m_identity, other.owner());
-    nat_rust_init_module_ancestry(m_ancestry, other.chain_super());
-    m_constants = nat_rust_const_table_copy(other.m_constants);
-    m_methods = nat_rust_method_table_copy(other.m_methods);
-    m_class_vars = nat_rust_cvar_table_copy(other.m_class_vars);
+    auto *module = allocate(type, klass, sizeof(Object) + sizeof(ModuleData));
+    module->initialize_module_data(nullptr);
+    return module;
+}
+
+ModuleObject *ModuleObject::create(ClassObject *klass) {
+    return create(Object::Type::Module, klass);
+}
+
+ModuleObject *ModuleObject::create(const ModuleObject &other) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    auto *module = allocate(other.type(), other.klass(), sizeof(Object) + sizeof(ModuleData));
+    module->initialize_module_data(&other);
+    return module;
 }
 
 ModuleObject::~ModuleObject() {
-    nat_rust_drop_module_identity(m_identity);
-    nat_rust_drop_module_ancestry(m_ancestry);
-    nat_rust_const_table_drop(m_constants);
-    nat_rust_method_table_drop(m_methods);
-    nat_rust_method_cache_drop(m_method_cache);
-    nat_rust_cvar_table_drop(m_class_vars);
+    nat_rust_drop_module_identity(module_data()->identity);
+    nat_rust_drop_module_ancestry(module_data()->ancestry);
+    nat_rust_const_table_drop(module_data()->constants);
+    nat_rust_method_table_drop(module_data()->methods);
+    nat_rust_method_cache_drop(module_data()->method_cache);
+    nat_rust_cvar_table_drop(module_data()->class_vars);
 }
 
 extern "C" Rust::Status nat_rust_module_initialize(Env *, uint64_t self, Block *, std::exception_ptr *, uint64_t *) noexcept;
@@ -118,15 +145,15 @@ bool ModuleObject::is_origin_hollow() const {
 }
 
 ClassObject *ModuleObject::chain_super() const {
-    return nat_rust_module_chain_next(m_ancestry);
+    return nat_rust_module_chain_next(module_data()->ancestry);
 }
 
 void ModuleObject::set_chain_super(ClassObject *next) {
-    nat_rust_set_module_chain_next(m_ancestry, next);
+    nat_rust_set_module_chain_next(module_data()->ancestry, next);
 }
 
 ClassObject *ModuleObject::origin() const {
-    return nat_rust_module_origin(m_ancestry);
+    return nat_rust_module_origin(module_data()->ancestry);
 }
 
 // Keep this layout in sync with MixinNode in src/module_object.rs.
@@ -143,7 +170,7 @@ extern "C" MixinNode nat_rust_read_mixin_node(ModuleObject *node) noexcept {
 extern "C" Rust::Status nat_rust_insert_mixin_node(ModuleObject *receiver, ModuleObject *after, ModuleObject *wrapped, bool origin, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         auto *iclass = IClassObject::create(wrapped, after->chain_super(), origin ? nullptr : receiver);
-        nat_rust_register_mixin_proxy(receiver->m_ancestry, after->m_ancestry, wrapped->m_ancestry, iclass, origin);
+        nat_rust_register_mixin_proxy(receiver->module_data()->ancestry, after->module_data()->ancestry, wrapped->module_data()->ancestry, iclass, origin);
         return reinterpret_cast<uintptr_t>(iclass);
     },
         native_exception, payload);
@@ -178,7 +205,7 @@ Optional<Value> ModuleObject::const_get(SymbolObject *name) const {
 
 Constant *ModuleObject::get_own_constant(SymbolObject *name) const {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    return nat_rust_const_table_get(m_constants, name);
+    return nat_rust_const_table_get(module_data()->constants, name);
 }
 
 Constant *ModuleObject::get_constant(SymbolObject *name, ModuleObject **found_in_module) {
@@ -458,7 +485,7 @@ Value ModuleObject::const_set(SymbolObject *name, Block *autoload_block, StringO
 void ModuleObject::remove_const(SymbolObject *name) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
-    nat_rust_const_table_remove(m_constants, name);
+    nat_rust_const_table_remove(module_data()->constants, name);
 }
 
 extern "C" Rust::Status nat_rust_read_aliased_method(Env *env, uint64_t owner, SymbolObject *old_name, uint32_t *visibility, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -493,7 +520,7 @@ void ModuleObject::prepare_body_env(Env *caller, Env &body_env) {
 }
 
 void ModuleObject::reset_body_defaults() {
-    m_definition_defaults = { MethodVisibility::Public, false };
+    module_data()->definition_defaults = { MethodVisibility::Public, false };
 }
 
 extern "C" Rust::ModuleEvalDefaults *nat_rust_module_eval_defaults(Rust::ModuleEvalScope *, ModuleObject *) noexcept;
@@ -505,7 +532,7 @@ Rust::ModuleEvalDefaults &ModuleObject::definition_defaults() {
                 return *defaults;
         }
     }
-    return m_definition_defaults;
+    return module_data()->definition_defaults;
 }
 
 ModuleObject *ModuleObject::cvar_scope_target() {
@@ -676,7 +703,7 @@ extern "C" Rust::Status nat_rust_mutate_method_under_lock(Env *env, uint64_t rec
         auto *module = nat_llvm_unpack(receiver).as_module();
         if (require_inherited_lookup)
             module->assert_method_defined(env, name, module->find_method(env, name));
-        if (!nat_rust_mutate_method_table(&module->m_methods, name, remove, static_cast<uint32_t>(MethodVisibility::Public)))
+        if (!nat_rust_mutate_method_table(&module->module_data()->methods, name, remove, static_cast<uint32_t>(MethodVisibility::Public)))
             env->raise_name_error(name, "method `{}' not defined in {}", name->string(), module->inspect_module());
         GlobalEnv::the()->increment_method_cache_version();
         return Rust::Status::Ok;
@@ -696,7 +723,7 @@ void ModuleObject::define_method(Env *env, SymbolObject *name, Method *method, M
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
     GlobalEnv::the()->increment_method_cache_version();
-    nat_rust_method_table_set(&m_methods, name, method, static_cast<uint32_t>(visibility));
+    nat_rust_method_table_set(&module_data()->methods, name, method, static_cast<uint32_t>(visibility));
 }
 
 // Keep this layout in sync with TableMethod in src/method.rs.
@@ -722,7 +749,7 @@ MethodInfo ModuleObject::find_method(Env *, SymbolObject *method_name, ModuleObj
     ModuleObject *matched = nullptr;
     auto *owner = matching_class_or_module ? &matched : nullptr;
     TableMethod entry;
-    if (!nat_rust_find_method(this, method_name, anchor_name, after_method, after_method_found, &m_method_cache, GlobalEnv::the()->method_cache_version(), owner, &entry))
+    if (!nat_rust_find_method(this, method_name, anchor_name, after_method, after_method_found, &module_data()->method_cache, GlobalEnv::the()->method_cache_version(), owner, &entry))
         return {};
 
     if (matched)
@@ -817,18 +844,18 @@ bool ModuleObject::is_subclass_of(ModuleObject *other) {
 Optional<String> ModuleObject::name() const {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     size_t length;
-    auto *bytes = nat_rust_local_module_name(m_identity, &length);
+    auto *bytes = nat_rust_local_module_name(module_data()->identity, &length);
     return bytes ? Optional<String>(String(bytes, length)) : Optional<String>();
 }
 
 void ModuleObject::set_name(String name) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    nat_rust_set_local_module_name(m_identity, name.c_str(), name.size());
+    nat_rust_set_local_module_name(module_data()->identity, name.c_str(), name.size());
 }
 
 ModuleObject *ModuleObject::owner() const {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    return nat_rust_module_owner(m_identity);
+    return nat_rust_module_owner(module_data()->identity);
 }
 
 extern "C" Rust::Status nat_rust_prepend_module_name(String *result, const ModuleObject *module, const char *name, size_t length, bool separator, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -864,23 +891,23 @@ String ModuleObject::inspect_module() const {
 }
 
 const Rust::MethodTable *ModuleObject::methods_table() const {
-    return is_iclass() ? static_cast<const IClassObject *>(this)->IClassObject::methods_table() : m_methods;
+    return is_iclass() ? static_cast<const IClassObject *>(this)->IClassObject::methods_table() : module_data()->methods;
 }
 
 Rust::Constants *&ModuleObject::constants_table() {
-    return is_iclass() ? static_cast<IClassObject *>(this)->IClassObject::constants_table() : m_constants;
+    return is_iclass() ? static_cast<IClassObject *>(this)->IClassObject::constants_table() : module_data()->constants;
 }
 
 const Rust::Constants *ModuleObject::constants_table() const {
-    return is_iclass() ? static_cast<const IClassObject *>(this)->IClassObject::constants_table() : m_constants;
+    return is_iclass() ? static_cast<const IClassObject *>(this)->IClassObject::constants_table() : module_data()->constants;
 }
 
 Rust::ClassVariables *&ModuleObject::class_vars_table() {
-    return is_iclass() ? static_cast<IClassObject *>(this)->IClassObject::class_vars_table() : m_class_vars;
+    return is_iclass() ? static_cast<IClassObject *>(this)->IClassObject::class_vars_table() : module_data()->class_vars;
 }
 
 const Rust::ClassVariables *ModuleObject::class_vars_table() const {
-    return is_iclass() ? static_cast<const IClassObject *>(this)->IClassObject::class_vars_table() : m_class_vars;
+    return is_iclass() ? static_cast<const IClassObject *>(this)->IClassObject::class_vars_table() : module_data()->class_vars;
 }
 
 ModuleObject *ModuleObject::defined_class() {
@@ -1088,7 +1115,7 @@ void ModuleObject::set_method_visibility(Env *env, SymbolObject *name, MethodVis
     auto method_info = find_method(env, name);
     assert_method_defined(env, name, method_info);
     GlobalEnv::the()->increment_method_cache_version();
-    nat_rust_method_table_set(&m_methods, name, method_info.method(), static_cast<uint32_t>(visibility));
+    nat_rust_method_table_set(&module_data()->methods, name, method_info.method(), static_cast<uint32_t>(visibility));
 }
 
 extern "C" Rust::Status nat_rust_check_module_function_receiver(Env *env, uint64_t owner, bool named, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -1205,37 +1232,37 @@ void ModuleObject::visit_children(Visitor &visitor) const {
     {
         std::exception_ptr native_exception;
         uint64_t payload = 0;
-        auto status = nat_rust_trace_module_owner(m_identity, &visitor, &native_exception, &payload);
+        auto status = nat_rust_trace_module_owner(module_data()->identity, &visitor, &native_exception, &payload);
         Rust::unwrap(status, payload, native_exception);
     }
     {
         std::exception_ptr native_exception;
         uint64_t payload = 0;
-        auto status = nat_rust_trace_module_ancestry(m_ancestry, &visitor, &native_exception, &payload);
+        auto status = nat_rust_trace_module_ancestry(module_data()->ancestry, &visitor, &native_exception, &payload);
         Rust::unwrap(status, payload, native_exception);
     }
-    if (m_constants) {
+    if (module_data()->constants) {
         std::exception_ptr native_exception;
         uint64_t payload = 0;
-        auto status = nat_rust_trace_constant_table(m_constants, &visitor, &native_exception, &payload);
+        auto status = nat_rust_trace_constant_table(module_data()->constants, &visitor, &native_exception, &payload);
         Rust::unwrap(status, payload, native_exception);
     }
-    if (m_methods) {
+    if (module_data()->methods) {
         std::exception_ptr native_exception;
         uint64_t payload = 0;
-        auto status = nat_rust_trace_method_table(m_methods, &visitor, &native_exception, &payload);
+        auto status = nat_rust_trace_method_table(module_data()->methods, &visitor, &native_exception, &payload);
         Rust::unwrap(status, payload, native_exception);
     }
-    if (m_method_cache) {
+    if (module_data()->method_cache) {
         std::exception_ptr native_exception;
         uint64_t payload = 0;
-        auto status = nat_rust_trace_method_cache(m_method_cache, &visitor, &native_exception, &payload);
+        auto status = nat_rust_trace_method_cache(module_data()->method_cache, &visitor, &native_exception, &payload);
         Rust::unwrap(status, payload, native_exception);
     }
-    if (m_class_vars) {
+    if (module_data()->class_vars) {
         std::exception_ptr native_exception;
         uint64_t payload = 0;
-        auto status = nat_rust_trace_cvars(m_class_vars, &visitor, &native_exception, &payload);
+        auto status = nat_rust_trace_cvars(module_data()->class_vars, &visitor, &native_exception, &payload);
         Rust::unwrap(status, payload, native_exception);
     }
 }

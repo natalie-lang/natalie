@@ -7,24 +7,19 @@ extern "C" void nat_rust_init_iclass(void *, ModuleObject *, ModuleObject *) noe
 extern "C" ModuleObject *nat_rust_iclass_wrapped(const void *) noexcept;
 extern "C" Rust::Status nat_rust_trace_iclass(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
-IClassObject::IClassObject(ModuleObject *wrapped, ClassObject *super, ModuleObject *includer)
-    : ClassObject { reinterpret_cast<ClassObject *>(-1) } {
-    // We avoid going through GlobalEnv::the()->Class() because iclasses can be
-    // allocated during early bootstrap before Class is wired up. The bogus -1
-    // klass marker is replaced below if Class is available.
-    set_klass(GlobalEnv::the() ? GlobalEnv::the()->Class() : nullptr);
-    mark_iclass_node();
-    nat_rust_init_iclass(m_data, wrapped, includer);
-    set_superclass_DANGEROUSLY(super);
-}
-
 IClassObject *IClassObject::create(ModuleObject *wrapped, ClassObject *super, ModuleObject *includer) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    return new IClassObject(wrapped, super, includer);
+    // IClasses can be allocated during early bootstrap, before Class exists.
+    auto *klass = GlobalEnv::the() ? GlobalEnv::the()->Class() : nullptr;
+    auto *iclass = static_cast<IClassObject *>(allocate_class(klass, allocation_size + 2 * sizeof(void *)));
+    iclass->mark_iclass_node();
+    nat_rust_init_iclass(iclass->iclass_data(), wrapped, includer);
+    iclass->set_superclass_DANGEROUSLY(super);
+    return iclass;
 }
 
 ModuleObject *IClassObject::wrapped_module() const {
-    return nat_rust_iclass_wrapped(m_data);
+    return nat_rust_iclass_wrapped(iclass_data());
 }
 
 const Rust::MethodTable *IClassObject::methods_table() const {
@@ -51,7 +46,7 @@ void IClassObject::visit_children(Visitor &visitor) const {
     ClassObject::visit_children(visitor);
     std::exception_ptr native_exception;
     uint64_t payload = 0;
-    auto status = nat_rust_trace_iclass(m_data, &visitor, &native_exception, &payload);
+    auto status = nat_rust_trace_iclass(iclass_data(), &visitor, &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
 }
 

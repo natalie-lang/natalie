@@ -35,34 +35,32 @@ extern "C" Rust::Status nat_rust_mutate_method_under_lock(Env *, uint64_t, Symbo
 extern "C" Rust::ModuleEvalDefaults *nat_rust_method_definition_defaults(uint64_t) noexcept;
 extern "C" Rust::Status nat_rust_insert_mixin_node(ModuleObject *, ModuleObject *, ModuleObject *, bool, std::exception_ptr *, uint64_t *) noexcept;
 
+// The payload that follows the object header of every Module, Class, and
+// IClass. Rust allocates the object with this zeroed (see
+// nat_rust_allocate_zeroed_object) and C++ initializes it.
+struct ModuleData {
+    Rust::Constants *constants;
+    // Capacity and alignment are checked by ModuleIdentity in Rust.
+    alignas(void *) std::byte identity[4 * sizeof(void *)];
+    // Capacity and alignment are checked by ModuleAncestry in Rust.
+    alignas(void *) std::byte ancestry[5 * sizeof(void *)];
+    Rust::MethodCache *method_cache;
+    Rust::MethodTable *methods;
+    Rust::ClassVariables *class_vars;
+    Rust::ModuleEvalDefaults definition_defaults;
+};
+
+// A handle for modules, which have no C++ fields of their own: ModuleData
+// follows the object header.
 class ModuleObject : public Object {
     friend struct ObjectLayout;
 
 public:
-    static ModuleObject *create() {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new ModuleObject();
-    }
-
-    static ModuleObject *create(const char *name) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new ModuleObject(name);
-    }
-
-    static ModuleObject *create(Type type, ClassObject *klass) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new ModuleObject(type, klass);
-    }
-
-    static ModuleObject *create(ClassObject *klass) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new ModuleObject(klass);
-    }
-
-    static ModuleObject *create(const ModuleObject &other) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new ModuleObject(other);
-    }
+    static ModuleObject *create();
+    static ModuleObject *create(const char *name);
+    static ModuleObject *create(Type type, ClassObject *klass);
+    static ModuleObject *create(ClassObject *klass);
+    static ModuleObject *create(const ModuleObject &other);
 
     Object &operator=(Object &&other) = delete;
     ~ModuleObject();
@@ -183,23 +181,15 @@ private:
     ClassObject *as_class();
 
 protected:
-    ModuleObject();
-    ModuleObject(const char *);
-    ModuleObject(Type, ClassObject *);
+    ModuleObject() = delete;
 
-    ModuleObject(ClassObject *klass)
-        : ModuleObject { Type::Module, klass } { }
+    static ModuleObject *allocate(Type, ClassObject *klass, size_t size);
+    void initialize_module_data(const ModuleObject *other);
 
-    ModuleObject(const ModuleObject &);
+    ModuleData *module_data() const {
+        return reinterpret_cast<ModuleData *>(reinterpret_cast<uintptr_t>(this) + sizeof(Object));
+    }
 
-    Rust::Constants *m_constants { nullptr };
-    // Capacity and alignment are checked by ModuleIdentity in Rust.
-    alignas(void *) std::byte m_identity[4 * sizeof(void *)];
-    // Capacity and alignment are checked by ModuleAncestry in Rust.
-    alignas(void *) std::byte m_ancestry[5 * sizeof(void *)];
-    Rust::MethodCache *m_method_cache { nullptr };
-    Rust::MethodTable *m_methods { nullptr };
-    Rust::ClassVariables *m_class_vars { nullptr };
     Rust::ModuleEvalDefaults &definition_defaults();
     Value change_method_visibility(Env *, Args &, MethodVisibility, bool class_method);
     void install_method_body(Env *, SymbolObject *, Method *, MethodVisibility);
@@ -207,7 +197,6 @@ protected:
     friend Rust::Status nat_rust_mutate_method_under_lock(Env *, uint64_t, SymbolObject *, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
     friend Rust::ModuleEvalDefaults *nat_rust_method_definition_defaults(uint64_t) noexcept;
     friend Rust::Status nat_rust_insert_mixin_node(ModuleObject *, ModuleObject *, ModuleObject *, bool, std::exception_ptr *, uint64_t *) noexcept;
-    Rust::ModuleEvalDefaults m_definition_defaults { MethodVisibility::Public, false };
 };
 
 }

@@ -130,6 +130,14 @@ subsystems move.
    validity). C++ still allocates and frees the TM::String bytes; Rust's
    drop calls `nat_rust_free_string_bytes`.
 
+   Modules, classes, and IClasses have no C++ fields either, but C++ still
+   initializes and destroys their payloads. Rust allocates them with a
+   zeroed payload (`nat_rust_allocate_zeroed_object`). The payload is
+   `ModuleData`, then `Rust::ClassData` for classes, then Rust's `IClassData`
+   for IClasses. `ModuleObject::create`/`ClassObject::create` fill it in, and
+   `~ModuleObject` and the `visit_children` methods still run through
+   cell_dispatch.cpp.
+
 5. **Finish the runtime and its platform services.** Port the remaining
    object families and builtins, then remove their C++ adapters. Move thread
    and fiber machinery, IO and process integration, and FFI in compatible

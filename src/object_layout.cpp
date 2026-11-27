@@ -11,10 +11,10 @@ struct ObjectLayout {
     static_assert(offsetof(Constant, m_data) == 8);
     static_assert(offsetof(Block, m_references) == 8);
     static_assert(offsetof(GlobalVariableInfo, m_data) == 8);
-    static_assert(offsetof(IClassObject, m_data) == 184);
+    static_assert(sizeof(Object) + sizeof(ModuleData) + sizeof(Rust::ClassData) == 184);
     static_assert(offsetof(LexicalScope, m_data) == 8);
-    static_assert(offsetof(ModuleObject, m_ancestry) == 88);
-    static_assert(offsetof(ModuleObject, m_identity) == 56);
+    static_assert(sizeof(Object) + offsetof(ModuleData, ancestry) == 88);
+    static_assert(sizeof(Object) + offsetof(ModuleData, identity) == 56);
     static_assert(offsetof(ThrowCatchException, m_data) == 8);
     static_assert(TM::String::bytes_offset() == 0 && TM::String::length_offset() == 8);
     static_assert(offsetof(FiberObject, m_status) == 152 && sizeof(FiberObject::Status) == 4);

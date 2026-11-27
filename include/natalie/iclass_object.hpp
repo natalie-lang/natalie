@@ -40,10 +40,12 @@ public:
     IClassObject &operator=(const IClassObject &) = delete;
 
 private:
-    IClassObject(ModuleObject *wrapped, ClassObject *super, ModuleObject *includer);
+    IClassObject() = delete;
 
-    // Capacity and alignment are checked by IClassData in Rust.
-    alignas(void *) std::byte m_data[2 * sizeof(void *)];
+    // Rust IClassData follows Rust::ClassData; IClassData checks its capacity.
+    void *iclass_data() const {
+        return reinterpret_cast<void *>(reinterpret_cast<uintptr_t>(this) + allocation_size);
+    }
 };
 
 }

@@ -14,18 +14,32 @@ extern "C" void nat_rust_copy_class_data(Rust::ClassData *, const Rust::ClassDat
 extern "C" void nat_rust_mark_class_initialized(Rust::ClassData *, ObjectType) noexcept;
 extern "C" Rust::Status nat_rust_trace_class_data(const Rust::ClassData *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
-ClassObject::ClassObject(ClassObject *klass)
-    : ModuleObject { Object::Type::Class, klass } {
-    nat_rust_init_class_data(&m_class_data, Type::Object);
+ClassObject *ClassObject::allocate_class(ClassObject *klass, size_t size) {
+    auto *klass_object = static_cast<ClassObject *>(allocate(Type::Class, klass, size));
+    klass_object->initialize_module_data(nullptr);
+    nat_rust_init_class_data(&klass_object->class_data(), Type::Object);
+    return klass_object;
 }
 
-ClassObject::ClassObject(const ClassObject &other)
-    : ModuleObject { other } {
-    nat_rust_copy_class_data(&m_class_data, &other.m_class_data);
+ClassObject *ClassObject::create() {
+    return create(GlobalEnv::the()->Class());
+}
+
+ClassObject *ClassObject::create(ClassObject *klass) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    return allocate_class(klass, allocation_size);
+}
+
+ClassObject *ClassObject::create(const ClassObject &other) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    auto *klass = static_cast<ClassObject *>(allocate(Type::Class, other.klass(), allocation_size));
+    klass->initialize_module_data(&other);
+    nat_rust_copy_class_data(&klass->class_data(), &other.class_data());
+    return klass;
 }
 
 extern "C" const Rust::ClassData *nat_rust_class_data(const ClassObject *klass) noexcept {
-    return &klass->m_class_data;
+    return &klass->class_data();
 }
 
 extern "C" Rust::Status nat_rust_class_superclass(Env *, const Rust::ClassData *, ClassObject *parent, std::exception_ptr *, uint64_t *) noexcept;
@@ -33,7 +47,7 @@ extern "C" Rust::Status nat_rust_class_superclass(Env *, const Rust::ClassData *
 Rust::Status ClassObject::superclass_checked(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return nat_rust_class_superclass(env, &m_class_data, chain_super(), native_exception, payload);
+        return nat_rust_class_superclass(env, &class_data(), chain_super(), native_exception, payload);
     },
         native_exception, payload);
 }
@@ -76,7 +90,7 @@ extern "C" Rust::Status nat_rust_finish_subclass(ClassObject *subclass, ClassObj
             subclass->set_name(std::move(full_name));
         }
         subclass->set_chain_super(parent);
-        return reinterpret_cast<uintptr_t>(&subclass->m_class_data);
+        return reinterpret_cast<uintptr_t>(&subclass->class_data());
     },
         native_exception, payload);
 }
@@ -93,7 +107,7 @@ ClassObject *ClassObject::validate_superclass(Env *env, Value superclass) {
 
 Rust::Status ClassObject::initialize_checked(Env *env, Optional<Value> superclass, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     auto *global = GlobalEnv::the();
-    return nat_rust_class_initialize(env, nat_llvm_pack(this), &m_class_data, nat_llvm_pack(superclass.value_or(global->Object())), nat_llvm_pack(global->Class()), block, native_exception, payload);
+    return nat_rust_class_initialize(env, nat_llvm_pack(this), &class_data(), nat_llvm_pack(superclass.value_or(global->Object())), nat_llvm_pack(global->Class()), block, native_exception, payload);
 }
 
 Value ClassObject::initialize(Env *env, Optional<Value> superclass, Block *block) {
@@ -135,11 +149,9 @@ void ClassObject::initialize_subclass_without_checks(ClassObject *subclass, Env 
 }
 
 ClassObject *ClassObject::bootstrap_class_class(Env *env) {
-    ClassObject *Class = new ClassObject {
-        reinterpret_cast<ClassObject *>(-1)
-    };
+    ClassObject *Class = create(nullptr);
     Class->set_klass(Class);
-    nat_rust_mark_class_initialized(&Class->m_class_data, Type::Class);
+    nat_rust_mark_class_initialized(&Class->class_data(), Type::Class);
     Class->set_name("Class");
     return Class;
 }
@@ -147,7 +159,7 @@ ClassObject *ClassObject::bootstrap_class_class(Env *env) {
 ClassObject *ClassObject::bootstrap_basic_object(Env *env, ClassObject *Class) {
     ClassObject *BasicObject = ClassObject::create();
     BasicObject->set_klass(Class);
-    nat_rust_mark_class_initialized(&BasicObject->m_class_data, Type::Object);
+    nat_rust_mark_class_initialized(&BasicObject->class_data(), Type::Object);
     BasicObject->set_name("BasicObject");
     auto singleton = ClassObject::create(Class);
     Class->initialize_subclass_without_checks(singleton, env, "#<Class:BasicObject>");
@@ -166,7 +178,7 @@ void ClassObject::visit_children(Visitor &visitor) const {
     ModuleObject::visit_children(visitor);
     std::exception_ptr native_exception;
     uint64_t payload = NIL_VALUE;
-    auto status = nat_rust_trace_class_data(&m_class_data, &visitor, &native_exception, &payload);
+    auto status = nat_rust_trace_class_data(&class_data(), &visitor, &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
 }
 

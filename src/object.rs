@@ -1097,6 +1097,28 @@ pub(crate) fn object_header(object: *const c_void) -> *mut ObjectData {
     object_data(object).cast_mut()
 }
 
+/// Allocates an object of `size` bytes whose payload after the header is
+/// zeroed, for families that C++ still initializes (modules and classes).
+///
+/// # Safety
+///
+/// `klass` must be null or a live class, and the outcome slots writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_allocate_zeroed_object(
+    klass: Value, kind: c_int, size: usize, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    extern "C" {
+        fn memset(destination: *mut c_void, value: c_int, len: usize) -> *mut c_void;
+    }
+    let outcome = allocate_object(klass.to_bits() as *mut c_void, kind, size, native_exception).map(|cell| {
+        unsafe { memset(cell.cast::<u8>().wrapping_add(OBJECT_HEADER_SIZE).cast(), 0, size.wrapping_sub(OBJECT_HEADER_SIZE)) };
+        Value::from_bits(cell as u64)
+    });
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+const OBJECT_HEADER_SIZE: usize = 48;
+
 /// Copies the object header (class, ivars, and frozen state) of `source`
 /// into a freshly allocated `destination`, for copies made in C++.
 ///
