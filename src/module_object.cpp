@@ -152,61 +152,12 @@ Constant *ModuleObject::get_own_constant(SymbolObject *name) const {
     return nat_rust_const_table_get(module_data()->constants, name);
 }
 
-extern "C" Rust::Status nat_rust_intern_constant_component(Env *env, uint64_t name, const char *path, size_t remaining, size_t length, bool is_symbol, EncodingObject *encoding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto value = nat_llvm_unpack(name);
-        if (!is_symbol && length == 0)
-            env->raise_name_error(value.as_string(), "wrong constant name {}", value.as_string()->string());
-        auto *symbol = is_symbol ? value.as_symbol() : SymbolObject::intern(path, length, encoding);
-        if (!symbol->is_constant_name()) {
-            String part { path, length };
-            if (is_symbol)
-                env->raise_name_error(symbol, "wrong constant name {}", part);
-            env->raise_name_error(StringObject::create(path, remaining, encoding), "wrong constant name {}", part);
-        }
-        return reinterpret_cast<uintptr_t>(symbol);
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_constant_path_scope(Env *env, uint64_t bits, uint64_t name, bool *is_module, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto value = nat_llvm_unpack(bits);
-        if (!value.is_module())
-            env->raise("TypeError", "{} does not refer to class/module", nat_llvm_unpack(name).inspected(env));
-        auto scope = value.as_module();
-        *is_module = scope->type() == Object::Type::Module;
-        return reinterpret_cast<uintptr_t>(scope);
-    },
-        native_exception, payload);
-}
-
 extern "C" Constant *nat_rust_find_constant_path_member(ModuleObject *, SymbolObject *, ModuleObject *, ModuleObject *, bool, bool, bool, ModuleObject **) noexcept;
 
 extern "C" Rust::Status nat_rust_probe_constant_path(ModuleObject *scope, SymbolObject *name, ModuleObject *object, ModuleObject *basic_object, bool inherit, bool first, bool is_module, ModuleObject **owner, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
         return reinterpret_cast<uintptr_t>(nat_rust_find_constant_path_member(scope, name, object, basic_object, inherit, first, is_module, owner));
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_read_constant_path_value(Env *env, ModuleObject *scope, SymbolObject *symbol, Constant *constant, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        if (auto value = constant ? constant->value() : Optional<Value> {}) {
-            if (constant->is_deprecated()) {
-                if (scope == GlobalEnv::the()->Object())
-                    env->deprecation_warn("constant ::{} is deprecated", symbol->string());
-                else
-                    env->deprecation_warn("constant {}::{} is deprecated", scope->inspect_module(), symbol->string());
-            }
-            *payload = nat_llvm_pack(value.value());
-            return Rust::Status::Ok;
-        }
-        Rust::CheckedExit exit;
-        auto value = scope->send(env, "const_missing"_s, { symbol }, nullptr, MethodVisibility::Private, {}, &exit);
-        *payload = exit.status == Rust::Status::Ok ? nat_llvm_pack(value) : exit.payload;
-        return exit.status;
     },
         native_exception, payload);
 }
@@ -307,21 +258,6 @@ extern "C" Rust::Status nat_rust_create_constant_cell(SymbolObject *name, uint64
 }
 
 extern "C" Rust::Status nat_rust_install_constant(Env *, ModuleObject *, ModuleObject *, Rust::Constants **, SymbolObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_warn_constant_redefined(Env *env, ModuleObject *owner, SymbolObject *name, const char *file, size_t line, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        if (env->global_get("$VERBOSE"_s).is_nil())
-            return Rust::Status::Ok;
-        auto qualified = owner == GlobalEnv::the()->Object() ? name->string() : String::format("{}::{}", owner->inspect_module(), name->string());
-        env->warn(String::format("already initialized constant {}", qualified));
-        if (file) {
-            auto message = String::format("{}:{}: warning: previous definition of {} was here", file, line, name->string());
-            env->global_get("$stderr"_s).send(env, "puts"_s, { StringObject::create(std::move(message)) });
-        }
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
 
 extern "C" Rust::Status nat_rust_assign_constant_locked(Env *env, uint64_t owner, SymbolObject *name, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {

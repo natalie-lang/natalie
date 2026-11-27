@@ -53,12 +53,6 @@ pub(crate) struct ConstantSnapshot {
     is_deprecated: bool,
 }
 
-extern "C" {
-    fn nat_rust_warn_constant_redefined(
-        env: *mut c_void, owner: *mut c_void, name: *mut c_void, file: *const c_char, line: usize,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-}
 
 extern "C" {
     fn nat_rust_probe_compiled_constant_locked(
@@ -101,25 +95,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_intern_constant_component(
-        env: *mut c_void,
-        name: Value,
-        path: *const u8,
-        remaining: usize,
-        length: usize,
-        is_symbol: bool,
-        encoding: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_constant_path_scope(
-        env: *mut c_void,
-        value: Value,
-        name: Value,
-        is_module: *mut bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_probe_constant_path(
         scope: *mut c_void,
         name: *mut c_void,
@@ -129,14 +104,6 @@ extern "C" {
         first: bool,
         is_module: bool,
         owner: *mut *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_read_constant_path_value(
-        env: *mut c_void,
-        scope: *mut c_void,
-        symbol: *mut c_void,
-        constant: *mut c_void,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -1098,4 +1065,108 @@ unsafe fn nat_rust_warn_deprecated_constant(env: *mut c_void, owner: Value, name
         )
     };
     unsafe { crate::write_outcome(outcome.map(|_| 0), payload) }
+}
+
+// Interns one component of a constant path, raising NameError when it isn't
+// a valid constant name.
+unsafe fn nat_rust_intern_constant_component(
+    env: *mut c_void, name: Value, path: *const u8, remaining: usize, length: usize, is_symbol: bool, encoding: *mut c_void,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    use crate::errors::{raise_name_error, Part};
+    let outcome = (|| {
+        if !is_symbol && length == 0 {
+            return raise_name_error(env, name, &[Part::Text(b"wrong constant name "), Part::Display(name)], native_exception);
+        }
+        let symbol = if is_symbol {
+            name
+        } else {
+            let _lock = crate::gc::GcLock::new();
+            let mut detail = 0;
+            let status = unsafe { crate::symbol_object::nat_rust_intern_symbol(path, length, encoding, native_exception, &mut detail) };
+            Value::from_bits(read_outcome(status, detail)?)
+        };
+        if !crate::symbol_object::is_constant_name(symbol) {
+            let subject = if is_symbol { symbol } else { crate::string_object::string_from_bytes(path, remaining, encoding, native_exception)? };
+            return raise_name_error(env, subject, &[Part::Text(b"wrong constant name "), Part::Bytes(path, length)], native_exception);
+        }
+        Ok(symbol.to_bits())
+    })();
+    unsafe { crate::write_outcome(outcome, payload) }
+}
+
+// The module a constant path component names, raising TypeError for any
+// other value.
+unsafe fn nat_rust_constant_path_scope(
+    env: *mut c_void, value: Value, name: Value, is_module: *mut bool, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let object_type = unsafe { crate::object::nat_rust_value_type(value) };
+    let outcome = if object_type == crate::object::MODULE || object_type == crate::object::CLASS {
+        unsafe { is_module.write(object_type == crate::object::MODULE) };
+        Ok(value.to_bits())
+    } else {
+        use crate::errors::Part;
+        crate::errors::raise(env, c"TypeError", &[Part::Display(name), Part::Text(b" does not refer to class/module")], native_exception)
+    };
+    unsafe { crate::write_outcome(outcome, payload) }
+}
+
+// A constant's value, warning when it is deprecated, or `scope.const_missing`
+// when there is no value.
+unsafe fn nat_rust_read_constant_path_value(
+    env: *mut c_void, scope: *mut c_void, symbol: *mut c_void, constant: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    if !constant.is_null() {
+        let data = unsafe { &*constant_data(constant).cast::<ConstantData>() };
+        if let ConstantEntry::Value(value) = data.entry {
+            if data.is_deprecated {
+                let mut detail = 0;
+                let status = unsafe { nat_rust_warn_deprecated_constant(env, Value::from_bits(scope as u64), symbol, native_exception, &mut detail) };
+                if !matches!(status, Status::Ok) {
+                    unsafe { payload.write(detail) };
+                    return status;
+                }
+            }
+            unsafe { payload.write(value.to_bits()) };
+            return Status::Ok;
+        }
+    }
+    let outcome = crate::send_with_arguments(env, Value::from_bits(scope as u64), c"const_missing", &[Value::from_bits(symbol as u64)], native_exception);
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+// With $VERBOSE set, warns that a constant was already initialized and
+// where it was first defined.
+unsafe fn nat_rust_warn_constant_redefined(
+    env: *mut c_void, owner: *mut c_void, name: *mut c_void, file: *const c_char, line: usize, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    use crate::errors::Part;
+    let outcome = (|| {
+        if crate::read_global(env, c"$VERBOSE", native_exception)?.is_nil() {
+            return Ok(0);
+        }
+        let symbol = Value::from_bits(name as u64);
+        let object = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Object) };
+        if owner == object {
+            crate::errors::warn(env, &[Part::Text(b"already initialized constant "), crate::symbol_object::name_part(symbol)], native_exception)?;
+        } else {
+            let owner_name = crate::module_object::module_name(owner, true, native_exception)?.unwrap_or(Value::NIL);
+            crate::errors::warn(
+                env,
+                &[Part::Text(b"already initialized constant "), Part::Display(owner_name), Part::Text(b"::"), crate::symbol_object::name_part(symbol)],
+                native_exception,
+            )?;
+        }
+        if !file.is_null() {
+            let message = crate::errors::message(
+                env,
+                &[Part::CPointer(file), Part::Text(b":"), Part::Integer(line as i64), Part::Text(b": warning: previous definition of "), crate::symbol_object::name_part(symbol), Part::Text(b" was here")],
+                native_exception,
+            )?;
+            let stderr = crate::read_global(env, c"$stderr", native_exception)?;
+            crate::send_with_arguments(env, stderr, c"puts", &[message], native_exception)?;
+        }
+        Ok(0)
+    })();
+    unsafe { crate::write_outcome(outcome, payload) }
 }
