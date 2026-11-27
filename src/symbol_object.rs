@@ -372,16 +372,18 @@ enum SymbolString {
     QuoteSource,
 }
 
-extern "C" {
-    fn nat_rust_create_symbol_string(
-        symbol: *const c_void, kind: SymbolString, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-}
-
+// A String of the name: chilled for Symbol#to_s, frozen for #name, or
+// UTF-8 for quoting the source.
 fn create_string(symbol: *const c_void, kind: SymbolString, native_exception: *mut c_void) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_create_symbol_string(symbol, kind, native_exception, &mut detail) };
-    read_value_outcome(status, detail)
+    let data = unsafe { &*symbol_data(symbol) };
+    let encoding = if matches!(kind, SymbolString::QuoteSource) { crate::string_object::utf8_encoding() } else { data.encoding };
+    let string = crate::string_object::string_from_bytes(data.name_bytes, data.name_length, encoding, native_exception)?;
+    match kind {
+        SymbolString::Chilled => crate::string_object::set_chilled_by_symbol(string),
+        SymbolString::Frozen => unsafe { crate::object::nat_rust_freeze_value(string) },
+        SymbolString::QuoteSource => {}
+    }
+    Ok(string)
 }
 
 /// Symbol#to_s: a chilled String of the name.

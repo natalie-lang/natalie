@@ -6147,6 +6147,11 @@ pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, 
     unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(data.associated as u64), native_exception, payload) }
 }
 
+// Marks a String from Symbol#to_s, which warns before its first mutation.
+pub(crate) fn set_chilled_by_symbol(string: Value) {
+    unsafe { (*string_data(string.to_bits() as *mut c_void)).chilled = 2 };
+}
+
 pub(crate) fn copy_associated(source: Value, copy: Value) {
     let associated = unsafe { (*string_data(source.to_bits() as *mut c_void)).associated };
     unsafe { (*string_data(copy.to_bits() as *mut c_void)).associated = associated };

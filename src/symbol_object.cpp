@@ -30,26 +30,6 @@ void SymbolObject::visit_all_symbols(Visitor &visitor) {
     Rust::unwrap(status, payload, native_exception);
 }
 
-// Keep this C ABI enum in sync with SymbolString in symbol_object.rs.
-enum class SymbolString : uint8_t {
-    Chilled,
-    Frozen,
-    QuoteSource,
-};
-
-extern "C" Rust::Status nat_rust_create_symbol_string(const SymbolObject *symbol, SymbolString kind, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto *encoding = kind == SymbolString::QuoteSource ? nullptr : symbol->encoding(nullptr);
-        auto *string = encoding ? StringObject::create(symbol->string(), encoding) : StringObject::create(symbol->string());
-        if (kind == SymbolString::Chilled)
-            string->set_chilled(StringObject::Chilled::Symbol);
-        else if (kind == SymbolString::Frozen)
-            string->freeze();
-        return nat_llvm_pack(string);
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_symbol_to_s(const SymbolObject *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_symbol_inspect(Env *, const SymbolObject *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_symbol_name(const SymbolObject *, StringObject **, std::exception_ptr *, uint64_t *) noexcept;
