@@ -134,7 +134,9 @@ subsystems move.
    `ArrayStorage` that follows the header (`storage()`), and `StringObject`
    over `StringObject::Data`: a Rust `StringBuffer` (src/string_buffer.rs,
    mirrored in string_buffer.hpp; malloc'd bytes with a trailing NUL) plus
-   encoding, chilled state, and validity. `StringObject::string()` returns a
+   encoding, chilled state, validity, and `associated` (the Strings a
+   `pack("p")` took addresses of, traced by the GC and copied by dup/clone;
+   MRI keeps these in a hidden ivar). `StringObject::string()` returns a
    TM::String copy; read in place with `c_str()`/`length()` or `view()`.
    EncodingObject's byte operations take a `StringView` for that reason.
    Dropping a String frees its bytes from Rust.
@@ -444,9 +446,15 @@ builds a NameError with its `name`. `Part` covers literal text, `inspect`,
 `to_s`, a value's class name, MRI's "inspect nil/true/false (and symbols),
 otherwise the class name" descriptions, and integers. Use it instead of
 adding a C++ `env->raise` bridge. Most of the old error bridges are gone; the
-ones left format with C++ helpers (`EncodingObject::encode_codepoint`,
-`ArrayPacker::quote_unprintable`) or raise LocalJumpError, KeyError, or
-errno-based errors.
+ones left format with C++ helpers (`EncodingObject::encode_codepoint`)
+or raise LocalJumpError, KeyError, or errno-based errors.
+
+Encoding lookups by name are in src/encoding.rs: `find_encoding`
+(Encoding.find), `special_encoding` ("external", "internal", "locale",
+"filesystem"), and `encoding_named` (plain names, ignoring case; C++ calls it
+as `nat_rust_encoding_named`). `kernel_module::default_inspect` is the
+`#<Class:0x...>` fallback that interpolation and an uninitialized Regexp
+use.
 
 - Use the existing tagged machine-word representation over the C ABI.
   Pack and unpack C++ `Value` with `nat_llvm_pack` and `nat_llvm_unpack`.
