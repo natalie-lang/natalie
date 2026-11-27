@@ -11,19 +11,6 @@ extern "C" {
     fn calloc(count: usize, size: usize) -> *mut c_void;
     fn free(address: *mut c_void);
     fn abort() -> !;
-    fn nat_rust_ivar_receiver(receiver: Value) -> *mut c_void;
-    fn nat_rust_coerce_ivar_name(
-        env: *mut c_void,
-        name: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_check_ivar_mutable(
-        env: *mut c_void,
-        receiver: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_access_ivar(
         env: *mut c_void,
         receiver: *mut c_void,
@@ -477,4 +464,31 @@ unsafe fn raise_missing_ivar(env: *mut c_void, name: *mut c_void, native_excepti
         crate::errors::raise_name_error(env, name, &[Part::Text(b"instance variable "), Part::Display(name), Part::Text(b" not defined")], native_exception)
     };
     unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+// The object holding the receiver's instance variables, or null for values
+// that can't have any.
+unsafe fn nat_rust_ivar_receiver(receiver: Value) -> *mut c_void {
+    if unsafe { crate::object::nat_rust_value_has_instance_variables(receiver) } { receiver.to_bits() as *mut c_void } else { core::ptr::null_mut() }
+}
+
+// An instance variable name: a Symbol or String that names one.
+unsafe fn nat_rust_coerce_ivar_name(env: *mut c_void, name: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::Part;
+    let outcome = (|| {
+        let symbol = crate::module_object::symbol_argument(env, name, native_exception)?;
+        if !crate::symbol_object::is_instance_variable_name(symbol) {
+            let reported = if unsafe { crate::object::is_string(name) } { name } else { symbol };
+            return crate::errors::raise_name_error(
+                env, reported, &[Part::Text(b"`"), crate::symbol_object::name_part(symbol), Part::Text(b"' is not allowed as an instance variable name")], native_exception,
+            );
+        }
+        Ok(symbol.to_bits())
+    })();
+    unsafe { crate::write_outcome(outcome, payload) }
+}
+
+unsafe fn nat_rust_check_ivar_mutable(env: *mut c_void, receiver: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = crate::assert_not_frozen(env, receiver, native_exception).map(|_| receiver.to_bits());
+    unsafe { crate::write_outcome(outcome, payload) }
 }

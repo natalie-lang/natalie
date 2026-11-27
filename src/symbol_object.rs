@@ -689,3 +689,7 @@ pub(crate) fn name_part(symbol: Value) -> crate::errors::Part<'static> {
     let data = unsafe { &*symbol_data(symbol.to_bits() as *const c_void) };
     crate::errors::Part::Bytes(data.name_bytes, data.name_length)
 }
+
+pub(crate) fn is_instance_variable_name(symbol: Value) -> bool {
+    matches!(name_type(symbol), NameType::IVar)
+}

@@ -15,10 +15,6 @@ extern "C" void nat_rust_install_global_read_hook(void *, ReadGlobalHook) noexce
 extern "C" void nat_rust_install_global_write_hook(void *, WriteGlobalHook) noexcept;
 extern "C" Status nat_rust_visit_global_data(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" void nat_rust_global_set_verbose(bool verbose) noexcept {
-    GlobalEnv::the()->set_verbose(verbose);
-}
-
 extern "C" Status nat_rust_global_warn_deprecated(Env *env, SymbolObject *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         env->deprecation_warn("'{}' is deprecated", name->string());

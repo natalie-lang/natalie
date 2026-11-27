@@ -22,7 +22,6 @@ pub(super) enum WriteHook {
 }
 
 extern "C" {
-    fn nat_rust_global_set_verbose(verbose: bool);
     fn nat_rust_global_warn_deprecated(
         env: *mut c_void, name: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -99,4 +98,8 @@ fn write_error(env: *mut c_void, name: *mut c_void, hook: WriteHook, value: Valu
             raise(env, c"TypeError", &[Part::Text(b"value of "), Part::Bytes(bytes, length), Part::Text(b" must be String")], native_exception)
         }
     }
+}
+
+unsafe fn nat_rust_global_set_verbose(verbose: bool) {
+    unsafe { (*crate::global_env::global_env_data()).verbose = verbose };
 }

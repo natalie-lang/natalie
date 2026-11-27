@@ -118,27 +118,6 @@ Value KernelModule::dup(Env *env, Value self) {
 
 using Rust::IvarOperation;
 
-extern "C" Object *nat_rust_ivar_receiver(uint64_t receiver) noexcept {
-    auto self = nat_llvm_unpack(receiver);
-    return self.has_instance_variables() ? self.object() : nullptr;
-}
-
-extern "C" Rust::Status nat_rust_coerce_ivar_name(Env *env, uint64_t name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return reinterpret_cast<uintptr_t>(Object::to_instance_variable_name(env, nat_llvm_unpack(name)));
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_check_ivar_mutable(Env *env, uint64_t receiver, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto self = nat_llvm_unpack(receiver);
-        self.assert_not_frozen(env);
-        return reinterpret_cast<uintptr_t>(self.object());
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_reflect_ivar(Env *, uint64_t receiver, uint64_t name, uint64_t value, IvarOperation, std::exception_ptr *, uint64_t *) noexcept;
 
 bool KernelModule::is_a(Env *env, Value self, Value module) {
