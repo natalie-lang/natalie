@@ -109,50 +109,9 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_array_prepare_fill(
-        env: *mut c_void,
-        array: *const ArrayHandle,
-        start: usize,
-        length: i64,
-        value: Value,
-        by_block: bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_array_fill_store(
-        array: *const ArrayHandle,
-        index: usize,
-        value: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_array_association_row(
-        env: *mut c_void,
-        item: Value,
-        column: usize,
-        key: *mut Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_array_index_to_i64(
         env: *mut c_void,
         index: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_array_store(
-        env: *mut c_void,
-        array: *mut c_void,
-        index: usize,
-        value: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_array_erase_range(
-        env: *mut c_void,
-        array: *mut c_void,
-        start: usize,
-        end: usize,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -982,21 +941,26 @@ fn fill(
     };
 
     let by_block = !block.block.is_null();
-    let status = unsafe {
-        nat_rust_array_prepare_fill(
-            block.env, array, start as usize, length, value, by_block, block.native_exception, &mut payload,
-        )
+    array.assert_mutable(block.env, block.native_exception)?;
+    let filled = {
+        let _lock = crate::gc::GcLock::new();
+        unsafe { crate::array_storage::nat_rust_array_storage_fill(array.storage, start as usize, length, value, by_block) }
     };
-    read_outcome(status, payload)?;
+    if !filled {
+        return crate::errors::raise(block.env, c"ArgumentError", &[crate::errors::Part::Text(b"argument too big")], block.native_exception);
+    }
     if by_block && length > 0 {
         let end = start.wrapping_add(length) as usize;
         let mut index = start as usize;
         while index < end {
             let replacement = block.run(&[Value::from_nonnegative_fixnum(index)])?;
-            let status = unsafe {
-                nat_rust_array_fill_store(array, index, replacement, block.native_exception, &mut payload)
+            // Ruby 4.0.9 checks the frozen flag before the fill loop. A
+            // callback can shrink the array, which stops the fill here.
+            let stored = {
+                let _lock = crate::gc::GcLock::new();
+                index < array.len() && unsafe { crate::array_storage::nat_rust_array_storage_fill(array.storage, index, 1, replacement, false) }
             };
-            if read_outcome(status, payload)? == 0 {
+            if !stored {
                 break;
             }
             index = index.wrapping_add(1);
@@ -1180,18 +1144,10 @@ impl ArrayHandle {
     }
 
     fn erase_range(&self, block: &Block, start: usize, end: usize) -> RubyResult<()> {
-        let mut payload = 0;
-        let status = unsafe {
-            nat_rust_array_erase_range(
-                block.env,
-                self.owner,
-                start,
-                end,
-                block.native_exception,
-                &mut payload,
-            )
-        };
-        read_outcome(status, payload).map(|_| ())
+        self.assert_mutable(block.env, block.native_exception)?;
+        let _lock = crate::gc::GcLock::new();
+        unsafe { crate::array_storage::nat_rust_array_storage_erase(self.storage, start, end) };
+        Ok(())
     }
 }
 
@@ -1388,16 +1344,11 @@ fn find_association(
 ) -> RubyResult<Value> {
     let mut index = 0;
     while let Some(item) = array.get(index) {
-        let mut key = Value::NIL;
-        let mut payload = 0;
-        let status = unsafe {
-            nat_rust_array_association_row(
-                env, item, column, &mut key, native_exception, &mut payload,
-            )
-        };
-        let row = read_value_outcome(status, payload)?;
-        if !row.is_nil() && elements_equal(env, native_exception, key, needle, Comparison::Equal)? {
-            return Ok(row);
+        let row = try_convert_array(env, item, native_exception)?;
+        if let Some(key) = ArrayHandle::from_value(row).and_then(|row| row.get(column)) {
+            if elements_equal(env, native_exception, key, needle, Comparison::Equal)? {
+                return Ok(row);
+            }
         }
         index = index.wrapping_add(1);
     }
@@ -1784,11 +1735,11 @@ pub(crate) unsafe fn store_value(
     index: usize,
     value: Value,
 ) -> RubyResult<()> {
-    let mut payload = 0;
-    let status = unsafe {
-        nat_rust_array_store(block.env, array, index, value, block.native_exception, &mut payload)
-    };
-    read_outcome(status, payload).map(|_| ())
+    let array = array_handle(Value::from_bits(array as u64));
+    array.assert_mutable(block.env, block.native_exception)?;
+    let _lock = crate::gc::GcLock::new();
+    unsafe { array.set_locked(index, value) };
+    Ok(())
 }
 
 /// # Safety

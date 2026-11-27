@@ -271,19 +271,6 @@ extern "C" Rust::Status nat_rust_array_fill_operand(Env *env, uint64_t start, bo
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_array_prepare_fill(Env *env, const ArrayHandle *array, size_t start, int64_t length, uint64_t value, bool by_block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        array->owner->assert_not_frozen(env);
-        std::unique_lock<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        if (!nat_rust_array_storage_fill(array->storage, start, length, value, by_block)) {
-            lock.unlock();
-            env->raise("ArgumentError", "argument too big");
-        }
-        return 0;
-    },
-        native_exception, payload);
-}
-
 Value ArrayObject::fill(Env *env, Optional<Value> object, Optional<Value> start, Optional<Value> length, Block *block) {
     if (block && length)
         env->raise("ArgumentError", "wrong number of arguments (given 3, expected 0..2)");
@@ -302,17 +289,6 @@ Value ArrayObject::fill(Env *env, Optional<Value> object, Optional<Value> start,
         nat_llvm_pack(length.value_or(Value::nil())), !length, &payload);
     Rust::unwrap(status, payload, native_exception);
     return this;
-}
-
-extern "C" Rust::Status nat_rust_array_fill_store(const ArrayHandle *array, size_t index, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        // Ruby 4.0.9 checks the frozen flag before the fill loop. A callback
-        // can shrink the array, in which case the fill must stop at this slot.
-        return index < array->storage->size()
-            && nat_rust_array_storage_fill(array->storage, index, 1, value, false);
-    },
-        native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_array_compare_equal(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const RecursionFrame **, bool strict, uint64_t *) noexcept;
@@ -443,20 +419,6 @@ static bool compare_equal(Env *env, const ArrayHandle &left, const ArrayHandle &
     return Rust::unwrap(status, payload, native_exception) != 0;
 }
 
-extern "C" Rust::Status nat_rust_array_association_row(Env *env, uint64_t item, size_t column, uint64_t *key, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto row = ArrayObject::try_convert(env, nat_llvm_unpack(item));
-        if (row.is_nil())
-            return nat_llvm_pack(Value::nil());
-        auto *array = row.as_array();
-        if (array->size() <= column)
-            return nat_llvm_pack(Value::nil());
-        *key = nat_llvm_pack((*array)[column]);
-        return nat_llvm_pack(row);
-    },
-        native_exception, payload);
-}
-
 Value ArrayObject::find_index(Env *env, Optional<Value> object, Block *block, bool search_reverse) {
     if (object && block)
         env->warn("given block not used");
@@ -491,25 +453,6 @@ Value ArrayObject::fetch(Env *env, Value index, Optional<Value> default_value, B
     uint64_t payload = 0;
     auto status = fetch_array(env, this, index, default_value, block, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-extern "C" Rust::Status nat_rust_array_store(Env *env, ArrayObject *array, size_t index, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        array->assert_not_frozen(env);
-        array->set(index, nat_llvm_unpack(value));
-        return 0;
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_array_erase_range(Env *env, ArrayObject *array, size_t start, size_t end, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        array->assert_not_frozen(env);
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        array->erase_range(start, end);
-        return 0;
-    },
-        native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_array_comparison(Env *env, uint64_t left, uint64_t right, const uint64_t *block_result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
