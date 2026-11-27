@@ -852,7 +852,7 @@ fn integer_absolute(number: Value, native_exception: *mut c_void) -> RubyResult<
     }
 }
 
-fn integer_arithmetic(
+pub(crate) fn integer_arithmetic(
     env: *mut c_void, left: Value, right: Value, operation: IntegerArithmetic, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
     use IntegerArithmetic::*;

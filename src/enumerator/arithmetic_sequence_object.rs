@@ -147,16 +147,6 @@ enum ProgressionOperation {
 }
 
 extern "C" {
-    fn nat_rust_progression_operation(
-        env: *mut c_void, receiver: Value, argument: Value, operation: ProgressionOperation,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_progression_box(
-        env: *mut c_void, value: f64, integer: bool, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_progression_last_error(
-        env: *mut c_void, error: ProgressionLastError, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_collect_array_element(array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     #[link_name = "floor"]
     fn floor_double(value: f64) -> f64;
@@ -714,3 +704,48 @@ crate::rust_method::rust_method!(nat_rust_arithmetic_sequence_each, |env, s, _, 
 crate::rust_call::rust_call!(nat_rust_arithmetic_sequence_from_numeric, |env, receiver, args, ne| {
     new_sequence(env, Value::NIL, receiver, args.get(0), args.get(1), false, ne)
 });
+
+// One step of sequence arithmetic, sent to the operands so user-defined
+// numerics work.
+unsafe fn nat_rust_progression_operation(
+    env: *mut c_void, receiver: Value, argument: Value, operation: ProgressionOperation, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    use crate::integer_methods::{integer_arithmetic, IntegerArithmetic};
+    use crate::value::{coerce_value, ValueConversion};
+    let send = |name: &core::ffi::CStr, arguments: &[Value]| crate::send_with_arguments(env, receiver, name, arguments, native_exception);
+    let outcome = match operation {
+        ProgressionOperation::Add => send(c"+", &[argument]),
+        ProgressionOperation::Multiply => send(c"*", &[argument]),
+        ProgressionOperation::Greater => send(c">", &[argument]),
+        ProgressionOperation::Less => send(c"<", &[argument]),
+        ProgressionOperation::Infinite => send(c"infinite?", &[]),
+        ProgressionOperation::Float => coerce_value(env, receiver, ValueConversion::Float, native_exception),
+        ProgressionOperation::Yield => send(c"<<", &[argument]),
+        ProgressionOperation::Subtract => send(c"-", &[argument]),
+        ProgressionOperation::Divide => send(c"/", &[argument]),
+        ProgressionOperation::Floor => send(c"floor", &[]),
+        ProgressionOperation::ToInteger => coerce_value(env, receiver, ValueConversion::Integer, native_exception),
+        ProgressionOperation::IntegerDifference => integer_arithmetic(env, receiver, argument, IntegerArithmetic::Subtract, native_exception),
+        ProgressionOperation::IntegerQuotient => integer_arithmetic(env, receiver, argument, IntegerArithmetic::Divide, native_exception),
+        ProgressionOperation::IntegerRemainder => integer_arithmetic(env, receiver, argument, IntegerArithmetic::Modulo, native_exception),
+    };
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+// A Float element, or an Integer one for integer sequences.
+unsafe fn nat_rust_progression_box(env: *mut c_void, value: f64, integer: bool, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = crate::float_object::box_float(value, native_exception).and_then(|float| {
+        if integer { crate::value::coerce_value(env, float, crate::value::ValueConversion::Integer, native_exception) } else { Ok(float) }
+    });
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+unsafe fn nat_rust_progression_last_error(env: *mut c_void, error: ProgressionLastError, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome: RubyResult<u64> = match error {
+        ProgressionLastError::Endless => raise(env, c"RangeError", &[Part::Text(b"cannot get the last element of endless arithmetic sequence")], native_exception),
+        ProgressionLastError::NegativeCount => raise(env, c"ArgumentError", &[Part::Text(b"negative array size")], native_exception),
+        ProgressionLastError::CountTooLarge => raise(env, c"RangeError", &[Part::Text(b"bignum too big to convert into 'long'")], native_exception),
+    };
+    unsafe { crate::write_outcome(outcome, payload) }
+}
