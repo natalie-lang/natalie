@@ -435,13 +435,6 @@ bool ArrayObject::include(Env *env, Value item) {
     return !find_index(env, item, nullptr).is_nil();
 }
 
-extern "C" Rust::Status nat_rust_array_index_to_i64(Env *env, uint64_t index, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return static_cast<uint64_t>(IntegerMethods::convert_to_nat_int_t(env, nat_llvm_unpack(index)));
-    },
-        native_exception, payload);
-}
-
 static Rust::Status fetch_array(Env *env, ArrayObject *array, Value index, Optional<Value> default_value, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     auto handle = ArrayHandle::from(array);
     uint64_t fallback = default_value ? nat_llvm_pack(default_value.value()) : 0;
@@ -453,37 +446,6 @@ Value ArrayObject::fetch(Env *env, Value index, Optional<Value> default_value, B
     uint64_t payload = 0;
     auto status = fetch_array(env, this, index, default_value, block, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-extern "C" Rust::Status nat_rust_array_comparison(Env *env, uint64_t left, uint64_t right, const uint64_t *block_result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto lhs = nat_llvm_unpack(left);
-        auto rhs = nat_llvm_unpack(right);
-        auto result = block_result ? nat_llvm_unpack(*block_result) : lhs.send(env, "<=>"_s, { rhs });
-        if (result.is_nil())
-            env->raise("ArgumentError", "comparison of {} with {} failed", lhs.klass()->inspect_module(), rhs.klass()->inspect_module());
-        return static_cast<uint64_t>(IntegerMethods::convert_to_nat_int_t(env, result));
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_array_sort_less(Env *env, uint64_t left, uint64_t right, const uint64_t *block_result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        if (block_result) {
-            auto result = nat_llvm_unpack(*block_result);
-            if (result.respond_to(env, "<"_s))
-                return result.send(env, "<"_s, { Value::integer(0) }).is_truthy();
-            env->raise("ArgumentError", "comparison of {} with 0 failed", result.klass()->inspect_module());
-        }
-
-        auto lhs = nat_llvm_unpack(left);
-        auto rhs = nat_llvm_unpack(right);
-        auto result = lhs.send(env, "<=>"_s, { rhs });
-        if (result.is_integer())
-            return result.integer() < 0;
-        env->raise("ArgumentError", "comparison of {} with {} failed", lhs.klass()->inspect_module(), rhs.klass()->inspect_module());
-    },
-        native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_array_enumerator(Env *env, ArrayObject *array, const char *name, bool sized, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -498,23 +460,7 @@ extern "C" Rust::Status nat_rust_array_enumerator(Env *env, ArrayObject *array, 
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_array_uniq_insert(Env *env, HashObject *hash, uint64_t key, uint64_t item, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] { return hash->put_if_absent(env, nat_llvm_unpack(key), nat_llvm_unpack(item)); }, native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_array_product(Env *, uint64_t receiver, const Args *, size_t count, Block *, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_array_union_values(Env *env, HashObject *hash, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] { return nat_llvm_pack(hash->values(env)); }, native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_array_lookup_set(Env *env, HashObject *hash, uint64_t value, bool remove, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto key = nat_llvm_unpack(value);
-        return remove ? hash->remove(env, key).has_value() : hash->has_key(env, key);
-    },
-        native_exception, payload);
-}
 
 extern "C" Rust::Status nat_rust_array_intersects(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, uint64_t *) noexcept;
 

@@ -57,28 +57,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_array_lookup_set(
-        env: *mut c_void,
-        hash: *mut c_void,
-        value: Value,
-        remove: bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_array_union_values(
-        env: *mut c_void,
-        hash: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_array_uniq_insert(
-        env: *mut c_void,
-        hash: *mut c_void,
-        key: Value,
-        item: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_array_warn_unused_initialize_block(
         env: *mut c_void,
         native_exception: *mut c_void,
@@ -106,28 +84,6 @@ extern "C" {
         start: Value,
         allow_range: bool,
         operand: *mut ArrayOperand,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_array_index_to_i64(
-        env: *mut c_void,
-        index: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_array_comparison(
-        env: *mut c_void,
-        left: Value,
-        right: Value,
-        block_result: *const Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_array_sort_less(
-        env: *mut c_void,
-        left: Value,
-        right: Value,
-        block_result: *const Value,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -445,11 +401,7 @@ fn union(
     if small {
         return Ok(owner);
     }
-    let mut payload = 0;
-    let status = unsafe {
-        nat_rust_array_union_values(block.env, hash, block.native_exception, &mut payload)
-    };
-    read_value_outcome(status, payload)
+    crate::hash_object::entries_method(block.env, Value::from_bits(hash as u64), false, block.native_exception)
 }
 
 fn build_set(array: &ArrayHandle, block: &mut Block) -> RubyResult<Value> {
@@ -459,13 +411,7 @@ fn build_set(array: &ArrayHandle, block: &mut Block) -> RubyResult<Value> {
 }
 
 fn lookup_set(hash: Value, block: &Block, item: Value, remove: bool) -> RubyResult<bool> {
-    let mut payload = 0;
-    let status = unsafe {
-        nat_rust_array_lookup_set(
-            block.env, hash.to_bits() as *mut c_void, item, remove, block.native_exception, &mut payload,
-        )
-    };
-    Ok(read_outcome(status, payload)? != 0)
+    crate::hash_object::lookup_key(block.env, hash, item, remove, block.native_exception)
 }
 
 fn excluded_by_operands(staged: &ArrayHandle, block: &Block, item: Value) -> RubyResult<bool> {
@@ -708,13 +654,10 @@ fn collect_unique(array: &ArrayHandle, block: &mut Block, hash: *mut c_void) -> 
     let has_block = !block.block.is_null();
     let mut index = 0;
     let mut count = 0usize;
-    let mut payload = 0;
     while let Some(item) = array.get(index) {
         let key = if has_block { block.run(&[item])? } else { item };
-        let status = unsafe {
-            nat_rust_array_uniq_insert(block.env, hash, key, item, block.native_exception, &mut payload)
-        };
-        count = count.wrapping_add(read_outcome(status, payload)? as usize);
+        let inserted = crate::hash_object::put_if_absent(block.env, Value::from_bits(hash as u64), key, item, block.native_exception)?;
+        count = count.wrapping_add(usize::from(inserted));
         index = index.wrapping_add(1);
     }
     Ok(count)
@@ -759,10 +702,7 @@ fn initialize(
                     return Ok(0);
                 }
             }
-            let status = unsafe {
-                nat_rust_array_index_to_i64(block.env, size, block.native_exception, &mut payload)
-            };
-            read_outcome(status, payload)? as i64
+            crate::integer_methods::integer_to_i64(block.env, size, block.native_exception)?
         };
         if length < 0 || length as usize > MAX_CAPACITY {
             let status = unsafe {
@@ -933,10 +873,7 @@ fn fill(
         if length_arg.is_nil() {
             size.wrapping_sub(start)
         } else {
-            let status = unsafe {
-                nat_rust_array_index_to_i64(block.env, length_arg, block.native_exception, &mut payload)
-            };
-            read_outcome(status, payload)? as i64
+            crate::integer_methods::integer_to_i64(block.env, length_arg, block.native_exception)?
         }
     };
 
@@ -1315,10 +1252,7 @@ fn fetch(
         block.warn_overrides_default()?;
     }
 
-    let status = unsafe {
-        nat_rust_array_index_to_i64(block.env, original_index, block.native_exception, &mut payload)
-    };
-    let index = read_outcome(status, payload)? as i64;
+    let index = crate::integer_methods::integer_to_i64(block.env, original_index, block.native_exception)?;
     let size = array.len();
     if let Some(value) = resolve_index(size, index).and_then(|index| array.get(index)) {
         return Ok(value);
@@ -2072,18 +2006,25 @@ fn compare(block: &mut Block, left: Value, right: Value) -> RubyResult<i64> {
     } else {
         Some(block.run(&[left, right])?)
     };
-    let mut payload = 0;
-    let status = unsafe {
-        nat_rust_array_comparison(
-            block.env,
-            left,
-            right,
-            block_result.as_ref().map_or(core::ptr::null(), |value| value),
-            block.native_exception,
-            &mut payload,
-        )
+    let result = match block_result {
+        Some(result) => result,
+        None => crate::send_with_arguments(block.env, left, c"<=>", &[right], block.native_exception)?,
     };
-    Ok(read_outcome(status, payload)? as i64)
+    if result.is_nil() {
+        return comparison_failed(block, left, right);
+    }
+    crate::integer_methods::integer_to_i64(block.env, result, block.native_exception)
+}
+
+fn comparison_failed<T>(block: &Block, left: Value, right: Value) -> RubyResult<T> {
+    use crate::errors::{raise, Part};
+    let left_class = crate::object::real_class(left);
+    let right_class = crate::object::real_class(right);
+    raise(
+        block.env, c"ArgumentError",
+        &[Part::Text(b"comparison of "), Part::Display(left_class), Part::Text(b" with "), Part::Display(right_class), Part::Text(b" failed")],
+        block.native_exception,
+    )
 }
 
 fn extreme(
@@ -2116,10 +2057,7 @@ fn ranked_extremes(
     block: &mut Block,
 ) -> RubyResult<Value> {
     let mut payload = 0;
-    let status = unsafe {
-        nat_rust_array_index_to_i64(block.env, count, block.native_exception, &mut payload)
-    };
-    let count = read_outcome(status, payload)? as i64;
+    let count = crate::integer_methods::integer_to_i64(block.env, count, block.native_exception)?;
     if count < 0 {
         let status = unsafe {
             array_extreme_count_error(block.env, count, block.native_exception, &mut payload)
@@ -2228,18 +2166,23 @@ fn sort_less(block: &mut Block, left: Value, right: Value) -> RubyResult<bool> {
     } else {
         Some(block.run(&[left, right])?)
     };
-    let mut payload = 0;
-    let status = unsafe {
-        nat_rust_array_sort_less(
-            block.env,
-            left,
-            right,
-            block_result.as_ref().map_or(core::ptr::null(), |value| value),
+    if let Some(result) = block_result {
+        if crate::responds_to(block.env, result, c"<", block.native_exception)? {
+            return Ok(crate::send_with_arguments(block.env, result, c"<", &[Value::from_fixnum(0)], block.native_exception)?.is_truthy());
+        }
+        use crate::errors::{raise, Part};
+        let class = crate::object::real_class(result);
+        return raise(
+            block.env, c"ArgumentError",
+            &[Part::Text(b"comparison of "), Part::Display(class), Part::Text(b" with 0 failed")],
             block.native_exception,
-            &mut payload,
-        )
-    };
-    Ok(read_outcome(status, payload)? != 0)
+        );
+    }
+    let result = crate::send_with_arguments(block.env, left, c"<=>", &[right], block.native_exception)?;
+    if !unsafe { crate::object::is_integer(result) } {
+        return comparison_failed(block, left, right);
+    }
+    Ok(crate::integer_methods::compare_integers(result, Value::from_fixnum(0)) == core::cmp::Ordering::Less)
 }
 
 // Both arrays, if present, have the same initialized range and are private to
@@ -2475,9 +2418,7 @@ const PORTION_LAST: u8 = 1;
 const PORTION_DROP: u8 = 2;
 
 fn native_index(env: *mut c_void, value: Value, ne: *mut c_void) -> RubyResult<i64> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_array_index_to_i64(env, value, ne, &mut detail) };
-    Ok(crate::read_outcome(status, detail)? as i64)
+    crate::integer_methods::integer_to_i64(env, value, ne)
 }
 
 fn array_count(env: *mut c_void, value: Value, negative: &core::ffi::CStr, ne: *mut c_void) -> RubyResult<u64> {

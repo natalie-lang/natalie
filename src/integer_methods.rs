@@ -964,6 +964,30 @@ pub fn integer_error<T>(
     crate::errors::raise(env, error, &[crate::errors::Part::CText(message)], native_exception)
 }
 
+/// Converts a value with Ruby's implicit Integer conversion (`to_int`) to an
+/// i64, raising RangeError when it doesn't fit.
+pub(crate) fn integer_to_i64(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<i64> {
+    let integer = crate::value::coerce_value(env, value, crate::value::ValueConversion::Integer, native_exception)?;
+    if let Some(number) = integer.as_fixnum() {
+        return Ok(number);
+    }
+    let negative = compare_integers(integer, Value::from_fixnum(0)) == Ordering::Less;
+    let bits = magnitude_bits(integer);
+    let mut magnitude: u64 = 0;
+    if bits <= 64 {
+        let mut index = bits;
+        while index > 0 {
+            index = index.wrapping_sub(1);
+            magnitude = magnitude.wrapping_mul(2) | magnitude_bit(integer, index) as u64;
+        }
+    }
+    let limit = if negative { 1u64 << 63 } else { (1u64 << 63).wrapping_sub(1) };
+    if bits > 64 || magnitude > limit {
+        return integer_error(env, c"RangeError", c"bignum too big to convert into 'long'", native_exception);
+    }
+    Ok(if negative { (magnitude as i64).wrapping_neg() } else { magnitude as i64 })
+}
+
 pub(crate) fn magnitude_bits(value: Value) -> u32 {
     if let Some(number) = value.as_fixnum() {
         return 64u32.wrapping_sub(number.unsigned_abs().leading_zeros());

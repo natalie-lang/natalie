@@ -1960,14 +1960,41 @@ crate::rust_method::rust_method!(nat_rust_hash_compare_by_identity_p, |_, h, _, 
 crate::rust_method::rust_method!(nat_rust_hash_to_hash, |_, h, _, _, _, _| Ok(h));
 
 extern "C" {
-    fn nat_rust_hash_table_handle(hash: Value, handle: *mut c_void);
     fn nat_rust_hash_new_with_identity(compare_by_identity: bool, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
 
 fn table_handle(hash: Value) -> HashTableHandle {
-    let mut handle = HashTableHandle { owner: core::ptr::null_mut(), table: core::ptr::null_mut(), head: core::ptr::null_mut(), iteration_depth: core::ptr::null() };
-    unsafe { nat_rust_hash_table_handle(hash, (&mut handle as *mut HashTableHandle).cast()) };
-    handle
+    let owner = hash.to_bits() as *mut c_void;
+    let data = hash_data(owner);
+    unsafe {
+        HashTableHandle {
+            owner,
+            table: &raw mut (*data).table,
+            head: &raw mut (*data).key_list,
+            iteration_depth: &raw const (*data).iteration_depth,
+        }
+    }
+}
+
+/// Inserts `value` under `key` unless the key is already present, keeping
+/// the key as given. Returns whether it inserted.
+pub(crate) fn put_if_absent(env: *mut c_void, hash: Value, key: Value, value: Value, native_exception: *mut c_void) -> RubyResult<bool> {
+    let handle = table_handle(hash);
+    let _lock = crate::gc::GcLock::new();
+    let mut payload = 0;
+    let status = unsafe { nat_rust_hash_table_put(env, &handle, key, value, true, native_exception, &mut payload) };
+    Ok(read_outcome(status, payload)? != 0)
+}
+
+/// Whether `key` is present, removing it when `remove` is set.
+pub(crate) fn lookup_key(env: *mut c_void, hash: Value, key: Value, remove: bool, native_exception: *mut c_void) -> RubyResult<bool> {
+    let handle = table_handle(hash);
+    let _lock = crate::gc::GcLock::new();
+    let mut found = false;
+    let mut payload = 0;
+    let status = unsafe { nat_rust_hash_table_lookup(env, &handle, key, remove, &mut found, native_exception, &mut payload) };
+    read_value_outcome(status, payload)?;
+    Ok(found)
 }
 
 fn compares_by_identity(hash: Value) -> bool {

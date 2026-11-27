@@ -231,7 +231,6 @@ unsafe extern "C" fn nat_rust_range_format(
 extern "C" {
     fn nat_rust_range_bsearch_enumerator(env: *mut c_void, receiver: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_range_each_enumerator(env: *mut c_void, receiver: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_array_index_to_i64(env: *mut c_void, index: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_collect_array_element(array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_range_make_sequence(
         env: *mut c_void, begin: Value, end: Value, step: Value, exclusive: bool, native_exception: *mut c_void, payload: *mut u64,
@@ -417,9 +416,7 @@ unsafe extern "C" fn nat_rust_range_first(
         if !has_count {
             return Ok(begin);
         }
-        let mut detail = 0;
-        let status = unsafe { nat_rust_array_index_to_i64(env, count, native_exception, &mut detail) };
-        let count = read_outcome(status, detail)? as i64;
+        let count = crate::integer_methods::integer_to_i64(env, count, native_exception)?;
         if count < 0 {
             return range_error(env, RangeErrorKind::NegativeCount, native_exception);
         }
@@ -440,9 +437,7 @@ fn subtract_offset(value: Value, offset: i64, native_exception: *mut c_void) -> 
 }
 
 fn last_integers(env: *mut c_void, bounds: RangeBounds, count: Value, native_exception: *mut c_void) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_array_index_to_i64(env, count, native_exception, &mut detail) };
-    let count = read_outcome(status, detail)? as i64;
+    let count = crate::integer_methods::integer_to_i64(env, count, native_exception)?;
     if count < 0 {
         return range_error(env, RangeErrorKind::NegativeLastCount, native_exception);
     }

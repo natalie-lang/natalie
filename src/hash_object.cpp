@@ -614,10 +614,6 @@ extern "C" Rust::Status nat_rust_hash_new_like(HashObject *hash, std::exception_
         native_exception, payload);
 }
 
-extern "C" void nat_rust_hash_table_handle(HashObject *hash, HashTableHandle *handle) noexcept {
-    *handle = HashTableHandle::from(hash);
-}
-
 extern "C" Rust::Status nat_rust_hash_new_with_identity(bool compare_by_identity, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         auto *result = HashObject::create();
