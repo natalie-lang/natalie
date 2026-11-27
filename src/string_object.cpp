@@ -213,11 +213,6 @@ extern "C" Rust::Status nat_rust_quote_string(Env *, const StringObject *, bool,
 extern "C" const char *nat_rust_encoding_name_at(size_t, size_t) noexcept;
 
 // Keep these bits in sync with string_object.rs.
-extern "C" bool nat_rust_quote_printable(const EncodingObject *encoding, uint32_t codepoint) noexcept {
-    const auto onig_encoding = ruby_encoding_to_onig_encoding(encoding);
-    return ONIGENC_IS_CODE_PRINT(onig_encoding, codepoint);
-}
-
 static Value quote_string(Env *env, const StringObject *string, bool dump) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
@@ -231,47 +226,6 @@ StringObject *StringObject::inspect(Env *env) const {
 
 String StringObject::dbg_inspect(int indent) const {
     return String::format("<StringObject {h} string=\"{}\">", this, string());
-}
-
-extern "C" size_t nat_rust_successive_string(const char *, size_t, OnigEncoding, bool, bool, char *) noexcept;
-
-extern "C" size_t nat_rust_succ_previous_character(OnigEncoding encoding, const OnigUChar *bytes, size_t length, size_t offset) noexcept {
-    auto *previous = onigenc_get_prev_char_head(encoding, bytes, bytes + offset, bytes + length);
-    return previous ? previous - bytes : offset - 1;
-}
-
-extern "C" int nat_rust_succ_character_length(OnigEncoding encoding, const OnigUChar *bytes, size_t length) noexcept {
-    return ONIGENC_PRECISE_MBC_ENC_LEN(encoding, bytes, bytes + length);
-}
-
-extern "C" uint32_t nat_rust_succ_codepoint(OnigEncoding encoding, const OnigUChar *bytes, size_t length) noexcept {
-    return ONIGENC_MBC_TO_CODE(encoding, bytes, bytes + length);
-}
-
-extern "C" int nat_rust_succ_codepoint_bytes(OnigEncoding encoding, uint32_t codepoint, OnigUChar *bytes, int expected) noexcept {
-    auto length = ONIGENC_CODE_TO_MBCLEN(encoding, codepoint);
-    if (length == expected)
-        return ONIGENC_CODE_TO_MBC(encoding, codepoint, bytes);
-    return length;
-}
-
-extern "C" uint8_t nat_rust_succ_character_kind(OnigEncoding encoding, uint32_t codepoint) noexcept {
-    if (ONIGENC_IS_CODE_DIGIT(encoding, codepoint)) return 2;
-    if (ONIGENC_IS_CODE_ALPHA(encoding, codepoint)) return 1;
-    return 0;
-}
-
-static String successive_string(const String &source, const EncodingObject *encoding) {
-    if (source.is_empty())
-        return {};
-    auto onig_encoding = encoding ? ruby_encoding_to_onig_encoding(encoding) : ONIG_ENCODING_ASCII;
-    if (encoding && encoding->num() == Encoding::BIG5)
-        onig_encoding = ONIG_ENCODING_BIG5;
-    bool ascii_only = encoding && encoding->num() == Encoding::US_ASCII;
-    String result(source.length() + ONIGENC_CODE_TO_MBC_MAXLEN, '\0');
-    auto length = nat_rust_successive_string(source.c_str(), source.length(), onig_encoding, ONIGENC_MBC_MINLEN(onig_encoding) > 1, ascii_only, const_cast<char *>(result.c_str()));
-    result.truncate(length);
-    return result;
 }
 
 StringObject *StringObject::to_s() {
@@ -452,52 +406,6 @@ enum class StringCase : uint8_t {
 };
 
 extern "C" Rust::Status nat_rust_convert_string_case(Env *, StringObject *, uint64_t, uint64_t, uint8_t, StringCase, bool, std::exception_ptr *, uint64_t *) noexcept;
-
-static OnigCaseFoldType onig_case_flags(StringCase operation, uint8_t flags) {
-    OnigCaseFoldType result = 0;
-    if (operation == StringCase::Title)
-        result |= ONIGENC_CASE_TITLECASE;
-    if (operation != StringCase::Lower)
-        result |= ONIGENC_CASE_UPCASE;
-    if (operation == StringCase::Swap || operation == StringCase::Lower)
-        result |= ONIGENC_CASE_DOWNCASE;
-    if (flags & CaseMapAscii)
-        result |= ONIGENC_CASE_ASCII_ONLY;
-    if (flags & CaseMapTurkicAzeri)
-        result |= ONIGENC_CASE_FOLD_TURKISH_AZERI;
-    if (flags & CaseMapLithuanian)
-        result |= ONIGENC_CASE_FOLD_LITHUANIAN;
-    if (flags & CaseMapFold)
-        result = (result & ~ONIGENC_CASE_DOWNCASE) | ONIGENC_CASE_FOLD;
-    return result;
-}
-
-extern "C" Rust::Status nat_rust_map_string_case_character(Env *env, StringObject *string, size_t *offset, StringCase operation, uint8_t flags, unsigned char *out, size_t capacity, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&]() -> uint64_t {
-        auto [valid, view] = string->next_char_result(offset);
-        if (!valid || view.is_empty())
-            env->raise("ArgumentError", "input string invalid");
-        *offset = view.offset() + view.size();
-
-        auto *encoding = string->encoding();
-        const auto onig_encoding = ruby_encoding_to_onig_encoding(encoding);
-        const auto *bytes = reinterpret_cast<const unsigned char *>(string->c_str() + view.offset());
-        if (((flags & CaseMapAscii) && encoding->decode_codepoint(view) >= 128)
-            || (onig_encoding == ONIG_ENCODING_ASCII && (view.size() != 1 || bytes[0] >= 128))) {
-            if (view.size() > capacity)
-                abort();
-            memcpy(out, bytes, view.size());
-            return view.size();
-        }
-        auto options = onig_case_flags(operation, flags);
-        auto end = bytes + view.size();
-        auto written = onig_encoding->case_map(&options, &bytes, end, out, out + capacity, onig_encoding);
-        if (written < 0)
-            env->raise("ArgumentError", "input string invalid");
-        return static_cast<uint64_t>(written);
-    },
-        native_exception, payload);
-}
 
 static Value convert_string_case(Env *env, StringObject *string, Optional<Value> first, Optional<Value> second, StringCase operation, bool inplace) {
     std::exception_ptr native_exception;
@@ -728,10 +636,6 @@ Value StringObject::ord(Env *env) const {
     uint64_t payload = 0;
     auto status = nat_rust_string_ord(env, this, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-extern "C" Rust::Status nat_rust_string_successor(StringObject *string, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] { return nat_llvm_pack(StringObject::create(successive_string(string->string(), string->encoding()), string->encoding())); }, native_exception, payload);
 }
 
 }

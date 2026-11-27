@@ -39,7 +39,6 @@ Value regexp_new(Env *, const StringObject *pattern, int options = 0, EncodingOb
 Value regexp_new(Env *, const String &pattern, int options = 0, EncodingObject *encoding = nullptr);
 Value regexp_compile(Env *, ClassObject *klass, Value pattern, Optional<Value> flags = {});
 Value regexp_quote(Env *, Value);
-EncodingObject *onig_encoding_to_ruby_encoding(OnigEncoding encoding);
 OnigEncoding ruby_encoding_to_onig_encoding(NonNullPtr<const EncodingObject> encoding);
 regex_t *regexp_compiled(Value regexp);
 const StringObject *regexp_pattern(Value regexp);

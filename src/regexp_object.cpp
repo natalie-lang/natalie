@@ -59,76 +59,10 @@ void regexp_assert_initialized(Env *env, Value regexp) {
         env->raise("TypeError", "uninitialized Regexp");
 }
 
-static const auto ruby_encoding_lookup = []() {
-    // No constructor with std::initializer_list, use a lambda to make a const value
-    auto map = Hashmap<OnigEncoding, Encoding>();
-
-    map.put(ONIG_ENCODING_ASCII, Encoding::US_ASCII);
-    map.put(ONIG_ENCODING_ISO_8859_1, Encoding::ISO_8859_1);
-    map.put(ONIG_ENCODING_ISO_8859_2, Encoding::ISO_8859_2);
-    map.put(ONIG_ENCODING_ISO_8859_3, Encoding::ISO_8859_3);
-    map.put(ONIG_ENCODING_ISO_8859_4, Encoding::ISO_8859_4);
-    map.put(ONIG_ENCODING_ISO_8859_5, Encoding::ISO_8859_5);
-    map.put(ONIG_ENCODING_ISO_8859_6, Encoding::ISO_8859_6);
-    map.put(ONIG_ENCODING_ISO_8859_7, Encoding::ISO_8859_7);
-    map.put(ONIG_ENCODING_ISO_8859_8, Encoding::ISO_8859_8);
-    map.put(ONIG_ENCODING_ISO_8859_9, Encoding::ISO_8859_9);
-    map.put(ONIG_ENCODING_ISO_8859_10, Encoding::ISO_8859_10);
-    map.put(ONIG_ENCODING_ISO_8859_11, Encoding::ISO_8859_11);
-    map.put(ONIG_ENCODING_ISO_8859_13, Encoding::ISO_8859_13);
-    map.put(ONIG_ENCODING_ISO_8859_14, Encoding::ISO_8859_14);
-    map.put(ONIG_ENCODING_ISO_8859_15, Encoding::ISO_8859_15);
-    map.put(ONIG_ENCODING_ISO_8859_16, Encoding::ISO_8859_16);
-    map.put(ONIG_ENCODING_UTF_8, Encoding::UTF_8);
-    map.put(ONIG_ENCODING_UTF_16BE, Encoding::UTF_16BE);
-    map.put(ONIG_ENCODING_UTF_16LE, Encoding::UTF_16LE);
-    map.put(ONIG_ENCODING_UTF_32BE, Encoding::UTF_32BE);
-    map.put(ONIG_ENCODING_UTF_32LE, Encoding::UTF_32LE);
-    map.put(ONIG_ENCODING_EUC_JP, Encoding::EUC_JP);
-    // ONIG_ENCODING_EUC_TW has no local encoding
-    // ONIG_ENCODING_EUC_KR has no local encoding
-    // ONIG_ENCODING_EUC_CN has no local encoding
-    map.put(ONIG_ENCODING_SHIFT_JIS, Encoding::SHIFT_JIS);
-    // ONIG_ENCODING_WINDOWS_31J has no local encoding
-    map.put(ONIG_ENCODING_KOI8_R, Encoding::KOI8_R);
-    map.put(ONIG_ENCODING_KOI8_U, Encoding::KOI8_U);
-    map.put(ONIG_ENCODING_WINDOWS_1250, Encoding::Windows_1250);
-    map.put(ONIG_ENCODING_WINDOWS_1251, Encoding::Windows_1251);
-    map.put(ONIG_ENCODING_WINDOWS_1252, Encoding::Windows_1252);
-    map.put(ONIG_ENCODING_WINDOWS_1253, Encoding::Windows_1253);
-    map.put(ONIG_ENCODING_WINDOWS_1254, Encoding::Windows_1254);
-    map.put(ONIG_ENCODING_WINDOWS_1257, Encoding::Windows_1257);
-    // ONIG_ENCODING_BIG5 has no local encoding
-    // ONIG_ENCODING_GB18030 has no local encoding
-
-    return map;
-}();
-
-static const auto onig_encoding_lookup = []() {
-    Vector<OnigEncoding> map { EncodingCount, nullptr };
-    for (auto [onig_encoding, ruby_encoding] : ruby_encoding_lookup) {
-        const auto index = static_cast<size_t>(ruby_encoding) - 1;
-        assert(map.at(index) == nullptr);
-        map[index] = onig_encoding;
-    }
-    return map;
-}();
-
-EncodingObject *onig_encoding_to_ruby_encoding(const OnigEncoding encoding) {
-    auto result = ruby_encoding_lookup.get(encoding);
-    if (result != Encoding::NONE)
-        return EncodingObject::get(result);
-
-    // Use US_ASCII as the default
-    return EncodingObject::get(Encoding::US_ASCII);
-}
+extern "C" OnigEncoding nat_rust_onig_encoding(const EncodingObject *) noexcept;
 
 OnigEncoding ruby_encoding_to_onig_encoding(NonNullPtr<const EncodingObject> encoding) {
-    auto result = onig_encoding_lookup.at(static_cast<size_t>(encoding->num()) - 1);
-    if (result) return result;
-
-    // Use US_ASCII as the default
-    return ONIG_ENCODING_ASCII;
+    return nat_rust_onig_encoding(encoding.operator->());
 }
 
 extern "C" Rust::Status nat_rust_regexp_quote(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
@@ -401,10 +335,6 @@ extern "C" Rust::Status nat_rust_regexp_search_error(Env *env, ssize_t error, st
         env->raise("RuntimeError", reinterpret_cast<char *>(message));
     },
         native_exception, payload);
-}
-
-extern "C" EncodingObject *nat_rust_onig_to_ruby_encoding(OnigEncoding encoding) noexcept {
-    return onig_encoding_to_ruby_encoding(encoding);
 }
 
 extern "C" Rust::Status nat_rust_regexp_text(const char *bytes, size_t length, EncodingObject *encoding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {

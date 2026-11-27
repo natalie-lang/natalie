@@ -3592,12 +3592,6 @@ const CASE_TURKIC: u8 = 2;
 const CASE_LITHUANIAN: u8 = 4;
 const CASE_FOLD: u8 = 8;
 
-extern "C" {
-    fn nat_rust_map_string_case_character(
-        env: *mut c_void, string: *mut c_void, offset: *mut usize, operation: StringCase, flags: u8,
-        out: *mut u8, capacity: usize, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-}
 
 fn case_options(operation: StringCase, first: Value, second: Value, count: u8) -> Result<u8, CaseOptionError> {
     if count == 0 {
@@ -4386,7 +4380,6 @@ const QUOTE_UTF8: u8 = 8;
 extern "C" {
     fn nat_rust_inspect_encoding() -> *mut c_void;
     pub(crate) fn nat_rust_binary_encoding() -> *mut c_void;
-    fn nat_rust_quote_printable(encoding: *mut c_void, codepoint: u32) -> bool;
 }
 
 struct QuotedOutput {
@@ -4460,11 +4453,6 @@ fn escape_control(codepoint: u32) -> Option<u8> {
 }
 
 extern "C" {
-    fn nat_rust_succ_previous_character(encoding: *const c_void, bytes: *const u8, length: usize, offset: usize) -> usize;
-    fn nat_rust_succ_character_length(encoding: *const c_void, bytes: *const u8, length: usize) -> c_int;
-    fn nat_rust_succ_codepoint(encoding: *const c_void, bytes: *const u8, length: usize) -> u32;
-    fn nat_rust_succ_codepoint_bytes(encoding: *const c_void, codepoint: u32, bytes: *mut u8, expected: c_int) -> c_int;
-    fn nat_rust_succ_character_kind(encoding: *const c_void, codepoint: u32) -> u8;
 }
 
 // Onigmo's maximum encoded codepoint width. The native caller allocates
@@ -5310,7 +5298,7 @@ pub(crate) fn quote_string(
         });
         let ascii_literal = !dummy && (32..127).contains(&codepoint);
         let same_encoding_literal = !ascii_literal && !dump && !dummy && encoding == target_encoding
-            && unsafe { nat_rust_quote_printable(encoding, codepoint) };
+            && crate::onigmo::is_print(crate::onigmo::onig_encoding(unsafe { encoding_number(encoding) }), codepoint);
         if escaped.is_none() && ((ascii_literal && offset.wrapping_sub(begin) == 1) || same_encoding_literal) {
             continue;
         }
@@ -5983,7 +5971,6 @@ crate::rust_method::rust_method!(nat_rust_string_initialize_method, |env, s, arg
 });
 
 extern "C" {
-    fn nat_rust_string_successor(string: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_env_errno(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn crypt(key: *const core::ffi::c_char, salt: *const core::ffi::c_char) -> *mut core::ffi::c_char;
     fn strlen(text: *const core::ffi::c_char) -> usize;
@@ -5993,12 +5980,10 @@ fn replace_contents(env: *mut c_void, string: Value, result: Value, ne: *mut c_v
     string_outcome(|p| unsafe { nat_rust_replace_string_contents(env, string_pointer(string), string_pointer(result), ne, p) })
 }
 
-crate::rust_method::rust_method!(nat_rust_string_succ, |_, s, _, _, _, ne| {
-    string_outcome(|p| unsafe { nat_rust_string_successor(string_pointer(s), ne, p) })
-});
+crate::rust_method::rust_method!(nat_rust_string_succ, |_, s, _, _, _, ne| string_successor(string_pointer(s), ne));
 crate::rust_method::rust_method!(nat_rust_string_succ_bang, |env, s, _, _, _, ne| {
     crate::assert_not_frozen(env, s, ne)?;
-    let next = string_outcome(|p| unsafe { nat_rust_string_successor(string_pointer(s), ne, p) })?;
+    let next = string_successor(string_pointer(s), ne)?;
     replace_contents(env, s, next, ne)
 });
 crate::rust_method::rust_method!(nat_rust_string_scrub_bang, |env, s, args, _, block, ne| {
@@ -6945,6 +6930,115 @@ fn check_search_regexp(env: *mut c_void, haystack: *mut c_void, pattern: Value, 
         );
     }
     Ok(())
+}
+
+unsafe fn nat_rust_succ_previous_character(encoding: *const c_void, bytes: *const u8, length: usize, offset: usize) -> usize {
+    unsafe { crate::onigmo::previous_character(encoding.cast(), bytes, length, offset) }
+}
+
+unsafe fn nat_rust_succ_character_length(encoding: *const c_void, bytes: *const u8, length: usize) -> c_int {
+    unsafe { crate::onigmo::character_length(encoding.cast(), bytes, bytes.wrapping_add(length)) }
+}
+
+unsafe fn nat_rust_succ_codepoint(encoding: *const c_void, bytes: *const u8, length: usize) -> u32 {
+    unsafe { crate::onigmo::to_codepoint(encoding.cast(), bytes, bytes.wrapping_add(length)) }
+}
+
+// Writes `codepoint` when it takes `expected` bytes; returns its length.
+unsafe fn nat_rust_succ_codepoint_bytes(encoding: *const c_void, codepoint: u32, bytes: *mut u8, expected: c_int) -> c_int {
+    let length = crate::onigmo::codepoint_length(encoding.cast(), codepoint);
+    if length == expected {
+        return unsafe { crate::onigmo::write_codepoint(encoding.cast(), codepoint, bytes) };
+    }
+    length
+}
+
+// 2 for a digit, 1 for a letter, 0 otherwise.
+unsafe fn nat_rust_succ_character_kind(encoding: *const c_void, codepoint: u32) -> u8 {
+    if crate::onigmo::is_digit(encoding.cast(), codepoint) {
+        2
+    } else if crate::onigmo::is_alpha(encoding.cast(), codepoint) {
+        1
+    } else {
+        0
+    }
+}
+
+// String#succ. BIG5 uses Onigmo's BIG5 tables here though it otherwise
+// matches as ASCII.
+fn string_successor(string: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
+    let encoding = unsafe { string_encoding(string) };
+    let number = unsafe { encoding_number(encoding) };
+    let length = unsafe { string_length_at(string) };
+    if length == 0 {
+        return string_from_bytes(core::ptr::null(), 0, encoding, native_exception);
+    }
+    let onig = if number == 57 { crate::onigmo::big5() } else { crate::onigmo::onig_encoding(number) };
+    let (result, output) = allocate_sized_string(length.wrapping_add(crate::onigmo::CODE_TO_MBC_MAXLEN), encoding, native_exception)?;
+    let written = unsafe {
+        nat_rust_successive_string(string_bytes_address(string), length, onig.cast(), crate::onigmo::min_length(onig) > 1, number == 2, output.cast())
+    };
+    unsafe { nat_rust_truncate_string(result.to_bits() as *mut c_void, written) };
+    Ok(result)
+}
+
+// Case-maps the character at `offset` into `out`, moving past it. Characters
+// an ASCII-only mapping or an ASCII-only encoding can't change are copied.
+unsafe fn nat_rust_map_string_case_character(
+    env: *mut c_void, string: *mut c_void, offset: *mut usize, operation: StringCase, flags: u8, out: *mut u8, capacity: usize,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    use crate::onigmo::*;
+    let outcome = (|| {
+        let encoding = unsafe { string_encoding(string) };
+        let number = unsafe { encoding_number(encoding) };
+        let bytes = unsafe { string_bytes_address(string) };
+        let start = unsafe { offset.read() };
+        let mut size = 0;
+        let valid = unsafe { crate::encoding::nat_rust_encoding_next_char(number, bytes, string_length_at(string), offset, &mut size) };
+        if !valid || size == 0 {
+            return crate::errors::raise(env, c"ArgumentError", &[crate::errors::Part::Text(b"input string invalid")], native_exception);
+        }
+        let character = bytes.wrapping_add(start);
+        let onig = onig_encoding(number);
+        let ascii_only = flags & CASE_ASCII != 0 && unsafe { crate::encoding::nat_rust_encoding_decode(number, character, size) } >= 128;
+        if ascii_only || (onig == ascii() && (size != 1 || unsafe { character.read() } >= 128)) {
+            if size > capacity {
+                unsafe { abort() };
+            }
+            unsafe { memmove(out.cast(), character.cast(), size) };
+            return Ok(size as u64);
+        }
+        let mut options = 0;
+        if matches!(operation, StringCase::Title) {
+            options |= CASE_TITLECASE;
+        }
+        if !matches!(operation, StringCase::Lower) {
+            options |= CASE_UPCASE;
+        }
+        if matches!(operation, StringCase::Swap | StringCase::Lower) {
+            options |= CASE_DOWNCASE;
+        }
+        if flags & CASE_ASCII != 0 {
+            options |= CASE_ASCII_ONLY;
+        }
+        if flags & CASE_TURKIC != 0 {
+            options |= CASE_FOLD_TURKISH_AZERI;
+        }
+        if flags & CASE_LITHUANIAN != 0 {
+            options |= CASE_FOLD_LITHUANIAN;
+        }
+        if flags & self::CASE_FOLD != 0 {
+            options = (options & !CASE_DOWNCASE) | crate::onigmo::CASE_FOLD;
+        }
+        let mut cursor = character;
+        let written = unsafe { case_map(onig, &mut options, &mut cursor, character.wrapping_add(size), out, out.wrapping_add(capacity)) };
+        if written < 0 {
+            return crate::errors::raise(env, c"ArgumentError", &[crate::errors::Part::Text(b"input string invalid")], native_exception);
+        }
+        Ok(written as u64)
+    })();
+    unsafe { write_outcome(outcome, payload) }
 }
 
 fn string_data(string: *mut c_void) -> *mut StringData {

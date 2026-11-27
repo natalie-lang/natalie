@@ -526,7 +526,7 @@ fn regexp_encoding(state: &RegexpState) -> *mut c_void {
     if state.compiled.is_null() {
         return unsafe { nat_rust_regexp_ascii_encoding(true) };
     }
-    let encoding = unsafe { nat_rust_onig_to_ruby_encoding(onig_get_encoding(state.compiled)) };
+    let encoding = crate::onigmo::nat_rust_onig_to_ruby_encoding(unsafe { onig_get_encoding(state.compiled) }.cast());
     if state.has_fixed_encoding() && encoding == unsafe { nat_rust_regexp_ascii_encoding(false) } {
         // Onigmo uses its single-byte ASCII engine for binary regexps.
         let binary = unsafe { nat_rust_regexp_ascii_encoding(true) };
@@ -1321,7 +1321,6 @@ extern "C" {
     fn memcpy(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
     fn onig_free(compiled: *mut c_void);
     fn onig_get_encoding(compiled: *const c_void) -> *const c_void;
-    fn nat_rust_onig_to_ruby_encoding(encoding: *const c_void) -> *mut c_void;
     fn onig_search(
         regexp: *mut c_void, bytes: *const u8, end: *const u8, start: *const u8, range: *const u8,
         region: *mut c_void, options: c_uint,
