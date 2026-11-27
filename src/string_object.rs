@@ -1341,17 +1341,6 @@ enum TrimSide {
 }
 
 extern "C" {
-    fn nat_rust_prepare_string_trim(
-        env: *mut c_void, string: *mut c_void, check_encoding: bool, inplace: bool,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_validate_string_trim_end(
-        env: *mut c_void, string: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_string_trim_codepoint(
-        env: *mut c_void, string: *mut c_void, offset: *mut usize, reverse: bool,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 // Callers resolve the span against the live contents. The in-place callers
@@ -2142,7 +2131,6 @@ unsafe extern "C" fn nat_rust_unary_string(
 }
 
 extern "C" {
-    fn nat_rust_require_ascii_numeric_encoding(env: *mut c_void, string: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_box_string_bigint(digits: Value, base: c_int, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_box_string_checksum(high: u64, low: u64, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
@@ -2369,7 +2357,6 @@ unsafe extern "C" fn nat_rust_sum_string_bytes(
 }
 
 extern "C" {
-    fn nat_rust_box_string_float(text: *const u8, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
 
 struct NumericText {
@@ -3648,8 +3635,6 @@ const CASE_LITHUANIAN: u8 = 4;
 const CASE_FOLD: u8 = 8;
 
 extern "C" {
-    fn nat_rust_string_case_option(argument: Value) -> u8;
-    fn nat_rust_string_case_is_byte_encoding(encoding: *mut c_void, ascii: bool) -> bool;
     fn nat_rust_map_string_case_character(
         env: *mut c_void, string: *mut c_void, offset: *mut usize, operation: StringCase, flags: u8,
         out: *mut u8, capacity: usize, native_exception: *mut c_void, payload: *mut u64,
@@ -3999,14 +3984,6 @@ enum SelectorOperation {
 extern "C" {
     fn realloc(pointer: *mut c_void, bytes: usize) -> *mut c_void;
     fn free(pointer: *mut c_void);
-    fn nat_rust_next_selector_codepoint(
-        env: *mut c_void, string: *mut c_void, offset: *mut usize,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_invalid_selector_range(
-        env: *mut c_void, selector: *mut c_void, first: u64, last: u64,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 struct SelectorReader {
@@ -5078,9 +5055,6 @@ enum UndumpError {
 }
 
 extern "C" {
-    fn nat_rust_undump_incompatible_encoding(
-        env: *mut c_void, string: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_find_dump_encoding(
         env: *mut c_void, name: *const u8, size: usize, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -6602,6 +6576,144 @@ unsafe fn nat_rust_string_validity_cache(string: Value) -> *mut c_int {
 unsafe fn nat_rust_string_store_byte(string: *mut c_void, offset: usize, byte: u8) {
     unsafe { (*string_data(string)).buffer.bytes.wrapping_add(offset).write(byte) };
     forget_validity(string);
+}
+
+fn encoding_error<T>(env: *mut c_void, text: &[u8], encoding: *mut c_void, native_exception: *mut c_void) -> RubyResult<T> {
+    use crate::errors::{raise, Part};
+    raise(env, c"Encoding::CompatibilityError", &[Part::Text(text), Part::CPointer(encoding_name(encoding))], native_exception)
+}
+
+fn require_ascii_compatible(env: *mut c_void, string: *mut c_void, native_exception: *mut c_void) -> RubyResult<u64> {
+    let encoding = unsafe { string_encoding(string) };
+    if crate::encoding::is_ascii_compatible(unsafe { encoding_number(encoding) }) {
+        return Ok(0);
+    }
+    encoding_error(env, b"ASCII incompatible encoding: ", encoding, native_exception)
+}
+
+unsafe fn nat_rust_require_ascii_numeric_encoding(env: *mut c_void, string: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { write_outcome(require_ascii_compatible(env, string, native_exception), payload) }
+}
+
+unsafe fn nat_rust_undump_incompatible_encoding(env: *mut c_void, string: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { write_outcome(require_ascii_compatible(env, string, native_exception), payload) }
+}
+
+unsafe fn nat_rust_box_string_float(text: *const u8, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    extern "C" {
+        fn strtod(text: *const core::ffi::c_char, end: *mut *mut core::ffi::c_char) -> f64;
+    }
+    let number = unsafe { strtod(text.cast(), core::ptr::null_mut()) };
+    unsafe { write_value_outcome(crate::float_object::box_float(number, native_exception), payload) }
+}
+
+// Checks before trimming: a dummy encoding can't be trimmed, and an
+// in-place trim needs a mutable receiver.
+unsafe fn nat_rust_prepare_string_trim(env: *mut c_void, string: *mut c_void, check_encoding: bool, inplace: bool, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = (|| {
+        let encoding = unsafe { string_encoding(string) };
+        if check_encoding && crate::encoding::is_dummy(unsafe { encoding_number(encoding) }) {
+            return encoding_error(env, b"incompatible encoding with this operation: ", encoding, native_exception);
+        }
+        if inplace {
+            crate::assert_not_frozen(env, Value::from_bits(string as u64), native_exception)?;
+        }
+        Ok(0)
+    })();
+    unsafe { write_outcome(outcome, payload) }
+}
+
+unsafe fn nat_rust_validate_string_trim_end(env: *mut c_void, string: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = if string_is_valid(string) { Ok(0) } else { encoding_error(env, b"invalid byte sequence in ", unsafe { string_encoding(string) }, native_exception) };
+    unsafe { write_outcome(outcome, payload) }
+}
+
+// The codepoint after (or before, when `reverse`) `offset`, moving past it;
+// -1 at the end. Invalid bytes raise.
+unsafe fn nat_rust_string_trim_codepoint(env: *mut c_void, string: *mut c_void, offset: *mut usize, reverse: bool, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = (|| {
+        let encoding = unsafe { string_encoding(string) };
+        let number = unsafe { encoding_number(encoding) };
+        let bytes = unsafe { string_bytes_address(string) };
+        let mut size = 0;
+        let valid = if reverse {
+            unsafe { crate::encoding::nat_rust_encoding_prev_char(number, bytes, offset, &mut size) }
+        } else {
+            unsafe { crate::encoding::nat_rust_encoding_next_char(number, bytes, string_length_at(string), offset, &mut size) }
+        };
+        let start = if reverse { unsafe { offset.read() } } else { unsafe { offset.read() }.wrapping_sub(size) };
+        let codepoint = if valid && size != 0 { unsafe { crate::encoding::nat_rust_encoding_decode(number, bytes.wrapping_add(start), size) } } else { -1 };
+        if !valid || (size != 0 && codepoint < 0) {
+            if reverse {
+                return encoding_error(env, b"invalid byte sequence in ", encoding, native_exception);
+            }
+            return invalid_byte_sequence(env, encoding, native_exception);
+        }
+        Ok(codepoint as u64)
+    })();
+    unsafe { write_outcome(outcome, payload) }
+}
+
+unsafe fn nat_rust_next_selector_codepoint(env: *mut c_void, string: *mut c_void, offset: *mut usize, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    extern "C" {
+        fn nat_rust_encoding_next_codepoint(encoding: usize, bytes: *const u8, length: usize, index: *mut usize, size: *mut c_int, codepoint: *mut i64) -> bool;
+    }
+    let outcome = (|| {
+        let encoding = unsafe { string_encoding(string) };
+        let (mut size, mut codepoint) = (0, 0);
+        let valid = unsafe {
+            nat_rust_encoding_next_codepoint(encoding_number(encoding), string_bytes_address(string), string_length_at(string), offset, &mut size, &mut codepoint)
+        };
+        if !valid {
+            return invalid_byte_sequence(env, encoding, native_exception);
+        }
+        Ok(if size == 0 { u64::MAX } else { codepoint as u64 })
+    })();
+    unsafe { write_outcome(outcome, payload) }
+}
+
+unsafe fn nat_rust_invalid_selector_range(env: *mut c_void, selector: *mut c_void, first: u64, last: u64, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let number = unsafe { encoding_number(string_encoding(selector)) };
+    let (mut first_bytes, mut last_bytes) = ([0u8; 4], [0u8; 4]);
+    let first_length = unsafe { crate::encoding::nat_rust_encoding_encode(number, first as i64, first_bytes.as_mut_ptr()) };
+    let last_length = unsafe { crate::encoding::nat_rust_encoding_encode(number, last as i64, last_bytes.as_mut_ptr()) };
+    let outcome: RubyResult<u64> = raise(
+        env, c"ArgumentError",
+        &[Part::Text(b"invalid range \""), Part::Bytes(first_bytes.as_ptr(), first_length), Part::Text(b"-"), Part::Bytes(last_bytes.as_ptr(), last_length), Part::Text(b"\" in string transliteration")],
+        native_exception,
+    );
+    unsafe { write_outcome(outcome, payload) }
+}
+
+// The case-mapping option a Symbol names, as CaseMapType bits.
+unsafe fn nat_rust_string_case_option(argument: Value) -> u8 {
+    if unsafe { crate::object::nat_rust_value_type(argument) } != crate::object::SYMBOL {
+        return 0;
+    }
+    extern "C" {
+        fn nat_rust_symbol_bytes(symbol: *const c_void, length: *mut usize) -> *const u8;
+    }
+    let mut length = 0;
+    let bytes = unsafe { nat_rust_symbol_bytes(argument.to_bits() as *const c_void, &mut length) };
+    let name = unsafe { &*core::ptr::slice_from_raw_parts(bytes, length) };
+    match name {
+        b"ascii" => 1,
+        b"turkic" => 2,
+        b"lithuanian" => 4,
+        b"fold" => 8,
+        _ => 0,
+    }
+}
+
+unsafe fn nat_rust_string_case_is_byte_encoding(encoding: *mut c_void, ascii: bool) -> bool {
+    use crate::encoding::{nat_rust_encoding_property, EncodingProperty};
+    let number = unsafe { encoding_number(encoding) };
+    if ascii {
+        return number == crate::encoding::UTF_8
+            || (nat_rust_encoding_property(number, EncodingProperty::SingleByte) != 0 && crate::encoding::is_ascii_compatible(number));
+    }
+    number == 1 || number == 2
 }
 
 fn string_data(string: *mut c_void) -> *mut StringData {

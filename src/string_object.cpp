@@ -393,24 +393,6 @@ enum class SelectorOperation : uint8_t {
 
 extern "C" Rust::Status nat_rust_select_string_characters(Env *, StringObject *, const Args *, size_t, SelectorOperation, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_next_selector_codepoint(Env *env, const StringObject *string, size_t *offset, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto [valid, length, codepoint] = string->encoding()->next_codepoint(string->view(), offset);
-        if (!valid)
-            env->raise_invalid_byte_sequence_error(string->encoding());
-        return static_cast<uint64_t>(length == 0 ? -1 : codepoint);
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_invalid_selector_range(Env *env, const StringObject *selector, uint64_t first, uint64_t last, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        auto *encoding = selector->encoding();
-        env->raise("ArgumentError", "invalid range \"{}-{}\" in string transliteration", encoding->encode_codepoint(first), encoding->encode_codepoint(last));
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_string_match_index(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_match_string(Env *, uint64_t, uint64_t, uint64_t, bool, Block *, bool, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_string_try_convert(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
@@ -482,14 +464,6 @@ Value StringObject::encode(Env *env, Optional<Value> destination) {
 extern "C" Rust::Status nat_rust_force_string_encoding(Env *, StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_parse_string_integer(Env *, const StringObject *, int, int, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_require_ascii_numeric_encoding(Env *env, const StringObject *string, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        string->assert_ascii_compatible_encoding(env);
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
 
 extern "C" Rust::Status nat_rust_box_string_bigint(const StringObject *digits, int base, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] { return nat_llvm_pack(Integer(BigInt(digits->c_str(), base))); }, native_exception, payload);
@@ -572,22 +546,10 @@ extern "C" Rust::Status nat_rust_complex_polar(Env *env, uint64_t magnitude, uin
 
 extern "C" Rust::Status nat_rust_string_to_float(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_box_string_float(const char *text, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] { return nat_llvm_pack(float_new(strtod(text, nullptr))); }, native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_parse_string_rational(Env *, const StringObject *, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
 
 // Keep these tags in sync with string_object.rs.
 extern "C" Rust::Status nat_rust_undump_string(Env *, const StringObject *, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_undump_incompatible_encoding(Env *env, const StringObject *string, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        string->assert_ascii_compatible_encoding(env);
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
 
 extern "C" Rust::Status nat_rust_find_dump_encoding(Env *env, const char *name, size_t size, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
@@ -703,45 +665,6 @@ enum class TrimSide : uint8_t {
 
 extern "C" Rust::Status nat_rust_trim_string(Env *, StringObject *, TrimSide, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_prepare_string_trim(Env *env, StringObject *string, bool check_encoding, bool inplace, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        if (check_encoding)
-            string->assert_compatible_encoding_for_operation(env);
-        if (inplace)
-            string->assert_not_frozen(env);
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
-static void raise_invalid_trim_end(Env *env, EncodingObject *encoding) {
-    env->raise(Object::const_find(env, encoding->klass(), "CompatibilityError"_s)->as_class(), "invalid byte sequence in {}", encoding->name()->string());
-}
-
-extern "C" Rust::Status nat_rust_validate_string_trim_end(Env *env, StringObject *string, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        if (!string->valid_encoding())
-            raise_invalid_trim_end(env, string->encoding());
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_string_trim_codepoint(Env *env, StringObject *string, size_t *offset, bool reverse, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto [valid, view] = reverse ? string->prev_char_result(offset) : string->next_char_result(offset);
-        auto encoding = string->encoding();
-        auto codepoint = valid && !view.is_empty() ? encoding->decode_codepoint(view) : -1;
-        if (!valid || (!view.is_empty() && codepoint < 0)) {
-            if (reverse)
-                raise_invalid_trim_end(env, encoding);
-            env->raise_invalid_byte_sequence_error(encoding);
-        }
-        return static_cast<uint64_t>(codepoint);
-    },
-        native_exception, payload);
-}
-
 // Keep these tags in sync with string_object.rs.
 enum class StringCase : uint8_t {
     Upper,
@@ -751,28 +674,6 @@ enum class StringCase : uint8_t {
 };
 
 extern "C" Rust::Status nat_rust_convert_string_case(Env *, StringObject *, uint64_t, uint64_t, uint8_t, StringCase, bool, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" uint8_t nat_rust_string_case_option(uint64_t argument) noexcept {
-    auto value = nat_llvm_unpack(argument);
-    if (!value.is_symbol())
-        return 0;
-    const auto &name = value.as_symbol()->string();
-    if (name == "ascii")
-        return CaseMapAscii;
-    if (name == "turkic")
-        return CaseMapTurkicAzeri;
-    if (name == "lithuanian")
-        return CaseMapLithuanian;
-    if (name == "fold")
-        return CaseMapFold;
-    return 0;
-}
-
-extern "C" bool nat_rust_string_case_is_byte_encoding(const EncodingObject *encoding, bool ascii) noexcept {
-    if (ascii)
-        return encoding->num() == Encoding::UTF_8 || (encoding->is_single_byte_encoding() && encoding->is_ascii_compatible());
-    return encoding->num() == Encoding::ASCII_8BIT || encoding->num() == Encoding::US_ASCII;
-}
 
 static OnigCaseFoldType onig_case_flags(StringCase operation, uint8_t flags) {
     OnigCaseFoldType result = 0;
