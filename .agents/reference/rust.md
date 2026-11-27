@@ -535,6 +535,11 @@ use.
   Rust advances the live argument cursor for positional and keyword removal.
   Rust also validates optional lookup against the live range and stack length.
   The original range remains available for implicit `super`.
+  A C++ `Args` window doesn't always end at the top of the argument stack:
+  removing a trailing keyword shrinks the window but leaves the value on the
+  stack. `Args::borrow_stack_frame` asserts the window is on top, so to pass
+  a C++ `Args` to a Rust send, push its values into a fresh frame instead of
+  forwarding its start and length.
 - Rust decides how block arguments are unpacked, truncated, and padded.
   It converts destructured arguments with `to_ary`. The bridge supplies
   stack values and applies the final resize to the private argument array.
