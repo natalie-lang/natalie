@@ -41,6 +41,10 @@ namespace Natalie {
 
 thread_local ArrayStorage *tl_current_arg_stack = nullptr;
 
+extern "C" ArrayStorage *nat_rust_current_arg_stack() noexcept {
+    return tl_current_arg_stack;
+}
+
 extern "C" Rust::Status nat_rust_fiber_validate_storage(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 FiberObject *FiberObject::initialize(Env *env, Optional<Value> blocking_kwarg, Optional<Value> storage_kwarg, Block *block) {

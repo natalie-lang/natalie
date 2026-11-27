@@ -88,22 +88,6 @@ pub(crate) unsafe extern "C" fn nat_rust_remove_keyword_arg(cursor: &mut ArgsCur
     cursor.keyword_index = -1;
 }
 
-extern "C" {
-    fn nat_rust_materialize_block_args(
-        start: usize,
-        count: usize,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_block_argument_at(index: usize) -> Value;
-    fn nat_rust_resize_block_args(
-        env: *mut c_void,
-        array: Value,
-        target: usize,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-}
 
 /// # Safety
 ///
@@ -565,4 +549,47 @@ pub(crate) unsafe extern "C" fn nat_rust_check_argc(
         crate::errors::raise(env, c"ArgumentError", &[Part::Display(message)], native_exception)
     })();
     unsafe { crate::write_outcome(outcome, payload) }
+}
+
+extern "C" {
+    fn nat_rust_current_arg_stack() -> *mut crate::array_storage::ArrayStorage;
+}
+
+unsafe fn nat_rust_block_argument_at(index: usize) -> Value {
+    unsafe { (*nat_rust_current_arg_stack()).get(index).unwrap_or(Value::NIL) }
+}
+
+// A new Array of `count` arguments starting at `start` on the argument stack.
+unsafe fn nat_rust_materialize_block_args(start: usize, count: usize, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = crate::array_object::ArrayHandle::create(count, native_exception).map(|(handle, array)| {
+        let stack = unsafe { &*nat_rust_current_arg_stack() };
+        let _lock = crate::gc::GcLock::new();
+        let mut index = 0;
+        while index < count {
+            unsafe { handle.push_locked(stack.get(start.wrapping_add(index)).unwrap_or(Value::NIL)) };
+            index = index.wrapping_add(1);
+        }
+        array
+    });
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+// Truncates the block's argument Array to `target`, or pads it with nil.
+unsafe fn nat_rust_resize_block_args(_env: *mut c_void, array: Value, target: usize, _native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let Some(handle) = crate::array_object::ArrayHandle::from_value(array) else { return Status::Ok };
+    let _lock = crate::gc::GcLock::new();
+    if target < handle.len() {
+        let mut kept = 0usize;
+        unsafe {
+            handle.retain_locked(|_| {
+                kept = kept.wrapping_add(1);
+                kept <= target
+            })
+        };
+    }
+    while handle.len() < target {
+        unsafe { handle.push_locked(Value::NIL) };
+    }
+    unsafe { payload.write(array.to_bits()) };
+    Status::Ok
 }
