@@ -486,9 +486,7 @@ fn float_unary(
                 return Ok(Value::from_fixnum(0));
             }
 
-            let mut detail = 0;
-            let status = unsafe { nat_rust_float_argument_pi(native_exception, &mut detail) };
-            read_value_outcome(status, detail)
+            box_float(core::f64::consts::PI, native_exception)
         }
     }
 }
@@ -1066,11 +1064,7 @@ unsafe fn nat_rust_float_operand_type_error(env: *mut c_void, value: Value, nati
     unsafe { write_value_outcome(outcome, payload) }
 }
 
-unsafe fn nat_rust_float_argument_pi(native_exception: *mut c_void, payload: *mut u64) -> Status {
-    let outcome = crate::top_level_constant(core::ptr::null_mut(), c"Math", native_exception)
-        .and_then(|math| crate::send_with_arguments(core::ptr::null_mut(), math, c"const_get", &[crate::value::intern_method_name(c"PI", native_exception)?], native_exception));
-    unsafe { write_value_outcome(outcome, payload) }
-}
+
 
 // receiver.infinite? when it responds to it; `found` says whether it did.
 unsafe fn nat_rust_call_infinite_predicate(env: *mut c_void, receiver: Value, found: *mut bool, native_exception: *mut c_void, payload: *mut u64) -> Status {
