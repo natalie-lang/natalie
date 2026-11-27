@@ -324,10 +324,6 @@ extern "C" const RecursionFrame **nat_rust_fiber_recursion_slot() noexcept {
     return FiberObject::current()->recursion_slot();
 }
 
-extern "C" FiberAttributes *nat_rust_fiber_attributes(FiberObject *fiber) noexcept {
-    return fiber->attributes();
-}
-
 // 0 = created, 1 = resumed, 2 = suspended, 3 = terminated.
 extern "C" bool nat_rust_fiber_scheduler_is_relevant() noexcept {
     return FiberObject::scheduler_is_relevant();

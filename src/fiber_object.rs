@@ -22,7 +22,6 @@ struct FiberAttributes {
 }
 
 extern "C" {
-    fn nat_rust_fiber_attributes(fiber: Value) -> *mut FiberAttributes;
     fn nat_rust_fiber_current() -> Value;
     fn nat_rust_fiber_scheduler() -> Value;
     fn nat_rust_fiber_set_scheduler(scheduler: Value);
@@ -294,3 +293,8 @@ pub(crate) unsafe fn fiber_status(fiber: Value) -> u8 {
 // object header); object_layout.cpp checks them.
 const FIBER_STATUS_OFFSET: usize = 176;
 const FIBER_PREVIOUS_OFFSET: usize = 208;
+const FIBER_ATTRIBUTES_OFFSET: usize = 80;
+
+unsafe fn nat_rust_fiber_attributes(fiber: Value) -> *mut FiberAttributes {
+    (fiber.to_bits() as *mut u8).wrapping_add(FIBER_ATTRIBUTES_OFFSET).cast()
+}
