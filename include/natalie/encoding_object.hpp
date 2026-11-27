@@ -25,17 +25,14 @@ enum CaseMapType : uint8_t {
 using namespace TM;
 
 extern "C" size_t nat_rust_encoding_num(const void *) noexcept;
+extern "C" EncodingObject *nat_rust_encoding_object(size_t) noexcept;
+extern "C" EncodingObject *nat_rust_encoding_default(uint8_t) noexcept;
+extern "C" void nat_rust_encoding_set_default(uint8_t, EncodingObject *) noexcept;
 
 // A handle for Encoding objects, which src/encoding.rs allocates and lays
 // out. It has no fields of its own.
 class EncodingObject : public Object {
 public:
-    static void register_encoding(Encoding num, EncodingObject *encoding) {
-        const auto index = static_cast<size_t>(num) - 1;
-        assert(s_encoding_list.at(index) == nullptr);
-        s_encoding_list[index] = encoding;
-    }
-
     Encoding num() const { return static_cast<Encoding>(nat_rust_encoding_num(this)); }
 
     const StringObject *name() const;
@@ -92,29 +89,15 @@ public:
     static EncodingObject *compatible(const StringObject *, const StringObject *);
     static Value find(Env *, Value);
     static ArrayObject *list(Env *env);
-    static const TM::Vector<EncodingObject *> &encodings() { return EncodingObject::s_encoding_list; }
-    static EncodingObject *default_external() { return s_default_external; }
-    static EncodingObject *default_internal() { return s_default_internal; }
-    static EncodingObject *locale() { return s_locale; }
-    static EncodingObject *filesystem() { return s_filesystem; }
-    static void set_default(uint8_t kind, EncodingObject *encoding) {
-        switch (kind) {
-        case 0:
-            s_default_external = encoding;
-            break;
-        case 1:
-            s_default_internal = encoding;
-            break;
-        case 2:
-            s_locale = encoding;
-            break;
-        default:
-            s_filesystem = encoding;
-            break;
-        }
-    }
-    static EncodingObject *get(Encoding encoding) { return s_encoding_list.at(static_cast<size_t>(encoding) - 1); }
+    // The defaults live in src/encoding.rs; kinds are 0 external,
+    // 1 internal, 2 locale, 3 filesystem.
+    static EncodingObject *default_external() { return nat_rust_encoding_default(0); }
+    static EncodingObject *default_internal() { return nat_rust_encoding_default(1); }
+    static EncodingObject *locale() { return nat_rust_encoding_default(2); }
+    static EncodingObject *filesystem() { return nat_rust_encoding_default(3); }
+    static void set_default(uint8_t kind, EncodingObject *encoding) { nat_rust_encoding_set_default(kind, encoding); }
 
+    static EncodingObject *get(Encoding encoding) { return nat_rust_encoding_object(static_cast<size_t>(encoding)); }
     static EncodingObject *find_encoding_by_name(Env *env, String name);
     static EncodingObject *find_encoding(Env *env, Value encoding);
 
@@ -124,13 +107,6 @@ public:
 
 private:
     EncodingObject() = delete;
-
-    static inline TM::Vector<EncodingObject *> s_encoding_list { EncodingCount, nullptr };
-    static inline EncodingObject *s_default_internal = nullptr;
-    // external, locale and filesystem are set by a static initializer function
-    static inline EncodingObject *s_default_external = nullptr;
-    static inline EncodingObject *s_locale = nullptr;
-    static inline EncodingObject *s_filesystem = nullptr;
 };
 
 }

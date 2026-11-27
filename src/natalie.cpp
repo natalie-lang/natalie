@@ -14,11 +14,7 @@ extern "C" uint64_t nat_rust_create_default_random(uint64_t) noexcept;
 extern "C" uint64_t nat_rust_create_default_thread_group(uint64_t) noexcept;
 
 extern "C" Rust::Status nat_rust_encoding_initialize_defaults(Env *, std::exception_ptr *, uint64_t *) noexcept;
-extern "C" void nat_rust_define_encodings(void *, void (*)(size_t, void *) noexcept, void (*)(void *, const char *, void *) noexcept) noexcept;
-
-static void register_encoding(size_t number, void *encoding) noexcept {
-    EncodingObject::register_encoding(static_cast<Encoding>(number), static_cast<EncodingObject *>(encoding));
-}
+extern "C" void nat_rust_define_encodings(void *, void (*)(void *, const char *, void *) noexcept) noexcept;
 
 static void define_encoding_constant(void *encoding_class, const char *name, void *encoding) noexcept {
     static_cast<ClassObject *>(encoding_class)->const_set(SymbolObject::intern(name), static_cast<EncodingObject *>(encoding));
@@ -211,7 +207,7 @@ Env *build_top_env() {
     ClassObject *EncodingConverter = Encoding->subclass(env, "Converter", Object::Type::EncodingConverter);
     Encoding->const_set("Converter"_s, EncodingConverter);
 
-    nat_rust_define_encodings(Encoding, register_encoding, define_encoding_constant);
+    nat_rust_define_encodings(Encoding, define_encoding_constant);
 
     // Must set defaults after the encodings are defined above.
     {

@@ -121,7 +121,10 @@ subsystems move.
    native code throws and catches `ExceptionObject *`; its methods read the
    Rust `ExceptionData` through `nat_rust_exception_data`. `EncodingObject`
    is a field-less handle too: Rust stores the encoding number, and names
-   come from `ENCODING_NAMES` (`nat_rust_encoding_name_at`). `SymbolObject`
+   come from `ENCODING_NAMES` (`nat_rust_encoding_name_at`). The table of
+   Encoding objects and the default encodings are Rust statics too
+   (`nat_rust_encoding_object`, `nat_rust_encoding_default`), which
+   `EncodingObject::get` and `default_external` etc. call. `SymbolObject`
    is the third handle: Rust's `SymbolData` stores the name in a
    `StringBuffer`; `SymbolObject::string()` returns a copy and `view()` reads
    it in place.

@@ -98,8 +98,8 @@ EncodingObject *EncodingObject::find_encoding(Env *env, Value encoding) {
 
 ArrayObject *EncodingObject::list(Env *) {
     auto ary = ArrayObject::create(EncodingCount);
-    for (auto encoding : s_encoding_list)
-        ary->push(encoding);
+    for (size_t number = 1; number <= EncodingCount; number++)
+        ary->push(EncodingObject::get(static_cast<Encoding>(number)));
     // dbg("size {} enccnt {}", ary->size(), EncodingCount);
     assert(ary->size() == EncodingCount);
     return ary;
@@ -117,10 +117,10 @@ ArrayObject *EncodingObject::names(Env *env) const {
     auto array = ArrayObject::create();
     for (size_t index = 0; auto name = encoding_name(this, index); index++)
         array->push(StringObject::create(name));
-    if (this == s_locale) array->push(StringObject::create("locale"));
-    if (this == s_default_external) array->push(StringObject::create("external"));
-    if (this == s_filesystem) array->push(StringObject::create("filesystem"));
-    if (this == s_default_internal) array->push(StringObject::create("internal"));
+    if (this == locale()) array->push(StringObject::create("locale"));
+    if (this == default_external()) array->push(StringObject::create("external"));
+    if (this == filesystem()) array->push(StringObject::create("filesystem"));
+    if (this == default_internal()) array->push(StringObject::create("internal"));
     return array;
 }
 
@@ -260,32 +260,6 @@ nat_int_t EncodingObject::decode_codepoint(StringView &str) const {
 
 bool EncodingObject::is_char_boundary(StringView string, size_t byte_offset) const {
     return nat_rust_encoding_is_char_boundary(static_cast<size_t>(num()), view_bytes(string), string.size(), byte_offset);
-}
-
-// Keep in sync with the default kinds in src/encoding.rs.
-enum class EncodingDefault : uint8_t {
-    External,
-    Internal,
-    Locale,
-    Filesystem,
-};
-
-extern "C" EncodingObject *nat_rust_encoding_default(EncodingDefault kind) noexcept {
-    switch (kind) {
-    case EncodingDefault::External:
-        return EncodingObject::default_external();
-    case EncodingDefault::Internal:
-        return EncodingObject::default_internal();
-    case EncodingDefault::Locale:
-        return EncodingObject::locale();
-    case EncodingDefault::Filesystem:
-        return EncodingObject::filesystem();
-    }
-    NAT_UNREACHABLE();
-}
-
-extern "C" void nat_rust_encoding_set_default(EncodingDefault kind, EncodingObject *encoding) noexcept {
-    EncodingObject::set_default(static_cast<uint8_t>(kind), encoding);
 }
 
 }

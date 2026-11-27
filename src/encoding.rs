@@ -1224,7 +1224,6 @@ fn encoding_constant_names(name: &CStr, mut define: impl FnMut(*const core::ffi:
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_define_encodings(
     context: *mut core::ffi::c_void,
-    register: unsafe extern "C" fn(usize, *mut core::ffi::c_void),
     define: unsafe extern "C" fn(*mut core::ffi::c_void, *const core::ffi::c_char, *mut core::ffi::c_void),
 ) {
     extern "C" {
@@ -1239,7 +1238,9 @@ pub(crate) unsafe extern "C" fn nat_rust_define_encodings(
         };
         unsafe {
             encoding.cast::<u8>().wrapping_add(ENCODING_NUMBER_OFFSET).cast::<usize>().write(number);
-            register(number, encoding.cast());
+        }
+        if let Some(slot) = unsafe { (*core::ptr::addr_of_mut!(ENCODINGS)).get_mut(number) } {
+            *slot = encoding.cast();
         }
         let mut index: usize = 0;
         while let Some(name) = names.get(index) {
@@ -1247,6 +1248,31 @@ pub(crate) unsafe extern "C" fn nat_rust_define_encodings(
             index = index.wrapping_add(1);
         }
         entry = entry.wrapping_add(1);
+    }
+}
+
+// The Encoding objects by number, and the default encodings by kind
+// (external, internal, locale, filesystem). The Encoding constants keep
+// them alive.
+static mut ENCODINGS: [*mut core::ffi::c_void; 128] = [core::ptr::null_mut(); 128];
+static mut DEFAULTS: [*mut core::ffi::c_void; 4] = [core::ptr::null_mut(); 4];
+
+/// The Encoding object for an encoding number.
+#[no_mangle]
+pub(crate) extern "C" fn nat_rust_encoding_object(number: usize) -> *mut core::ffi::c_void {
+    unsafe { (*core::ptr::addr_of!(ENCODINGS)).get(number).copied().unwrap_or(core::ptr::null_mut()) }
+}
+
+/// A default encoding, or null when it isn't set.
+#[no_mangle]
+pub(crate) extern "C" fn nat_rust_encoding_default(kind: u8) -> *mut core::ffi::c_void {
+    unsafe { (*core::ptr::addr_of!(DEFAULTS)).get(usize::from(kind)).copied().unwrap_or(core::ptr::null_mut()) }
+}
+
+#[no_mangle]
+pub(crate) extern "C" fn nat_rust_encoding_set_default(kind: u8, encoding: *mut core::ffi::c_void) {
+    if let Some(slot) = unsafe { (*core::ptr::addr_of_mut!(DEFAULTS)).get_mut(usize::from(kind)) } {
+        *slot = encoding;
     }
 }
 
@@ -1288,16 +1314,15 @@ mod methods {
 
     type Ne = *mut c_void;
 
-    // Keep in sync with EncodingDefault in encoding_object.cpp.
+    // Keep in sync with EncodingObject::default_external and friends.
     const EXTERNAL: u8 = 0;
     const INTERNAL: u8 = 1;
     const LOCALE: u8 = 2;
     const FILESYSTEM: u8 = 3;
 
+    use super::{nat_rust_encoding_default, nat_rust_encoding_object, nat_rust_encoding_set_default};
+
     extern "C" {
-        fn nat_rust_encoding_object(number: usize) -> *mut c_void;
-        fn nat_rust_encoding_default(kind: u8) -> *mut c_void;
-        fn nat_rust_encoding_set_default(kind: u8, encoding: *mut c_void);
         fn nl_langinfo(item: core::ffi::c_int) -> *const c_char;
         fn strlen(text: *const c_char) -> usize;
     }
@@ -1312,11 +1337,11 @@ mod methods {
     }
 
     fn encoding(number: usize) -> Value {
-        Value::from_bits(unsafe { nat_rust_encoding_object(number) } as u64)
+        Value::from_bits(nat_rust_encoding_object(number) as u64)
     }
 
     fn default(kind: u8) -> Value {
-        let encoding = unsafe { nat_rust_encoding_default(kind) };
+        let encoding = nat_rust_encoding_default(kind);
         if encoding.is_null() { Value::NIL } else { Value::from_bits(encoding as u64) }
     }
 
@@ -1457,7 +1482,7 @@ mod methods {
             if kind == EXTERNAL {
                 return crate::integer_methods::integer_error(env, c"ArgumentError", c"default external cannot be nil", ne);
             }
-            unsafe { nat_rust_encoding_set_default(kind, core::ptr::null_mut()) };
+            nat_rust_encoding_set_default(kind, core::ptr::null_mut());
             return Ok(Value::NIL);
         }
         let found = if unsafe { crate::object::is_encoding(value) } {
@@ -1467,9 +1492,9 @@ mod methods {
             find(env, name, ne)?
         };
         let pointer = if found.is_nil() { core::ptr::null_mut() } else { found.to_bits() as *mut c_void };
-        unsafe { nat_rust_encoding_set_default(kind, pointer) };
+        nat_rust_encoding_set_default(kind, pointer);
         if kind == EXTERNAL {
-            unsafe { nat_rust_encoding_set_default(FILESYSTEM, pointer) };
+            nat_rust_encoding_set_default(FILESYSTEM, pointer);
         }
         Ok(default(kind))
     }
@@ -1544,11 +1569,9 @@ mod methods {
             let charmap = locale_charmap(ne)?;
             let locale = find(env, charmap, ne)?;
             let pointer = locale.to_bits() as *mut c_void;
-            unsafe {
-                nat_rust_encoding_set_default(LOCALE, pointer);
-                nat_rust_encoding_set_default(EXTERNAL, pointer);
-                nat_rust_encoding_set_default(FILESYSTEM, pointer);
-            }
+            nat_rust_encoding_set_default(LOCALE, pointer);
+            nat_rust_encoding_set_default(EXTERNAL, pointer);
+            nat_rust_encoding_set_default(FILESYSTEM, pointer);
             Ok(locale)
         })();
         unsafe { crate::write_value_outcome(outcome, payload) }
