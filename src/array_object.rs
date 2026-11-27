@@ -23,19 +23,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_array_join_separator(
-        env: *mut c_void,
-        separator: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_array_join_item(
-        env: *mut c_void,
-        item: Value,
-        nested: *mut bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_array_join_append(
         env: *mut c_void,
         output: Value,
@@ -46,13 +33,6 @@ extern "C" {
     ) -> Status;
     fn nat_rust_array_inspect_item(
         env: *mut c_void,
-        item: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_array_redundant_hash_item(
-        env: *mut c_void,
-        array: *mut c_void,
         item: Value,
         native_exception: *mut c_void,
         payload: *mut u64,
@@ -1168,11 +1148,7 @@ pub(crate) unsafe extern "C" fn nat_rust_array_hash(
             while let Some(item) = array.get(index) {
                 let component = value_hash(env, item, native_exception)?;
                 if !component.is_nil() {
-                    let mut payload = 0;
-                    let status = nat_rust_array_redundant_hash_item(
-                        env, array.owner, item, native_exception, &mut payload,
-                    );
-                    if read_outcome(status, payload)? == 0 {
+                    if !redundant_hash_item(env, array, item, native_exception)? {
                         digest = append_hash(digest, hash_as_i64(env, component, native_exception)?);
                     }
                 }
@@ -1182,6 +1158,71 @@ pub(crate) unsafe extern "C" fn nat_rust_array_hash(
         })
     };
     unsafe { write_value_outcome(result, payload) }
+}
+
+// An equivalent recursive Array already contributes this digest.
+fn redundant_hash_item(env: *mut c_void, array: &ArrayHandle, item: Value, native_exception: *mut c_void) -> RubyResult<bool> {
+    let Some(other) = ArrayHandle::from_value(item) else {
+        return Ok(false);
+    };
+    if other.len() != array.len() {
+        return Ok(false);
+    }
+    if core::ptr::eq(other.owner, array.owner) {
+        return Ok(true);
+    }
+    let slot: *mut *const RecursionFrame = unsafe { nat_rust_fiber_recursion_slot() }.cast();
+    let mut payload = 0;
+    let status = unsafe { nat_rust_array_compare_equal(env, native_exception, array, &other, slot, true, &mut payload) };
+    Ok(read_outcome(status, payload)? != 0)
+}
+
+// The separator for Array#join: the argument, else `$,`, else "".
+fn join_separator(env: *mut c_void, separator: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    extern "C" {
+        fn nat_rust_encoding_object(number: usize) -> *mut c_void;
+    }
+    let separator = if separator.is_nil() { crate::read_global(env, c"$,", native_exception)? } else { separator };
+    if separator.is_nil() {
+        const US_ASCII: usize = 2;
+        return crate::string_object::string_from_bytes(b"".as_ptr(), 0, unsafe { nat_rust_encoding_object(US_ASCII) }, native_exception);
+    }
+    crate::value::coerce_value(env, separator, crate::value::ValueConversion::String, native_exception)
+}
+
+// An element of Array#join as a String, or an Array to join recursively
+// (the second field).
+fn join_item(env: *mut c_void, item: Value, native_exception: *mut c_void) -> RubyResult<(Value, bool)> {
+    use crate::object::{is_array, is_integer, is_string};
+    if unsafe { is_array(item) } {
+        return Ok((item, true));
+    }
+    if unsafe { is_string(item) } {
+        return Ok((item, false));
+    }
+    if unsafe { is_integer(item) } {
+        return Ok((crate::send_with_arguments(env, item, c"to_s", &[], native_exception)?, false));
+    }
+    if crate::responds_to(env, item, c"to_str", native_exception)? {
+        let converted = crate::send_with_arguments(env, item, c"to_str", &[], native_exception)?;
+        if !converted.is_nil() {
+            return Ok((converted, false));
+        }
+    }
+    if crate::responds_to(env, item, c"to_ary", native_exception)? {
+        let converted = crate::send_with_arguments(env, item, c"to_ary", &[], native_exception)?;
+        if !converted.is_nil() {
+            return Ok((converted, true));
+        }
+    }
+    let mut item = item;
+    if crate::responds_to(env, item, c"to_s", native_exception)? {
+        item = crate::send_with_arguments(env, item, c"to_s", &[], native_exception)?;
+    }
+    if unsafe { is_string(item) } {
+        return Ok((item, false));
+    }
+    crate::errors::raise(env, c"NoMethodError", &[crate::errors::Part::Text(b"needed to_str, to_ary, or to_s")], native_exception)
 }
 
 // The Array owner and recursion slot must stay live across Ruby callbacks.
@@ -1203,8 +1244,7 @@ unsafe fn join(
                 let status = nat_rust_string_create(c"".as_ptr(), true, native_exception, &mut payload);
                 return read_value_outcome(status, payload);
             }
-            let status = nat_rust_array_join_separator(env, separator, native_exception, &mut payload);
-            let separator = read_value_outcome(status, payload)?;
+            let separator = join_separator(env, separator, native_exception)?;
             let status = nat_rust_string_create(c"".as_ptr(), false, native_exception, &mut payload);
             let output = read_value_outcome(status, payload)?;
             let mut index = 0;
@@ -1215,9 +1255,7 @@ unsafe fn join(
                     );
                     read_outcome(status, payload)?;
                 }
-                let mut nested = false;
-                let status = nat_rust_array_join_item(env, item, &mut nested, native_exception, &mut payload);
-                let mut item = read_value_outcome(status, payload)?;
+                let (mut item, nested) = join_item(env, item, native_exception)?;
                 if nested {
                     if let Some(child) = ArrayHandle::from_value(item) {
                         item = join(env, &child, separator, slot, native_exception)?;
