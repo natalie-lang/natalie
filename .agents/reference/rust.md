@@ -168,8 +168,9 @@ subsystems move.
    `src/module_object.rs` mirrors `ModuleData` and reads its tables
    through `nat_rust_constant_owner`, because an IClass shares the wrapped
    module's constants, methods, and class variables. Keep that redirection
-   for any new table read. `definition_defaults()` still lives in C++: it
-   prefers the active `module_eval` scope's defaults over the module's own.
+   for any new table read. `nat_rust_method_definition_defaults` prefers
+   the current fiber's innermost `module_eval` scope for the module over the
+   module's own defaults.
 
    `FiberObject` keeps its fields in `FiberObject::Data` after the object
    header: Rust allocates the zeroed payload (`nat_rust_allocate_zeroed_object`),
