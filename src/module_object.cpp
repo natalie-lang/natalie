@@ -367,14 +367,6 @@ extern "C" Rust::Status nat_rust_reflect_class_variable(Env *, uint64_t receiver
 static_assert(static_cast<uint32_t>(MethodVisibility::Private) == 0);
 static_assert(static_cast<uint32_t>(MethodVisibility::Public) == 2);
 
-extern "C" Rust::Status nat_rust_insert_method_body(Env *env, uint64_t owner, SymbolObject *name, Method *method, uint32_t visibility, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        nat_llvm_unpack(owner).as_module()->define_method(env, name, method, static_cast<MethodVisibility>(visibility));
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_copy_method_for_owner(uint64_t owner, SymbolObject *name, Method *method, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         return reinterpret_cast<uintptr_t>(Method::from_other(name->string(), nat_llvm_unpack(owner).as_module(), method));
@@ -617,19 +609,6 @@ enum class MethodBodyKind : uint32_t {
 };
 
 extern "C" const void *nat_rust_method_object_method(uint64_t) noexcept;
-
-extern "C" MethodBodyKind nat_rust_read_method_body(uint64_t bits, void **body) noexcept {
-    auto source = nat_llvm_unpack(bits);
-    if (source.is_proc()) {
-        *body = proc_block(source);
-        return MethodBodyKind::Proc;
-    }
-    if (source.is_method() || source.is_unbound_method()) {
-        *body = const_cast<void *>(nat_rust_method_object_method(bits));
-        return MethodBodyKind::Method;
-    }
-    return MethodBodyKind::Invalid;
-}
 
 extern "C" Rust::Status nat_rust_define_block_body(Env *env, uint64_t receiver, SymbolObject *name, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {

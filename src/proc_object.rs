@@ -120,7 +120,7 @@ unsafe extern "C" fn nat_rust_copy_proc_object(_: *mut c_void, source: Value, na
 ///
 /// `proc` must be a live Proc.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_proc_block(proc: Value) -> *mut c_void {
+pub(crate) unsafe extern "C" fn nat_rust_proc_block(proc: Value) -> *mut c_void {
     unsafe { (*proc_data(proc)).block }
 }
 

@@ -375,7 +375,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    pub(crate) fn nat_rust_read_method_body(source: Value, body: *mut *mut c_void) -> MethodBodyKind;
     fn nat_rust_define_block_body(
         env: *mut c_void,
         receiver: Value,
@@ -389,15 +388,6 @@ extern "C" {
         receiver: Value,
         name: *mut c_void,
         method: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_insert_method_body(
-        env: *mut c_void,
-        owner: Value,
-        name: *mut c_void,
-        method: *mut c_void,
-        visibility: u32,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -2765,4 +2755,35 @@ unsafe fn nat_rust_apply_module_function_under_lock(
         }
         _ => unsafe { crate::write_outcome(undefined_method_error::<u64>(env, module, name, native_exception), payload) },
     }
+}
+
+/// The block of a Proc or the method of a Method/UnboundMethod that
+/// define_method was given.
+///
+/// # Safety
+///
+/// `body` must be writable.
+pub(crate) unsafe fn nat_rust_read_method_body(source: Value, body: *mut *mut c_void) -> MethodBodyKind {
+    match unsafe { crate::object::nat_rust_value_type(source) } {
+        crate::object::PROC => {
+            unsafe { body.write(crate::proc_object::nat_rust_proc_block(source)) };
+            MethodBodyKind::Proc
+        }
+        crate::object::METHOD | crate::object::UNBOUND_METHOD => {
+            unsafe { body.write(crate::method_object::nat_rust_method_object_method(source).cast_mut()) };
+            MethodBodyKind::Method
+        }
+        _ => MethodBodyKind::Invalid,
+    }
+}
+
+unsafe fn nat_rust_insert_method_body(
+    _env: *mut c_void, owner: Value, name: *mut c_void, method: *mut c_void, visibility: u32, _native_exception: *mut c_void, _payload: *mut u64,
+) -> Status {
+    let _lock = crate::gc::GcLock::new();
+    unsafe {
+        nat_rust_increment_method_cache_version();
+        crate::method::nat_rust_method_table_set(methods_slot(owner.to_bits() as *mut c_void), name, method, visibility);
+    }
+    Status::Ok
 }

@@ -112,7 +112,7 @@ unsafe extern "C" fn nat_rust_copy_unbound_method(_: *mut c_void, source: Value,
 ///
 /// `object` must be a live Method or UnboundMethod.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_method_object_method(object: Value) -> *const c_void {
+pub(crate) unsafe extern "C" fn nat_rust_method_object_method(object: Value) -> *const c_void {
     unsafe { (*method_data(object)).method }
 }
 

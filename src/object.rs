@@ -60,8 +60,8 @@ const BINDING: c_int = 3;
 const DIR: c_int = 6;
 const THREAD_GROUP: c_int = 36;
 const THREAD_MUTEX: c_int = 37;
-const METHOD: c_int = 23;
-const UNBOUND_METHOD: c_int = 40;
+pub(crate) const METHOD: c_int = 23;
+pub(crate) const UNBOUND_METHOD: c_int = 40;
 pub(crate) const ENCODING_CONVERTER: c_int = 8;
 
 impl ObjectData {
