@@ -529,8 +529,7 @@ fn shift_integer_words(
     box_integer_words(output, written, negative, native_exception)
 }
 
-#[no_mangle]
-extern "C" fn nat_rust_shift_word_capacity(count: usize, distance: u64, left: bool, negative: bool) -> c_int {
+fn nat_rust_shift_word_capacity(count: usize, distance: u64, left: bool, negative: bool) -> c_int {
     let whole = distance / 32;
     // Reserve an extra word for a left-shift carry or a negative
     // right shift whose rounding increment overflows the high word.
@@ -546,8 +545,7 @@ extern "C" fn nat_rust_shift_word_capacity(count: usize, distance: u64, left: bo
 ///
 /// Both buffers must be live and disjoint. The input must have a normalized
 /// nonzero magnitude. The output must have the calculated word capacity.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_shift_words(
+unsafe fn nat_rust_shift_words(
     words: *const u32, count: usize, distance: u64, left: bool, negative: bool, output: *mut u32,
 ) -> c_int {
     let whole = distance / 32;
