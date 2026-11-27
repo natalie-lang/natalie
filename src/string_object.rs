@@ -124,9 +124,6 @@ extern "C" {
         env: *mut c_void, string: *mut c_void, mode: StringIteration,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_check_string_encoding(
-        env: *mut c_void, string: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 fn next_element(
@@ -441,9 +438,6 @@ extern "C" {
     ) -> Status;
     fn nat_rust_coerce_substitution_replacement(
         env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_replace_string_contents(
-        env: *mut c_void, receiver: *mut c_void, result: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
 }
 
@@ -1441,10 +1435,6 @@ unsafe extern "C" fn nat_rust_trim_string(
 }
 
 extern "C" {
-    fn nat_rust_validate_string_affix(
-        env: *mut c_void, string: *mut c_void, affix: *mut c_void, require_valid: bool,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn memcmp(left: *const c_void, right: *const c_void, length: usize) -> c_int;
 }
 
@@ -1971,7 +1961,6 @@ fn install_string_parts<const N: usize>(
 }
 
 extern "C" {
-    fn nat_rust_check_string_encoding_validity(string: *const c_void) -> bool;
     fn nat_rust_resolve_string_encoding(
         env: *mut c_void, encoding: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -3326,10 +3315,6 @@ extern "C" {
     fn memcpy(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
     fn memmove(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
     fn memset(destination: *mut c_void, value: c_int, length: usize) -> *mut c_void;
-    fn nat_rust_compatible_string_encoding(
-        env: *mut c_void, string: *mut c_void, padding: *mut c_void,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 const MAX_STRING_BYTES: usize = (isize::MAX as usize) - 1; // Includes room for the terminator.
@@ -3580,10 +3565,6 @@ unsafe extern "C" fn nat_rust_pad_string(
 }
 
 extern "C" {
-    fn nat_rust_append_compatible_string(
-        receiver: *mut c_void, operand: *mut c_void, encoding: *mut c_void,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_interpolation_default_string(
         env: *mut c_void, part: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -3727,10 +3708,6 @@ enum StringComparison {
 }
 
 extern "C" {
-    fn nat_rust_strings_are_compatible(left: *mut c_void, right: *mut c_void) -> bool;
-    fn nat_rust_check_string_comparison_method(
-        env: *mut c_void, argument: Value, order: bool, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 pub(crate) fn byte_order(left: *const u8, left_len: usize, right: *const u8, right_len: usize) -> Ordering {
@@ -4458,7 +4435,6 @@ unsafe extern "C" fn nat_rust_select_string_characters(
 }
 
 extern "C" {
-    fn nat_rust_string_valid_encoding(string: *mut c_void) -> bool;
     fn nat_rust_default_scrub_replacement(
         encoding: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -6396,6 +6372,141 @@ unsafe fn nat_rust_quote_encoding_flags(encoding: *mut c_void) -> u8 {
         _ => {}
     }
     flags
+}
+
+fn string_is_valid(string: *mut c_void) -> bool {
+    unsafe { nat_rust_string_encoding_validity(string, (&raw mut (*string_data(string)).validity).cast()) }
+}
+
+fn encoding_name(encoding: *mut c_void) -> *const core::ffi::c_char {
+    crate::encoding::nat_rust_encoding_name_at(unsafe { encoding_number(encoding) }, 0)
+}
+
+fn invalid_byte_sequence<T>(env: *mut c_void, encoding: *mut c_void, native_exception: *mut c_void) -> RubyResult<T> {
+    use crate::errors::{raise, Part};
+    raise(env, c"ArgumentError", &[Part::Text(b"invalid byte sequence in "), Part::CPointer(encoding_name(encoding))], native_exception)
+}
+
+fn incompatible_encodings<T>(env: *mut c_void, first: *mut c_void, second: *mut c_void, native_exception: *mut c_void) -> RubyResult<T> {
+    use crate::errors::{raise, Part};
+    raise(
+        env, c"Encoding::CompatibilityError",
+        &[Part::Text(b"incompatible character encodings: "), Part::CPointer(encoding_name(first)), Part::Text(b" and "), Part::CPointer(encoding_name(second))],
+        native_exception,
+    )
+}
+
+/// # Safety
+///
+/// `string` must be a live String.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_check_string_encoding_validity(string: *const c_void) -> bool {
+    let string = string.cast_mut();
+    unsafe { crate::encoding::nat_rust_encoding_valid_string(encoding_number(string_encoding(string)), string_bytes_address(string), string_length_at(string)) }
+}
+
+/// # Safety
+///
+/// `string` must be a live String.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_string_valid_encoding(string: *mut c_void) -> bool {
+    string_is_valid(string)
+}
+
+/// Raises ArgumentError unless the String is valid in its encoding.
+///
+/// # Safety
+///
+/// `string` must be a live String and the outcome slots writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_check_string_encoding(env: *mut c_void, string: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = if string_is_valid(string) { Ok(0) } else { invalid_byte_sequence(env, unsafe { string_encoding(string) }, native_exception) };
+    unsafe { write_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// Both Strings must be live.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_strings_are_compatible(left: *mut c_void, right: *mut c_void) -> bool {
+    !unsafe { crate::encoding::nat_rust_compatible_string_encodings(left, right) }.is_null()
+}
+
+/// The encoding two Strings combine into, raising when there's none.
+///
+/// # Safety
+///
+/// Both Strings must be live and the outcome slots writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_compatible_string_encoding(env: *mut c_void, string: *mut c_void, other: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let encoding = unsafe { crate::encoding::nat_rust_compatible_string_encodings(string, other) };
+    let outcome = if encoding.is_null() {
+        incompatible_encodings(env, unsafe { string_encoding(string) }, unsafe { string_encoding(other) }, native_exception)
+    } else {
+        Ok(encoding as u64)
+    };
+    unsafe { write_outcome(outcome, payload) }
+}
+
+/// Checks that an affix can combine with the String, and returns whether it
+/// is valid in its encoding when `require_valid` is set (true otherwise).
+///
+/// # Safety
+///
+/// Both Strings must be live and the outcome slots writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_validate_string_affix(
+    env: *mut c_void, string: *mut c_void, affix: *mut c_void, require_valid: bool, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = if unsafe { nat_rust_strings_are_compatible(string, affix) } {
+        Ok(Value::from_bool(!require_valid || string_is_valid(affix)))
+    } else {
+        incompatible_encodings(env, unsafe { string_encoding(string) }, unsafe { string_encoding(affix) }, native_exception)
+    };
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// Both Strings must be live and the outcome slots writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_append_compatible_string(
+    receiver: *mut c_void, operand: *mut c_void, encoding: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = append_bytes(receiver, unsafe { string_bytes_address(operand) }, unsafe { string_length_at(operand) }, native_exception).map(|_| {
+        set_encoding(receiver, encoding);
+        0
+    });
+    unsafe { write_outcome(outcome, payload) }
+}
+
+/// Replaces the receiver's contents and encoding with the result's.
+///
+/// # Safety
+///
+/// Both Strings must be live and the outcome slots writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_replace_string_contents(
+    env: *mut c_void, receiver: *mut c_void, result: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        crate::assert_not_frozen(env, Value::from_bits(receiver as u64), native_exception)?;
+        set_bytes(receiver, unsafe { string_bytes_address(result) }, unsafe { string_length_at(result) }, native_exception)?;
+        set_encoding(receiver, unsafe { string_encoding(result) });
+        Ok(Value::from_bits(receiver as u64))
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// Whether the value answers `<=>` (when `order`) or `to_str`.
+///
+/// # Safety
+///
+/// The environment must be live and the outcome slots writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_check_string_comparison_method(env: *mut c_void, argument: Value, order: bool, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = crate::responds_to(env, argument, if order { c"<=>" } else { c"to_str" }, native_exception).map(Value::from_bool);
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 fn string_data(string: *mut c_void) -> *mut StringData {

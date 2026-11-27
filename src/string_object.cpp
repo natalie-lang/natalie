@@ -217,14 +217,6 @@ extern "C" Rust::Status nat_rust_string_iteration_enumerator(Env *env, StringObj
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_check_string_encoding(Env *env, StringObject *string, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        string->assert_valid_encoding(env);
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
 // Keep these tags in sync with string_object.rs.
 enum class StringAlignment : uint8_t {
     Left,
@@ -234,27 +226,9 @@ enum class StringAlignment : uint8_t {
 
 extern "C" size_t nat_rust_string_character_count(const StringObject *) noexcept;
 
-extern "C" Rust::Status nat_rust_compatible_string_encoding(Env *env, StringObject *string, StringObject *padding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto encoding = EncodingObject::compatible(string, padding);
-        if (!encoding)
-            string->encoding()->raise_compatibility_error(env, padding->encoding());
-        return reinterpret_cast<uint64_t>(encoding);
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_pad_string(Env *, const StringObject *, uint64_t, uint64_t, bool, StringAlignment, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_remove_string_end(Env *, StringObject *, uint64_t, bool, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_validate_string_affix(Env *env, StringObject *string, StringObject *affix, bool require_valid, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        string->assert_compatible_string(env, affix);
-        return nat_llvm_pack(bool_object(!require_valid || affix->valid_encoding()));
-    },
-        native_exception, payload);
-}
 
 extern "C" Rust::Status nat_rust_first_string_character(const StringObject *, std::exception_ptr *, uint64_t *) noexcept;
 
@@ -399,30 +373,8 @@ enum class StringComparison : uint8_t {
 extern "C" Rust::Status nat_rust_compare_strings(Env *, StringObject *, uint64_t, StringComparison, const RecursionFrame **, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" bool nat_rust_string_eql(const StringObject *, uint64_t) noexcept;
 
-extern "C" bool nat_rust_strings_are_compatible(const StringObject *left, const StringObject *right) noexcept {
-    return EncodingObject::compatible(left, right) != nullptr;
-}
-
-extern "C" Rust::Status nat_rust_check_string_comparison_method(Env *env, uint64_t argument, bool order, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto value = nat_llvm_unpack(argument);
-        return nat_llvm_pack(bool_object(value.respond_to(env, order ? "<=>"_s : "to_str"_s)));
-    },
-        native_exception, payload);
-}
-
 bool StringObject::eql(Value other) const {
     return nat_rust_string_eql(this, nat_llvm_pack(other));
-}
-
-extern "C" Rust::Status nat_rust_append_compatible_string(StringObject *receiver, StringObject *operand, EncodingObject *encoding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        receiver->append(operand->string());
-        receiver->set_encoding(encoding);
-        receiver->force_validity(StringObject::Validity::Unknown);
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_interpolation_default_string(Env *env, uint64_t part, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -488,10 +440,6 @@ extern "C" Rust::Status nat_rust_scan_pattern(Env *env, uint64_t argument, std::
         return nat_llvm_pack(pattern);
     },
         native_exception, payload);
-}
-
-extern "C" bool nat_rust_string_valid_encoding(StringObject *string) noexcept {
-    return string->valid_encoding();
 }
 
 extern "C" Rust::Status nat_rust_default_scrub_replacement(EncodingObject *encoding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -636,17 +584,6 @@ extern "C" Rust::Status nat_rust_coerce_substitution_replacement(Env *env, uint6
                     value.klass()->inspect_module(), value.klass()->inspect_module(), hash.klass()->inspect_module());
         }
         return nat_llvm_pack(value.to_str2(env));
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_replace_string_contents(Env *env, StringObject *receiver, StringObject *result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        receiver->assert_not_frozen(env);
-        receiver->set_str(result->c_str(), result->length());
-        receiver->set_encoding(result->encoding());
-        receiver->force_validity(StringObject::Validity::Unknown);
-        return nat_llvm_pack(receiver);
     },
         native_exception, payload);
 }
@@ -1006,10 +943,6 @@ extern "C" bool nat_rust_string_encoding_validity(const StringObject *, StringOb
 static_assert(static_cast<int>(StringObject::Validity::Unknown) == 0
     && static_cast<int>(StringObject::Validity::Valid) == 1
     && static_cast<int>(StringObject::Validity::Invalid) == 2);
-
-extern "C" bool nat_rust_check_string_encoding_validity(const StringObject *string) noexcept {
-    return string->encoding()->check_string_valid_in_encoding(string->view());
-}
 
 bool StringObject::valid_encoding() const {
     return nat_rust_string_encoding_validity(this, &data()->validity);
