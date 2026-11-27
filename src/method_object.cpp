@@ -50,38 +50,8 @@ extern "C" Rust::Status nat_rust_method_object_to_proc(Env *env, uint64_t method
     return Rust::capture([&] { return nat_llvm_pack(method_object_to_proc(env, nat_llvm_unpack(method_object))); }, native_exception, payload);
 }
 
-extern "C" int32_t nat_rust_method_info(const Method *method, uint64_t *owner, const Method **original) noexcept {
-    *owner = nat_llvm_pack(method->owner());
-    *original = method->original_method();
-    return static_cast<int32_t>(method->arity());
-}
-
-extern "C" Rust::Status nat_rust_method_symbol(const Method *method, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] { return nat_llvm_pack(SymbolObject::intern(method->name())); }, native_exception, payload);
-}
-
 extern "C" uint64_t nat_rust_args_shift_first(Env *env, Args *args) noexcept {
     return nat_llvm_pack(args->shift(env, true));
-}
-
-extern "C" Rust::Status nat_rust_method_text(const Method *method, uint8_t kind, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        switch (kind) {
-        case 0:
-            return nat_llvm_pack(StringObject::create(method->name()));
-        case 1:
-            return nat_llvm_pack(StringObject::create(method->original_name()));
-        default:
-            if (!method->file())
-                return nat_llvm_pack(Value::nil());
-            return nat_llvm_pack(StringObject::create(method->file()));
-        }
-    },
-        native_exception, payload);
-}
-
-extern "C" size_t nat_rust_method_line(const Method *method) noexcept {
-    return method->line().value_or(0);
 }
 
 }

@@ -1579,14 +1579,13 @@ crate::rust_method::rust_method!(nat_rust_kernel_singleton_methods, |_, object, 
 
 fn caller_method_name(env: *mut c_void, original: bool, ne: *mut c_void) -> RubyResult<Value> {
     extern "C" {
-        fn nat_rust_method_text(method: *const c_void, kind: u8, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    }
+        }
     let method = unsafe { crate::env::nat_rust_env_current_method(crate::env::caller_environment(env)) };
     if method.is_null() {
         return Ok(Value::NIL);
     }
     let mut detail = 0;
-    let status = unsafe { nat_rust_method_text(method, u8::from(original), ne, &mut detail) };
+    let status = unsafe { crate::method::nat_rust_method_text(method, u8::from(original), ne, &mut detail) };
     let name = read_value_outcome(status, detail)?;
     crate::send_with_arguments(env, name, c"to_sym", &[], ne)
 }

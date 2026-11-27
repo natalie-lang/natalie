@@ -880,13 +880,12 @@ extern "C" {
     fn nat_rust_new_arithmetic_sequence(
         env: *mut c_void, method: Value, begin: Value, end: Value, step: Value, exclusive: bool, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_method_text(method: *const c_void, kind: u8, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
 
 // The name of the method running in `env` (step or %), as a String.
 fn current_method_name(env: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
     let method = unsafe { crate::env::nat_rust_env_current_method(env) };
     let mut detail = 0;
-    let status = unsafe { nat_rust_method_text(method, 0, native_exception, &mut detail) };
+    let status = unsafe { crate::method::nat_rust_method_text(method, 0, native_exception, &mut detail) };
     read_value_outcome(status, detail)
 }

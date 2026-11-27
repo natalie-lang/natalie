@@ -48,8 +48,6 @@ struct MethodParts {
 }
 
 extern "C" {
-    fn nat_rust_method_info(method: *const c_void, owner: *mut Value, original: *mut *const c_void) -> i32;
-    fn nat_rust_method_symbol(method: *const c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_args_shift_first(env: *mut c_void, args: *mut c_void) -> Value;
     fn nat_rust_module_inspect_string(module: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
@@ -160,7 +158,7 @@ fn parts(object: Value) -> MethodParts {
     let data = unsafe { method_data(object).read() };
     let mut owner = Value::NIL;
     let mut original = core::ptr::null();
-    let arity = unsafe { nat_rust_method_info(data.method, &mut owner, &mut original) };
+    let arity = unsafe { crate::method::nat_rust_method_info(data.method, &mut owner, &mut original) };
     MethodParts {
         receiver: data.receiver,
         module_or_class: data.module_or_class,
@@ -220,7 +218,7 @@ crate::rust_method::rust_method!(nat_rust_method_object_eq, |_, method, args, _,
 });
 crate::rust_method::rust_method!(nat_rust_method_object_owner, |_, method, _, _, _, _| Ok(parts(method).owner));
 crate::rust_method::rust_method!(nat_rust_method_object_arity, |_, method, _, _, _, _| Ok(Value::from_fixnum(parts(method).arity as i64)));
-crate::rust_method::rust_method!(nat_rust_method_object_name_method, |_, method, _, _, _, ne| outcome(|p| unsafe { nat_rust_method_symbol(parts(method).method, ne, p) }));
+crate::rust_method::rust_method!(nat_rust_method_object_name_method, |_, method, _, _, _, ne| outcome(|p| unsafe { crate::method::nat_rust_method_symbol(parts(method).method, ne, p) }));
 crate::rust_method::rust_method!(nat_rust_unbound_method_eq, |_, method, args, _, _, _| {
     let other = args.get(0);
     if value_type(other) != UNBOUND_METHOD {
@@ -242,13 +240,11 @@ const METHOD_ORIGINAL_NAME: u8 = 1;
 const METHOD_FILE: u8 = 2;
 
 extern "C" {
-    fn nat_rust_method_text(method: *const c_void, kind: u8, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_method_line(method: *const c_void) -> usize;
     fn nat_rust_method_body_owner(method: *mut c_void, is_class: *mut bool, is_singleton: *mut bool) -> *mut c_void;
 }
 
 fn method_text(method: *const c_void, kind: u8, ne: *mut c_void) -> crate::RubyResult<Value> {
-    outcome(|p| unsafe { nat_rust_method_text(method, kind, ne, p) })
+    outcome(|p| unsafe { crate::method::nat_rust_method_text(method, kind, ne, p) })
 }
 
 fn module_name(module: Value, ne: *mut c_void) -> crate::RubyResult<Value> {
@@ -279,7 +275,7 @@ crate::rust_method::rust_method!(nat_rust_method_object_source_location, |_, met
     if file.is_nil() {
         return Ok(Value::NIL);
     }
-    let line = Value::from_fixnum(unsafe { nat_rust_method_line(source) } as i64);
+    let line = Value::from_fixnum(unsafe { crate::method::nat_rust_method_line(source) } as i64);
     let (handle, result) = crate::array_object::ArrayHandle::create(2, ne)?;
     let _lock = crate::gc::GcLock::new();
     unsafe {

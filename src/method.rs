@@ -813,3 +813,56 @@ unsafe fn nat_rust_push_parameter(array: *mut c_void, kind: *const c_char, name:
 pub(crate) unsafe fn nat_rust_method_exit_value(env: *mut c_void, exception: u64, native_exception: *mut c_void, payload: *mut u64) -> Status {
     unsafe { crate::write_value_outcome(crate::send_with_arguments(env, Value::from_bits(exception), c"exit_value", &[], native_exception), payload) }
 }
+
+/// The method's arity, owner, and the method it aliases (or null).
+///
+/// # Safety
+///
+/// `method` must be a live Method cell.
+pub(crate) unsafe fn nat_rust_method_info(method: *const c_void, owner: *mut Value, original: *mut *const c_void) -> i32 {
+    let references = unsafe { &*method_references(method) };
+    unsafe {
+        owner.write(Value::from_bits(references.owner as u64));
+        original.write(references.original);
+        (*method_data(method)).arity
+    }
+}
+
+/// The method's name as a Symbol.
+///
+/// # Safety
+///
+/// `method` must be a live Method cell.
+pub(crate) unsafe fn nat_rust_method_symbol(method: *const c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let _lock = crate::gc::GcLock::new();
+    let name = unsafe { &(*method_data(method)).name };
+    unsafe { crate::symbol_object::nat_rust_intern_symbol(name.bytes, name.length, core::ptr::null_mut(), native_exception, payload) }
+}
+
+/// Method#name (0), #original_name (1), or source file (otherwise; nil
+/// when there is none) as a UTF-8 String.
+///
+/// # Safety
+///
+/// `method` must be a live Method cell.
+pub(crate) unsafe fn nat_rust_method_text(method: *const c_void, kind: u8, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let source = match kind {
+        0 => unsafe { &(*method_data(method)).name },
+        1 => unsafe { &(*method_data(nat_rust_root_method(method))).name },
+        _ => unsafe { &(*method_data(method)).file },
+    };
+    let outcome = if kind > 1 && source.bytes.is_null() {
+        Ok(Value::NIL)
+    } else {
+        crate::string_object::string_from_bytes(source.bytes, source.length, crate::string_object::utf8_encoding(), native_exception)
+    };
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// `method` must be a live Method cell.
+pub(crate) unsafe fn nat_rust_method_line(method: *const c_void) -> usize {
+    let data = unsafe { &*method_data(method) };
+    if data.has_line { data.line } else { 0 }
+}
