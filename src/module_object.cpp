@@ -268,18 +268,6 @@ void ModuleObject::remove_const(SymbolObject *name) {
     nat_rust_const_table_remove(module_data()->constants, name);
 }
 
-extern "C" Rust::Status nat_rust_read_aliased_method(Env *env, uint64_t owner, SymbolObject *old_name, uint32_t *visibility, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto *module = nat_llvm_unpack(owner).as_module();
-        module->assert_not_frozen(env, module);
-        auto method = module->find_method(env, old_name);
-        module->assert_method_defined(env, old_name, method);
-        *visibility = static_cast<uint32_t>(method.visibility());
-        return reinterpret_cast<uintptr_t>(method.method());
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_make_method_alias(Env *, uint64_t owner, SymbolObject *, SymbolObject *, std::exception_ptr *, uint64_t *) noexcept;
 
 void ModuleObject::method_alias(Env *env, SymbolObject *new_name, SymbolObject *old_name) {

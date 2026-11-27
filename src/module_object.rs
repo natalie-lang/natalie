@@ -414,14 +414,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_read_aliased_method(
-        env: *mut c_void,
-        owner: Value,
-        name: *mut c_void,
-        visibility: *mut u32,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     pub(crate) fn nat_rust_read_method_body(source: Value, body: *mut *mut c_void) -> MethodBodyKind;
     fn nat_rust_method_body_inherits(
         receiver: *mut c_void,
@@ -2686,4 +2678,35 @@ unsafe fn nat_rust_reflected_method_visibility(list: *mut c_void, name: *mut c_v
     };
     unsafe { visibility.write(bit) };
     Status::Ok
+}
+
+/// Raises NameError for a method `module` doesn't define.
+pub(crate) fn undefined_method_error<T>(env: *mut c_void, module: *mut c_void, name: *mut c_void, native_exception: *mut c_void) -> RubyResult<T> {
+    use crate::errors::Part;
+    let symbol = Value::from_bits(name as u64);
+    let module_value = Value::from_bits(module as u64);
+    let kind: &[u8] = if unsafe { crate::object::nat_rust_value_type(module_value) } == crate::object::CLASS { b"' for class '" } else { b"' for module '" };
+    let module_name = module_name(module, true, native_exception)?.unwrap_or(Value::NIL);
+    crate::errors::raise_name_error(
+        env, symbol, &[Part::Text(b"undefined method '"), crate::symbol_object::name_part(symbol), Part::Text(kind), Part::Display(module_name), Part::Text(b"'")],
+        native_exception,
+    )
+}
+
+// The method alias_method copies, after checking that the owner can change.
+unsafe fn nat_rust_read_aliased_method(
+    env: *mut c_void, owner: Value, name: *mut c_void, visibility: *mut u32, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        crate::assert_not_frozen_for(env, owner, owner, native_exception)?;
+        let module = owner.to_bits() as *mut c_void;
+        match find_method(module, name) {
+            Some((method, found_visibility)) if !method.is_null() => {
+                unsafe { visibility.write(found_visibility) };
+                Ok(method as u64)
+            }
+            _ => undefined_method_error(env, module, name, native_exception),
+        }
+    })();
+    unsafe { crate::write_outcome(outcome, payload) }
 }
