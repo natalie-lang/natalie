@@ -1416,7 +1416,7 @@ pub(crate) fn hex_text(number: u64, ne: *mut c_void) -> RubyResult<Value> {
     crate::string_object::string_from_bytes(text.data, text.length, unsafe { crate::string_object::nat_rust_ascii_encoding() }, ne)
 }
 
-fn default_inspect(env: *mut c_void, object: Value, ne: *mut c_void) -> RubyResult<Value> {
+pub(crate) fn default_inspect(env: *mut c_void, object: Value, ne: *mut c_void) -> RubyResult<Value> {
     extern "C" {
         fn nat_rust_module_inspect_string(module: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     }

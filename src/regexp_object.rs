@@ -1540,7 +1540,6 @@ pub(crate) fn regexp_match(
 }
 
 extern "C" {
-    fn nat_rust_default_inspect(env: *mut c_void, value: Value, ne: *mut c_void, payload: *mut u64) -> Status;
 }
 
 fn regexp_state(regexp: Value) -> *mut RegexpState {
@@ -1655,7 +1654,7 @@ crate::rust_method::rust_method!(nat_rust_regexp_initialize_method, |env, regexp
 });
 crate::rust_method::rust_method!(nat_rust_regexp_inspect, |env, regexp, _, _, _, ne| {
     if !is_initialized(regexp) {
-        return regexp_outcome(|payload| unsafe { nat_rust_default_inspect(env, regexp, ne, payload) });
+        return crate::kernel_module::default_inspect(env, regexp, ne);
     }
     render(env, regexp, true, ne)
 });

@@ -1,7 +1,6 @@
 #include "natalie/string_object.hpp"
 #include "ctype.h"
 #include "natalie.hpp"
-#include "natalie/array_packer/quote_unprintable.hpp"
 #include "natalie/crypt.h"
 #include "natalie/integer_methods.hpp"
 #include "natalie/llvm_runtime.hpp"
@@ -336,13 +335,6 @@ bool StringObject::eql(Value other) const {
     return nat_rust_string_eql(this, nat_llvm_pack(other));
 }
 
-extern "C" Rust::Status nat_rust_interpolation_default_string(Env *env, uint64_t part, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(KernelModule::inspect(env, nat_llvm_unpack(part)));
-    },
-        native_exception, payload);
-}
-
 // Keep these tags in sync with string_object.rs.
 enum class SelectorOperation : uint8_t {
     Count,
@@ -444,20 +436,6 @@ extern "C" Rust::Status nat_rust_parse_string_rational(Env *, const StringObject
 
 // Keep these tags in sync with string_object.rs.
 extern "C" Rust::Status nat_rust_undump_string(Env *, const StringObject *, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_unknown_pack_directive(Env *env, StringObject *directives, signed char directive, bool unpack, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        unsigned char byte = static_cast<unsigned char>(directive);
-        auto fmt = ArrayPacker::quote_unprintable(directives->string());
-        if (is_ascii_printable(byte))
-            env->raise("ArgumentError", "unknown {} directive '{}' in '{}'", unpack ? "unpack" : "pack", directive, fmt);
-        auto hex = String::hex(byte, String::HexFormat::Lowercase);
-        if (hex.length() < 2)
-            hex.prepend_char('0');
-        env->raise("ArgumentError", "unknown {} directive '\\x{}' in '{}'", unpack ? "unpack" : "pack", hex, fmt);
-    },
-        native_exception, payload);
-}
 
 // P and p unpack the addresses of strings that Array#pack associated with
 // the packed string.

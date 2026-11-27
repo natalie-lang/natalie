@@ -20,7 +20,6 @@ public:
     // instance methods (mixed into Object)
 
     static Value dup(Env *env, Value self);
-    static Value inspect(Env *env, Value self);
     static bool is_a(Env *env, Value self, Value module);
 };
 

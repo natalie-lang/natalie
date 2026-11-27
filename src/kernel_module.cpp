@@ -187,13 +187,6 @@ Value KernelModule::dup(Env *env, Value self) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Value KernelModule::inspect(Env *env, Value value) {
-    if (value.is_module() && value.as_module()->name())
-        return StringObject::create(value.as_module()->name().value());
-    else
-        return StringObject::format("#<{}:{}>", value.klass()->inspect_module(), value->pointer_id());
-}
-
 using Rust::IvarOperation;
 
 extern "C" Object *nat_rust_ivar_receiver(uint64_t receiver) noexcept {

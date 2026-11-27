@@ -436,8 +436,4 @@ Value regexp_hash(Env *env, Value regexp) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-extern "C" Rust::Status nat_rust_default_inspect(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] { return nat_llvm_pack(KernelModule::inspect(env, nat_llvm_unpack(value))); }, native_exception, payload);
-}
-
 }

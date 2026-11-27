@@ -3511,12 +3511,6 @@ unsafe extern "C" fn nat_rust_pad_string(
     unsafe { write_value_outcome(outcome, payload) }
 }
 
-extern "C" {
-    fn nat_rust_interpolation_default_string(
-        env: *mut c_void, part: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-}
-
 /// # Safety
 ///
 /// The native caller keeps its interpolation buffer, operand, and frame alive
@@ -3533,8 +3527,7 @@ unsafe extern "C" fn nat_rust_interpolate_string(
             let status = unsafe { interpolation_to_s(env, part, native_exception, &mut detail) };
             fragment = read_value_outcome(status, detail)?;
             if !unsafe { crate::object::is_string(fragment) } {
-                let status = unsafe { nat_rust_interpolation_default_string(env, part, native_exception, &mut detail) };
-                fragment = read_value_outcome(status, detail)?;
+                fragment = crate::kernel_module::default_inspect(env, part, native_exception)?;
             }
         }
         append_string(env, receiver, fragment.to_bits() as *mut c_void, native_exception)?;

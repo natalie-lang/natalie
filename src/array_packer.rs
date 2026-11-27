@@ -158,13 +158,76 @@ fn next_token(directives: &mut Directives) -> Option<PackToken> {
 }
 
 
+// ArgumentError for a directive pack or unpack doesn't know, quoting
+// unprintable bytes the way MRI's rb_str_quote_unprintable does.
+pub(crate) unsafe fn nat_rust_unknown_pack_directive(
+    env: *mut c_void, directives: *mut c_void, directive: i8, unpack: bool, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    fn hex(output: &mut crate::byte_buffer::Bytes, byte: u8) {
+        const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
+        output.push(DIGITS.get((byte >> 4) as usize).copied().unwrap_or(b'0'));
+        output.push(DIGITS.get((byte & 15) as usize).copied().unwrap_or(b'0'));
+    }
+    let mut quoted = crate::byte_buffer::Bytes::new();
+    let bytes = unsafe { crate::string_object::string_bytes_address(directives) };
+    let length = unsafe { crate::string_object::string_length_at(directives) };
+    let mut index = 0;
+    while index < length {
+        let byte = unsafe { bytes.add(index).read() };
+        let escape: &[u8] = match byte {
+            0 => b"\\0",
+            7 => b"\\a",
+            8 => b"\\b",
+            9 => b"\\t",
+            10 => b"\\n",
+            11 => b"\\v",
+            12 => b"\\f",
+            13 => b"\\r",
+            0x1b => b"\\e",
+            0x7f => b"\\c?",
+            _ => b"",
+        };
+        if !escape.is_empty() {
+            quoted.extend(escape);
+        } else if byte < 0x20 {
+            quoted.extend(b"\\u00");
+            hex(&mut quoted, byte);
+        } else if byte >= 0x80 {
+            quoted.extend(b"\\x");
+            hex(&mut quoted, byte);
+        } else {
+            quoted.push(byte);
+        }
+        index = index.wrapping_add(1);
+    }
+    let byte = directive as u8;
+    let mut name = crate::byte_buffer::Bytes::new();
+    if (0x20..0x7f).contains(&byte) {
+        name.push(byte);
+    } else {
+        const DIGITS: &[u8; 16] = b"0123456789abcdef";
+        name.extend(b"\\x");
+        name.push(DIGITS.get((byte >> 4) as usize).copied().unwrap_or(b'0'));
+        name.push(DIGITS.get((byte & 15) as usize).copied().unwrap_or(b'0'));
+    }
+    use crate::errors::{raise, Part};
+    let outcome: RubyResult<u64> = raise(
+        env, c"ArgumentError",
+        &[
+            Part::Text(if unpack { b"unknown unpack directive '" } else { b"unknown pack directive '" }),
+            Part::Bytes(name.data, name.length),
+            Part::Text(b"' in '"),
+            Part::Bytes(quoted.data, quoted.length),
+            Part::Text(b"'"),
+        ],
+        native_exception,
+    );
+    unsafe { crate::write_outcome(outcome, payload) }
+}
+
 extern "C" {
     fn nat_rust_bignum_words(value: Value, count: *mut usize, negative: *mut bool) -> *const u32;
     fn nat_rust_collect_array_element(array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    pub(crate) fn nat_rust_unknown_pack_directive(
-        env: *mut c_void, directives: *mut c_void, directive: i8, unpack: bool,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_pack_finish(
         env: *mut c_void, buffer: *mut c_void, bytes: *const u8, length: usize, encoding: PackEncoding,
         associates: Value, native_exception: *mut c_void, payload: *mut u64,
