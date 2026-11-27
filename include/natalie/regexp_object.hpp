@@ -32,20 +32,9 @@ enum RegexOpts {
 #undef REGEX_OPTS_ENUM_VALUES
 };
 
-// Regexps are laid out by src/regexp_object.rs. These wrap its entry points
-// and the Onigmo glue that needs C++ types.
+// Regexps are laid out by src/regexp_object.rs. These wrap its entry points.
 
 Value regexp_new(Env *, const StringObject *pattern, int options = 0, EncodingObject *encoding = nullptr);
-Value regexp_new(Env *, const String &pattern, int options = 0, EncodingObject *encoding = nullptr);
-Value regexp_compile(Env *, ClassObject *klass, Value pattern, Optional<Value> flags = {});
-Value regexp_quote(Env *, Value);
-OnigEncoding ruby_encoding_to_onig_encoding(NonNullPtr<const EncodingObject> encoding);
-regex_t *regexp_compiled(Value regexp);
-const StringObject *regexp_pattern(Value regexp);
 EncodingObject *regexp_encoding(Value regexp);
-void regexp_assert_initialized(Env *, Value regexp);
-Value regexp_names(Env *, Value regexp);
-Value regexp_hash(Env *, Value regexp);
-bool regexp_equal(Value left, Value right);
 
 }

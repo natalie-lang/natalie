@@ -473,16 +473,6 @@ unsafe extern "C" fn nat_rust_drop_regexp(state: *mut RegexpState) {
 }
 
 #[no_mangle]
-unsafe extern "C" fn nat_rust_regexp_compiled(state: *const RegexpState) -> *mut c_void {
-    unsafe { (*state).compiled }
-}
-
-#[no_mangle]
-unsafe extern "C" fn nat_rust_regexp_pattern(state: *const RegexpState) -> *const c_void {
-    unsafe { (*state).pattern }
-}
-
-#[no_mangle]
 unsafe extern "C" fn nat_rust_regexp_options(state: *const RegexpState) -> c_int {
     unsafe { (*state).options }
 }

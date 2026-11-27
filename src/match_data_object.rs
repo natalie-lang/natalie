@@ -131,30 +131,6 @@ pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, 
     Status::Ok
 }
 
-/// # Safety
-///
-/// `matched` must be a live MatchData.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_match_data_region(matched: *const c_void) -> *mut c_void {
-    unsafe { (*state_of(matched)).region.cast() }
-}
-
-/// # Safety
-///
-/// `matched` must be a live MatchData.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_match_data_subject(matched: *const c_void) -> *mut c_void {
-    unsafe { (*state_of(matched)).subject }
-}
-
-/// # Safety
-///
-/// `matched` must be a live MatchData.
-#[no_mangle]
-unsafe extern "C" fn nat_rust_match_data_regexp(matched: *const c_void) -> *mut c_void {
-    unsafe { (*state_of(matched)).regexp }
-}
-
 pub(crate) unsafe fn nat_rust_match_capture_count(matched: *const c_void) -> usize {
     let region = unsafe { (*state_of(matched)).region };
     if region.is_null() { 0 } else { unsafe { (*region).num_regs as usize } }
