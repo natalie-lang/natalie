@@ -74,24 +74,6 @@ extern "C" Status nat_rust_send_without_arguments(Env *env, uint64_t receiver, c
         native_exception, payload);
 }
 
-extern "C" Status nat_rust_send_binary_operation(Env *env, uint64_t left, const char *method, uint64_t right, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return capture([&] {
-        return nat_llvm_pack(nat_llvm_unpack(left).send(env, SymbolObject::intern(method), { nat_llvm_unpack(right) }));
-    },
-        native_exception, payload);
-}
-
-extern "C" Status nat_rust_zero_division(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return capture_status([&]() -> Status {
-        env->raise("ZeroDivisionError", "divided by 0");
-    },
-        native_exception, payload);
-}
-
-extern "C" Status nat_rust_string_create(const char *text, bool ascii, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return capture([&] { return nat_llvm_pack(ascii ? StringObject::create(text, Encoding::US_ASCII) : StringObject::create(text)); }, native_exception, payload);
-}
-
 extern "C" Status nat_rust_assert_not_frozen(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return capture_status([&] {
         nat_llvm_unpack(value).assert_not_frozen(env);
@@ -112,64 +94,6 @@ extern "C" Status nat_rust_global_set(Env *env, const char *name, uint64_t value
     return capture([&] { return nat_llvm_pack(env->global_set(SymbolObject::intern(name), nat_llvm_unpack(value))); }, native_exception, payload);
 }
 
-extern "C" Status nat_rust_string_append_parts(uint64_t output, const char *prefix, uint64_t fragment, const char *suffix, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return capture_status([&] {
-        auto *string = nat_llvm_unpack(output).as_string();
-        if (prefix)
-            string->append(prefix);
-        auto value = nat_llvm_unpack(fragment);
-        if (!value.is_nil())
-            string->append(value.as_string());
-        if (suffix)
-            string->append(suffix);
-        return Status::Ok;
-    },
-        native_exception, payload);
-}
-
-extern "C" Status nat_rust_inspect_fragment(Env *env, uint64_t raw, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return capture([&] {
-        auto value = nat_llvm_unpack(raw);
-        return nat_llvm_pack(StringObject::create(value.inspected(env)));
-    },
-        native_exception, payload);
-}
-
-extern "C" Status nat_rust_value_hash(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return capture([&] { return nat_llvm_pack(nat_llvm_unpack(value).send(env, "hash"_s)); }, native_exception, payload);
-}
-
-extern "C" Status nat_rust_hash_as_i64(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return capture([&] { return static_cast<uint64_t>(IntegerMethods::convert_to_nat_int_t(env, nat_llvm_unpack(value))); }, native_exception, payload);
-}
-
-extern "C" Status nat_rust_box_hash(int64_t digest, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return capture([&] { return nat_llvm_pack(Value::integer(digest)); }, native_exception, payload);
-}
-
-enum class Comparison : uint8_t { Equal,
-    Eql,
-    Order };
-
-extern "C" Status nat_rust_compare_values(Env *env, uint64_t left, uint64_t right, Comparison comparison, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return capture([&] {
-        SymbolObject *method;
-        switch (comparison) {
-        case Comparison::Equal:
-            method = "=="_s;
-            break;
-        case Comparison::Eql:
-            method = "eql?"_s;
-            break;
-        case Comparison::Order:
-            method = "<=>"_s;
-            break;
-        }
-        return nat_llvm_pack(nat_llvm_unpack(left).send(env, method, { nat_llvm_unpack(right) }));
-    },
-        native_exception, payload);
-}
-
 extern "C" Status nat_rust_visit_cell(Cell::Visitor *visitor, const Cell *child, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return capture_status([&] {
         visitor->visit(child);
@@ -186,14 +110,6 @@ extern "C" Status nat_rust_visit_value(Cell::Visitor *visitor, uint64_t bits, st
         native_exception, payload);
 }
 
-extern "C" Status nat_rust_append_symbol(ArrayObject *result, SymbolObject *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return capture_status([&] {
-        result->push(name);
-        return Status::Ok;
-    },
-        native_exception, payload);
-}
-
 extern "C" Status nat_rust_yield(Env *env, Block *block, size_t start, size_t count, uint64_t receiver, bool has_receiver, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return capture_status([&] {
         auto args = Args::borrow_stack_frame(start, count);
@@ -201,14 +117,6 @@ extern "C" Status nat_rust_yield(Env *env, Block *block, size_t start, size_t co
         if (has_receiver)
             invocation_receiver = nat_llvm_unpack(receiver);
         return block->run_checked(env, std::move(args), nullptr, native_exception, payload, invocation_receiver);
-    },
-        native_exception, payload);
-}
-
-extern "C" Status nat_rust_warn_block_overrides_default(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return capture([&] {
-        env->warn("block supersedes default value argument");
-        return 0;
     },
         native_exception, payload);
 }
@@ -228,14 +136,6 @@ uint64_t unwrap(Status status, uint64_t payload, const std::exception_ptr &nativ
 }
 
 // Environment strings use the default internal encoding when one is set.
-extern "C" Status nat_rust_env_string(const char *bytes, size_t length, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return capture([&] {
-        auto *encoding = EncodingObject::default_internal();
-        return nat_llvm_pack(encoding ? StringObject::create(bytes, length, encoding) : StringObject::create(bytes, length));
-    },
-        native_exception, payload);
-}
-
 extern "C" Status nat_rust_env_errno(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return capture_status([&]() -> Status { env->raise_errno(); }, native_exception, payload);
 }

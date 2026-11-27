@@ -19,7 +19,6 @@ extern "C" {
     fn unsetenv(name: *const c_char) -> c_int;
     fn strlen(text: *const c_char) -> usize;
     fn nat_rust_collect_array_element(array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_env_string(bytes: *const u8, length: usize, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_env_errno(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
 
@@ -135,3 +134,11 @@ rust_call!(nat_rust_env_set, env_set);
 rust_call!(nat_rust_env_delete, env_delete);
 rust_call!(nat_rust_env_name, env_name);
 rust_call!(nat_rust_env_pairs, env_pairs);
+
+// A String from the environment, in the default internal encoding when there
+// is one.
+unsafe fn nat_rust_env_string(bytes: *const u8, length: usize, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let internal = crate::encoding::nat_rust_encoding_default(1);
+    let encoding = if Value::from_bits(internal as u64).is_nil() || internal.is_null() { crate::string_object::utf8_encoding() } else { internal };
+    unsafe { crate::write_value_outcome(crate::string_object::string_from_bytes(bytes, length, encoding, native_exception), payload) }
+}

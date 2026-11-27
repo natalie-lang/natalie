@@ -91,7 +91,6 @@ pub enum RubyExit {
 pub type RubyResult<T> = Result<T, RubyExit>;
 
 extern "C" {
-    fn nat_rust_zero_division(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_coerce_operands(
         env: *mut c_void, left: *mut Value, right: *mut Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -104,10 +103,6 @@ extern "C" {
     fn nat_rust_send_without_arguments(
         env: *mut c_void, receiver: Value, method: *const c_char, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_send_binary_operation(
-        env: *mut c_void, left: Value, method: *const c_char, right: Value,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_assert_not_frozen(
         env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -119,44 +114,6 @@ extern "C" {
     ) -> Status;
     fn nat_rust_global_set(env: *mut c_void, name: *const c_char, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_numeric_double(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_string_create(
-        text: *const c_char,
-        ascii: bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_string_append_parts(
-        output: Value,
-        prefix: *const c_char,
-        fragment: Value,
-        suffix: *const c_char,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_inspect_fragment(
-        env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_value_hash(
-        env: *mut c_void,
-        value: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_hash_as_i64(
-        env: *mut c_void,
-        value: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_box_hash(digest: i64, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_compare_values(
-        env: *mut c_void,
-        left: Value,
-        right: Value,
-        comparison: Comparison,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_visit_cell(
         visitor: *mut c_void,
         child: *const c_void,
@@ -166,12 +123,6 @@ extern "C" {
     fn nat_rust_visit_value(
         visitor: *mut c_void,
         value: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_append_symbol(
-        array: *mut c_void,
-        name: *mut c_void,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -190,11 +141,6 @@ extern "C" {
         receiver: Value,
         args: *mut c_void,
         block: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_warn_block_overrides_default(
-        env: *mut c_void,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -400,11 +346,7 @@ pub(crate) fn write_global(env: *mut c_void, name: &CStr, value: Value, native_e
 pub(crate) fn send_operation(
     env: *mut c_void, left: Value, method: &CStr, right: Value, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe {
-        nat_rust_send_binary_operation(env, left, method.as_ptr(), right, native_exception, &mut detail)
-    };
-    read_value_outcome(status, detail)
+    send_with_arguments(env, left, method, &[right], native_exception)
 }
 
 pub(crate) fn coerce_operands(
@@ -826,4 +768,91 @@ pub mod ext {
         }
         Ok(array)
     }
+}
+
+pub(crate) unsafe fn nat_rust_zero_division(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome: RubyResult<u64> = errors::raise(env, c"ZeroDivisionError", &[errors::Part::Text(b"divided by 0")], native_exception);
+    unsafe { write_outcome(outcome, payload) }
+}
+
+// A String of NUL-terminated text, US-ASCII or UTF-8.
+pub(crate) unsafe fn nat_rust_string_create(text: *const c_char, ascii: bool, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    extern "C" {
+        fn strlen(text: *const c_char) -> usize;
+    }
+    let encoding = if ascii { unsafe { string_object::nat_rust_ascii_encoding() } } else { string_object::utf8_encoding() };
+    let outcome = string_object::string_from_bytes(text.cast(), unsafe { strlen(text) }, encoding, native_exception);
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+// Appends an optional prefix, a String (or nothing for nil), and an optional
+// suffix.
+pub(crate) unsafe fn nat_rust_string_append_parts(
+    output: Value, prefix: *const c_char, fragment: Value, suffix: *const c_char, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    extern "C" {
+        fn strlen(text: *const c_char) -> usize;
+    }
+    let string = output.to_bits() as *mut c_void;
+    let outcome = (|| {
+        if !prefix.is_null() {
+            string_object::append_bytes(string, prefix.cast(), unsafe { strlen(prefix) }, native_exception)?;
+        }
+        if !fragment.is_nil() {
+            let part = fragment.to_bits() as *mut c_void;
+            unsafe { string_object::append_bytes(string, string_object::string_bytes_address(part), string_object::string_length_at(part), native_exception)? };
+        }
+        if !suffix.is_null() {
+            string_object::append_bytes(string, suffix.cast(), unsafe { strlen(suffix) }, native_exception)?;
+        }
+        Ok(0)
+    })();
+    unsafe { write_outcome(outcome, payload) }
+}
+
+pub(crate) unsafe fn nat_rust_inspect_fragment(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { write_value_outcome(send_with_arguments(env, value, c"inspect", &[], native_exception), payload) }
+}
+
+pub(crate) unsafe fn nat_rust_value_hash(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { write_value_outcome(send_with_arguments(env, value, c"hash", &[], native_exception), payload) }
+}
+
+pub(crate) unsafe fn nat_rust_hash_as_i64(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { write_outcome(integer_methods::integer_to_i64(env, value, native_exception).map(|number| number as u64), payload) }
+}
+
+pub(crate) unsafe fn nat_rust_box_hash(digest: i64, _native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { payload.write(bignum::Owned::from_i64(digest).into_value().to_bits()) };
+    Status::Ok
+}
+
+pub(crate) unsafe fn nat_rust_append_symbol(array: *mut c_void, name: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let mut detail = 0;
+    let status = unsafe { array_object::nat_rust_collect_array_element(Value::from_bits(array as u64), Value::from_bits(name as u64), native_exception, &mut detail) };
+    unsafe { payload.write(detail) };
+    status
+}
+
+pub(crate) unsafe fn nat_rust_compare_values(
+    env: *mut c_void, left: Value, right: Value, comparison: Comparison, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let method = match comparison {
+        Comparison::Equal => c"==",
+        Comparison::Eql => c"eql?",
+        Comparison::Order => c"<=>",
+    };
+    unsafe { write_value_outcome(send_with_arguments(env, left, method, &[right], native_exception), payload) }
+}
+
+pub(crate) unsafe fn nat_rust_warn_block_overrides_default(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    extern "C" {
+        fn nat_rust_env_warn_message(env: *mut c_void, message: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    }
+    let outcome = format_start(c"block supersedes default value argument", native_exception).and_then(|message| {
+        let mut detail = 0;
+        let status = unsafe { nat_rust_env_warn_message(env, message, native_exception, &mut detail) };
+        read_outcome(status, detail).map(|_| 0)
+    });
+    unsafe { write_outcome(outcome, payload) }
 }
