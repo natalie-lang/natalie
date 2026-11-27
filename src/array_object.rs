@@ -14,27 +14,6 @@ use core::ffi::{c_void, CStr};
 
 const SMALL_ARRAY_LEN: usize = 16;
 
-extern "C" {
-    fn nat_rust_array_join_append(
-        env: *mut c_void,
-        output: Value,
-        item: Value,
-        first: bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_array_inspect_item(
-        env: *mut c_void,
-        item: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_array_warn_unused_initialize_block(
-        env: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-}
 
 fn flatten_child(block: &Block, item: Value) -> RubyResult<Option<ArrayHandle>> {
     let array = try_convert_array(block.env, item, block.native_exception)?;
@@ -3342,4 +3321,61 @@ unsafe extern "C" fn array_size_block(_: *mut c_void, array: Value, _: Value, _:
     let length = ArrayHandle::from_value(array).map_or(0, |handle| handle.len());
     unsafe { payload.write(Value::from_nonnegative_fixnum(length).to_bits()) };
     Status::Ok
+}
+
+// Appends one joined element, converted with to_str, after checking its
+// encoding against what's been joined so far.
+unsafe fn nat_rust_array_join_append(env: *mut c_void, output: Value, item: Value, first: bool, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = (|| {
+        let element = crate::value::coerce_value(env, item, crate::value::ValueConversion::String, native_exception)?;
+        let (string, element) = (output.to_bits() as *mut c_void, element.to_bits() as *mut c_void);
+        if first {
+            crate::string_object::set_encoding(string, unsafe { crate::string_object::string_encoding(element) });
+        } else {
+            let mut detail = 0;
+            let status = unsafe { crate::string_object::nat_rust_compatible_string_encoding(env, string, element, native_exception, &mut detail) };
+            let encoding = read_outcome(status, detail)? as *mut c_void;
+            crate::string_object::set_encoding(string, encoding);
+        }
+        unsafe {
+            crate::string_object::append_bytes(
+                string, crate::string_object::string_bytes_address(element), crate::string_object::string_length_at(element), native_exception,
+            )?
+        };
+        Ok(0)
+    })();
+    unsafe { write_outcome(outcome, payload) }
+}
+
+// How Array#inspect shows an element: inspect, or to_s when inspect doesn't
+// give a String, or a #<Class:0x...> fallback.
+unsafe fn nat_rust_array_inspect_item(env: *mut c_void, item: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = (|| {
+        let mut rendered = crate::send_with_arguments(env, item, c"inspect", &[], native_exception)?;
+        if !unsafe { crate::object::is_string(rendered) } && crate::responds_to(env, rendered, c"to_s", native_exception)? {
+            rendered = crate::send_with_arguments(env, item, c"to_s", &[], native_exception)?;
+        }
+        if !unsafe { crate::object::is_string(rendered) } {
+            return crate::kernel_module::default_inspect(env, rendered, native_exception);
+        }
+        Ok(rendered)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+// Array.new(size) { } with a size and a default warns when verbose.
+unsafe fn nat_rust_array_warn_unused_initialize_block(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    extern "C" {
+        fn nat_rust_env_warn_message(env: *mut c_void, message: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    }
+    let outcome = (|| {
+        if !crate::read_global(env, c"$VERBOSE", native_exception)?.is_truthy() {
+            return Ok(0);
+        }
+        let message = crate::format_start(c"given block not used", native_exception)?;
+        let mut detail = 0;
+        let status = unsafe { nat_rust_env_warn_message(env, message, native_exception, &mut detail) };
+        read_outcome(status, detail).map(|_| 0)
+    })();
+    unsafe { write_outcome(outcome, payload) }
 }

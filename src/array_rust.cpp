@@ -193,14 +193,6 @@ Value ArrayObject::initialize_copy(Env *env, Value other) {
     return this;
 }
 
-extern "C" Rust::Status nat_rust_array_warn_unused_initialize_block(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        env->verbose_warn("given block not used");
-        return 0;
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_array_values_at(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const Args *, size_t, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_array_fill(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t value, uint64_t start, uint64_t length, bool allow_range, uint64_t *) noexcept;
@@ -258,40 +250,7 @@ extern "C" Rust::Status nat_rust_array_hash(Env *, const ArrayHandle *, const Re
 
 extern "C" Rust::Status nat_rust_array_join(Env *, const ArrayHandle *, uint64_t separator, const RecursionFrame **, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_array_join_append(Env *env, uint64_t output, uint64_t item, bool first, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        auto *string = nat_llvm_unpack(output).as_string();
-        auto *element = nat_llvm_unpack(item).to_str(env);
-        if (first) {
-            string->set_encoding(element->encoding());
-        } else if (auto compatible = EncodingObject::compatible(string, element)) {
-            string->set_encoding(compatible);
-        } else {
-            string->encoding()->raise_compatibility_error(env, element->encoding());
-        }
-        string->append(element);
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_array_inspect(Env *, const ArrayHandle *, const RecursionFrame **, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_array_inspect_item(Env *env, uint64_t bits, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto item = nat_llvm_unpack(bits);
-        auto rendered = item.send(env, "inspect"_s);
-        if (!rendered.is_string() && rendered.respond_to(env, "to_s"_s))
-            rendered = item.send(env, "to_s"_s);
-        if (!rendered.is_string()) {
-            auto *fallback = StringObject::create();
-            fallback->append_sprintf("#<%s:%#x>", rendered.klass()->inspect_module().c_str(), rendered.object_id());
-            return nat_llvm_pack(fallback);
-        }
-        return nat_llvm_pack(rendered);
-    },
-        native_exception, payload);
-}
 
 static bool compare_equal(Env *env, const ArrayHandle &left, const ArrayHandle &right, bool strict) {
     std::exception_ptr native_exception;
