@@ -446,7 +446,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_methods_table(module: *mut c_void) -> *const c_void;
     fn nat_rust_reflected_method_visibility(
         list: *mut c_void,
         name: *mut c_void,
@@ -454,22 +453,12 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_read_ancestor(module: *mut c_void, owner: *mut *mut c_void) -> *mut c_void;
     fn nat_rust_append_module(
         result: *mut c_void,
         module: *mut c_void,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_constant_table(module: *mut c_void) -> *const c_void;
-    fn nat_rust_constant_owner(module: *mut c_void) -> *mut c_void;
-    pub(crate) fn nat_rust_read_ancestor_links(
-        module: *mut c_void,
-        is_iclass: *mut bool,
-        is_hollow: *mut bool,
-    ) -> *mut c_void;
-    fn nat_rust_class_vars_table(module: *mut c_void) -> *const c_void;
-    fn nat_rust_class_vars_slot(module: *mut c_void) -> *mut c_void;
     fn nat_rust_read_method_ancestor(
         module: *mut c_void,
         table: *mut *const c_void,
@@ -2127,7 +2116,6 @@ crate::rust_method::rust_method!(nat_rust_kernel_method, |env, object, args, _, 
 });
 
 extern "C" {
-    fn nat_rust_module_cvar_target(module: Value) -> *mut c_void;
 }
 
 fn optional_symbol(env: *mut c_void, value: Value, ne: *mut c_void) -> RubyResult<Option<Value>> {
@@ -2434,4 +2422,102 @@ unsafe fn nat_rust_set_top_level_visibility(visibility: u32) {
 unsafe fn nat_rust_increment_method_cache_version() {
     let data = crate::global_env::global_env_data();
     unsafe { (*data).method_cache_version = (*data).method_cache_version.wrapping_add(1) };
+}
+
+/// The payload after a module's object header. object_layout.cpp checks the
+/// offsets.
+#[repr(C)]
+struct ModuleData {
+    constants: *mut c_void,
+    identity: [usize; 4],
+    ancestry: [usize; 5],
+    method_cache: *mut c_void,
+    methods: *mut c_void,
+    class_vars: *mut c_void,
+    definition_defaults: ModuleEvalDefaults,
+}
+
+const MODULE_DATA_OFFSET: usize = 48;
+const ICLASS_DATA_OFFSET: usize = 184;
+const _: () = assert!(core::mem::size_of::<ModuleData>() == 112 && core::mem::offset_of!(ModuleData, methods) == 88);
+
+fn module_data(module: *mut c_void) -> *mut ModuleData {
+    module.cast::<u8>().wrapping_add(MODULE_DATA_OFFSET).cast()
+}
+
+fn ancestry_of(module: *mut c_void) -> *const ModuleAncestry {
+    unsafe { core::ptr::addr_of!((*module_data(module)).ancestry) }.cast()
+}
+
+fn is_iclass(module: *mut c_void) -> bool {
+    let value = Value::from_bits(module as u64);
+    unsafe { crate::object::nat_rust_value_type(value) == crate::object::CLASS && crate::class_object::class_kind(value).1 }
+}
+
+fn is_origin_hollow(module: *mut c_void) -> bool {
+    let origin = unsafe { (*ancestry_of(module)).origin };
+    !origin.is_null() && origin != module
+}
+
+// The module whose tables an IClass shares; any other module is its own.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_constant_owner(module: *mut c_void) -> *mut c_void {
+    if is_iclass(module) {
+        unsafe { crate::iclass_object::nat_rust_iclass_wrapped(module.cast::<u8>().wrapping_add(ICLASS_DATA_OFFSET).cast()) }
+    } else {
+        module
+    }
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_constant_table(module: *mut c_void) -> *const c_void {
+    unsafe { (*module_data(nat_rust_constant_owner(module))).constants }
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_methods_table(module: *mut c_void) -> *const c_void {
+    unsafe { (*module_data(nat_rust_constant_owner(module))).methods }
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_class_vars_table(module: *mut c_void) -> *const c_void {
+    unsafe { (*module_data(nat_rust_constant_owner(module))).class_vars }
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_class_vars_slot(module: *mut c_void) -> *mut c_void {
+    unsafe { core::ptr::addr_of_mut!((*module_data(nat_rust_constant_owner(module))).class_vars) }.cast()
+}
+
+// `class << foo; @@x = 1; end` sets the class variable on foo: class
+// variables skip singleton classes attached to modules.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_module_cvar_target(module: Value) -> *mut c_void {
+    if unsafe { crate::object::nat_rust_value_type(module) } == crate::object::CLASS {
+        let (singleton, _, attached) = unsafe { crate::class_object::class_kind(module) };
+        if singleton && !attached.is_null() {
+            let attached_type = unsafe { crate::object::nat_rust_value_type(Value::from_bits(attached as u64)) };
+            if attached_type == crate::object::CLASS || attached_type == crate::object::MODULE {
+                return attached;
+            }
+        }
+    }
+    module.to_bits() as *mut c_void
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_read_ancestor_links(module: *mut c_void, iclass: *mut bool, hollow: *mut bool) -> *mut c_void {
+    unsafe {
+        iclass.write(is_iclass(module));
+        hollow.write(is_origin_hollow(module));
+        (*ancestry_of(module)).next
+    }
+}
+
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_read_ancestor(module: *mut c_void, owner: *mut *mut c_void) -> *mut c_void {
+    unsafe {
+        owner.write(if is_origin_hollow(module) { core::ptr::null_mut() } else { nat_rust_constant_owner(module) });
+        (*ancestry_of(module)).next
+    }
 }

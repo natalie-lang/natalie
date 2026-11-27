@@ -15,6 +15,7 @@ struct ObjectLayout {
     static_assert(offsetof(LexicalScope, m_data) == 8);
     static_assert(sizeof(Object) + offsetof(ModuleData, ancestry) == 88);
     static_assert(sizeof(Object) + offsetof(ModuleData, identity) == 56);
+    static_assert(sizeof(Object) == 48 && offsetof(ModuleData, constants) == 0 && offsetof(ModuleData, methods) == 88 && offsetof(ModuleData, class_vars) == 96);
     static_assert(offsetof(ThrowCatchException, m_data) == 8);
     static_assert(TM::String::bytes_offset() == 0 && TM::String::length_offset() == 8 && sizeof(TM::String) == 24);
     static_assert(sizeof(Object) + offsetof(FiberObject::Data, status) == 176 && sizeof(FiberObject::Status) == 4);

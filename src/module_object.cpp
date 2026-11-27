@@ -270,20 +270,6 @@ Value ModuleObject::const_fetch(SymbolObject *name) const {
 
 extern "C" Constant *nat_rust_find_in_constant_hierarchy(ModuleObject *, SymbolObject *, ModuleObject *, ModuleObject *, ModuleObject **) noexcept;
 
-extern "C" ModuleObject *nat_rust_read_ancestor_links(ModuleObject *module, bool *is_iclass, bool *is_hollow) noexcept {
-    *is_iclass = module->is_iclass();
-    *is_hollow = module->is_origin_hollow();
-    return module->chain_super();
-}
-
-extern "C" const Rust::Constants *nat_rust_constant_table(const ModuleObject *module) noexcept {
-    return module->constants_table();
-}
-
-extern "C" ModuleObject *nat_rust_constant_owner(ModuleObject *module) noexcept {
-    return module->defined_class();
-}
-
 extern "C" StringObject *nat_rust_find_autoload(ModuleObject *, SymbolObject *, bool inherit) noexcept;
 
 extern "C" Rust::Status nat_rust_probe_autoload_locked(uint64_t owner, SymbolObject *name, bool inherit, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -487,14 +473,6 @@ ModuleObject *ModuleObject::cvar_scope_target() {
         }
     }
     return this;
-}
-
-extern "C" const Rust::ClassVariables *nat_rust_class_vars_table(const ModuleObject *module) noexcept {
-    return module->class_vars_table();
-}
-
-extern "C" Rust::ClassVariables **nat_rust_class_vars_slot(ModuleObject *module) noexcept {
-    return &module->class_vars_table();
 }
 
 extern "C" bool nat_rust_cvar_singleton_scope(ModuleObject *module) noexcept {
@@ -706,10 +684,6 @@ struct MethodList {
     ModuleObject *receiver;
 };
 
-extern "C" const Rust::MethodTable *nat_rust_methods_table(const ModuleObject *module) noexcept {
-    return module->methods_table();
-}
-
 extern "C" Rust::Status nat_rust_reflected_method_visibility(MethodList *list, SymbolObject *name, uint8_t *visibility, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         auto info = list->receiver->find_method(list->env, name);
@@ -730,11 +704,6 @@ enum class AncestorRelation : int8_t {
 };
 
 extern "C" AncestorRelation nat_rust_compare_ancestors(ModuleObject *, ModuleObject *) noexcept;
-
-extern "C" ModuleObject *nat_rust_read_ancestor(ModuleObject *module, ModuleObject **owner) noexcept {
-    *owner = module->is_origin_hollow() ? nullptr : module->defined_class();
-    return module->chain_super();
-}
 
 extern "C" Rust::Status nat_rust_append_module(ArrayObject *result, ModuleObject *module, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
@@ -1128,10 +1097,6 @@ extern "C" bool nat_rust_module_lookup_method(ModuleObject *module, SymbolObject
     *method = info.method();
     *visibility = static_cast<uint32_t>(info.visibility());
     return true;
-}
-
-extern "C" ModuleObject *nat_rust_module_cvar_target(ModuleObject *module) noexcept {
-    return module->cvar_scope_target();
 }
 
 extern "C" bool nat_rust_class_is_singleton(ModuleObject *module) noexcept {
