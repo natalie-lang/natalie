@@ -1544,3 +1544,9 @@ ruby/spec files with both `bin/natalie` and `bin/nat`. When changing the shared
 callback path, include coverage for normal return values, exceptions,
 `ensure`, and non-local exits as applicable. Add Natalie-specific regressions
 under `test/natalie/`.
+
+When changing `ext/tm`, run its doc-comment tests from `ext/tm` with
+`nix develop ../.. -c sh -c 'bundle install && bundle exec ruby test/all.rb'`
+(the dev shell provides `LIBCLANG` for ffi-clang). Those tests build with
+`-fsanitize=address`, and ASan binaries can hang on macOS under Nix; if every
+test binary spins, run a copy of `test/inline_test.rb` without that flag.
