@@ -15,8 +15,6 @@ static_assert(sizeof(Rust::EnvReferences) == 112);
 static_assert(alignof(Rust::EnvReferences) == 8);
 static_assert(offsetof(Rust::EnvReferences, match) == 72);
 static_assert(offsetof(Rust::EnvReferences, has_match) == 104);
-static_assert(sizeof(Rust::EnvLocation) == 24);
-static_assert(offsetof(Rust::EnvLocation, transparent) == 16);
 
 extern "C" void nat_rust_init_env_references(Rust::EnvReferences *, Env *) noexcept;
 extern "C" void nat_rust_capture_env_references(Rust::EnvReferences *, const Rust::EnvReferences *) noexcept;
@@ -47,14 +45,6 @@ Env::Env(const Env &other)
     , m_line { other.m_line }
     , m_code_location_transparent { other.m_code_location_transparent } {
     nat_rust_capture_env_references(&m_references, &other.m_references);
-}
-
-extern "C" const Rust::EnvReferences *nat_rust_env_references(const Env *env) noexcept {
-    return &env->m_references;
-}
-
-extern "C" void nat_rust_env_read_location(Env *env, Rust::EnvLocation *location) noexcept {
-    *location = { env->file(), env->line(), env->m_code_location_transparent, env->is_main() };
 }
 
 using namespace TM;

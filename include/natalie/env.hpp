@@ -39,16 +39,7 @@ namespace Rust {
         bool has_catch;
     };
 
-    struct EnvLocation {
-        const char *file;
-        size_t line;
-        bool transparent;
-        bool main;
-    };
 }
-
-extern "C" const Rust::EnvReferences *nat_rust_env_references(const Env *) noexcept;
-extern "C" void nat_rust_env_read_location(Env *, Rust::EnvLocation *) noexcept;
 
 class Env : public Cell {
     friend struct ObjectLayout;
@@ -213,9 +204,6 @@ public:
     }
 
 private:
-    friend const Rust::EnvReferences *nat_rust_env_references(const Env *) noexcept;
-    friend void nat_rust_env_read_location(Env *, Rust::EnvLocation *) noexcept;
-
     void prepare_exception(ExceptionObject *);
     Rust::EnvReferences m_references;
     const char *m_file { nullptr };

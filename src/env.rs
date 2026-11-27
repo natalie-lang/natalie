@@ -65,7 +65,6 @@ const _: () = assert!(core::mem::size_of::<EnvLocation>() == 24);
 const _: () = assert!(core::mem::offset_of!(EnvLocation, transparent) == 16);
 
 extern "C" {
-    fn nat_rust_env_references(env: *const c_void) -> *const EnvReferences;
     fn nat_rust_env_prepare_raised_exception(
         env: *mut c_void,
         exception: *mut c_void,
@@ -78,11 +77,36 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_env_read_location(env: *mut c_void, location: *mut EnvLocation);
     fn nat_rust_current_match_scopes() -> *mut FiberMatchScopes;
     fn nat_rust_match_scope_lock();
     fn nat_rust_match_scope_unlock();
     fn free(address: *mut c_void);
+}
+
+// An Env cell: the cell header, then these fields. object_layout.cpp checks
+// the offsets.
+#[repr(C)]
+struct EnvData {
+    references: EnvReferences,
+    file: *const c_char,
+    line: usize,
+    transparent: bool,
+}
+
+const ENV_DATA_OFFSET: usize = 8;
+
+fn env_data(env: *const c_void) -> *mut EnvData {
+    env.cast::<u8>().wrapping_add(ENV_DATA_OFFSET).cast_mut().cast()
+}
+
+unsafe fn nat_rust_env_references(env: *const c_void) -> *const EnvReferences {
+    env_data(env).cast()
+}
+
+unsafe fn nat_rust_env_read_location(env: *mut c_void, location: *mut EnvLocation) {
+    let data = unsafe { &*env_data(env) };
+    let main = env == unsafe { (*crate::global_env::global_env_data()).main_env };
+    unsafe { location.write(EnvLocation { file: data.file, line: data.line, transparent: data.transparent, main }) };
 }
 
 // The environment pointer must refer to a live invocation frame.
