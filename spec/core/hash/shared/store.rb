@@ -50,9 +50,7 @@ describe :hash_store, shared: true do
     key << "bar"
 
     h.should == { "foo" => 0 }
-    NATFIXME 'duplicated string keys should be frozen', exception: SpecFailedException do
-      h.keys[0].should.frozen?
-    end
+    h.keys[0].should.frozen?
   end
 
   it "doesn't duplicate and freeze already frozen string keys" do

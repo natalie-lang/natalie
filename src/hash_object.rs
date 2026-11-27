@@ -2047,14 +2047,15 @@ crate::rust_method::rust_method!(nat_rust_hash_store, |env, h, args, _, _, ne| {
     Ok(value)
 });
 
-// Hash#[]=: an unfrozen String key is copied unless the hash compares by
-// identity.
+// Hash#[]=: an unfrozen String key is stored as a frozen copy unless the
+// hash compares by identity.
 pub(crate) fn store_entry(env: *mut c_void, h: Value, mut key: Value, value: Value, ne: *mut c_void) -> RubyResult<()> {
     let _lock = crate::gc::GcLock::new();
     crate::assert_not_frozen(env, h, ne)?;
     let is_string = unsafe { crate::object::nat_rust_value_type(key) } == crate::object::STRING;
     if !compares_by_identity(h) && is_string && !unsafe { crate::object::nat_rust_value_is_frozen(key) } {
         key = unsafe { crate::object::duplicate_value(env, key, ne) }?;
+        unsafe { crate::object::nat_rust_freeze_object_data(crate::object::object_header(key.to_bits() as *const c_void)) };
     }
     let handle = table_handle(h);
     hash_outcome(|p| unsafe { nat_rust_hash_table_put(env, &handle, key, value, false, ne, p) })?;
