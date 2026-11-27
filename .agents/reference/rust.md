@@ -152,6 +152,11 @@ subsystems move.
    enums need an explicit `: uint8_t` base to match a Rust `u8`, and
    object_layout.cpp checks both `Data` sizes: an oversized C++ mirror
    writes past the heap slot and corrupts the next free-list node.
+   `GlobalEnv` is a handle as well: `nat_rust_global_env()` (src/global_env.rs)
+   allocates the singleton on first use, `GlobalEnv::the()` returns it, and
+   Rust reads and writes its fields through `global_env_data()` (the builtin
+   class pointers, main object and env, `rescued`, `verbose`, the method
+   cache version, and top-level visibility).
 
    Modules, classes, and IClasses have no C++ fields either, but C++ still
    initializes and destroys their payloads. Rust allocates them with a
