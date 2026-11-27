@@ -177,7 +177,12 @@ subsystems move.
    object_layout.cpp checks. The ASan fields are always present so the
    layout doesn't change with the build mode.
 
-   Only Thread still has C++ fields. With the layouts in Rust,
+   `ThreadObject` works the same way with `ThreadObject::Data`. Native threads
+   start with `pthread_create` (no `std::thread`); its argument list and held
+   mutexes are `ArrayStorage`s. `terminal_exception` sits right after the
+   block so Rust can read it at a fixed offset on every platform. The
+   pthread mutexes, condition variable, and mach port stay last because their
+   sizes depend on the platform. With the layouts in Rust,
    most remaining C++ bridges for these families can move: Rust reads the
    payload directly (`ArrayHandle::from_value`, `table_handle` for hashes)
    instead of asking C++. Array's bridges have moved this way, apart from
