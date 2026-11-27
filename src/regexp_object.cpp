@@ -310,7 +310,7 @@ extern "C" bool nat_rust_regexp_quote_uses_ascii_bytes(const EncodingObject *enc
 
 extern "C" int nat_rust_regexp_quote_character(const StringObject *string, size_t *offset) noexcept {
     const auto encoding = string->encoding();
-    auto [valid, view] = encoding->next_char(string->string(), offset);
+    auto [valid, view] = encoding->next_char(string->view(), offset);
     if (view.is_empty()) {
         ++*offset;
         return -1;

@@ -49,16 +49,26 @@ public:
     bool is_dummy() const;
     bool valid_codepoint(nat_int_t codepoint) const;
 
-    std::tuple<bool, int, nat_int_t> next_codepoint(const String &, size_t *) const;
-    std::pair<bool, StringView> prev_char(const String &, size_t *) const;
-    std::pair<bool, StringView> next_char(const String &, size_t *) const;
+    // The byte-oriented operations take a view of the bytes; the String
+    // overloads view the whole String.
+    std::tuple<bool, int, nat_int_t> next_codepoint(StringView, size_t *) const;
+    std::pair<bool, StringView> prev_char(StringView, size_t *) const;
+    std::pair<bool, StringView> next_char(StringView, size_t *) const;
+    std::tuple<bool, int, nat_int_t> next_codepoint(const String &string, size_t *index) const { return next_codepoint(StringView(&string), index); }
+    std::pair<bool, StringView> prev_char(const String &string, size_t *index) const { return prev_char(StringView(&string), index); }
+    std::pair<bool, StringView> next_char(const String &string, size_t *index) const { return next_char(StringView(&string), index); }
 
-    bool is_valid_codepoint_boundary(const String &string, size_t index) const {
+    bool is_valid_codepoint_boundary(StringView string, size_t index) const {
         return next_char(string, &index).first;
     }
+    bool is_valid_codepoint_boundary(const String &string, size_t index) const {
+        return is_valid_codepoint_boundary(StringView(&string), index);
+    }
 
-    bool check_string_valid_in_encoding(const String &string) const;
-    StringView next_grapheme_cluster(const String &str, size_t *index) const;
+    bool check_string_valid_in_encoding(StringView string) const;
+    bool check_string_valid_in_encoding(const String &string) const { return check_string_valid_in_encoding(StringView(&string)); }
+    StringView next_grapheme_cluster(StringView str, size_t *index) const;
+    StringView next_grapheme_cluster(const String &str, size_t *index) const { return next_grapheme_cluster(StringView(&str), index); }
 
     String encode_codepoint(nat_int_t codepoint) const;
     nat_int_t decode_codepoint(StringView &str) const;
@@ -67,14 +77,15 @@ public:
     nat_int_t from_unicode_codepoint(nat_int_t codepoint) const;
 
     bool is_single_byte_encoding() const;
-    bool is_char_boundary(const String &string, size_t byte_offset) const;
+    bool is_char_boundary(StringView string, size_t byte_offset) const;
+    bool is_char_boundary(const String &string, size_t byte_offset) const { return is_char_boundary(StringView(&string), byte_offset); }
 
     // Returns the expected number of bytes for a character starting at the given position.
     // Used by Encoding::Converter to detect read-again bytes and incomplete input.
 
     // Returns the size of one code unit in bytes (1 for byte-oriented, 2 for UTF-16, 4 for UTF-32).
 
-    [[noreturn]] void raise_encoding_invalid_byte_sequence_error(Env *, const String &, size_t) const;
+    [[noreturn]] void raise_encoding_invalid_byte_sequence_error(Env *, size_t string_size, size_t index) const;
     [[noreturn]] void raise_compatibility_error(Env *, const EncodingObject *) const;
 
     static EncodingObject *compatible(EncodingObject *, bool ascii1, EncodingObject *, bool ascii2);

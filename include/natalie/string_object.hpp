@@ -11,6 +11,7 @@
 #include "natalie/global_env.hpp"
 #include "natalie/macros.hpp"
 #include "natalie/object.hpp"
+#include "natalie/string_buffer.hpp"
 #include "tm/non_null_ptr.hpp"
 
 namespace Natalie {
@@ -67,7 +68,9 @@ public:
     static StringObject *create(String &&str, Encoding encoding);
     static StringObject *create(const StringView &str, NonNullPtr<EncodingObject> encoding);
 
-    const String &string() const { return data()->string; }
+    // A copy of the bytes. Use view() to read them in place.
+    String string() const { return data()->string.to_string(); }
+    StringView view() const { return data()->string.view(); }
 
     static Value size_fn(Env *env, Value self, Args &&, Block *) {
         return Value::integer(static_cast<nat_int_t>(self.as_string()->char_count(env)));
@@ -91,8 +94,8 @@ public:
         data()->string.set_str(str, length);
     }
 
-    void set_str(String &&str) {
-        data()->string = std::move(str);
+    void set_str(const String &str) {
+        data()->string.set_str(str);
     }
 
     bool is_chilled() const { return data()->chilled != Chilled::None; }
@@ -149,10 +152,12 @@ public:
     void append(Value);
 
     void append_sprintf(const char *format, ...) {
-        va_list args, args_copy;
+        va_list args;
         va_start(args, format);
-        data()->string.append_vsprintf(format, args);
+        String formatted;
+        formatted.append_vsprintf(format, args);
         va_end(args);
+        data()->string.append(formatted);
     }
 
     std::pair<bool, StringView> prev_char_result(size_t *) const;
@@ -168,7 +173,7 @@ public:
     StringObject *inspect(Env *) const;
 
     StringObject &operator=(StringObject other) {
-        this->data()->string = other.data()->string;
+        this->data()->string.set_str(other.c_str(), other.length());
         this->data()->encoding = other.data()->encoding;
         return *this;
     }
@@ -184,23 +189,23 @@ public:
     }
 
     bool operator!=(const StringObject &value) const {
-        return data()->string != value.data()->string;
+        return !(data()->string == value.data()->string);
     }
 
     bool operator==(const String &str) const {
-        return str == data()->string;
+        return data()->string == str;
     }
 
     bool operator!=(const String &str) const {
-        return str != data()->string;
+        return !(data()->string == str);
     }
 
-    bool operator==(const StringView &view) const {
-        return view == data()->string;
+    bool operator==(const StringView &other) const {
+        return other == view();
     }
 
-    bool operator!=(const StringView &view) const {
-        return view != data()->string;
+    bool operator!=(const StringView &other) const {
+        return !(other == view());
     }
 
     bool operator==(const char *str) const {
@@ -208,7 +213,7 @@ public:
     }
 
     bool operator!=(const char *str) const {
-        return data()->string != str;
+        return !(data()->string == str);
     }
 
     void truncate(size_t length) {
@@ -324,14 +329,14 @@ public:
     }
 
     iterator end() const {
-        return iterator { this, StringView(&data()->string, data()->string.length(), 0) };
+        return iterator { this, StringView(c_str(), length(), 0) };
     }
 
 private:
     friend Rust::Status nat_rust_next_string_element(Env *, StringObject *, Rust::StringIteration, size_t *, std::exception_ptr *, uint64_t *) noexcept;
 
     struct Data {
-        String string;
+        StringBuffer string;
         NonNullPtr<EncodingObject> encoding;
         Chilled chilled;
         Validity validity;

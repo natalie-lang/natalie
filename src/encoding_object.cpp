@@ -124,8 +124,8 @@ ArrayObject *EncodingObject::names(Env *env) const {
     return array;
 }
 
-void EncodingObject::raise_encoding_invalid_byte_sequence_error(Env *env, const String &string, size_t index) const {
-    StringObject *message = StringObject::format("invalid byte sequence at index {} in string of size {} (string not long enough)", index, string.size());
+void EncodingObject::raise_encoding_invalid_byte_sequence_error(Env *env, size_t string_size, size_t index) const {
+    StringObject *message = StringObject::format("invalid byte sequence at index {} in string of size {} (string not long enough)", index, string_size);
     ClassObject *InvalidByteSequenceError = fetch_nested_const({ "Encoding"_s, "InvalidByteSequenceError"_s }).as_class();
     env->raise(InvalidByteSequenceError, message);
 }
@@ -201,40 +201,47 @@ nat_int_t EncodingObject::from_unicode_codepoint(nat_int_t codepoint) const {
     return checked_mapping(nat_rust_encoding_codepoint(static_cast<size_t>(num()), CodepointOperation::FromUnicode, codepoint));
 }
 
-std::tuple<bool, int, nat_int_t> EncodingObject::next_codepoint(const String &string, size_t *index) const {
+static const char *view_bytes(StringView view) {
+    return view.is_empty() ? "" : view.dangerous_pointer_to_underlying_data();
+}
+
+std::tuple<bool, int, nat_int_t> EncodingObject::next_codepoint(StringView string, size_t *index) const {
     int length = 0;
     nat_int_t codepoint = 0;
-    auto valid = nat_rust_encoding_next_codepoint(static_cast<size_t>(num()), string.c_str(), string.size(), index, &length, &codepoint);
+    auto valid = nat_rust_encoding_next_codepoint(static_cast<size_t>(num()), view_bytes(string), string.size(), index, &length, &codepoint);
     return { valid, length, codepoint };
 }
 
-std::pair<bool, StringView> EncodingObject::prev_char(const String &string, size_t *index) const {
+std::pair<bool, StringView> EncodingObject::prev_char(StringView string, size_t *index) const {
     size_t length = 0;
-    auto valid = nat_rust_encoding_prev_char(static_cast<size_t>(num()), string.c_str(), index, &length);
+    auto bytes = view_bytes(string);
+    auto valid = nat_rust_encoding_prev_char(static_cast<size_t>(num()), bytes, index, &length);
     if (length == 0)
         return { valid, StringView() };
-    return { valid, StringView(&string, *index, length) };
+    return { valid, StringView(bytes, *index, length) };
 }
 
-std::pair<bool, StringView> EncodingObject::next_char(const String &string, size_t *index) const {
+std::pair<bool, StringView> EncodingObject::next_char(StringView string, size_t *index) const {
     auto start = *index;
     size_t length = 0;
-    auto valid = nat_rust_encoding_next_char(static_cast<size_t>(num()), string.c_str(), string.size(), index, &length);
+    auto bytes = view_bytes(string);
+    auto valid = nat_rust_encoding_next_char(static_cast<size_t>(num()), bytes, string.size(), index, &length);
     if (length == 0)
         return { valid, StringView() };
-    return { valid, StringView(&string, start, length) };
+    return { valid, StringView(bytes, start, length) };
 }
 
-StringView EncodingObject::next_grapheme_cluster(const String &string, size_t *index) const {
+StringView EncodingObject::next_grapheme_cluster(StringView string, size_t *index) const {
     auto start = *index;
-    auto length = nat_rust_encoding_next_grapheme_cluster(static_cast<size_t>(num()), string.c_str(), string.size(), index);
+    auto bytes = view_bytes(string);
+    auto length = nat_rust_encoding_next_grapheme_cluster(static_cast<size_t>(num()), bytes, string.size(), index);
     if (length == 0)
         return StringView();
-    return StringView { &string, start, length };
+    return StringView { bytes, start, length };
 }
 
-bool EncodingObject::check_string_valid_in_encoding(const String &string) const {
-    return nat_rust_encoding_valid_string(static_cast<size_t>(num()), string.c_str(), string.size());
+bool EncodingObject::check_string_valid_in_encoding(StringView string) const {
+    return nat_rust_encoding_valid_string(static_cast<size_t>(num()), view_bytes(string), string.size());
 }
 
 String EncodingObject::encode_codepoint(nat_int_t codepoint) const {
@@ -251,8 +258,8 @@ nat_int_t EncodingObject::decode_codepoint(StringView &str) const {
     return nat_rust_encoding_decode(static_cast<size_t>(num()), str.dangerous_pointer_to_underlying_data(), str.size());
 }
 
-bool EncodingObject::is_char_boundary(const String &string, size_t byte_offset) const {
-    return nat_rust_encoding_is_char_boundary(static_cast<size_t>(num()), string.c_str(), string.size(), byte_offset);
+bool EncodingObject::is_char_boundary(StringView string, size_t byte_offset) const {
+    return nat_rust_encoding_is_char_boundary(static_cast<size_t>(num()), view_bytes(string), string.size(), byte_offset);
 }
 
 // Keep in sync with the default kinds in src/encoding.rs.

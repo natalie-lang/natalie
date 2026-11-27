@@ -128,9 +128,12 @@ subsystems move.
    hash_object.hpp); its C++ methods stay for now and reach the fields
    through `data()`. `ArrayObject` works the same way over the
    `ArrayStorage` that follows the header (`storage()`), and `StringObject`
-   over `StringObject::Data` (a TM::String plus encoding, chilled state, and
-   validity). TM::String allocates its buffer with `malloc`, so Rust can own
-   it: dropping a String frees the bytes from Rust.
+   over `StringObject::Data`: a Rust `StringBuffer` (src/string_buffer.rs,
+   mirrored in string_buffer.hpp; malloc'd bytes with a trailing NUL) plus
+   encoding, chilled state, and validity. `StringObject::string()` returns a
+   TM::String copy; read in place with `c_str()`/`length()` or `view()`.
+   EncodingObject's byte operations take a `StringView` for that reason.
+   Dropping a String frees its bytes from Rust.
 
    Modules, classes, and IClasses have no C++ fields either, but C++ still
    initializes and destroys their payloads. Rust allocates them with a

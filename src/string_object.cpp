@@ -88,13 +88,13 @@ StringObject *StringObject::create(String &&str) {
 
 StringObject *StringObject::create(const String &str, NonNullPtr<EncodingObject> encoding) {
     auto *string = allocate(GlobalEnv::the()->String(), encoding.ptr());
-    string->data()->string = str;
+    string->data()->string.set_str(str);
     return string;
 }
 
 StringObject *StringObject::create(String &&str, NonNullPtr<EncodingObject> encoding) {
     auto *string = allocate(GlobalEnv::the()->String(), encoding.ptr());
-    string->data()->string = std::move(str);
+    string->data()->string.set_str(str);
     return string;
 }
 
@@ -108,7 +108,7 @@ StringObject *StringObject::create(String &&str, Encoding encoding) {
 
 StringObject *StringObject::create(const StringView &str, NonNullPtr<EncodingObject> encoding) {
     auto *string = allocate(GlobalEnv::the()->String(), encoding.ptr());
-    string->data()->string = str.clone();
+    string->data()->string.append(str);
     return string;
 }
 
@@ -123,7 +123,7 @@ constexpr bool is_strippable_whitespace(char c) {
 };
 
 std::pair<bool, StringView> StringObject::prev_char_result(size_t *index) const {
-    return data()->encoding->prev_char(data()->string, index);
+    return data()->encoding->prev_char(view(), index);
 }
 
 StringView StringObject::prev_char(size_t *index) const {
@@ -133,12 +133,12 @@ StringView StringObject::prev_char(size_t *index) const {
 StringView StringObject::prev_char(Env *env, size_t *index) const {
     auto pair = prev_char_result(index);
     if (!pair.first)
-        data()->encoding->raise_encoding_invalid_byte_sequence_error(env, data()->string, *index);
+        data()->encoding->raise_encoding_invalid_byte_sequence_error(env, length(), *index);
     return pair.second;
 }
 
 std::pair<bool, StringView> StringObject::next_char_result(size_t *index) const {
-    return data()->encoding->next_char(data()->string, index);
+    return data()->encoding->next_char(view(), index);
 }
 
 StringView StringObject::next_char(size_t *index) const {
@@ -148,7 +148,7 @@ StringView StringObject::next_char(size_t *index) const {
 StringView StringObject::next_char(Env *env, size_t *index) const {
     auto pair = next_char_result(index);
     if (!pair.first)
-        data()->encoding->raise_encoding_invalid_byte_sequence_error(env, data()->string, *index);
+        data()->encoding->raise_encoding_invalid_byte_sequence_error(env, length(), *index);
     return pair.second;
 }
 
@@ -177,13 +177,13 @@ extern "C" Rust::Status nat_rust_next_string_element(Env *env, StringObject *str
             return nat_llvm_pack(value->ord(env));
         }
         case StringIteration::Codepoint: {
-            auto [valid, length, codepoint] = encoding->next_codepoint(string->string(), offset);
+            auto [valid, length, codepoint] = encoding->next_codepoint(string->view(), offset);
             if (!valid)
                 env->raise_invalid_byte_sequence_error(encoding);
             return length == 0 ? NIL_VALUE : nat_llvm_pack(Value::integer(codepoint));
         }
         case StringIteration::Grapheme: {
-            auto view = encoding->next_grapheme_cluster(string->string(), offset);
+            auto view = encoding->next_grapheme_cluster(string->view(), offset);
             return view.is_empty() ? NIL_VALUE : nat_llvm_pack(StringObject::create(view, encoding));
         }
         case StringIteration::Byte:
@@ -290,7 +290,7 @@ extern "C" Rust::Status nat_rust_validate_string_affix(Env *env, StringObject *s
 extern "C" Rust::Status nat_rust_first_string_character(const StringObject *, std::exception_ptr *, uint64_t *) noexcept;
 
 SymbolObject *StringObject::to_symbol(Env *env) const {
-    return SymbolObject::intern(data()->string, data()->encoding.ptr());
+    return SymbolObject::intern(c_str(), length(), data()->encoding.ptr());
 }
 
 Value StringObject::to_sym(Env *env) const {
@@ -363,7 +363,7 @@ StringObject *StringObject::inspect(Env *env) const {
 }
 
 String StringObject::dbg_inspect(int indent) const {
-    return String::format("<StringObject {h} string=\"{}\">", this, data()->string);
+    return String::format("<StringObject {h} string=\"{}\">", this, string());
 }
 
 extern "C" size_t nat_rust_successive_string(const char *, size_t, OnigEncoding, bool, bool, char *) noexcept;
@@ -411,12 +411,12 @@ StringObject *StringObject::to_s() {
     if (klass() == GlobalEnv::the()->String()) {
         return this;
     } else {
-        return StringObject::create(data()->string, data()->encoding);
+        return StringObject::create(c_str(), length(), data()->encoding);
     }
 }
 
 bool StringObject::is_char_boundary(size_t byte_offset) const {
-    return data()->encoding->is_char_boundary(data()->string, byte_offset);
+    return data()->encoding->is_char_boundary(view(), byte_offset);
 }
 
 extern "C" Rust::Status nat_rust_has_string_affix(Env *, Env *, const StringObject *, const Args *, size_t, bool, std::exception_ptr *, uint64_t *) noexcept;
@@ -516,7 +516,7 @@ extern "C" Rust::Status nat_rust_select_string_characters(Env *, StringObject *,
 
 extern "C" Rust::Status nat_rust_next_selector_codepoint(Env *env, const StringObject *string, size_t *offset, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
-        auto [valid, length, codepoint] = string->encoding()->next_codepoint(string->string(), offset);
+        auto [valid, length, codepoint] = string->encoding()->next_codepoint(string->view(), offset);
         if (!valid)
             env->raise_invalid_byte_sequence_error(string->encoding());
         return static_cast<uint64_t>(length == 0 ? -1 : codepoint);
@@ -589,7 +589,7 @@ extern "C" Rust::Status nat_rust_check_scrub_replacement(Env *env, EncodingObjec
 }
 
 extern "C" bool nat_rust_next_scrub_chunk(StringObject *string, EncodingObject *encoding, size_t *offset) noexcept {
-    auto [valid, length, codepoint] = encoding->next_codepoint(string->string(), offset);
+    auto [valid, length, codepoint] = encoding->next_codepoint(string->view(), offset);
     return valid;
 }
 
@@ -689,7 +689,7 @@ extern "C" Rust::Status nat_rust_string_byteslice(Env *, StringObject *, uint64_
  * bytesplice(range, str, str_range) → string
  */
 extern "C" bool nat_rust_bytesplice_boundary(StringObject *string, size_t offset) noexcept {
-    return offset == string->length() || string->encoding()->is_valid_codepoint_boundary(string->string(), offset);
+    return offset == string->length() || string->encoding()->is_valid_codepoint_boundary(string->view(), offset);
 }
 
 extern "C" Rust::Status nat_rust_write_string_buffer(StringObject *string, EncodingObject *encoding, size_t size, size_t capacity, const void *context, void (*write)(const void *, char *), std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -896,13 +896,13 @@ extern "C" Rust::Status nat_rust_split_string(Env *, StringObject *, uint64_t, u
 extern "C" Rust::Status nat_rust_string_includes(Env *, const StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 bool StringObject::include(const char *arg) const {
-    return data()->string.find(arg) != -1;
+    return string().find(arg) != -1;
 }
 
 bool StringObject::include(Env *env, const nat_int_t codepoint) const {
     size_t index = 0;
     for (;;) {
-        auto [valid, length, cp] = data()->encoding->next_codepoint(data()->string, &index);
+        auto [valid, length, cp] = data()->encoding->next_codepoint(view(), &index);
         if (!valid)
             env->raise_invalid_byte_sequence_error(data()->encoding.ptr());
         if (length == 0)
@@ -1136,7 +1136,7 @@ static_assert(static_cast<int>(StringObject::Validity::Unknown) == 0
     && static_cast<int>(StringObject::Validity::Invalid) == 2);
 
 extern "C" bool nat_rust_check_string_encoding_validity(const StringObject *string) noexcept {
-    return string->encoding()->check_string_valid_in_encoding(string->string());
+    return string->encoding()->check_string_valid_in_encoding(string->view());
 }
 
 bool StringObject::valid_encoding() const {
@@ -1197,23 +1197,43 @@ void StringObject::append(const char *str, size_t bytes) {
 }
 
 void StringObject::append(int i) {
-    data()->string.append(i);
+    {
+        String number;
+        number.append(i);
+        data()->string.append(number);
+    }
 }
 
 void StringObject::append(long unsigned int i) {
-    data()->string.append(i);
+    {
+        String number;
+        number.append(i);
+        data()->string.append(number);
+    }
 }
 
 void StringObject::append(long long int i) {
-    data()->string.append(i);
+    {
+        String number;
+        number.append(i);
+        data()->string.append(number);
+    }
 }
 
 void StringObject::append(long int i) {
-    data()->string.append((long long)i);
+    {
+        String number;
+        number.append((long long)i);
+        data()->string.append(number);
+    }
 }
 
 void StringObject::append(unsigned int i) {
-    data()->string.append((long long)i);
+    {
+        String number;
+        number.append((long long)i);
+        data()->string.append(number);
+    }
 }
 
 void StringObject::append(double d) {
@@ -1225,11 +1245,11 @@ void StringObject::append(const String &str) {
 }
 
 void StringObject::append(const StringView &view) {
-    data()->string += view;
+    data()->string.append(view);
 }
 
 void StringObject::append(const StringObject *str) {
-    data()->string.append(str->string());
+    data()->string.append(str->c_str(), str->length());
 }
 
 void StringObject::append(const SymbolObject *sym) {
