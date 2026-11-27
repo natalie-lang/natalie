@@ -107,35 +107,6 @@ pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, 
 }
 
 extern "C" {
-    fn nat_rust_raise_input(value: Value) -> RaiseInput;
-    fn nat_rust_raise_default_class(
-        env: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_raise_check_keywords(
-        env: *mut c_void,
-        keywords: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_raise_convert(
-        env: *mut c_void,
-        receiver: Value,
-        message: Value,
-        has_message: bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_raise_new(
-        env: *mut c_void,
-        class: Value,
-        message: Value,
-        has_message: bool,
-        coerce_exception: bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_env_capture_backtrace(
         env: *mut c_void,
         native_exception: *mut c_void,
@@ -144,11 +115,6 @@ extern "C" {
     fn nat_rust_exception_render_backtrace(
         backtrace: *mut c_void,
         locations: bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_exception_wrap_backtrace_string(
-        value: Value,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -640,14 +606,6 @@ struct ExceptionClassName {
     runtime_error: bool,
 }
 
-extern "C" {
-    fn nat_rust_exception_class_name(
-        exception: Value,
-        info: *mut ExceptionClassName,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-}
 
 fn class_name(exception: Value, native_exception: *mut c_void) -> RubyResult<(Value, ExceptionClassName)> {
     let mut info = ExceptionClassName { named: false, runtime_error: false };
@@ -905,4 +863,102 @@ unsafe fn exception_invalid_backtrace(env: *mut c_void, native_exception: *mut c
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"TypeError", &[Part::Text(b"backtrace must be an Array of String or an Array of Thread::Backtrace::Location")], native_exception);
     unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+unsafe fn nat_rust_raise_input(value: Value) -> RaiseInput {
+    match unsafe { crate::object::nat_rust_value_type(value) } {
+        crate::object::CLASS => RaiseInput::Class,
+        crate::object::EXCEPTION => RaiseInput::Exception,
+        crate::object::STRING => RaiseInput::String,
+        _ => RaiseInput::Other,
+    }
+}
+
+unsafe fn nat_rust_raise_default_class(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { write_value_outcome(crate::top_level_constant(env, c"RuntimeError", native_exception), payload) }
+}
+
+// raise's leftover keywords are unknown.
+unsafe fn nat_rust_raise_check_keywords(env: *mut c_void, keywords: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = (|| {
+        let hash = Value::from_bits(keywords as u64);
+        let keys = crate::send_with_arguments(env, hash, c"keys", &[], native_exception)?;
+        let Some(keys) = crate::array_object::ArrayHandle::from_value(keys) else { return Ok(0) };
+        if keys.len() == 0 {
+            return Ok(0);
+        }
+        let label = crate::format_start(if keys.len() == 1 { c"unknown keyword: " } else { c"unknown keywords: " }, native_exception)?;
+        let mut index = 0;
+        while let Some(key) = keys.get(index) {
+            if index > 0 {
+                crate::send_with_arguments(env, label, c"<<", &[crate::format_start(c", ", native_exception)?], native_exception)?;
+            }
+            let inspected = crate::send_with_arguments(env, key, c"inspect", &[], native_exception)?;
+            crate::send_with_arguments(env, label, c"<<", &[inspected], native_exception)?;
+            index = index.wrapping_add(1);
+        }
+        crate::errors::raise(env, c"ArgumentError", &[crate::errors::Part::Display(label)], native_exception)
+    })();
+    unsafe { crate::write_outcome(outcome, payload) }
+}
+
+// value.exception(message) when it responds to exception, else value.
+unsafe fn nat_rust_raise_convert(env: *mut c_void, receiver: Value, message: Value, has_message: bool, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = (|| {
+        if !crate::responds_to(env, receiver, c"exception", native_exception)? {
+            return Ok(receiver);
+        }
+        let arguments: &[Value] = if has_message { core::slice::from_ref(&message) } else { &[] };
+        crate::send_with_arguments(env, receiver, c"exception", arguments, native_exception)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+// klass.new(message), optionally requiring an Exception back.
+unsafe fn nat_rust_raise_new(
+    env: *mut c_void, class: Value, message: Value, has_message: bool, coerce_exception: bool, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let arguments: &[Value] = if has_message { core::slice::from_ref(&message) } else { &[] };
+        let exception = crate::send_with_arguments(env, class, c"new", arguments, native_exception)?;
+        if coerce_exception && unsafe { crate::object::nat_rust_value_type(exception) } != crate::object::EXCEPTION {
+            use crate::errors::Part;
+            return crate::errors::raise(env, c"TypeError", &[Part::ClassOf(exception), Part::Text(b" can't be coerced into Exception")], native_exception);
+        }
+        Ok(exception)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+unsafe fn nat_rust_exception_wrap_backtrace_string(value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = crate::array_object::ArrayHandle::create(1, native_exception).and_then(|(handle, array)| {
+        let _lock = crate::gc::GcLock::new();
+        unsafe { handle.push_locked(value) };
+        Ok(array)
+    });
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+// The exception's class name, whether the class is named, and whether it's
+// RuntimeError.
+unsafe fn nat_rust_exception_class_name(exception: Value, info: *mut ExceptionClassName, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    extern "C" {
+        fn nat_rust_module_inspect_string(module: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+        fn nat_rust_module_name_string(module: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    }
+    let outcome = (|| {
+        let klass = crate::object::real_class(exception);
+        let mut detail = 0;
+        let status = unsafe { nat_rust_module_name_string(klass, native_exception, &mut detail) };
+        let name = read_value_outcome(status, detail)?;
+        let runtime_error = !name.is_nil() && {
+            let pointer = name.to_bits() as *mut c_void;
+            let length = unsafe { crate::string_object::string_length_at(pointer) };
+            length == 12 && unsafe { core::ptr::slice_from_raw_parts(crate::string_object::string_bytes_address(pointer), 12).as_ref() } == Some(b"RuntimeError".as_slice())
+        };
+        unsafe { info.write(ExceptionClassName { named: !name.is_nil(), runtime_error }) };
+        let status = unsafe { nat_rust_module_inspect_string(klass, native_exception, &mut detail) };
+        read_value_outcome(status, detail)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }

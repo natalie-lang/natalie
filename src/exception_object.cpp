@@ -34,60 +34,6 @@ ExceptionObject *ExceptionObject::create(ClassObject *klass, Value message) {
     return reinterpret_cast<ExceptionObject *>(Rust::unwrap(status, payload, native_exception));
 }
 
-enum class RaiseInput : uint8_t {
-    Other,
-    Class,
-    Exception,
-    String,
-};
-
-extern "C" RaiseInput nat_rust_raise_input(uint64_t bits) noexcept {
-    auto value = nat_llvm_unpack(bits);
-    if (value.is_class())
-        return RaiseInput::Class;
-    if (value.is_exception())
-        return RaiseInput::Exception;
-    if (value.is_string())
-        return RaiseInput::String;
-    return RaiseInput::Other;
-}
-
-extern "C" Rust::Status nat_rust_raise_default_class(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] { return nat_llvm_pack(find_top_level_const(env, "RuntimeError"_s)); }, native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_raise_check_keywords(Env *env, HashObject *kwargs, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        env->ensure_no_extra_keywords(kwargs);
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_raise_convert(Env *env, uint64_t receiver, uint64_t message, bool has_message, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        auto value = nat_llvm_unpack(receiver);
-        auto argument = nat_llvm_unpack(message);
-        Rust::CheckedExit exit;
-        if (value.respond_to(env, "exception"_s))
-            value = value.send(env, "exception"_s, Args { static_cast<size_t>(has_message), &argument }, nullptr, &exit);
-        *payload = exit.status == Rust::Status::Ok ? nat_llvm_pack(value) : exit.payload;
-        return exit.status;
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_raise_new(Env *env, uint64_t klass, uint64_t message, bool has_message, bool coerce_exception, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        auto argument = nat_llvm_unpack(message);
-        auto status = Object::new_checked(env, nat_llvm_unpack(klass), Args { static_cast<size_t>(has_message), &argument }, nullptr, native_exception, payload);
-        if (status == Rust::Status::Ok && coerce_exception)
-            *payload = nat_llvm_pack(nat_llvm_unpack(*payload).as_exception_or_raise(env));
-        return status;
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_exception_for_raise(Env *, const Args *, size_t, HashObject *, uint64_t cause, bool has_cause, ExceptionObject *, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_create_exception_for_raise(Env *env, Args *args, ExceptionObject *current_exception, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -108,21 +54,6 @@ extern "C" Rust::Status nat_rust_create_exception_for_raise(Env *env, Args *args
         native_exception, payload);
 }
 
-struct ExceptionClassName {
-    bool named;
-    bool runtime_error;
-};
-
-extern "C" Rust::Status nat_rust_exception_class_name(uint64_t exception, ExceptionClassName *info, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto *klass = nat_llvm_unpack(exception).as_exception()->klass();
-        info->named = klass->name().has_value();
-        info->runtime_error = Value(klass) == GlobalEnv::the()->Object()->const_fetch("RuntimeError"_s);
-        return nat_llvm_pack(StringObject::create(klass->inspect_module()));
-    },
-        native_exception, payload);
-}
-
 // Operation 0 is ExceptionMessage::ToS in exception_object.rs.
 extern "C" Rust::Status nat_rust_exception_message(Env *, uint64_t, uint8_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
@@ -138,10 +69,6 @@ extern "C" Rust::Status nat_rust_exception_render_backtrace(Backtrace *backtrace
         return nat_llvm_pack(locations ? backtrace->to_ruby_backtrace_locations_array() : backtrace->to_ruby_array());
     },
         native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_exception_wrap_backtrace_string(uint64_t backtrace, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] { return nat_llvm_pack(ArrayObject::create({ nat_llvm_unpack(backtrace) })); }, native_exception, payload);
 }
 
 static Value exception_backtrace(ExceptionObject *exception, bool locations) {
