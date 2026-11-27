@@ -35,8 +35,6 @@ public:
     static ExceptionObject *create(ClassObject *klass);
     static ExceptionObject *create(ClassObject *klass, Value message);
 
-    void set_message(Value message) { data()->message = message; }
-
     StringObject *to_s(Env *env);
 
     Backtrace *backtrace() { return data()->backtrace; }

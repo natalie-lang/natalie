@@ -114,8 +114,6 @@ public:
     bool is_false() const { return m_value == FALSE_VALUE; }
     bool is_frozen() const;
 
-    bool has_heap_object() const { return !is_fixnum() && !is_nil() && !is_true() && !is_false(); }
-
     bool has_instance_variables() const;
 
     nat_int_t object_id() const { return (nat_int_t)m_value; }

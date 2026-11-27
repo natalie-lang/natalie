@@ -95,7 +95,6 @@ public:
     Status status_value() const { return m_status; }
     void swap_to_previous(Env *env, size_t arg_size, Value *arg_data);
 
-    mco_coro *coroutine() { return m_coroutine; }
     Block *block() { return m_block; }
 
     // "bottom" -- high address

@@ -37,7 +37,6 @@ namespace ioutil {
             return m_options.internal_encoding;
         }
         bool binmode() const { return m_options.read_mode == 1; }
-        bool textmode() const { return m_options.read_mode == 2; }
         StringObject *path() const { return m_options.path; }
         bool autoclose() const { return m_options.autoclose; }
 

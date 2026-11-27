@@ -55,7 +55,6 @@ public:
         m_checked_fn = checked_fn;
     }
 
-    bool has_env() const { return env() != nullptr; }
     Env *env() const;
 
     Value call(Env *env, Value self, Args &&args, Block *block, Rust::CheckedExit *exit = nullptr) const;

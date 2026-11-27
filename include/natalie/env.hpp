@@ -138,11 +138,6 @@ public:
         raise(class_name, message);
     }
 
-    void set_catch(Value value) {
-        m_references.catch_tag = value;
-        m_references.has_catch = true;
-    }
-
     void warn(String);
 
     template <typename... Args>
@@ -176,7 +171,6 @@ public:
     void build_vars(size_t);
 
     Env *outer() { return m_references.outer; }
-    void clear_outer() { m_references.outer = nullptr; }
 
     Env *caller() { return m_references.caller; }
     void set_caller(Env *caller) { m_references.caller = caller; }
@@ -204,8 +198,6 @@ public:
     ModuleObject *module() { return m_references.module; }
     void set_module(ModuleObject *module) { m_references.module = module; }
 
-    void clear_match() { set_last_match(nullptr); }
-
     // Make our enclosing method's $~ visible to whoever called that method.
     void propagate_last_match_to_caller();
 
@@ -214,7 +206,6 @@ public:
     Value exception_object();
     ExceptionObject *exception();
     void set_exception(ExceptionObject *exception) { m_references.exception = exception; }
-    void clear_exception() { m_references.exception = nullptr; }
 
     Backtrace *backtrace();
 

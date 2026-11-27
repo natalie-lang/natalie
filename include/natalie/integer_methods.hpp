@@ -28,11 +28,6 @@ public:
         return Value::integer(static_cast<nat_int_t>(number));
     }
 
-    static Value from_ssize_t(Env *env, ssize_t number) {
-        assert(number <= NAT_INT_MAX && number >= NAT_INT_MIN);
-        return Value::integer(static_cast<nat_int_t>(number));
-    }
-
     static nat_int_t convert_to_nat_int_t(Env *, Value);
     static int convert_to_int(Env *, Value);
 
@@ -65,11 +60,6 @@ public:
     static bool is_fixnum(const Integer self) { return self.is_fixnum(); }
 
     static BigInt to_bigint(const Integer self) { return self.to_bigint(); }
-
-    static void assert_fixnum(Env *env, const Integer self) {
-        if (self.is_bignum())
-            env->raise("RangeError", "bignum too big to convert into 'long'");
-    }
 };
 
 }

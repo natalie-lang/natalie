@@ -106,11 +106,9 @@ public:
 
     ThreadObject *initialize(Env *env, Args &&args, Block *block);
 
-    std::thread::native_handle_type native_thread_handle() const { return m_native_thread_handle; }
     void set_native_thread_handle(std::thread::native_handle_type handle) { m_native_thread_handle = handle; }
 
 #ifdef __APPLE__
-    thread_t mach_thread_port() const { return m_mach_thread_port; }
     void set_mach_thread_port(thread_t port) { m_mach_thread_port = port; }
 #endif
 
@@ -140,10 +138,6 @@ public:
 
     bool is_main() const {
         return this == s_main;
-    }
-
-    bool is_current() const {
-        return this == tl_current_thread;
     }
 
     void detach() {

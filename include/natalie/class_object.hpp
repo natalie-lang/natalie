@@ -61,7 +61,6 @@ public:
 
     Value initialize(Env *, Optional<Value>, Block *);
     using AllocFunc = Value (*)(Env *, Value);
-    AllocFunc alloc_func() const { return reinterpret_cast<AllocFunc>(class_data().allocation_hook); }
     void set_alloc_func(AllocFunc func) { class_data().allocation_hook = reinterpret_cast<void *>(func); }
 
     bool is_singleton() const { return class_data().singleton; }

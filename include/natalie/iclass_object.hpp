@@ -19,13 +19,6 @@ public:
 
     ModuleObject *wrapped_module() const;
 
-    // The origin iclass for prepend wraps a real class (the class whose own
-    // methods got displaced by the prepend). All other iclasses wrap a Module.
-    bool is_origin_iclass() const {
-        auto *wrapped = wrapped_module();
-        return wrapped && wrapped->type() == Object::Type::Class;
-    }
-
     const Rust::MethodTable *methods_table() const;
     Rust::Constants *&constants_table();
     const Rust::Constants *constants_table() const;
