@@ -88,35 +88,6 @@ void ArrayStorage::concat_slice(const ArrayStorage &other, size_t start, size_t 
     nat_rust_array_storage_append(this, &other, start, count);
 }
 
-static void append_array(Env *env, ArrayObject *target, ArrayObject *source) {
-    auto *volatile source_owner = source;
-    std::unique_lock<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    auto *array = source_owner;
-    if (array->is_empty())
-        return;
-    if (target->is_frozen()) {
-        lock.unlock();
-        target->assert_not_frozen(env);
-    }
-    target->concat(*array);
-}
-
-extern "C" Rust::Status nat_rust_array_concat_operand(Env *env, ArrayObject *target, const Args *args, size_t index, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        append_array(env, target, (*args)[index].to_ary(env));
-        return 0;
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_append_array(Env *env, ArrayObject *receiver, ArrayObject *staged, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        append_array(env, receiver, staged);
-        return 0;
-    },
-        native_exception, payload);
-}
-
 Value ArrayObject::copy_portion(uint64_t count, ArrayPortion portion) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     auto *result = ArrayObject::create();
@@ -220,38 +191,6 @@ Value ArrayObject::initialize_copy(Env *env, Value other) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     nat_rust_array_storage_replace(&storage(), &source->storage());
     return this;
-}
-
-extern "C" Rust::Status nat_rust_array_initialize_from_array(Env *env, ArrayObject *array, uint64_t source, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto converted = ArrayObject::try_convert(env, nat_llvm_unpack(source));
-        if (converted.is_nil())
-            return false;
-        array->initialize_copy(env, converted);
-        return true;
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_array_prepare_initialize(Env *env, const ArrayHandle *array, size_t length, uint64_t value, bool by_block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        array->owner->assert_not_frozen(env);
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        nat_rust_array_storage_initialize(array->storage, length, value, by_block);
-        return 0;
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_array_initialize_store(Env *env, const ArrayHandle *array, size_t index, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        array->owner->assert_not_frozen(env);
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        array->owner->set(index, nat_llvm_unpack(value));
-        array->storage->set_size(index + 1);
-        return 0;
-    },
-        native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_array_warn_unused_initialize_block(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {

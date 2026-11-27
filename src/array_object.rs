@@ -79,30 +79,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_array_initialize_from_array(
-        env: *mut c_void,
-        array: *mut c_void,
-        source: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_array_prepare_initialize(
-        env: *mut c_void,
-        array: *const ArrayHandle,
-        length: usize,
-        value: Value,
-        by_block: bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_array_initialize_store(
-        env: *mut c_void,
-        array: *const ArrayHandle,
-        index: usize,
-        value: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_array_warn_unused_initialize_block(
         env: *mut c_void,
         native_exception: *mut c_void,
@@ -155,21 +131,6 @@ extern "C" {
         item: Value,
         column: usize,
         key: *mut Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_array_concat_operand(
-        env: *mut c_void,
-        destination: *mut c_void,
-        args: *const c_void,
-        index: usize,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_append_array(
-        env: *mut c_void,
-        receiver: *mut c_void,
-        staged: *mut c_void,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -831,12 +792,11 @@ fn initialize(
             integer
         } else {
             if default.is_none() {
-                let status = unsafe {
-                    nat_rust_array_initialize_from_array(
-                        block.env, array.owner, size, block.native_exception, &mut payload,
-                    )
-                };
-                if read_outcome(status, payload)? != 0 {
+                let source = try_convert_array(block.env, size, block.native_exception)?;
+                if let Some(source) = ArrayHandle::from_value(source) {
+                    array.assert_mutable(block.env, block.native_exception)?;
+                    let _lock = crate::gc::GcLock::new();
+                    unsafe { crate::array_storage::nat_rust_array_storage_replace(array.storage, source.storage) };
                     return Ok(0);
                 }
             }
@@ -854,13 +814,15 @@ fn initialize(
     }
 
     let has_block = !block.block.is_null();
-    let status = unsafe {
-        nat_rust_array_prepare_initialize(
-            block.env, array, length as usize, default.unwrap_or(Value::NIL),
-            has_block && size.is_some(), block.native_exception, &mut payload,
-        )
-    };
-    read_outcome(status, payload)?;
+    array.assert_mutable(block.env, block.native_exception)?;
+    {
+        let _lock = crate::gc::GcLock::new();
+        unsafe {
+            crate::array_storage::nat_rust_array_storage_initialize(
+                array.storage, length as usize, default.unwrap_or(Value::NIL), has_block && size.is_some(),
+            )
+        };
+    }
     if !has_block {
         return Ok(0);
     }
@@ -877,10 +839,12 @@ fn initialize(
     let mut index = 0;
     while index < length as usize {
         let value = block.run(&[Value::from_nonnegative_fixnum(index)])?;
-        let status = unsafe {
-            nat_rust_array_initialize_store(block.env, array, index, value, block.native_exception, &mut payload)
-        };
-        read_outcome(status, payload)?;
+        array.assert_mutable(block.env, block.native_exception)?;
+        let _lock = crate::gc::GcLock::new();
+        unsafe {
+            array.set_locked(index, value);
+            crate::array_storage::nat_rust_array_storage_resize(array.storage, index.wrapping_add(1), Value::NIL);
+        }
         index = index.wrapping_add(1);
     }
     Ok(0)
@@ -1069,30 +1033,32 @@ fn concat(
     count: usize,
     native_exception: *mut c_void,
 ) -> RubyResult<u64> {
-    let mut payload = 0;
     let mut index = 0;
     while index < count {
-        let status = unsafe {
-            nat_rust_array_concat_operand(
-                env,
-                destination,
-                args,
-                index,
-                native_exception,
-                &mut payload,
-            )
-        };
-        read_outcome(status, payload)?;
+        let operand = unsafe { nat_rust_argument_value(args, index) };
+        let source = crate::value::coerce_value(env, operand, crate::value::ValueConversion::Array, native_exception)?;
+        append_array(env, Value::from_bits(destination as u64), source, native_exception)?;
         index = index.wrapping_add(1);
     }
 
     if !core::ptr::eq(receiver, destination) {
-        let status = unsafe {
-            nat_rust_append_array(env, receiver, destination, native_exception, &mut payload)
-        };
-        read_outcome(status, payload)?;
+        append_array(env, Value::from_bits(receiver as u64), Value::from_bits(destination as u64), native_exception)?;
     }
     Ok(0)
+}
+
+// Appends the elements of `source` to `target`, raising if `target` is
+// frozen and there's anything to append.
+fn append_array(env: *mut c_void, target: Value, source: Value, native_exception: *mut c_void) -> RubyResult<()> {
+    let source = array_handle(source);
+    if source.len() == 0 {
+        return Ok(());
+    }
+    let target = array_handle(target);
+    target.assert_mutable(env, native_exception)?;
+    let _lock = crate::gc::GcLock::new();
+    unsafe { crate::array_storage::nat_rust_array_storage_append(target.storage, source.storage, 0, source.len()) };
+    Ok(())
 }
 
 /// # Safety
@@ -1171,6 +1137,20 @@ impl ArrayHandle {
 
     pub(crate) fn get(&self, index: usize) -> Option<Value> {
         unsafe { (*self.storage).get(index) }
+    }
+
+    // Stores `value` at `index`, filling any gap with nil. The caller must
+    // hold the GC lock and keep the array live.
+    pub(crate) unsafe fn set_locked(&self, index: usize, value: Value) {
+        let length = self.len();
+        if index < length {
+            unsafe { (*self.storage).replace(index, value) };
+            return;
+        }
+        if index > length {
+            unsafe { crate::array_storage::nat_rust_array_storage_resize(self.storage, index, Value::NIL) };
+        }
+        unsafe { (*self.storage).push(value) };
     }
 
     // The caller must hold the GC lock and keep the array live.
@@ -1710,19 +1690,6 @@ fn array_conversion(
         return Ok(Some(array));
     }
     conversion_error(env, input, c"Array", ConversionError::BadResult(method, array), native_exception).map(Some)
-}
-
-fn append_array(
-    env: *mut c_void, destination: Value, source: Value, native_exception: *mut c_void,
-) -> RubyResult<()> {
-    let mut detail = 0;
-    let status = unsafe {
-        nat_rust_append_array(
-            env, destination.to_bits() as *mut c_void, source.to_bits() as *mut c_void, native_exception, &mut detail,
-        )
-    };
-    read_outcome(status, detail)?;
-    Ok(())
 }
 
 pub(crate) fn singleton_array(env: *mut c_void, input: Value, native_exception: *mut c_void) -> RubyResult<(ArrayHandle, Value)> {
