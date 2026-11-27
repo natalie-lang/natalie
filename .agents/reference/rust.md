@@ -89,8 +89,9 @@ subsystems move.
    destructor or `visit_children` of their own. Object cells are traced there
    too (`trace_object_cell`: the header, module and class tables, then the
    type's payload), except fibers and threads, which scan their stacks, and
-   VoidP objects, whose visit callback is a C++ function. Object destruction
-   still goes through the C++ switch. Object and Module methods that used to be
+   VoidP objects, whose visit callback is a C++ function. `drop_object_cell`
+   releases every object but fibers and threads the same way (payload,
+   module tables, header), so ModuleObject has no C++ destructor. Object and Module methods that used to be
    virtual (`cvar_get_maybe`, `to_proc`, `methods_table`, `superclass`, ...)
    dispatch on type in their base implementations. Freshly allocated cells
    are zeroed, so a collection during construction sees null fields or
