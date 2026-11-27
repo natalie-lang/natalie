@@ -158,8 +158,12 @@ subsystems move.
    `method_from_other` in src/method.rs fill it in for native methods,
    `define_method` with a block, and copies. The name and file are
    `StringBuffer`s (`file()` is null when there's none), released by
-   `nat_rust_drop_rust_cell`. `Method::call` stays in C++ until Env
-   and Args move, since it builds a stack Env and calls C++ fn pointers.
+   `nat_rust_drop_rust_cell`. `Method::call` and `Block::run_checked` are
+   thin wrappers over `nat_rust_call_method` and `nat_rust_run_block_checked`:
+   Rust checks arity, builds the frame as a `StackEnv` on its own stack, and
+   calls checked bodies directly (`Value` is trivially copyable, so it passes
+   like a `u64`). Unchecked C++ bodies, which can throw, go through the C++
+   trampoline `nat_rust_call_native_method_fn`, which captures exceptions.
    `Block` works the same way (`nat_rust_allocate_block`, `BlockData`,
    `Block::Data`); `BlockReferences` stays first, at offset 8. Mirrored C++
    enums need an explicit `: uint8_t` base to match a Rust `u8`, and
