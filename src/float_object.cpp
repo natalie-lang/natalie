@@ -56,30 +56,4 @@ Value float_to_s(double number) {
 }
 
 // Keep these tags in sync with float_object.rs.
-extern "C" Rust::Status nat_rust_float_operand_type_error(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto operand = nat_llvm_unpack(value);
-        operand.assert_type(env, Object::Type::Float, "Float");
-        return nat_llvm_pack(operand);
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_float_argument_pi(std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(fetch_nested_const({ "Math"_s, "PI"_s }));
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_call_infinite_predicate(Env *env, uint64_t receiver, bool *found, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto value = nat_llvm_unpack(receiver);
-        auto name = "infinite?"_s;
-        *found = value.respond_to(env, name);
-        return nat_llvm_pack(*found ? value.send(env, name) : Value::nil());
-    },
-        native_exception, payload);
-}
-
 }

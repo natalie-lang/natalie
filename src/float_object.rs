@@ -252,9 +252,6 @@ fn read_float(value: Value, number: &mut f64) -> bool {
 }
 
 extern "C" {
-    fn nat_rust_float_operand_type_error(
-        env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 pub(crate) fn box_float(number: f64, native_exception: *mut c_void) -> RubyResult<Value> {
@@ -303,9 +300,6 @@ unsafe extern "C" fn nat_rust_float_arithmetic(
 }
 
 extern "C" {
-    fn nat_rust_call_infinite_predicate(
-        env: *mut c_void, receiver: Value, found: *mut bool, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 enum NumericOrder {
@@ -426,7 +420,6 @@ enum FloatUnary {
 }
 
 extern "C" {
-    fn nat_rust_float_argument_pi(native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
 
 pub(crate) fn float_to_integer(env: *mut c_void, number: f64, native_exception: *mut c_void) -> RubyResult<Value> {
@@ -1058,4 +1051,33 @@ unsafe fn float_comparison_error(env: *mut c_void, value: Value, native_exceptio
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"ArgumentError", &[Part::Text(b"comparison of Float with "), Part::ClassOf(value), Part::Text(b" failed")], native_exception);
     unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+// The operand when it's a Float, else TypeError.
+unsafe fn nat_rust_float_operand_type_error(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::Part;
+    let outcome = if unsafe { crate::object::nat_rust_value_type(value) } == crate::object::FLOAT {
+        Ok(value)
+    } else if value.is_nil() {
+        crate::errors::raise(env, c"TypeError", &[Part::Text(b"no implicit conversion from nil to float")], native_exception)
+    } else {
+        crate::errors::raise(env, c"TypeError", &[Part::Text(b"no implicit conversion of "), Part::ClassOf(value), Part::Text(b" into Float")], native_exception)
+    };
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+unsafe fn nat_rust_float_argument_pi(native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = crate::top_level_constant(core::ptr::null_mut(), c"Math", native_exception)
+        .and_then(|math| crate::send_with_arguments(core::ptr::null_mut(), math, c"const_get", &[crate::value::intern_method_name(c"PI", native_exception)?], native_exception));
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+// receiver.infinite? when it responds to it; `found` says whether it did.
+unsafe fn nat_rust_call_infinite_predicate(env: *mut c_void, receiver: Value, found: *mut bool, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = (|| {
+        let responds = crate::responds_to(env, receiver, c"infinite?", native_exception)?;
+        unsafe { found.write(responds) };
+        if responds { crate::send_with_arguments(env, receiver, c"infinite?", &[], native_exception) } else { Ok(Value::NIL) }
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }

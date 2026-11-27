@@ -8,13 +8,6 @@ namespace Natalie {
 
 extern "C" Rust::Status nat_rust_format_integer(Env *, uint64_t, int, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_integer_text_string(const char *bytes, size_t length, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(StringObject::create(String(bytes, length), Encoding::US_ASCII));
-    },
-        native_exception, payload);
-}
-
 Value IntegerMethods::to_f(Integer self) {
     return float_new(self.to_double());
 }
@@ -49,17 +42,6 @@ Value IntegerMethods::div(Env *env, Integer self, Value other) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-extern "C" Rust::Status nat_rust_integer_comparison_error(Env *env, uint64_t right, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        auto value = nat_llvm_unpack(right);
-        auto description = value.is_nil() || value.is_true() || value.is_false() || value.is_symbol()
-            ? value.inspected(env)
-            : value.klass()->inspect_module();
-        env->raise("ArgumentError", "comparison of Integer with {} failed", description);
-    },
-        native_exception, payload);
-}
-
 // Keep the ABI tags in sync with integer_methods.rs.
 enum class IntegerIteration : uint8_t {
     Times,
@@ -68,24 +50,6 @@ enum class IntegerIteration : uint8_t {
 };
 
 extern "C" Rust::Status nat_rust_integer_iteration_size(Env *, uint64_t, uint64_t, IntegerIteration, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_integer_iteration_past_endpoint(Env *env, uint64_t current, uint64_t endpoint, bool descending, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&]() -> uint64_t {
-        return nat_llvm_unpack(current).send(env, descending ? "<"_s : ">"_s, { nat_llvm_unpack(endpoint) }).is_truthy();
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_integer_iteration_dynamic_size(Env *env, uint64_t start, uint64_t endpoint, bool descending, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto first = nat_llvm_unpack(start);
-        auto last = nat_llvm_unpack(endpoint);
-        auto span = last.send(env, "-"_s, { first });
-        auto quotient = span.send(env, "div"_s, { Value::integer(descending ? -1 : 1) });
-        return nat_llvm_pack(quotient.send(env, "+"_s, { Value::integer(1) }));
-    },
-        native_exception, payload);
-}
 
 static Rust::Status integer_iteration_size_block(Env *env, Value self, Args &&, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
@@ -115,30 +79,6 @@ extern "C" Rust::Status nat_rust_integer_iteration_enumerator(Env *env, uint64_t
         native_exception, payload);
 }
 
-[[noreturn]] static void raise_integer_coercion_error(Env *env, Value value) {
-    if (value.is_nil() || value.is_true() || value.is_false() || value.is_symbol() || value.is_float())
-        env->raise("TypeError", "{} can't be coerced into Integer", value.inspected(env));
-    env->raise("TypeError", "{} can't be coerced into Integer", value.klass()->inspect_module());
-}
-
-extern "C" Rust::Status nat_rust_integer_coercion_error(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        raise_integer_coercion_error(env, nat_llvm_unpack(value));
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_integer_bitwise_delegate(Env *env, uint64_t left, uint64_t right, const char *method, uint64_t original, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto lhs = nat_llvm_unpack(left);
-        auto *symbol = SymbolObject::intern(method);
-        if (!lhs.respond_to(env, symbol))
-            raise_integer_coercion_error(env, nat_llvm_unpack(original));
-        return nat_llvm_pack(lhs.send(env, symbol, { nat_llvm_unpack(right) }));
-    },
-        native_exception, payload);
-}
-
 // Keep these tags in sync with integer_methods.rs.
 enum class CharacterEncoding : uint8_t {
     Ascii,
@@ -148,52 +88,6 @@ enum class CharacterEncoding : uint8_t {
 };
 
 extern "C" Rust::Status nat_rust_integer_chr(Env *, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" CharacterEncoding nat_rust_chr_encoding_kind(const EncodingObject *encoding) noexcept {
-    switch (encoding->num()) {
-    case Encoding::US_ASCII:
-        return CharacterEncoding::Ascii;
-    case Encoding::ASCII_8BIT:
-        return CharacterEncoding::Binary;
-    case Encoding::UTF_8:
-        return CharacterEncoding::Utf8;
-    default:
-        return CharacterEncoding::Other;
-    }
-}
-
-extern "C" bool nat_rust_chr_codepoint_in_range(const EncodingObject *encoding, uint32_t codepoint) noexcept {
-    return encoding->in_encoding_codepoint_range(codepoint);
-}
-
-extern "C" bool nat_rust_chr_valid_codepoint(const EncodingObject *encoding, uint32_t codepoint) noexcept {
-    return encoding->valid_codepoint(codepoint);
-}
-
-extern "C" Rust::Status nat_rust_chr_error(Env *env, int64_t codepoint, const EncodingObject *encoding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        if (!encoding)
-            env->raise("RangeError", "{} out of char range", codepoint);
-        String hex;
-        hex.append_sprintf("0x%X", static_cast<unsigned int>(codepoint));
-        env->raise("RangeError", "invalid codepoint {} in {}", hex, encoding->name_string());
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_chr_from_bytes(const char *bytes, size_t length, EncodingObject *encoding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(StringObject::create(String(bytes, length), encoding));
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_encode_chr(EncodingObject *encoding, uint32_t codepoint, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(StringObject::create(encoding->encode_codepoint(codepoint), encoding));
-    },
-        native_exception, payload);
-}
 
 Value IntegerMethods::chr(Env *env, Integer self, Optional<Value> encoding) {
     std::exception_ptr native_exception;

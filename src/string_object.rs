@@ -6325,6 +6325,10 @@ fn string_is_valid(string: *mut c_void) -> bool {
     unsafe { nat_rust_string_encoding_validity(string, (&raw mut (*string_data(string)).validity).cast()) }
 }
 
+pub(crate) unsafe fn nat_rust_encoding_name_of(encoding: *mut c_void) -> *const core::ffi::c_char {
+    encoding_name(encoding)
+}
+
 fn encoding_name(encoding: *mut c_void) -> *const core::ffi::c_char {
     crate::encoding::nat_rust_encoding_name_at(unsafe { encoding_number(encoding) }, 0)
 }

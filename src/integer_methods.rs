@@ -6,7 +6,7 @@ use crate::{
     value::{coerce_value, ValueConversion},
 };
 use core::cmp::Ordering;
-use core::ffi::{c_char, c_int, c_void, CStr};
+use core::ffi::{c_int, c_void, CStr};
 use core::mem::size_of;
 use core::ptr::null_mut;
 
@@ -30,12 +30,6 @@ extern "C" {
     fn floor(value: f64) -> f64;
     fn ceil(value: f64) -> f64;
     fn abort() -> !;
-    fn nat_rust_integer_iteration_past_endpoint(
-        env: *mut c_void, current: Value, endpoint: Value, descending: bool, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_integer_iteration_dynamic_size(
-        env: *mut c_void, start: Value, endpoint: Value, descending: bool, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_integer_iteration_enumerator(
         env: *mut c_void, receiver: Value, limit: Value, mode: IntegerIteration, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -261,13 +255,6 @@ enum IntegerBits {
 
 
 extern "C" {
-    fn nat_rust_integer_coercion_error(
-        env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_integer_bitwise_delegate(
-        env: *mut c_void, left: Value, right: Value, method: *const c_char, original: Value,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 pub(crate) fn is_integer(value: Value) -> bool {
@@ -367,15 +354,11 @@ impl IntegerBits {
     }
 
     fn binary(self, env: *mut c_void, mut left: Value, mut right: Value, native_exception: *mut c_void) -> RubyResult<Value> {
-        let mut detail = 0;
         if !is_integer(right) {
             let original = right;
             coerce_operands(env, &mut left, &mut right, native_exception)?;
             if !is_integer(left) {
-                let status = unsafe {
-                    nat_rust_integer_bitwise_delegate(env, left, right, self.method().as_ptr(), original, native_exception, &mut detail)
-                };
-                return read_value_outcome(status, detail);
+                return bitwise_delegate(env, left, right, self.method(), original, native_exception);
             }
             if !is_integer(right) {
                 return integer_coercion_error(env, right, native_exception);
@@ -696,12 +679,6 @@ fn fixnum_if_in_range(value: i128) -> Option<Value> {
     (-(1i128 << 62)..(1i128 << 62)).contains(&value).then(|| Value::from_fixnum(value as i64))
 }
 
-fn integer_coercion_error(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_integer_coercion_error(env, value, native_exception, &mut detail) };
-    read_value_outcome(status, detail)
-}
-
 // Keep the ABI tags in sync with integer_methods.cpp.
 #[repr(u8)]
 #[derive(Clone, Copy)]
@@ -902,9 +879,6 @@ unsafe extern "C" fn nat_rust_integer_arithmetic(
 }
 
 extern "C" {
-    fn nat_rust_integer_comparison_error(
-        env: *mut c_void, right: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 fn compare_integer(
@@ -1282,9 +1256,6 @@ extern "C" {
     fn malloc(length: usize) -> *mut c_void;
     fn free(pointer: *mut c_void);
     fn memcpy(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
-    fn nat_rust_integer_text_string(
-        bytes: *const u8, length: usize, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 struct IntegerScratch(*mut u8);
@@ -1887,18 +1858,6 @@ enum CharacterEncoding {
 
 extern "C" {
     fn nat_rust_default_internal_encoding() -> *mut c_void;
-    fn nat_rust_chr_encoding_kind(encoding: *mut c_void) -> CharacterEncoding;
-    fn nat_rust_chr_codepoint_in_range(encoding: *mut c_void, codepoint: u32) -> bool;
-    fn nat_rust_chr_valid_codepoint(encoding: *mut c_void, codepoint: u32) -> bool;
-    fn nat_rust_chr_error(
-        env: *mut c_void, codepoint: i64, encoding: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_chr_from_bytes(
-        bytes: *const u8, length: usize, encoding: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_encode_chr(
-        encoding: *mut c_void, codepoint: u32, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 fn chr_error<T>(
@@ -2341,4 +2300,117 @@ unsafe fn integer_sqrt_domain_error(env: *mut c_void, native_exception: *mut c_v
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"Math::DomainError", &[Part::Text(b"Numerical argument is out of domain - \"isqrt\"")], native_exception);
     unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+unsafe fn nat_rust_integer_text_string(bytes: *const u8, length: usize, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let ascii = unsafe { crate::string_object::nat_rust_ascii_encoding() };
+    unsafe { write_value_outcome(crate::string_object::string_from_bytes(bytes, length, ascii, native_exception), payload) }
+}
+
+unsafe fn nat_rust_integer_comparison_error(env: *mut c_void, right: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::Part;
+    let outcome: RubyResult<u64> = crate::errors::raise(
+        env, c"ArgumentError", &[Part::Text(b"comparison of Integer with "), Part::DescribeSymbol(right), Part::Text(b" failed")], native_exception,
+    );
+    unsafe { crate::write_outcome(outcome, payload) }
+}
+
+unsafe fn nat_rust_integer_iteration_past_endpoint(
+    env: *mut c_void, current: Value, endpoint: Value, descending: bool, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = crate::send_with_arguments(env, current, if descending { c"<" } else { c">" }, &[endpoint], native_exception)
+        .map(|result| u64::from(result.is_truthy()));
+    unsafe { crate::write_outcome(outcome, payload) }
+}
+
+// (endpoint - start).div(±1) + 1, for endpoints that aren't Integers.
+unsafe fn nat_rust_integer_iteration_dynamic_size(
+    env: *mut c_void, start: Value, endpoint: Value, descending: bool, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let span = crate::send_with_arguments(env, endpoint, c"-", &[start], native_exception)?;
+        let step = Value::from_fixnum(if descending { -1 } else { 1 });
+        let quotient = crate::send_with_arguments(env, span, c"div", &[step], native_exception)?;
+        crate::send_with_arguments(env, quotient, c"+", &[Value::from_fixnum(1)], native_exception)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+fn integer_coercion_error<T>(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<T> {
+    use crate::errors::Part;
+    let description = if unsafe { crate::object::nat_rust_value_type(value) } == crate::object::FLOAT { Part::Inspect(value) } else { Part::DescribeSymbol(value) };
+    crate::errors::raise(env, c"TypeError", &[description, Part::Text(b" can't be coerced into Integer")], native_exception)
+}
+
+// Sends a bitwise operator to a coerced left operand, which must respond
+// to it.
+fn bitwise_delegate(env: *mut c_void, left: Value, right: Value, name: &CStr, original: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    if !crate::responds_to(env, left, name, native_exception)? {
+        return integer_coercion_error(env, original, native_exception);
+    }
+    crate::send_with_arguments(env, left, name, &[right], native_exception)
+}
+
+unsafe fn nat_rust_chr_encoding_kind(encoding: *mut c_void) -> CharacterEncoding {
+    match unsafe { crate::string_object::encoding_number(encoding) } {
+        2 => CharacterEncoding::Ascii,
+        1 => CharacterEncoding::Binary,
+        3 => CharacterEncoding::Utf8,
+        _ => CharacterEncoding::Other,
+    }
+}
+
+unsafe fn nat_rust_chr_codepoint_in_range(encoding: *mut c_void, codepoint: u32) -> bool {
+    use crate::encoding::{nat_rust_encoding_codepoint, CodepointOperation};
+    nat_rust_encoding_codepoint(unsafe { crate::string_object::encoding_number(encoding) }, CodepointOperation::InRange, i64::from(codepoint)) != 0
+}
+
+unsafe fn nat_rust_chr_valid_codepoint(encoding: *mut c_void, codepoint: u32) -> bool {
+    use crate::encoding::{nat_rust_encoding_codepoint, CodepointOperation};
+    nat_rust_encoding_codepoint(unsafe { crate::string_object::encoding_number(encoding) }, CodepointOperation::Valid, i64::from(codepoint)) != 0
+}
+
+unsafe fn nat_rust_chr_error(env: *mut c_void, codepoint: i64, encoding: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::Part;
+    let outcome: RubyResult<u64> = if encoding.is_null() {
+        crate::errors::raise(env, c"RangeError", &[Part::Integer(codepoint), Part::Text(b" out of char range")], native_exception)
+    } else {
+        const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
+        let mut hex = [0u8; 10];
+        let mut start = hex.len();
+        let mut rest = codepoint as u32;
+        loop {
+            start = start.wrapping_sub(1);
+            if let Some(slot) = hex.get_mut(start) {
+                *slot = DIGITS.get((rest & 15) as usize).copied().unwrap_or(b'0');
+            }
+            rest >>= 4;
+            if rest == 0 || start <= 2 {
+                break;
+            }
+        }
+        start = start.wrapping_sub(2);
+        if let Some(slot) = hex.get_mut(start) {
+            *slot = b'0';
+        }
+        if let Some(slot) = hex.get_mut(start.wrapping_add(1)) {
+            *slot = b'x';
+        }
+        let digits = hex.get(start..).unwrap_or(&[]);
+        let name = unsafe { crate::string_object::nat_rust_encoding_name_of(encoding) };
+        crate::errors::raise(
+            env, c"RangeError", &[Part::Text(b"invalid codepoint "), Part::Text(digits), Part::Text(b" in "), Part::CPointer(name)], native_exception,
+        )
+    };
+    unsafe { crate::write_outcome(outcome, payload) }
+}
+
+unsafe fn nat_rust_chr_from_bytes(bytes: *const u8, length: usize, encoding: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { write_value_outcome(crate::string_object::string_from_bytes(bytes, length, encoding, native_exception), payload) }
+}
+
+unsafe fn nat_rust_encode_chr(encoding: *mut c_void, codepoint: u32, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let mut bytes = [0u8; 8];
+    let length = unsafe { crate::encoding::nat_rust_encoding_encode(crate::string_object::encoding_number(encoding), i64::from(codepoint), bytes.as_mut_ptr()) };
+    unsafe { write_value_outcome(crate::string_object::string_from_bytes(bytes.as_ptr(), length, encoding, native_exception), payload) }
 }
