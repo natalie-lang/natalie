@@ -447,12 +447,6 @@ ClassObject *Value::as_class_or_raise(Env *env) const {
     return reinterpret_cast<ClassObject *>(m_value);
 }
 
-ExceptionObject *Value::as_exception_or_raise(Env *env) const {
-    if (!is_exception())
-        env->raise("TypeError", "{} can't be coerced into Exception", klass()->inspect_module());
-    return reinterpret_cast<ExceptionObject *>(m_value);
-}
-
 HashObject *Value::as_hash_or_raise(Env *env) const {
     if (!is_hash())
         env->raise("TypeError", "{} can't be coerced into Hash", klass()->inspect_module());
@@ -524,10 +518,6 @@ Value Value::to_f(Env *env) {
     return coerce_value(env, *this, ValueConversion::Float);
 }
 
-HashObject *Value::to_hash(Env *env) {
-    return coerce_value(env, *this, ValueConversion::Hash).as_hash();
-}
-
 Value Value::to_io(Env *env) {
     return coerce_value(env, *this, ValueConversion::Io);
 }
@@ -538,10 +528,6 @@ Integer Value::to_int(Env *env) {
 
 StringObject *Value::to_str(Env *env) {
     return coerce_value(env, *this, ValueConversion::String).as_string();
-}
-
-StringObject *Value::to_str2(Env *env) {
-    return coerce_value(env, *this, ValueConversion::StringLiteralError).as_string();
 }
 
 StringObject *Value::to_s(Env *env) {

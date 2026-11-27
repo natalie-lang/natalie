@@ -100,7 +100,6 @@ public:
     // New error message style, e.g.:
     // - no implicit conversion of nil into String
     // - no implicit conversion of Integer into String
-    StringObject *to_str2(Env *env);
 
     Integer integer() const;
 
@@ -161,13 +160,11 @@ public:
 
     ArrayObject *as_array_or_raise(Env *) const;
     ClassObject *as_class_or_raise(Env *) const;
-    ExceptionObject *as_exception_or_raise(Env *) const;
     HashObject *as_hash_or_raise(Env *) const;
     StringObject *as_string_or_raise(Env *) const;
 
     ArrayObject *to_ary(Env *env);
     Value to_f(Env *env);
-    HashObject *to_hash(Env *env);
     Value to_io(Env *env);
     Integer to_int(Env *env);
     StringObject *to_s(Env *env);

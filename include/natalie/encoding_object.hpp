@@ -41,10 +41,8 @@ public:
     ArrayObject *names(Env *) const;
 
     // Rust decodes characters and maps codepoints by encoding number.
-    bool in_encoding_codepoint_range(nat_int_t codepoint) const;
     bool is_ascii_compatible() const;
     bool is_dummy() const;
-    bool valid_codepoint(nat_int_t codepoint) const;
 
     // The byte-oriented operations take a view of the bytes; the String
     // overloads view the whole String.
@@ -62,18 +60,6 @@ public:
         return is_valid_codepoint_boundary(StringView(&string), index);
     }
 
-    bool check_string_valid_in_encoding(StringView string) const;
-    bool check_string_valid_in_encoding(const String &string) const { return check_string_valid_in_encoding(StringView(&string)); }
-    StringView next_grapheme_cluster(StringView str, size_t *index) const;
-    StringView next_grapheme_cluster(const String &str, size_t *index) const { return next_grapheme_cluster(StringView(&str), index); }
-
-    String encode_codepoint(nat_int_t codepoint) const;
-    nat_int_t decode_codepoint(StringView &str) const;
-
-    nat_int_t to_unicode_codepoint(nat_int_t codepoint) const;
-    nat_int_t from_unicode_codepoint(nat_int_t codepoint) const;
-
-    bool is_single_byte_encoding() const;
     bool is_char_boundary(StringView string, size_t byte_offset) const;
     bool is_char_boundary(const String &string, size_t byte_offset) const { return is_char_boundary(StringView(&string), byte_offset); }
 

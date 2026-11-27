@@ -85,19 +85,6 @@ Value ExceptionObject::backtrace(Env *) {
     return exception_backtrace(this, false);
 }
 
-Value ExceptionObject::backtrace_locations() {
-    return exception_backtrace(this, true);
-}
-
-Value ExceptionObject::set_backtrace(Env *env, Value backtrace) {
-    ExceptionObject *volatile owner = this;
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_exception_set_backtrace(env, this, nat_llvm_pack(backtrace), &native_exception, &payload);
-    static_cast<void>(owner);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 bool ExceptionObject::is_local_jump_error_with_break_point(nat_int_t match_break_point) const {
     return nat_rust_exception_matches_jump(nat_rust_exception_data(this), match_break_point);
 }

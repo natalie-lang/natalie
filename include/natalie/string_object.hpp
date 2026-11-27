@@ -116,10 +116,6 @@ public:
     }
     void set_encoding(EncodingObject *encoding) { data()->encoding = encoding; }
     bool is_ascii_only() const;
-    void assert_compatible_string(Env *, const StringObject *) const;
-    void assert_valid_encoding(Env *) const;
-    void assert_ascii_compatible_encoding(Env *) const;
-    void assert_compatible_encoding_for_operation(Env *) const;
 
     void prepend_char(Env *, char);
 
@@ -216,19 +212,15 @@ public:
     bool is_char_boundary(size_t) const;
     bool is_empty() const { return data()->string.is_empty(); }
 
-    StringObject *capitalize(Env *, Optional<Value>, Optional<Value>);
     Value clear(Env *);
     StringObject *downcase(Env *, Optional<Value> = {}, Optional<Value> = {});
     Value encode(Env *, Optional<Value> = {});
-    size_t char_count(Env *) const;
-    StringObject *swapcase(Env *, Optional<Value>, Optional<Value>);
     static Value try_convert(Env *, Value);
     StringObject *upcase(Env *, Optional<Value> = {}, Optional<Value> = {});
     Value downcase_in_place(Env *, Optional<Value> = {}, Optional<Value> = {});
     Value delete_prefix(Env *, Value);
     bool include(const char *) const;
     bool include(Env *, nat_int_t) const;
-    Value ord(Env *) const;
 
     unsigned char at(size_t index) const {
         return data()->string.at(index);

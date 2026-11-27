@@ -67,15 +67,11 @@ public:
     bool is_empty() { return size() == 0; }
 
     Optional<Value> get(Env *, Value);
-    Value set_default(Env *, Value);
 
     void put(Env *, Value, Value);
     // Internal insertion that preserves the first value and keeps keys as given.
-    bool put_if_absent(Env *, Value, Value);
     Optional<Value> remove(Env *, Value);
     Value clear(Env *);
-
-    Value default_value();
 
     class iterator {
     public:
@@ -119,12 +115,9 @@ public:
     }
 
     bool is_comparing_by_identity() const;
-    Value delete_if(Env *, Block *);
-    Value delete_key(Env *, Value, Block *);
     bool eql(Env *, Value);
     Value fetch(Env *, Value, Optional<Value> = {}, Block * = nullptr);
     bool has_key(Env *, Value);
-    Value keep_if(Env *, Block *);
     Value ref(Env *, Value);
     Value values(Env *);
 
@@ -140,7 +133,6 @@ private:
     HashData *data() const { return nat_rust_hash_data(this); }
 
     void copy_entries(Env *, const HashObject &, bool omit_nil = false);
-    Value rebuild(Env *, bool compare_by_identity);
 
     Optional<Value> key_lookup(Env *, Value, bool remove);
     bool store_entry(Env *, Value, Value, bool only_if_absent);

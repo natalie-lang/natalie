@@ -266,22 +266,11 @@ extern "C" Rust::Status nat_rust_string_ord(Env *, const StringObject *, std::ex
 
 extern "C" Rust::Status nat_rust_binary_string(const StringObject *, std::exception_ptr *, uint64_t *) noexcept;
 
-size_t StringObject::char_count(Env *) const {
-    return nat_rust_string_character_count(this);
-}
-
 extern "C" Rust::Status nat_rust_scan_string(Env *, Env *, StringObject *, uint64_t, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_string_setbyte(Env *, StringObject *, uint64_t, uint64_t, size_t *, uint8_t *, bool *, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_string_encode_operation(Env *, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
-
-Value StringObject::encode(Env *env, Optional<Value> destination) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_string_encode_operation(env, nat_llvm_pack(this), nat_llvm_pack(destination.value_or(Value::nil())), static_cast<bool>(destination), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
 
 extern "C" Rust::Status nat_rust_force_string_encoding(Env *, StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
@@ -385,20 +374,12 @@ static Value convert_string_case(Env *env, StringObject *string, Optional<Value>
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-StringObject *StringObject::capitalize(Env *env, Optional<Value> first, Optional<Value> second) {
-    return convert_string_case(env, this, first, second, StringCase::Title, false).as_string();
-}
-
 StringObject *StringObject::downcase(Env *env, Optional<Value> first, Optional<Value> second) {
     return convert_string_case(env, this, first, second, StringCase::Lower, false).as_string();
 }
 
 StringObject *StringObject::upcase(Env *env, Optional<Value> first, Optional<Value> second) {
     return convert_string_case(env, this, first, second, StringCase::Upper, false).as_string();
-}
-
-StringObject *StringObject::swapcase(Env *env, Optional<Value> first, Optional<Value> second) {
-    return convert_string_case(env, this, first, second, StringCase::Swap, false).as_string();
 }
 
 extern "C" Rust::Status nat_rust_unary_string(Env *, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
@@ -420,31 +401,6 @@ bool StringObject::valid_encoding() const {
 
 bool StringObject::is_ascii_only() const {
     return nat_rust_string_ascii_only(this);
-}
-
-void StringObject::assert_compatible_string(Env *env, const StringObject *other_string) const {
-    auto compatible_encoding = EncodingObject::compatible(this, other_string);
-    if (compatible_encoding)
-        return;
-
-    data()->encoding->raise_compatibility_error(env, other_string->data()->encoding.ptr());
-}
-
-void StringObject::assert_valid_encoding(Env *env) const {
-    if (valid_encoding()) return;
-    env->raise_invalid_byte_sequence_error(data()->encoding.ptr());
-}
-
-void StringObject::assert_ascii_compatible_encoding(Env *env) const {
-    if (data()->encoding->is_ascii_compatible()) return;
-    auto CompatibilityError = GlobalEnv::the()->Object()->const_fetch("Encoding"_s).as_module()->const_fetch("CompatibilityError"_s).as_class();
-    env->raise(CompatibilityError, "ASCII incompatible encoding: {}", data()->encoding->name()->string());
-}
-
-void StringObject::assert_compatible_encoding_for_operation(Env *env) const {
-    if (!data()->encoding->is_dummy()) return;
-    auto CompatibilityError = GlobalEnv::the()->Object()->const_fetch("Encoding"_s).as_module()->const_fetch("CompatibilityError"_s).as_class();
-    env->raise(CompatibilityError, "incompatible encoding with this operation: {}", data()->encoding->name()->string());
 }
 
 void StringObject::prepend_char(Env *env, char c) {
@@ -594,13 +550,6 @@ Value StringObject::downcase_in_place(Env *env, Optional<Value> first, Optional<
 
 Value StringObject::delete_prefix(Env *env, Value val) {
     return delete_string_affix(env, this, val, false, false);
-}
-
-Value StringObject::ord(Env *env) const {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_string_ord(env, this, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 }

@@ -114,35 +114,7 @@ bool EncodingObject::is_dummy() const {
     return nat_rust_encoding_property(static_cast<size_t>(num()), EncodingProperty::Dummy);
 }
 
-bool EncodingObject::is_single_byte_encoding() const {
-    return nat_rust_encoding_property(static_cast<size_t>(num()), EncodingProperty::SingleByte);
-}
-
-bool EncodingObject::valid_codepoint(nat_int_t codepoint) const {
-    return nat_rust_encoding_codepoint(static_cast<size_t>(num()), CodepointOperation::Valid, codepoint);
-}
-
-bool EncodingObject::in_encoding_codepoint_range(nat_int_t codepoint) const {
-    return nat_rust_encoding_codepoint(static_cast<size_t>(num()), CodepointOperation::InRange, codepoint);
-}
-
 // Keep these markers in sync with src/encoding/single_byte.rs.
-static nat_int_t checked_mapping(nat_int_t result) {
-    if (result == -2)
-        NAT_NOT_YET_IMPLEMENTED("Conversion above Unicode Basic Latin (0x00..0x7F) not implemented");
-    if (result == -3)
-        NAT_NOT_YET_IMPLEMENTED("Conversion of EBCDIC not implemented");
-    return result;
-}
-
-nat_int_t EncodingObject::to_unicode_codepoint(nat_int_t codepoint) const {
-    return checked_mapping(nat_rust_encoding_codepoint(static_cast<size_t>(num()), CodepointOperation::ToUnicode, codepoint));
-}
-
-nat_int_t EncodingObject::from_unicode_codepoint(nat_int_t codepoint) const {
-    return checked_mapping(nat_rust_encoding_codepoint(static_cast<size_t>(num()), CodepointOperation::FromUnicode, codepoint));
-}
-
 static const char *view_bytes(StringView view) {
     return view.is_empty() ? "" : view.dangerous_pointer_to_underlying_data();
 }
@@ -171,33 +143,6 @@ std::pair<bool, StringView> EncodingObject::next_char(StringView string, size_t 
     if (length == 0)
         return { valid, StringView() };
     return { valid, StringView(bytes, start, length) };
-}
-
-StringView EncodingObject::next_grapheme_cluster(StringView string, size_t *index) const {
-    auto start = *index;
-    auto bytes = view_bytes(string);
-    auto length = nat_rust_encoding_next_grapheme_cluster(static_cast<size_t>(num()), bytes, string.size(), index);
-    if (length == 0)
-        return StringView();
-    return StringView { bytes, start, length };
-}
-
-bool EncodingObject::check_string_valid_in_encoding(StringView string) const {
-    return nat_rust_encoding_valid_string(static_cast<size_t>(num()), view_bytes(string), string.size());
-}
-
-String EncodingObject::encode_codepoint(nat_int_t codepoint) const {
-    char bytes[4];
-    auto length = nat_rust_encoding_encode(static_cast<size_t>(num()), codepoint, bytes);
-    if (length == 0)
-        TM_UNREACHABLE();
-    return String(static_cast<const char *>(bytes), length);
-}
-
-nat_int_t EncodingObject::decode_codepoint(StringView &str) const {
-    if (str.is_empty())
-        return -1;
-    return nat_rust_encoding_decode(static_cast<size_t>(num()), str.dangerous_pointer_to_underlying_data(), str.size());
 }
 
 bool EncodingObject::is_char_boundary(StringView string, size_t byte_offset) const {

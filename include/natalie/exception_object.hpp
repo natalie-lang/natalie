@@ -39,8 +39,6 @@ public:
 
     Backtrace *backtrace() { return data()->backtrace; }
     Value backtrace(Env *);
-    Value backtrace_locations();
-    Value set_backtrace(Env *, Value);
 
     ExceptionObject *cause() { return data()->cause; }
     void set_cause(ExceptionObject *e) { data()->cause = e; }

@@ -159,16 +159,6 @@ HashObject *HashObject::create(Env *env, const HashObject &other) {
     return hash;
 }
 
-Value HashObject::set_default(Env *env, Value value) {
-    assert_not_frozen(env);
-    nat_rust_hash_set_default(data()->defaults, nat_llvm_pack(value));
-    return value;
-}
-
-Value HashObject::default_value() {
-    return nat_llvm_unpack(nat_rust_hash_default_value(data()->defaults));
-}
-
 bool HashObject::store_entry(Env *env, Value key, Value value, bool only_if_absent) {
     NAT_GC_GUARD_VALUE(key);
     NAT_GC_GUARD_VALUE(value);
@@ -187,10 +177,6 @@ bool HashObject::store_entry(Env *env, Value key, Value value, bool only_if_abse
 
 void HashObject::put(Env *env, Value key, Value value) {
     store_entry(env, key, value, false);
-}
-
-bool HashObject::put_if_absent(Env *env, Value key, Value value) {
-    return store_entry(env, key, value, true);
 }
 
 Optional<Value> HashObject::remove(Env *env, Value key) {
@@ -275,31 +261,6 @@ Value HashObject::clear(Env *env) {
     return this;
 }
 
-Value HashObject::rebuild(Env *env, bool compare_by_identity) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    auto *scratch = HashObject::create();
-    scratch->set_comparing_by_identity(compare_by_identity);
-    auto source = HashIterationHandle::from(this);
-    auto receiver = HashTableHandle::from(this);
-    auto staged = HashTableHandle::from(scratch);
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_hash_rebuild(env, &source, &receiver, &staged, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    return this;
-}
-
-Value HashObject::delete_key(Env *env, Value key, Block *block) {
-    assert_not_frozen(env);
-    auto val = remove(env, key);
-    if (val)
-        return val.value();
-    else if (block)
-        return block->run(env, {}, nullptr);
-    else
-        return Value::nil();
-}
-
 extern "C" Rust::Status nat_rust_hash_compare_equal(Env *, const HashIterationHandle *, HashObject *, const RecursionFrame **, bool strict, std::exception_ptr *, uint64_t *) noexcept;
 
 bool HashObject::compare_equal(Env *env, Value other, bool strict) {
@@ -326,22 +287,6 @@ enum class HashTraversal : uint8_t {
 };
 
 extern "C" Rust::Status nat_rust_hash_iterate(Env *, Block *, const HashIterationHandle *, HashTraversal, std::exception_ptr *, uint64_t *) noexcept;
-
-Value HashObject::delete_if(Env *env, Block *block) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto handle = HashIterationHandle::from(this);
-    auto status = nat_rust_hash_iterate(env, block, &handle, HashTraversal::DeleteIf, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value HashObject::keep_if(Env *env, Block *block) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto handle = HashIterationHandle::from(this);
-    auto status = nat_rust_hash_iterate(env, block, &handle, HashTraversal::KeepIf, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
 
 extern "C" Rust::Status nat_rust_hash_fetch(Env *, Block *, std::exception_ptr *, HashObject *, uint64_t key, const uint64_t *default_value, uint64_t *payload) noexcept;
 extern "C" Rust::Status nat_rust_hash_fetch_values(Env *, Block *, std::exception_ptr *, HashObject *, const Args *, size_t count, uint64_t *payload) noexcept;
