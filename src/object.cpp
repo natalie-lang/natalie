@@ -218,13 +218,6 @@ Rust::Status Object::new_checked(Env *env, Value klass, Args &&args, Block *bloc
     return nat_rust_object_new(env, nat_llvm_pack(klass), &args, block, native_exception, payload);
 }
 
-Value Object::_new(Env *env, Value klass, Args &&args, Block *block) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = new_checked(env, klass, std::move(args), block, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 Rust::Status Object::allocate_checked(Env *env, Value klass, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         args.ensure_argc_is(env, 0);
@@ -377,15 +370,6 @@ Optional<Value> Object::const_find(Env *env, Value ns, SymbolObject *name, Const
     return result;
 }
 
-Optional<Value> Object::const_find_with_autoload(Env *env, Value ns, Value self, SymbolObject *name, ConstLookupSearchMode search_mode, ConstLookupFailureMode failure_mode) {
-    Optional<Value> result;
-    std::exception_ptr native_exception;
-    uint64_t payload = NIL_VALUE;
-    auto status = const_find_with_autoload_checked(env, ns, self, name, search_mode, failure_mode, &result, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    return result;
-}
-
 Rust::Status Object::const_find_with_autoload_checked(Env *env, Value ns, Value self, SymbolObject *name, ConstLookupSearchMode search_mode, ConstLookupFailureMode failure_mode, Optional<Value> *result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return read_compiled_constant(env, ns, self, name, search_mode, failure_mode, true, result, native_exception, payload);
 }
@@ -478,20 +462,6 @@ Rust::Status Object::define_type_checked(Env *env, Value ns, Value self, SymbolO
     return nat_rust_define_type(env, nat_llvm_pack(ns), nat_llvm_pack(self), name, mode, nat_llvm_pack(superclass), is_module, explicit_superclass, native_exception, payload);
 }
 
-ClassObject *Object::define_class(Env *env, Value ns, Value self, SymbolObject *name, ConstLookupSearchMode search_mode, Value superclass) {
-    std::exception_ptr native_exception;
-    uint64_t payload = NIL_VALUE;
-    auto status = define_type_checked(env, ns, self, name, search_mode, superclass, false, superclass != GlobalEnv::the()->Object(), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_class();
-}
-
-ModuleObject *Object::define_module(Env *env, Value ns, Value self, SymbolObject *name, ConstLookupSearchMode search_mode) {
-    std::exception_ptr native_exception;
-    uint64_t payload = NIL_VALUE;
-    auto status = define_type_checked(env, ns, self, name, search_mode, Value::nil(), true, false, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_module();
-}
-
 bool Object::ivar_defined(Env *env, Value self, SymbolObject *name) {
     if (!self.has_instance_variables())
         return false;
@@ -553,16 +523,8 @@ Value Object::ivar_get(Env *env, SymbolObject *name) {
     return access_object_ivar(env, this, name, Value::nil(), Rust::IvarOperation::Get);
 }
 
-Value Object::ivar_remove(Env *env, SymbolObject *name) {
-    return access_object_ivar(env, this, name, Value::nil(), Rust::IvarOperation::Remove);
-}
-
 Value Object::ivar_set(Env *env, SymbolObject *name, Value value) {
     return access_object_ivar(env, this, name, value, Rust::IvarOperation::Set);
-}
-
-Value Object::instance_variables(Env *env) {
-    return access_object_ivar(env, this, nullptr, Value::nil(), Rust::IvarOperation::List);
 }
 
 Value Object::cvar_get(Env *env, SymbolObject *name) {
@@ -790,13 +752,6 @@ extern "C" Rust::Status nat_rust_invoke_send_method(Env *env, Method *method, ui
 
 extern "C" Rust::Status nat_rust_send_missing(Env *, uint64_t, SymbolObject *, const Args *, Block *, Rust::CheckedExit *, std::exception_ptr *, uint64_t *) noexcept;
 
-Value Object::method_missing_send(Env *env, SymbolObject *name, Args &&args, Block *block, Rust::CheckedExit *exit) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_send_missing(env, nat_llvm_pack(this), name, &args, block, exit, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 extern "C" Rust::Status nat_rust_raise_missing_method(Env *, uint64_t receiver, SymbolObject *, const Args *, std::exception_ptr *, uint64_t *) noexcept;
 
 static_assert(static_cast<int>(MethodVisibility::Private) == 0
@@ -957,54 +912,12 @@ extern "C" Rust::Status nat_rust_invoke_initialize_clone(Env *env, uint64_t sour
 
 extern "C" Rust::Status nat_rust_object_clone(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
-Value Object::clone(Env *env, Optional<Value> freeze_arg) {
-    return clone_obj(env, this, freeze_arg);
-}
-
-Value Object::clone_obj(Env *env, Value self, Optional<Value> freeze_arg) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_object_clone(env, nat_llvm_pack(self), nat_llvm_pack(freeze_arg.value_or(Value::nil())), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 void Object::copy_instance_variables(const Value other) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     const auto *source = other.is_integer() || other.is_nil() || other.is_true() || other.is_false()
         ? nullptr
         : &other.object()->m_data;
     nat_rust_copy_object_ivars(&m_data, source);
-}
-
-const char *Object::defined(Env *env, SymbolObject *name, bool strict) {
-    if (name->is_constant_name()) {
-        Optional<Value> obj;
-        if (strict) {
-            if (type() == Type::Module || type() == Type::Class)
-                obj = static_cast<ModuleObject *>(this)->const_get(name);
-        } else {
-            obj = Object::const_find(env, klass(), name, ConstLookupSearchMode::NotStrict, ConstLookupFailureMode::None);
-        }
-        if (obj) return "constant";
-    } else if (name->is_global_name()) {
-        auto obj = env->global_get(name);
-        if (obj != Value::nil()) return "global-variable";
-    } else if (name->is_ivar_name()) {
-        auto obj = ivar_get(env, name);
-        if (obj != Value::nil()) return "instance-variable";
-    } else if (respond_to(env, name)) {
-        return "method";
-    }
-    return nullptr;
-}
-
-Value Object::defined_obj(Env *env, SymbolObject *name, bool strict) {
-    const char *result = defined(env, name, strict);
-    if (result) {
-        return StringObject::create(result);
-    } else {
-        return Value::nil();
-    }
 }
 
 Value method_object_to_proc(Env *, Value);
@@ -1090,15 +1003,6 @@ bool Object::equal(Value self, Value other) {
 String Object::dbg_inspect(int indent) const {
     auto name = klass()->name();
     return String::format("<{} {h}>", name.value_or("Object"), this);
-}
-
-Value Object::enum_for(Env *env, const char *method, Args &&args) {
-    Vector<Value> args2(args.size() + 1);
-    args2.push(SymbolObject::intern(method));
-    for (size_t i = 0; i < args.size(); i++) {
-        args2.push(args[i]);
-    }
-    return this->public_send(env, "enum_for"_s, Args(std::move(args2), args.has_keyword_hash()));
 }
 
 void Object::visit_children(Visitor &visitor) const {

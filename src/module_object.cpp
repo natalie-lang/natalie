@@ -1043,14 +1043,6 @@ Value ModuleObject::protected_method(Env *env, Args &&args) {
     return change_method_visibility(env, args, MethodVisibility::Protected, false);
 }
 
-Value ModuleObject::private_class_method(Env *env, Args &&args) {
-    return change_method_visibility(env, args, MethodVisibility::Private, true);
-}
-
-Value ModuleObject::public_class_method(Env *env, Args &&args) {
-    return change_method_visibility(env, args, MethodVisibility::Public, true);
-}
-
 extern "C" Rust::Status nat_rust_update_named_method_visibility(Env *env, uint64_t receiver, SymbolObject *name, uint32_t visibility, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         nat_llvm_unpack(receiver).as_module()->set_method_visibility(env, name, static_cast<MethodVisibility>(visibility));
@@ -1161,20 +1153,6 @@ extern "C" Rust::Status nat_rust_module_undefine_method(Env *, uint64_t, uint64_
 
 Rust::Status ModuleObject::undefine_method_checked(Env *env, Value name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return nat_rust_module_undefine_method(env, nat_llvm_pack(this), nat_llvm_pack(name), native_exception, payload);
-}
-
-Value ModuleObject::remove_method(Env *env, Args &&args) {
-    std::exception_ptr native_exception;
-    uint64_t payload = NIL_VALUE;
-    auto status = nat_rust_module_mutate_methods(env, nat_llvm_pack(this), &args, args.size(), true, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value ModuleObject::undef_method(Env *env, Args &&args) {
-    std::exception_ptr native_exception;
-    uint64_t payload = NIL_VALUE;
-    auto status = nat_rust_module_mutate_methods(env, nat_llvm_pack(this), &args, args.size(), false, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
 void ModuleObject::visit_children(Visitor &visitor) const {

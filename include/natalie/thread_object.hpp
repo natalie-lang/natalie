@@ -148,8 +148,6 @@ public:
 
     void join_native();
 
-    Value sleep(Env *, float, Object * = nullptr);
-
     void set_value(Value value) { m_value = value; }
     Value value() const { return m_value.value_or(Value::nil()); }
 

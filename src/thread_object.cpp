@@ -730,14 +730,6 @@ void ThreadObject::deliver_current_pending(Env *env, CheckpointKind kind) {
     Rust::unwrap(status, payload, native_exception);
 }
 
-Value ThreadObject::sleep(Env *env, float timeout, Object *mutex_to_unlock) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto mutex = mutex_to_unlock ? Value(mutex_to_unlock) : Value::nil();
-    auto status = nat_rust_thread_sleep(env, timeout, nat_llvm_pack(mutex), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 extern "C" ThreadObject *nat_rust_thread_main() noexcept {
     return ThreadObject::main();
 }

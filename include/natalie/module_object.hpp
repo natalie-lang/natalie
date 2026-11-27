@@ -153,13 +153,8 @@ public:
 
     Value private_method(Env *, Args &&);
     Value protected_method(Env *, Args &&);
-    Value private_class_method(Env *, Args &&);
-    Value public_class_method(Env *, Args &&);
     void set_method_visibility(Env *, SymbolObject *, MethodVisibility);
     Value module_function(Env *, Args &&);
-
-    Value remove_method(Env *, Args &&);
-    Value undef_method(Env *, Args &&);
 
     void visit_children(Visitor &) const;
 

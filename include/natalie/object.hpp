@@ -64,7 +64,6 @@ public:
     Object &operator=(Object &&);
     ~Object();
 
-    static Value _new(Env *, Value, Args &&, Block *);
     static Rust::Status new_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
     static Value allocate(Env *, Value, Args &&, Block *);
     static Rust::Status allocate_checked(Env *, Value, Args &&, Block *, std::exception_ptr *, uint64_t *) noexcept;
@@ -87,7 +86,6 @@ public:
     void extend_once(Env *, ModuleObject *);
 
     static Optional<Value> const_find(Env *, Value, SymbolObject *, ConstLookupSearchMode = ConstLookupSearchMode::Strict, ConstLookupFailureMode = ConstLookupFailureMode::ConstMissing);
-    static Optional<Value> const_find_with_autoload(Env *, Value, Value, SymbolObject *, ConstLookupSearchMode = ConstLookupSearchMode::Strict, ConstLookupFailureMode = ConstLookupFailureMode::ConstMissing);
     static Rust::Status const_find_with_autoload_checked(Env *, Value, Value, SymbolObject *, ConstLookupSearchMode, ConstLookupFailureMode, Optional<Value> *, std::exception_ptr *, uint64_t *) noexcept;
 
     static Value const_fetch(Value, SymbolObject *);
@@ -96,8 +94,6 @@ public:
     static Value const_set(Env *, Value, SymbolObject *, MethodFnPtr, StringObject *);
     static Value const_set(Env *, Value, SymbolObject *, Block *, StringObject *);
 
-    static ClassObject *define_class(Env *, Value, Value, SymbolObject *, ConstLookupSearchMode, Value);
-    static ModuleObject *define_module(Env *, Value, Value, SymbolObject *, ConstLookupSearchMode);
     static Rust::Status define_type_checked(Env *, Value, Value, SymbolObject *, ConstLookupSearchMode, Value, bool is_module, bool explicit_superclass, std::exception_ptr *, uint64_t *) noexcept;
 
     static bool ivar_defined(Env *, Value, SymbolObject *);
@@ -106,10 +102,7 @@ public:
 
     bool ivar_defined(Env *, SymbolObject *);
     Value ivar_get(Env *, SymbolObject *);
-    Value ivar_remove(Env *, SymbolObject *);
     Value ivar_set(Env *, SymbolObject *, Value);
-
-    Value instance_variables(Env *);
 
     Value cvar_get(Env *, SymbolObject *);
     Value cvar_get_or_raise(Env *, SymbolObject *);
@@ -151,7 +144,6 @@ public:
     }
 
     Value send(Env *, SymbolObject *, Args && = {}, Block * = nullptr, MethodVisibility = MethodVisibility::Private, Optional<Value> = {}, Rust::CheckedExit * = nullptr);
-    Value method_missing_send(Env *, SymbolObject *, Args &&, Block *, Rust::CheckedExit * = nullptr);
 
     Method *find_method(Env *, SymbolObject *, MethodVisibility, Optional<Value>) const;
 
@@ -162,9 +154,6 @@ public:
     void copy_instance_variables(Value);
 
     bool respond_to(Env *env, SymbolObject *name) { return Value(this).respond_to(env, name); }
-
-    const char *defined(Env *, SymbolObject *, bool);
-    Value defined_obj(Env *, SymbolObject *, bool = false);
 
     Value to_proc(Env *);
 

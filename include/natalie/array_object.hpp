@@ -85,7 +85,6 @@ public:
     Value fetch(Env *, Value, Optional<Value>, Block *);
     Value fill(Env *, Optional<Value>, Optional<Value>, Optional<Value>, Block *);
     bool include(Env *, Value);
-    Value initialize_copy(Env *, Value);
     Value ref(Env *, Value, Optional<Value> = {});
     static Value try_convert(Env *, Value);
 

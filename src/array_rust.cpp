@@ -184,15 +184,6 @@ struct ArrayHandle {
     Value copy_tail(uint64_t offset) const { return owner->copy_portion(offset, ArrayPortion::Drop); }
 };
 
-Value ArrayObject::initialize_copy(Env *env, Value other) {
-    // Ruby 4.0.9 checks the frozen flag before coercing the source.
-    assert_not_frozen(env);
-    auto *source = other.to_ary(env);
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    nat_rust_array_storage_replace(&storage(), &source->storage());
-    return this;
-}
-
 extern "C" Rust::Status nat_rust_array_values_at(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, const Args *, size_t, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_array_fill(Env *, Block *, std::exception_ptr *, const ArrayHandle *, uint64_t value, uint64_t start, uint64_t length, bool allow_range, uint64_t *) noexcept;
