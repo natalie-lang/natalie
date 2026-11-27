@@ -405,12 +405,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    pub(crate) fn nat_rust_check_module_mutable(
-        env: *mut c_void,
-        receiver: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_mutate_method_under_lock(
         env: *mut c_void,
         receiver: Value,
@@ -2582,4 +2576,11 @@ pub(crate) unsafe extern "C" fn nat_rust_method_definition_defaults(receiver: Va
         }
     }
     unsafe { core::ptr::addr_of_mut!((*module_data(module)).definition_defaults) }
+}
+
+/// # Safety
+///
+/// `receiver` must be a live module and the outcome slots writable.
+pub(crate) unsafe fn nat_rust_check_module_mutable(env: *mut c_void, receiver: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { crate::write_outcome(crate::assert_not_frozen_for(env, receiver, receiver, native_exception).map(|()| 0), payload) }
 }

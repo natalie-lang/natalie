@@ -913,15 +913,13 @@ void Object::assert_not_frozen(Env *env) {
     Value(this).assert_not_frozen(env);
 }
 
+extern "C" Rust::Status nat_rust_assert_not_frozen_for(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
 void Object::assert_not_frozen(Env *env, Value receiver) {
-    if (is_frozen()) {
-        auto FrozenError = GlobalEnv::the()->Object()->const_fetch("FrozenError"_s);
-        String message = String::format("can't modify frozen {}: {}", klass()->inspect_module(), inspected(env));
-        auto kwargs = HashObject::create(env, { "receiver"_s, receiver });
-        auto args = Args({ StringObject::create(message), kwargs }, true);
-        ExceptionObject *error = FrozenError.send(env, "new"_s, std::move(args)).as_exception();
-        env->raise_exception(error);
-    }
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_assert_not_frozen_for(env, nat_llvm_pack(this), nat_llvm_pack(receiver), &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
 }
 
 String Object::dbg_inspect(int indent) const {

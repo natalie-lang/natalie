@@ -575,15 +575,6 @@ SymbolObject *ModuleObject::define_checked_method(Env *env, SymbolObject *name, 
     return define_method(env, name, env->lexical_scope(), nullptr, arity, 0, definition_defaults().visibility, nullptr, fn);
 }
 
-extern "C" Rust::Status nat_rust_check_module_mutable(Env *env, uint64_t receiver, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        auto *module = nat_llvm_unpack(receiver).as_module();
-        module->assert_not_frozen(env, module);
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_mutate_method_under_lock(Env *env, uint64_t receiver, SymbolObject *name, bool remove, bool require_inherited_lookup, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);

@@ -302,17 +302,8 @@ pub(crate) fn send_frame(
 pub(crate) fn assert_not_frozen(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<()> {
     let chilled = unsafe { object::is_string(value) && crate::string_object::string_is_chilled(value.to_bits() as *const c_void) };
     if unsafe { object::nat_rust_value_is_frozen(value) } {
-        let inspected = if responds_to(env, value, c"inspect", native_exception)? {
-            send_with_arguments(env, value, c"inspect", &[], native_exception)?
-        } else {
-            crate::kernel_module::default_inspect(env, value, native_exception)?
-        };
-        let class = object::real_class(value);
-        return errors::raise(
-            env, c"FrozenError",
-            &[errors::Part::Text(b"can't modify frozen "), errors::Part::Display(class), errors::Part::Text(b": "), errors::Part::Display(inspected)],
-            native_exception,
-        );
+        let message = frozen_message(env, value, native_exception)?;
+        return errors::raise(env, c"FrozenError", &[errors::Part::Display(message)], native_exception);
     }
     if chilled {
         if crate::string_object::chilled_by_symbol(value) {
@@ -327,6 +318,49 @@ pub(crate) fn assert_not_frozen(env: *mut c_void, value: Value, native_exception
         crate::string_object::unset_chilled(value);
     }
     Ok(())
+}
+
+fn frozen_message(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    let inspected = if responds_to(env, value, c"inspect", native_exception)? {
+        send_with_arguments(env, value, c"inspect", &[], native_exception)?
+    } else {
+        crate::kernel_module::default_inspect(env, value, native_exception)?
+    };
+    let class = object::real_class(value);
+    errors::message(
+        env,
+        &[errors::Part::Text(b"can't modify frozen "), errors::Part::Display(class), errors::Part::Text(b": "), errors::Part::Display(inspected)],
+        native_exception,
+    )
+}
+
+/// Raises FrozenError, naming `receiver` as its receiver, when `value` is
+/// frozen.
+pub(crate) fn assert_not_frozen_for(env: *mut c_void, value: Value, receiver: Value, native_exception: *mut c_void) -> RubyResult<()> {
+    if !unsafe { object::nat_rust_value_is_frozen(value) } {
+        return Ok(());
+    }
+    let message = frozen_message(env, value, native_exception)?;
+    let keywords = crate::hash_object::create_hash(native_exception)?;
+    let key = value::intern_method_name(c"receiver", native_exception)?;
+    crate::hash_object::store_entry(env, keywords, key, receiver, native_exception)?;
+    let arguments = [message, keywords];
+    let source = ArgsSource::tagged(&arguments);
+    let frame = unsafe { Args::push(&source, arguments.len(), true, native_exception) }?;
+    let class = top_level_constant(env, c"FrozenError", native_exception)?;
+    let error = send_frame(env, class, c"new", &frame, native_exception)?;
+    unsafe { crate::env::raise_prepared(env, error.to_bits(), native_exception) }?;
+    Err(RubyExit::Exception(error.to_bits()))
+}
+
+/// # Safety
+///
+/// The outcome slots must be writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_assert_not_frozen_for(
+    env: *mut c_void, value: Value, receiver: Value, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { write_outcome(assert_not_frozen_for(env, value, receiver, native_exception).map(|()| 0), payload) }
 }
 
 /// # Safety
