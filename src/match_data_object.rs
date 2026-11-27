@@ -213,33 +213,145 @@ pub(crate) fn scan_result(matched: Value, native_exception: *mut c_void) -> Ruby
 
 extern "C" {
     fn onig_region_free(region: *mut c_void, free_self: c_int);
-    fn nat_rust_copy_match_region(region: *const c_void) -> *mut c_void;
-    fn nat_rust_match_inputs_equal(left: *const c_void, right: *const c_void) -> bool;
-    fn nat_rust_match_hash_inputs(
-        env: *mut c_void, matched: *const c_void, regexp_digest: *mut i64,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_lookup_capture_name(
-        env: *mut c_void, matched: *const c_void, name: Value, missing_ok: bool,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    pub(crate) fn nat_rust_match_named_count(matched: *const c_void) -> usize;
-    fn nat_rust_match_list_names(
-        env: *mut c_void, matched: *const c_void, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_match_key_at(keys: Value, index: usize, value: *mut Value) -> bool;
-    fn nat_rust_match_symbolize_key(
-        env: *mut c_void, key: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_collect_array_element(
         array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_match_append_capture_number(
-        output: Value, number: usize, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_match_append_inspected(
-        env: *mut c_void, output: Value, value: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
+}
+
+extern "C" {
+    fn onig_region_new() -> *mut c_void;
+    fn onig_region_copy(destination: *mut OnigRegion, source: *const OnigRegion);
+    fn onig_number_of_names(compiled: *const c_void) -> c_int;
+    fn onig_name_to_backref_number(compiled: *mut c_void, name: *const u8, name_end: *const u8, region: *const OnigRegion) -> c_int;
+}
+
+// A copy of a match region, or null when Onigmo can't allocate one.
+unsafe fn nat_rust_copy_match_region(source: *const c_void) -> *mut c_void {
+    let source = source.cast::<OnigRegion>();
+    let copy = unsafe { onig_region_new() }.cast::<OnigRegion>();
+    if copy.is_null() {
+        return null_mut();
+    }
+    unsafe { onig_region_copy(copy, source) };
+    if unsafe { (*copy).num_regs != (*source).num_regs } {
+        unsafe { onig_region_free(copy.cast(), 1) };
+        return null_mut();
+    }
+    copy.cast()
+}
+
+// Whether two MatchData have eql? subjects and equal Regexps.
+unsafe fn nat_rust_match_inputs_equal(left: *const c_void, right: *const c_void) -> bool {
+    let (left, right) = unsafe { (&*state_of(left), &*state_of(right)) };
+    !left.subject.is_null()
+        && !right.subject.is_null()
+        && unsafe { crate::string_object::nat_rust_string_eql(left.subject, Value::from_bits(right.subject as u64)) }
+        && !left.regexp.is_null()
+        && !right.regexp.is_null()
+        && crate::regexp_object::regexps_equal(left.regexp, right.regexp)
+}
+
+unsafe fn nat_rust_match_hash_inputs(env: *mut c_void, matched: *const c_void, regexp_digest: *mut i64, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let state = unsafe { &*state_of(matched) };
+    let outcome = (|| {
+        let digest = if state.regexp.is_null() { 0 } else { crate::regexp_object::regexp_digest(env, state.regexp, native_exception)? };
+        unsafe { regexp_digest.write(digest) };
+        if state.subject.is_null() {
+            return Ok(0);
+        }
+        let subject = state.subject;
+        Ok(u64::from(crate::kernel_module::djb2(unsafe { crate::string_object::string_bytes_address(subject) }, unsafe {
+            crate::string_object::string_length_at(subject)
+        })))
+    })();
+    unsafe { crate::write_outcome(outcome, payload) }
+}
+
+unsafe fn nat_rust_match_append_capture_number(output: Value, number: usize, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let mut digits = [0u8; 20];
+    let mut start = digits.len();
+    let mut rest = number;
+    loop {
+        start = start.wrapping_sub(1);
+        if let Some(slot) = digits.get_mut(start) {
+            *slot = b'0'.wrapping_add((rest % 10) as u8);
+        }
+        rest /= 10;
+        if rest == 0 || start == 0 {
+            break;
+        }
+    }
+    let count = digits.len().wrapping_sub(start);
+    let outcome = crate::string_object::append_bytes(output.to_bits() as *mut c_void, digits.as_ptr().wrapping_add(start), count, native_exception).map(|_| 0);
+    unsafe { crate::write_outcome(outcome, payload) }
+}
+
+unsafe fn nat_rust_match_append_inspected(env: *mut c_void, output: Value, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = crate::send_with_arguments(env, value, c"inspect", &[], native_exception)
+        .and_then(|inspected| crate::send_with_arguments(env, output, c"<<", &[inspected], native_exception))
+        .map(|_| 0);
+    unsafe { crate::write_outcome(outcome, payload) }
+}
+
+pub(crate) unsafe fn nat_rust_match_named_count(matched: *const c_void) -> usize {
+    let regexp = unsafe { (*state_of(matched)).regexp };
+    if regexp.is_null() {
+        return 0;
+    }
+    unsafe { onig_number_of_names(crate::regexp_object::regexp_engine(regexp)) as usize }
+}
+
+unsafe fn nat_rust_match_list_names(env: *mut c_void, matched: *const c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let regexp = unsafe { (*state_of(matched)).regexp };
+    let outcome = if regexp.is_null() {
+        ArrayHandle::create(0, native_exception).map(|(_, array)| array)
+    } else {
+        crate::regexp_object::regexp_names(env, regexp, native_exception)
+    };
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+unsafe fn nat_rust_match_key_at(keys: Value, index: usize, value: *mut Value) -> bool {
+    match ArrayHandle::from_value(keys).and_then(|array| array.get(index)) {
+        Some(key) => {
+            unsafe { value.write(key) };
+            true
+        }
+        None => false,
+    }
+}
+
+unsafe fn nat_rust_match_symbolize_key(env: *mut c_void, key: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { write_value_outcome(crate::send_with_arguments(env, key, c"to_sym", &[], native_exception), payload) }
+}
+
+// The group number for a capture name, or u64::MAX when there's no such
+// group and missing_ok is set.
+unsafe fn nat_rust_lookup_capture_name(env: *mut c_void, matched: *const c_void, name: Value, missing_ok: bool, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = (|| {
+        let kind = unsafe { crate::object::nat_rust_value_type(name) };
+        let (bytes, length) = if kind == crate::object::STRING {
+            let pointer = name.to_bits() as *mut c_void;
+            unsafe { (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) }
+        } else if kind == crate::object::SYMBOL {
+            let mut length = 0;
+            let bytes = unsafe { crate::symbol_object::nat_rust_symbol_bytes(name.to_bits() as *const c_void, &mut length) };
+            (bytes, length)
+        } else {
+            return Ok(u64::MAX);
+        };
+        let state = unsafe { &*state_of(matched) };
+        let index = unsafe { onig_name_to_backref_number(crate::regexp_object::regexp_engine(state.regexp), bytes, bytes.wrapping_add(length), state.region) };
+        if index < 0 {
+            if !missing_ok {
+                use crate::errors::Part;
+                return crate::errors::raise(env, c"IndexError", &[Part::Text(b"undefined group name reference: "), Part::Bytes(bytes, length)], native_exception);
+            }
+            return Ok(u64::MAX);
+        }
+        Ok(index as u64)
+    })();
+    unsafe { crate::write_outcome(outcome, payload) }
 }
 
 fn append_inspect_part(

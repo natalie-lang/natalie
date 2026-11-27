@@ -55,7 +55,7 @@ extern "C" fn nat_rust_symbol_data(symbol: *const c_void) -> *mut SymbolData {
 ///
 /// `symbol` must be a live Symbol.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_symbol_bytes(symbol: *const c_void, length: *mut usize) -> *const u8 {
+pub(crate) unsafe extern "C" fn nat_rust_symbol_bytes(symbol: *const c_void, length: *mut usize) -> *const u8 {
     let data = unsafe { &*symbol_data(symbol) };
     unsafe { length.write(data.name_length) };
     data.name_bytes

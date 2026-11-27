@@ -2059,6 +2059,28 @@ pub(crate) fn initialized_pattern(env: *mut c_void, regexp: Value, native_except
     Ok(unsafe { (*regexp_state(regexp)).pattern }.cast_mut())
 }
 
+pub(crate) fn regexp_engine(regexp: *mut c_void) -> *mut c_void {
+    unsafe { (*regexp_state(Value::from_bits(regexp as u64))).compiled }
+}
+
+pub(crate) fn regexps_equal(left: *mut c_void, right: *mut c_void) -> bool {
+    let (left_state, right_state) = (regexp_state(Value::from_bits(left as u64)), regexp_state(Value::from_bits(right as u64)));
+    unsafe { nat_rust_regexp_equal(left, left_state, right, right_state) }
+}
+
+pub(crate) fn regexp_digest(env: *mut c_void, regexp: *mut c_void, native_exception: *mut c_void) -> RubyResult<i64> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_regexp_hash(env, regexp_state(Value::from_bits(regexp as u64)), native_exception, &mut detail) };
+    Ok(read_value_outcome(status, detail)?.as_fixnum().unwrap_or(0))
+}
+
+pub(crate) fn regexp_names(env: *mut c_void, regexp: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
+    let mut detail = 0;
+    let state = regexp_state(Value::from_bits(regexp as u64));
+    let status = unsafe { nat_rust_regexp_captures(env, regexp, state, false, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
 /// A copy of a Regexp, for dup and clone. Like Regexp.new(source), it's a
 /// plain Regexp that doesn't share the source's state.
 ///

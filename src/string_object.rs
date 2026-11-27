@@ -3671,7 +3671,7 @@ fn ordered_strings(left: *mut c_void, right: *mut c_void) -> Value {
 ///
 /// The caller keeps the string and argument alive for the duration of the call.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_string_eql(left: *mut c_void, right: Value) -> bool {
+pub(crate) unsafe extern "C" fn nat_rust_string_eql(left: *mut c_void, right: Value) -> bool {
     if !unsafe { crate::object::is_string(right) } {
         return false;
     }
