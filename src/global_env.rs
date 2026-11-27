@@ -150,3 +150,69 @@ pub(crate) unsafe extern "C" fn nat_rust_drop_globals(table: *mut GlobalVariable
         }
     }
 }
+
+/// GlobalEnv's fields: the cell header, then this. C++ (global_env.hpp)
+/// mirrors it as `GlobalEnv::Data`.
+#[repr(C)]
+pub(crate) struct GlobalEnvData {
+    pub(crate) global_variables: *mut c_void,
+    // Array, BasicObject, Binding, Class, Complex, Float, Hash, Integer,
+    // Module, Object, Random, Rational, Regexp, String, Symbol, Time.
+    pub(crate) classes: [*mut c_void; 16],
+    pub(crate) main_obj: *mut c_void,
+    pub(crate) main_env: *mut c_void,
+    pub(crate) files: *mut c_void,
+    pub(crate) method_cache_version: core::ffi::c_int,
+    pub(crate) rescued: bool,
+    pub(crate) verbose: bool,
+    pub(crate) top_level_method_visibility: core::ffi::c_int,
+}
+
+const GLOBAL_ENV_KIND: u8 = 5;
+const GLOBAL_ENV_DATA_OFFSET: usize = 8;
+const GLOBAL_ENV_SIZE: usize = GLOBAL_ENV_DATA_OFFSET + core::mem::size_of::<GlobalEnvData>();
+const _: () = assert!(core::mem::size_of::<GlobalEnvData>() == 176);
+
+static mut GLOBAL_ENV: *mut c_void = null_mut();
+
+/// The GlobalEnv cell, allocated on first use with every field empty and the
+/// top-level visibility private.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_global_env() -> *mut c_void {
+    extern "C" {
+        fn abort() -> !;
+        fn nat_rust_heap_allocate(size: usize) -> *mut u8;
+    }
+    let existing = unsafe { core::ptr::addr_of!(GLOBAL_ENV).read() };
+    if !existing.is_null() {
+        return existing;
+    }
+    let cell = unsafe { nat_rust_heap_allocate(GLOBAL_ENV_SIZE) };
+    if cell.is_null() {
+        unsafe { abort() };
+    }
+    unsafe {
+        cell.write(GLOBAL_ENV_KIND);
+        cell.wrapping_add(GLOBAL_ENV_DATA_OFFSET).cast::<GlobalEnvData>().write(GlobalEnvData {
+            global_variables: null_mut(),
+            classes: [null_mut(); 16],
+            main_obj: null_mut(),
+            main_env: null_mut(),
+            files: null_mut(),
+            method_cache_version: 0,
+            rescued: false,
+            verbose: false,
+            top_level_method_visibility: 0,
+        });
+        core::ptr::addr_of_mut!(GLOBAL_ENV).write(cell.cast());
+    }
+    cell.cast()
+}
+
+pub(crate) fn global_env_data() -> *mut GlobalEnvData {
+    unsafe { nat_rust_global_env() }.cast::<u8>().wrapping_add(GLOBAL_ENV_DATA_OFFSET).cast()
+}
+
+pub(crate) fn set_rescued(rescued: bool) {
+    unsafe { (*global_env_data()).rescued = rescued };
+}

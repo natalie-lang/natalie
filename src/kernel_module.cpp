@@ -148,17 +148,6 @@ bool KernelModule::is_a(Env *env, Value self, Value module) {
     return self.is_a(env, module.as_module());
 }
 
-extern "C" Rust::Status nat_rust_stop_iteration_result(Env *env, uint64_t exception, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        GlobalEnv::the()->set_rescued(true);
-        Rust::CheckedExit exit;
-        auto result = Value { reinterpret_cast<ExceptionObject *>(exception) }.send(env, "result"_s, {}, nullptr, &exit);
-        *payload = exit.status == Rust::Status::Ok ? nat_llvm_pack(result) : exit.payload;
-        return exit.status;
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_kernel_loop(Env *, uint64_t receiver, Block *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_kernel_tap(Env *, uint64_t receiver, Block *, std::exception_ptr *, uint64_t *) noexcept;
 

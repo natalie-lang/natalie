@@ -38,12 +38,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_stop_iteration_result(
-        env: *mut c_void,
-        exception: u64,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
 }
 
 /// # Safety
@@ -271,17 +265,8 @@ fn run_loop(block: &mut Block) -> RubyResult<Value> {
         if !unsafe { crate::object::nat_rust_value_is_a(Value::from_bits(exception), stop_iteration) } {
             return Err(exit);
         }
-        let mut payload = 0;
-
-        let status = unsafe {
-            nat_rust_stop_iteration_result(
-                block.env,
-                exception,
-                block.native_exception,
-                &mut payload,
-            )
-        };
-        return read_value_outcome(status, payload);
+        crate::global_env::set_rescued(true);
+        return send_with_arguments(block.env, Value::from_bits(exception), c"result", &[], block.native_exception);
     }
 }
 

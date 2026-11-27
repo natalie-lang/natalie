@@ -10,7 +10,7 @@ struct ObjectLayout {
     static_assert(offsetof(Backtrace, m_data) == 8);
     static_assert(offsetof(Constant, m_data) == 8);
     static_assert(offsetof(GlobalVariableInfo, m_data) == 8);
-    static_assert(sizeof(Block::Data) == 56 && sizeof(Method::Data) == 152);
+    static_assert(sizeof(Block::Data) == 56 && sizeof(Method::Data) == 152 && sizeof(GlobalEnv::Data) == 176);
     static_assert(sizeof(Object) + sizeof(ModuleData) + sizeof(Rust::ClassData) == 184);
     static_assert(offsetof(LexicalScope, m_data) == 8);
     static_assert(sizeof(Object) + offsetof(ModuleData, ancestry) == 88);

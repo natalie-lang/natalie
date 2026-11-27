@@ -59,15 +59,15 @@ extern "C" bool nat_rust_loaded_file_matches(SymbolObject *name, uint64_t bits) 
 }
 
 GlobalEnv::~GlobalEnv() {
-    nat_rust_drop_globals(m_global_variables);
-    nat_rust_drop_loaded_files(m_files);
+    nat_rust_drop_globals(data()->global_variables);
+    nat_rust_drop_loaded_files(data()->files);
 }
 
 bool GlobalEnv::begin_require(Env *env, SymbolObject *name) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     std::exception_ptr native_exception;
     uint64_t payload = 0;
-    auto status = nat_rust_begin_require(&m_files, env, name, &native_exception, &payload);
+    auto status = nat_rust_begin_require(&data()->files, env, name, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).is_truthy();
 }
 
@@ -75,7 +75,7 @@ void GlobalEnv::cancel_require(Env *env, SymbolObject *name) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     std::exception_ptr native_exception;
     uint64_t payload = 0;
-    auto status = nat_rust_cancel_require(m_files, env, name, &native_exception, &payload);
+    auto status = nat_rust_cancel_require(data()->files, env, name, &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
 }
 
@@ -94,12 +94,12 @@ static Value read_global(const GlobalVariables *table, Env *env, SymbolObject *n
 
 bool GlobalEnv::global_defined(Env *env, SymbolObject *name) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    return read_global(m_global_variables, env, name, true).is_truthy();
+    return read_global(data()->global_variables, env, name, true).is_truthy();
 }
 
 Value GlobalEnv::global_get(Env *env, SymbolObject *name) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    return read_global(m_global_variables, env, name, false);
+    return read_global(data()->global_variables, env, name, false);
 }
 
 Value GlobalEnv::global_set(Env *env, SymbolObject *name, Optional<Value> value, bool readonly) {
@@ -107,7 +107,7 @@ Value GlobalEnv::global_set(Env *env, SymbolObject *name, Optional<Value> value,
     validate_global_name(env, name);
     std::exception_ptr native_exception;
     uint64_t payload = 0;
-    auto status = nat_rust_write_global(&m_global_variables, env, name, nat_llvm_pack(value.value_or(Value::nil())), value.has_value(), readonly, &native_exception, &payload);
+    auto status = nat_rust_write_global(&data()->global_variables, env, name, nat_llvm_pack(value.value_or(Value::nil())), value.has_value(), readonly, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
@@ -117,7 +117,7 @@ Value GlobalEnv::global_alias(Env *env, SymbolObject *new_name, SymbolObject *ol
     validate_global_name(env, old_name);
     std::exception_ptr native_exception;
     uint64_t payload = 0;
-    auto status = nat_rust_alias_global(&m_global_variables, env, new_name, old_name, &native_exception, &payload);
+    auto status = nat_rust_alias_global(&data()->global_variables, env, new_name, old_name, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
@@ -128,10 +128,10 @@ extern "C" const Rust::GlobalVariables *nat_rust_global_variables_table() noexce
 void GlobalEnv::global_set_read_hook(Env *env, SymbolObject *name, bool readonly, Rust::ReadGlobalHook read_hook) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
-    auto info = nat_rust_global_info(m_global_variables, name);
+    auto info = nat_rust_global_info(data()->global_variables, name);
     if (!info) {
         global_set(env, name, {}, readonly);
-        info = nat_rust_global_info(m_global_variables, name);
+        info = nat_rust_global_info(data()->global_variables, name);
     }
     assert(readonly == info->is_readonly());
     info->set_read_hook(read_hook);
@@ -140,7 +140,7 @@ void GlobalEnv::global_set_read_hook(Env *env, SymbolObject *name, bool readonly
 void GlobalEnv::global_set_write_hook(Env *env, SymbolObject *name, Rust::WriteGlobalHook write_hook) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
-    auto info = nat_rust_global_info(m_global_variables, name);
+    auto info = nat_rust_global_info(data()->global_variables, name);
     if (!info)
         env->raise("ScriptError", "Trying to add a write hook to undefined global variable {}", name->inspected(env));
     if (info->is_readonly())
@@ -161,32 +161,30 @@ void GlobalEnv::visit_children(Visitor &visitor) const {
     Rust::visit_once_roots(visitor);
     std::exception_ptr native_exception;
     uint64_t payload = 0;
-    auto status = nat_rust_visit_globals(m_global_variables, &visitor, &native_exception, &payload);
+    auto status = nat_rust_visit_globals(data()->global_variables, &visitor, &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
-    for (size_t i = 0; i < EncodingCount; i++)
-        visitor.visit(m_Encodings[i]);
-    status = nat_rust_visit_loaded_files(m_files, &visitor, &native_exception, &payload);
+    status = nat_rust_visit_loaded_files(data()->files, &visitor, &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
     status = nat_rust_trace_literal_strings(&visitor, &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
-    visitor.visit(m_Array);
-    visitor.visit(m_BasicObject);
-    visitor.visit(m_Binding);
-    visitor.visit(m_Class);
-    visitor.visit(m_Complex);
-    visitor.visit(m_Float);
-    visitor.visit(m_Hash);
-    visitor.visit(m_Integer);
-    visitor.visit(m_Module);
-    visitor.visit(m_Object);
-    visitor.visit(m_Random);
-    visitor.visit(m_Rational);
-    visitor.visit(m_Regexp);
-    visitor.visit(m_String);
-    visitor.visit(m_Symbol);
-    visitor.visit(m_Time);
-    visitor.visit(m_main_obj);
-    visitor.visit(m_main_env);
+    visitor.visit(data()->Array);
+    visitor.visit(data()->BasicObject);
+    visitor.visit(data()->Binding);
+    visitor.visit(data()->Class);
+    visitor.visit(data()->Complex);
+    visitor.visit(data()->Float);
+    visitor.visit(data()->Hash);
+    visitor.visit(data()->Integer);
+    visitor.visit(data()->Module);
+    visitor.visit(data()->Object);
+    visitor.visit(data()->Random);
+    visitor.visit(data()->Rational);
+    visitor.visit(data()->Regexp);
+    visitor.visit(data()->String);
+    visitor.visit(data()->Symbol);
+    visitor.visit(data()->Time);
+    visitor.visit(data()->main_obj);
+    visitor.visit(data()->main_env);
 }
 
 }
