@@ -6110,6 +6110,9 @@ struct StringData {
     encoding: *mut c_void,
     chilled: u32,
     validity: u32,
+    // The Strings that pack("p"/"P") took addresses of, kept alive for
+    // unpack; null when there are none.
+    associated: *mut c_void,
 }
 
 const STRING_DATA_OFFSET: usize = 48;
@@ -6131,7 +6134,7 @@ unsafe extern "C" fn nat_rust_allocate_string(klass: Value, encoding: *mut c_voi
     let outcome = crate::object::allocate_object(klass.to_bits() as *mut c_void, crate::object::STRING, STRING_SIZE, native_exception).map(|cell| {
         let data = nat_rust_string_data(cell.cast()).cast::<StringData>();
         let buffer = crate::string_buffer::StringBuffer { bytes: core::ptr::null_mut(), length: 0, capacity: 0 };
-        unsafe { data.write(StringData { buffer, encoding, chilled: 0, validity: 0 }) };
+        unsafe { data.write(StringData { buffer, encoding, chilled: 0, validity: 0, associated: core::ptr::null_mut() }) };
         Value::from_bits(cell as u64)
     });
     unsafe { write_value_outcome(outcome, payload) }
@@ -6148,8 +6151,59 @@ unsafe extern "C" fn nat_rust_construct_string(klass: Value, native_exception: *
 }
 
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
-    let encoding = unsafe { (*nat_rust_string_data(object).cast::<StringData>()).encoding };
-    unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(encoding as u64), native_exception, payload) }
+    let data = unsafe { &*nat_rust_string_data(object).cast::<StringData>() };
+    let status = unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(data.encoding as u64), native_exception, payload) };
+    if !matches!(status, Status::Ok) || data.associated.is_null() {
+        return status;
+    }
+    unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(data.associated as u64), native_exception, payload) }
+}
+
+pub(crate) fn copy_associated(source: Value, copy: Value) {
+    let associated = unsafe { (*string_data(source.to_bits() as *mut c_void)).associated };
+    unsafe { (*string_data(copy.to_bits() as *mut c_void)).associated = associated };
+}
+
+pub(crate) fn set_associated(string: *mut c_void, associates: Value) {
+    unsafe { (*string_data(string)).associated = if associates.is_nil() { core::ptr::null_mut() } else { associates.to_bits() as *mut c_void } };
+}
+
+// unpack("p"/"P"): the String packed at `pointer`, found among the ones the
+// source's pack associated with it.
+pub(crate) unsafe fn nat_rust_unpack_pointer(
+    env: *mut c_void, source: *mut c_void, pointer: usize, length: i32, limited: bool, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = (|| {
+        if pointer == 0 {
+            return Ok(Value::NIL);
+        }
+        let associates = unsafe { (*string_data(source)).associated };
+        if associates.is_null() {
+            return raise(env, c"ArgumentError", &[Part::Text(b"no associated pointer")], native_exception);
+        }
+        let Some(array) = crate::array_object::ArrayHandle::from_value(Value::from_bits(associates as u64)) else {
+            return raise(env, c"ArgumentError", &[Part::Text(b"no associated pointer")], native_exception);
+        };
+        let mut index = 0;
+        while let Some(value) = array.get(index) {
+            index = index.wrapping_add(1);
+            if !unsafe { crate::object::is_string(value) } {
+                continue;
+            }
+            let string = value.to_bits() as *mut c_void;
+            if unsafe { string_bytes_address(string) } as usize != pointer {
+                continue;
+            }
+            let wanted = length as usize;
+            if limited && wanted < unsafe { string_length_at(string) } {
+                return string_from_bytes(pointer as *const u8, wanted, unsafe { nat_rust_binary_encoding() }, native_exception);
+            }
+            return Ok(value);
+        }
+        raise(env, c"ArgumentError", &[Part::Text(b"non associated pointer")], native_exception)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 unsafe fn nat_rust_string_byte_at(string: *mut c_void, offset: usize) -> c_int {

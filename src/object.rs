@@ -830,6 +830,9 @@ pub(crate) unsafe extern "C" fn nat_rust_object_dup(
         };
         let status = unsafe { nat_rust_copy_instance_variables(source, copy, native_exception, &mut detail) };
         read_outcome(status, detail)?;
+        if info.object_type == STRING {
+            crate::string_object::copy_associated(source, copy);
+        }
         let status = unsafe { nat_rust_invoke_initialize_dup(env, source, copy, native_exception, &mut detail) };
         read_outcome(status, detail)?;
         Ok(copy)

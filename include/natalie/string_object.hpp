@@ -336,6 +336,7 @@ private:
         NonNullPtr<EncodingObject> encoding;
         Chilled chilled;
         Validity validity;
+        void *associated;
     };
 
     static StringObject *allocate(ClassObject *klass, EncodingObject *encoding);

@@ -131,27 +131,6 @@ String ArrayObject::dbg_inspect(int indent) const {
     return str;
 }
 
-enum class PackEncoding : uint8_t {
-    Unchanged,
-    Utf8,
-    Ascii,
-};
-
-extern "C" Rust::Status nat_rust_pack_finish(Env *env, StringObject *buffer, const char *bytes, size_t length, PackEncoding encoding, uint64_t associates, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        buffer->set_str(bytes ? bytes : "", length);
-        if (encoding == PackEncoding::Utf8)
-            buffer->set_encoding(EncodingObject::get(Encoding::UTF_8));
-        else if (encoding == PackEncoding::Ascii)
-            buffer->set_encoding(EncodingObject::get(Encoding::US_ASCII));
-        auto associated = nat_llvm_unpack(associates);
-        if (!associated.is_nil())
-            buffer->ivar_set(env, "@__associated__"_s, associated);
-        return nat_llvm_pack(buffer);
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_array_try_convert(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 Value ArrayObject::try_convert(Env *env, Value val) {

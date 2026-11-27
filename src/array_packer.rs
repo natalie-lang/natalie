@@ -228,10 +228,6 @@ pub(crate) unsafe fn nat_rust_unknown_pack_directive(
 extern "C" {
     fn nat_rust_bignum_words(value: Value, count: *mut usize, negative: *mut bool) -> *const u32;
     fn nat_rust_collect_array_element(array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_pack_finish(
-        env: *mut c_void, buffer: *mut c_void, bytes: *const u8, length: usize, encoding: PackEncoding,
-        associates: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 const NATIVE_LITTLE_ENDIAN: bool = cfg!(target_endian = "little");
@@ -846,14 +842,14 @@ pub(crate) unsafe extern "C" fn nat_rust_array_pack(
         if packer.output.failed {
             return pack_argument_error(env, b"failed to allocate memory", native_exception);
         }
-        let mut detail = 0;
-        let status = unsafe {
-            nat_rust_pack_finish(
-                env, buffer, packer.output.data, packer.output.length, packer.encoding, packer.associates,
-                native_exception, &mut detail,
-            )
-        };
-        read_value_outcome(status, detail)
+        crate::string_object::set_bytes(buffer, packer.output.data, packer.output.length, native_exception)?;
+        match packer.encoding {
+            PackEncoding::Utf8 => crate::string_object::set_encoding(buffer, crate::string_object::utf8_encoding()),
+            PackEncoding::Ascii => crate::string_object::set_encoding(buffer, unsafe { crate::string_object::nat_rust_ascii_encoding() }),
+            PackEncoding::Unchanged => {}
+        }
+        crate::string_object::set_associated(buffer, packer.associates);
+        Ok(Value::from_bits(buffer as u64))
     })();
     unsafe { write_value_outcome(outcome, payload) }
 }

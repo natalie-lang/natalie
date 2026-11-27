@@ -73,6 +73,7 @@ StringObject *StringObject::create(const StringObject &other) {
     auto *string = allocate(other.klass(), other.encoding());
     nat_rust_copy_object_header(string, &other);
     string->data()->validity = other.data()->validity;
+    string->data()->associated = other.data()->associated;
     string->set_str(other.c_str(), other.length());
     return string;
 }
@@ -408,26 +409,6 @@ extern "C" Rust::Status nat_rust_undump_string(Env *, const StringObject *, std:
 
 // P and p unpack the addresses of strings that Array#pack associated with
 // the packed string.
-extern "C" Rust::Status nat_rust_unpack_pointer(Env *env, StringObject *source, uintptr_t pointer, int length, bool limited, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        if (!pointer)
-            return nat_llvm_pack(Value::nil());
-        auto associates = source->ivar_get(env, "@__associated__"_s);
-        if (associates.is_nil())
-            env->raise("ArgumentError", "no associated pointer");
-        auto *address = reinterpret_cast<const char *>(pointer);
-        for (auto value : *associates.as_array()) {
-            if (!value.is_string() || value.as_string()->c_str() != address)
-                continue;
-            if (limited && static_cast<size_t>(length) < value.as_string()->bytesize())
-                return nat_llvm_pack(StringObject::create(address, static_cast<size_t>(length)));
-            return nat_llvm_pack(value);
-        }
-        env->raise("ArgumentError", "non associated pointer");
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_split_string(Env *, StringObject *, uint64_t, uint64_t, bool, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_string_includes(Env *, const StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;

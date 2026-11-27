@@ -14,10 +14,6 @@ use core::ffi::c_void;
 
 extern "C" {
     fn nat_rust_collect_array_element(array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_unpack_pointer(
-        env: *mut c_void, source: *mut c_void, pointer: usize, length: i32, limited: bool,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 const NATIVE_LITTLE_ENDIAN: bool = cfg!(target_endian = "little");
@@ -558,7 +554,7 @@ impl Unpacker {
         let address = self.read_word(POINTER_SIZE, NATIVE_LITTLE_ENDIAN, false) as usize;
         let mut detail = 0;
         let status = unsafe {
-            nat_rust_unpack_pointer(self.env, self.source, address, token.count, limited, self.native_exception, &mut detail)
+            crate::string_object::nat_rust_unpack_pointer(self.env, self.source, address, token.count, limited, self.native_exception, &mut detail)
         };
         let value = read_value_outcome(status, detail)?;
         self.append(value)
