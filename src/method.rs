@@ -881,3 +881,13 @@ pub(crate) unsafe fn nat_rust_method_body_owner(method: *mut c_void, is_class: *
     }
     owner
 }
+
+/// The bytes of the method's name.
+///
+/// # Safety
+///
+/// `method` must be a live Method cell.
+pub(crate) unsafe fn method_name_bytes(method: *const c_void) -> (*const u8, usize) {
+    let name = unsafe { &(*method_data(method)).name };
+    (name.bytes, name.length)
+}

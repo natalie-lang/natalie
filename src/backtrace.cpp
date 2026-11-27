@@ -31,17 +31,6 @@ Backtrace *Backtrace::capture(Env *env) {
     return backtrace;
 }
 
-extern "C" Rust::Status nat_rust_capture_backtrace_frame(void *data, const char *file, size_t line, size_t blocks, const Method *method, ModuleObject *module, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        String label = method ? method->name()
-            : module          ? module->backtrace_name()
-                              : String("<main>");
-        nat_rust_push_backtrace_frame(data, file, std::strlen(file), label.c_str(), label.size(), blocks, line);
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_new_backtrace_location(const char *, size_t, const char *, size_t, size_t, std::exception_ptr *, uint64_t *) noexcept;
 
 ArrayObject *Backtrace::render(bool locations, size_t start, size_t count) {

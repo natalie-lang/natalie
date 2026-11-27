@@ -83,16 +83,6 @@ extern "C" {
     fn nat_rust_match_scope_lock();
     fn nat_rust_match_scope_unlock();
     fn free(address: *mut c_void);
-    fn nat_rust_capture_backtrace_frame(
-        data: *mut c_void,
-        file: *const c_char,
-        line: usize,
-        blocks: usize,
-        method: *const c_void,
-        module: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
 }
 
 // The environment pointer must refer to a live invocation frame.
@@ -601,15 +591,18 @@ pub(crate) unsafe extern "C" fn nat_rust_capture_backtrace(
         let info = unsafe { location(current) };
         if !info.file.is_null() {
             let (blocks, method, module) = unsafe { backtrace_label(current, info) };
-            let status = unsafe {
-                nat_rust_capture_backtrace_frame(
-                    data.cast(), info.file, info.line, blocks, method, module,
-                    native_exception, payload,
+            let label = match unsafe { backtrace_frame_label(method, module, native_exception) } {
+                Ok(label) => label,
+                Err(exit) => return unsafe { crate::write_outcome(Err(exit), payload) },
+            };
+            extern "C" {
+                fn strlen(text: *const core::ffi::c_char) -> usize;
+            }
+            unsafe {
+                crate::backtrace::nat_rust_push_backtrace_frame(
+                    data, info.file, strlen(info.file), label.data.cast(), label.length, blocks, info.line,
                 )
             };
-            if !matches!(status, Status::Ok) {
-                return status;
-            }
         }
         current = unsafe { (*nat_rust_env_references(current)).caller };
     }
@@ -802,4 +795,40 @@ pub(crate) unsafe fn trace_binding_payload(
     object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
 ) -> crate::Status {
     unsafe { nat_rust_trace_env_references(&(*binding_env(object)).references, visitor, native_exception, payload) }
+}
+
+// The frame's label after any "block in " prefixes: the method name,
+// "<class:Name>"/"<module:Name>" for a class body, or "<main>".
+unsafe fn backtrace_frame_label(
+    method: *const c_void, module: *mut c_void, native_exception: *mut c_void,
+) -> RubyResult<crate::byte_buffer::Bytes> {
+    let mut label = crate::byte_buffer::Bytes::new();
+    let push_bytes = |label: &mut crate::byte_buffer::Bytes, bytes: *const u8, length: usize| {
+        let mut index = 0;
+        while index < length {
+            label.push(unsafe { bytes.wrapping_add(index).read() });
+            index = index.wrapping_add(1);
+        }
+    };
+    if !method.is_null() {
+        let (bytes, length) = unsafe { crate::method::method_name_bytes(method) };
+        push_bytes(&mut label, bytes, length);
+    } else if !module.is_null() {
+        let identity = crate::module_object::identity_of(module);
+        let mut length = 0;
+        let name = unsafe { crate::module_object::nat_rust_local_module_name(identity, &mut length) };
+        if name.is_null() {
+            let inspected = crate::module_object::module_name(module, true, native_exception)?.unwrap_or(Value::NIL);
+            let string = inspected.to_bits() as *mut c_void;
+            push_bytes(&mut label, unsafe { crate::string_object::string_bytes_address(string) }, unsafe { crate::string_object::string_length_at(string) });
+        } else {
+            let class = unsafe { crate::object::nat_rust_value_type(Value::from_bits(module as u64)) } == crate::object::CLASS;
+            label.extend(if class { b"<class:" } else { b"<module:" });
+            push_bytes(&mut label, name, length);
+            label.push(b'>');
+        }
+    } else {
+        label.extend(b"<main>");
+    }
+    Ok(label)
 }
