@@ -1130,5 +1130,8 @@ unsafe fn mutex_state_address(mutex: Value) -> *mut MutexState {
 
 // object_layout.cpp checks this offset.
 pub(crate) unsafe fn thread_terminal_exception(thread: Value) -> Value {
-    unsafe { let exception = *((thread.to_bits() as *const u8).wrapping_add(104) as *const u64); if exception == 0 { Value::NIL } else { Value::from_bits(exception) } }
+    unsafe { let exception = *((thread.to_bits() as *const u8).wrapping_add(THREAD_TERMINAL_EXCEPTION_OFFSET) as *const u64); if exception == 0 { Value::NIL } else { Value::from_bits(exception) } }
 }
+
+// object_layout.cpp checks this offset.
+const THREAD_TERMINAL_EXCEPTION_OFFSET: usize = 80;

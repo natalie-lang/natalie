@@ -260,8 +260,11 @@ ThreadObject *ThreadObject::initialize(Env *env, Args &&args, Block *block) {
     m_attributes.report_on_exception = nat_rust_thread_default_report_on_exception();
 
     NAT_THREAD_DEBUG("Creating thread %p", this);
-    m_thread = std::thread { nat_create_thread, (void *)this };
-    m_native_thread_handle = m_thread.native_handle();
+    if (int error = pthread_create(&m_native_thread_handle, nullptr, nat_create_thread, (void *)this)) {
+        errno = error;
+        env->raise_errno();
+    }
+    m_thread_started = true;
 
     // END DANGER ZONE =======================================
 
@@ -275,11 +278,9 @@ void ThreadObject::join_native() {
     if (m_joined)
         return;
 
-    try {
-        m_thread.join();
-    } catch (std::system_error &e) {
-        if (e.code() != std::errc::invalid_argument) {
-            fprintf(stderr, "Unable to join thread: %s (%d)", e.what(), e.code().value());
+    if (m_thread_started && !m_detached) {
+        if (int error = pthread_join(m_native_thread_handle, nullptr); error && error != EINVAL) {
+            fprintf(stderr, "Unable to join thread: %s (%d)", strerror(error), error);
             abort();
         }
     }
@@ -361,20 +362,29 @@ extern "C" FiberObject *nat_rust_fiber_current() noexcept {
 void ThreadObject::add_mutex(Object *mutex) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
-    m_mutexes.set(mutex);
+    for (auto existing : m_mutexes) {
+        if (existing.object() == mutex)
+            return;
+    }
+    m_mutexes.push(mutex);
 }
 
 void ThreadObject::remove_mutex(Object *mutex) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
-    m_mutexes.remove(mutex);
+    for (size_t index = 0; index < m_mutexes.size(); index++) {
+        if (m_mutexes[index].object() == mutex) {
+            m_mutexes.remove(index);
+            return;
+        }
+    }
 }
 
 void ThreadObject::unlock_mutexes() const {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
-    for (auto pair : m_mutexes)
-        nat_rust_mutex_unlock_without_checks(nat_llvm_pack(pair.first));
+    for (auto mutex : m_mutexes)
+        nat_rust_mutex_unlock_without_checks(nat_llvm_pack(mutex));
 }
 
 void ThreadObject::visit_children(Visitor &visitor) const {
@@ -385,12 +395,12 @@ void ThreadObject::visit_children(Visitor &visitor) const {
     visitor.visit(m_terminal_exception);
     if (m_interrupts.delivering)
         visitor.visit(nat_llvm_unpack(m_interrupts.delivering));
-    if (m_value)
-        visitor.visit(m_value.value());
+    if (m_has_value)
+        visitor.visit(m_value);
     visitor.visit(m_attributes.name);
     visitor.visit(m_attributes.variables);
-    for (auto pair : m_mutexes)
-        visitor.visit(pair.first);
+    for (auto mutex : m_mutexes)
+        visitor.visit(mutex);
     visitor.visit(m_fiber_scheduler);
     visitor.visit(s_thread_kill_class);
     visitor.visit(m_group);

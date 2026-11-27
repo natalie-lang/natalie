@@ -12,9 +12,9 @@
 #endif
 #include <atomic>
 #include <condition_variable>
+#include <pthread.h>
 #include <sys/types.h>
 #include <sys/ucontext.h>
-#include <thread>
 
 namespace Natalie {
 
@@ -106,7 +106,7 @@ public:
 
     ThreadObject *initialize(Env *env, Args &&args, Block *block);
 
-    void set_native_thread_handle(std::thread::native_handle_type handle) { m_native_thread_handle = handle; }
+    void set_native_thread_handle(pthread_t handle) { m_native_thread_handle = handle; }
 
 #ifdef __APPLE__
     void set_mach_thread_port(thread_t port) { m_mach_thread_port = port; }
@@ -141,15 +141,19 @@ public:
     }
 
     void detach() {
-        try {
-            m_thread.detach();
-        } catch (...) { }
+        if (m_thread_started && !m_joined && !m_detached) {
+            pthread_detach(m_native_thread_handle);
+            m_detached = true;
+        }
     }
 
     void join_native();
 
-    void set_value(Value value) { m_value = value; }
-    Value value() const { return m_value.value_or(Value::nil()); }
+    void set_value(Value value) {
+        m_value = value;
+        m_has_value = true;
+    }
+    Value value() const { return m_has_value ? m_value : Value::nil(); }
 
     ThreadAttributes *attributes() { return &m_attributes; }
 
@@ -161,7 +165,7 @@ public:
     FiberObject *current_fiber() { return m_current_fiber; }
 
     bool is_collectible() {
-        return m_status == Status::Dead && !m_thread.joinable();
+        return m_status == Status::Dead && (!m_thread_started || m_joined || m_detached);
     }
 
     void add_mutex(Object *mutex);
@@ -264,19 +268,21 @@ private:
 
     friend FiberObject;
 
-    TM::Vector<Value> m_args;
+    ArrayStorage m_args { 0 };
     Block *m_block { nullptr };
-    std::thread m_thread {};
-    std::thread::native_handle_type m_native_thread_handle { 0 };
-#ifdef __APPLE__
-    thread_t m_mach_thread_port { MACH_PORT_NULL };
-#endif
     // The exception that killed this thread, if any. Written once at thread
     // exit (or to a ThreadKillError between Thread#kill and target wakeup).
     // Read by Thread#join / #value / #status. See thread_object.cpp comment
     // block above interrupt_timing_for_class.
     std::atomic<ExceptionObject *> m_terminal_exception { nullptr };
-    Optional<Value> m_value {};
+    pthread_t m_native_thread_handle {};
+    bool m_thread_started { false };
+    bool m_detached { false };
+#ifdef __APPLE__
+    thread_t m_mach_thread_port { MACH_PORT_NULL };
+#endif
+    Value m_value { Value::nil() };
+    bool m_has_value { false };
     FiberObject *m_main_fiber { nullptr };
     FiberObject *m_current_fiber { nullptr };
     std::atomic<Status> m_status { Status::Created };
@@ -292,7 +298,7 @@ private:
 
     bool m_sleeping { false };
 
-    TM::Hashmap<Object *> m_mutexes {};
+    ArrayStorage m_mutexes { 0 };
 
     Value m_fiber_scheduler { Value::nil() };
 
