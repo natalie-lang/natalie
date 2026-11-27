@@ -116,10 +116,6 @@ enum StringIteration {
 }
 
 extern "C" {
-    fn nat_rust_next_string_element(
-        env: *mut c_void, string: *mut c_void, mode: StringIteration, offset: *mut usize,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_string_iteration_enumerator(
         env: *mut c_void, string: *mut c_void, mode: StringIteration,
         native_exception: *mut c_void, payload: *mut u64,
@@ -6786,6 +6782,57 @@ unsafe fn nat_rust_check_scrub_replacement(env: *mut c_void, encoding: *mut c_vo
         Ok(0)
     })();
     unsafe { write_outcome(outcome, payload) }
+}
+
+// The element after `offset` for each_char, each_codepoint, codepoints, and
+// each_grapheme_cluster, moving past it; nil at the end.
+unsafe fn nat_rust_next_string_element(
+    env: *mut c_void, string: *mut c_void, mode: StringIteration, offset: *mut usize, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    use crate::encoding::{nat_rust_encoding_next_char, nat_rust_encoding_next_codepoint, nat_rust_encoding_next_grapheme_cluster};
+    let outcome = (|| {
+        let encoding = unsafe { string_encoding(string) };
+        let number = unsafe { encoding_number(encoding) };
+        let bytes = unsafe { string_bytes_address(string) };
+        let length = unsafe { string_length_at(string) };
+        let start = unsafe { offset.read() };
+        match mode {
+            StringIteration::Character | StringIteration::EachCodepoint => {
+                let mut size = 0;
+                unsafe { nat_rust_encoding_next_char(number, bytes, length, offset, &mut size) };
+                if size == 0 {
+                    return Ok(Value::NIL);
+                }
+                let character = string_from_bytes(bytes.wrapping_add(start), size, encoding, native_exception)?;
+                if matches!(mode, StringIteration::Character) {
+                    return Ok(character);
+                }
+                let character = character.to_bits() as *mut c_void;
+                if !string_is_valid(character) {
+                    return invalid_byte_sequence(env, encoding, native_exception);
+                }
+                let mut detail = 0;
+                let status = unsafe { nat_rust_string_ord(env, character, native_exception, &mut detail) };
+                read_value_outcome(status, detail)
+            }
+            StringIteration::Codepoint => {
+                let (mut size, mut codepoint) = (0, 0);
+                if !unsafe { nat_rust_encoding_next_codepoint(number, bytes, length, offset, &mut size, &mut codepoint) } {
+                    return invalid_byte_sequence(env, encoding, native_exception);
+                }
+                Ok(if size == 0 { Value::NIL } else { Value::from_fixnum(codepoint) })
+            }
+            StringIteration::Grapheme => {
+                let size = unsafe { nat_rust_encoding_next_grapheme_cluster(number, bytes, length, offset) };
+                if size == 0 {
+                    return Ok(Value::NIL);
+                }
+                string_from_bytes(bytes.wrapping_add(start), size, encoding, native_exception)
+            }
+            StringIteration::Byte => unsafe { abort() },
+        }
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
 }
 
 fn string_data(string: *mut c_void) -> *mut StringData {

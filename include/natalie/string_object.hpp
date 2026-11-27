@@ -29,8 +29,6 @@ namespace Rust {
     };
 }
 
-extern "C" Rust::Status nat_rust_next_string_element(Env *, StringObject *, Rust::StringIteration, size_t *, std::exception_ptr *, uint64_t *) noexcept;
-
 extern "C" void *nat_rust_string_data(const void *) noexcept;
 
 // A handle for Strings, which src/string_object.rs allocates and lays out. It
@@ -333,8 +331,6 @@ public:
     }
 
 private:
-    friend Rust::Status nat_rust_next_string_element(Env *, StringObject *, Rust::StringIteration, size_t *, std::exception_ptr *, uint64_t *) noexcept;
-
     struct Data {
         StringBuffer string;
         NonNullPtr<EncodingObject> encoding;

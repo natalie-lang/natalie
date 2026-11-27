@@ -156,40 +156,6 @@ using Rust::StringIteration;
 
 extern "C" Rust::Status nat_rust_iterate_string(Env *, StringObject *, Block *, StringIteration, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_next_string_element(Env *env, StringObject *string, StringIteration mode, size_t *offset, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&]() -> uint64_t {
-        auto encoding = string->encoding();
-        switch (mode) {
-        case StringIteration::Character:
-        case StringIteration::EachCodepoint: {
-            auto character = string->next_char(offset);
-            if (character.is_empty())
-                return NIL_VALUE;
-            *offset = character.offset() + character.length();
-            if (mode == StringIteration::Character)
-                return nat_llvm_pack(StringObject::create(character, encoding));
-            auto *value = StringObject::create(character, encoding);
-            value->assert_valid_encoding(env);
-            return nat_llvm_pack(value->ord(env));
-        }
-        case StringIteration::Codepoint: {
-            auto [valid, length, codepoint] = encoding->next_codepoint(string->view(), offset);
-            if (!valid)
-                env->raise_invalid_byte_sequence_error(encoding);
-            return length == 0 ? NIL_VALUE : nat_llvm_pack(Value::integer(codepoint));
-        }
-        case StringIteration::Grapheme: {
-            auto view = encoding->next_grapheme_cluster(string->view(), offset);
-            return view.is_empty() ? NIL_VALUE : nat_llvm_pack(StringObject::create(view, encoding));
-        }
-        case StringIteration::Byte:
-            abort();
-        }
-        abort();
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_string_iteration_enumerator(Env *env, StringObject *string, StringIteration mode, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         SymbolObject *name;
