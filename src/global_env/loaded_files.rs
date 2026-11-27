@@ -11,13 +11,6 @@ type LoadedFiles = SymbolTable<()>;
 extern "C" {
     fn free(address: *mut c_void);
     fn abort() -> !;
-    fn nat_rust_loaded_features(
-        env: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_loaded_file_string(
-        env: *mut c_void, name: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_loaded_file_matches(name: *mut c_void, entry: Value) -> bool;
 }
 
 fn features(env: *mut c_void, native_exception: *mut c_void) -> RubyResult<ArrayHandle> {
@@ -105,4 +98,28 @@ unsafe extern "C" fn nat_rust_drop_loaded_files(table: *mut LoadedFiles) {
             free(table.cast());
         }
     }
+}
+
+unsafe fn nat_rust_loaded_features(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { crate::write_value_outcome(crate::read_global(env, c"$\"", native_exception), payload) }
+}
+
+unsafe fn nat_rust_loaded_file_string(_env: *mut c_void, name: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { crate::write_value_outcome(crate::symbol_object::symbol_to_s(Value::from_bits(name as u64), native_exception), payload) }
+}
+
+// Whether a $" entry is a String spelled like the Symbol.
+unsafe fn nat_rust_loaded_file_matches(name: *mut c_void, entry: Value) -> bool {
+    if !unsafe { crate::object::is_string(entry) } {
+        return false;
+    }
+    let mut length = 0;
+    let bytes = unsafe { crate::symbol_object::nat_rust_symbol_bytes(name, &mut length) };
+    let string = entry.to_bits() as *mut c_void;
+    let entry_length = unsafe { crate::string_object::string_length_at(string) };
+    entry_length == length && unsafe { memcmp(crate::string_object::string_bytes_address(string).cast(), bytes.cast(), length) } == 0
+}
+
+extern "C" {
+    fn memcmp(left: *const c_void, right: *const c_void, length: usize) -> core::ffi::c_int;
 }

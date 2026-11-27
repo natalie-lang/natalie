@@ -21,9 +21,6 @@ const _: () = assert!(core::mem::size_of::<GlobalVariableData>() <= 32);
 const _: () = assert!(core::mem::align_of::<GlobalVariableData>() <= 8);
 
 extern "C" {
-    fn nat_rust_raise_global_readonly(
-        env: *mut c_void, name: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn abort() -> !;
 }
 
@@ -131,4 +128,12 @@ unsafe extern "C" fn nat_rust_visit_global_data(
 // object_layout.cpp checks this offset.
 unsafe fn global_data(info: *mut c_void) -> *mut c_void {
     (info as *const u8).wrapping_add(8) as *mut c_void
+}
+
+unsafe fn nat_rust_raise_global_readonly(env: *mut c_void, name: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let symbol = Value::from_bits(name as u64);
+    let outcome: RubyResult<u64> = crate::errors::raise_name_error(
+        env, symbol, &[crate::symbol_object::name_part(symbol), crate::errors::Part::Text(b" is a read-only variable")], native_exception,
+    );
+    unsafe { crate::write_outcome(outcome, payload) }
 }

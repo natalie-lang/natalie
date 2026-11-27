@@ -32,32 +32,6 @@ extern "C" Status nat_rust_create_global_info(SymbolObject *name, uint64_t value
         native_exception, payload);
 }
 
-extern "C" Status nat_rust_raise_global_readonly(Env *env, SymbolObject *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Status {
-        env->raise_name_error(name, "{} is a read-only variable", name->string());
-    },
-        native_exception, payload);
-}
-
-extern "C" Status nat_rust_loaded_features(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(env->global_get("$\""_s));
-    },
-        native_exception, payload);
-}
-
-extern "C" Status nat_rust_loaded_file_string(Env *env, SymbolObject *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(name->to_s(env));
-    },
-        native_exception, payload);
-}
-
-extern "C" bool nat_rust_loaded_file_matches(SymbolObject *name, uint64_t bits) noexcept {
-    auto entry = nat_llvm_unpack(bits);
-    return entry.is_string() && entry.as_string()->string() == name->string();
-}
-
 GlobalEnv::~GlobalEnv() {
     nat_rust_drop_globals(data()->global_variables);
     nat_rust_drop_loaded_files(data()->files);
@@ -119,10 +93,6 @@ Value GlobalEnv::global_alias(Env *env, SymbolObject *new_name, SymbolObject *ol
     uint64_t payload = 0;
     auto status = nat_rust_alias_global(&data()->global_variables, env, new_name, old_name, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-extern "C" const Rust::GlobalVariables *nat_rust_global_variables_table() noexcept {
-    return GlobalEnv::the()->global_variables_table();
 }
 
 void GlobalEnv::global_set_read_hook(Env *env, SymbolObject *name, bool readonly, Rust::ReadGlobalHook read_hook) {

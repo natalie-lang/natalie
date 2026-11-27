@@ -954,7 +954,6 @@ pub(crate) fn singleton_or_class(value: Value) -> Value {
 }
 
 extern "C" {
-    fn nat_rust_block_self(block: *mut c_void) -> Value;
 }
 
 fn argument_count_error(env: *mut c_void, given: usize, expected: &core::ffi::CStr, ne: *mut c_void) -> RubyResult<Value> {
@@ -1236,4 +1235,9 @@ pub(crate) unsafe extern "C" fn nat_rust_freeze_singleton_if_needed(receiver: Va
     if unsafe { nat_rust_value_is_frozen(receiver) } {
         unsafe { nat_rust_freeze_value(singleton) };
     }
+}
+
+// A block's self; BlockReferences comes first in the block's payload.
+unsafe fn nat_rust_block_self(block: *mut c_void) -> Value {
+    unsafe { crate::block::nat_rust_block_receiver(block.cast::<u8>().add(8).cast()) }
 }

@@ -1595,8 +1595,7 @@ crate::rust_method::rust_method!(nat_rust_kernel_callee, |env, _, _, _, _, ne| c
 crate::rust_method::rust_method!(nat_rust_kernel_method_name, |env, _, _, _, _, ne| caller_method_name(env, true, ne));
 crate::rust_method::rust_method!(nat_rust_kernel_global_variables, |_, _, _, _, _, ne| {
     extern "C" {
-        fn nat_rust_global_variables_table() -> *const c_void;
-    }
+        }
     let _lock = crate::gc::GcLock::new();
     let mut detail = 0;
     let status = unsafe { crate::global_env::nat_rust_list_globals(nat_rust_global_variables_table().cast(), ne, &mut detail) };
@@ -1750,4 +1749,8 @@ unsafe fn nat_rust_take_send_name(env: *mut c_void, args: *mut c_void, native_ex
         crate::module_object::symbol_argument(env, first, native_exception).map(|symbol| symbol.to_bits())
     })();
     unsafe { crate::write_outcome(outcome, payload) }
+}
+
+unsafe fn nat_rust_global_variables_table() -> *const c_void {
+    unsafe { (*crate::global_env::global_env_data()).global_variables }
 }
