@@ -182,15 +182,6 @@ extern "C" Constant *nat_rust_find_in_constant_hierarchy(ModuleObject *, SymbolO
 
 extern "C" StringObject *nat_rust_find_autoload(ModuleObject *, SymbolObject *, bool inherit) noexcept;
 
-extern "C" Rust::Status nat_rust_probe_autoload_locked(uint64_t owner, SymbolObject *name, bool inherit, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        auto *path = nat_rust_find_autoload(nat_llvm_unpack(owner).as_module(), name, inherit);
-        return nat_llvm_pack(path ? Value(path) : Value::nil());
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_query_autoload(Env *, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
 Rust::Status ModuleObject::handle_missing_constant_checked(Env *env, Value name, ConstLookupFailureMode failure_mode, Optional<Value> *result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -352,15 +343,6 @@ enum class ClassVariableOperation : uint32_t {
 };
 
 extern "C" Rust::Status nat_rust_apply_reflected_cvar(Env *, uint64_t, ModuleObject *, SymbolObject *, uint64_t, ClassVariableOperation, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_reflect_cvar_locked(Env *env, uint64_t receiver, SymbolObject *name, uint64_t value, ClassVariableOperation operation, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        auto *module = nat_llvm_unpack(receiver).as_module();
-        return nat_rust_apply_reflected_cvar(env, receiver, module->cvar_scope_target(), name, value, operation, native_exception, payload);
-    },
-        native_exception, payload);
-}
 
 extern "C" Rust::Status nat_rust_reflect_class_variable(Env *, uint64_t receiver, uint64_t name, uint64_t value, ClassVariableOperation, std::exception_ptr *, uint64_t *) noexcept;
 
@@ -691,15 +673,6 @@ enum class ConstantMutation : uint32_t {
 };
 
 extern "C" Rust::Status nat_rust_apply_constant_mutation(Env *, uint64_t owner, Rust::Constants *, SymbolObject *, ConstantMutation, bool *, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_apply_constant_mutation_locked(Env *env, uint64_t owner, SymbolObject *name, ConstantMutation operation, bool *deprecated, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        auto *module = nat_llvm_unpack(owner).as_module();
-        return nat_rust_apply_constant_mutation(env, owner, module->constants_table(), name, operation, deprecated, native_exception, payload);
-    },
-        native_exception, payload);
-}
 
 extern "C" Rust::Status nat_rust_mutate_constants(Env *, uint64_t owner, const Args *, size_t, ConstantMutation, std::exception_ptr *, uint64_t *) noexcept;
 

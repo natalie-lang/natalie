@@ -349,15 +349,6 @@ extern "C" {
         env: *mut c_void, module: Value, name: *mut c_void, writer: bool,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_reflect_cvar_locked(
-        env: *mut c_void,
-        receiver: Value,
-        name: *mut c_void,
-        value: Value,
-        operation: ClassVariableOperation,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn abort() -> !;
     fn malloc(size: usize) -> *mut c_void;
     fn free(address: *mut c_void);
@@ -2786,4 +2777,13 @@ unsafe fn nat_rust_insert_method_body(
         crate::method::nat_rust_method_table_set(methods_slot(owner.to_bits() as *mut c_void), name, method, visibility);
     }
     Status::Ok
+}
+
+unsafe fn nat_rust_reflect_cvar_locked(
+    env: *mut c_void, receiver: Value, name: *mut c_void, value: Value, operation: ClassVariableOperation, native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let _lock = crate::gc::GcLock::new();
+    let scope = unsafe { nat_rust_module_cvar_target(receiver) };
+    unsafe { nat_rust_apply_reflected_cvar(env, receiver, scope, name, value, operation, native_exception, payload) }
 }

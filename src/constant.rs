@@ -66,19 +66,6 @@ extern "C" {
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn free(address: *mut c_void);
-    fn nat_rust_probe_autoload_locked(
-        owner: Value, name: *mut c_void, inherit: bool,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_apply_constant_mutation_locked(
-        env: *mut c_void,
-        owner: Value,
-        name: *mut c_void,
-        operation: ConstantMutation,
-        deprecated: *mut bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
 }
 
 unsafe fn resolve_autoload(
@@ -1260,4 +1247,22 @@ pub(crate) unsafe extern "C" fn nat_rust_assign_constant_locked(
     }
     let object = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Object) };
     unsafe { nat_rust_install_constant(env, module, object, crate::module_object::constants_slot(module).cast(), name, value, native_exception, payload) }
+}
+
+// The autoload path registered for `name` in `owner` (or its ancestors when
+// `inherit`), or nil.
+unsafe fn nat_rust_probe_autoload_locked(owner: Value, name: *mut c_void, inherit: bool, _native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let _lock = crate::gc::GcLock::new();
+    let path = unsafe { nat_rust_find_autoload(owner.to_bits() as *mut c_void, name, inherit) };
+    unsafe { payload.write(if path.is_null() { Value::NIL.to_bits() } else { path as u64 }) };
+    Status::Ok
+}
+
+unsafe fn nat_rust_apply_constant_mutation_locked(
+    env: *mut c_void, owner: Value, name: *mut c_void, operation: ConstantMutation, deprecated: *mut bool, native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let _lock = crate::gc::GcLock::new();
+    let table = unsafe { crate::module_object::constants_slot(owner.to_bits() as *mut c_void).read() };
+    unsafe { nat_rust_apply_constant_mutation(env, owner, table.cast(), name, operation, deprecated, native_exception, payload) }
 }
