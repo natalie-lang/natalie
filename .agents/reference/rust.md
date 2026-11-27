@@ -172,6 +172,13 @@ subsystems move.
    instead of asking C++. Array's bridges have moved this way, apart from
    the few that build `Block`s or format with C++ helpers.
 
+   Once a family's bindings and bridges are in Rust, its C++ methods often
+   lose their last caller (bindings.cpp only calls C++ for Fiber#initialize,
+   Fiber#resume, Thread#initialize, Object#singleton_method_alias, and
+   FiberObject::yield). Find candidates by grepping for `->name(`, `.name(`,
+   and `::name(` outside the definition, delete them, and let the build
+   report the ones still called through an implicit `this`.
+
 5. **Finish the runtime and its platform services.** Port the remaining
    object families and builtins, then remove their C++ adapters. Move thread
    and fiber machinery, IO and process integration, and FFI in compatible
