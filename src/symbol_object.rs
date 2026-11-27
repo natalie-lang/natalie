@@ -384,6 +384,11 @@ fn create_string(symbol: *const c_void, kind: SymbolString, native_exception: *m
     read_value_outcome(status, detail)
 }
 
+/// Symbol#to_s: a chilled String of the name.
+pub(crate) fn symbol_to_s(symbol: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    create_string(symbol.to_bits() as *const c_void, SymbolString::Chilled, native_exception)
+}
+
 /// # Safety
 ///
 /// The symbol must be live and both outcome slots must be writable.

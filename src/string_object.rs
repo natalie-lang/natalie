@@ -6125,6 +6125,12 @@ unsafe extern "C" fn nat_rust_allocate_string(klass: Value, encoding: *mut c_voi
     unsafe { write_value_outcome(outcome, payload) }
 }
 
+pub(crate) fn allocate_string(klass: Value, encoding: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_allocate_string(klass, encoding, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
 /// String.allocate: an empty binary String.
 ///
 /// # Safety

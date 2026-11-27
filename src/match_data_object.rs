@@ -70,7 +70,7 @@ unsafe extern "C" fn nat_rust_construct_match_data(klass: Value, native_exceptio
 /// The region, subject, and regexp must be live and the outcome slots
 /// writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_new_match_data(
+pub(crate) unsafe extern "C" fn nat_rust_new_match_data(
     region: *mut c_void, subject: *mut c_void, regexp: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::MatchData) };
