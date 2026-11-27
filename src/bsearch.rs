@@ -1,22 +1,6 @@
-use crate::{float_object::box_float, read_outcome, read_value_outcome, Block, RubyResult, Status, Value};
+use crate::{float_object::box_float, Block, RubyResult, Value};
 use core::ffi::c_void;
 
-extern "C" {
-    fn nat_rust_bsearch_numeric_sign(
-        env: *mut c_void,
-        value: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_bsearch_integer_operation(
-        env: *mut c_void,
-        left: Value,
-        right: Value,
-        operation: IntegerOperation,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-}
 
 enum Decision {
     Exact,
@@ -45,10 +29,7 @@ fn check(env: *mut c_void, native_exception: *mut c_void, value: Value) -> RubyR
     let sign = if let Some(integer) = value.as_fixnum() {
         integer
     } else {
-        let mut payload = 0;
-        let status =
-            unsafe { nat_rust_bsearch_numeric_sign(env, value, native_exception, &mut payload) };
-        read_outcome(status, payload)? as i64
+        numeric_sign(env, value, native_exception)?
     };
     Ok(match sign {
         0 => Decision::Exact,
@@ -160,18 +141,19 @@ fn integer_operation(
     right: Value,
     operation: IntegerOperation,
 ) -> RubyResult<Value> {
-    let mut payload = 0;
-    let status = unsafe {
-        nat_rust_bsearch_integer_operation(
-            block.env,
-            left,
-            right,
-            operation,
-            block.native_exception,
-            &mut payload,
-        )
+    let (env, native_exception) = (block.env, block.native_exception);
+    let method = match operation {
+        IntegerOperation::Add => c"+",
+        IntegerOperation::Subtract => c"-",
+        IntegerOperation::Multiply => c"*",
+        IntegerOperation::Divide => c"div",
+        IntegerOperation::Compare => c"<=>",
     };
-    read_value_outcome(status, payload)
+    let result = crate::send_with_arguments(env, left, method, &[right], native_exception)?;
+    if matches!(operation, IntegerOperation::Compare) {
+        return Ok(Value::from_fixnum(comparison_sign(env, result, left, right, native_exception)?));
+    }
+    Ok(result)
 }
 
 fn search_integer_bounds(
@@ -247,4 +229,43 @@ pub(crate) fn float_range(left: f64, right: f64, exclude_end: bool, block: &mut 
     range_search(float_position(left), float_position(right), exclude_end, block, |position, block| {
         box_float(float_at(position), block.native_exception)
     })
+}
+
+// The sign of a <=> result: nil raises, Integers give their sign, and other
+// values are compared with 0.
+pub(crate) fn comparison_sign(env: *mut c_void, comparison: Value, left: Value, right: Value, native_exception: *mut c_void) -> RubyResult<i64> {
+    use crate::errors::Part;
+    if comparison.is_nil() {
+        let description = if right.as_fixnum().is_some() { Part::Display(right) } else { Part::ClassOf(right) };
+        return crate::errors::raise(
+            env, c"ArgumentError", &[Part::Text(b"comparison of "), Part::ClassOf(left), Part::Text(b" with "), description, Part::Text(b" failed")],
+            native_exception,
+        );
+    }
+    if crate::integer_methods::is_integer(comparison) {
+        return Ok(crate::bignum::compare(comparison, Value::from_fixnum(0)) as i64);
+    }
+    let zero = Value::from_fixnum(0);
+    if crate::send_with_arguments(env, comparison, c">", &[zero], native_exception)?.is_truthy() {
+        return Ok(1);
+    }
+    if crate::send_with_arguments(env, comparison, c"<", &[zero], native_exception)?.is_truthy() {
+        return Ok(-1);
+    }
+    Ok(0)
+}
+
+// The sign of a numeric bsearch block result.
+fn numeric_sign(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<i64> {
+    use crate::errors::Part;
+    let numeric = crate::top_level_constant(env, c"Numeric", native_exception)?;
+    if !unsafe { crate::object::nat_rust_value_is_a(value, numeric) } {
+        return crate::errors::raise(
+            env, c"TypeError", &[Part::Text(b"wrong argument type "), Part::ClassOf(value), Part::Text(b" (must be numeric, true, false or nil)")],
+            native_exception,
+        );
+    }
+    let zero = Value::from_fixnum(0);
+    let comparison = crate::send_with_arguments(env, value, c"<=>", &[zero], native_exception)?;
+    comparison_sign(env, comparison, value, zero, native_exception)
 }

@@ -617,16 +617,13 @@ fn compare_elements(
     read_value_outcome(status, payload)
 }
 
+// The sign of a <=> result that isn't nil: Integers give their sign, and
+// other values are compared with 0.
 fn comparison_sign(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<i64> {
-    extern "C" {
-        fn nat_rust_comparison_sign(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    }
     if let Some(number) = value.as_fixnum() {
         return Ok(number.signum());
     }
-    let mut detail = 0;
-    let status = unsafe { nat_rust_comparison_sign(env, value, native_exception, &mut detail) };
-    Ok(read_outcome(status, detail)? as i64)
+    bsearch::comparison_sign(env, value, Value::NIL, Value::NIL, native_exception)
 }
 
 fn elements_equal(
