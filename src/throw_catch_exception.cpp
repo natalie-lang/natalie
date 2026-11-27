@@ -17,10 +17,6 @@ ThrowCatchException::ThrowCatchException(Value name, Optional<Value> value)
     nat_rust_init_throw_data(m_data, nat_llvm_pack(name), value ? &packed : nullptr);
 }
 
-ThrowCatchException::~ThrowCatchException() {
-    nat_rust_drop_throw_data(m_data);
-}
-
 Value ThrowCatchException::get_name() const {
     return nat_llvm_unpack(nat_rust_throw_data_tag(m_data));
 }
@@ -30,13 +26,6 @@ Optional<Value> ThrowCatchException::get_value() const {
     if (!nat_rust_throw_data_value(m_data, &value))
         return {};
     return nat_llvm_unpack(value);
-}
-
-void ThrowCatchException::visit_children(Visitor &visitor) const {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_trace_throw_data(m_data, &visitor, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
 }
 
 }

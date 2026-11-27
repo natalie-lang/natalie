@@ -202,8 +202,6 @@ public:
 
     bool is_main() { return this == GlobalEnv::the()->main_env(); }
 
-    void visit_children(Visitor &visitor) const;
-
     TM::String dbg_inspect(int indent = 0) const {
         return TM::String::format("<Env {h} outer={h}>", this, m_references.outer);
     }

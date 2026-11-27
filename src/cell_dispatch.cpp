@@ -105,7 +105,19 @@ static bool has_rust_payload(const Cell *cell) {
     }
 }
 
+extern "C" Rust::Status nat_rust_trace_rust_cell(const Cell *, Cell::Visitor *, bool *handled, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" bool nat_rust_drop_rust_cell(Cell *) noexcept;
+
 void cell_visit_children(const Cell *cell, Cell::Visitor &visitor) {
+    if (cell->cell_kind() != CellKind::Object) {
+        std::exception_ptr native_exception;
+        uint64_t payload = 0;
+        bool handled = false;
+        auto status = nat_rust_trace_rust_cell(cell, &visitor, &handled, &native_exception, &payload);
+        Rust::unwrap(status, payload, native_exception);
+        if (handled)
+            return;
+    }
     with_concrete_cell(const_cast<Cell *>(cell), [&](auto *concrete) { concrete->visit_children(visitor); });
     if (!has_rust_payload(cell))
         return;
@@ -120,6 +132,8 @@ void cell_visit_children(const Cell *cell, Cell::Visitor &visitor) {
 }
 
 void cell_destroy(Cell *cell) {
+    if (cell->cell_kind() != CellKind::Object && nat_rust_drop_rust_cell(cell))
+        return;
     if (has_rust_payload(cell))
         nat_rust_drop_object_payload(cell);
     with_concrete_cell(cell, [](auto *concrete) {

@@ -891,3 +891,24 @@ pub(crate) unsafe fn method_name_bytes(method: *const c_void) -> (*const u8, usi
     let name = unsafe { &(*method_data(method)).name };
     (name.bytes, name.length)
 }
+
+/// Traces a Method cell's references.
+///
+/// # Safety
+///
+/// `method` must be a live Method cell and the outcome slots writable.
+pub(crate) unsafe fn trace_method_cell(method: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { nat_rust_trace_method_references(method_references(method), visitor, native_exception, payload) }
+}
+
+/// Releases a Method cell's references and strings.
+///
+/// # Safety
+///
+/// `method` must be a Method cell that is being destroyed.
+pub(crate) unsafe fn drop_method_cell(method: *mut c_void) {
+    unsafe {
+        nat_rust_drop_method_references(method_references(method));
+        nat_rust_drop_method_strings(method_data(method));
+    }
+}

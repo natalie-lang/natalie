@@ -1147,3 +1147,57 @@ unsafe fn nat_rust_gc_validate_start(env: *mut c_void, args: *const c_void, nati
     let names = crate::args::KeywordNames::optional(&names);
     unsafe { crate::args::nat_rust_check_keyword_args(env, kwargs, &names, 0, native_exception, payload) }
 }
+
+// CellKind values in gc/cell.hpp for the cells whose layout Rust owns. Their
+// data follows the 8-byte cell header.
+const BLOCK_CELL: u8 = 2;
+const ENV_CELL: u8 = 4;
+const LOCAL_VARIABLES_CELL: u8 = 9;
+const METHOD_CELL: u8 = 10;
+const THROW_CATCH_CELL: u8 = 11;
+const CELL_DATA_OFFSET: usize = 8;
+
+/// Traces a cell whose layout Rust owns, setting `handled` to false for
+/// kinds C++ still traces.
+///
+/// # Safety
+///
+/// `cell` must be a live cell and the output slots writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_trace_rust_cell(
+    cell: *const c_void, visitor: *mut c_void, handled: *mut bool, native_exception: *mut c_void, payload: *mut u64,
+) -> crate::Status {
+    let data = cell.cast::<u8>().wrapping_add(CELL_DATA_OFFSET);
+    unsafe { handled.write(true) };
+    match unsafe { cell.cast::<u8>().read() } {
+        BLOCK_CELL => unsafe { crate::block::nat_rust_trace_block_references(data.cast(), visitor, native_exception, payload) },
+        ENV_CELL => unsafe { crate::env::nat_rust_trace_env_references(data.cast(), visitor, native_exception, payload) },
+        LOCAL_VARIABLES_CELL => unsafe { crate::array_storage::nat_rust_trace_array_storage(data.cast(), visitor, native_exception, payload) },
+        METHOD_CELL => unsafe { crate::method::trace_method_cell(cell, visitor, native_exception, payload) },
+        THROW_CATCH_CELL => unsafe { crate::throw_catch_exception::nat_rust_trace_throw_data(data.cast(), visitor, native_exception, payload) },
+        _ => {
+            unsafe { handled.write(false) };
+            crate::Status::Ok
+        }
+    }
+}
+
+/// Releases a cell whose layout Rust owns. Returns false for kinds C++ still
+/// destroys.
+///
+/// # Safety
+///
+/// `cell` must be a cell that is being destroyed.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_drop_rust_cell(cell: *mut c_void) -> bool {
+    let data = cell.cast::<u8>().wrapping_add(CELL_DATA_OFFSET);
+    match unsafe { cell.cast::<u8>().read() } {
+        BLOCK_CELL => unsafe { crate::block::nat_rust_drop_block_references(data.cast()) },
+        ENV_CELL => {}
+        LOCAL_VARIABLES_CELL => unsafe { crate::array_storage::nat_rust_array_storage_drop(data.cast()) },
+        METHOD_CELL => unsafe { crate::method::drop_method_cell(cell) },
+        THROW_CATCH_CELL => unsafe { crate::throw_catch_exception::nat_rust_drop_throw_data(data.cast()) },
+        _ => return false,
+    }
+    true
+}

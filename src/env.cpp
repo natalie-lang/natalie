@@ -335,10 +335,4 @@ Value Env::var_set(const char *name, size_t index, bool allocate, Value val) {
     return val;
 }
 
-void Env::visit_children(Visitor &visitor) const {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_trace_env_references(&m_references, &visitor, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-}
 }

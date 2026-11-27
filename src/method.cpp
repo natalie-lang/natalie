@@ -74,11 +74,6 @@ Method *Method::create(const TM::String &name, ModuleObject *owner, Block *block
 
 extern "C" void nat_rust_drop_method_strings(Method::Data *) noexcept;
 
-Method::~Method() {
-    nat_rust_drop_method_references(data()->references);
-    nat_rust_drop_method_strings(data());
-}
-
 Method *Method::from_other(const TM::String &name, ModuleObject *owner, Method *other) {
     auto *method = create(name, owner, other->lexical_scope(), other->data()->fn, other->arity(), 0, nullptr, 0, nullptr, other->data()->checked_fn);
     auto *data = method->data();
@@ -118,13 +113,6 @@ void Method::mark_alias() {
 
 bool Method::is_alias() const {
     return nat_rust_method_references_alias(data()->references);
-}
-
-void Method::visit_children(Visitor &visitor) const {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_trace_method_references(data()->references, &visitor, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
 }
 
 struct MethodArity {

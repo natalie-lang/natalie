@@ -56,7 +56,6 @@ public:
     static Method *create(const TM::String &name, ModuleObject *owner, Block *block);
     static Method *from_other(const TM::String &name, ModuleObject *owner, Method *other);
 
-    ~Method();
     Method(const Method &) = delete;
     Method &operator=(const Method &) = delete;
 
@@ -85,8 +84,6 @@ public:
     // The source file, or null when the method has none.
     const char *file() const { return data()->file.bytes; }
     Optional<size_t> line() const { return data()->has_line ? Optional<size_t>(data()->line) : Optional<size_t>(); }
-
-    void visit_children(Visitor &visitor) const;
 
     TM::String dbg_inspect(int indent = 0) const {
         auto fn = data()->fn ? reinterpret_cast<void *>(data()->fn) : reinterpret_cast<void *>(data()->checked_fn);

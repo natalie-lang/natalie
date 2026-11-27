@@ -41,10 +41,6 @@ void Block::adopt_env(Env *env) {
     nat_rust_set_block_env(data()->references, env);
 }
 
-Block::~Block() {
-    nat_rust_drop_block_references(data()->references);
-}
-
 Env *Block::env() const {
     return nat_rust_block_env(data()->references);
 }
@@ -63,13 +59,6 @@ Value Block::self() const {
 
 void Block::set_self(Value self) {
     nat_rust_set_block_receiver(data()->references, nat_llvm_pack(self));
-}
-
-void Block::visit_children(Visitor &visitor) const {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_trace_block_references(data()->references, &visitor, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
 }
 
 extern "C" bool nat_rust_take_block_redo(FiberObject *fiber) noexcept {

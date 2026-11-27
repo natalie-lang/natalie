@@ -43,8 +43,6 @@ public:
         return block;
     }
 
-    ~Block();
-
     Block(const Block &) = delete;
     Block &operator=(const Block &) = delete;
 
@@ -73,8 +71,6 @@ public:
     LexicalScope *lexical_scope() const { return env()->lexical_scope(); }
 
     void copy_fn_pointer_to_method(Method *);
-
-    void visit_children(Visitor &visitor) const;
 
     TM::String dbg_inspect(int indent = 0) const {
         return TM::String::format("<Block {h} fn={h}>", this, reinterpret_cast<void *>(data()->fn));
