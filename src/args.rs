@@ -31,6 +31,12 @@ pub(crate) struct NativeArgs {
 const _: () = assert!(core::mem::size_of::<NativeArgs>() == 48);
 
 impl NativeArgs {
+    /// No arguments, at the top of the current fiber's argument stack.
+    pub(crate) fn empty() -> Self {
+        let top = unsafe { (*nat_rust_current_arg_stack()).len() };
+        Self::borrowed(top, 0, false)
+    }
+
     pub(crate) fn borrowed(start: usize, len: usize, has_keywords: bool) -> Self {
         let keyword_index = if has_keywords { start.wrapping_add(len).wrapping_sub(1) as isize } else { -1 };
         Self { cursor: ArgsCursor { start, len, keyword_index }, original_start: start, original_size: len, owns_stack_frame: false }

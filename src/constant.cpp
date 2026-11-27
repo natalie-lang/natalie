@@ -33,22 +33,6 @@ extern "C" Rust::Status nat_rust_update_autoload_table(ModuleObject *owner, Symb
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_run_autoload_block(Env *env, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        return block->run_checked(env, {}, nullptr, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_call_native_autoload(Env *env, uint64_t self, uintptr_t function, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto fn = reinterpret_cast<MethodFnPtr>(function);
-        fn(env, nat_llvm_unpack(self), {}, nullptr);
-        return NIL_VALUE;
-    },
-        native_exception, payload);
-}
-
 TM::String Constant::dbg_inspect(int) const {
     auto symbol = name();
     return TM::String::format("<Constant {h} name={}>", this, symbol ? symbol->string() : "null");

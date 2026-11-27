@@ -850,19 +850,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_run_autoload_block(
-        env: *mut c_void,
-        block: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_call_native_autoload(
-        env: *mut c_void,
-        receiver: Value,
-        function: usize,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
 }
 
 /// # Safety
@@ -1268,4 +1255,26 @@ unsafe fn nat_rust_apply_constant_mutation_locked(
     let _lock = crate::gc::GcLock::new();
     let table = unsafe { crate::module_object::constants_slot(owner.to_bits() as *mut c_void).read() };
     unsafe { nat_rust_apply_constant_mutation(env, owner, table.cast(), name, operation, deprecated, native_exception, payload) }
+}
+
+// Runs an autoload's block with no arguments.
+unsafe fn nat_rust_run_autoload_block(env: *mut c_void, block: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let mut args = crate::args::NativeArgs::empty();
+    unsafe {
+        crate::block::nat_rust_run_block_checked(block, env, core::ptr::addr_of_mut!(args).cast(), null_mut(), Value::NIL, false, native_exception, payload)
+    }
+}
+
+// Runs a native autoload function with no arguments.
+unsafe fn nat_rust_call_native_autoload(env: *mut c_void, receiver: Value, function: usize, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let mut args = crate::args::NativeArgs::empty();
+    let status = unsafe {
+        crate::method::nat_rust_call_native_method_fn(
+            function as *const c_void, env, receiver, core::ptr::addr_of_mut!(args).cast(), null_mut(), native_exception, payload,
+        )
+    };
+    if matches!(status, Status::Ok) {
+        unsafe { payload.write(Value::NIL.to_bits()) };
+    }
+    status
 }
