@@ -73,7 +73,7 @@ unsafe extern "C" fn nat_rust_cancel_require(
 }
 
 #[no_mangle]
-unsafe extern "C" fn nat_rust_visit_loaded_files(
+pub(crate) unsafe extern "C" fn nat_rust_visit_loaded_files(
     table: *const LoadedFiles, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
@@ -91,7 +91,7 @@ unsafe extern "C" fn nat_rust_visit_loaded_files(
 }
 
 #[no_mangle]
-unsafe extern "C" fn nat_rust_drop_loaded_files(table: *mut LoadedFiles) {
+pub(crate) unsafe extern "C" fn nat_rust_drop_loaded_files(table: *mut LoadedFiles) {
     if !table.is_null() {
         unsafe {
             table.drop_in_place();

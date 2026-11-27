@@ -8,7 +8,7 @@ use crate::{
 use core::ffi::c_void;
 use core::ptr::null_mut;
 
-mod loaded_files;
+pub(crate) mod loaded_files;
 
 // GlobalEnv owns the table and holds the collector lock across access.
 // Aliases share one info cell owned by the Ruby heap.
@@ -215,4 +215,42 @@ pub(crate) fn global_env_data() -> *mut GlobalEnvData {
 
 pub(crate) fn set_rescued(rescued: bool) {
     unsafe { (*global_env_data()).rescued = rescued };
+}
+
+/// Traces the GlobalEnv cell: once caches, globals, loaded files, literal
+/// strings, the builtin classes, and the main object and environment.
+///
+/// # Safety
+///
+/// `cell` must be the live GlobalEnv cell and the outcome slots writable.
+pub(crate) unsafe fn trace_global_env(cell: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let data = unsafe { &*cell.cast::<u8>().wrapping_add(GLOBAL_ENV_DATA_OFFSET).cast::<GlobalEnvData>() };
+    let outcome = (|| {
+        let mut detail = 0;
+        crate::read_outcome(unsafe { crate::once_cache::nat_rust_trace_once_roots(visitor, native_exception, &mut detail) }, detail)?;
+        crate::read_outcome(unsafe { nat_rust_visit_globals(data.global_variables.cast(), visitor, native_exception, &mut detail) }, detail)?;
+        crate::read_outcome(unsafe { loaded_files::nat_rust_visit_loaded_files(data.files.cast(), visitor, native_exception, &mut detail) }, detail)?;
+        crate::read_outcome(unsafe { crate::string_object::nat_rust_trace_literal_strings(visitor, native_exception, &mut detail) }, detail)?;
+        let mut index = 0;
+        while let Some(&class) = data.classes.get(index) {
+            crate::read_outcome(unsafe { crate::nat_rust_visit_cell(visitor, class, native_exception, &mut detail) }, detail)?;
+            index = index.wrapping_add(1);
+        }
+        crate::read_outcome(unsafe { crate::nat_rust_visit_cell(visitor, data.main_obj, native_exception, &mut detail) }, detail)?;
+        crate::read_outcome(unsafe { crate::nat_rust_visit_cell(visitor, data.main_env, native_exception, &mut detail) }, detail)
+    })();
+    unsafe { crate::write_outcome(outcome, payload) }
+}
+
+/// Releases the GlobalEnv cell's global variable and loaded file tables.
+///
+/// # Safety
+///
+/// `cell` must be the GlobalEnv cell being destroyed.
+pub(crate) unsafe fn drop_global_env(cell: *mut c_void) {
+    let data = cell.cast::<u8>().wrapping_add(GLOBAL_ENV_DATA_OFFSET).cast::<GlobalEnvData>();
+    unsafe {
+        nat_rust_drop_globals((*data).global_variables.cast());
+        loaded_files::nat_rust_drop_loaded_files((*data).files.cast());
+    }
 }

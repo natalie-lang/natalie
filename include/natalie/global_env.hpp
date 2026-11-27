@@ -56,8 +56,6 @@ public:
         MethodVisibility top_level_method_visibility;
     };
 
-    ~GlobalEnv();
-
     ClassObject *Array() { return data()->Array; }
     void set_Array(ClassObject *Array) { data()->Array = Array; }
 
@@ -136,8 +134,6 @@ public:
     void increment_method_cache_version() { data()->method_cache_version++; }
 
     friend class SymbolObject;
-
-    void visit_children(Visitor &visitor) const;
 
     TM::String dbg_inspect(int indent = 0) const {
         return TM::String::format("<GlobalEnv {h}>", this);

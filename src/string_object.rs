@@ -81,7 +81,7 @@ unsafe extern "C" fn nat_rust_load_string_literal(
 }
 
 #[no_mangle]
-unsafe extern "C" fn nat_rust_trace_literal_strings(
+pub(crate) unsafe extern "C" fn nat_rust_trace_literal_strings(
     visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     let outcome = (|| {

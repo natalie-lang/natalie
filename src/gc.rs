@@ -1154,6 +1154,7 @@ const BACKTRACE_CELL: u8 = 1;
 const BLOCK_CELL: u8 = 2;
 const CONSTANT_CELL: u8 = 3;
 const ENV_CELL: u8 = 4;
+const GLOBAL_ENV_CELL: u8 = 5;
 const GLOBAL_VARIABLE_INFO_CELL: u8 = 6;
 const HASH_KEY_CELL: u8 = 7;
 const LEXICAL_SCOPE_CELL: u8 = 8;
@@ -1178,6 +1179,7 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_rust_cell(
         BACKTRACE_CELL => crate::Status::Ok,
         BLOCK_CELL => unsafe { crate::block::nat_rust_trace_block_references(data.cast(), visitor, native_exception, payload) },
         CONSTANT_CELL => unsafe { crate::constant::nat_rust_trace_constant(data.cast(), visitor, native_exception, payload) },
+        GLOBAL_ENV_CELL => unsafe { crate::global_env::trace_global_env(cell, visitor, native_exception, payload) },
         GLOBAL_VARIABLE_INFO_CELL => unsafe { crate::global_variable_info::nat_rust_visit_global_data(data.cast(), visitor, native_exception, payload) },
         HASH_KEY_CELL => unsafe { crate::hash_object::nat_rust_hash_trace_entry(data.cast(), visitor, native_exception, payload) },
         LEXICAL_SCOPE_CELL => unsafe { crate::lexical_scope::nat_rust_trace_lexical_scope(data.cast(), visitor, native_exception, payload) },
@@ -1206,6 +1208,7 @@ pub(crate) unsafe extern "C" fn nat_rust_drop_rust_cell(cell: *mut c_void) -> bo
         BLOCK_CELL => unsafe { crate::block::nat_rust_drop_block_references(data.cast()) },
         CONSTANT_CELL => unsafe { crate::constant::nat_rust_drop_constant(data.cast()) },
         ENV_CELL | GLOBAL_VARIABLE_INFO_CELL | HASH_KEY_CELL => {}
+        GLOBAL_ENV_CELL => unsafe { crate::global_env::drop_global_env(cell) },
         LEXICAL_SCOPE_CELL => unsafe { crate::lexical_scope::nat_rust_drop_lexical_scope(data.cast()) },
         LOCAL_VARIABLES_CELL => unsafe { crate::array_storage::nat_rust_array_storage_drop(data.cast()) },
         METHOD_CELL => unsafe { crate::method::drop_method_cell(cell) },

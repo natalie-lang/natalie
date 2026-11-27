@@ -13,14 +13,9 @@ extern "C" GlobalVariableInfo *nat_rust_global_info(const GlobalVariables *, Sym
 extern "C" Status nat_rust_read_global(const GlobalVariables *, Env *, SymbolObject *, bool, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Status nat_rust_write_global(GlobalVariables **, Env *, SymbolObject *, uint64_t, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Status nat_rust_alias_global(GlobalVariables **, Env *, SymbolObject *, SymbolObject *, std::exception_ptr *, uint64_t *) noexcept;
-extern "C" Status nat_rust_visit_globals(const GlobalVariables *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
-extern "C" void nat_rust_drop_globals(GlobalVariables *) noexcept;
 extern "C" Status nat_rust_begin_require(LoadedFiles **, Env *, SymbolObject *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Status nat_rust_cancel_require(LoadedFiles *, Env *, SymbolObject *, std::exception_ptr *, uint64_t *) noexcept;
-extern "C" Status nat_rust_visit_loaded_files(const LoadedFiles *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
-extern "C" void nat_rust_drop_loaded_files(LoadedFiles *) noexcept;
 extern "C" void nat_rust_register_literal_strings(StringObject **, size_t) noexcept;
-extern "C" Status nat_rust_trace_literal_strings(Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Status nat_rust_create_global_info(SymbolObject *name, uint64_t value, bool present, bool readonly, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
@@ -30,11 +25,6 @@ extern "C" Status nat_rust_create_global_info(SymbolObject *name, uint64_t value
         return reinterpret_cast<uint64_t>(new GlobalVariableInfo { name, initial, readonly });
     },
         native_exception, payload);
-}
-
-GlobalEnv::~GlobalEnv() {
-    nat_rust_drop_globals(data()->global_variables);
-    nat_rust_drop_loaded_files(data()->files);
 }
 
 bool GlobalEnv::begin_require(Env *env, SymbolObject *name) {
@@ -125,36 +115,6 @@ bool GlobalEnv::show_deprecation_warnings(Env *env) {
 void GlobalEnv::set_interned_strings(StringObject **interned_strings, size_t count) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     nat_rust_register_literal_strings(interned_strings, count);
-}
-
-void GlobalEnv::visit_children(Visitor &visitor) const {
-    Rust::visit_once_roots(visitor);
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_visit_globals(data()->global_variables, &visitor, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    status = nat_rust_visit_loaded_files(data()->files, &visitor, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    status = nat_rust_trace_literal_strings(&visitor, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    visitor.visit(data()->Array);
-    visitor.visit(data()->BasicObject);
-    visitor.visit(data()->Binding);
-    visitor.visit(data()->Class);
-    visitor.visit(data()->Complex);
-    visitor.visit(data()->Float);
-    visitor.visit(data()->Hash);
-    visitor.visit(data()->Integer);
-    visitor.visit(data()->Module);
-    visitor.visit(data()->Object);
-    visitor.visit(data()->Random);
-    visitor.visit(data()->Rational);
-    visitor.visit(data()->Regexp);
-    visitor.visit(data()->String);
-    visitor.visit(data()->Symbol);
-    visitor.visit(data()->Time);
-    visitor.visit(data()->main_obj);
-    visitor.visit(data()->main_env);
 }
 
 }

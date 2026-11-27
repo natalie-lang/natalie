@@ -6,7 +6,6 @@ namespace Natalie::Rust {
 
 extern "C" OnceCache *nat_rust_try_enter_once_locked(OnceCache **, const void *, uint64_t *, bool *) noexcept;
 extern "C" void nat_rust_finish_once_locked(OnceCache *, uint64_t, bool) noexcept;
-extern "C" Status nat_rust_trace_once_roots(Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Status nat_rust_acquire_once(Env *env, OnceCache **slot, OnceCache **acquired, bool *present, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return capture_status([&] {
@@ -34,13 +33,6 @@ extern "C" Status nat_rust_acquire_once(Env *env, OnceCache **slot, OnceCache **
 extern "C" void nat_rust_release_once(OnceCache *cache, uint64_t value, bool present) noexcept {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     nat_rust_finish_once_locked(cache, value, present);
-}
-
-void visit_once_roots(Cell::Visitor &visitor) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_trace_once_roots(&visitor, &native_exception, &payload);
-    unwrap(status, payload, native_exception);
 }
 
 }
