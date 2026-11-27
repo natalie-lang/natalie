@@ -10,8 +10,6 @@ pub(crate) struct ThreadGroupState {
 }
 
 extern "C" {
-    fn nat_rust_thread_group_of(thread: Value) -> Value;
-    fn nat_rust_thread_set_group(thread: Value, group: Value);
 }
 
 fn state(group: Value) -> *mut ThreadGroupState {
@@ -136,4 +134,13 @@ unsafe extern "C" fn nat_rust_thread_group_add_default(env: *mut c_void, thread:
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
     let threads = unsafe { (*state(Value::from_bits(object as u64))).threads };
     unsafe { crate::nat_rust_visit_value(visitor, threads, native_exception, payload) }
+}
+
+unsafe fn nat_rust_thread_group_of(thread: Value) -> Value {
+    let group = unsafe { (*crate::thread_object::thread_data(thread)).group };
+    if group.is_null() { Value::NIL } else { Value::from_bits(group as u64) }
+}
+
+unsafe fn nat_rust_thread_set_group(thread: Value, group: Value) {
+    unsafe { (*crate::thread_object::thread_data(thread)).group = group.to_bits() as *mut c_void };
 }

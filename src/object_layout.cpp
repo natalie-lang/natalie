@@ -21,6 +21,8 @@ struct ObjectLayout {
     static_assert(sizeof(Object) + offsetof(FiberObject::Data, attributes) == 80);
     static_assert(sizeof(Object) + offsetof(FiberObject::Data, previous_fiber) == 208 && sizeof(FiberObject::Data) == 232);
     static_assert(sizeof(Object) + offsetof(ThreadObject::Data, terminal_exception) == 80 && sizeof(std::atomic<ExceptionObject *>) == 8);
+    static_assert(offsetof(ThreadObject::Data, group) == 96 && offsetof(ThreadObject::Data, sleeping) == 180 && offsetof(ThreadObject::Data, fiber_scheduler) == 208);
+    static_assert(static_cast<int>(ThreadObject::Status::Created) == 0 && static_cast<int>(ThreadObject::Status::Active) == 1 && static_cast<int>(ThreadObject::Status::Aborting) == 2);
     static_assert(sizeof(Env) == 144 && offsetof(Env, m_references) == 8 && offsetof(Env, m_file) == 120);
     static_assert(offsetof(Env, m_line) == 128 && offsetof(Env, m_code_location_transparent) == 136);
     static_assert(static_cast<int>(CellKind::Env) == 4 && offsetof(Cell, m_kind) == 0);

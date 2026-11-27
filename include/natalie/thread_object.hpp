@@ -90,9 +90,6 @@ public:
         pthread_t native_thread_handle {};
         bool thread_started { false };
         bool detached { false };
-#ifdef __APPLE__
-        thread_t mach_thread_port { MACH_PORT_NULL };
-#endif
         Value value { Value::nil() };
         bool has_value { false };
         FiberObject *main_fiber { nullptr };
@@ -113,6 +110,11 @@ public:
         ArrayStorage mutexes { 0 };
 
         Value fiber_scheduler { Value::nil() };
+
+        // Platform-sized fields come last, after what Rust reads.
+#ifdef __APPLE__
+        thread_t mach_thread_port { MACH_PORT_NULL };
+#endif
 
         pthread_mutex_t interrupt_mutex = PTHREAD_MUTEX_INITIALIZER;
         pthread_mutex_t sleep_mutex = PTHREAD_MUTEX_INITIALIZER;

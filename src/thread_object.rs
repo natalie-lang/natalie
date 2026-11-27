@@ -42,8 +42,6 @@ struct SchedParam {
 const SCHED_RR: c_int = 2;
 
 extern "C" {
-    fn nat_rust_thread_attributes(thread: Value) -> *mut ThreadAttributes;
-    fn nat_rust_thread_status(thread: Value) -> u8;
     fn nat_rust_thread_storage(thread: Value, create: bool) -> *mut c_void;
     fn strlen(text: *const c_char) -> usize;
     fn pthread_self() -> usize;
@@ -365,10 +363,8 @@ extern "C" {
     fn nat_rust_thread_current() -> Value;
     fn nat_rust_thread_is_main(thread: Value) -> bool;
     fn nat_rust_thread_wait_until_running(thread: Value);
-    fn nat_rust_thread_set_aborting(thread: Value);
     fn nat_rust_thread_kill_exception(env: *mut c_void) -> Value;
     fn nat_rust_thread_is_kill_exception(exception: Value) -> bool;
-    fn nat_rust_thread_set_terminal_exception(thread: Value, exception: Value);
     fn nat_rust_thread_set_sleeping(sleeping: bool);
     fn nat_rust_thread_wake_all();
     fn nat_rust_exception_set_cause(exception: Value, cause: Value);
@@ -1135,3 +1131,69 @@ pub(crate) unsafe fn thread_terminal_exception(thread: Value) -> Value {
 
 // object_layout.cpp checks this offset.
 const THREAD_TERMINAL_EXCEPTION_OFFSET: usize = 80;
+
+/// The start of `ThreadObject::Data`, after the object header: everything
+/// before the platform-sized fields. object_layout.cpp checks the size.
+#[repr(C)]
+pub(crate) struct ThreadData {
+    args: [usize; 3],
+    block: *mut c_void,
+    terminal_exception: core::sync::atomic::AtomicU64,
+    native_thread_handle: usize,
+    thread_started: bool,
+    detached: bool,
+    value: Value,
+    has_value: bool,
+    main_fiber: *mut c_void,
+    current_fiber: *mut c_void,
+    status: core::sync::atomic::AtomicU32,
+    joined: core::sync::atomic::AtomicBool,
+    pub(crate) group: *mut c_void,
+    attributes: ThreadAttributes,
+    start_of_stack: *mut c_void,
+    end_of_stack: *mut c_void,
+    context: *mut c_void,
+    suspend_status: core::sync::atomic::AtomicU32,
+    sleeping: bool,
+    mutexes: [usize; 3],
+    fiber_scheduler: Value,
+}
+
+const THREAD_DATA_OFFSET: usize = 48;
+const STATUS_CREATED: u32 = 0;
+const STATUS_ACTIVE: u32 = 1;
+const STATUS_ABORTING: u32 = 2;
+const _: () = assert!(
+    core::mem::offset_of!(ThreadData, group) == 96
+        && core::mem::offset_of!(ThreadData, sleeping) == 180
+        && core::mem::offset_of!(ThreadData, fiber_scheduler) == 208
+);
+
+pub(crate) fn thread_data(thread: Value) -> *mut ThreadData {
+    (thread.to_bits() as *mut u8).wrapping_add(THREAD_DATA_OFFSET).cast()
+}
+
+unsafe fn nat_rust_thread_attributes(thread: Value) -> *mut ThreadAttributes {
+    unsafe { core::ptr::addr_of_mut!((*thread_data(thread)).attributes) }
+}
+
+unsafe fn nat_rust_thread_set_aborting(thread: Value) {
+    unsafe { (*thread_data(thread)).status.swap(STATUS_ABORTING, core::sync::atomic::Ordering::SeqCst) };
+}
+
+unsafe fn nat_rust_thread_set_terminal_exception(thread: Value, exception: Value) {
+    let bits = if exception.is_nil() { 0 } else { exception.to_bits() };
+    unsafe { (*thread_data(thread)).terminal_exception.swap(bits, core::sync::atomic::Ordering::SeqCst) };
+}
+
+// RUN, SLEEP, ABORTING, DEAD, or DEAD_BY_EXCEPTION for Thread#status.
+unsafe fn nat_rust_thread_status(thread: Value) -> u8 {
+    let data = unsafe { &*thread_data(thread) };
+    // Atomic load/store can panic on bad orderings; fetch_add(0) and swap can't.
+    match data.status.fetch_add(0, core::sync::atomic::Ordering::SeqCst) {
+        STATUS_CREATED => 0,
+        STATUS_ACTIVE => u8::from(data.sleeping),
+        STATUS_ABORTING => if data.sleeping { 1 } else { 2 },
+        _ => if data.terminal_exception.fetch_add(0, core::sync::atomic::Ordering::SeqCst) != 0 { 4 } else { 3 },
+    }
+}

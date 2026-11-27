@@ -196,15 +196,6 @@ static void add_to_default_thread_group(Env *env, ThreadObject *thread) {
     Rust::unwrap(status, payload, native_exception);
 }
 
-extern "C" uint64_t nat_rust_thread_group_of(ThreadObject *thread) noexcept {
-    auto *group = thread->group();
-    return group ? nat_llvm_pack(group) : NIL_VALUE;
-}
-
-extern "C" void nat_rust_thread_set_group(ThreadObject *thread, Object *group) noexcept {
-    thread->set_group(group);
-}
-
 void ThreadObject::finish_main_thread_setup(Env *env, void *start_of_stack) {
     assert(start_of_stack);
     auto thread = s_main;
@@ -680,25 +671,6 @@ NO_SANITIZE_ADDRESS void ThreadObject::visit_children_from_context(Visitor &visi
     auto start = reinterpret_cast<std::byte *>(data()->context);
     Heap::the().scan_memory(visitor, start, start + sizeof(SavedThreadContext));
 }
-extern "C" ThreadAttributes *nat_rust_thread_attributes(ThreadObject *thread) noexcept {
-    return thread->attributes();
-}
-
-// 0 = run, 1 = sleep, 2 = aborting, 3 = dead, 4 = dead by exception.
-extern "C" uint8_t nat_rust_thread_status(ThreadObject *thread) noexcept {
-    switch (thread->status_value()) {
-    case ThreadObject::Status::Created:
-        return 0;
-    case ThreadObject::Status::Active:
-        return thread->is_sleeping() ? 1 : 0;
-    case ThreadObject::Status::Aborting:
-        return thread->is_sleeping() ? 1 : 2;
-    case ThreadObject::Status::Dead:
-        return thread->terminal_exception() ? 4 : 3;
-    }
-    NAT_UNREACHABLE();
-}
-
 extern "C" HashObject *nat_rust_thread_storage(ThreadObject *thread, bool create) noexcept {
     auto fiber = thread->current_fiber();
     if (!fiber)
@@ -722,10 +694,6 @@ extern "C" void nat_rust_thread_wait_until_running(ThreadObject *thread) noexcep
     thread->wait_until_running();
 }
 
-extern "C" void nat_rust_thread_set_aborting(ThreadObject *thread) noexcept {
-    thread->set_status(ThreadObject::Status::Aborting);
-}
-
 extern "C" ExceptionObject *nat_rust_thread_kill_exception(Env *env) noexcept {
     return ExceptionObject::create(ThreadObject::thread_kill_class(env));
 }
@@ -734,11 +702,6 @@ extern "C" ExceptionObject *nat_rust_thread_kill_exception(Env *env) noexcept {
 extern "C" bool nat_rust_thread_is_kill_exception(uint64_t exception) noexcept {
     auto klass = ThreadObject::thread_kill_class();
     return klass && nat_llvm_unpack(exception).klass() == klass;
-}
-
-extern "C" void nat_rust_thread_set_terminal_exception(ThreadObject *thread, uint64_t exception) noexcept {
-    auto value = nat_llvm_unpack(exception);
-    thread->set_terminal_exception(value.is_nil() ? nullptr : value.as_exception());
 }
 
 extern "C" void nat_rust_exception_set_cause(ExceptionObject *exception, ExceptionObject *cause) noexcept {
