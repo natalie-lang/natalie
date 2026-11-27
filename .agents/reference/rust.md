@@ -154,9 +154,11 @@ subsystems move.
 
    `Method` cells are handles too: `nat_rust_allocate_method` (src/method.rs)
    allocates a zeroed `MethodData` after the cell header (offset 8, mirrored
-   as `Method::Data`), and `Method::create`/`from_other` fill it in. The name
-   and file are `StringBuffer`s (`file()` is null when there's none), and
-   `~Method` frees them through Rust. `Method::call` stays in C++ until Env
+   as `Method::Data`), and `method_from_function`, `method_from_block`, and
+   `method_from_other` in src/method.rs fill it in for native methods,
+   `define_method` with a block, and copies. The name and file are
+   `StringBuffer`s (`file()` is null when there's none), released by
+   `nat_rust_drop_rust_cell`. `Method::call` stays in C++ until Env
    and Args move, since it builds a stack Env and calls C++ fn pointers.
    `Block` works the same way (`nat_rust_allocate_block`, `BlockData`,
    `Block::Data`); `BlockReferences` stays first, at offset 8. Mirrored C++
