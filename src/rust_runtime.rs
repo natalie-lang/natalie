@@ -365,8 +365,11 @@ pub(crate) fn send_frame(
     }
 }
 
+// Raises FrozenError for a frozen value. Mutating a chilled String instead
+// warns that it will be frozen and unchills it.
 pub(crate) fn assert_not_frozen(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<()> {
-    if unsafe { object::nat_rust_value_is_frozen(value) } {
+    let chilled = unsafe { object::is_string(value) && crate::string_object::string_is_chilled(value.to_bits() as *const c_void) };
+    if chilled || unsafe { object::nat_rust_value_is_frozen(value) } {
         let mut detail = 0;
         let status = unsafe { nat_rust_assert_not_frozen(env, value, native_exception, &mut detail) };
         read_outcome(status, detail)?;
