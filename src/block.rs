@@ -286,3 +286,15 @@ pub(crate) unsafe fn nat_rust_block_make_lambda(block: *mut c_void) {
     const LAMBDA: u8 = 1;
     unsafe { (*block_data(block)).block_type = LAMBDA };
 }
+
+/// A block's closure environment, receiver, arity, and whether it has
+/// lambda semantics.
+///
+/// # Safety
+///
+/// `block` must be a live Block cell.
+pub(crate) unsafe fn block_summary(block: *const c_void) -> (*mut c_void, Value, i32, bool) {
+    let references = block_data(block).cast::<BlockReferences>();
+    let data = unsafe { &*block_data(block) };
+    unsafe { ((*references).env, (*references).receiver, data.arity, data.block_type != 0) }
+}

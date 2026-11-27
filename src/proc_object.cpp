@@ -61,23 +61,4 @@ extern "C" Rust::Status nat_rust_proc_wrap_ruby2_keywords(Env *env, uint64_t pro
         native_exception, payload);
 }
 
-struct BlockParts {
-    const char *file;
-    size_t line;
-    uint64_t self;
-    int32_t arity;
-    bool lambda;
-};
-
-extern "C" void nat_rust_block_parts(Block *block, BlockParts *parts) noexcept {
-    auto *env = block->env();
-    *parts = {
-        env ? env->file() : nullptr,
-        env ? env->line() : 0,
-        nat_llvm_pack(block->self()),
-        static_cast<int32_t>(block->arity()),
-        block->is_lambda(),
-    };
-}
-
 }

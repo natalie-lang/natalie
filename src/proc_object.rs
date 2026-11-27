@@ -178,7 +178,6 @@ struct BlockParts {
 }
 
 extern "C" {
-    fn nat_rust_block_parts(block: *mut c_void, parts: *mut BlockParts);
     fn nat_rust_module_inspect_string(module: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn strlen(text: *const core::ffi::c_char) -> usize;
 }
@@ -198,7 +197,7 @@ fn parts(proc: Value) -> ProcParts {
     parts.break_point = data.break_point;
     if !data.block.is_null() {
         let mut block = BlockParts { file: core::ptr::null(), line: 0, self_value: Value::NIL, arity: 0, lambda: false };
-        unsafe { nat_rust_block_parts(data.block, &mut block) };
+        unsafe { block_parts(data.block, &mut block) };
         parts.file = block.file;
         parts.line = block.line;
         parts.self_value = block.self_value;
@@ -312,3 +311,9 @@ crate::rust_method::rust_method!(nat_rust_proc_ruby2_keywords, |env, proc, _, _,
     }
     outcome(|p| unsafe { nat_rust_proc_wrap_ruby2_keywords(env, proc, ne, p) })
 });
+
+unsafe fn block_parts(block: *mut c_void, parts: *mut BlockParts) {
+    let (env, self_value, arity, lambda) = unsafe { crate::block::block_summary(block) };
+    let (file, line) = if env.is_null() { (core::ptr::null(), 0) } else { unsafe { crate::env::env_file_line(env) } };
+    unsafe { parts.write(BlockParts { file, line, self_value, arity, lambda }) };
+}
