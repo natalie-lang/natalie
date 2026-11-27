@@ -165,6 +165,10 @@ subsystems move.
    for IClasses. `ModuleObject::create`/`ClassObject::create` fill it in, and
    `~ModuleObject` and the `visit_children` methods still run through
    cell_dispatch.cpp.
+   Don't read `ModuleData`'s tables straight from Rust yet: for an IClass,
+   `constants_table()`, `methods_table()`, and `class_vars_table()` return
+   the wrapped module's tables, and `definition_defaults()` prefers the
+   active `module_eval` scope's defaults over the module's own.
 
    Only Fiber and Thread still have C++ fields. With the layouts in Rust,
    most remaining C++ bridges for these families can move: Rust reads the
