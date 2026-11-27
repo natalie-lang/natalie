@@ -83,10 +83,6 @@ extern "C" Rust::Status nat_rust_kernel_output(Env *, KernelOutput, const Args *
 
 extern "C" Rust::Status nat_rust_kernel_raise(Env *, Args *, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_raise_errno_code(Env *env, int code, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status { env->raise_errno(code); }, native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_kernel_throw(Env *, uint64_t tag, uint64_t value, std::exception_ptr *, uint64_t *) noexcept;
 
 // Keep these tags in sync with KernelObjectOperation in kernel_module.rs.

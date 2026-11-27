@@ -170,16 +170,18 @@ ExceptionObject *Env::prepare_local_jump_error(Value exit_value, LocalJumpErrorT
     return exception;
 }
 
+extern "C" Rust::Status nat_rust_raise_errno_code(Env *, int, std::exception_ptr *, uint64_t *) noexcept;
+
 void Env::raise_errno() {
-    auto SystemCallError = find_top_level_const(this, "SystemCallError"_s);
-    ExceptionObject *error = SystemCallError.send(this, "exception"_s, { Value::integer(errno) }).as_exception();
-    raise_exception(error);
+    raise_errno(errno);
 }
 
 void Env::raise_errno(int err) {
-    auto SystemCallError = find_top_level_const(this, "SystemCallError"_s);
-    ExceptionObject *error = SystemCallError.send(this, "exception"_s, { Value::integer(err) }).as_exception();
-    raise_exception(error);
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_raise_errno_code(this, err, &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
+    TM_UNREACHABLE();
 }
 
 void Env::raise_errno(StringObject *detail) {

@@ -133,3 +133,32 @@ pub(crate) fn deprecation_warn(env: *mut c_void, parts: &[Part], native_exceptio
     }
     Ok(())
 }
+
+// Raises SystemCallError.exception(code), which picks the Errno subclass.
+fn raise_errno_code<T>(env: *mut c_void, code: core::ffi::c_int, native_exception: *mut c_void) -> RubyResult<T> {
+    let class = crate::top_level_constant(env, c"SystemCallError", native_exception)?;
+    let error = send_with_arguments(env, class, c"exception", &[Value::from_fixnum(i64::from(code))], native_exception)?;
+    unsafe { crate::env::raise_prepared(env, error.to_bits(), native_exception) }?;
+    Err(crate::RubyExit::Exception(error.to_bits()))
+}
+
+/// Raises the SystemCallError for `code`.
+///
+/// # Safety
+///
+/// `env` is a live frame and the outcome slots are writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_raise_errno_code(env: *mut c_void, code: core::ffi::c_int, native_exception: *mut c_void, payload: *mut u64) -> crate::Status {
+    unsafe { crate::write_outcome(raise_errno_code::<u64>(env, code, native_exception), payload) }
+}
+
+/// Raises the SystemCallError for the current errno.
+///
+/// # Safety
+///
+/// `env` is a live frame and the outcome slots are writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_env_errno(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> crate::Status {
+    let code = crate::ext::last_errno();
+    unsafe { nat_rust_raise_errno_code(env, code, native_exception, payload) }
+}

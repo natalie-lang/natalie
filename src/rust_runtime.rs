@@ -701,8 +701,6 @@ pub mod ext {
     extern "C" {
         fn nat_rust_undump_utf8_encoding() -> *mut c_void;
         fn strlen(text: *const c_char) -> usize;
-        fn nat_rust_env_errno(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
-        fn nat_rust_raise_errno_code(env: *mut c_void, code: core::ffi::c_int, native_exception: *mut c_void, payload: *mut u64) -> Status;
         #[cfg_attr(target_os = "macos", link_name = "__error")]
         #[cfg_attr(not(target_os = "macos"), link_name = "__errno_location")]
         fn errno_location() -> *mut core::ffi::c_int;
@@ -740,7 +738,7 @@ pub mod ext {
     /// Raises the SystemCallError for the current `errno`.
     pub fn raise_errno<T>(env: *mut c_void, native_exception: *mut c_void) -> RubyResult<T> {
         let mut detail = 0;
-        let status = unsafe { nat_rust_env_errno(env, native_exception, &mut detail) };
+        let status = unsafe { crate::errors::nat_rust_env_errno(env, native_exception, &mut detail) };
         read_value_outcome(status, detail)?;
         integer_error(env, c"SystemCallError", c"unknown error", native_exception)
     }
@@ -753,7 +751,7 @@ pub mod ext {
     /// Raises the SystemCallError for an errno value.
     pub fn raise_errno_code<T>(env: *mut c_void, code: core::ffi::c_int, native_exception: *mut c_void) -> RubyResult<T> {
         let mut detail = 0;
-        let status = unsafe { nat_rust_raise_errno_code(env, code, native_exception, &mut detail) };
+        let status = unsafe { crate::errors::nat_rust_raise_errno_code(env, code, native_exception, &mut detail) };
         read_value_outcome(status, detail)?;
         integer_error(env, c"SystemCallError", c"unknown error", native_exception)
     }
