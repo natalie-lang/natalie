@@ -130,15 +130,6 @@ bool KernelModule::is_a(Env *env, Value self, Value module) {
 extern "C" Rust::Status nat_rust_kernel_loop(Env *, uint64_t receiver, Block *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_kernel_tap(Env *, uint64_t receiver, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_take_send_name(Env *env, Args *args, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        args->ensure_argc_at_least(env, 1);
-        auto *name = args->shift(env, true).to_symbol(env, Value::Conversion::Strict);
-        return reinterpret_cast<uintptr_t>(name);
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_dynamic_send(Env *, uint64_t receiver, Args *, Block *, bool public_only, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_respond_to(Env *, uint64_t receiver, uint64_t name, bool include_all, std::exception_ptr *, uint64_t *) noexcept;

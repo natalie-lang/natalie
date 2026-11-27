@@ -541,7 +541,7 @@ pub(crate) unsafe extern "C" fn nat_rust_check_argc(
 }
 
 extern "C" {
-    fn nat_rust_current_arg_stack() -> *mut crate::array_storage::ArrayStorage;
+    pub(crate) fn nat_rust_current_arg_stack() -> *mut crate::array_storage::ArrayStorage;
 }
 
 unsafe fn nat_rust_block_argument_at(index: usize) -> Value {

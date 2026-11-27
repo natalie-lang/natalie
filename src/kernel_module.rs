@@ -25,12 +25,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_take_send_name(
-        env: *mut c_void,
-        args: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
 }
 
 /// # Safety
@@ -1729,6 +1723,31 @@ pub(crate) unsafe extern "C" fn nat_rust_create_exception_for_raise(env: *mut c_
             crate::exception_object::nat_rust_exception_for_raise(env, args, count, keywords, cause, has_cause, current, native_exception, &mut detail)
         };
         read_outcome(status, detail)
+    })();
+    unsafe { crate::write_outcome(outcome, payload) }
+}
+
+// Shifts send's method name off the arguments, as a Symbol.
+unsafe fn nat_rust_take_send_name(env: *mut c_void, args: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::args::{nat_rust_remove_keyword_arg, nat_rust_take_arg, ArgTake, ArgsCursor};
+    let outcome = (|| {
+        let mut start = 0;
+        let mut has_keywords = false;
+        let count = unsafe { crate::args::nat_rust_argument_window(args, &mut start, &mut has_keywords) };
+        let mut detail = 0;
+        let status = unsafe { crate::args::nat_rust_check_argc(env, count, 1, usize::MAX, core::ptr::null(), 0, native_exception, &mut detail) };
+        read_outcome(status, detail)?;
+        let cursor = unsafe { &mut *args.cast::<ArgsCursor>() };
+        let mut index = 0;
+        let first = match unsafe { nat_rust_take_arg(cursor, true, true, &mut index) } {
+            ArgTake::Keyword => {
+                let hash = unsafe { crate::args::nat_rust_argument_value(args, count.wrapping_sub(1)) };
+                unsafe { nat_rust_remove_keyword_arg(cursor) };
+                hash
+            }
+            _ => unsafe { (*crate::args::nat_rust_current_arg_stack()).get(index).unwrap_or(Value::NIL) },
+        };
+        crate::module_object::symbol_argument(env, first, native_exception).map(|symbol| symbol.to_bits())
     })();
     unsafe { crate::write_outcome(outcome, payload) }
 }
