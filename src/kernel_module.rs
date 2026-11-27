@@ -310,9 +310,6 @@ enum ComplexConversionError {
     InvalidConversion,
 }
 
-extern "C" {
-}
-
 fn complex_conversion_error(
     env: *mut c_void, error: ComplexConversionError, input: Value, converted: Value, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
@@ -492,9 +489,6 @@ enum RationalConversionError {
     InvalidConversion,
 }
 
-extern "C" {
-}
-
 fn rational_conversion_error(
     env: *mut c_void, error: RationalConversionError, input: Value, converted: Value,
     raise: bool, native_exception: *mut c_void,
@@ -619,9 +613,6 @@ unsafe extern "C" fn nat_rust_kernel_rational(
 ) -> Status {
     let denominator = has_denominator.then_some(denominator);
     unsafe { write_value_outcome(kernel_rational(env, numerator, denominator, raise, native_exception), payload) }
-}
-
-extern "C" {
 }
 
 pub(crate) fn kernel_float(
@@ -1059,9 +1050,6 @@ unsafe fn kernel_extend(env: *mut c_void, receiver: Value, args: *const c_void, 
     Ok(receiver)
 }
 
-extern "C" {
-}
-
 fn kernel_initialize_copy(env: *mut c_void, receiver: Value, source: Value, native_exception: *mut c_void) -> RubyResult<Value> {
     if receiver.to_bits() == source.to_bits() {
         return Ok(receiver);
@@ -1441,8 +1429,6 @@ crate::rust_method::rust_method!(nat_rust_kernel_is_a, |env, object, args, _, _,
 });
 crate::rust_method::rust_method!(nat_rust_kernel_inspect, |env, object, _, _, _, ne| default_inspect(env, object, ne));
 crate::rust_method::rust_method!(nat_rust_kernel_hash, |env, object, _, _, _, ne| {
-    extern "C" {
-    }
     use crate::object::{nat_rust_value_type, INTEGER, STRING, SYMBOL};
     let text = match unsafe { nat_rust_value_type(object) } {
         INTEGER | SYMBOL => crate::send_with_arguments(env, object, c"to_s", &[], ne)?,
@@ -1529,8 +1515,7 @@ crate::rust_method::rust_method!(nat_rust_kernel_public_methods, |env, object, a
 crate::rust_method::rust_method!(nat_rust_kernel_singleton_methods, |_, object, args, _, _, ne| {
     extern "C" {
         fn nat_rust_methods_table(module: *mut c_void) -> *const c_void;
-        fn nat_rust_class_is_singleton(module: *mut c_void) -> bool;
-    }
+        }
     let recur = if args.len() > 0 { args.get(0).is_truthy() } else { true };
     let (result_handle, result) = crate::array_object::ArrayHandle::create(0, ne)?;
     let Some(singleton) = crate::object::existing_singleton_class(object) else { return Ok(result) };
@@ -1569,7 +1554,7 @@ crate::rust_method::rust_method!(nat_rust_kernel_singleton_methods, |_, object, 
             break;
         }
         unsafe { crate::module_object::nat_rust_read_ancestor_links(next, &mut is_iclass, &mut is_hollow) };
-        if !(is_iclass || unsafe { nat_rust_class_is_singleton(next) }) {
+        if !(is_iclass || unsafe { crate::module_object::nat_rust_cvar_singleton_scope(next) }) {
             break;
         }
         class = next;
@@ -1578,8 +1563,6 @@ crate::rust_method::rust_method!(nat_rust_kernel_singleton_methods, |_, object, 
 });
 
 fn caller_method_name(env: *mut c_void, original: bool, ne: *mut c_void) -> RubyResult<Value> {
-    extern "C" {
-        }
     let method = unsafe { crate::env::nat_rust_env_current_method(crate::env::caller_environment(env)) };
     if method.is_null() {
         return Ok(Value::NIL);
@@ -1593,8 +1576,6 @@ fn caller_method_name(env: *mut c_void, original: bool, ne: *mut c_void) -> Ruby
 crate::rust_method::rust_method!(nat_rust_kernel_callee, |env, _, _, _, _, ne| caller_method_name(env, false, ne));
 crate::rust_method::rust_method!(nat_rust_kernel_method_name, |env, _, _, _, _, ne| caller_method_name(env, true, ne));
 crate::rust_method::rust_method!(nat_rust_kernel_global_variables, |_, _, _, _, _, ne| {
-    extern "C" {
-        }
     let _lock = crate::gc::GcLock::new();
     let mut detail = 0;
     let status = unsafe { crate::global_env::nat_rust_list_globals(nat_rust_global_variables_table().cast(), ne, &mut detail) };

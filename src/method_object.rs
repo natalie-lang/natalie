@@ -240,7 +240,6 @@ const METHOD_ORIGINAL_NAME: u8 = 1;
 const METHOD_FILE: u8 = 2;
 
 extern "C" {
-    fn nat_rust_method_body_owner(method: *mut c_void, is_class: *mut bool, is_singleton: *mut bool) -> *mut c_void;
 }
 
 fn method_text(method: *const c_void, kind: u8, ne: *mut c_void) -> crate::RubyResult<Value> {
@@ -292,7 +291,7 @@ crate::rust_method::rust_method!(nat_rust_method_object_inspect, |env, method, _
         Value::from_bits(parts.missing_name as u64)
     };
     let (mut is_class, mut is_singleton) = (false, false);
-    unsafe { nat_rust_method_body_owner(parts.method.cast_mut(), &mut is_class, &mut is_singleton) };
+    unsafe { crate::method::nat_rust_method_body_owner(parts.method.cast_mut(), &mut is_class, &mut is_singleton) };
     if is_singleton {
         let receiver = crate::send_with_arguments(env, parts.receiver, c"inspect", &[], ne)?;
         return joined(env, &[crate::format_start(c"#<Method: ", ne)?, receiver, crate::format_start(c".", ne)?, name, crate::format_start(c"(*)>", ne)?], ne);

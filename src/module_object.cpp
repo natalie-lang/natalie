@@ -136,16 +136,6 @@ ClassObject *ModuleObject::origin() const {
 }
 
 // Keep this layout in sync with MixinNode in src/module_object.rs.
-struct MixinNode {
-    ModuleObject *next;
-    ModuleObject *owner;
-    bool is_iclass;
-};
-
-extern "C" MixinNode nat_rust_read_mixin_node(ModuleObject *node) noexcept {
-    return { node->chain_super(), node->is_origin_hollow() ? nullptr : node->defined_class(), node->is_iclass() };
-}
-
 extern "C" Rust::Status nat_rust_insert_mixin_node(ModuleObject *receiver, ModuleObject *after, ModuleObject *wrapped, bool origin, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         auto *iclass = IClassObject::create(wrapped, after->chain_super(), origin ? nullptr : receiver);
@@ -475,10 +465,6 @@ ModuleObject *ModuleObject::cvar_scope_target() {
     return this;
 }
 
-extern "C" bool nat_rust_cvar_singleton_scope(ModuleObject *module) noexcept {
-    return module->type() == Object::Type::Class && static_cast<ClassObject *>(module)->is_singleton();
-}
-
 extern "C" ModuleObject *nat_rust_find_class_variable(ModuleObject *, SymbolObject *, uint64_t *) noexcept;
 extern "C" void nat_rust_set_class_variable(ModuleObject *, SymbolObject *, uint64_t) noexcept;
 extern "C" Rust::Status nat_rust_collect_class_variable_names(ModuleObject *, ModuleObject *scope, bool inherit, ArrayObject *, std::exception_ptr *, uint64_t *) noexcept;
@@ -640,11 +626,6 @@ struct TableMethod {
 };
 
 extern "C" bool nat_rust_find_method(ModuleObject *, SymbolObject *, SymbolObject *anchor_name, const Method *, bool *, Rust::MethodCache **, int version, ModuleObject **, TableMethod *) noexcept;
-
-extern "C" ModuleObject *nat_rust_read_method_ancestor(ModuleObject *module, const Rust::MethodTable **table) noexcept {
-    *table = module->is_origin_hollow() ? nullptr : module->methods_table();
-    return module->chain_super();
-}
 
 // Returns the method and sets matching_class_or_module to its defining owner.
 MethodInfo ModuleObject::find_method(Env *, SymbolObject *method_name, ModuleObject **matching_class_or_module, const Method *after_method, bool *after_method_found) {
@@ -873,13 +854,6 @@ extern "C" MethodBodyKind nat_rust_read_method_body(uint64_t bits, void **body) 
     return MethodBodyKind::Invalid;
 }
 
-extern "C" ModuleObject *nat_rust_method_body_owner(Method *method, bool *is_class, bool *is_singleton) noexcept {
-    auto *owner = method->owner();
-    *is_class = owner->type() == Object::Type::Class;
-    *is_singleton = *is_class && static_cast<ClassObject *>(owner)->is_singleton();
-    return owner;
-}
-
 extern "C" Rust::Status nat_rust_method_body_inherits(ModuleObject *receiver, ModuleObject *owner, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         return receiver->is_subclass_of(owner);
@@ -1097,10 +1071,6 @@ extern "C" bool nat_rust_module_lookup_method(ModuleObject *module, SymbolObject
     *method = info.method();
     *visibility = static_cast<uint32_t>(info.visibility());
     return true;
-}
-
-extern "C" bool nat_rust_class_is_singleton(ModuleObject *module) noexcept {
-    return module->type() == Object::Type::Class && static_cast<ClassObject *>(module)->is_singleton();
 }
 
 }

@@ -866,3 +866,18 @@ pub(crate) unsafe fn nat_rust_method_line(method: *const c_void) -> usize {
     let data = unsafe { &*method_data(method) };
     if data.has_line { data.line } else { 0 }
 }
+
+/// The method's owner, and whether it is a class and a singleton class.
+///
+/// # Safety
+///
+/// `method` must be a live Method cell.
+pub(crate) unsafe fn nat_rust_method_body_owner(method: *mut c_void, is_class: *mut bool, is_singleton: *mut bool) -> *mut c_void {
+    let owner = unsafe { (*method_references(method)).owner };
+    let class = unsafe { crate::object::nat_rust_value_type(Value::from_bits(owner as u64)) } == crate::object::CLASS;
+    unsafe {
+        is_class.write(class);
+        is_singleton.write(class && crate::module_object::nat_rust_cvar_singleton_scope(owner));
+    }
+    owner
+}

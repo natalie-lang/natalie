@@ -309,7 +309,6 @@ extern "C" {
         env: *mut c_void, module: Value, name: *mut c_void, writer: bool,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_cvar_singleton_scope(module: *mut c_void) -> bool;
     fn nat_rust_reflect_cvar_locked(
         env: *mut c_void,
         receiver: Value,
@@ -327,7 +326,6 @@ extern "C" {
         result: *mut c_void, module: *mut c_void, name: *const u8, length: usize,
         separator: bool, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_read_mixin_node(node: *mut c_void) -> MixinNode;
     fn nat_rust_insert_mixin_node(
         receiver: *mut c_void,
         after: *mut c_void,
@@ -396,11 +394,6 @@ extern "C" {
         payload: *mut u64,
     ) -> Status;
     pub(crate) fn nat_rust_read_method_body(source: Value, body: *mut *mut c_void) -> MethodBodyKind;
-    fn nat_rust_method_body_owner(
-        method: *mut c_void,
-        is_class: *mut bool,
-        is_singleton: *mut bool,
-    ) -> *mut c_void;
     fn nat_rust_method_body_inherits(
         receiver: *mut c_void,
         owner: *mut c_void,
@@ -459,10 +452,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_read_method_ancestor(
-        module: *mut c_void,
-        table: *mut *const c_void,
-    ) -> *mut c_void;
 }
 
 unsafe fn splice_module_chain(
@@ -840,7 +829,7 @@ pub(crate) unsafe fn define_copied_method(
 ) -> RubyResult<Value> {
     let mut is_class = false;
     let mut is_singleton = false;
-    let owner = unsafe { nat_rust_method_body_owner(method, &mut is_class, &mut is_singleton) };
+    let owner = unsafe { crate::method::nat_rust_method_body_owner(method, &mut is_class, &mut is_singleton) };
     let module = receiver.to_bits() as *mut c_void;
     let mut result = 0;
     if is_class && owner != module {
@@ -2520,4 +2509,26 @@ pub(crate) unsafe extern "C" fn nat_rust_read_ancestor(module: *mut c_void, owne
         owner.write(if is_origin_hollow(module) { core::ptr::null_mut() } else { nat_rust_constant_owner(module) });
         (*ancestry_of(module)).next
     }
+}
+
+unsafe fn nat_rust_read_mixin_node(node: *mut c_void) -> MixinNode {
+    let owner = if is_origin_hollow(node) { core::ptr::null_mut() } else { unsafe { nat_rust_constant_owner(node) } };
+    MixinNode { next: unsafe { (*ancestry_of(node)).next }, owner, is_iclass: is_iclass(node) }
+}
+
+unsafe fn nat_rust_read_method_ancestor(module: *mut c_void, table: *mut *const c_void) -> *mut c_void {
+    unsafe {
+        table.write(if is_origin_hollow(module) { core::ptr::null() } else { nat_rust_methods_table(module) });
+        (*ancestry_of(module)).next
+    }
+}
+
+/// Whether `module` is a singleton class.
+///
+/// # Safety
+///
+/// `module` must be a live module or class.
+pub(crate) unsafe fn nat_rust_cvar_singleton_scope(module: *mut c_void) -> bool {
+    let value = Value::from_bits(module as u64);
+    unsafe { crate::object::nat_rust_value_type(value) == crate::object::CLASS && crate::class_object::class_kind(value).0 }
 }
