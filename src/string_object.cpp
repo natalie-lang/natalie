@@ -470,14 +470,6 @@ extern "C" bool nat_rust_next_scrub_chunk(StringObject *string, EncodingObject *
 
 extern "C" Rust::Status nat_rust_string_setbyte(Env *, StringObject *, uint64_t, uint64_t, size_t *, uint8_t *, bool *, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_coerce_string_byte(Env *env, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto value = nat_llvm_unpack(argument).to_int(env);
-        return static_cast<uint64_t>((value & Integer { 255 }).to_nat_int_t());
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_string_encode_operation(Env *, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
 Value StringObject::encode(Env *env, Optional<Value> destination) {
@@ -495,13 +487,6 @@ extern "C" Rust::Status nat_rust_require_ascii_numeric_encoding(Env *env, const 
     return Rust::capture_status([&] {
         string->assert_ascii_compatible_encoding(env);
         return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_string_integer_int(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return static_cast<int64_t>(IntegerMethods::convert_to_native_type<int>(env, nat_llvm_unpack(value)));
     },
         native_exception, payload);
 }
@@ -525,21 +510,6 @@ struct ByteSliceRange {
     bool exclude_end;
 };
 
-extern "C" bool nat_rust_string_byteslice_range(uint64_t argument, ByteSliceRange *bounds) noexcept {
-    auto value = nat_llvm_unpack(argument);
-    if (!value.is_range())
-        return false;
-    *bounds = { nat_llvm_pack(value.range_begin()), nat_llvm_pack(value.range_end()), value.range_exclude_end() };
-    return true;
-}
-
-extern "C" Rust::Status nat_rust_coerce_string_index(Env *env, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return static_cast<uint64_t>(IntegerMethods::convert_to_nat_int_t(env, nat_llvm_unpack(argument)));
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_string_byteslice(Env *, StringObject *, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
 /**
@@ -550,10 +520,6 @@ extern "C" Rust::Status nat_rust_string_byteslice(Env *, StringObject *, uint64_
  * bytesplice(range, str) → string
  * bytesplice(range, str, str_range) → string
  */
-extern "C" bool nat_rust_bytesplice_boundary(StringObject *string, size_t offset) noexcept {
-    return offset == string->length() || string->encoding()->is_valid_codepoint_boundary(string->view(), offset);
-}
-
 extern "C" Rust::Status nat_rust_string_bytesplice(Env *, StringObject *, Args *, size_t, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_assign_string_slice(Env *, StringObject *, uint64_t, uint64_t, bool, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
@@ -680,43 +646,6 @@ extern "C" Rust::Status nat_rust_unpack_pointer(Env *env, StringObject *source, 
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_split_limit(Env *env, uint64_t limit, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return static_cast<uint64_t>(IntegerMethods::convert_to_int(env, nat_llvm_unpack(limit)));
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_split_default(Env *env, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto separator = env->global_get("$;"_s);
-        if (!separator.is_nil())
-            env->warn("$; is set to non-nil value");
-        return nat_llvm_pack(separator);
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_split_separator(Env *env, uint64_t operand, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto value = nat_llvm_unpack(operand);
-        auto separator = StringObject::try_convert(env, value);
-        if (separator.is_nil())
-            env->raise("TypeError", "wrong argument type {} (expected Regexp)", value.klass()->inspect_module());
-        return nat_llvm_pack(separator);
-    },
-        native_exception, payload);
-}
-
-extern "C" bool nat_rust_split_space(StringObject *string, size_t *offset) noexcept {
-    auto view = string->next_char(offset);
-    if (view.is_empty())
-        return false;
-    const auto encoding = string->encoding();
-    const auto codepoint = encoding->decode_codepoint(view);
-    return codepoint == ' ' || codepoint == '\t' || codepoint == '\n' || codepoint == '\r' || codepoint == '\v' || codepoint == '\f';
-}
-
 extern "C" Rust::Status nat_rust_split_string(Env *, StringObject *, uint64_t, uint64_t, bool, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_string_includes(Env *, const StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
@@ -761,13 +690,6 @@ extern "C" Rust::Status nat_rust_string_line_enumerator(Env *env, StringObject *
 extern "C" Rust::Status nat_rust_encode_line_separator(Env *env, uint64_t separator, EncodingObject *encoding, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         return nat_llvm_pack(nat_llvm_unpack(separator).as_string()->encode(env, Value(encoding)));
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_line_break_character(EncodingObject *encoding, bool carriage_return, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(StringObject::create(encoding->encode_codepoint(carriage_return ? '\r' : '\n'), encoding));
     },
         native_exception, payload);
 }
@@ -1137,16 +1059,8 @@ Value StringObject::ord(Env *env) const {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-extern "C" StringObject::Validity *nat_rust_string_validity_cache(StringObject *string) noexcept {
-    return string->validity_cache();
-}
-
 extern "C" Rust::Status nat_rust_string_successor(StringObject *string, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] { return nat_llvm_pack(StringObject::create(successive_string(string->string(), string->encoding()), string->encoding())); }, native_exception, payload);
-}
-
-extern "C" void nat_rust_string_store_byte(StringObject *string, size_t offset, uint8_t byte) noexcept {
-    string->set_byte(offset, byte);
 }
 
 }

@@ -638,9 +638,6 @@ extern "C" {
     fn nat_rust_encode_line_separator(
         env: *mut c_void, separator: Value, encoding: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_line_break_character(
-        encoding: *mut c_void, carriage_return: bool, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 fn find_line_break(
@@ -908,10 +905,6 @@ unsafe extern "C" fn nat_rust_string_includes(
 }
 
 extern "C" {
-    fn nat_rust_split_limit(env: *mut c_void, limit: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_split_default(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_split_separator(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_split_space(string: *mut c_void, offset: *mut usize) -> bool;
 }
 
 enum SplitSeparator {
@@ -1657,10 +1650,6 @@ struct ByteSliceRange {
 }
 
 extern "C" {
-    fn nat_rust_string_byteslice_range(value: Value, range: *mut ByteSliceRange) -> bool;
-    fn nat_rust_coerce_string_index(
-        env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 pub(crate) fn range_endpoints(value: Value) -> Option<(Value, Value, bool)> {
@@ -1901,7 +1890,6 @@ enum ByteEditError {
 
 extern "C" {
     fn abort() -> !;
-    fn nat_rust_bytesplice_boundary(string: *mut c_void, offset: usize) -> bool;
 }
 
 struct ByteSpan {
@@ -2155,7 +2143,6 @@ unsafe extern "C" fn nat_rust_unary_string(
 
 extern "C" {
     fn nat_rust_require_ascii_numeric_encoding(env: *mut c_void, string: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_string_integer_int(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_box_string_bigint(digits: Value, base: c_int, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_box_string_checksum(high: u64, low: u64, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
@@ -3232,9 +3219,6 @@ unsafe extern "C" fn nat_rust_string_bytesplice(
 }
 
 extern "C" {
-    fn nat_rust_coerce_string_byte(
-        env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 fn coerce_string_byte(env: *mut c_void, argument: Value, native_exception: *mut c_void) -> RubyResult<u8> {
@@ -5998,7 +5982,6 @@ crate::rust_method::rust_method!(nat_rust_string_undump, |env, s, _, _, _, ne| s
 crate::rust_method::rust_method!(nat_rust_string_ascii_only_p, |_, s, _, _, _, _| Ok(Value::from_bool(unsafe { nat_rust_string_ascii_only(string_pointer(s)) })));
 
 extern "C" {
-    fn nat_rust_string_validity_cache(string: Value) -> *mut c_int;
     fn nat_rust_value_encoding(env: *mut c_void, value: Value) -> *mut c_void;
 }
 
@@ -6078,7 +6061,6 @@ crate::rust_method::rust_method!(nat_rust_string_initialize_method, |env, s, arg
 
 extern "C" {
     fn nat_rust_string_successor(string: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_string_store_byte(string: *mut c_void, offset: usize, byte: u8);
     fn nat_rust_env_errno(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn crypt(key: *const core::ffi::c_char, salt: *const core::ffi::c_char) -> *mut core::ffi::c_char;
     fn strlen(text: *const core::ffi::c_char) -> usize;
@@ -6507,6 +6489,119 @@ pub(crate) unsafe extern "C" fn nat_rust_replace_string_contents(
 pub(crate) unsafe extern "C" fn nat_rust_check_string_comparison_method(env: *mut c_void, argument: Value, order: bool, native_exception: *mut c_void, payload: *mut u64) -> Status {
     let outcome = crate::responds_to(env, argument, if order { c"<=>" } else { c"to_str" }, native_exception).map(Value::from_bool);
     unsafe { write_value_outcome(outcome, payload) }
+}
+
+// Converts with to_int and checks that the result fits a C int.
+fn int_argument(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<i64> {
+    use crate::errors::{raise, Part};
+    let number = crate::integer_methods::integer_to_i64(env, value, native_exception)?;
+    if number < i64::from(c_int::MIN) {
+        return raise(env, c"RangeError", &[Part::Text(b"integer "), Part::Integer(number), Part::Text(b" too small to convert to 'int'")], native_exception);
+    }
+    if number > i64::from(c_int::MAX) {
+        return raise(env, c"RangeError", &[Part::Text(b"integer "), Part::Integer(number), Part::Text(b" too big to convert to 'int'")], native_exception);
+    }
+    Ok(number)
+}
+
+unsafe fn nat_rust_coerce_string_byte(env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = (|| {
+        let integer = coerce_value(env, argument, ValueConversion::Integer, native_exception)?;
+        let byte = match integer.as_fixnum() {
+            Some(number) => number & 255,
+            None => crate::send_with_arguments(env, integer, c"&", &[Value::from_fixnum(255)], native_exception)?.as_fixnum().unwrap_or(0),
+        };
+        Ok(byte as u64)
+    })();
+    unsafe { write_outcome(outcome, payload) }
+}
+
+unsafe fn nat_rust_string_integer_int(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { write_outcome(int_argument(env, value, native_exception).map(|number| number as u64), payload) }
+}
+
+unsafe fn nat_rust_split_limit(env: *mut c_void, limit: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { write_outcome(int_argument(env, limit, native_exception).map(|number| number as u64), payload) }
+}
+
+unsafe fn nat_rust_coerce_string_index(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { write_outcome(crate::integer_methods::integer_to_i64(env, value, native_exception).map(|number| number as u64), payload) }
+}
+
+unsafe fn nat_rust_string_byteslice_range(value: Value, range: *mut ByteSliceRange) -> bool {
+    let Some((begin, end, exclude_end)) = crate::range_object::range_endpoints(value) else {
+        return false;
+    };
+    unsafe { range.write(ByteSliceRange { begin, end, exclude_end }) };
+    true
+}
+
+unsafe fn nat_rust_bytesplice_boundary(string: *mut c_void, offset: usize) -> bool {
+    let length = unsafe { string_length_at(string) };
+    if offset == length {
+        return true;
+    }
+    let (mut index, mut size) = (offset, 0);
+    unsafe { crate::encoding::nat_rust_encoding_next_char(encoding_number(string_encoding(string)), string_bytes_address(string), length, &mut index, &mut size) }
+}
+
+// The default separator for split: `$;`, with a warning when it's set.
+unsafe fn nat_rust_split_default(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    extern "C" {
+        fn nat_rust_env_warn_message(env: *mut c_void, message: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    }
+    let outcome = (|| {
+        let separator = crate::read_global(env, c"$;", native_exception)?;
+        if !separator.is_nil() {
+            let message = crate::format_start(c"$; is set to non-nil value", native_exception)?;
+            let mut detail = 0;
+            let status = unsafe { nat_rust_env_warn_message(env, message, native_exception, &mut detail) };
+            read_outcome(status, detail)?;
+        }
+        Ok(separator)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+unsafe fn nat_rust_split_separator(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome = try_convert_string(env, value, native_exception).and_then(|separator| {
+        if separator.is_nil() {
+            return raise(env, c"TypeError", &[Part::Text(b"wrong argument type "), Part::ClassOf(value), Part::Text(b" (expected Regexp)")], native_exception);
+        }
+        Ok(separator)
+    });
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+// Whether the next character is whitespace for split, advancing past it.
+unsafe fn nat_rust_split_space(string: *mut c_void, offset: *mut usize) -> bool {
+    let start = unsafe { offset.read() };
+    let encoding = unsafe { encoding_number(string_encoding(string)) };
+    let bytes = unsafe { string_bytes_address(string) };
+    let mut size = 0;
+    unsafe { crate::encoding::nat_rust_encoding_next_char(encoding, bytes, string_length_at(string), offset, &mut size) };
+    if size == 0 {
+        return false;
+    }
+    let codepoint = unsafe { crate::encoding::nat_rust_encoding_decode(encoding, bytes.wrapping_add(start), size) };
+    matches!(codepoint, 0x20 | 0x09 | 0x0a | 0x0d | 0x0b | 0x0c)
+}
+
+unsafe fn nat_rust_line_break_character(encoding: *mut c_void, carriage_return: bool, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let mut bytes = [0u8; 4];
+    let codepoint = if carriage_return { 0x0d } else { 0x0a };
+    let length = unsafe { crate::encoding::nat_rust_encoding_encode(encoding_number(encoding), codepoint, bytes.as_mut_ptr()) };
+    unsafe { write_value_outcome(string_from_bytes(bytes.as_ptr(), length, encoding, native_exception), payload) }
+}
+
+unsafe fn nat_rust_string_validity_cache(string: Value) -> *mut c_int {
+    unsafe { (&raw mut (*string_data(string.to_bits() as *mut c_void)).validity).cast() }
+}
+
+unsafe fn nat_rust_string_store_byte(string: *mut c_void, offset: usize, byte: u8) {
+    unsafe { (*string_data(string)).buffer.bytes.wrapping_add(offset).write(byte) };
+    forget_validity(string);
 }
 
 fn string_data(string: *mut c_void) -> *mut StringData {
