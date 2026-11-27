@@ -25,10 +25,10 @@ enum class SymbolNameType : uint8_t {
     Invalid, // anything that can't be written as a bare symbol literal
 };
 
-// Mirrors SymbolData in src/symbol_object.rs. `name` has TM::String's
-// layout; Rust owns the bytes and never frees them.
+// Mirrors SymbolData in src/symbol_object.rs. Symbols are never collected,
+// so nothing frees the name.
 struct SymbolData {
-    String name;
+    StringBuffer name;
     StringObject *name_cache;
     EncodingObject *encoding;
     SymbolNameType name_type;
@@ -59,7 +59,9 @@ public:
 
     Value name(Env *) const;
 
-    const String &string() const { return data()->name; }
+    // A copy of the name. Use view() to read it in place.
+    String string() const { return data()->name.to_string(); }
+    StringView view() const { return data()->name.view(); }
     EncodingObject *encoding(Env *env) const { return data()->encoding; }
 
     String dbg_inspect(int indent = 0) const;

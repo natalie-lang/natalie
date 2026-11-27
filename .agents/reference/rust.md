@@ -122,8 +122,9 @@ subsystems move.
    Rust `ExceptionData` through `nat_rust_exception_data`. `EncodingObject`
    is a field-less handle too: Rust stores the encoding number, and names
    come from `ENCODING_NAMES` (`nat_rust_encoding_name_at`). `SymbolObject`
-   is the third handle: Rust's `SymbolData` stores the name with TM::String's
-   layout, so `SymbolObject::string()` still returns a `const String &`.
+   is the third handle: Rust's `SymbolData` stores the name in a
+   `StringBuffer`; `SymbolObject::string()` returns a copy and `view()` reads
+   it in place.
    `HashObject` is a handle over Rust's `HashData` (mirrored as `HashData` in
    hash_object.hpp); its C++ methods stay for now and reach the fields
    through `data()`. `ArrayObject` works the same way over the

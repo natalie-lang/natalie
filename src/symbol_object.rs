@@ -23,8 +23,8 @@ extern "C" {
 
 // A Symbol is an object header followed by this data. Rust lays the object
 // out itself; symbol_object.hpp mirrors it for the C++ handle class. The name
-// has TM::String's layout (bytes, length, capacity) so C++ can read it as a
-// `const String &`. Symbols are never collected, so nothing frees it.
+// is a StringBuffer (bytes, length, capacity). Symbols are never collected,
+// so nothing frees it.
 #[repr(C)]
 struct SymbolData {
     name_bytes: *mut u8,
