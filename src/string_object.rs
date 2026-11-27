@@ -620,10 +620,6 @@ fn find_bytes(bytes: *const u8, length: usize, needle: *const u8, width: usize, 
 }
 
 extern "C" {
-    fn nat_rust_string_line_enumerator(
-        env: *mut c_void, string: *mut c_void, separator: Value, supplied: bool, chomp: Value,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 fn find_line_break(
@@ -4765,10 +4761,6 @@ unsafe extern "C" fn nat_rust_successive_string(
 }
 
 extern "C" {
-    fn nat_rust_string_upto_enumerator(
-        env: *mut c_void, source: *mut c_void, target: Value, exclusive: Value, has_exclusive: bool,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     pub(crate) fn nat_rust_ascii_encoding() -> *mut c_void;
 }
 
@@ -6830,6 +6822,54 @@ unsafe fn nat_rust_next_string_element(
                 string_from_bytes(bytes.wrapping_add(start), size, encoding, native_exception)
             }
             StringIteration::Byte => unsafe { abort() },
+        }
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+// each_line without a block: an enumerator over the same arguments, with
+// chomp: passed as a keyword when it's truthy.
+unsafe fn nat_rust_string_line_enumerator(
+    env: *mut c_void, string: *mut c_void, separator: Value, supplied: bool, chomp: Value, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let method = crate::value::intern_method_name(c"each_line", native_exception)?;
+        let mut arguments = [method, Value::NIL, Value::NIL];
+        let mut count: usize = 1;
+        if supplied {
+            if let Some(slot) = arguments.get_mut(count) {
+                *slot = separator;
+            }
+            count = count.wrapping_add(1);
+        }
+        let keywords = chomp.is_truthy();
+        if keywords {
+            let options = crate::hash_object::create_hash(native_exception)?;
+            let key = crate::value::intern_method_name(c"chomp", native_exception)?;
+            crate::hash_object::store_entry(env, options, key, chomp, native_exception)?;
+            if let Some(slot) = arguments.get_mut(count) {
+                *slot = options;
+            }
+            count = count.wrapping_add(1);
+        }
+        let used = arguments.get(..count).unwrap_or(&[]);
+        let source = crate::args::ArgsSource::tagged(used);
+        let frame = unsafe { crate::args::Args::push(&source, used.len(), keywords, native_exception) }?;
+        crate::send_frame(env, Value::from_bits(string as u64), c"enum_for", &frame, native_exception)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+unsafe fn nat_rust_string_upto_enumerator(
+    env: *mut c_void, source: *mut c_void, target: Value, exclusive: Value, has_exclusive: bool, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let method = crate::value::intern_method_name(c"upto", native_exception)?;
+        let source = Value::from_bits(source as u64);
+        if has_exclusive {
+            crate::send_with_arguments(env, source, c"enum_for", &[method, target, exclusive], native_exception)
+        } else {
+            crate::send_with_arguments(env, source, c"enum_for", &[method, target], native_exception)
         }
     })();
     unsafe { write_value_outcome(outcome, payload) }

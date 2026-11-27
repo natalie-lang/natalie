@@ -534,22 +534,6 @@ extern "C" Rust::Status nat_rust_string_insert(Env *, StringObject *, uint64_t, 
 
 extern "C" Rust::Status nat_rust_string_lines(Env *, StringObject *, uint64_t, bool, uint64_t, Block *, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_string_line_enumerator(Env *env, StringObject *string, uint64_t separator, bool supplied, uint64_t chomp, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        Vector<Value> args(1);
-        if (supplied)
-            args.push(nat_llvm_unpack(separator));
-        auto do_chomp = nat_llvm_unpack(chomp).is_truthy();
-        if (do_chomp) {
-            auto hash = HashObject::create();
-            hash->put(env, "chomp"_s, nat_llvm_unpack(chomp));
-            args.push(hash);
-        }
-        return nat_llvm_pack(string->enum_for(env, "each_line", Args(args, do_chomp)));
-    },
-        native_exception, payload);
-}
-
 // Keep this in sync with TrimSide in string_object.rs.
 enum class TrimSide : uint8_t {
     Both,
@@ -643,14 +627,6 @@ StringObject *StringObject::swapcase(Env *env, Optional<Value> first, Optional<V
 extern "C" Rust::Status nat_rust_unary_string(Env *, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_string_upto(Env *, StringObject *, uint64_t, uint64_t, bool, Block *, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_string_upto_enumerator(Env *env, StringObject *source, uint64_t target, uint64_t exclusive, bool has_exclusive, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto other = nat_llvm_unpack(target);
-        return nat_llvm_pack(has_exclusive ? source->send(env, "enum_for"_s, { "upto"_s, other, nat_llvm_unpack(exclusive) }) : source->send(env, "enum_for"_s, { "upto"_s, other }));
-    },
-        native_exception, payload);
-}
 
 extern "C" Rust::Status nat_rust_reverse_string(Env *, StringObject *, bool, std::exception_ptr *, uint64_t *) noexcept;
 
