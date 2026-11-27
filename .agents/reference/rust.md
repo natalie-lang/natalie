@@ -165,10 +165,11 @@ subsystems move.
    for IClasses. `ModuleObject::create`/`ClassObject::create` fill it in, and
    `~ModuleObject` and the `visit_children` methods still run through
    cell_dispatch.cpp.
-   Don't read `ModuleData`'s tables straight from Rust yet: for an IClass,
-   `constants_table()`, `methods_table()`, and `class_vars_table()` return
-   the wrapped module's tables, and `definition_defaults()` prefers the
-   active `module_eval` scope's defaults over the module's own.
+   `src/module_object.rs` mirrors `ModuleData` and reads its tables
+   through `nat_rust_constant_owner`, because an IClass shares the wrapped
+   module's constants, methods, and class variables. Keep that redirection
+   for any new table read. `definition_defaults()` still lives in C++: it
+   prefers the active `module_eval` scope's defaults over the module's own.
 
    `FiberObject` keeps its fields in `FiberObject::Data` after the object
    header: Rust allocates the zeroed payload (`nat_rust_allocate_zeroed_object`),
