@@ -13,7 +13,7 @@ class Block : public Cell {
     friend struct ObjectLayout;
 
 public:
-    enum class BlockType {
+    enum class BlockType : uint8_t {
         Proc,
         Lambda,
         MethodProc // Method#to_proc: lambda semantics with a bound receiver
@@ -23,17 +23,24 @@ public:
 
     static Block *create(Env &env, Value self, MethodFnPtr fn, int arity, bool has_return = false, BlockType type = BlockType::Proc, const ParamDescriptor *parameters = nullptr, CheckedFn checked_fn = nullptr) {
         std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new Block(env, self, fn, arity, has_return, type, parameters, checked_fn);
+        auto *block = allocate(self, fn, arity, has_return, type, parameters, checked_fn);
+        block->capture_env(env);
+        return block;
     }
 
     static Block *create(Env &env, Value self, LexicalScope *lexical_scope, MethodFnPtr fn, int arity, bool has_return = false, BlockType type = BlockType::Proc, const ParamDescriptor *parameters = nullptr) {
         std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new Block(env, self, lexical_scope, fn, arity, has_return, type, parameters);
+        auto *block = allocate(self, fn, arity, has_return, type, parameters, nullptr);
+        block->capture_env(env);
+        block->env()->set_lexical_scope(lexical_scope);
+        return block;
     }
 
     static Block *create(TM::OwnedPtr<Env> &&env, Value self, MethodFnPtr fn, int arity, bool has_return = false, BlockType type = BlockType::Proc, const ParamDescriptor *parameters = nullptr, CheckedFn checked_fn = nullptr) {
         std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new Block(std::move(env), self, fn, arity, has_return, type, parameters, checked_fn);
+        auto *block = allocate(self, fn, arity, has_return, type, parameters, checked_fn);
+        block->adopt_env(env.release());
+        return block;
     }
 
     ~Block();
@@ -45,16 +52,16 @@ public:
     Rust::Status run_checked(Env *, Args &&, Block *, std::exception_ptr *, uint64_t *);
     Rust::Status run_checked(Env *, Args &&, Block *, std::exception_ptr *, uint64_t *, Optional<Value> receiver);
 
-    int arity() const { return m_arity; }
-    const ParamDescriptor *parameters() const { return m_parameters; }
+    int arity() const { return data()->arity; }
+    const ParamDescriptor *parameters() const { return data()->parameters; }
 
-    bool has_return() const { return m_has_return; }
+    bool has_return() const { return data()->has_return; }
 
     Env *env() const;
 
-    void set_type(BlockType type) { m_type = type; }
-    bool is_lambda() const { return m_type == BlockType::Lambda || m_type == BlockType::MethodProc; }
-    bool is_from_method() const { return m_type == BlockType::MethodProc; }
+    void set_type(BlockType type) { data()->type = type; }
+    bool is_lambda() const { return data()->type == BlockType::Lambda || data()->type == BlockType::MethodProc; }
+    bool is_from_method() const { return data()->type == BlockType::MethodProc; }
 
     Env *calling_env() const;
     void set_calling_env(Env *env);
@@ -70,23 +77,26 @@ public:
     void visit_children(Visitor &visitor) const;
 
     TM::String dbg_inspect(int indent = 0) const {
-        return TM::String::format("<Block {h} fn={h}>", this, reinterpret_cast<void *>(m_fn));
+        return TM::String::format("<Block {h} fn={h}>", this, reinterpret_cast<void *>(data()->fn));
     }
 
-private:
-    Block(Value self, MethodFnPtr fn, int arity, bool has_return, BlockType type, const ParamDescriptor *parameters, CheckedFn checked_fn);
-    Block(Env &env, Value self, MethodFnPtr fn, int arity, bool has_return, BlockType type, const ParamDescriptor *parameters, CheckedFn checked_fn);
-    Block(Env &env, Value self, LexicalScope *lexical_scope, MethodFnPtr fn, int arity, bool has_return, BlockType type, const ParamDescriptor *parameters);
-    Block(OwnedPtr<Env> &&env, Value self, MethodFnPtr fn, int arity, bool has_return, BlockType type, const ParamDescriptor *parameters, CheckedFn checked_fn);
+    // Keep in sync with BlockData in src/block.rs.
+    struct Data {
+        alignas(8) std::byte references[24];
+        MethodFnPtr fn;
+        CheckedFn checked_fn;
+        int arity;
+        bool has_return;
+        BlockType type;
+        const ParamDescriptor *parameters;
+    };
 
-    // Capacity and alignment are checked by BlockReferences in Rust.
-    alignas(8) std::byte m_references[24];
-    MethodFnPtr m_fn;
-    CheckedFn m_checked_fn { nullptr };
-    int m_arity { 0 };
-    bool m_has_return { false };
-    BlockType m_type { BlockType::Proc };
-    const ParamDescriptor *m_parameters { nullptr };
+private:
+    Block() = delete;
+    static Block *allocate(Value self, MethodFnPtr fn, int arity, bool has_return, BlockType type, const ParamDescriptor *parameters, CheckedFn checked_fn);
+    void capture_env(Env &env);
+    void adopt_env(Env *env);
+    Data *data() const { return reinterpret_cast<Data *>(reinterpret_cast<uintptr_t>(this) + 8); }
 };
 
 }

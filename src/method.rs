@@ -757,3 +757,4 @@ pub(crate) unsafe extern "C" fn nat_rust_drop_method_strings(data: *mut MethodDa
 }
 
 const _: () = assert!(core::mem::size_of::<MethodReferences>() <= core::mem::size_of::<[u64; 7]>());
+const _: () = assert!(core::mem::size_of::<MethodData>() == 152);

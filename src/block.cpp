@@ -16,62 +16,59 @@ extern "C" uint64_t nat_rust_block_receiver(const void *) noexcept;
 extern "C" void nat_rust_set_block_receiver(void *, uint64_t) noexcept;
 extern "C" Rust::Status nat_rust_trace_block_references(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
-Block::Block(Value self, MethodFnPtr fn, int arity, bool has_return, BlockType type, const ParamDescriptor *parameters, CheckedFn checked_fn)
-    : Cell { CellKind::Block }
-    , m_fn { fn }
-    , m_checked_fn { checked_fn }
-    , m_arity { arity }
-    , m_has_return { has_return }
-    , m_type { type }
-    , m_parameters { parameters } {
-    nat_rust_init_block_references(m_references, nat_llvm_pack(self));
+extern "C" void *nat_rust_allocate_block() noexcept;
+
+Block *Block::allocate(Value self, MethodFnPtr fn, int arity, bool has_return, BlockType type, const ParamDescriptor *parameters, CheckedFn checked_fn) {
+    auto *block = static_cast<Block *>(nat_rust_allocate_block());
+    auto *data = block->data();
+    data->fn = fn;
+    data->checked_fn = checked_fn;
+    data->arity = arity;
+    data->has_return = has_return;
+    data->type = type;
+    data->parameters = parameters;
+    nat_rust_init_block_references(data->references, nat_llvm_pack(self));
+    return block;
 }
 
-Block::Block(Env &env, Value self, MethodFnPtr fn, int arity, bool has_return, BlockType type, const ParamDescriptor *parameters, CheckedFn checked_fn)
-    : Block { self, fn, arity, has_return, type, parameters, checked_fn } {
+void Block::capture_env(Env &env) {
     auto *captured = Env::create(env);
     env.share_match_scope(captured);
-    nat_rust_set_block_env(m_references, captured);
+    nat_rust_set_block_env(data()->references, captured);
 }
 
-Block::Block(Env &env, Value self, LexicalScope *lexical_scope, MethodFnPtr fn, int arity, bool has_return, BlockType type, const ParamDescriptor *parameters)
-    : Block { env, self, fn, arity, has_return, type, parameters, nullptr } {
-    this->env()->set_lexical_scope(lexical_scope);
-}
-
-Block::Block(OwnedPtr<Env> &&env, Value self, MethodFnPtr fn, int arity, bool has_return, BlockType type, const ParamDescriptor *parameters, CheckedFn checked_fn)
-    : Block { self, fn, arity, has_return, type, parameters, checked_fn } {
-    nat_rust_set_block_env(m_references, env.release());
+void Block::adopt_env(Env *env) {
+    nat_rust_set_block_env(data()->references, env);
 }
 
 Block::~Block() {
-    nat_rust_drop_block_references(m_references);
+    nat_rust_drop_block_references(data()->references);
 }
 
 Env *Block::env() const {
-    return nat_rust_block_env(m_references);
+    return nat_rust_block_env(data()->references);
 }
 
 Env *Block::calling_env() const {
-    return nat_rust_block_calling_env(m_references);
+    return nat_rust_block_calling_env(data()->references);
 }
 
 void Block::set_calling_env(Env *env) {
-    nat_rust_set_block_calling_env(m_references, env);
+    nat_rust_set_block_calling_env(data()->references, env);
 }
 
 Value Block::self() const {
-    return nat_llvm_unpack(nat_rust_block_receiver(m_references));
+    return nat_llvm_unpack(nat_rust_block_receiver(data()->references));
 }
 
 void Block::set_self(Value self) {
-    nat_rust_set_block_receiver(m_references, nat_llvm_pack(self));
+    nat_rust_set_block_receiver(data()->references, nat_llvm_pack(self));
 }
 
 void Block::visit_children(Visitor &visitor) const {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
-    auto status = nat_rust_trace_block_references(m_references, &visitor, &native_exception, &payload);
+    auto status = nat_rust_trace_block_references(data()->references, &visitor, &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
 }
 
@@ -101,10 +98,10 @@ Rust::Status Block::run_checked(Env *env, Args &&args, Block *block, std::except
         auto &invocation = *static_cast<Invocation *>(context);
         auto callee = invocation.callee;
         auto self = nat_llvm_unpack(receiver);
-        if (callee->m_checked_fn)
-            return callee->m_checked_fn(invocation.env, self, std::move(*invocation.args), invocation.passed_block, exception, result);
+        if (callee->data()->checked_fn)
+            return callee->data()->checked_fn(invocation.env, self, std::move(*invocation.args), invocation.passed_block, exception, result);
 
-        return Rust::capture([&] { return nat_llvm_pack(callee->m_fn(invocation.env, self, std::move(*invocation.args), invocation.passed_block)); }, exception, result);
+        return Rust::capture([&] { return nat_llvm_pack(callee->data()->fn(invocation.env, self, std::move(*invocation.args), invocation.passed_block)); }, exception, result);
     };
 
     return Rust::capture_status([&] {
@@ -115,13 +112,13 @@ Rust::Status Block::run_checked(Env *env, Args &&args, Block *block, std::except
         invocation_env.set_lexical_scope(captured->lexical_scope());
         args.pop_empty_keyword_hash();
         Invocation invocation { this, &invocation_env, &args, block };
-        return nat_rust_run_block(m_references, &invocation, FiberObject::current(), call, nat_llvm_pack(receiver.value_or(Value::nil())), receiver.has_value(), native_exception, payload);
+        return nat_rust_run_block(data()->references, &invocation, FiberObject::current(), call, nat_llvm_pack(receiver.value_or(Value::nil())), receiver.has_value(), native_exception, payload);
     },
         native_exception, payload);
 }
 
 void Block::copy_fn_pointer_to_method(Method *method) {
-    method->set_fn(m_fn, m_checked_fn);
+    method->set_fn(data()->fn, data()->checked_fn);
 }
 
 extern "C" Rust::Status nat_rust_run_block_with_args(Env *env, uint64_t receiver, Args *args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {

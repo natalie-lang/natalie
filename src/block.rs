@@ -219,3 +219,49 @@ pub(crate) fn sized_enumerator(
     };
     crate::send_with_block(env, receiver, c"enum_for", all.get(..count).unwrap_or(&[]), block, native_exception)
 }
+
+/// A Block cell: the cell header, then this. C++ (block.hpp) mirrors it as
+/// `Block::Data` and fills it in after `nat_rust_allocate_block`.
+#[repr(C)]
+pub(crate) struct BlockData {
+    references: [u64; 3],
+    function: *const c_void,
+    checked_function: *const c_void,
+    arity: core::ffi::c_int,
+    has_return: bool,
+    block_type: u8,
+    parameters: *const c_void,
+}
+
+const BLOCK_KIND: u8 = 2;
+const BLOCK_DATA_OFFSET: usize = 8;
+const BLOCK_SIZE: usize = BLOCK_DATA_OFFSET + core::mem::size_of::<BlockData>();
+
+/// A zeroed Block cell for C++ to fill in.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_allocate_block() -> *mut c_void {
+    extern "C" {
+        fn abort() -> !;
+        fn nat_rust_heap_allocate(size: usize) -> *mut u8;
+    }
+    let cell = unsafe { nat_rust_heap_allocate(BLOCK_SIZE) };
+    if cell.is_null() {
+        unsafe { abort() };
+    }
+    unsafe {
+        cell.write(BLOCK_KIND);
+        cell.wrapping_add(BLOCK_DATA_OFFSET).cast::<BlockData>().write(BlockData {
+            references: [0; 3],
+            function: core::ptr::null(),
+            checked_function: core::ptr::null(),
+            arity: 0,
+            has_return: false,
+            block_type: 0,
+            parameters: core::ptr::null(),
+        });
+    }
+    cell.cast()
+}
+
+const _: () = assert!(core::mem::size_of::<BlockReferences>() <= core::mem::size_of::<[u64; 3]>());
+const _: () = assert!(core::mem::size_of::<BlockData>() == 56);
