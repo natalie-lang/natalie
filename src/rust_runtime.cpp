@@ -6,17 +6,6 @@
 
 namespace Natalie::Rust {
 
-extern "C" Status nat_rust_numeric_double(Env *env, uint64_t input, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return capture([&] {
-        auto value = float_value(nat_llvm_unpack(input).to_f(env));
-        uint64_t bits;
-        static_assert(sizeof(bits) == sizeof(value));
-        memcpy(&bits, &value, sizeof(bits));
-        return bits;
-    },
-        native_exception, payload);
-}
-
 extern "C" Status nat_rust_coerce_operands(Env *env, uint64_t *left, uint64_t *right, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return capture_status([&] {
         auto [first, second] = Natalie::coerce(env, nat_llvm_unpack(*right), nat_llvm_unpack(*left));
@@ -53,23 +42,6 @@ extern "C" Status nat_rust_try_coerce_operands(Env *env, uint64_t *left, uint64_
         *right = nat_llvm_pack((*pair.as_array())[1]);
         *payload = 1;
         return Status::Ok;
-    },
-        native_exception, payload);
-}
-
-extern "C" Status nat_rust_responds_to_method(Env *env, uint64_t receiver, const char *method, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return capture([&] {
-        return nat_llvm_unpack(receiver).respond_to(env, SymbolObject::intern(method));
-    },
-        native_exception, payload);
-}
-
-extern "C" Status nat_rust_send_without_arguments(Env *env, uint64_t receiver, const char *method, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return capture_status([&] {
-        CheckedExit exit;
-        auto value = nat_llvm_unpack(receiver).send(env, SymbolObject::intern(method), Args {}, nullptr, &exit);
-        *payload = exit.status == Status::Ok ? nat_llvm_pack(value) : exit.payload;
-        return exit.status;
     },
         native_exception, payload);
 }
@@ -151,14 +123,6 @@ extern "C" Status nat_rust_set_process_status(Env *env, int pid, int status, std
 extern "C" Status nat_rust_env_warn_message(Env *env, uint64_t message, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return capture_status([&] {
         env->warn(nat_llvm_unpack(message).as_string()->string());
-        return Status::Ok;
-    },
-        native_exception, payload);
-}
-
-extern "C" Status nat_rust_ensure_no_extra_keywords(Env *env, uint64_t kwargs, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return capture_status([&] {
-        env->ensure_no_extra_keywords(nat_llvm_unpack(kwargs).as_hash());
         return Status::Ok;
     },
         native_exception, payload);

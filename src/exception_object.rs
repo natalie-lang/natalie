@@ -878,10 +878,15 @@ unsafe fn nat_rust_raise_default_class(env: *mut c_void, native_exception: *mut 
     unsafe { write_value_outcome(crate::top_level_constant(env, c"RuntimeError", native_exception), payload) }
 }
 
-// raise's leftover keywords are unknown.
-unsafe fn nat_rust_raise_check_keywords(env: *mut c_void, keywords: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+/// Raises ArgumentError naming any keywords left in `kwargs`.
+///
+/// # Safety
+///
+/// `kwargs` must be a live Hash and the outcome slots writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_ensure_no_extra_keywords(env: *mut c_void, kwargs: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
     let outcome = (|| {
-        let hash = Value::from_bits(keywords as u64);
+        let hash = kwargs;
         let keys = crate::send_with_arguments(env, hash, c"keys", &[], native_exception)?;
         let Some(keys) = crate::array_object::ArrayHandle::from_value(keys) else { return Ok(0) };
         if keys.len() == 0 {
@@ -900,6 +905,11 @@ unsafe fn nat_rust_raise_check_keywords(env: *mut c_void, keywords: *mut c_void,
         crate::errors::raise(env, c"ArgumentError", &[crate::errors::Part::Display(label)], native_exception)
     })();
     unsafe { crate::write_outcome(outcome, payload) }
+}
+
+// raise's leftover keywords are unknown.
+unsafe fn nat_rust_raise_check_keywords(env: *mut c_void, keywords: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { nat_rust_ensure_no_extra_keywords(env, Value::from_bits(keywords as u64), native_exception, payload) }
 }
 
 // value.exception(message) when it responds to exception, else value.

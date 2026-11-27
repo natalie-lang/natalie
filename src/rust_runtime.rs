@@ -97,12 +97,6 @@ extern "C" {
     fn nat_rust_try_coerce_operands(
         env: *mut c_void, left: *mut Value, right: *mut Value, allow_nil: bool, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_responds_to_method(
-        env: *mut c_void, receiver: Value, method: *const c_char, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_send_without_arguments(
-        env: *mut c_void, receiver: Value, method: *const c_char, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_assert_not_frozen(
         env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -113,7 +107,6 @@ extern "C" {
         env: *mut c_void, name: *const c_char, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_global_set(env: *mut c_void, name: *const c_char, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_numeric_double(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_visit_cell(
         visitor: *mut c_void,
         child: *const c_void,
@@ -267,17 +260,17 @@ impl NumericComparison {
 pub(crate) fn responds_to(
     env: *mut c_void, receiver: Value, method: &CStr, native_exception: *mut c_void,
 ) -> RubyResult<bool> {
+    let name = value::intern_method_name(method, native_exception)?;
+    let hook = value::intern_method_name(c"respond_to?", native_exception)?;
     let mut detail = 0;
-    let status = unsafe { nat_rust_responds_to_method(env, receiver, method.as_ptr(), native_exception, &mut detail) };
+    let status = unsafe { value::nat_rust_value_respond_to(env, receiver, name, hook, true, native_exception, &mut detail) };
     Ok(read_outcome(status, detail)? != 0)
 }
 
 pub(crate) fn send_without_arguments(
     env: *mut c_void, receiver: Value, method: &CStr, native_exception: *mut c_void,
 ) -> RubyResult<Value> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_send_without_arguments(env, receiver, method.as_ptr(), native_exception, &mut detail) };
-    read_value_outcome(status, detail)
+    send_with_arguments(env, receiver, method, &[], native_exception)
 }
 
 pub fn send_with_arguments(
@@ -379,9 +372,8 @@ fn zero_division(env: *mut c_void, native_exception: *mut c_void) -> RubyResult<
 }
 
 fn numeric_double(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<f64> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_numeric_double(env, value, native_exception, &mut detail) };
-    Ok(f64::from_bits(read_outcome(status, detail)?))
+    let float = value::coerce_value(env, value, value::ValueConversion::Float, native_exception)?;
+    Ok(float_object::float_operand(float).unwrap_or(0.0))
 }
 
 pub fn format_start(prefix: &CStr, native_exception: *mut c_void) -> RubyResult<Value> {
