@@ -41,23 +41,28 @@ namespace Rust {
 
 }
 
+extern "C" void *nat_rust_allocate_env(Env *outer) noexcept;
+extern "C" void *nat_rust_copy_env(const Env *source) noexcept;
+
+// Rust allocates heap Envs; C++ still builds some on the stack. StackEnv in
+// src/env.rs mirrors the layout.
 class Env : public Cell {
     friend struct ObjectLayout;
 
 public:
     static Env *create() {
         std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new Env;
+        return static_cast<Env *>(nat_rust_allocate_env(nullptr));
     }
 
     static Env *create(Env *outer) {
         std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new Env { outer };
+        return static_cast<Env *>(nat_rust_allocate_env(outer));
     }
 
     static Env *create(const Env &other) {
         std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new Env { other };
+        return static_cast<Env *>(nat_rust_copy_env(&other));
     }
 
     Env();

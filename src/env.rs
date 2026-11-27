@@ -878,3 +878,56 @@ pub(crate) extern "C" fn nat_rust_allocate_local_variables(size: usize) -> *mut 
 fn nat_rust_local_variables_storage(variables: *mut c_void) -> *mut ArrayStorage {
     variables.cast::<u8>().wrapping_add(LOCAL_VARIABLES_STORAGE_OFFSET).cast()
 }
+
+fn allocate_env_cell() -> *mut StackEnv {
+    extern "C" {
+        fn abort() -> !;
+        fn nat_rust_heap_allocate(size: usize) -> *mut u8;
+    }
+    let cell = unsafe { nat_rust_heap_allocate(core::mem::size_of::<StackEnv>()) };
+    if cell.is_null() {
+        unsafe { abort() };
+    }
+    cell.cast()
+}
+
+/// A heap Env whose lexical parent is `outer` (or none).
+#[no_mangle]
+pub(crate) extern "C" fn nat_rust_allocate_env(outer: *mut c_void) -> *mut c_void {
+    let cell = allocate_env_cell();
+    unsafe {
+        cell.write(StackEnv {
+            kind: ENV_CELL_KIND,
+            stack_marked: false,
+            references: EnvReferences::new(outer),
+            file: core::ptr::null(),
+            line: 0,
+            code_location_transparent: false,
+        })
+    };
+    cell.cast()
+}
+
+/// A heap copy of `source` for a closure: shared locals and lexical
+/// context, and the same location.
+///
+/// # Safety
+///
+/// `source` must be a live Env.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_copy_env(source: *const c_void) -> *mut c_void {
+    let source = source.cast::<StackEnv>();
+    let cell = allocate_env_cell();
+    unsafe {
+        cell.write(StackEnv {
+            kind: ENV_CELL_KIND,
+            stack_marked: false,
+            references: EnvReferences::new(core::ptr::null_mut()),
+            file: (*source).file,
+            line: (*source).line,
+            code_location_transparent: (*source).code_location_transparent,
+        });
+        nat_rust_capture_env_references(core::ptr::addr_of_mut!((*cell).references), core::ptr::addr_of!((*source).references));
+    }
+    cell.cast()
+}
