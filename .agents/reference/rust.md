@@ -141,6 +141,13 @@ subsystems move.
    EncodingObject's byte operations take a `StringView` for that reason.
    Dropping a String frees its bytes from Rust.
 
+   `Method` cells are handles too: `nat_rust_allocate_method` (src/method.rs)
+   allocates a zeroed `MethodData` after the cell header (offset 8, mirrored
+   as `Method::Data`), and `Method::create`/`from_other` fill it in. The name
+   and file are `StringBuffer`s (`file()` is null when there's none), and
+   `~Method` frees them through Rust. `Method::call` stays in C++ until Env
+   and Args move, since it builds a stack Env and calls C++ fn pointers.
+
    Modules, classes, and IClasses have no C++ fields either, but C++ still
    initializes and destroys their payloads. Rust allocates them with a
    zeroed payload (`nat_rust_allocate_zeroed_object`). The payload is
