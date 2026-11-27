@@ -80,22 +80,4 @@ Rust::Status Block::run_checked(Env *env, Args &&args, Block *block, std::except
     return nat_rust_run_block_checked(this, env, &args, block, nat_llvm_pack(receiver.value_or(Value::nil())), receiver.has_value(), native_exception, payload);
 }
 
-// A block whose body is a Rust function. The function and one data value
-// live in the block's closure.
-using RustBlockBody = Rust::Status (*)(Env *, uint64_t self, uint64_t data, std::exception_ptr *, uint64_t *) noexcept;
-
-static Rust::Status run_rust_block_body(Env *env, Value self, Args &&, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    auto *closure = env->outer();
-    auto body = reinterpret_cast<RustBlockBody>(closure->var_get("body", 0).integer().to_nat_int_t());
-    auto data = closure->var_get("data", 1);
-    return body(env, nat_llvm_pack(self), nat_llvm_pack(data), native_exception, payload);
-}
-
-extern "C" Block *nat_rust_native_block(uint64_t self, RustBlockBody body, uint64_t data, int arity) noexcept {
-    auto closure = Env::create();
-    closure->var_set("body", 0, true, Value::integer(reinterpret_cast<nat_int_t>(body)));
-    closure->var_set("data", 1, true, nat_llvm_unpack(data));
-    return Block::create(*closure, nat_llvm_unpack(self), nullptr, arity, false, Block::BlockType::Proc, nullptr, run_rust_block_body);
-}
-
 }

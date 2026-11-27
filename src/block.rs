@@ -187,14 +187,37 @@ unsafe fn block_references(block: *const c_void) -> *const c_void {
 /// the data value given when the block was made.
 pub(crate) type NativeBlockBody = unsafe extern "C" fn(*mut c_void, Value, Value, *mut c_void, *mut u64) -> crate::Status;
 
-extern "C" {
-    fn nat_rust_native_block(receiver: Value, body: NativeBlockBody, data: Value, arity: core::ffi::c_int) -> *mut c_void;
+// The body of a native block: the Rust function and its data value live in
+// locals 0 and 1 of the block's closure.
+unsafe extern "C" fn run_native_block_body(
+    env: *mut c_void, receiver: Value, _args: *mut c_void, _block: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> crate::Status {
+    let closure = unsafe { crate::env::env_outer(env) };
+    let address = unsafe { crate::env::env_variable(closure, 0) }.as_fixnum().unwrap_or(0) as usize;
+    let data = unsafe { crate::env::env_variable(closure, 1) };
+    let body: NativeBlockBody = unsafe { core::mem::transmute(address) };
+    unsafe { body(env, receiver, data, native_exception, payload) }
 }
 
 /// A Proc-style block, such as an Enumerator size callback, whose body is
 /// a Rust function.
 pub(crate) fn native_block(receiver: Value, body: NativeBlockBody, data: Value, arity: core::ffi::c_int) -> *mut c_void {
-    unsafe { nat_rust_native_block(receiver, body, data, arity) }
+    let _lock = crate::gc::GcLock::new();
+    let closure = crate::env::nat_rust_allocate_env(core::ptr::null_mut());
+    unsafe {
+        crate::env::set_env_variable(closure, 0, Value::from_fixnum(body as usize as i64));
+        crate::env::set_env_variable(closure, 1, data);
+    }
+    let block = unsafe { nat_rust_allocate_block() };
+    let block_data = block_data(block);
+    let run: crate::method::CheckedMethodFn = run_native_block_body;
+    unsafe {
+        (*block_data).checked_function = run as *const c_void;
+        (*block_data).arity = arity;
+        nat_rust_init_block_references(block_data.cast(), receiver);
+        (*block_data.cast::<BlockReferences>()).env = closure;
+    }
+    block
 }
 
 /// `receiver.enum_for(method, *arguments)` with `size` as its size block.

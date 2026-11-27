@@ -971,3 +971,30 @@ pub(crate) unsafe extern "C" fn nat_rust_copy_env(source: *const c_void) -> *mut
 pub(crate) unsafe fn env_lexical_scope(env: *mut c_void) -> *mut c_void {
     unsafe { (*nat_rust_env_references(env)).lexical_scope }
 }
+
+/// Local variable `index` of `env`'s shared locals (nil if unset).
+///
+/// # Safety
+///
+/// `env` must be a live Env.
+pub(crate) unsafe fn env_variable(env: *mut c_void, index: usize) -> Value {
+    unsafe { nat_rust_env_var_get(nat_rust_env_references(env), index) }
+}
+
+/// Sets local variable `index` of `env`, allocating its locals if needed.
+///
+/// # Safety
+///
+/// `env` must be a live Env.
+pub(crate) unsafe fn set_env_variable(env: *mut c_void, index: usize, value: Value) {
+    let _ = unsafe { set_variable(nat_rust_env_references(env).cast_mut(), index, true, value, null_mut()) };
+}
+
+/// The environment's lexical parent.
+///
+/// # Safety
+///
+/// `env` must be a live Env.
+pub(crate) unsafe fn env_outer(env: *mut c_void) -> *mut c_void {
+    unsafe { (*nat_rust_env_references(env)).outer }
+}
