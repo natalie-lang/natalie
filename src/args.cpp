@@ -6,6 +6,8 @@
 
 namespace Natalie {
 
+static_assert(sizeof(Args) == 48, "update NativeArgs in src/args.rs");
+
 extern "C" size_t nat_rust_argument_offset(const Rust::ArgsCursor *, size_t stack_len, size_t index) noexcept;
 
 Value Args::operator[](size_t index) const {

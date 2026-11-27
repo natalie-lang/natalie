@@ -80,10 +80,6 @@ Rust::Status Block::run_checked(Env *env, Args &&args, Block *block, std::except
     return nat_rust_run_block_checked(this, env, &args, block, nat_llvm_pack(receiver.value_or(Value::nil())), receiver.has_value(), native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_run_block_with_args(Env *env, uint64_t receiver, Args *args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return block->run_checked(env, std::move(*args), nullptr, native_exception, payload, nat_llvm_unpack(receiver));
-}
-
 // A block whose body is a Rust function. The function and one data value
 // live in the block's closure.
 using RustBlockBody = Rust::Status (*)(Env *, uint64_t self, uint64_t data, std::exception_ptr *, uint64_t *) noexcept;

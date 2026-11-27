@@ -34,17 +34,6 @@ extern "C" Status nat_rust_visit_value(Cell::Visitor *visitor, uint64_t bits, st
         native_exception, payload);
 }
 
-extern "C" Status nat_rust_yield(Env *env, Block *block, size_t start, size_t count, uint64_t receiver, bool has_receiver, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return capture_status([&] {
-        auto args = Args::borrow_stack_frame(start, count);
-        Optional<Value> invocation_receiver;
-        if (has_receiver)
-            invocation_receiver = nat_llvm_unpack(receiver);
-        return block->run_checked(env, std::move(args), nullptr, native_exception, payload, invocation_receiver);
-    },
-        native_exception, payload);
-}
-
 uint64_t unwrap(Status status, uint64_t payload, const std::exception_ptr &native_exception) {
     switch (status) {
     case Status::Ok:

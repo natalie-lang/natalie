@@ -110,24 +110,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    pub(crate) fn nat_rust_yield(
-        env: *mut c_void,
-        block: *mut c_void,
-        start: usize,
-        count: usize,
-        receiver: Value,
-        has_receiver: bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_run_block_with_args(
-        env: *mut c_void,
-        receiver: Value,
-        args: *mut c_void,
-        block: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
 }
 
 struct Block {
@@ -950,4 +932,32 @@ pub(crate) unsafe fn nat_rust_warn_block_overrides_default(env: *mut c_void, nat
         read_outcome(status, detail).map(|_| 0)
     });
     unsafe { write_outcome(outcome, payload) }
+}
+
+/// Yields the `count` arguments starting at `start` on the argument stack
+/// to `block`.
+///
+/// # Safety
+///
+/// The frame must be live on the current fiber, and `block` and the output
+/// slots valid.
+pub(crate) unsafe fn nat_rust_yield(
+    env: *mut c_void, block: *mut c_void, start: usize, count: usize, receiver: Value, has_receiver: bool, native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let mut args = crate::args::NativeArgs::borrowed(start, count, false);
+    unsafe {
+        crate::block::nat_rust_run_block_checked(block, env, core::ptr::addr_of_mut!(args).cast(), core::ptr::null_mut(), receiver, has_receiver, native_exception, payload)
+    }
+}
+
+/// Runs `block` with a native `Args` frame and `receiver` as self.
+///
+/// # Safety
+///
+/// `args`, `block`, and the output slots must be valid.
+pub(crate) unsafe fn nat_rust_run_block_with_args(
+    env: *mut c_void, receiver: Value, args: *mut c_void, block: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { crate::block::nat_rust_run_block_checked(block, env, args, core::ptr::null_mut(), receiver, true, native_exception, payload) }
 }

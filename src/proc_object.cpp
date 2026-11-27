@@ -34,10 +34,6 @@ Value proc_call(Env *env, Value proc, Args &&args, Block *block) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-extern "C" Rust::Status nat_rust_proc_run_block(Env *env, Block *body, Args *args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return body->run_checked(env, std::move(*args), block, native_exception, payload);
-}
-
 // Proc#ruby2_keywords: wraps the block so a trailing keyword hash is passed
 // on flagged as ruby2_keywords.
 extern "C" Rust::Status nat_rust_proc_wrap_ruby2_keywords(Env *env, uint64_t proc_bits, std::exception_ptr *native_exception, uint64_t *payload) noexcept {

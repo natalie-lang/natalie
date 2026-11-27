@@ -18,6 +18,25 @@ pub(crate) struct ArgsCursor {
     keyword_index: isize,
 }
 
+/// A C++ `Args` that borrows a frame on the argument stack without owning
+/// it. args.cpp checks the size.
+#[repr(C)]
+pub(crate) struct NativeArgs {
+    cursor: ArgsCursor,
+    original_start: usize,
+    original_size: usize,
+    owns_stack_frame: bool,
+}
+
+const _: () = assert!(core::mem::size_of::<NativeArgs>() == 48);
+
+impl NativeArgs {
+    pub(crate) fn borrowed(start: usize, len: usize, has_keywords: bool) -> Self {
+        let keyword_index = if has_keywords { start.wrapping_add(len).wrapping_sub(1) as isize } else { -1 };
+        Self { cursor: ArgsCursor { start, len, keyword_index }, original_start: start, original_size: len, owns_stack_frame: false }
+    }
+}
+
 impl ArgsCursor {
     /// The frame's stack start, length, and whether its last value is the
     /// keyword hash.
