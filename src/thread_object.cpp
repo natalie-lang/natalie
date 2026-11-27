@@ -308,45 +308,34 @@ void ThreadObject::join_native() {
 // Throws a queued/terminal exception or returns Value::nil() if nothing was
 // deliverable. Callers in throw paths can ignore the return value.
 // Example code: https://en.cppreference.com/w/cpp/thread/thread/native_handle
-extern "C" size_t nat_rust_thread_list_size() noexcept {
-    return ThreadObject::list().size();
-}
-
-extern "C" uint64_t nat_rust_thread_list_at(size_t index) noexcept {
-    return nat_llvm_pack(ThreadObject::list().at(index));
-}
-
 void ThreadObject::add_to_list(ThreadObject *thread) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    s_list.push(thread);
+    list().storage->push(thread);
 }
 
 // Only the forking thread exists in a child process. The others are dead
 // there, and the collector must not wait for them to stop.
 extern "C" void nat_rust_thread_reset_after_fork() noexcept {
     auto *current = ThreadObject::current();
-    TM::Vector<ThreadObject *> survivors;
     for (auto *thread : ThreadObject::list()) {
-        if (thread == current)
-            survivors.push(thread);
-        else
+        if (thread != current)
             thread->set_status(ThreadObject::Status::Dead);
     }
-    ThreadObject::list() = survivors;
+    auto *storage = ThreadObject::list().storage;
+    storage->clear();
+    storage->push(current);
 }
 
 void ThreadObject::remove_from_list(ThreadObject *thread) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    size_t i;
-    bool found = false;
-    for (i = 0; i < s_list.size(); ++i) {
-        if (s_list.at(i) == thread) {
-            found = true;
-            break;
+    auto *storage = list().storage;
+    for (size_t i = 0; i < storage->size(); ++i) {
+        if ((*storage)[i].object() == thread) {
+            storage->remove(i);
+            return;
         }
     }
-    assert(found);
-    s_list.remove(i);
+    assert(false);
 }
 
 static_assert(sizeof(pthread_mutex_t) <= 64, "update PTHREAD_MUTEX_SIZE in thread_object.rs");
@@ -497,7 +486,7 @@ void ThreadObject::terminate_all(Env *env) {
         Vector<ThreadObject *> pending;
         {
             std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-            for (auto thread : s_list) {
+            for (auto thread : list()) {
                 if (thread->is_main())
                     continue;
                 pending.push(thread);

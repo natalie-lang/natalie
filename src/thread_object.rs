@@ -1101,10 +1101,6 @@ rust_method!(nat_rust_thread_value_method, |env, thread, _, _, _, ne| {
 });
 
 crate::rust_method::rust_method!(nat_rust_thread_list, |_, _, _, _, _, ne| {
-    extern "C" {
-        fn nat_rust_thread_list_size() -> usize;
-        fn nat_rust_thread_list_at(index: usize) -> Value;
-    }
     let _lock = crate::gc::GcLock::new();
     let count = unsafe { nat_rust_thread_list_size() };
     let (handle, result) = crate::array_object::ArrayHandle::create(count, ne)?;
@@ -1204,4 +1200,20 @@ unsafe fn nat_rust_thread_status(thread: Value) -> u8 {
 /// The current thread must be set up.
 pub(crate) unsafe fn nat_rust_thread_set_sleeping(sleeping: bool) {
     unsafe { (*thread_data(nat_rust_thread_current())).sleeping = sleeping };
+}
+
+static mut THREAD_LIST: crate::array_storage::ArrayStorage = crate::array_storage::ArrayStorage::empty();
+
+/// The live threads. C++ adds and removes them under the GC lock.
+#[no_mangle]
+pub(crate) extern "C" fn nat_rust_thread_registry() -> *mut crate::array_storage::ArrayStorage {
+    core::ptr::addr_of_mut!(THREAD_LIST)
+}
+
+unsafe fn nat_rust_thread_list_size() -> usize {
+    unsafe { (*nat_rust_thread_registry()).len() }
+}
+
+unsafe fn nat_rust_thread_list_at(index: usize) -> Value {
+    unsafe { (*nat_rust_thread_registry()).get(index).unwrap_or(Value::NIL) }
 }

@@ -48,6 +48,8 @@ struct ThreadAttributes {
     bool report_on_exception { true };
 };
 
+extern "C" ArrayStorage *nat_rust_thread_registry() noexcept;
+
 class ThreadObject : public Object {
     friend struct ObjectLayout;
 
@@ -258,7 +260,27 @@ public:
 
     static bool i_am_main() { return tl_current_thread == s_main; }
 
-    static TM::Vector<ThreadObject *> &list() { return s_list; }
+    // The live threads, in a Rust-owned ArrayStorage.
+    struct List {
+        ArrayStorage *storage;
+
+        struct Iterator {
+            ArrayStorage *storage;
+            size_t index;
+            ThreadObject *operator*() const { return static_cast<ThreadObject *>((*storage)[index].object()); }
+            Iterator &operator++() {
+                ++index;
+                return *this;
+            }
+            bool operator!=(const Iterator &other) const { return index != other.index; }
+        };
+
+        Iterator begin() const { return { storage, 0 }; }
+        Iterator end() const { return { storage, storage->size() }; }
+        size_t size() const { return storage->size(); }
+    };
+
+    static List list() { return { nat_rust_thread_registry() }; }
 
     static bool all_launched();
     static bool all_suspended_except_main();
@@ -300,7 +322,6 @@ private:
 
     inline static ThreadObject *s_main = nullptr;
     inline static pid_t s_process_id { 0 };
-    inline static TM::Vector<ThreadObject *> s_list {};
 
     // In addition to the sleep condition which can wake a sleeping thread,
     // we also need a way to wake a thread that is blocked on reading
