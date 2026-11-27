@@ -184,7 +184,16 @@ subsystems move.
    mutexes are `ArrayStorage`s. `terminal_exception` sits right after the
    block so Rust can read it at a fixed offset on every platform. The
    pthread mutexes, condition variable, and mach port stay last because their
-   sizes depend on the platform. With the layouts in Rust,
+   sizes depend on the platform. `src/thread_object.rs` mirrors the
+   platform-independent prefix as `ThreadData` and reads status, group,
+   attributes, the sleeping flag, and the current fiber directly. The thread
+   list (`nat_rust_thread_registry`) and the wake pipe are Rust statics.
+
+   `Env` is still constructed in C++, but Rust reads its fields at fixed
+   offsets (`EnvData` in `src/env.rs`: references, file, line, transparency).
+   `LocalVariables` cells are allocated by Rust
+   (`nat_rust_allocate_local_variables`) and still destroyed and traced
+   through cell_dispatch.cpp. With the layouts in Rust,
    most remaining C++ bridges for these families can move: Rust reads the
    payload directly (`ArrayHandle::from_value`, `table_handle` for hashes)
    instead of asking C++. Array's bridges have moved this way, apart from
