@@ -119,7 +119,6 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_class_data(
 }
 
 extern "C" {
-    fn nat_rust_read_superclass_data(superclass: Value) -> *const ClassData;
     fn nat_rust_subclass_parent(
         parent: *mut c_void,
         data: *mut *const ClassData,
@@ -349,7 +348,6 @@ pub(crate) unsafe extern "C" fn nat_rust_class_superclass(
 }
 
 extern "C" {
-    fn nat_rust_class_data(class: Value) -> *const ClassData;
 }
 
 fn class_data(class: Value) -> *const ClassData {
@@ -397,4 +395,23 @@ unsafe fn class_initialization_error(env: *mut c_void, superclass: Value, error:
         }
     };
     unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+// ClassData follows the 48-byte header and 112-byte ModuleData.
+const CLASS_DATA_OFFSET: usize = 160;
+
+/// # Safety
+///
+/// `class` must be a live class.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_class_data(class: Value) -> *const ClassData {
+    (class.to_bits() as *const u8).wrapping_add(CLASS_DATA_OFFSET).cast()
+}
+
+unsafe fn nat_rust_read_superclass_data(superclass: Value) -> *const ClassData {
+    if unsafe { crate::object::nat_rust_value_type(superclass) } == crate::object::CLASS {
+        unsafe { nat_rust_class_data(superclass) }
+    } else {
+        core::ptr::null()
+    }
 }

@@ -38,9 +38,7 @@ ClassObject *ClassObject::create(const ClassObject &other) {
     return klass;
 }
 
-extern "C" const Rust::ClassData *nat_rust_class_data(const ClassObject *klass) noexcept {
-    return &klass->class_data();
-}
+extern "C" const Rust::ClassData *nat_rust_class_data(const ClassObject *klass) noexcept;
 
 extern "C" Rust::Status nat_rust_class_superclass(Env *, const Rust::ClassData *, ClassObject *parent, std::exception_ptr *, uint64_t *) noexcept;
 
@@ -58,11 +56,6 @@ ClassObject *ClassObject::superclass(Env *env) {
     auto status = superclass_checked(env, &native_exception, &payload);
     auto parent = nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
     return parent.is_nil() ? nullptr : parent.as_class();
-}
-
-extern "C" const Rust::ClassData *nat_rust_read_superclass_data(uint64_t value) noexcept {
-    auto superclass = nat_llvm_unpack(value);
-    return superclass.is_class() ? nat_rust_class_data(superclass.as_class()) : nullptr;
 }
 
 extern "C" ClassObject *nat_rust_subclass_parent(ClassObject *parent, const Rust::ClassData **data) noexcept {
