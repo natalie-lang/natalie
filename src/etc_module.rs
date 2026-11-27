@@ -280,3 +280,49 @@ rust_call!(nat_rust_etc_uname, |env, _, _, ne| {
     }
     Ok(result)
 });
+
+/// The home directory for `user`, or for the current user when `length` is
+/// zero (preferring $HOME). Sets `found` to false when the user doesn't
+/// exist.
+///
+/// # Safety
+///
+/// `user` must point to `length` readable bytes and `found` must be
+/// writable. The result stays valid until the next passwd lookup.
+pub(crate) unsafe fn nat_rust_home_directory(user: *const u8, length: usize, found: *mut bool) -> *const c_char {
+    extern "C" {
+        fn getenv(name: *const c_char) -> *const c_char;
+    }
+    unsafe { found.write(true) };
+    let mut entry = EtcPasswd {
+        name: core::ptr::null(),
+        passwd: core::ptr::null(),
+        gecos: core::ptr::null(),
+        dir: core::ptr::null(),
+        shell: core::ptr::null(),
+        uid: 0,
+        gid: 0,
+    };
+    if length == 0 {
+        let home = unsafe { getenv(c"HOME".as_ptr()) };
+        if !home.is_null() {
+            return home;
+        }
+        if unsafe { nat_etc_getpwuid(nat_etc_current_uid(), &mut entry) } != 0 {
+            return entry.dir;
+        }
+        return c"~".as_ptr();
+    }
+    let mut name = crate::byte_buffer::Bytes::new();
+    let mut index = 0;
+    while index < length {
+        name.push(unsafe { user.wrapping_add(index).read() });
+        index = index.wrapping_add(1);
+    }
+    name.push(0);
+    if name.failed || unsafe { nat_etc_getpwnam(name.data.cast(), &mut entry) } == 0 {
+        unsafe { found.write(false) };
+        return core::ptr::null();
+    }
+    entry.dir
+}

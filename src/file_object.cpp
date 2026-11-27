@@ -3,7 +3,6 @@
 #include "natalie/ioutil.hpp"
 #include "natalie/llvm_runtime.hpp"
 #include "natalie/rust_runtime.hpp"
-#include <pwd.h>
 
 #include <errno.h>
 #include <fcntl.h>
@@ -17,25 +16,6 @@
 #include <utime.h>
 
 namespace Natalie {
-
-// Returns HOME or the passwd entry for the current user when the name is
-// empty. The result stays valid until the next passwd lookup.
-extern "C" const char *nat_rust_home_directory(const char *user, size_t length, bool *found) noexcept {
-    *found = true;
-    if (length == 0) {
-        if (auto home = getenv("HOME"))
-            return home;
-        auto pw = getpwuid(getuid());
-        return pw ? pw->pw_dir : "~";
-    }
-    String name(user, length);
-    auto pw = getpwnam(name.c_str());
-    if (!pw) {
-        *found = false;
-        return nullptr;
-    }
-    return pw->pw_dir;
-}
 
 // MRI defines these constants differently than the OS does in fnmatch.h
 #define FNM_NOESCAPE 0x01

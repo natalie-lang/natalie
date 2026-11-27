@@ -39,7 +39,6 @@ extern "C" {
     fn getcwd(buffer: *mut c_char, size: usize) -> *mut c_char;
     fn strlen(text: *const c_char) -> usize;
     fn nat_rust_env_errno(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_home_directory(user: *const u8, length: usize, found: *mut bool) -> *const c_char;
 }
 
 fn errno_error(env: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
@@ -211,7 +210,7 @@ fn operate(
                 unsafe { (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) }
             };
             let mut found = false;
-            let home = unsafe { nat_rust_home_directory(bytes, length, &mut found) };
+            let home = unsafe { crate::etc_module::nat_rust_home_directory(bytes, length, &mut found) };
             if !found {
                 return Ok(Value::NIL);
             }

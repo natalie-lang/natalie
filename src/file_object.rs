@@ -13,7 +13,6 @@ use core::ffi::{c_char, c_void};
 extern "C" {
     fn getcwd(buffer: *mut c_char, size: usize) -> *mut c_char;
     fn strlen(text: *const c_char) -> usize;
-    fn nat_rust_home_directory(user: *const u8, length: usize, found: *mut bool) -> *const c_char;
 }
 
 const PATH_LIMIT: usize = 4096;
@@ -56,7 +55,7 @@ fn push_expanded_tilde(
         user_length = user_length.wrapping_add(1);
     }
     let mut found = false;
-    let home = unsafe { nat_rust_home_directory(path.wrapping_add(1), user_length, &mut found) };
+    let home = unsafe { crate::etc_module::nat_rust_home_directory(path.wrapping_add(1), user_length, &mut found) };
     if !found {
         let mut message = Bytes::new();
         message.extend(b"user ");
