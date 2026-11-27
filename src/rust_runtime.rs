@@ -91,9 +91,6 @@ pub enum RubyExit {
 pub type RubyResult<T> = Result<T, RubyExit>;
 
 extern "C" {
-    fn nat_rust_assert_not_frozen(
-        env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_top_level_constant(
         env: *mut c_void, name: *const c_char, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -304,10 +301,30 @@ pub(crate) fn send_frame(
 // warns that it will be frozen and unchills it.
 pub(crate) fn assert_not_frozen(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<()> {
     let chilled = unsafe { object::is_string(value) && crate::string_object::string_is_chilled(value.to_bits() as *const c_void) };
-    if chilled || unsafe { object::nat_rust_value_is_frozen(value) } {
-        let mut detail = 0;
-        let status = unsafe { nat_rust_assert_not_frozen(env, value, native_exception, &mut detail) };
-        read_outcome(status, detail)?;
+    if unsafe { object::nat_rust_value_is_frozen(value) } {
+        let inspected = if responds_to(env, value, c"inspect", native_exception)? {
+            send_with_arguments(env, value, c"inspect", &[], native_exception)?
+        } else {
+            crate::kernel_module::default_inspect(env, value, native_exception)?
+        };
+        let class = object::real_class(value);
+        return errors::raise(
+            env, c"FrozenError",
+            &[errors::Part::Text(b"can't modify frozen "), errors::Part::Display(class), errors::Part::Text(b": "), errors::Part::Display(inspected)],
+            native_exception,
+        );
+    }
+    if chilled {
+        if crate::string_object::chilled_by_symbol(value) {
+            errors::deprecation_warn(
+                env,
+                &[errors::Part::Text(b"string returned by :"), errors::Part::Display(value), errors::Part::Text(b".to_s will be frozen in the future")],
+                native_exception,
+            )?;
+        } else {
+            errors::deprecation_warn(env, &[errors::Part::Text(b"literal string will be frozen in the future")], native_exception)?;
+        }
+        crate::string_object::unset_chilled(value);
     }
     Ok(())
 }

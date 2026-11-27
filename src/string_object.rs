@@ -6148,6 +6148,14 @@ pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, 
 }
 
 // Marks a String from Symbol#to_s, which warns before its first mutation.
+pub(crate) fn chilled_by_symbol(string: Value) -> bool {
+    unsafe { (*string_data(string.to_bits() as *mut c_void)).chilled == 2 }
+}
+
+pub(crate) fn unset_chilled(string: Value) {
+    unsafe { (*string_data(string.to_bits() as *mut c_void)).chilled = 0 };
+}
+
 pub(crate) fn set_chilled_by_symbol(string: Value) {
     unsafe { (*string_data(string.to_bits() as *mut c_void)).chilled = 2 };
 }
