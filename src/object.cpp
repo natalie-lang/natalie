@@ -64,6 +64,39 @@ Object::~Object() {
     nat_rust_dispose_object_data(&m_data);
 }
 
+extern "C" Rust::Status nat_rust_allocate_zeroed_object(uint64_t, int, size_t, std::exception_ptr *, uint64_t *) noexcept;
+extern "C" void nat_rust_copy_object_header(void *, const void *) noexcept;
+
+Object *Object::create() {
+    return create(Type::Object, GlobalEnv::the()->Object());
+}
+
+Object *Object::create(ClassObject *klass) {
+    return create(Type::Object, klass);
+}
+
+Object *Object::create(Type type) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_allocate_zeroed_object(0, static_cast<int>(type), sizeof(Object), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).object();
+}
+
+Object *Object::create(Type type, ClassObject *klass) {
+    assert(klass);
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_allocate_zeroed_object(nat_llvm_pack(klass), static_cast<int>(type), sizeof(Object), &native_exception, &payload);
+    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).object();
+}
+
+Object *Object::create(const Object &other) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    auto *object = create(other.type());
+    nat_rust_copy_object_header(object, &other);
+    return object;
+}
+
 using ConstructCell = Rust::Status (*)(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_construct_complex(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
