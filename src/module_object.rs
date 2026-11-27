@@ -375,21 +375,7 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_apply_module_function_under_lock(
-        env: *mut c_void,
-        owner: Value,
-        name: *mut c_void,
-        copy: bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     pub(crate) fn nat_rust_read_method_body(source: Value, body: *mut *mut c_void) -> MethodBodyKind;
-    fn nat_rust_method_body_inherits(
-        receiver: *mut c_void,
-        owner: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_define_block_body(
         env: *mut c_void,
         receiver: Value,
@@ -425,12 +411,6 @@ extern "C" {
     fn nat_rust_module_eval_no_block(
         env: *mut c_void,
         eval: bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_append_module(
-        result: *mut c_void,
-        module: *mut c_void,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -2752,4 +2732,37 @@ unsafe fn nat_rust_check_module_function_receiver(env: *mut c_void, owner: Value
 
 unsafe fn nat_rust_check_module_function_singleton(env: *mut c_void, owner: Value, singleton: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
     unsafe { crate::write_outcome(crate::assert_not_frozen_for(env, singleton, owner, native_exception).map(|()| 0), payload) }
+}
+
+unsafe fn nat_rust_append_module(result: *mut c_void, module: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { crate::nat_rust_append_symbol(result, module, native_exception, payload) }
+}
+
+// Whether `receiver` is a proper descendant of `owner`.
+unsafe fn nat_rust_method_body_inherits(receiver: *mut c_void, owner: *mut c_void, _native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let _lock = crate::gc::GcLock::new();
+    let inherits = owner != receiver && unsafe { nat_rust_ancestors_include((*ancestry_of(receiver)).next, owner) };
+    unsafe { payload.write(u64::from(inherits)) };
+    Status::Ok
+}
+
+// module_function for one method: the method `name` resolves to from
+// `owner` (or Object), copied to the singleton unless it is private and
+// `copy` is false.
+unsafe fn nat_rust_apply_module_function_under_lock(
+    env: *mut c_void, owner: Value, name: *mut c_void, copy: bool, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let _lock = crate::gc::GcLock::new();
+    let module = owner.to_bits() as *mut c_void;
+    let object = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Object) };
+    let found = find_method(module, name).or_else(|| find_method(object, name));
+    match found {
+        Some((method, visibility)) if !method.is_null() => {
+            if !copy && visibility == PRIVATE_VISIBILITY {
+                return Status::Ok;
+            }
+            unsafe { nat_rust_apply_resolved_module_function(env, owner, name, method, copy, native_exception, payload) }
+        }
+        _ => unsafe { crate::write_outcome(undefined_method_error::<u64>(env, module, name, native_exception), payload) },
+    }
 }

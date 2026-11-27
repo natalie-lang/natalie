@@ -494,14 +494,6 @@ enum class AncestorRelation : int8_t {
 
 extern "C" AncestorRelation nat_rust_compare_ancestors(ModuleObject *, ModuleObject *) noexcept;
 
-extern "C" Rust::Status nat_rust_append_module(ArrayObject *result, ModuleObject *module, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        result->push(module);
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
 bool ModuleObject::ancestors_includes(Env *, ModuleObject *module) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     return nat_rust_ancestors_include(this, module);
@@ -639,13 +631,6 @@ extern "C" MethodBodyKind nat_rust_read_method_body(uint64_t bits, void **body) 
     return MethodBodyKind::Invalid;
 }
 
-extern "C" Rust::Status nat_rust_method_body_inherits(ModuleObject *receiver, ModuleObject *owner, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return receiver->is_subclass_of(owner);
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_define_block_body(Env *env, uint64_t receiver, SymbolObject *name, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         return nat_llvm_pack(nat_llvm_unpack(receiver).as_module()->define_method(env, name, block));
@@ -708,21 +693,6 @@ void ModuleObject::set_method_visibility(Env *env, SymbolObject *name, MethodVis
 }
 
 extern "C" Rust::Status nat_rust_apply_resolved_module_function(Env *, uint64_t, SymbolObject *, Method *, bool copy, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_apply_module_function_under_lock(Env *env, uint64_t owner, SymbolObject *name, bool copy, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        auto *module = nat_llvm_unpack(owner).as_module();
-        auto method = module->find_method(env, name);
-        if (!method)
-            method = GlobalEnv::the()->Object()->find_method(env, name);
-        module->assert_method_defined(env, name, method);
-        if (!copy && method.visibility() == MethodVisibility::Private)
-            return Rust::Status::Ok;
-        return nat_rust_apply_resolved_module_function(env, owner, name, method.method(), copy, native_exception, payload);
-    },
-        native_exception, payload);
-}
 
 extern "C" Rust::Status nat_rust_module_function(Env *, uint64_t, const Args *, size_t, std::exception_ptr *, uint64_t *) noexcept;
 
