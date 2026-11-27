@@ -177,7 +177,10 @@ subsystems move.
    Fiber#resume, Thread#initialize, Object#singleton_method_alias, and
    FiberObject::yield). Find candidates by grepping for `->name(`, `.name(`,
    and `::name(` outside the definition, delete them, and let the build
-   report the ones still called through an implicit `this`.
+   report the ones still called through an implicit `this`. Include test/
+   in the search: native fixtures (test/support/llvm/fixture.cpp) and C++
+   embedded in the Ruby tests call the C++ API too, and the build doesn't
+   compile them.
 
 5. **Finish the runtime and its platform services.** Port the remaining
    object families and builtins, then remove their C++ adapters. Move thread
