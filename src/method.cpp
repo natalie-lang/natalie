@@ -22,80 +22,102 @@ extern "C" LexicalScope *nat_rust_method_scope(const void *) noexcept;
 extern "C" Method *nat_rust_method_original(const void *) noexcept;
 extern "C" Rust::Status nat_rust_trace_method_references(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
-Method::Method(TM::String &&name, ModuleObject *owner, LexicalScope *lexical_scope, MethodFnPtr fn, int arity, int break_point, const char *file, size_t line, const ParamDescriptor *parameters, CheckedMethodFnPtr checked_fn)
-    : Cell { CellKind::Method }
-    , m_name { std::move(name) }
-    , m_fn { fn }
-    , m_checked_fn { checked_fn }
-    , m_arity { arity }
-    , m_break_point { break_point }
-    , m_file { file ? Optional<String>(file) : Optional<String>() }
-    , m_line { line ? Optional<size_t>(line) : Optional<size_t>() }
-    , m_parameters { parameters } {
-    assert(fn || checked_fn);
-    nat_rust_init_method_references(m_references, owner, lexical_scope, nullptr, nullptr);
+Method *Method::allocate() {
+    return static_cast<Method *>(nat_rust_allocate_method());
 }
 
-Method::Method(TM::String &&name, ModuleObject *owner, Block *block)
-    : Cell { CellKind::Method }
-    , m_name { std::move(name) }
-    , m_arity { block->arity() }
-    , m_parameters { block->parameters() } {
+Method *Method::create(const TM::String &name, ModuleObject *owner, LexicalScope *lexical_scope, MethodFnPtr fn, int arity, int break_point, const char *file, size_t line, const ParamDescriptor *parameters, CheckedMethodFnPtr checked_fn) {
+    assert(fn || checked_fn);
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    auto *method = allocate();
+    auto *data = method->data();
+    data->name.set_str(name);
+    data->fn = fn;
+    data->checked_fn = checked_fn;
+    data->arity = arity;
+    data->break_point = break_point;
+    if (file)
+        data->file.set_str(file);
+    if (line) {
+        data->line = line;
+        data->has_line = true;
+    }
+    data->parameters = parameters;
+    nat_rust_init_method_references(data->references, owner, lexical_scope, nullptr, nullptr);
+    return method;
+}
+
+Method *Method::create(const TM::String &name, ModuleObject *owner, Block *block) {
+    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    auto *method = allocate();
+    auto *data = method->data();
+    data->name.set_str(name);
+    data->arity = block->arity();
+    data->parameters = block->parameters();
     uint64_t bound_self = block->is_from_method() ? nat_llvm_pack(block->self()) : 0;
-    nat_rust_init_method_references(m_references, owner, block->lexical_scope(), nullptr, block->is_from_method() ? &bound_self : nullptr);
+    nat_rust_init_method_references(data->references, owner, block->lexical_scope(), nullptr, block->is_from_method() ? &bound_self : nullptr);
     auto *closure = Env::create(*block->env());
     assert(closure);
-    nat_rust_set_method_env(m_references, closure);
-    block->copy_fn_pointer_to_method(this);
+    nat_rust_set_method_env(data->references, closure);
+    block->copy_fn_pointer_to_method(method);
 
     if (block->has_return())
-        m_break_point = -1;
+        data->break_point = -1;
 
     if (block->env()->file()) {
-        m_file = block->env()->file();
-        m_line = block->env()->line();
+        data->file.set_str(block->env()->file());
+        data->line = block->env()->line();
+        data->has_line = true;
     }
+    return method;
 }
 
+extern "C" void nat_rust_drop_method_strings(Method::Data *) noexcept;
+
 Method::~Method() {
-    nat_rust_drop_method_references(m_references);
+    nat_rust_drop_method_references(data()->references);
+    nat_rust_drop_method_strings(data());
 }
 
 Method *Method::from_other(const TM::String &name, ModuleObject *owner, Method *other) {
-    auto *method = new Method { name, owner, other->lexical_scope(), other->m_fn, other->arity(), 0, nullptr, 0, nullptr, other->m_checked_fn };
-    nat_rust_copy_method_closure(method->m_references, other->m_references, other);
-    method->m_file = other->m_file;
-    method->m_line = other->m_line;
-    method->m_break_point = other->m_break_point;
-    method->m_parameters = other->m_parameters;
+    auto *method = create(name, owner, other->lexical_scope(), other->data()->fn, other->arity(), 0, nullptr, 0, nullptr, other->data()->checked_fn);
+    auto *data = method->data();
+    auto *source = other->data();
+    nat_rust_copy_method_closure(data->references, source->references, other);
+    if (source->file.bytes)
+        data->file.set_str(source->file.c_str(), source->file.size());
+    data->line = source->line;
+    data->has_line = source->has_line;
+    data->break_point = source->break_point;
+    data->parameters = source->parameters;
     return method;
 }
 
 Env *Method::env() const {
-    return nat_rust_method_env(m_references);
+    return nat_rust_method_env(data()->references);
 }
 
 ModuleObject *Method::owner() const {
-    return nat_rust_method_owner(m_references);
+    return nat_rust_method_owner(data()->references);
 }
 
 LexicalScope *Method::lexical_scope() const {
-    return nat_rust_method_scope(m_references);
+    return nat_rust_method_scope(data()->references);
 }
 
 Method *Method::original_method() const {
-    return nat_rust_method_original(m_references);
+    return nat_rust_method_original(data()->references);
 }
 
 extern "C" void nat_rust_set_method_alias(void *) noexcept;
 extern "C" bool nat_rust_method_references_alias(const void *) noexcept;
 
 void Method::mark_alias() {
-    nat_rust_set_method_alias(m_references);
+    nat_rust_set_method_alias(data()->references);
 }
 
 bool Method::is_alias() const {
-    return nat_rust_method_references_alias(m_references);
+    return nat_rust_method_references_alias(data()->references);
 }
 
 extern "C" void nat_rust_mark_method_alias(Method *method) noexcept {
@@ -109,7 +131,7 @@ extern "C" bool nat_rust_method_is_alias(const Method *method) noexcept {
 void Method::visit_children(Visitor &visitor) const {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
-    auto status = nat_rust_trace_method_references(m_references, &visitor, &native_exception, &payload);
+    auto status = nat_rust_trace_method_references(data()->references, &visitor, &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
 }
 
@@ -150,16 +172,16 @@ extern "C" Rust::Status nat_rust_method_exit_value(Env *env, uint64_t exception,
 }
 
 Value Method::call(Env *env, Value self, Args &&args, Block *block, Rust::CheckedExit *exit) const {
-    assert(m_fn || m_checked_fn);
+    assert(data()->fn || data()->checked_fn);
     MethodInvocation invocation;
-    nat_rust_read_method_invocation(m_references, &invocation);
+    nat_rust_read_method_invocation(data()->references, &invocation);
 
     // Bodies compiled as blocks do not enforce positional method arity.
     // Parameter descriptors retain the full bounds, including optional args.
     MethodArity arity;
-    if (invocation.env && m_parameters && !nat_rust_method_arity_matches(m_parameters, args.size(false), args.size(), &arity)) {
+    if (invocation.env && data()->parameters && !nat_rust_method_arity_matches(data()->parameters, args.size(false), args.size(), &arity)) {
         Vector<String> required_keywords;
-        for (auto param = m_parameters; param->kind != ParamKind::End; ++param) {
+        for (auto param = data()->parameters; param->kind != ParamKind::End; ++param) {
             if (param->kind == ParamKind::KeyReq)
                 required_keywords.push(String(param->name));
         }
@@ -192,17 +214,17 @@ Value Method::call(Env *env, Value self, Args &&args, Block *block, Rust::Checke
         }
         return invoke();
     };
-    auto call_fn = [&] { return with_calling_env([&] { return m_fn(&e, self, std::move(args), block); }); };
-    if (!m_checked_fn && m_break_point != -1 && m_break_point <= 0)
+    auto call_fn = [&] { return with_calling_env([&] { return data()->fn(&e, self, std::move(args), block); }); };
+    if (!data()->checked_fn && data()->break_point != -1 && data()->break_point <= 0)
         return call_fn();
 
     std::exception_ptr native_exception;
     uint64_t payload;
-    auto status = m_checked_fn
-        ? with_calling_env([&] { return m_checked_fn(&e, self, std::move(args), block, &native_exception, &payload); })
+    auto status = data()->checked_fn
+        ? with_calling_env([&] { return data()->checked_fn(&e, self, std::move(args), block, &native_exception, &payload); })
         : Rust::capture([&] { return nat_llvm_pack(call_fn()); }, &native_exception, &payload);
     if (status != Rust::Status::Ok)
-        status = nat_rust_finish_method(env, m_break_point, status, &payload, m_checked_fn ? exit : nullptr, &native_exception);
+        status = nat_rust_finish_method(env, data()->break_point, status, &payload, data()->checked_fn ? exit : nullptr, &native_exception);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 

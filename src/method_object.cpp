@@ -30,9 +30,9 @@ Value method_object_to_proc(Env *env, Value method_object) {
     auto receiver = nat_llvm_unpack(nat_rust_method_object_receiver(nat_llvm_pack(method_object)));
     auto closure = Env::create();
     closure->set_lexical_scope(method->lexical_scope());
-    if (method->get_file()) {
-        closure->set_file(method->get_file().value().c_str());
-        closure->set_line(method->get_line().value_or(0));
+    if (method->file()) {
+        closure->set_file(method->file());
+        closure->set_line(method->line().value_or(0));
     }
     closure->var_set("method", 0, true, method_object);
     auto checked_fn = [](Env *env, Value, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -72,16 +72,16 @@ extern "C" Rust::Status nat_rust_method_text(const Method *method, uint8_t kind,
         case 1:
             return nat_llvm_pack(StringObject::create(method->original_name()));
         default:
-            if (!method->get_file())
+            if (!method->file())
                 return nat_llvm_pack(Value::nil());
-            return nat_llvm_pack(StringObject::create(method->get_file().value()));
+            return nat_llvm_pack(StringObject::create(method->file()));
         }
     },
         native_exception, payload);
 }
 
 extern "C" size_t nat_rust_method_line(const Method *method) noexcept {
-    return method->get_line().value_or(0);
+    return method->line().value_or(0);
 }
 
 }

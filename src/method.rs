@@ -688,3 +688,72 @@ pub(crate) unsafe fn forward_checked_exit(
     }
     status
 }
+
+/// A Method cell: the cell header, then this. C++ (method.hpp) mirrors it
+/// as `Method::Data` and fills it in after `nat_rust_allocate_method`.
+#[repr(C)]
+pub(crate) struct MethodData {
+    name: crate::string_buffer::StringBuffer,
+    references: [u64; 7],
+    function: *const c_void,
+    checked_function: *const c_void,
+    arity: core::ffi::c_int,
+    break_point: core::ffi::c_int,
+    // Null bytes means the method has no source file.
+    file: crate::string_buffer::StringBuffer,
+    line: usize,
+    has_line: bool,
+    parameters: *const c_void,
+}
+
+const METHOD_KIND: u8 = 10;
+const METHOD_DATA_OFFSET: usize = 8;
+const METHOD_SIZE: usize = METHOD_DATA_OFFSET + core::mem::size_of::<MethodData>();
+
+/// A zeroed Method cell for C++ to fill in.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_allocate_method() -> *mut c_void {
+    extern "C" {
+        fn abort() -> !;
+        fn nat_rust_heap_allocate(size: usize) -> *mut u8;
+    }
+    let cell = unsafe { nat_rust_heap_allocate(METHOD_SIZE) };
+    if cell.is_null() {
+        unsafe { abort() };
+    }
+    let empty = || crate::string_buffer::StringBuffer { bytes: core::ptr::null_mut(), length: 0, capacity: 0 };
+    unsafe {
+        cell.write(METHOD_KIND);
+        cell.wrapping_add(METHOD_DATA_OFFSET).cast::<MethodData>().write(MethodData {
+            name: empty(),
+            references: [0; 7],
+            function: core::ptr::null(),
+            checked_function: core::ptr::null(),
+            arity: 0,
+            break_point: 0,
+            file: empty(),
+            line: 0,
+            has_line: false,
+            parameters: core::ptr::null(),
+        });
+    }
+    cell.cast()
+}
+
+/// Frees a Method's name and file. C++ drops the references separately.
+///
+/// # Safety
+///
+/// `data` must be a Method's payload, not used again afterwards.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_drop_method_strings(data: *mut MethodData) {
+    extern "C" {
+        fn free(pointer: *mut c_void);
+    }
+    unsafe {
+        free((*data).name.bytes.cast());
+        free((*data).file.bytes.cast());
+    }
+}
+
+const _: () = assert!(core::mem::size_of::<MethodReferences>() <= core::mem::size_of::<[u64; 7]>());

@@ -625,7 +625,7 @@ void ModuleObject::install_method_body(Env *env, SymbolObject *name, Method *met
 
 SymbolObject *ModuleObject::define_method(Env *env, SymbolObject *name, LexicalScope *lexical_scope, MethodFnPtr fn, int arity, int break_point, MethodVisibility visibility, const ParamDescriptor *parameters, CheckedMethodFnPtr checked_fn) {
     assert_not_frozen(env, this);
-    Method *method = new Method { name->string(), this, lexical_scope, fn, arity, break_point, env->file(), env->line(), parameters, checked_fn };
+    Method *method = Method::create(name->string(), this, lexical_scope, fn, arity, break_point, env->file(), env->line(), parameters, checked_fn);
     install_method_body(env, name, method, visibility);
     return name;
 }
@@ -644,7 +644,7 @@ SymbolObject *ModuleObject::define_method(Env *env, SymbolObject *name, MethodFn
 
 SymbolObject *ModuleObject::define_method(Env *env, SymbolObject *name, Block *block) {
     assert_not_frozen(env, this);
-    Method *method = new Method { name->string(), this, block };
+    Method *method = Method::create(name->string(), this, block);
     install_method_body(env, name, method, definition_defaults().visibility);
     return name;
 }
