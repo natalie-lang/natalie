@@ -60,7 +60,6 @@ public:
     static HashObject *create_from_words(Env *, size_t, const uint64_t *);
 
     static Value ruby2_keywords_hash(Env *, Value);
-    bool *ruby2_keywords_flag() { return &data()->is_ruby2_keywords_hash; }
 
     size_t size() const;
 

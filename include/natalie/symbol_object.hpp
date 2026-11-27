@@ -55,7 +55,6 @@ public:
     bool is_global_name() const { return name_type() == NameType::Global; }
     bool is_ivar_name() const { return name_type() == NameType::IVar; }
     bool is_cvar_name() const { return name_type() == NameType::CVar; }
-    bool is_invalid_name() const { return name_type() == NameType::Invalid; }
 
     Value name(Env *) const;
 

@@ -104,16 +104,7 @@ public:
             data()->validity = Validity::Unknown;
     }
 
-    void force_validity(Validity validity) {
-        data()->validity = validity;
-    }
-
     EncodingObject *encoding() const { return data()->encoding.ptr(); }
-    Validity *validity_cache() const { return &data()->validity; }
-    void set_byte(size_t offset, uint8_t byte) {
-        data()->string[offset] = static_cast<char>(byte);
-        data()->validity = Validity::Unknown;
-    }
     void set_encoding(EncodingObject *encoding) { data()->encoding = encoding; }
     bool is_ascii_only() const;
 

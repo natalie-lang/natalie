@@ -37,7 +37,6 @@ struct StringBuffer {
     TM::StringView view() const { return TM::StringView(c_str(), 0, byte_length); }
     TM::String to_string() const { return TM::String(c_str(), byte_length); }
 
-    void reserve(size_t capacity) { check(nat_rust_string_buffer_reserve(this, capacity)); }
     void set_str(const char *source, size_t length) { check(nat_rust_string_buffer_set(this, source, length)); }
     void set_str(const char *source) { set_str(source, strlen(source)); }
     void set_str(const TM::String &source) { set_str(source.c_str(), source.size()); }

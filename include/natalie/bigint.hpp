@@ -97,12 +97,6 @@ public:
     bool operator<=(long long b) const { return bigint_cmp(m_data, BigInt(b).m_data) <= 0; }
     bool operator>=(long long b) const { return bigint_cmp(m_data, BigInt(b).m_data) >= 0; }
 
-    long to_long() const {
-        char buf[32];
-        bigint_write(buf, 32, m_data);
-        return strtol(buf, nullptr, 10);
-    }
-
     long long to_long_long() const {
         char buf[32];
         bigint_write(buf, 32, m_data);

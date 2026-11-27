@@ -75,7 +75,6 @@ public:
     static EncodingObject *default_internal() { return nat_rust_encoding_default(1); }
     static EncodingObject *locale() { return nat_rust_encoding_default(2); }
     static EncodingObject *filesystem() { return nat_rust_encoding_default(3); }
-    static void set_default(uint8_t kind, EncodingObject *encoding) { nat_rust_encoding_set_default(kind, encoding); }
 
     static EncodingObject *get(Encoding encoding) { return nat_rust_encoding_object(static_cast<size_t>(encoding)); }
 
