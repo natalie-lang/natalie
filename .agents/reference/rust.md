@@ -218,6 +218,12 @@ subsystems move.
    in the search: native fixtures (test/support/llvm/fixture.cpp) and C++
    embedded in the Ruby tests call the C++ API too, and the build doesn't
    compile them.
+   A C++ API that extensions use can also vanish without being deleted:
+   executables link libnatalie.a statically, so once nothing in the runtime
+   references a .cpp file's object, the linker drops it and a shared library
+   that calls into it fails to load (`CompilerTest#test_shared_libraries_*`).
+   Make such small handle classes header-only, calling the Rust functions
+   directly, as `ThrowCatchException` does.
 
 5. **Finish the runtime and its platform services.** Port the remaining
    object families and builtins, then remove their C++ adapters. Move thread
