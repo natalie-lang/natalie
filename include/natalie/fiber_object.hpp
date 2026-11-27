@@ -61,23 +61,46 @@ public:
         Terminated,
     };
 
-    static FiberObject *create() {
-        return new FiberObject();
-    }
+    // A fiber's fields after the object header, laid out in Rust's
+    // allocation. Keep in sync with FiberData in src/fiber_object.rs.
+    struct Data {
+        ArrayStorage args_stack { 100 };
+        Block *block { nullptr };
+        FiberAttributes attributes {};
+        mco_coro *coroutine {};
+        void *start_of_stack { nullptr };
+        void *end_of_stack { nullptr };
+        ThreadObject *thread { nullptr };
+        HashObject *thread_storage { nullptr };
+        void *asan_fake_stack_start { nullptr };
+        void *asan_stack_base { nullptr };
+        size_t asan_stack_size { 0 };
+        Status status { Status::Created };
+        ArrayStorage args { 0 };
+        FiberObject *previous_fiber { nullptr };
+        const RecursionFrame *recursion { nullptr };
+        Rust::ModuleEvalScope *module_eval_scope { nullptr };
+        Rust::InstanceEvalScope *instance_eval_scope { nullptr };
+        Rust::MissingDispatch *missing_dispatch { nullptr };
+        Rust::FiberMatchScopes match_scopes {};
+        ExceptionObject *error { nullptr };
+        bool redo_flag { false };
+    };
 
-    static FiberObject *create(ClassObject *klass) {
-        return new FiberObject(klass);
-    }
+    static FiberObject *create();
+    static FiberObject *create(ClassObject *klass);
 
     ~FiberObject() {
-        nat_rust_drop_fiber_match_scopes(&m_match_scopes);
-        if (!m_coroutine) {
-            // FiberObject::initialize() can raise before the m_coroutine is created.
+        nat_rust_drop_fiber_match_scopes(&data()->match_scopes);
+        auto *coroutine = data()->coroutine;
+        data()->~Data();
+        if (!coroutine) {
+            // FiberObject::initialize() can raise before the coroutine is created.
             return;
         }
-        auto user_data = (coroutine_user_data *)m_coroutine->user_data;
+        auto user_data = (coroutine_user_data *)coroutine->user_data;
         delete user_data;
-        mco_destroy(m_coroutine);
+        mco_destroy(coroutine);
     }
 
     constexpr static int STACK_SIZE = 1024 * 1024;
@@ -86,108 +109,81 @@ public:
 
     static Value yield(Env *env, Args args);
 
-    bool is_alive() const { return m_status != Status::Terminated; }
-    bool is_blocking() const { return m_attributes.blocking; }
+    bool is_alive() const { return data()->status != Status::Terminated; }
+    bool is_blocking() const { return data()->attributes.blocking; }
     Value resume(Env *env, Args args);
     static Value scheduler() { return ThreadObject::current()->fiber_scheduler(); }
     static bool scheduler_is_relevant() { return !current()->is_blocking() && !scheduler().is_nil(); }
-    FiberAttributes *attributes() { return &m_attributes; }
-    Status status_value() const { return m_status; }
+    FiberAttributes *attributes() { return &data()->attributes; }
+    Status status_value() const { return data()->status; }
     void swap_to_previous(Env *env, size_t arg_size, Value *arg_data);
 
-    Block *block() { return m_block; }
+    Block *block() { return data()->block; }
 
     // "bottom" -- high address
-    void *start_of_stack() { return m_start_of_stack; }
-    void set_start_of_stack(void *ptr) { m_start_of_stack = ptr; }
+    void *start_of_stack() { return data()->start_of_stack; }
+    void set_start_of_stack(void *ptr) { data()->start_of_stack = ptr; }
 
     // "top" -- low address
-    void *end_of_stack() { return m_end_of_stack; }
-    void set_end_of_stack(void *ptr) { m_end_of_stack = ptr; }
+    void *end_of_stack() { return data()->end_of_stack; }
+    void set_end_of_stack(void *ptr) { data()->end_of_stack = ptr; }
 
-    void set_status(Status status) { m_status = status; }
+    void set_status(Status status) { data()->status = status; }
 
     void visit_children(Visitor &) const;
     void visit_children_from_stack(Visitor &) const;
     void visit_children_from_asan_fake_stack(Visitor &, Cell *) const;
 
     TM::String dbg_inspect(int indent = 0) const {
-        return TM::String::format("<FiberObject {h} stack={h}..{h}>", this, m_end_of_stack, m_start_of_stack);
+        return TM::String::format("<FiberObject {h} stack={h}..{h}>", this, data()->end_of_stack, data()->start_of_stack);
     }
 
     static FiberObject *current() { return tl_current_thread->current_fiber(); }
     static FiberObject *main() { return tl_current_thread->main_fiber(); }
 
-    Vector<Value> &args() { return m_args; }
+    ArrayStorage &args() { return data()->args; }
     void set_args(size_t arg_size, Value *arg_data);
 
-    ExceptionObject *error() { return m_error; }
-    void set_error(ExceptionObject *error) { m_error = error; }
+    ExceptionObject *error() { return data()->error; }
+    void set_error(ExceptionObject *error) { data()->error = error; }
 
-    HashObject *thread_storage() { return m_thread_storage; }
+    HashObject *thread_storage() { return data()->thread_storage; }
     HashObject *ensure_thread_storage();
 
-    FiberObject *previous_fiber() const { return m_previous_fiber; }
-    const RecursionFrame **recursion_slot() { return &m_recursion; }
-    Rust::ModuleEvalScope **module_eval_slot() { return &m_module_eval_scope; }
-    Rust::InstanceEvalScope **instance_eval_slot() { return &m_instance_eval_scope; }
-    Rust::MissingDispatch **missing_dispatch_slot() { return &m_missing_dispatch; }
-    Rust::FiberMatchScopes *match_scopes() { return &m_match_scopes; }
+    FiberObject *previous_fiber() const { return data()->previous_fiber; }
+    const RecursionFrame **recursion_slot() { return &data()->recursion; }
+    Rust::ModuleEvalScope **module_eval_slot() { return &data()->module_eval_scope; }
+    Rust::InstanceEvalScope **instance_eval_slot() { return &data()->instance_eval_scope; }
+    Rust::MissingDispatch **missing_dispatch_slot() { return &data()->missing_dispatch; }
+    Rust::FiberMatchScopes *match_scopes() { return &data()->match_scopes; }
 
-    void set_redo_flag() { m_redo_flag = true; }
+    void set_redo_flag() { data()->redo_flag = true; }
     bool check_redo_flag_and_clear() {
-        auto value = m_redo_flag;
-        m_redo_flag = false;
+        auto value = data()->redo_flag;
+        data()->redo_flag = false;
         return value;
     }
 
 #ifdef __SANITIZE_ADDRESS__
     void *
     asan_stack_base() const {
-        return m_asan_stack_base;
+        return data()->asan_stack_base;
     }
-    void set_asan_stack_base(void *base) { m_asan_stack_base = base; }
+    void set_asan_stack_base(void *base) { data()->asan_stack_base = base; }
 
-    size_t asan_stack_size() const { return m_asan_stack_size; }
-    void set_asan_stack_size(size_t size) { m_asan_stack_size = size; }
+    size_t asan_stack_size() const { return data()->asan_stack_size; }
+    void set_asan_stack_size(size_t size) { data()->asan_stack_size = size; }
 
-    void *asan_fake_stack_start() const { return m_asan_fake_stack_start; }
-    void set_asan_fake_stack_start(void *start) { m_asan_fake_stack_start = start; }
+    void *asan_fake_stack_start() const { return data()->asan_fake_stack_start; }
+    void set_asan_fake_stack_start(void *start) { data()->asan_fake_stack_start = start; }
 #endif
 
 private:
-    FiberObject()
-        : Object { Object::Type::Fiber, GlobalEnv::the()->Object()->const_fetch("Fiber"_s).as_class() } { }
-
-    FiberObject(ClassObject *klass)
-        : Object { Object::Type::Fiber, klass } { }
+    FiberObject() = delete;
+    Data *data() const { return reinterpret_cast<Data *>(reinterpret_cast<uintptr_t>(this) + sizeof(Object)); }
 
     friend Args;
     friend ThreadObject;
-
-    ArrayStorage m_args_stack { 100 };
-    Block *m_block { nullptr };
-    FiberAttributes m_attributes {};
-    mco_coro *m_coroutine {};
-    void *m_start_of_stack { nullptr };
-    void *m_end_of_stack { nullptr };
-    ThreadObject *m_thread { nullptr };
-    HashObject *m_thread_storage { nullptr };
-#ifdef __SANITIZE_ADDRESS__
-    void *m_asan_fake_stack_start { nullptr };
-    void *m_asan_stack_base { nullptr };
-    size_t m_asan_stack_size { 0 };
-#endif
-    Status m_status { Status::Created };
-    TM::Vector<Value> m_args {};
-    FiberObject *m_previous_fiber { nullptr };
-    const RecursionFrame *m_recursion { nullptr };
-    Rust::ModuleEvalScope *m_module_eval_scope { nullptr };
-    Rust::InstanceEvalScope *m_instance_eval_scope { nullptr };
-    Rust::MissingDispatch *m_missing_dispatch { nullptr };
-    Rust::FiberMatchScopes m_match_scopes {};
-    ExceptionObject *m_error { nullptr };
-    bool m_redo_flag { false };
 };
 
 }

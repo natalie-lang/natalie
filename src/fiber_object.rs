@@ -282,10 +282,15 @@ pub(crate) unsafe extern "C" fn nat_rust_fiber_validate_storage(
 
 // object_layout.cpp checks this offset.
 pub(crate) unsafe fn fiber_previous(fiber: Value) -> Value {
-    unsafe { let previous = *((fiber.to_bits() as *const u8).wrapping_add(184) as *const u64); if previous == 0 { Value::NIL } else { Value::from_bits(previous) } }
+    unsafe { let previous = *((fiber.to_bits() as *const u8).wrapping_add(FIBER_PREVIOUS_OFFSET) as *const u64); if previous == 0 { Value::NIL } else { Value::from_bits(previous) } }
 }
 
 // object_layout.cpp checks this offset.
 pub(crate) unsafe fn fiber_status(fiber: Value) -> u8 {
-    unsafe { *((fiber.to_bits() as *const u8).wrapping_add(152) as *const u32) as u8 }
+    unsafe { *((fiber.to_bits() as *const u8).wrapping_add(FIBER_STATUS_OFFSET) as *const u32) as u8 }
 }
+
+// Offsets into a fiber's fields (`FiberObject::Data`, after the 48-byte
+// object header); object_layout.cpp checks them.
+const FIBER_STATUS_OFFSET: usize = 176;
+const FIBER_PREVIOUS_OFFSET: usize = 208;
