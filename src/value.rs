@@ -82,9 +82,6 @@ extern "C" {
         name: *const c_char, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_coercion_hook_arguments(method: *mut c_void, hook: CoercionHook) -> c_int;
-    fn nat_rust_coercion_missing_error(
-        env: *mut c_void, exception: u64, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_normalize_send_args(args: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_invoke_send_method(
         env: *mut c_void, method: *mut c_void, receiver: Value, args: *mut c_void, block: *mut c_void,
@@ -121,14 +118,6 @@ extern "C" {
         env: *mut c_void,
         receiver: Value,
         key: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    pub(crate) fn nat_rust_value_responds_to(
-        env: *mut c_void,
-        receiver: Value,
-        name: *mut c_void,
-        include_all: bool,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -354,10 +343,6 @@ enum ConversionErrorKind {
 }
 
 extern "C" {
-    fn nat_rust_conversion_error(
-        env: *mut c_void, kind: ConversionErrorKind, input: Value, target: *const c_char,
-        method: *const c_char, output: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 pub(crate) fn conversion_error(
@@ -727,4 +712,71 @@ unsafe fn dig_missing(env: *mut c_void, receiver: Value, native_exception: *mut 
     use crate::errors::{raise, Part};
     let outcome = raise(env, c"TypeError", &[Part::ClassOf(receiver), Part::Text(b" does not have #dig method")], native_exception);
     unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+unsafe fn nat_rust_coercion_missing_error(env: *mut c_void, exception: u64, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = crate::top_level_constant(env, c"NoMethodError", native_exception)
+        .map(|class| u64::from(unsafe { crate::object::nat_rust_value_is_a(Value::from_bits(exception), class) }));
+    unsafe { crate::write_outcome(outcome, payload) }
+}
+
+/// `receiver.respond_to?(name, include_all)`, honoring overridden hooks.
+///
+/// # Safety
+///
+/// The receiver and name must be live and the outcome slots writable.
+pub(crate) unsafe fn nat_rust_value_responds_to(
+    env: *mut c_void, receiver: Value, name: *mut c_void, include_all: bool, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let hook = match intern_method_name(c"respond_to?", native_exception) {
+        Ok(hook) => hook,
+        Err(error) => return unsafe { crate::write_outcome(Err(error), payload) },
+    };
+    unsafe { nat_rust_value_respond_to(env, receiver, Value::from_bits(name as u64), hook, include_all, native_exception, payload) }
+}
+
+// The class name used in conversion errors; MRI names NilClass here.
+fn class_part(value: Value) -> crate::errors::Part<'static> {
+    crate::errors::Part::Inspect(crate::object::real_class(value))
+}
+
+// MRI's TypeErrors for failed conversions, by kind.
+unsafe fn nat_rust_conversion_error(
+    env: *mut c_void, kind: ConversionErrorKind, input: Value, target: *const c_char, method: *const c_char, output: Value,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome: RubyResult<u64> = match kind {
+        ConversionErrorKind::Missing => raise(env, c"TypeError", &[Part::Text(b"can't convert "), class_part(input), Part::Text(b" into "), Part::CPointer(target)], native_exception),
+        ConversionErrorKind::BadResult => raise(
+            env, c"TypeError",
+            &[
+                Part::Text(b"can't convert "), class_part(input), Part::Text(b" to "), Part::CPointer(target), Part::Text(b" ("), class_part(input),
+                Part::Text(b"#"), Part::CPointer(method), Part::Text(b" gives "), class_part(output), Part::Text(b")"),
+            ],
+            native_exception,
+        ),
+        ConversionErrorKind::Implicit if input.is_nil() => {
+            extern "C" {
+                fn strlen(text: *const c_char) -> usize;
+            }
+            let mut lowered = [0u8; 32];
+            let length = unsafe { strlen(target) }.min(lowered.len());
+            let mut index = 0;
+            while index < length {
+                if let Some(slot) = lowered.get_mut(index) {
+                    *slot = unsafe { target.cast::<u8>().add(index).read() }.to_ascii_lowercase();
+                }
+                index = index.wrapping_add(1);
+            }
+            raise(env, c"TypeError", &[Part::Text(b"no implicit conversion from nil to "), Part::Bytes(lowered.as_ptr(), length)], native_exception)
+        }
+        ConversionErrorKind::Implicit => raise(env, c"TypeError", &[Part::Text(b"no implicit conversion of "), class_part(input), Part::Text(b" into "), Part::CPointer(target)], native_exception),
+        ConversionErrorKind::ImplicitLiteral => raise(env, c"TypeError", &[Part::Text(b"no implicit conversion of "), Part::Describe(input), Part::Text(b" into "), Part::CPointer(target)], native_exception),
+        ConversionErrorKind::Stringify => raise(env, c"TypeError", &[Part::Text(b"no implicit conversion of "), class_part(input), Part::Text(b" into String")], native_exception),
+        ConversionErrorKind::WrongType => {
+            raise(env, c"TypeError", &[Part::Text(b"wrong argument type "), class_part(input), Part::Text(b" (expected "), Part::CPointer(target), Part::Text(b")")], native_exception)
+        }
+    };
+    unsafe { crate::write_outcome(outcome, payload) }
 }

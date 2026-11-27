@@ -107,13 +107,6 @@ extern "C" int nat_rust_coercion_hook_arguments(Method *method, CoercionHook hoo
     NAT_UNREACHABLE();
 }
 
-extern "C" Rust::Status nat_rust_coercion_missing_error(Env *env, uint64_t exception, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return Value(reinterpret_cast<ExceptionObject *>(exception)).is_a(env, find_top_level_const(env, "NoMethodError"_s));
-    },
-        native_exception, payload);
-}
-
 Value Rust::dispatch_send(Env *env, Value receiver, SymbolObject *name, Args &&args, Block *block, MethodVisibility visibility, const Value *caller, CheckedExit *exit) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
@@ -311,17 +304,10 @@ bool Value::is_a(Env *, Value sought) const {
 
 extern "C" Rust::Status nat_rust_value_respond_to(Env *, uint64_t receiver, uint64_t name, uint64_t hook, bool include_all, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_value_responds_to(Env *env, uint64_t receiver, SymbolObject *name, bool include_all, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        return nat_rust_value_respond_to(env, receiver, nat_llvm_pack(name), nat_llvm_pack("respond_to?"_s), include_all, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
 bool Value::respond_to(Env *env, SymbolObject *name, bool include_all) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
-    auto status = nat_rust_value_responds_to(env, nat_llvm_pack(*this), name, include_all, &native_exception, &payload);
+    auto status = nat_rust_value_respond_to(env, nat_llvm_pack(*this), nat_llvm_pack(name), nat_llvm_pack("respond_to?"_s), include_all, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).is_truthy();
 }
 
@@ -457,38 +443,6 @@ StringObject *Value::as_string_or_raise(Env *env) const {
     if (!is_string())
         env->raise("TypeError", "{} can't be coerced into String", klass()->inspect_module());
     return reinterpret_cast<StringObject *>(m_value);
-}
-
-// Keep these tags in sync with value.rs.
-enum class ConversionErrorKind : uint8_t { Missing,
-    BadResult,
-    Implicit,
-    ImplicitLiteral,
-    Stringify,
-    WrongType };
-
-extern "C" Rust::Status nat_rust_conversion_error(Env *env, ConversionErrorKind kind, uint64_t input, const char *target, const char *method, uint64_t output, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        auto value = nat_llvm_unpack(input);
-        switch (kind) {
-        case ConversionErrorKind::Missing:
-            env->raise("TypeError", "can't convert {} into {}", value.klass()->inspect_module(), target);
-        case ConversionErrorKind::BadResult: {
-            auto type = value.klass()->inspect_module();
-            env->raise("TypeError", "can't convert {} to {} ({}#{} gives {})", type, target, type, method, nat_llvm_unpack(output).klass()->inspect_module());
-        }
-        case ConversionErrorKind::Implicit:
-            env->raise_type_error(value, target);
-        case ConversionErrorKind::ImplicitLiteral:
-            env->raise_type_error2(value, target);
-        case ConversionErrorKind::Stringify:
-            env->raise("TypeError", "no implicit conversion of {} into String", value.klass()->name());
-        case ConversionErrorKind::WrongType:
-            env->raise("TypeError", "wrong argument type {} (expected {})", value.klass()->inspect_module(), target);
-        }
-        NAT_UNREACHABLE();
-    },
-        native_exception, payload);
 }
 
 enum class ValueConversion : uint8_t { Array,
