@@ -71,12 +71,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_local_variables_storage(variables: *mut c_void) -> *mut ArrayStorage;
-    fn nat_rust_new_local_variables(
-        size: usize,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_current_match_scopes() -> *mut FiberMatchScopes;
     fn nat_rust_match_scope_lock();
     fn nat_rust_match_scope_unlock();
@@ -193,7 +187,7 @@ unsafe fn set_variable(
     index: usize,
     allocate: bool,
     value: Value,
-    native_exception: *mut c_void,
+    _native_exception: *mut c_void,
 ) -> RubyResult<bool> {
     let Some(size) = index.checked_add(1) else {
         return Ok(false);
@@ -203,13 +197,11 @@ unsafe fn set_variable(
         if !allocate {
             return Ok(false);
         }
-        let mut payload = 0;
-        let status = unsafe { nat_rust_new_local_variables(size, native_exception, &mut payload) };
-        variables = read_outcome(status, payload)? as *mut c_void;
+        variables = nat_rust_allocate_local_variables(size);
         unsafe { (*references).vars = variables };
     }
 
-    let storage = unsafe { nat_rust_local_variables_storage(variables) };
+    let storage = nat_rust_local_variables_storage(variables);
     if unsafe { (*storage).len() } < size {
         if !allocate {
             return Ok(false);
@@ -855,4 +847,34 @@ unsafe fn backtrace_frame_label(
         label.extend(b"<main>");
     }
     Ok(label)
+}
+
+const LOCAL_VARIABLES_KIND: u8 = 9;
+const LOCAL_VARIABLES_STORAGE_OFFSET: usize = 8;
+const LOCAL_VARIABLES_SIZE: usize = LOCAL_VARIABLES_STORAGE_OFFSET + core::mem::size_of::<ArrayStorage>();
+
+/// A LocalVariables cell holding `size` nils.
+#[no_mangle]
+pub(crate) extern "C" fn nat_rust_allocate_local_variables(size: usize) -> *mut c_void {
+    extern "C" {
+        fn abort() -> !;
+        fn nat_rust_heap_allocate(size: usize) -> *mut u8;
+    }
+    let cell = unsafe { nat_rust_heap_allocate(LOCAL_VARIABLES_SIZE) };
+    if cell.is_null() {
+        unsafe { abort() };
+    }
+    unsafe { cell.write(LOCAL_VARIABLES_KIND) };
+    let storage = nat_rust_local_variables_storage(cell.cast());
+    unsafe { storage.write(ArrayStorage::empty()) };
+    let mut index = 0;
+    while index < size {
+        unsafe { (*storage).push(Value::NIL) };
+        index = index.wrapping_add(1);
+    }
+    cell.cast()
+}
+
+fn nat_rust_local_variables_storage(variables: *mut c_void) -> *mut ArrayStorage {
+    variables.cast::<u8>().wrapping_add(LOCAL_VARIABLES_STORAGE_OFFSET).cast()
 }

@@ -51,16 +51,10 @@ using namespace TM;
 
 thread_local ExceptionObject *tl_current_exception = nullptr;
 
-extern "C" ArrayStorage *nat_rust_local_variables_storage(LocalVariables *variables) noexcept {
-    return variables->storage();
-}
-
-extern "C" Rust::Status nat_rust_new_local_variables(size_t size, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] { return reinterpret_cast<uintptr_t>(new LocalVariables { size }); }, native_exception, payload);
-}
+extern "C" LocalVariables *nat_rust_allocate_local_variables(size_t) noexcept;
 
 void Env::build_vars(size_t size) {
-    m_references.vars = new LocalVariables { size };
+    m_references.vars = nat_rust_allocate_local_variables(size);
 }
 
 bool Env::global_defined(SymbolObject *name) {

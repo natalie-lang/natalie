@@ -8,13 +8,13 @@ namespace Natalie {
 
 extern "C" Rust::Status nat_rust_trace_array_storage(const ArrayStorage *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
+// Rust allocates these (nat_rust_allocate_local_variables); C++ destroys and
+// traces them.
 class LocalVariables : public Cell {
+    friend struct ObjectLayout;
+
 public:
-    explicit LocalVariables(size_t size)
-        : Cell { CellKind::LocalVariables }
-        , m_values { size } {
-        m_values.set_size(size, Value::nil());
-    }
+    LocalVariables() = delete;
 
     ArrayStorage *storage() { return &m_values; }
 

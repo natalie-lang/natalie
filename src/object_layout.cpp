@@ -1,4 +1,5 @@
 #include "natalie.hpp"
+#include "natalie/local_variables.hpp"
 
 namespace Natalie {
 
@@ -29,6 +30,7 @@ struct ObjectLayout {
     static_assert(sizeof(Env) == 144 && offsetof(Env, m_references) == 8 && offsetof(Env, m_file) == 120);
     static_assert(offsetof(Env, m_line) == 128 && offsetof(Env, m_code_location_transparent) == 136);
     static_assert(static_cast<int>(CellKind::Env) == 4 && offsetof(Cell, m_kind) == 0);
+    static_assert(static_cast<int>(CellKind::LocalVariables) == 9 && sizeof(LocalVariables) == 32 && offsetof(LocalVariables, m_values) == 8);
 #pragma GCC diagnostic pop
 };
 
