@@ -3368,3 +3368,15 @@ unsafe fn nat_rust_array_warn_unused_initialize_block(env: *mut c_void, native_e
     let outcome = crate::errors::verbose_warn(env, &[crate::errors::Part::Text(b"given block not used")], native_exception).map(|_| 0);
     unsafe { write_outcome(outcome, payload) }
 }
+
+/// The two elements of a two-element Array, or None for anything else.
+pub(crate) fn pair_elements(value: Value) -> Option<(Value, Value)> {
+    if !is_array(value) {
+        return None;
+    }
+    let storage = unsafe { &*storage_of(value) };
+    if storage.len() != 2 {
+        return None;
+    }
+    Some((storage.get(0)?, storage.get(1)?))
+}

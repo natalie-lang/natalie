@@ -6,46 +6,6 @@
 
 namespace Natalie::Rust {
 
-extern "C" Status nat_rust_coerce_operands(Env *env, uint64_t *left, uint64_t *right, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return capture_status([&] {
-        auto [first, second] = Natalie::coerce(env, nat_llvm_unpack(*right), nat_llvm_unpack(*left));
-        *left = nat_llvm_pack(first);
-        *right = nat_llvm_pack(second);
-        return Status::Ok;
-    },
-        native_exception, payload);
-}
-
-extern "C" Status nat_rust_try_coerce_operands(Env *env, uint64_t *left, uint64_t *right, bool allow_nil, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return capture_status([&] {
-        auto other = nat_llvm_unpack(*right);
-        auto name = "coerce"_s;
-        if (!other.respond_to(env, name)) {
-            *payload = 0;
-            return Status::Ok;
-        }
-
-        CheckedExit exit;
-        auto pair = other.send(env, name, Args { nat_llvm_unpack(*left) }, nullptr, &exit);
-        if (exit.status != Status::Ok) {
-            *payload = exit.payload;
-            return exit.status;
-        }
-        if (allow_nil && pair.is_nil()) {
-            *payload = 0;
-            return Status::Ok;
-        }
-        if (!pair.is_array() || pair.as_array()->size() != 2)
-            env->raise("TypeError", "coerce must return [x, y]");
-
-        *left = nat_llvm_pack((*pair.as_array())[0]);
-        *right = nat_llvm_pack((*pair.as_array())[1]);
-        *payload = 1;
-        return Status::Ok;
-    },
-        native_exception, payload);
-}
-
 extern "C" Status nat_rust_assert_not_frozen(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return capture_status([&] {
         nat_llvm_unpack(value).assert_not_frozen(env);

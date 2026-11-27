@@ -91,12 +91,6 @@ pub enum RubyExit {
 pub type RubyResult<T> = Result<T, RubyExit>;
 
 extern "C" {
-    fn nat_rust_coerce_operands(
-        env: *mut c_void, left: *mut Value, right: *mut Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_try_coerce_operands(
-        env: *mut c_void, left: *mut Value, right: *mut Value, allow_nil: bool, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_assert_not_frozen(
         env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
@@ -345,17 +339,45 @@ pub(crate) fn send_operation(
 pub(crate) fn coerce_operands(
     env: *mut c_void, left: &mut Value, right: &mut Value, native_exception: *mut c_void,
 ) -> RubyResult<()> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_coerce_operands(env, left, right, native_exception, &mut detail) };
-    read_outcome(status, detail).map(|_| ())
+    let (first, second) = coerce_pair(env, *right, *left, native_exception)?.unwrap_or((*left, *right));
+    *left = first;
+    *right = second;
+    Ok(())
 }
 
 pub(crate) fn try_coerce_operands(
     env: *mut c_void, left: &mut Value, right: &mut Value, allow_nil: bool, native_exception: *mut c_void,
 ) -> RubyResult<bool> {
-    let mut detail = 0;
-    let status = unsafe { nat_rust_try_coerce_operands(env, left, right, allow_nil, native_exception, &mut detail) };
-    Ok(read_outcome(status, detail)? != 0)
+    if !responds_to(env, *right, c"coerce", native_exception)? {
+        return Ok(false);
+    }
+    let pair = send_with_arguments(env, *right, c"coerce", &[*left], native_exception)?;
+    if allow_nil && pair.is_nil() {
+        return Ok(false);
+    }
+    let Some((first, second)) = crate::array_object::pair_elements(pair) else {
+        return coerce_type_error(env, native_exception);
+    };
+    *left = first;
+    *right = second;
+    Ok(true)
+}
+
+// `receiver.coerce(argument)` as a pair, or None when the receiver has no
+// coerce method.
+fn coerce_pair(env: *mut c_void, receiver: Value, argument: Value, native_exception: *mut c_void) -> RubyResult<Option<(Value, Value)>> {
+    if !responds_to(env, receiver, c"coerce", native_exception)? {
+        return Ok(None);
+    }
+    let pair = send_with_arguments(env, receiver, c"coerce", &[argument], native_exception)?;
+    match crate::array_object::pair_elements(pair) {
+        Some(elements) => Ok(Some(elements)),
+        None => coerce_type_error(env, native_exception),
+    }
+}
+
+fn coerce_type_error<T>(env: *mut c_void, native_exception: *mut c_void) -> RubyResult<T> {
+    crate::errors::raise(env, c"TypeError", &[crate::errors::Part::Text(b"coerce must return [x, y]")], native_exception)
 }
 
 pub(crate) use crate::complex_object::box_complex;
