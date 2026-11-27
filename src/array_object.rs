@@ -23,12 +23,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_array_assert_mutable(
-        env: *mut c_void,
-        array: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_array_join_separator(
         env: *mut c_void,
         separator: Value,
@@ -63,34 +57,11 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_array_flatten_convert(
-        env: *mut c_void,
-        item: Value,
-        handle: *mut ArrayHandle,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_array_stage_operand(
-        env: *mut c_void,
-        args: *const c_void,
-        index: usize,
-        staged: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_array_lookup_set(
         env: *mut c_void,
         hash: *mut c_void,
         value: Value,
         remove: bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_array_intersection_operand(
-        env: *mut c_void,
-        args: *const c_void,
-        index: usize,
-        handle: *mut ArrayHandle,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -243,14 +214,8 @@ extern "C" {
 }
 
 fn flatten_child(block: &Block, item: Value) -> RubyResult<Option<ArrayHandle>> {
-    let mut handle = ArrayHandle::null();
-    let mut payload = 0;
-    let status = unsafe {
-        nat_rust_array_flatten_convert(
-            block.env, item, &mut handle, block.native_exception, &mut payload,
-        )
-    };
-    Ok((read_outcome(status, payload)? != 0).then_some(handle))
+    let array = try_convert_array(block.env, item, block.native_exception)?;
+    Ok(ArrayHandle::from_value(array))
 }
 
 // The path holds the arrays on the current descent so recursion is caught.
@@ -386,13 +351,11 @@ fn stage_operand(
     index: usize,
     block: &Block,
 ) -> RubyResult<usize> {
-    let mut payload = 0;
-    let status = unsafe {
-        nat_rust_array_stage_operand(
-            block.env, args, index, staged.owner, block.native_exception, &mut payload,
-        )
-    };
-    Ok(read_outcome(status, payload)? as usize)
+    let operand = unsafe { nat_rust_argument_value(args, index) };
+    let source = crate::value::coerce_value(block.env, operand, crate::value::ValueConversion::Array, block.native_exception)?;
+    let _lock = crate::gc::GcLock::new();
+    unsafe { staged.push_locked(source) };
+    Ok(array_handle(source).len())
 }
 
 fn product_size_error(block: &Block) -> RubyResult<Value> {
@@ -703,14 +666,8 @@ fn intersection(
     let mut owner = Value::NIL;
     let mut index = 0;
     while index < count {
-        let mut right = ArrayHandle::null();
-        let mut payload = 0;
-        let status = unsafe {
-            nat_rust_array_intersection_operand(
-                block.env, args, index, &mut right, block.native_exception, &mut payload,
-            )
-        };
-        read_outcome(status, payload)?;
+        let operand = unsafe { nat_rust_argument_value(args, index) };
+        let right = array_handle(crate::value::coerce_value(block.env, operand, crate::value::ValueConversion::Array, block.native_exception)?);
         (intermediate, owner) = intersection_pair(left, &right, block)?;
         left = &intermediate;
         index = index.wrapping_add(1);
@@ -1192,11 +1149,7 @@ impl ArrayHandle {
     }
 
     fn assert_mutable(&self, env: *mut c_void, native_exception: *mut c_void) -> RubyResult<()> {
-        let mut payload = 0;
-        let status = unsafe {
-            nat_rust_array_assert_mutable(env, self.owner, native_exception, &mut payload)
-        };
-        read_outcome(status, payload).map(|_| ())
+        crate::assert_not_frozen(env, Value::from_bits(self.owner as u64), native_exception)
     }
 
     pub(crate) fn from_value(value: Value) -> Option<Self> {

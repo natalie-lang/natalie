@@ -616,25 +616,8 @@ extern "C" Rust::Status nat_rust_array_enumerator(Env *env, ArrayObject *array, 
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_array_assert_mutable(Env *env, ArrayObject *array, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        array->assert_not_frozen(env);
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_array_uniq_insert(Env *env, HashObject *hash, uint64_t key, uint64_t item, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] { return hash->put_if_absent(env, nat_llvm_unpack(key), nat_llvm_unpack(item)); }, native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_array_stage_operand(Env *env, const Args *args, size_t index, ArrayObject *staged, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto *source = (*args)[index].to_ary(env);
-        staged->push(source);
-        return source->size();
-    },
-        native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_array_product(Env *, uint64_t receiver, const Args *, size_t count, Block *, std::exception_ptr *, uint64_t *) noexcept;
@@ -652,25 +635,6 @@ extern "C" Rust::Status nat_rust_array_lookup_set(Env *env, HashObject *hash, ui
 }
 
 extern "C" Rust::Status nat_rust_array_intersects(Env *, std::exception_ptr *, const ArrayHandle *, const ArrayHandle *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_array_intersection_operand(Env *env, const Args *args, size_t index, ArrayHandle *handle, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        *handle = ArrayHandle::from((*args)[index].to_ary(env));
-        return 0;
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_array_flatten_convert(Env *env, uint64_t item, ArrayHandle *handle, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto array = ArrayObject::try_convert(env, nat_llvm_unpack(item));
-        if (array.is_nil())
-            return false;
-        *handle = ArrayHandle::from(array.as_array());
-        return true;
-    },
-        native_exception, payload);
-}
 
 bool ArrayObject::eql(Env *env, Value other) {
     if (other == this)
