@@ -370,23 +370,8 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_update_named_method_visibility(
-        env: *mut c_void,
-        receiver: Value,
-        name: *mut c_void,
-        visibility: u32,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_method_args_array(
         args: *const c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_check_module_function_receiver(
-        env: *mut c_void,
-        receiver: Value,
-        named: bool,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -395,22 +380,6 @@ extern "C" {
         owner: Value,
         name: *mut c_void,
         copy: bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_check_module_function_singleton(
-        env: *mut c_void,
-        owner: Value,
-        singleton: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_mutate_method_under_lock(
-        env: *mut c_void,
-        receiver: Value,
-        name: *mut c_void,
-        remove: bool,
-        require_inherited_lookup: bool,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -2709,4 +2678,78 @@ unsafe fn nat_rust_read_aliased_method(
         }
     })();
     unsafe { crate::write_outcome(outcome, payload) }
+}
+
+fn methods_slot(module: *mut c_void) -> *mut *mut crate::method::MethodTable {
+    unsafe { core::ptr::addr_of_mut!((*module_data(module)).methods) }.cast()
+}
+
+/// Sets the visibility of `name` in `receiver`, copying an inherited method
+/// into it.
+///
+/// # Safety
+///
+/// `receiver` must be a live module and the outcome slots writable.
+pub(crate) unsafe fn nat_rust_update_named_method_visibility(
+    env: *mut c_void, receiver: Value, name: *mut c_void, visibility: u32, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let _lock = crate::gc::GcLock::new();
+    let module = receiver.to_bits() as *mut c_void;
+    let outcome = match find_method(module, name) {
+        Some((method, _)) if !method.is_null() => {
+            unsafe {
+                nat_rust_increment_method_cache_version();
+                crate::method::nat_rust_method_table_set(methods_slot(module), name, method, visibility);
+            }
+            Ok(0)
+        }
+        _ => undefined_method_error(env, module, name, native_exception),
+    };
+    unsafe { crate::write_outcome(outcome, payload) }
+}
+
+/// remove_method (remove) or undef_method on `receiver`.
+///
+/// # Safety
+///
+/// `receiver` must be a live module and the outcome slots writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_mutate_method_under_lock(
+    env: *mut c_void, receiver: Value, name: *mut c_void, remove: bool, require_inherited_lookup: bool, native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    use crate::errors::Part;
+    let _lock = crate::gc::GcLock::new();
+    let module = receiver.to_bits() as *mut c_void;
+    let outcome = (|| {
+        if require_inherited_lookup && !find_method(module, name).is_some_and(|(method, _)| !method.is_null()) {
+            return undefined_method_error(env, module, name, native_exception);
+        }
+        if !unsafe { crate::method::nat_rust_mutate_method_table(methods_slot(module), name, remove, PUBLIC_VISIBILITY) } {
+            let symbol = Value::from_bits(name as u64);
+            let module_name = module_name(module, true, native_exception)?.unwrap_or(Value::NIL);
+            return crate::errors::raise_name_error(
+                env, symbol, &[Part::Text(b"method '"), crate::symbol_object::name_part(symbol), Part::Text(b"' not defined in "), Part::Display(module_name)],
+                native_exception,
+            );
+        }
+        unsafe { nat_rust_increment_method_cache_version() };
+        Ok(0)
+    })();
+    unsafe { crate::write_outcome(outcome, payload) }
+}
+
+unsafe fn nat_rust_check_module_function_receiver(env: *mut c_void, owner: Value, named: bool, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = if unsafe { crate::object::nat_rust_value_type(owner) } == crate::object::CLASS {
+        crate::errors::raise(env, c"TypeError", &[crate::errors::Part::Text(b"module_function must be called for modules")], native_exception)
+    } else if named {
+        crate::assert_not_frozen_for(env, owner, owner, native_exception).map(|()| 0)
+    } else {
+        Ok(0)
+    };
+    unsafe { crate::write_outcome(outcome, payload) }
+}
+
+unsafe fn nat_rust_check_module_function_singleton(env: *mut c_void, owner: Value, singleton: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { crate::write_outcome(crate::assert_not_frozen_for(env, singleton, owner, native_exception).map(|()| 0), payload) }
 }
