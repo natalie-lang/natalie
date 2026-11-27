@@ -283,10 +283,6 @@ extern "C" {
     fn nat_rust_heap_allocate(size: usize) -> *mut u8;
     fn nat_rust_ancestor_contains_locked(root: *mut c_void, sought: *mut c_void) -> bool;
     fn nat_rust_native_cell_copiers(count: *mut usize) -> *const Option<CopyCell>;
-    fn nat_rust_invoke_initialize_clone(
-        env: *mut c_void, source: Value, copy: Value, freeze: Value,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_lookup_type_definition(
         env: *mut c_void,
         namespace: Value,
@@ -840,10 +836,7 @@ pub(crate) unsafe fn clone_object(
     let copy = unsafe { copy_object_cell(env, source, (*data).object_type, native_exception) }?;
     unsafe { copy_singleton_classes(env, data, copy, native_exception) }?;
 
-    let status = unsafe {
-        nat_rust_invoke_initialize_clone(env, source, copy, freeze, native_exception, &mut detail)
-    };
-    read_outcome(status, detail)?;
+    invoke_initialize_clone(env, source, copy, freeze, native_exception)?;
     if freeze.is_true() || (freeze.is_nil() && unsafe { (*data).frozen }) {
         unsafe { nat_rust_freeze_value(copy) };
     } else if unsafe { (*data).object_type == STRING } {
@@ -1280,4 +1273,18 @@ fn singleton_name(env: *mut c_void, receiver: Value, native_exception: *mut c_vo
     }
     name.push(b'>');
     Ok(name)
+}
+
+// copy.initialize_clone(source), passing freeze: when clone was given one.
+fn invoke_initialize_clone(env: *mut c_void, source: Value, copy: Value, freeze: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    if freeze.is_nil() {
+        return crate::send_with_arguments(env, copy, c"initialize_clone", &[source], native_exception);
+    }
+    let keywords = crate::hash_object::create_hash(native_exception)?;
+    let key = crate::value::intern_method_name(c"freeze", native_exception)?;
+    crate::hash_object::store_entry(env, keywords, key, freeze, native_exception)?;
+    let arguments = [source, keywords];
+    let source_args = crate::args::ArgsSource::tagged(&arguments);
+    let frame = unsafe { crate::args::Args::push(&source_args, arguments.len(), true, native_exception) }?;
+    crate::send_frame(env, copy, c"initialize_clone", &frame, native_exception)
 }

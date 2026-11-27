@@ -771,25 +771,6 @@ Value Object::duplicate(Env *env) const {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-extern "C" Rust::Status nat_rust_invoke_initialize_clone(Env *env, uint64_t source, uint64_t copy, uint64_t freeze_bits, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        auto original = nat_llvm_unpack(source);
-        auto clone = nat_llvm_unpack(copy);
-        auto freeze = nat_llvm_unpack(freeze_bits);
-        Rust::CheckedExit exit;
-        if (freeze.is_nil()) {
-            clone.send(env, "initialize_clone"_s, { original }, nullptr, &exit);
-        } else {
-            auto *keywords = HashObject::create();
-            keywords->put(env, "freeze"_s, freeze);
-            clone.send(env, "initialize_clone"_s, Args({ original, keywords }, true), nullptr, &exit);
-        }
-        *payload = exit.payload;
-        return exit.status;
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_object_clone(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 void Object::copy_instance_variables(const Value other) {
