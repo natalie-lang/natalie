@@ -491,7 +491,6 @@ impl Drop for HashIteration {
 }
 
 extern "C" {
-    fn nat_rust_hash_live_entry(cursor: *const *mut c_void) -> *mut c_void;
     fn nat_rust_hash_render_inspection(
         env: *mut c_void,
         item: Value,
@@ -1211,13 +1210,6 @@ pub(crate) unsafe extern "C" fn nat_rust_hash_trace_default(
 }
 
 extern "C" {
-    fn nat_rust_hash_key_eql(
-        env: *mut c_void,
-        key: Value,
-        entry_key: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_hash_fetch_error(
         env: *mut c_void,
         hash: *mut c_void,
@@ -1399,20 +1391,48 @@ pub(crate) struct HashTableHandle {
     iteration_depth: *const usize,
 }
 
-extern "C" {
-    fn nat_rust_hash_key_is_numeric(key: Value) -> bool;
-    fn nat_rust_hash_call_key_hash(
-        env: *mut c_void,
-        key: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_hash_insert_error(
-        env: *mut c_void,
-        out_of_memory: bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
+// Reads the cursor through memory so the conservative stack scan keeps
+// seeing the entry while Ruby callbacks run.
+unsafe fn nat_rust_hash_live_entry(cursor: *const *mut c_void) -> *mut c_void {
+    core::hint::black_box(unsafe { *cursor })
+}
+
+unsafe fn nat_rust_hash_key_eql(env: *mut c_void, key: Value, entry_key: Value, ne: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = crate::send_with_arguments(env, key, c"eql?", &[entry_key], ne).map(|result| u64::from(result.is_truthy()));
+    unsafe { write_outcome(outcome, payload) }
+}
+
+unsafe fn nat_rust_hash_key_is_numeric(key: Value) -> bool {
+    let kind = unsafe { crate::object::nat_rust_value_type(key) };
+    kind == crate::object::FLOAT || kind == crate::object::INTEGER
+}
+
+unsafe fn nat_rust_hash_call_key_hash(env: *mut c_void, key: Value, ne: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = crate::send_with_arguments(env, key, c"hash", &[], ne).and_then(|hash| {
+        let hash = crate::value::coerce_value(env, hash, crate::value::ValueConversion::Integer, ne)?;
+        if let Some(number) = hash.as_fixnum() {
+            return Ok(number as u64);
+        }
+        // A Bignum hash folds its magnitude into one word.
+        let mut folded: u64 = 0;
+        let mut index = crate::integer_methods::magnitude_bits(hash);
+        while index > 0 {
+            index = index.wrapping_sub(1);
+            folded = folded.rotate_left(1) ^ u64::from(crate::integer_methods::magnitude_bit(hash, index));
+        }
+        Ok(folded)
+    });
+    unsafe { write_outcome(outcome, payload) }
+}
+
+unsafe fn nat_rust_hash_insert_error(env: *mut c_void, out_of_memory: bool, ne: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::{raise, Part};
+    let outcome: RubyResult<u64> = if out_of_memory {
+        raise(env, c"NoMemoryError", &[Part::Text(b"failed to allocate memory")], ne)
+    } else {
+        raise(env, c"RuntimeError", &[Part::Text(b"can't add a new key into hash during iteration")], ne)
+    };
+    unsafe { write_outcome(outcome, payload) }
 }
 
 impl HashTableHandle {

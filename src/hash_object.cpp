@@ -76,16 +76,6 @@ void HashKey::visit_children(Visitor &visitor) const {
     Rust::unwrap(status, payload, native_exception);
 }
 
-extern "C" Rust::Status nat_rust_hash_key_eql(Env *env, uint64_t key, uint64_t entry_key, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        Rust::CheckedExit exit;
-        auto result = nat_llvm_unpack(key).send(env, "eql?"_s, Args { nat_llvm_unpack(entry_key) }, nullptr, &exit);
-        *payload = exit.status == Rust::Status::Ok ? result.is_truthy() : exit.payload;
-        return exit.status;
-    },
-        native_exception, payload);
-}
-
 size_t HashObject::size() const {
     return nat_rust_hash_table_len(data()->table);
 }
@@ -123,28 +113,6 @@ Optional<Value> HashObject::key_lookup(Env *env, Value key, bool remove) {
 
 Optional<Value> HashObject::get(Env *env, Value key) {
     return key_lookup(env, key, false);
-}
-
-extern "C" bool nat_rust_hash_key_is_numeric(uint64_t bits) noexcept {
-    auto key = nat_llvm_unpack(bits);
-    return key.is_float() || key.is_integer();
-}
-
-extern "C" Rust::Status nat_rust_hash_call_key_hash(Env *env, uint64_t bits, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto key = nat_llvm_unpack(bits);
-        return static_cast<uint64_t>(key.send(env, "hash"_s).integer().to_nat_int_t());
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_hash_insert_error(Env *env, bool out_of_memory, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        if (out_of_memory)
-            throw std::bad_alloc {};
-        env->raise("RuntimeError", "can't add a new key into hash during iteration");
-    },
-        native_exception, payload);
 }
 
 extern "C" void nat_rust_hash_set_default(void *, uint64_t) noexcept;
@@ -237,10 +205,6 @@ Optional<Value> HashObject::remove(Env *env, Value key) {
 }
 
 extern "C" HashKey *nat_rust_hash_next_key(HashKey *head, HashKey *node, size_t data_offset) noexcept;
-
-extern "C" HashKey *nat_rust_hash_live_entry(HashKey *const volatile *cursor) noexcept {
-    return *cursor;
-}
 
 HashObject::iterator HashObject::iterator::operator++() {
     m_key = nat_rust_hash_next_key(m_hash->data()->key_list, m_key, m_key->data_offset());
