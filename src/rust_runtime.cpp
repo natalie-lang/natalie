@@ -88,18 +88,6 @@ extern "C" void nat_rust_gc_unlock() noexcept {
     g_gc_recursive_mutex.unlock();
 }
 
-extern "C" Rust::Status nat_rust_native_data_class(Env *env, uint64_t klass, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto value = nat_llvm_unpack(klass);
-        auto type = value.as_class_or_raise(env)->object_type();
-        if (type != Object::Type::Object && type != Object::Type::VoidP)
-            env->raise("TypeError", "{} already has a native object type", value.as_class()->inspect_module());
-        value.as_class()->set_object_type(Object::Type::VoidP);
-        return nat_llvm_pack(value);
-    },
-        native_exception, payload);
-}
-
 extern "C" Env *nat_rust_env_create_for_caller(Env *env) noexcept {
     return Env::create(env->caller());
 }

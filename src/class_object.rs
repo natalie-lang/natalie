@@ -415,3 +415,12 @@ unsafe fn nat_rust_read_superclass_data(superclass: Value) -> *const ClassData {
         core::ptr::null()
     }
 }
+
+/// The instance type a class allocates, as an `ObjectType` number.
+///
+/// # Safety
+///
+/// `class` must be a live class.
+pub(crate) unsafe fn object_type_slot(class: Value) -> *mut c_int {
+    unsafe { core::ptr::addr_of!((*nat_rust_class_data(class)).object_type).cast_mut() }
+}

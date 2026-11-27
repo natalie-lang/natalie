@@ -655,7 +655,6 @@ pub mod ext {
     extern "C" {
         fn nat_rust_undump_utf8_encoding() -> *mut c_void;
         fn strlen(text: *const c_char) -> usize;
-        fn nat_rust_native_data_class(env: *mut c_void, klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
         fn nat_rust_env_errno(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
         fn nat_rust_raise_errno_code(env: *mut c_void, code: core::ffi::c_int, native_exception: *mut c_void, payload: *mut u64) -> Status;
         #[cfg_attr(target_os = "macos", link_name = "__error")]
@@ -730,9 +729,22 @@ pub mod ext {
     /// which hold a pointer set with `set_native_data`. Call it before the
     /// class has subclasses or instances.
     pub fn native_data_class(env: *mut c_void, klass: Value, native_exception: *mut c_void) -> RubyResult<Value> {
-        let mut detail = 0;
-        let status = unsafe { nat_rust_native_data_class(env, klass, native_exception, &mut detail) };
-        read_value_outcome(status, detail)
+        const OBJECT: core::ffi::c_int = 26;
+        if unsafe { crate::object::nat_rust_value_type(klass) } != crate::object::CLASS {
+            let class = crate::object::real_class(klass);
+            return crate::errors::raise(
+                env, c"TypeError", &[crate::errors::Part::Display(class), crate::errors::Part::Text(b" can't be coerced into Class")], native_exception,
+            );
+        }
+        let slot = unsafe { crate::class_object::object_type_slot(klass) };
+        let object_type = unsafe { slot.read() };
+        if object_type != OBJECT && object_type != crate::void_p_object::VOID_P {
+            return crate::errors::raise(
+                env, c"TypeError", &[crate::errors::Part::Display(klass), crate::errors::Part::Text(b" already has a native object type")], native_exception,
+            );
+        }
+        unsafe { slot.write(crate::void_p_object::VOID_P) };
+        Ok(klass)
     }
 
     /// The pointer held by a native data object, or null for any other value.
