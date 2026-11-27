@@ -170,7 +170,14 @@ subsystems move.
    the wrapped module's tables, and `definition_defaults()` prefers the
    active `module_eval` scope's defaults over the module's own.
 
-   Only Fiber and Thread still have C++ fields. With the layouts in Rust,
+   `FiberObject` keeps its fields in `FiberObject::Data` after the object
+   header: Rust allocates the zeroed payload (`nat_rust_allocate_zeroed_object`),
+   C++ placement-constructs `Data` in it and destroys it in `~FiberObject`.
+   Rust reads the status and previous fiber at offsets that
+   object_layout.cpp checks. The ASan fields are always present so the
+   layout doesn't change with the build mode.
+
+   Only Thread still has C++ fields. With the layouts in Rust,
    most remaining C++ bridges for these families can move: Rust reads the
    payload directly (`ArrayHandle::from_value`, `table_handle` for hashes)
    instead of asking C++. Array's bridges have moved this way, apart from
