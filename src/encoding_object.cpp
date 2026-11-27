@@ -13,19 +13,6 @@ static const char *encoding_name(const EncodingObject *encoding, size_t index) {
 }
 
 // Returns the encoding of an object, or nullptr if it doesn't have one.
-extern "C" EncodingObject *nat_rust_value_encoding(Env *env, uint64_t value) noexcept {
-    auto object = nat_llvm_unpack(value);
-    if (object.is_string())
-        return object.as_string()->encoding();
-    if (object.is_encoding())
-        return object.as_encoding();
-    if (object.is_symbol())
-        return object.as_symbol()->encoding(env);
-    if (object.is_regexp())
-        return regexp_encoding(object);
-    return nullptr;
-}
-
 extern "C" EncodingObject *nat_rust_compatible_encodings(EncodingObject *, bool, EncodingObject *, bool) noexcept;
 extern "C" EncodingObject *nat_rust_compatible_string_encodings(const StringObject *, const StringObject *) noexcept;
 extern "C" uint64_t nat_rust_compatible_value_encodings(Env *, uint64_t, uint64_t) noexcept;

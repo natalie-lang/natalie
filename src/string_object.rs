@@ -5890,7 +5890,6 @@ crate::rust_method::rust_method!(nat_rust_string_undump, |env, s, _, _, _, ne| s
 crate::rust_method::rust_method!(nat_rust_string_ascii_only_p, |_, s, _, _, _, _| Ok(Value::from_bool(unsafe { nat_rust_string_ascii_only(string_pointer(s)) })));
 
 extern "C" {
-    fn nat_rust_value_encoding(env: *mut c_void, value: Value) -> *mut c_void;
 }
 
 fn byte_length(string: Value) -> usize {
@@ -5932,13 +5931,13 @@ crate::rust_method::rust_method!(nat_rust_string_ltlt, |env, s, args, _, _, ne| 
 crate::rust_method::rust_method!(nat_rust_string_bytesize, |_, s, _, _, _, _| Ok(Value::from_fixnum(byte_length(s) as i64)));
 crate::rust_method::rust_method!(nat_rust_string_empty_p, |_, s, _, _, _, _| Ok(Value::from_bool(byte_length(s) == 0)));
 crate::rust_method::rust_method!(nat_rust_string_encoding_method, |env, s, _, _, _, _| {
-    Ok(Value::from_bits(unsafe { nat_rust_value_encoding(env, s) } as u64))
+    Ok(Value::from_bits(crate::encoding::nat_rust_value_encoding(env, s) as u64))
 });
 crate::rust_method::rust_method!(nat_rust_string_length_method, |_, s, _, _, _, _| {
     Ok(Value::from_fixnum(unsafe { nat_rust_string_character_count(string_pointer(s)) } as i64))
 });
 crate::rust_method::rust_method!(nat_rust_string_intern, |env, s, _, _, _, ne| {
-    let encoding = unsafe { nat_rust_value_encoding(env, s) };
+    let encoding = crate::encoding::nat_rust_value_encoding(env, s);
     let _lock = crate::gc::GcLock::new();
     string_outcome(|p| unsafe { crate::symbol_object::nat_rust_intern_symbol(crate::string_object::string_bytes_address(string_pointer(s)), byte_length(s), encoding, ne, p) })
 });
@@ -5947,7 +5946,7 @@ crate::rust_method::rust_method!(nat_rust_string_to_s, |env, s, _, _, _, ne| {
     if crate::object::real_class(s).to_bits() == string_class.to_bits() {
         return Ok(s);
     }
-    let encoding = unsafe { nat_rust_value_encoding(env, s) };
+    let encoding = crate::encoding::nat_rust_value_encoding(env, s);
     string_from_bytes(unsafe { crate::string_object::string_bytes_address(string_pointer(s)) }, byte_length(s), encoding, ne)
 });
 crate::rust_method::rust_method!(nat_rust_string_unpack_method, |env, s, args, keywords, _, ne| unpack_method(env, s, args.get(0), keywords.get(0), false, ne));

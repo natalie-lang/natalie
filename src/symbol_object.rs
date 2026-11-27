@@ -620,9 +620,8 @@ crate::rust_method::rust_method!(nat_rust_symbol_empty_p, |_, symbol, _, _, _, _
 });
 crate::rust_method::rust_method!(nat_rust_symbol_encoding, |env, symbol, _, _, _, _| {
     extern "C" {
-        fn nat_rust_value_encoding(env: *mut c_void, value: Value) -> *mut c_void;
-    }
-    Ok(Value::from_bits(unsafe { nat_rust_value_encoding(env, symbol) } as u64))
+        }
+    Ok(Value::from_bits(crate::encoding::nat_rust_value_encoding(env, symbol) as u64))
 });
 crate::rust_method::rust_method!(nat_rust_symbol_inspect_method, |env, symbol, _, _, _, ne| {
     status_value(|payload| unsafe { nat_rust_symbol_inspect(env, symbol_pointer(symbol), ne, payload) })
@@ -692,4 +691,8 @@ pub(crate) fn name_part(symbol: Value) -> crate::errors::Part<'static> {
 
 pub(crate) fn is_instance_variable_name(symbol: Value) -> bool {
     matches!(name_type(symbol), NameType::IVar)
+}
+
+pub(crate) fn symbol_encoding(symbol: Value) -> *mut c_void {
+    unsafe { (*symbol_data(symbol.to_bits() as *const c_void)).encoding }
 }

@@ -1040,8 +1040,7 @@ rust_method!(nat_rust_time_zone, |_, time, _, _, _, ne| time_zone(time, ne));
 
 fn date_strftime(env: *mut c_void, date: Value, args: crate::rust_call::CallArgs, ne: Ne) -> RubyResult<Value> {
     extern "C" {
-        fn nat_rust_value_encoding(env: *mut c_void, value: Value) -> *mut c_void;
-    }
+        }
     let format = args.get(0);
     if !unsafe { crate::object::is_string(format) } {
         return crate::implicit_conversion_error(env, format, c"String", ne);
@@ -1062,7 +1061,7 @@ fn date_strftime(env: *mut c_void, date: Value, args: crate::rust_call::CallArgs
     time.wday = day(c"wday")?;
     time.yday = day(c"yday")?.wrapping_sub(1);
     let pointer = format.to_bits() as *mut c_void;
-    let encoding = unsafe { nat_rust_value_encoding(env, format) };
+    let encoding = crate::encoding::nat_rust_value_encoding(env, format);
     format_time(&time, unsafe { crate::string_object::string_bytes_address(pointer) }, unsafe { crate::string_object::string_length_at(pointer) }, encoding, ne)
 }
 

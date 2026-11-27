@@ -2087,3 +2087,7 @@ pub(crate) unsafe fn drop_payload(object: *mut c_void) {
 pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
     unsafe { nat_rust_trace_regexp(regexp_state(Value::from_bits(object as u64)), visitor, native_exception, payload) }
 }
+
+pub(crate) fn regexp_value_encoding(regexp: Value) -> *mut c_void {
+    regexp_encoding(unsafe { &*regexp_state(regexp) })
+}

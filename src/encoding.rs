@@ -937,7 +937,6 @@ pub(crate) unsafe fn quote_character(string: *mut core::ffi::c_void, offset: &mu
 }
 
 extern "C" {
-    fn nat_rust_value_encoding(env: *mut core::ffi::c_void, value: crate::Value) -> *mut core::ffi::c_void;
 }
 
 const US_ASCII: usize = 2;
@@ -1021,7 +1020,7 @@ pub(crate) unsafe extern "C" fn nat_rust_compatible_value_encodings(
     let as_value = |encoding: *mut core::ffi::c_void| {
         if encoding.is_null() { Value::NIL } else { Value::from_bits(encoding as u64) }
     };
-    let (first_encoding, second_encoding) = unsafe { (nat_rust_value_encoding(env, first), nat_rust_value_encoding(env, second)) };
+    let (first_encoding, second_encoding) = (nat_rust_value_encoding(env, first), nat_rust_value_encoding(env, second));
     if first_encoding.is_null() || second_encoding.is_null() {
         return Value::NIL;
     }
@@ -1675,3 +1674,16 @@ mod methods {
 }
 
 const BINARY_NUMBER: usize = 1;
+
+/// The encoding of a String, Symbol, or Regexp, an Encoding itself, or null
+/// for any other value.
+pub(crate) fn nat_rust_value_encoding(_env: *mut core::ffi::c_void, value: crate::Value) -> *mut core::ffi::c_void {
+    use crate::object::{nat_rust_value_type, ENCODING, REGEXP, STRING, SYMBOL};
+    match unsafe { nat_rust_value_type(value) } {
+        STRING => unsafe { crate::string_object::string_encoding(value.to_bits() as *mut core::ffi::c_void) },
+        ENCODING => value.to_bits() as *mut core::ffi::c_void,
+        SYMBOL => crate::symbol_object::symbol_encoding(value),
+        REGEXP => crate::regexp_object::regexp_value_encoding(value),
+        _ => core::ptr::null_mut(),
+    }
+}
