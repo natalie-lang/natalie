@@ -12,18 +12,14 @@
 
 namespace Natalie {
 
+// A handle for HashKey cells, which src/hash_object.rs allocates. Rust's
+// HashKeyData follows the cell header.
 struct HashKey : public Cell {
-    static HashKey *create(Value key, Value val, size_t hash) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-        return new HashKey { key, val, hash };
-    }
-
-    HashKey(const HashKey &);
+    HashKey() = delete;
+    HashKey(const HashKey &) = delete;
     HashKey &operator=(const HashKey &) = delete;
 
-    size_t data_offset() const {
-        return reinterpret_cast<uintptr_t>(m_data) - reinterpret_cast<uintptr_t>(this);
-    }
+    static constexpr size_t data_offset() { return 8; }
 
     Value key() const;
     Value val() const;
@@ -35,10 +31,7 @@ struct HashKey : public Cell {
     }
 
 private:
-    HashKey(Value key, Value val, size_t hash);
-
-    // Inline storage for HashKeyData in src/hash_object.rs.
-    alignas(8) std::byte m_data[56];
+    const void *data() const { return reinterpret_cast<const std::byte *>(this) + data_offset(); }
 };
 
 // Mirrors HashData in src/hash_object.rs.

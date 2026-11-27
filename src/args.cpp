@@ -257,7 +257,7 @@ extern "C" Rust::Status nat_rust_collect_missing_keyword(KeywordCheck *check, Sy
 
 extern "C" Rust::Status nat_rust_collect_unknown_keywords(KeywordCheck *check, const KeywordNames *names, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
-        for (auto pair : *check->kwargs) {
+        for (auto &pair : *check->kwargs) {
             if (!nat_rust_keyword_declared(nat_llvm_pack(pair.key()), names))
                 check->invalid.push_back(pair.key());
         }

@@ -6,6 +6,10 @@
 
 namespace Natalie {
 
+// src/hash_object.rs allocates HashKey cells with their data after an
+// eight-byte cell header.
+static_assert(sizeof(Cell) <= HashKey::data_offset());
+
 extern "C" void nat_rust_hash_table_init(void *) noexcept;
 extern "C" void nat_rust_hash_table_drop(void *) noexcept;
 extern "C" void nat_rust_hash_table_clear(void *) noexcept;
@@ -53,34 +57,22 @@ extern "C" Rust::Status nat_rust_hash_table_lookup(Env *, const HashTableHandle 
 extern "C" Rust::Status nat_rust_hash_table_put(Env *, const HashTableHandle *, uint64_t, uint64_t, bool only_if_absent, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" void nat_rust_hash_clear_links(HashKey *, size_t) noexcept;
 
-extern "C" void nat_rust_hash_key_init(void *, uint64_t, uint64_t, size_t) noexcept;
-extern "C" void nat_rust_hash_key_copy(void *, const void *) noexcept;
 extern "C" uint64_t nat_rust_hash_entry_key(const void *) noexcept;
 extern "C" uint64_t nat_rust_hash_entry_value(const void *) noexcept;
 extern "C" Rust::Status nat_rust_hash_trace_entry(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
-HashKey::HashKey(Value key, Value val, size_t hash)
-    : Cell { CellKind::HashKey } {
-    nat_rust_hash_key_init(m_data, nat_llvm_pack(key), nat_llvm_pack(val), hash);
-}
-
-HashKey::HashKey(const HashKey &other)
-    : Cell { other } {
-    nat_rust_hash_key_copy(m_data, other.m_data);
-}
-
 Value HashKey::key() const {
-    return nat_llvm_unpack(nat_rust_hash_entry_key(m_data));
+    return nat_llvm_unpack(nat_rust_hash_entry_key(data()));
 }
 
 Value HashKey::val() const {
-    return nat_llvm_unpack(nat_rust_hash_entry_value(m_data));
+    return nat_llvm_unpack(nat_rust_hash_entry_value(data()));
 }
 
 void HashKey::visit_children(Visitor &visitor) const {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
-    auto status = nat_rust_hash_trace_entry(m_data, &visitor, &native_exception, &payload);
+    auto status = nat_rust_hash_trace_entry(data(), &visitor, &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
 }
 
@@ -133,10 +125,6 @@ Optional<Value> HashObject::get(Env *env, Value key) {
     return key_lookup(env, key, false);
 }
 
-extern "C" size_t nat_rust_hash_key_data_offset(const HashKey *entry) noexcept {
-    return entry->data_offset();
-}
-
 extern "C" bool nat_rust_hash_key_is_numeric(uint64_t bits) noexcept {
     auto key = nat_llvm_unpack(bits);
     return key.is_float() || key.is_integer();
@@ -146,15 +134,6 @@ extern "C" Rust::Status nat_rust_hash_call_key_hash(Env *env, uint64_t bits, std
     return Rust::capture([&] {
         auto key = nat_llvm_unpack(bits);
         return static_cast<uint64_t>(key.send(env, "hash"_s).integer().to_nat_int_t());
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_hash_allocate_entry(uint64_t key, uint64_t value, size_t hash, HashKey **entry, size_t *data_offset, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        *entry = HashKey::create(nat_llvm_unpack(key), nat_llvm_unpack(value), hash);
-        *data_offset = (*entry)->data_offset();
-        return Rust::Status::Ok;
     },
         native_exception, payload);
 }
@@ -328,7 +307,7 @@ extern "C" Rust::Status nat_rust_hash_render_inspection(Env *env, uint64_t bits,
 String HashObject::dbg_inspect(int indent) const {
     auto str = String::format("<HashObject {h} size={} {", this, size());
     size_t index = 0;
-    for (auto pair : *this) {
+    for (auto &pair : *this) {
         str.append_char('\n');
         str.append_char(' ', indent + 2);
         str.append(pair.key().dbg_inspect(indent + 2));

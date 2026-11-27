@@ -20,7 +20,8 @@ pub(crate) struct HashDefault {
 const _: () = assert!(core::mem::size_of::<HashDefault>() <= 16);
 const _: () = assert!(core::mem::align_of::<HashDefault>() <= 8);
 
-// The C++ HashKey cell provides aligned inline storage. The order links
+// A HashKey cell is a cell header (its kind) followed by this data. Rust
+// allocates it; hash_object.hpp keeps a C++ handle class for the collector. The order links
 // point to cell starts so a cursor can keep a removed successor reachable.
 #[derive(Clone, Copy)]
 pub(crate) struct HashKeyData {
@@ -1311,6 +1312,28 @@ unsafe fn probe(
 
 // A Hash is an object header followed by this data. Rust lays the object
 // out itself; hash_object.hpp mirrors it for the C++ handle class.
+const HASH_KEY_KIND: u8 = 7;
+const HASH_KEY_DATA_OFFSET: usize = 8;
+const HASH_KEY_SIZE: usize = HASH_KEY_DATA_OFFSET + core::mem::size_of::<HashKeyData>();
+
+extern "C" {
+    fn nat_rust_heap_allocate(size: usize) -> *mut u8;
+}
+
+// A new HashKey cell, or null when the allocation fails. The caller holds
+// the collector lock.
+unsafe fn allocate_entry(key: Value, value: Value, hash: usize) -> *mut c_void {
+    let cell = unsafe { nat_rust_heap_allocate(HASH_KEY_SIZE) };
+    if cell.is_null() {
+        return core::ptr::null_mut();
+    }
+    unsafe {
+        cell.write(HASH_KEY_KIND);
+        nat_rust_hash_key_init(cell.wrapping_add(HASH_KEY_DATA_OFFSET).cast(), key, value, hash);
+    }
+    cell.cast()
+}
+
 #[repr(C)]
 struct HashData {
     key_list: *mut c_void,
@@ -1377,20 +1400,10 @@ pub(crate) struct HashTableHandle {
 }
 
 extern "C" {
-    fn nat_rust_hash_key_data_offset(entry: *const c_void) -> usize;
     fn nat_rust_hash_key_is_numeric(key: Value) -> bool;
     fn nat_rust_hash_call_key_hash(
         env: *mut c_void,
         key: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_hash_allocate_entry(
-        key: Value,
-        value: Value,
-        hash: usize,
-        entry: *mut *mut c_void,
-        offset: *mut usize,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -1426,7 +1439,7 @@ impl HashTableHandle {
         if head.is_null() {
             return 0;
         }
-        unsafe { nat_rust_hash_key_data_offset(head) }
+        HASH_KEY_DATA_OFFSET
     }
 
     // The caller holds the collector lock and has ruled out an existing key.
@@ -1438,15 +1451,13 @@ impl HashTableHandle {
         hash: usize,
         native_exception: *mut c_void,
     ) -> RubyResult<()> {
-        let mut entry = core::ptr::null_mut();
-        let mut offset = 0;
         let mut payload = 0;
-        let status = unsafe {
-            nat_rust_hash_allocate_entry(
-                key, value, hash, &mut entry, &mut offset, native_exception, &mut payload,
-            )
-        };
-        read_outcome(status, payload)?;
+        let entry = unsafe { allocate_entry(key, value, hash) };
+        let offset = HASH_KEY_DATA_OFFSET;
+        if entry.is_null() {
+            let status = unsafe { nat_rust_hash_insert_error(env, true, native_exception, &mut payload) };
+            return read_outcome(status, payload).map(|_| ());
+        }
         // Publish the bucket and insertion order together, without callbacks.
         if !unsafe { table_insert(self.table, entry, offset) } {
             let status = unsafe {
@@ -1776,7 +1787,7 @@ fn iteration_handle(hash: Value) -> HashIterationHandle {
     let owner = hash.to_bits() as *mut c_void;
     let data = hash_data(owner);
     let head = unsafe { (*data).key_list };
-    let data_offset = if head.is_null() { 0 } else { unsafe { nat_rust_hash_key_data_offset(head) } };
+    let data_offset = if head.is_null() { 0 } else { HASH_KEY_DATA_OFFSET };
     unsafe { HashIterationHandle { owner, head: &raw const (*data).key_list, depth: &raw mut (*data).iteration_depth, data_offset } }
 }
 
