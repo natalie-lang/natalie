@@ -102,13 +102,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_warn_deprecated_constant(
-        env: *mut c_void,
-        owner: Value,
-        name: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_intern_constant_component(
         env: *mut c_void,
         name: Value,
@@ -1091,4 +1084,19 @@ unsafe fn nat_rust_raise_private_constant(env: *mut c_void, scope: *mut c_void, 
         )
     };
     unsafe { crate::write_outcome(outcome, payload) }
+}
+
+// "constant Owner::NAME is deprecated", or "::NAME" at the top level.
+unsafe fn nat_rust_warn_deprecated_constant(env: *mut c_void, owner: Value, name: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::Part;
+    let symbol = Value::from_bits(name as u64);
+    let object = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Object) };
+    let outcome = if owner.to_bits() == object as u64 {
+        crate::errors::deprecation_warn(env, &[Part::Text(b"constant ::"), crate::symbol_object::name_part(symbol), Part::Text(b" is deprecated")], native_exception)
+    } else {
+        crate::errors::deprecation_warn(
+            env, &[Part::Text(b"constant "), Part::Inspect(owner), Part::Text(b"::"), crate::symbol_object::name_part(symbol), Part::Text(b" is deprecated")], native_exception,
+        )
+    };
+    unsafe { crate::write_outcome(outcome.map(|_| 0), payload) }
 }

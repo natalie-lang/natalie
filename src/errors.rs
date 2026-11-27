@@ -89,3 +89,33 @@ pub(crate) fn raise<T>(env: *mut c_void, path: &CStr, parts: &[Part], native_exc
     unsafe { crate::env::raise_prepared(env, exception.to_bits(), native_exception) }?;
     Err(RubyExit::Exception(exception.to_bits()))
 }
+
+extern "C" {
+    fn nat_rust_env_warn_message(env: *mut c_void, message: Value, native_exception: *mut c_void, payload: *mut u64) -> crate::Status;
+}
+
+/// Kernel#warn's "warning: " message on $stderr.
+pub(crate) fn warn(env: *mut c_void, parts: &[Part], native_exception: *mut c_void) -> RubyResult<()> {
+    let text = message(env, parts, native_exception)?;
+    let mut detail = 0;
+    let status = unsafe { nat_rust_env_warn_message(env, text, native_exception, &mut detail) };
+    crate::read_outcome(status, detail).map(|_| ())
+}
+
+/// A warning shown only when $VERBOSE is truthy.
+pub(crate) fn verbose_warn(env: *mut c_void, parts: &[Part], native_exception: *mut c_void) -> RubyResult<()> {
+    if crate::read_global(env, c"$VERBOSE", native_exception)?.is_truthy() {
+        warn(env, parts, native_exception)?;
+    }
+    Ok(())
+}
+
+/// A warning shown only when Warning[:deprecated] is truthy.
+pub(crate) fn deprecation_warn(env: *mut c_void, parts: &[Part], native_exception: *mut c_void) -> RubyResult<()> {
+    let warning = crate::top_level_constant(env, c"Warning", native_exception)?;
+    let category = crate::value::intern_method_name(c"deprecated", native_exception)?;
+    if send_with_arguments(env, warning, c"[]", &[category], native_exception)?.is_truthy() {
+        warn(env, parts, native_exception)?;
+    }
+    Ok(())
+}

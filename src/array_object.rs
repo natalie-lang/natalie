@@ -3365,17 +3365,6 @@ unsafe fn nat_rust_array_inspect_item(env: *mut c_void, item: Value, native_exce
 
 // Array.new(size) { } with a size and a default warns when verbose.
 unsafe fn nat_rust_array_warn_unused_initialize_block(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
-    extern "C" {
-        fn nat_rust_env_warn_message(env: *mut c_void, message: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    }
-    let outcome = (|| {
-        if !crate::read_global(env, c"$VERBOSE", native_exception)?.is_truthy() {
-            return Ok(0);
-        }
-        let message = crate::format_start(c"given block not used", native_exception)?;
-        let mut detail = 0;
-        let status = unsafe { nat_rust_env_warn_message(env, message, native_exception, &mut detail) };
-        read_outcome(status, detail).map(|_| 0)
-    })();
+    let outcome = crate::errors::verbose_warn(env, &[crate::errors::Part::Text(b"given block not used")], native_exception).map(|_| 0);
     unsafe { write_outcome(outcome, payload) }
 }

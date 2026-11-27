@@ -1049,18 +1049,6 @@ enum class ConstantMutation : uint32_t {
     Deprecate,
 };
 
-extern "C" Rust::Status nat_rust_warn_deprecated_constant(Env *env, uint64_t owner, SymbolObject *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        auto *module = nat_llvm_unpack(owner).as_module();
-        if (module == GlobalEnv::the()->Object())
-            env->deprecation_warn("constant ::{} is deprecated", name->string());
-        else
-            env->deprecation_warn("constant {}::{} is deprecated", module->inspect_module(), name->string());
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_apply_constant_mutation(Env *, uint64_t owner, Rust::Constants *, SymbolObject *, ConstantMutation, bool *, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_apply_constant_mutation_locked(Env *env, uint64_t owner, SymbolObject *name, ConstantMutation operation, bool *deprecated, std::exception_ptr *native_exception, uint64_t *payload) noexcept {

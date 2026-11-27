@@ -1350,18 +1350,10 @@ extern "C" {
         syntax: *const c_void, error: *mut OnigErrorInfo,
     ) -> c_int;
     fn onig_error_code_to_str(message: *mut u8, code: isize, ...) -> c_int;
-    fn nat_rust_env_warn_message(env: *mut c_void, message: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
 
 fn raise_message<T>(env: *mut c_void, class: &core::ffi::CStr, parts: &[crate::errors::Part], native_exception: *mut c_void) -> RubyResult<T> {
     crate::errors::raise(env, class, parts, native_exception)
-}
-
-fn warn(env: *mut c_void, parts: &[crate::errors::Part], native_exception: *mut c_void) -> RubyResult<()> {
-    let message = crate::errors::message(env, parts, native_exception)?;
-    let mut detail = 0;
-    let status = unsafe { nat_rust_env_warn_message(env, message, native_exception, &mut detail) };
-    read_outcome(status, detail).map(|_| ())
 }
 
 fn string_pointer(value: Value) -> *mut c_void {
@@ -1397,9 +1389,9 @@ unsafe fn nat_rust_regexp_option_warning(env: *mut c_void, option: Value, ignore
     use crate::errors::Part;
     let outcome = (|| {
         if ignored {
-            warn(env, &[Part::Text(b"flags ignored")], native_exception)?;
-        } else if crate::read_global(env, c"$VERBOSE", native_exception)?.is_truthy() {
-            warn(env, &[Part::Text(b"expected true or false as ignorecase: "), Part::Inspect(option)], native_exception)?;
+            crate::errors::warn(env, &[Part::Text(b"flags ignored")], native_exception)?;
+        } else {
+            crate::errors::verbose_warn(env, &[Part::Text(b"expected true or false as ignorecase: "), Part::Inspect(option)], native_exception)?;
         }
         Ok(0)
     })();

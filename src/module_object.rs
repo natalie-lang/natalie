@@ -2387,18 +2387,7 @@ unsafe fn nat_rust_call_mixin_hook(env: *mut c_void, module: Value, target: Valu
 }
 
 unsafe fn nat_rust_warn_attribute_boolean(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
-    extern "C" {
-        fn nat_rust_env_warn_message(env: *mut c_void, message: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    }
-    let outcome = (|| {
-        if !crate::read_global(env, c"$VERBOSE", native_exception)?.is_truthy() {
-            return Ok(0);
-        }
-        let message = crate::format_start(c"optional boolean argument is obsoleted", native_exception)?;
-        let mut detail = 0;
-        let status = unsafe { nat_rust_env_warn_message(env, message, native_exception, &mut detail) };
-        crate::read_outcome(status, detail).map(|_| 0)
-    })();
+    let outcome = crate::errors::verbose_warn(env, &[crate::errors::Part::Text(b"optional boolean argument is obsoleted")], native_exception).map(|_| 0);
     unsafe { crate::write_outcome(outcome, payload) }
 }
 

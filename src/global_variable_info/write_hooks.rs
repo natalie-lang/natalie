@@ -22,9 +22,6 @@ pub(super) enum WriteHook {
 }
 
 extern "C" {
-    fn nat_rust_global_warn_deprecated(
-        env: *mut c_void, name: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 impl WriteHook {
@@ -102,4 +99,11 @@ fn write_error(env: *mut c_void, name: *mut c_void, hook: WriteHook, value: Valu
 
 unsafe fn nat_rust_global_set_verbose(verbose: bool) {
     unsafe { (*crate::global_env::global_env_data()).verbose = verbose };
+}
+
+unsafe fn nat_rust_global_warn_deprecated(env: *mut c_void, name: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    use crate::errors::Part;
+    let symbol = Value::from_bits(name as u64);
+    let outcome = crate::errors::deprecation_warn(env, &[Part::Text(b"'"), crate::symbol_object::name_part(symbol), Part::Text(b"' is deprecated")], native_exception);
+    unsafe { crate::write_outcome(outcome.map(|_| 0), payload) }
 }
