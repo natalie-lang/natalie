@@ -334,7 +334,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_method_definition_defaults(receiver: Value) -> *mut ModuleEvalDefaults;
     fn nat_rust_update_named_method_visibility(
         env: *mut c_void,
         receiver: Value,
@@ -432,7 +431,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_module_eval_slot() -> *mut *mut ModuleEvalScope;
     fn nat_rust_module_eval_no_block(
         env: *mut c_void,
         eval: bool,
@@ -1141,7 +1139,7 @@ pub(crate) unsafe extern "C" fn nat_rust_module_evaluate(
         return unsafe { nat_rust_module_eval_no_block(env, eval, native_exception, payload) };
     }
 
-    let slot = unsafe { nat_rust_module_eval_slot() };
+    let slot = unsafe { crate::fiber_object::module_eval_slot() };
     let previous = unsafe { slot.read() };
     let mut scope = ModuleEvalScope {
         previous,
@@ -2531,4 +2529,23 @@ unsafe fn nat_rust_read_method_ancestor(module: *mut c_void, table: *mut *const 
 pub(crate) unsafe fn nat_rust_cvar_singleton_scope(module: *mut c_void) -> bool {
     let value = Value::from_bits(module as u64);
     unsafe { crate::object::nat_rust_value_type(value) == crate::object::CLASS && crate::class_object::class_kind(value).0 }
+}
+
+/// The visibility and module_function state for methods defined in
+/// `receiver`: the innermost module_eval scope's, or the module's own.
+///
+/// # Safety
+///
+/// `receiver` must be a live module.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_method_definition_defaults(receiver: Value) -> *mut ModuleEvalDefaults {
+    let module = receiver.to_bits() as *mut c_void;
+    if !crate::thread_object::current_fiber().is_null() {
+        let scope = unsafe { crate::fiber_object::module_eval_slot().read() };
+        let defaults = unsafe { nat_rust_module_eval_defaults(scope, module) };
+        if !defaults.is_null() {
+            return defaults;
+        }
+    }
+    unsafe { core::ptr::addr_of_mut!((*module_data(module)).definition_defaults) }
 }

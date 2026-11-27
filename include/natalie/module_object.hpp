@@ -182,7 +182,6 @@ protected:
     void install_method_body(Env *, SymbolObject *, Method *, MethodVisibility);
     friend Rust::Status nat_rust_define_copied_method(Env *, uint64_t, SymbolObject *, Method *, std::exception_ptr *, uint64_t *) noexcept;
     friend Rust::Status nat_rust_mutate_method_under_lock(Env *, uint64_t, SymbolObject *, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
-    friend Rust::ModuleEvalDefaults *nat_rust_method_definition_defaults(uint64_t) noexcept;
     friend Rust::Status nat_rust_insert_mixin_node(ModuleObject *, ModuleObject *, ModuleObject *, bool, std::exception_ptr *, uint64_t *) noexcept;
 };
 

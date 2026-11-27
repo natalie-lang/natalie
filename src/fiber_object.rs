@@ -298,3 +298,15 @@ const FIBER_ATTRIBUTES_OFFSET: usize = 80;
 unsafe fn nat_rust_fiber_attributes(fiber: Value) -> *mut FiberAttributes {
     (fiber.to_bits() as *mut u8).wrapping_add(FIBER_ATTRIBUTES_OFFSET).cast()
 }
+
+// object_layout.cpp checks this offset.
+const MODULE_EVAL_SCOPE_OFFSET: usize = 224;
+
+/// The current fiber's innermost module_eval scope slot.
+///
+/// # Safety
+///
+/// Threads must be set up.
+pub(crate) unsafe fn module_eval_slot() -> *mut *mut crate::module_object::ModuleEvalScope {
+    crate::thread_object::current_fiber().cast::<u8>().wrapping_add(MODULE_EVAL_SCOPE_OFFSET).cast()
+}

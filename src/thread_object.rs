@@ -1217,3 +1217,12 @@ unsafe fn nat_rust_thread_list_size() -> usize {
 unsafe fn nat_rust_thread_list_at(index: usize) -> Value {
     unsafe { (*nat_rust_thread_registry()).get(index).unwrap_or(Value::NIL) }
 }
+
+/// The current thread's running fiber, or null before threads are set up.
+pub(crate) fn current_fiber() -> *mut c_void {
+    let thread = unsafe { nat_rust_thread_current() };
+    if thread.to_bits() == 0 {
+        return core::ptr::null_mut();
+    }
+    unsafe { (*thread_data(thread)).current_fiber }
+}

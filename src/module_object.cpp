@@ -441,13 +441,7 @@ void ModuleObject::reset_body_defaults() {
 extern "C" Rust::ModuleEvalDefaults *nat_rust_module_eval_defaults(Rust::ModuleEvalScope *, ModuleObject *) noexcept;
 
 Rust::ModuleEvalDefaults &ModuleObject::definition_defaults() {
-    if (auto *fiber = tl_current_thread ? FiberObject::current() : nullptr) {
-        if (auto *scope = *fiber->module_eval_slot()) {
-            if (auto *defaults = nat_rust_module_eval_defaults(scope, this))
-                return *defaults;
-        }
-    }
-    return module_data()->definition_defaults;
+    return *nat_rust_method_definition_defaults(nat_llvm_pack(this));
 }
 
 ModuleObject *ModuleObject::cvar_scope_target() {
@@ -881,10 +875,6 @@ extern "C" Rust::Status nat_rust_define_copied_method(Env *env, uint64_t receive
 
 extern "C" Rust::Status nat_rust_module_define_method(Env *, uint64_t receiver, uint64_t name, uint64_t source, bool has_source, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::ModuleEvalScope **nat_rust_module_eval_slot() noexcept {
-    return FiberObject::current()->module_eval_slot();
-}
-
 extern "C" Rust::Status nat_rust_module_eval_no_block(Env *env, bool eval, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&]() -> Rust::Status {
         if (eval)
@@ -897,10 +887,6 @@ extern "C" Rust::Status nat_rust_module_eval_no_block(Env *env, bool eval, std::
 extern "C" Rust::Status nat_rust_module_evaluate(Env *, uint64_t receiver, Args *, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_module_set_method_visibility(Env *, uint64_t, const Args *, size_t, uint32_t, bool class_method, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::ModuleEvalDefaults *nat_rust_method_definition_defaults(uint64_t receiver) noexcept {
-    return &nat_llvm_unpack(receiver).as_module()->definition_defaults();
-}
 
 extern "C" Rust::Status nat_rust_method_args_array(const Args *args, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] { return nat_llvm_pack(args->to_array()); }, native_exception, payload);
