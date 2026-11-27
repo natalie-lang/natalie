@@ -1,18 +1,6 @@
 use crate::{value::nat_rust_send_missing, Status, Value};
 use core::ffi::c_void;
 
-extern "C" {
-    fn nat_rust_invoke_bound_method(
-        env: *mut c_void,
-        receiver: Value,
-        method: *const c_void,
-        args: *mut c_void,
-        block: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-}
-
 /// # Safety
 ///
 /// The bound receiver, method, environment, argument frame and any supplied
@@ -30,7 +18,7 @@ pub(crate) unsafe extern "C" fn nat_rust_call_bound_method(
     payload: *mut u64,
 ) -> Status {
     if missing_name.is_null() {
-        unsafe { nat_rust_invoke_bound_method(env, receiver, method, args, block, native_exception, payload) }
+        unsafe { crate::method::nat_rust_invoke_bound_method(env, receiver, method, args, block, native_exception, payload) }
     } else {
         unsafe { nat_rust_send_missing(env, receiver, missing_name, args, block, core::ptr::null_mut(), native_exception, payload) }
     }
@@ -239,9 +227,6 @@ const METHOD_NAME: u8 = 0;
 const METHOD_ORIGINAL_NAME: u8 = 1;
 const METHOD_FILE: u8 = 2;
 
-extern "C" {
-}
-
 fn method_text(method: *const c_void, kind: u8, ne: *mut c_void) -> crate::RubyResult<Value> {
     outcome(|p| unsafe { crate::method::nat_rust_method_text(method, kind, ne, p) })
 }
@@ -318,9 +303,6 @@ crate::rust_method::rust_method!(nat_rust_method_object_unbind, |_, method, _, _
     let module = crate::object::singleton_or_class(parts.receiver);
     new_unbound_method(module, parts.method, ne)
 });
-
-extern "C" {
-}
 
 pub(crate) fn parameters_array(
     descriptors: *const crate::method::ParamDescriptor, arity: i32, as_proc: bool, ne: *mut c_void,

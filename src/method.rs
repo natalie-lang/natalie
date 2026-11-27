@@ -1123,3 +1123,25 @@ pub(crate) unsafe extern "C" fn nat_rust_call_method(
     }
     unsafe { nat_rust_finish_method(env, i64::from(data.break_point), status, payload, if checked { exit } else { core::ptr::null_mut() }, native_exception) }
 }
+
+/// Calls `method`, reporting a `return` or `break` exit that escapes it as
+/// its status.
+///
+/// # Safety
+///
+/// As for `nat_rust_call_method`.
+pub(crate) unsafe fn nat_rust_invoke_bound_method(
+    env: *mut c_void, receiver: Value, method: *const c_void, args: *mut c_void, block: *mut c_void, native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let mut exit = CheckedExit { status: Status::Ok, payload: 0 };
+    let status = unsafe { nat_rust_call_method(env, method, receiver, args, block, &mut exit, native_exception, payload) };
+    if !matches!(status, Status::Ok) {
+        return status;
+    }
+    if matches!(exit.status, Status::Ok) {
+        return Status::Ok;
+    }
+    unsafe { payload.write(exit.payload) };
+    core::mem::replace(&mut exit.status, Status::Ok)
+}

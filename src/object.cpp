@@ -655,16 +655,6 @@ Value Object::send(Env *env, SymbolObject *name, Args &&args, Block *block, Meth
     return Rust::dispatch_send(env, this, name, std::move(args), block, visibility_at_least, sent_from ? &caller : nullptr, exit);
 }
 
-extern "C" Rust::Status nat_rust_invoke_send_method(Env *env, Method *method, uint64_t receiver, Args *args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        Rust::CheckedExit exit;
-        auto result = method->call(env, nat_llvm_unpack(receiver), std::move(*args), block, &exit);
-        *payload = exit.status == Rust::Status::Ok ? nat_llvm_pack(result) : exit.payload;
-        return exit.status;
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_send_missing(Env *, uint64_t, SymbolObject *, const Args *, Block *, Rust::CheckedExit *, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_raise_missing_method(Env *, uint64_t receiver, SymbolObject *, const Args *, std::exception_ptr *, uint64_t *) noexcept;

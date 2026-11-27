@@ -3234,16 +3234,11 @@ crate::rust_method::rust_method!(nat_rust_array_flatten_bang, |env, array, args,
 });
 
 fn call_enumerable(env: *mut c_void, array: Value, name: &core::ffi::CStr, args: *const c_void, block: *mut c_void, ne: *mut c_void) -> RubyResult<Value> {
-    extern "C" {
-            fn nat_rust_invoke_bound_method(
-            env: *mut c_void, receiver: Value, method: *const c_void, args: *mut c_void, block: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
-        ) -> Status;
-    }
     let enumerable = crate::top_level_constant(env, c"Enumerable", ne)?;
     let symbol = crate::value::intern_method_name(name, ne)?;
     let (mut method, mut visibility) = (core::ptr::null(), 0u32);
     unsafe { crate::module_object::nat_rust_module_lookup_method(enumerable, symbol, &mut method, &mut visibility) };
-    array_outcome(|p| unsafe { nat_rust_invoke_bound_method(env, array, method, args.cast_mut(), block, ne, p) })
+    array_outcome(|p| unsafe { crate::method::nat_rust_invoke_bound_method(env, array, method, args.cast_mut(), block, ne, p) })
 }
 
 fn call_enumerable_predicate(env: *mut c_void, array: Value, name: &core::ffi::CStr, args: &crate::rust_method::MethodArgs, block: *mut c_void, ne: *mut c_void) -> RubyResult<Value> {

@@ -6,21 +6,6 @@ namespace Natalie {
 
 extern "C" Rust::Status nat_rust_call_bound_method(Env *, uint64_t receiver, const Method *, SymbolObject *, Args *, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
-template <typename Operation>
-static Rust::Status capture_method_call(Operation call, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        Rust::CheckedExit exit;
-        auto result = call(&exit);
-        *payload = exit.status == Rust::Status::Ok ? nat_llvm_pack(result) : exit.payload;
-        return exit.status;
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_invoke_bound_method(Env *env, uint64_t receiver, const Method *method, Args *args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return capture_method_call([&](auto *exit) { return method->call(env, nat_llvm_unpack(receiver), std::move(*args), block, exit); }, native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_call_method_object(Env *, uint64_t, Args *, Block *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" const Method *nat_rust_method_object_method(uint64_t) noexcept;
 extern "C" uint64_t nat_rust_method_object_receiver(uint64_t) noexcept;

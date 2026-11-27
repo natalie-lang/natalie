@@ -77,10 +77,6 @@ extern "C" {
         name: *const c_char, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_coercion_hook_arguments(method: *mut c_void, hook: CoercionHook) -> c_int;
-    fn nat_rust_invoke_send_method(
-        env: *mut c_void, method: *mut c_void, receiver: Value, args: *mut c_void, block: *mut c_void,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_send_from_frame(
         env: *mut c_void, receiver: Value, name: *mut c_void, start: usize, count: usize,
         has_keywords: bool, block: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
@@ -800,4 +796,10 @@ unsafe fn nat_rust_lookup_send_method(
         payload.write(method as u64);
     }
     Status::Ok
+}
+
+unsafe fn nat_rust_invoke_send_method(
+    env: *mut c_void, method: *mut c_void, receiver: Value, args: *mut c_void, block: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { crate::method::nat_rust_invoke_bound_method(env, receiver, method, args, block, native_exception, payload) }
 }
