@@ -46,6 +46,8 @@
 
           SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
           NAT_LLVM_LIBRARY = "${pkgs.llvmPackages.llvm.lib}/lib/libLLVM${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";
+          # The ffi-clang gem that ext/tm's doc-comment tests use loads this.
+          LIBCLANG = "${pkgs.llvmPackages.libclang.lib}/lib/libclang${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";
         };
       });
 }
