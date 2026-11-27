@@ -931,3 +931,12 @@ pub(crate) unsafe extern "C" fn nat_rust_copy_env(source: *const c_void) -> *mut
     }
     cell.cast()
 }
+
+/// The environment's lexical scope.
+///
+/// # Safety
+///
+/// `env` must be a live Env.
+pub(crate) unsafe fn env_lexical_scope(env: *mut c_void) -> *mut c_void {
+    unsafe { (*nat_rust_env_references(env)).lexical_scope }
+}

@@ -366,29 +366,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_define_block_body(
-        env: *mut c_void,
-        receiver: Value,
-        name: *mut c_void,
-        block: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_define_copied_method(
-        env: *mut c_void,
-        receiver: Value,
-        name: *mut c_void,
-        method: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_copy_method_for_owner(
-        owner: Value,
-        name: *mut c_void,
-        method: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_module_eval_no_block(
         env: *mut c_void,
         eval: bool,
@@ -2786,4 +2763,56 @@ unsafe fn nat_rust_reflect_cvar_locked(
     let _lock = crate::gc::GcLock::new();
     let scope = unsafe { nat_rust_module_cvar_target(receiver) };
     unsafe { nat_rust_apply_reflected_cvar(env, receiver, scope, name, value, operation, native_exception, payload) }
+}
+
+// Installs `method` as `name` in `receiver` with the current definition
+// defaults; `initialize` is always private.
+unsafe fn install_with_defaults(env: *mut c_void, receiver: Value, name: *mut c_void, method: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let initialize = match crate::value::intern_method_name(c"initialize", native_exception) {
+        Ok(symbol) => symbol.to_bits() as *mut c_void == name,
+        Err(exit) => return unsafe { crate::write_outcome(Err(exit), payload) },
+    };
+    let defaults = unsafe { &*nat_rust_method_definition_defaults(receiver) };
+    unsafe { nat_rust_install_method_body(env, receiver, name, method, defaults.visibility as u32, initialize, defaults.module_function, native_exception, payload) }
+}
+
+fn symbol_bytes(name: *mut c_void) -> (*const u8, usize) {
+    match crate::symbol_object::name_part(Value::from_bits(name as u64)) {
+        crate::errors::Part::Bytes(bytes, length) => (bytes, length),
+        _ => (ptr::null(), 0),
+    }
+}
+
+// define_method with a block.
+unsafe fn nat_rust_define_block_body(env: *mut c_void, receiver: Value, name: *mut c_void, block: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    if let Err(exit) = crate::assert_not_frozen(env, receiver, native_exception) {
+        return unsafe { crate::write_outcome(Err(exit), payload) };
+    }
+    let (bytes, length) = symbol_bytes(name);
+    let method = unsafe { crate::method::method_from_block(bytes, length, receiver.to_bits() as *mut c_void, block) };
+    let status = unsafe { install_with_defaults(env, receiver, name, method, native_exception, payload) };
+    if matches!(status, Status::Ok) {
+        unsafe { payload.write(name as u64) };
+    }
+    status
+}
+
+// define_method with a Method or UnboundMethod.
+unsafe fn nat_rust_define_copied_method(env: *mut c_void, receiver: Value, name: *mut c_void, method: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    if let Err(exit) = crate::assert_not_frozen_for(env, receiver, receiver, native_exception) {
+        return unsafe { crate::write_outcome(Err(exit), payload) };
+    }
+    let (bytes, length) = symbol_bytes(name);
+    let copy = unsafe { crate::method::method_from_other(bytes, length, receiver.to_bits() as *mut c_void, method) };
+    let status = unsafe { install_with_defaults(env, receiver, name, copy, native_exception, payload) };
+    if matches!(status, Status::Ok) {
+        unsafe { payload.write(name as u64) };
+    }
+    status
+}
+
+unsafe fn nat_rust_copy_method_for_owner(owner: Value, name: *mut c_void, method: *mut c_void, _native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let (bytes, length) = symbol_bytes(name);
+    unsafe { payload.write(crate::method::method_from_other(bytes, length, owner.to_bits() as *mut c_void, method) as u64) };
+    Status::Ok
 }

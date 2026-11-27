@@ -349,13 +349,6 @@ extern "C" Rust::Status nat_rust_reflect_class_variable(Env *, uint64_t receiver
 static_assert(static_cast<uint32_t>(MethodVisibility::Private) == 0);
 static_assert(static_cast<uint32_t>(MethodVisibility::Public) == 2);
 
-extern "C" Rust::Status nat_rust_copy_method_for_owner(uint64_t owner, SymbolObject *name, Method *method, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return reinterpret_cast<uintptr_t>(Method::from_other(name->string(), nat_llvm_unpack(owner).as_module(), method));
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_install_method_body(Env *, uint64_t owner, SymbolObject *, Method *, uint32_t visibility, bool initializer, bool module_function, std::exception_ptr *, uint64_t *) noexcept;
 
 void ModuleObject::install_method_body(Env *env, SymbolObject *name, Method *method, MethodVisibility visibility) {
@@ -591,24 +584,6 @@ enum class MethodBodyKind : uint32_t {
 };
 
 extern "C" const void *nat_rust_method_object_method(uint64_t) noexcept;
-
-extern "C" Rust::Status nat_rust_define_block_body(Env *env, uint64_t receiver, SymbolObject *name, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(nat_llvm_unpack(receiver).as_module()->define_method(env, name, block));
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_define_copied_method(Env *env, uint64_t receiver, SymbolObject *name, Method *method, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto *module = nat_llvm_unpack(receiver).as_module();
-        module->assert_not_frozen(env, module);
-        auto *copy = Method::from_other(name->string(), module, method);
-        module->install_method_body(env, name, copy, module->definition_defaults().visibility);
-        return nat_llvm_pack(name);
-    },
-        native_exception, payload);
-}
 
 extern "C" Rust::Status nat_rust_module_define_method(Env *, uint64_t receiver, uint64_t name, uint64_t source, bool has_source, Block *, std::exception_ptr *, uint64_t *) noexcept;
 

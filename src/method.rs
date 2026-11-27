@@ -912,3 +912,78 @@ pub(crate) unsafe fn drop_method_cell(method: *mut c_void) {
         nat_rust_drop_method_strings(method_data(method));
     }
 }
+
+fn set_buffer(buffer: &mut crate::string_buffer::StringBuffer, bytes: *const u8, length: usize) {
+    extern "C" {
+        fn abort() -> !;
+    }
+    if !buffer.set(bytes, length) {
+        unsafe { abort() };
+    }
+}
+
+/// A Method that runs `block`'s body as `name` in `owner`, closing over a
+/// copy of the block's environment.
+///
+/// # Safety
+///
+/// `owner` and `block` must be live; `name` must point to `length` bytes.
+pub(crate) unsafe fn method_from_block(name: *const u8, length: usize, owner: *mut c_void, block: *const c_void) -> *mut c_void {
+    let _lock = crate::gc::GcLock::new();
+    let parts = unsafe { crate::block::block_method_parts(block) };
+    let method = unsafe { nat_rust_allocate_method() };
+    let data = unsafe { &mut *method_data(method) };
+    set_buffer(&mut data.name, name, length);
+    data.arity = parts.arity;
+    data.parameters = parts.parameters;
+    data.function = parts.function;
+    data.checked_function = parts.checked_function;
+    if parts.has_return {
+        data.break_point = -1;
+    }
+    let bound_self = parts.receiver;
+    let scope = unsafe { crate::env::env_lexical_scope(parts.env) };
+    unsafe {
+        nat_rust_init_method_references(method_references(method), owner, scope, core::ptr::null_mut(), if parts.from_method { &bound_self } else { core::ptr::null() });
+        nat_rust_set_method_env(method_references(method), crate::env::nat_rust_copy_env(parts.env));
+    }
+    let (file, line) = unsafe { crate::env::env_file_line(parts.env) };
+    if !file.is_null() {
+        extern "C" {
+            fn strlen(text: *const core::ffi::c_char) -> usize;
+        }
+        set_buffer(&mut data.file, file.cast(), unsafe { strlen(file) });
+        data.line = line;
+        data.has_line = true;
+    }
+    method
+}
+
+/// A copy of `other` named `name` and owned by `owner`, sharing its closure.
+///
+/// # Safety
+///
+/// `owner` and `other` must be live; `name` must point to `length` bytes.
+pub(crate) unsafe fn method_from_other(name: *const u8, length: usize, owner: *mut c_void, other: *mut c_void) -> *mut c_void {
+    let _lock = crate::gc::GcLock::new();
+    let method = unsafe { nat_rust_allocate_method() };
+    let data = unsafe { &mut *method_data(method) };
+    let source = unsafe { &*method_data(other) };
+    set_buffer(&mut data.name, name, length);
+    data.function = source.function;
+    data.checked_function = source.checked_function;
+    data.arity = source.arity;
+    if !source.file.bytes.is_null() {
+        set_buffer(&mut data.file, source.file.bytes, source.file.length);
+    }
+    data.line = source.line;
+    data.has_line = source.has_line;
+    data.break_point = source.break_point;
+    data.parameters = source.parameters;
+    let scope = unsafe { (*method_references(other)).scope };
+    unsafe {
+        nat_rust_init_method_references(method_references(method), owner, scope, core::ptr::null_mut(), core::ptr::null());
+        nat_rust_copy_method_closure(method_references(method), method_references(other), other);
+    }
+    method
+}

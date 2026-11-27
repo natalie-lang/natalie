@@ -298,3 +298,33 @@ pub(crate) unsafe fn block_summary(block: *const c_void) -> (*mut c_void, Value,
     let data = unsafe { &*block_data(block) };
     unsafe { ((*references).env, (*references).receiver, data.arity, data.block_type != 0) }
 }
+
+/// What define_method copies from a block into a new Method.
+pub(crate) struct BlockMethodParts {
+    pub(crate) env: *mut c_void,
+    pub(crate) receiver: Value,
+    pub(crate) function: *const c_void,
+    pub(crate) checked_function: *const c_void,
+    pub(crate) arity: core::ffi::c_int,
+    pub(crate) has_return: bool,
+    pub(crate) from_method: bool,
+    pub(crate) parameters: *const c_void,
+}
+
+/// # Safety
+///
+/// `block` must be a live Block cell.
+pub(crate) unsafe fn block_method_parts(block: *const c_void) -> BlockMethodParts {
+    let references = block_data(block).cast::<BlockReferences>();
+    let data = unsafe { &*block_data(block) };
+    BlockMethodParts {
+        env: unsafe { (*references).env },
+        receiver: unsafe { (*references).receiver },
+        function: data.function,
+        checked_function: data.checked_function,
+        arity: data.arity,
+        has_return: data.has_return,
+        from_method: data.block_type == 2,
+        parameters: data.parameters,
+    }
+}
