@@ -10,7 +10,7 @@ Integer::Integer(double other) {
     if (i >= NAT_MIN_FIXNUM && i <= NAT_MAX_FIXNUM)
         m_value = left_shift_with_undefined_behavior(i, 1) | 0x1;
     else
-        m_value = (uintptr_t)new BigInt(other);
+        m_value = (uintptr_t)BigInt(other).box();
 }
 
 Integer::Integer(const TM::String &other) {
@@ -18,21 +18,21 @@ Integer::Integer(const TM::String &other) {
     if (bigint >= NAT_MIN_FIXNUM && bigint <= NAT_MAX_FIXNUM)
         m_value = left_shift_with_undefined_behavior(bigint.to_long_long(), 1) | 0x1;
     else
-        m_value = (uintptr_t)new BigInt(bigint);
+        m_value = (uintptr_t)bigint.box();
 }
 
 Integer::Integer(const BigInt &other) {
     if (other >= NAT_MIN_FIXNUM && other <= NAT_MAX_FIXNUM)
         m_value = left_shift_with_undefined_behavior(other.to_long_long(), 1) | 0x1;
     else
-        m_value = (uintptr_t)new BigInt(other);
+        m_value = (uintptr_t)BigInt(other).box();
 }
 
 Integer::Integer(BigInt &&other) {
     if (other >= NAT_MIN_FIXNUM && other <= NAT_MAX_FIXNUM)
         m_value = left_shift_with_undefined_behavior(other.to_long_long(), 1) | 0x1;
     else
-        m_value = (uintptr_t)new BigInt(std::move(other));
+        m_value = (uintptr_t)other.box();
 }
 
 Integer Integer::operator+=(const Integer other) {
@@ -174,7 +174,7 @@ Integer Integer::operator--() {
 bool Integer::operator<(const Integer other) const {
     if (is_bignum()) {
         if (other.is_bignum())
-            return *(BigInt *)m_value < *(BigInt *)other.m_value;
+            return *bignum() < *other.bignum();
         else if (is_negative())
             return true;
         else
@@ -204,7 +204,7 @@ bool Integer::operator>=(const Integer other) const {
 bool Integer::operator==(const Integer other) const {
     if (is_bignum()) {
         if (other.is_bignum())
-            return *(BigInt *)m_value == *(BigInt *)other.m_value;
+            return *bignum() == *other.bignum();
         else
             return false;
     } else if (other.is_bignum()) {

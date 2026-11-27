@@ -16,10 +16,13 @@
 
 namespace Natalie {
 
-class BigInt : public Object {
+extern "C" void *nat_rust_box_bigint(bigint *) noexcept;
+
+// A bigint value. Heap Integers are Rust objects (src/bignum.rs) whose
+// payload is a bigint laid out like this class.
+class BigInt {
 public:
-    BigInt()
-        : Object { ObjectType::BigInt } {
+    BigInt() {
         bigint_init(m_data);
     }
 
@@ -34,15 +37,13 @@ public:
         m_data->neg = negative;
     }
 
-    BigInt(int b)
-        : Object { ObjectType::BigInt } {
+    BigInt(int b) {
         bigint_init(m_data);
         bigint_from_int(m_data, b);
     }
 
     template <typename T>
-    explicit BigInt(T b)
-        : Object { ObjectType::BigInt } {
+    explicit BigInt(T b) {
         bigint_init(m_data);
         typename std::make_unsigned<T>::type x;
         if constexpr (std::is_signed_v<T>) {
@@ -60,8 +61,7 @@ public:
         }
     }
 
-    explicit BigInt(double b)
-        : Object { ObjectType::BigInt } {
+    explicit BigInt(double b) {
         int len = snprintf(nullptr, 0, "%.0f", b);
         char buf[len + 1];
         snprintf(buf, len + 1, "%.0f", b);
@@ -69,20 +69,17 @@ public:
         bigint_from_str_base(m_data, buf, 10);
     }
 
-    BigInt(const char *s, int base = 10)
-        : Object { ObjectType::BigInt } {
+    BigInt(const char *s, int base = 10) {
         bigint_init(m_data);
         bigint_from_str_base(m_data, s, base);
     }
 
-    BigInt(const TM::String &s, int base = 10)
-        : Object { ObjectType::BigInt } {
+    BigInt(const TM::String &s, int base = 10) {
         bigint_init(m_data);
         bigint_from_str_base(m_data, s.c_str(), base);
     }
 
-    BigInt(const BigInt &b)
-        : Object { ObjectType::BigInt } {
+    BigInt(const BigInt &b) {
         bigint_init(m_data);
         bigint_cpy(m_data, b.m_data);
     }
@@ -299,9 +296,8 @@ public:
         return b;
     }
 
-    TM::String dbg_inspect(int indent = 0) const {
-        return TM::String::format("<BigInt {h} value={}>", this, to_string());
-    }
+    // A heap Integer that takes over these words, leaving this empty.
+    void *box() { return nat_rust_box_bigint(m_data); }
 
 private:
     BigInt &shift_assign(unsigned long long distance, bool left);

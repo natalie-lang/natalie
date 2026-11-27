@@ -245,7 +245,7 @@ Integer Value::integer() const {
     }
     if (is_fixnum())
         return static_cast<nat_int_t>(m_value) >> 1;
-    return Integer(reinterpret_cast<BigInt *>(m_value));
+    return Integer(reinterpret_cast<Object *>(m_value));
 }
 
 static_assert(static_cast<int>(ObjectType::Integer) == 19 && static_cast<int>(ObjectType::Nil) == 25);

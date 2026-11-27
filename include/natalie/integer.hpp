@@ -17,22 +17,22 @@ public:
         if (other >= NAT_MIN_FIXNUM && other <= NAT_MAX_FIXNUM)
             m_value = left_shift_with_undefined_behavior(other, 1) | 0x1;
         else
-            m_value = (uintptr_t)new BigInt(other);
+            m_value = (uintptr_t)BigInt(other).box();
     }
 
     Integer(long other) {
         if (other >= NAT_MIN_FIXNUM && other <= NAT_MAX_FIXNUM)
             m_value = left_shift_with_undefined_behavior(static_cast<nat_int_t>(other), 1) | 0x1;
         else
-            m_value = (uintptr_t)new BigInt(other);
+            m_value = (uintptr_t)BigInt(other).box();
     }
 
     Integer(int other) {
         m_value = left_shift_with_undefined_behavior(static_cast<nat_int_t>(other), 1) | 0x1;
     }
 
-    explicit Integer(BigInt *bigint)
-        : m_value((uintptr_t)bigint) { }
+    explicit Integer(Object *bignum)
+        : m_value((uintptr_t)bignum) { }
 
     // This is hacky, but we need an Integer representation that
     // is all zeros so Value nullptr works. :-)
@@ -149,7 +149,7 @@ public:
 
     BigInt to_bigint() const {
         if (is_bignum())
-            return *(BigInt *)m_value;
+            return *bignum();
         else
             return BigInt(to_nat_int_t());
     }
@@ -158,7 +158,7 @@ public:
         if (is_fixnum())
             return static_cast<nat_int_t>(m_value) >> 1;
         else if (*this >= LLONG_MIN && *this <= LLONG_MAX)
-            return ((BigInt *)m_value)->to_long_long();
+            return bignum()->to_long_long();
         else
             NAT_UNREACHABLE();
     }
@@ -167,7 +167,7 @@ public:
         if (is_fixnum())
             return static_cast<nat_int_t>(m_value) >> 1;
         else if (*this >= LLONG_MIN && *this <= LLONG_MAX)
-            return ((BigInt *)m_value)->to_long_long();
+            return bignum()->to_long_long();
         else
             return TM::Optional<nat_int_t> {};
     }
@@ -175,11 +175,14 @@ public:
     BigInt *bigint_pointer() const {
         if (!is_bignum())
             return nullptr;
-        return (BigInt *)m_value;
+        return bignum();
     }
 
 private:
     friend Value;
+
+    // The bigint payload of a heap Integer, which follows its 48-byte header.
+    BigInt *bignum() const { return reinterpret_cast<BigInt *>(m_value + 48); }
 
     __attribute__((no_sanitize("undefined"))) static nat_int_t left_shift_with_undefined_behavior(nat_int_t x, nat_int_t y) {
         return x << y; // NOLINT

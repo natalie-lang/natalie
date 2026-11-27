@@ -13,6 +13,7 @@ mod block;
 mod boolean_methods;
 mod byte_buffer;
 mod bsearch;
+mod bignum;
 mod class_object;
 mod class_variables;
 mod complex_object;

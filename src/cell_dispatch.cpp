@@ -36,8 +36,6 @@ static decltype(auto) with_concrete_cell(Cell *cell, Function &&function) {
     switch (object->type()) {
     case ObjectType::Array:
         return function(static_cast<ArrayObject *>(object));
-    case ObjectType::BigInt:
-        return function(static_cast<BigInt *>(object));
     case ObjectType::Class:
         if (static_cast<ClassObject *>(object)->is_iclass_node())
             return function(static_cast<IClassObject *>(object));
@@ -75,6 +73,7 @@ static bool has_rust_payload(const Cell *cell) {
         return false;
     switch (static_cast<const Object *>(cell)->type()) {
     case ObjectType::Array:
+    case ObjectType::BigInt:
     case ObjectType::Binding:
     case ObjectType::EnumeratorArithmeticSequence:
     case ObjectType::Complex:

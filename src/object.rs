@@ -1212,6 +1212,7 @@ unsafe extern "C" fn nat_rust_drop_object_payload(object: *mut c_void) {
         HASH => unsafe { crate::hash_object::drop_payload(object) },
         ARRAY => unsafe { crate::array_storage::drop_payload(object) },
         STRING => unsafe { crate::string_object::drop_payload(object) },
+        BIGINT => unsafe { crate::bignum::drop_payload(object) },
         crate::void_p_object::VOID_P => unsafe { crate::void_p_object::drop_payload(object) },
         _ => {}
     }
