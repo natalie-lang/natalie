@@ -487,6 +487,10 @@ the block's closure. `block::sized_enumerator` uses it for `enum_for` size
 callbacks (String, Hash, Array, Integer iteration, Range#each, Kernel#loop),
 so no C++ `size_fn` helpers are needed.
 
+Warnings go through src/errors.rs too: `errors::warn` (Kernel#warn's
+"warning: " output), `errors::verbose_warn` (only when `$VERBOSE`), and
+`errors::deprecation_warn` (only when `Warning[:deprecated]`).
+
 Encoding lookups by name are in src/encoding.rs: `find_encoding`
 (Encoding.find), `special_encoding` ("external", "internal", "locale",
 "filesystem"), and `encoding_named` (plain names, ignoring case; C++ calls it
