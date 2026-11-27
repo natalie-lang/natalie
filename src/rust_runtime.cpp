@@ -72,14 +72,6 @@ extern "C" Status nat_rust_set_process_status(Env *env, int pid, int status, std
         native_exception, payload);
 }
 
-extern "C" Status nat_rust_env_warn_message(Env *env, uint64_t message, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return capture_status([&] {
-        env->warn(nat_llvm_unpack(message).as_string()->string());
-        return Status::Ok;
-    },
-        native_exception, payload);
-}
-
 extern "C" void nat_rust_gc_lock() noexcept {
     g_gc_recursive_mutex.lock();
 }

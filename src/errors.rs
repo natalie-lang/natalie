@@ -90,16 +90,30 @@ pub(crate) fn raise<T>(env: *mut c_void, path: &CStr, parts: &[Part], native_exc
     Err(RubyExit::Exception(exception.to_bits()))
 }
 
-extern "C" {
-    fn nat_rust_env_warn_message(env: *mut c_void, message: Value, native_exception: *mut c_void, payload: *mut u64) -> crate::Status;
-}
 
 /// Kernel#warn's "warning: " message on $stderr.
 pub(crate) fn warn(env: *mut c_void, parts: &[Part], native_exception: *mut c_void) -> RubyResult<()> {
     let text = message(env, parts, native_exception)?;
-    let mut detail = 0;
-    let status = unsafe { nat_rust_env_warn_message(env, text, native_exception, &mut detail) };
-    crate::read_outcome(status, detail).map(|_| ())
+    warn_message(env, text, native_exception)
+}
+
+// Writes "file:line: warning: message" to $stderr, leaving out the location
+// when the frame has none.
+fn warn_message(env: *mut c_void, text: Value, native_exception: *mut c_void) -> RubyResult<()> {
+    let (file, line) = unsafe { crate::env::env_file_line(env) };
+    let line_parts = [Part::CPointer(file), Part::Text(b":"), Part::Integer(line as i64), Part::Text(b": warning: "), Part::Display(text)];
+    let plain_parts = [Part::Text(b"warning: "), Part::Display(text)];
+    let full = message(env, if !file.is_null() && line != 0 { &line_parts } else { &plain_parts }, native_exception)?;
+    let stderr = crate::read_global(env, c"$stderr", native_exception)?;
+    send_with_arguments(env, stderr, c"puts", &[full], native_exception).map(|_| ())
+}
+
+/// # Safety
+///
+/// `env` is a live frame and the outcome slots are writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_env_warn_message(env: *mut c_void, text: Value, native_exception: *mut c_void, payload: *mut u64) -> crate::Status {
+    unsafe { crate::write_value_outcome(warn_message(env, text, native_exception).map(|()| Value::NIL), payload) }
 }
 
 /// A warning shown only when $VERBOSE is truthy.

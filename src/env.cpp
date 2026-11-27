@@ -263,15 +263,13 @@ void Env::raise_type_error2(const Value obj, const char *expected) {
         raise("TypeError", "no implicit conversion of {} into {}", obj.klass()->inspect_module(), expected);
 }
 
+extern "C" Rust::Status nat_rust_env_warn_message(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
+
 void Env::warn(String message) {
-    Value _stderr = global_get("$stderr"_s);
-    message = String::format("warning: {}", message);
-
-    if (m_file && m_line) {
-        message = String::format("{}:{}: {}", m_file, m_line, message);
-    }
-
-    _stderr.send(this, "puts"_s, { StringObject::create(std::move(message)) });
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_env_warn_message(this, nat_llvm_pack(StringObject::create(std::move(message))), &native_exception, &payload);
+    Rust::unwrap(status, payload, native_exception);
 }
 
 void Env::ensure_block_given(Block *block) {
