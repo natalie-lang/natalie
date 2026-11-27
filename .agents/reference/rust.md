@@ -147,6 +147,11 @@ subsystems move.
    and file are `StringBuffer`s (`file()` is null when there's none), and
    `~Method` frees them through Rust. `Method::call` stays in C++ until Env
    and Args move, since it builds a stack Env and calls C++ fn pointers.
+   `Block` works the same way (`nat_rust_allocate_block`, `BlockData`,
+   `Block::Data`); `BlockReferences` stays first, at offset 8. Mirrored C++
+   enums need an explicit `: uint8_t` base to match a Rust `u8`, and
+   object_layout.cpp checks both `Data` sizes: an oversized C++ mirror
+   writes past the heap slot and corrupts the next free-list node.
 
    Modules, classes, and IClasses have no C++ fields either, but C++ still
    initializes and destroys their payloads. Rust allocates them with a
