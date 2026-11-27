@@ -1013,8 +1013,8 @@ use.
   options in inline Rust storage. Its state is installed after compilation
   succeeds. Rust traces the pattern and releases the compiled engine.
 - Rust prepares and owns the temporary pattern buffer, selects compilation
-  options and encoding, and installs the compiled state on success. The
-  native bridge snapshots the source and calls Onigmo. Rust distinguishes
+  options and encoding, snapshots the source, calls `onig_new`, and installs
+  the compiled state on success. Rust distinguishes
   ASCII escapes from high bytes in `/n` patterns, so the self-hosted compiler
   receives the expected source encoding.
 - Rust parses Regexp constructor flags and rechecks the receiver after
@@ -1027,9 +1027,12 @@ use.
   `Regexp#names` and `Regexp#named_captures`. MatchData uses the same
   traversal for inspection labels. Checked callbacks carry errors back
   out of Onigmo.
-- Rust renders `Regexp#inspect`, `Regexp#to_s`, and `Regexp.quote`. The
-  native bridge reads and writes encoded characters and checks scoped
-  option groups with Onigmo when their boundary is ambiguous.
+- Rust renders `Regexp#inspect`, `Regexp#to_s`, and `Regexp.quote`. It
+  reads and writes encoded characters itself and checks scoped option groups
+  with Onigmo when their boundary is ambiguous.
+- No C++ calls Onigmo any more. src/regexp_object.cpp only keeps
+  `regexp_new` and `regexp_encoding` for the C++ callers left (the LLVM
+  runtime and `Encoding.compatible?`), and MatchData has no C++ file.
 - Rust builds `Regexp.union` from the argument frame or a converted array.
   It shares `Regexp.try_convert`, preserves empty alternatives, and selects
   the result encoding before compiling the assembled pattern.
