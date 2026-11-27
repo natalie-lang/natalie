@@ -11,7 +11,6 @@
 #include "natalie/integer.hpp"
 #include "natalie/macros.hpp"
 #include "natalie/object.hpp"
-#include "natalie/rounding_mode.hpp"
 #include "natalie/types.hpp"
 #include "nathelpers/typeinfo.hpp"
 

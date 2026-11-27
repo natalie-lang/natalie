@@ -1143,7 +1143,7 @@ unsafe extern "C" fn nat_rust_integer_power(
     unsafe { write_value_outcome(integer_power(env, base, exponent, modulus, native_exception), payload) }
 }
 
-// Keep these tags in sync with rounding_mode.hpp.
+// The order of these tags is part of the rounding-mode ABI.
 #[repr(u8)]
 #[derive(Clone, Copy)]
 #[allow(dead_code)]
@@ -2100,8 +2100,6 @@ unsafe extern "C" fn nat_rust_integer_fdiv(
 }
 
 extern "C" {
-    fn nat_rust_rounding_mode(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_rounding_precision(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
 
 fn integer_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
@@ -2424,4 +2422,82 @@ unsafe extern "C" fn upto_size_block(env: *mut c_void, receiver: Value, limit: V
 
 unsafe extern "C" fn downto_size_block(env: *mut c_void, receiver: Value, limit: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
     unsafe { write_value_outcome(iteration_size(env, receiver, limit, IntegerIteration::Downto, native_exception), payload) }
+}
+
+/// A Ruby value as a C int, with MRI's RangeError messages.
+pub(crate) fn int_value(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<c_int> {
+    let number = integer_to_i64(env, value, native_exception)?;
+    match c_int::try_from(number) {
+        Ok(number) => Ok(number),
+        Err(_) => crate::errors::raise(
+            env, c"RangeError",
+            &[
+                crate::errors::Part::Text(b"integer "),
+                crate::errors::Part::Integer(number),
+                crate::errors::Part::Text(if number < 0 { b" too small to convert to 'int'" } else { b" too big to convert to 'int'" }),
+            ],
+            native_exception,
+        ),
+    }
+}
+
+/// The precision argument of round, floor, ceil, and truncate.
+///
+/// # Safety
+///
+/// The outcome slots must be writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_rounding_precision(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { crate::write_outcome(int_value(env, value, native_exception).map(|number| i64::from(number) as u64), payload) }
+}
+
+/// The `half:` option of round as a DecimalRounding tag: nil, :up, :down,
+/// or :even, as a Symbol or String in any case.
+///
+/// # Safety
+///
+/// The outcome slots must be writable.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_rounding_mode(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = (|| {
+        if value.is_nil() {
+            return Ok(DecimalRounding::HalfUp as u64);
+        }
+        let text = if unsafe { crate::object::nat_rust_value_type(value) } == crate::object::SYMBOL {
+            crate::symbol_object::symbol_to_s(value, native_exception)?
+        } else {
+            crate::string_object::try_convert_string(env, value, native_exception)?
+        };
+        if !text.is_nil() {
+            let string = text.to_bits() as *mut c_void;
+            let encoding = unsafe { crate::string_object::string_encoding(string) };
+            if !crate::encoding::is_ascii_compatible(unsafe { crate::string_object::encoding_number(encoding) }) {
+                use crate::errors::Part;
+                return crate::errors::raise(env, c"Encoding::CompatibilityError", &[Part::Text(b"ASCII incompatible encoding: "), Part::CPointer(unsafe { crate::string_object::nat_rust_encoding_name_of(encoding) })], native_exception);
+            }
+            let (bytes, length) = unsafe { (crate::string_object::string_bytes_address(string), crate::string_object::string_length_at(string)) };
+            let names: [(&[u8], DecimalRounding); 3] = [(b"up", DecimalRounding::HalfUp), (b"down", DecimalRounding::HalfDown), (b"even", DecimalRounding::HalfEven)];
+            let mut entry = 0;
+            while let Some(&(name, mode)) = names.get(entry) {
+                entry = entry.wrapping_add(1);
+                if name.len() != length {
+                    continue;
+                }
+                let mut index = 0;
+                let mut same = true;
+                while let Some(&expected) = name.get(index) {
+                    if !unsafe { bytes.add(index).read() }.eq_ignore_ascii_case(&expected) {
+                        same = false;
+                        break;
+                    }
+                    index = index.wrapping_add(1);
+                }
+                if same {
+                    return Ok(mode as u64);
+                }
+            }
+        }
+        crate::errors::raise(env, c"ArgumentError", &[crate::errors::Part::Text(b"invalid rounding mode: "), crate::errors::Part::Display(value)], native_exception)
+    })();
+    unsafe { crate::write_outcome(outcome, payload) }
 }

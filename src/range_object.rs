@@ -229,14 +229,7 @@ unsafe extern "C" fn nat_rust_range_format(
 }
 
 extern "C" {
-    fn nat_rust_range_bsearch_enumerator(env: *mut c_void, receiver: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_collect_array_element(array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_range_make_sequence(
-        env: *mut c_void, begin: Value, end: Value, step: Value, exclusive: bool, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_range_step_enumerator(
-        env: *mut c_void, receiver: Value, step: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 #[derive(Clone, Copy)]
@@ -498,7 +491,7 @@ unsafe extern "C" fn nat_rust_range_bsearch(
             return range_operation(nat_rust_range_bsearch_type_error, env, begin, native_exception);
         }
         if block.is_null() {
-            return range_operation(nat_rust_range_bsearch_enumerator, env, receiver, native_exception);
+            return crate::block::sized_enumerator(env, receiver, c"bsearch", &[], None, Value::NIL, native_exception);
         }
 
         let mut block = unsafe { Block::new(env, block, native_exception) };
@@ -581,7 +574,8 @@ fn arithmetic_step(
         return range_error(env, RangeErrorKind::ZeroStep, native_exception);
     }
     let mut detail = 0;
-    let status = unsafe { nat_rust_range_make_sequence(env, begin, end, step, exclusive, native_exception, &mut detail) };
+    let method = current_method_name(env, native_exception)?;
+    let status = unsafe { nat_rust_new_arithmetic_sequence(env, method, begin, end, step, exclusive, native_exception, &mut detail) };
     let sequence = read_value_outcome(status, detail)?;
     if block.is_null() {
         return Ok(sequence);
@@ -614,8 +608,9 @@ unsafe extern "C" fn nat_rust_range_step(
         }
         let mut detail = 0;
         if native_block.is_null() {
-            let status = unsafe { nat_rust_range_step_enumerator(env, receiver, step, native_exception, &mut detail) };
-            return read_value_outcome(status, detail);
+            let name = current_method_name(env, native_exception)?;
+            let method = crate::send_with_arguments(env, name, c"to_sym", &[], native_exception)?;
+            return crate::send_with_arguments(env, receiver, c"enum_for", &[method, step], native_exception);
         }
         let zero = Value::from_fixnum(0);
         if range_operation(nat_rust_range_step_negative, env, step, native_exception)?.is_true() {
@@ -879,4 +874,19 @@ unsafe extern "C" fn range_size_block(env: *mut c_void, range: Value, _: Value, 
         Ok(Value::from_nonnegative_fixnum(crate::array_object::ArrayHandle::from_value(array).map_or(0, |handle| handle.len())))
     })();
     unsafe { write_value_outcome(outcome, payload) }
+}
+
+extern "C" {
+    fn nat_rust_new_arithmetic_sequence(
+        env: *mut c_void, method: Value, begin: Value, end: Value, step: Value, exclusive: bool, native_exception: *mut c_void, payload: *mut u64,
+    ) -> Status;
+    fn nat_rust_method_text(method: *const c_void, kind: u8, native_exception: *mut c_void, payload: *mut u64) -> Status;
+}
+
+// The name of the method running in `env` (step or %), as a String.
+fn current_method_name(env: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
+    let method = unsafe { crate::env::nat_rust_env_current_method(env) };
+    let mut detail = 0;
+    let status = unsafe { nat_rust_method_text(method, 0, native_exception, &mut detail) };
+    read_value_outcome(status, detail)
 }
