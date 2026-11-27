@@ -327,11 +327,6 @@ Rust::Status ModuleObject::handle_missing_constant_checked(Env *env, Value name,
 
 ClassObject *ModuleObject::as_class() { return static_cast<ClassObject *>(this); }
 
-extern "C" ModuleObject *nat_rust_constant_module(uint64_t value) noexcept {
-    auto object = nat_llvm_unpack(value);
-    return object.is_module() ? object.as_module() : nullptr;
-}
-
 extern "C" ClassObject *nat_rust_constant_module_singleton(ModuleObject *module) noexcept {
     return module->singleton_class();
 }
@@ -739,10 +734,6 @@ extern "C" AncestorRelation nat_rust_compare_ancestors(ModuleObject *, ModuleObj
 extern "C" ModuleObject *nat_rust_read_ancestor(ModuleObject *module, ModuleObject **owner) noexcept {
     *owner = module->is_origin_hollow() ? nullptr : module->defined_class();
     return module->chain_super();
-}
-
-extern "C" bool nat_rust_is_module_owner(const ModuleObject *owner) noexcept {
-    return owner->type() == Object::Type::Module;
 }
 
 extern "C" Rust::Status nat_rust_append_module(ArrayObject *result, ModuleObject *module, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -1155,16 +1146,8 @@ extern "C" ModuleObject *nat_rust_module_cvar_target(ModuleObject *module) noexc
     return module->cvar_scope_target();
 }
 
-extern "C" void nat_rust_set_top_level_visibility(uint32_t visibility) noexcept {
-    GlobalEnv::the()->set_top_level_method_visibility(static_cast<MethodVisibility>(visibility));
-}
-
 extern "C" bool nat_rust_class_is_singleton(ModuleObject *module) noexcept {
     return module->type() == Object::Type::Class && static_cast<ClassObject *>(module)->is_singleton();
-}
-
-extern "C" void nat_rust_increment_method_cache_version() noexcept {
-    GlobalEnv::the()->increment_method_cache_version();
 }
 
 }

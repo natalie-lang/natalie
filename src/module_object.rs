@@ -456,7 +456,6 @@ extern "C" {
         payload: *mut u64,
     ) -> Status;
     fn nat_rust_read_ancestor(module: *mut c_void, owner: *mut *mut c_void) -> *mut c_void;
-    fn nat_rust_is_module_owner(owner: *const c_void) -> bool;
     fn nat_rust_append_module(
         result: *mut c_void,
         module: *mut c_void,
@@ -2130,7 +2129,6 @@ crate::rust_method::rust_method!(nat_rust_kernel_method, |env, object, args, _, 
 
 extern "C" {
     fn nat_rust_module_cvar_target(module: Value) -> *mut c_void;
-    fn nat_rust_set_top_level_visibility(visibility: u32);
 }
 
 fn optional_symbol(env: *mut c_void, value: Value, ne: *mut c_void) -> RubyResult<Option<Value>> {
@@ -2252,7 +2250,6 @@ crate::rust_method::rust_method!(nat_rust_module_nesting, |env, _, _, _, _, ne| 
 });
 
 extern "C" {
-    fn nat_rust_increment_method_cache_version();
 }
 
 fn splice(receiver: Value, source: Value, prepend: bool, ne: *mut c_void) -> RubyResult<()> {
@@ -2436,4 +2433,17 @@ unsafe fn nat_rust_class_variable_name(env: *mut c_void, name: Value, native_exc
         Ok(symbol.to_bits())
     })();
     unsafe { crate::write_outcome(outcome, payload) }
+}
+
+unsafe fn nat_rust_is_module_owner(owner: *const c_void) -> bool {
+    unsafe { crate::object::nat_rust_value_type(Value::from_bits(owner as u64)) == crate::object::MODULE }
+}
+
+unsafe fn nat_rust_set_top_level_visibility(visibility: u32) {
+    unsafe { (*crate::global_env::global_env_data()).top_level_method_visibility = visibility as c_int };
+}
+
+unsafe fn nat_rust_increment_method_cache_version() {
+    let data = crate::global_env::global_env_data();
+    unsafe { (*data).method_cache_version = (*data).method_cache_version.wrapping_add(1) };
 }

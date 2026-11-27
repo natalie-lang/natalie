@@ -85,7 +85,6 @@ extern "C" {
         name: *mut c_void, block: *mut c_void, path: *mut c_void, native_fn: usize,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_constant_module(value: Value) -> *mut c_void;
     fn nat_rust_assign_constant_locked(
         env: *mut c_void, owner: Value, name: *mut c_void, value: Value,
         native_exception: *mut c_void, payload: *mut u64,
@@ -1074,4 +1073,10 @@ unsafe fn nat_rust_validate_constant_name(env: *mut c_void, name: *mut c_void, n
         crate::errors::raise_name_error(env, symbol, &[Part::Text(b"wrong constant name "), crate::symbol_object::name_part(symbol)], native_exception)
     };
     unsafe { crate::write_outcome(outcome, payload) }
+}
+
+// The value as a module, or null.
+unsafe fn nat_rust_constant_module(value: Value) -> *mut c_void {
+    let kind = unsafe { crate::object::nat_rust_value_type(value) };
+    if kind == crate::object::MODULE || kind == crate::object::CLASS { value.to_bits() as *mut c_void } else { core::ptr::null_mut() }
 }
