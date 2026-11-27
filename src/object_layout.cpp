@@ -16,7 +16,7 @@ struct ObjectLayout {
     static_assert(sizeof(Object) + offsetof(ModuleData, ancestry) == 88);
     static_assert(sizeof(Object) + offsetof(ModuleData, identity) == 56);
     static_assert(offsetof(ThrowCatchException, m_data) == 8);
-    static_assert(TM::String::bytes_offset() == 0 && TM::String::length_offset() == 8);
+    static_assert(TM::String::bytes_offset() == 0 && TM::String::length_offset() == 8 && sizeof(TM::String) == 24);
     static_assert(offsetof(FiberObject, m_status) == 152 && sizeof(FiberObject::Status) == 4);
     static_assert(offsetof(FiberObject, m_previous_fiber) == 184);
     static_assert(offsetof(ThreadObject, m_terminal_exception) == 104 && sizeof(std::atomic<ExceptionObject *>) == 8);

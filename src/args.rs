@@ -488,11 +488,12 @@ pub(crate) unsafe extern "C" fn nat_rust_with_args(
     }
 }
 
-// A TM::String: its bytes, then its length.
+// A TM::String: its bytes, length, and capacity.
 #[repr(C)]
 pub(crate) struct NativeString {
     bytes: *const u8,
     length: usize,
+    capacity: usize,
 }
 
 /// Raises MRI's ArgumentError when `count` is outside `min..=max`; `max` of
