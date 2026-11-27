@@ -432,7 +432,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_mark_method_alias(method: *mut c_void);
     fn nat_rust_copy_method_for_owner(
         owner: Value,
         name: *mut c_void,
@@ -990,7 +989,7 @@ pub(crate) unsafe fn make_method_alias(
     };
     let method = read_outcome(status, result)? as *mut c_void;
     let copy = unsafe { copy_method_body(owner, new_name, method, native_exception) }?;
-    unsafe { nat_rust_mark_method_alias(copy) };
+    unsafe { crate::method::nat_rust_mark_method_alias(copy) };
     unsafe { insert_method_body(env, owner, new_name, copy, visibility, native_exception) }?;
     Ok(Value::from_bits(new_name as u64))
 }

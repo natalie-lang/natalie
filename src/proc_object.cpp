@@ -80,8 +80,4 @@ extern "C" void nat_rust_block_parts(Block *block, BlockParts *parts) noexcept {
     };
 }
 
-extern "C" void nat_rust_block_make_lambda(Block *block) noexcept {
-    block->set_type(Block::BlockType::Lambda);
-}
-
 }

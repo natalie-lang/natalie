@@ -179,7 +179,6 @@ struct BlockParts {
 
 extern "C" {
     fn nat_rust_block_parts(block: *mut c_void, parts: *mut BlockParts);
-    fn nat_rust_block_make_lambda(block: *mut c_void);
     fn nat_rust_module_inspect_string(module: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn strlen(text: *const core::ffi::c_char) -> usize;
 }
@@ -233,7 +232,7 @@ fn append(env: *mut c_void, text: Value, part: Value, ne: *mut c_void) -> RubyRe
 
 pub(crate) fn proc_from_block(block: *mut c_void, lambda: bool, ne: *mut c_void) -> RubyResult<Value> {
     if lambda {
-        unsafe { nat_rust_block_make_lambda(block) };
+        unsafe { crate::block::nat_rust_block_make_lambda(block) };
     }
     new_proc(block, 0, ne)
 }

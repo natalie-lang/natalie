@@ -442,27 +442,12 @@ pub(crate) unsafe extern "C" fn nat_rust_method_arity_matches(
 }
 
 extern "C" {
-    fn nat_rust_original_method(method: *const c_void) -> *const c_void;
-    fn nat_rust_method_is_alias(method: *const c_void) -> bool;
     fn nat_rust_lookup_super(
         lookup: *mut c_void,
         original: *const c_void,
         anchor: *const c_void,
         anchor_found: *mut bool,
         method: *mut *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_push_parameter(
-        array: *mut c_void,
-        kind: *const c_char,
-        name: *const c_char,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    pub(crate) fn nat_rust_method_exit_value(
-        env: *mut c_void,
-        exception: u64,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -757,4 +742,74 @@ unsafe fn nat_rust_protected_caller(
 ) -> Status {
     unsafe { allowed.write(crate::object::nat_rust_value_is_a(caller, Value::from_bits(receiver_class as u64))) };
     Status::Ok
+}
+
+fn method_data(method: *const c_void) -> *mut MethodData {
+    method.cast::<u8>().wrapping_add(METHOD_DATA_OFFSET).cast_mut().cast()
+}
+
+fn method_references(method: *const c_void) -> *mut MethodReferences {
+    unsafe { core::ptr::addr_of_mut!((*method_data(method)).references) }.cast()
+}
+
+/// # Safety
+///
+/// `method` must be a live Method.
+pub(crate) unsafe fn nat_rust_method_descriptors(method: *const c_void) -> *const ParamDescriptor {
+    unsafe { (*method_data(method)).parameters.cast() }
+}
+
+/// # Safety
+///
+/// `method` must be a live Method.
+pub(crate) unsafe fn nat_rust_mark_method_alias(method: *mut c_void) {
+    unsafe { nat_rust_set_method_alias(method_references(method)) };
+}
+
+unsafe fn nat_rust_method_is_alias(method: *const c_void) -> bool {
+    unsafe { nat_rust_method_references_alias(method_references(method)) }
+}
+
+unsafe fn nat_rust_original_method(method: *const c_void) -> *const c_void {
+    unsafe { nat_rust_method_original(method_references(method)) }
+}
+
+// Appends [kind] or [kind, name] to a parameters Array.
+unsafe fn nat_rust_push_parameter(array: *mut c_void, kind: *const c_char, name: *const c_char, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    extern "C" {
+        fn strlen(text: *const c_char) -> usize;
+    }
+    let symbol = |text: *const c_char| {
+        let mut detail = 0;
+        let status = unsafe {
+            crate::symbol_object::nat_rust_intern_symbol(text.cast(), strlen(text), crate::string_object::utf8_encoding(), native_exception, &mut detail)
+        };
+        crate::read_value_outcome(status, detail)
+    };
+    let outcome = (|| {
+        let (pair_handle, pair) = crate::array_object::ArrayHandle::create(2, native_exception)?;
+        let kind = symbol(kind)?;
+        let name = if name.is_null() { None } else { Some(symbol(name)?) };
+        let _lock = crate::gc::GcLock::new();
+        unsafe {
+            pair_handle.push_locked(kind);
+            if let Some(name) = name {
+                pair_handle.push_locked(name);
+            }
+        }
+        if let Some(list) = crate::array_object::ArrayHandle::from_value(Value::from_bits(array as u64)) {
+            unsafe { list.push_locked(pair) };
+        }
+        Ok(0)
+    })();
+    unsafe { crate::write_outcome(outcome, payload) }
+}
+
+/// A LocalJumpError's exit value.
+///
+/// # Safety
+///
+/// `exception` must be a live exception and the outcome slots writable.
+pub(crate) unsafe fn nat_rust_method_exit_value(env: *mut c_void, exception: u64, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { crate::write_value_outcome(crate::send_with_arguments(env, Value::from_bits(exception), c"exit_value", &[], native_exception), payload) }
 }

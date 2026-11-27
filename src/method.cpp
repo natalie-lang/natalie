@@ -120,14 +120,6 @@ bool Method::is_alias() const {
     return nat_rust_method_references_alias(data()->references);
 }
 
-extern "C" void nat_rust_mark_method_alias(Method *method) noexcept {
-    method->mark_alias();
-}
-
-extern "C" bool nat_rust_method_is_alias(const Method *method) noexcept {
-    return method->is_alias();
-}
-
 void Method::visit_children(Visitor &visitor) const {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
@@ -144,31 +136,11 @@ struct MethodArity {
 
 extern "C" bool nat_rust_method_arity_matches(const ParamDescriptor *, size_t positional, size_t total, MethodArity *mismatch) noexcept;
 
-extern "C" Rust::Status nat_rust_push_parameter(ArrayObject *array, const char *kind, const char *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        auto pair = ArrayObject::create();
-        pair->push(SymbolObject::intern(kind));
-        if (name)
-            pair->push(SymbolObject::intern(name));
-        array->push(pair);
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_finish_method(Env *, int64_t, Rust::Status, uint64_t *, Rust::CheckedExit *, std::exception_ptr *) noexcept;
 extern "C" const Method *nat_rust_root_method(const Method *) noexcept;
 
-extern "C" const Method *nat_rust_original_method(const Method *method) noexcept {
-    return method->original_method();
-}
-
 String Method::original_name() const {
     return nat_rust_root_method(this)->name();
-}
-
-extern "C" Rust::Status nat_rust_method_exit_value(Env *env, uint64_t exception, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] { return nat_llvm_pack(reinterpret_cast<ExceptionObject *>(exception)->send(env, "exit_value"_s)); }, native_exception, payload);
 }
 
 Value Method::call(Env *env, Value self, Args &&args, Block *block, Rust::CheckedExit *exit) const {
@@ -226,14 +198,6 @@ Value Method::call(Env *env, Value self, Args &&args, Block *block, Rust::Checke
     if (status != Rust::Status::Ok)
         status = nat_rust_finish_method(env, data()->break_point, status, &payload, data()->checked_fn ? exit : nullptr, &native_exception);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-extern "C" const ParamDescriptor *nat_rust_method_descriptors(const Method *method) noexcept {
-    return method->parameters();
-}
-
-extern "C" const ParamDescriptor *nat_rust_block_descriptors(const Block *block) noexcept {
-    return block->parameters();
 }
 
 }

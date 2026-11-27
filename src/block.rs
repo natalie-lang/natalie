@@ -265,3 +265,24 @@ pub(crate) unsafe extern "C" fn nat_rust_allocate_block() -> *mut c_void {
 
 const _: () = assert!(core::mem::size_of::<BlockReferences>() <= core::mem::size_of::<[u64; 3]>());
 const _: () = assert!(core::mem::size_of::<BlockData>() == 56);
+
+fn block_data(block: *const c_void) -> *mut BlockData {
+    block.cast::<u8>().wrapping_add(BLOCK_DATA_OFFSET).cast_mut().cast()
+}
+
+/// # Safety
+///
+/// `block` must be a live Block.
+pub(crate) unsafe fn nat_rust_block_descriptors(block: *const c_void) -> *const crate::method::ParamDescriptor {
+    unsafe { (*block_data(block)).parameters.cast() }
+}
+
+/// Makes a block run with lambda semantics.
+///
+/// # Safety
+///
+/// `block` must be a live Block.
+pub(crate) unsafe fn nat_rust_block_make_lambda(block: *mut c_void) {
+    const LAMBDA: u8 = 1;
+    unsafe { (*block_data(block)).block_type = LAMBDA };
+}
