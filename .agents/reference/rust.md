@@ -867,6 +867,15 @@ use.
   replacement operands after Ruby coercion. The checked bindings preserve
   Ruby exits through coercion and operator sends. Range bsearch shares the
   Float allocation bridge.
+- Heap Integers (bignums, anything outside -2^62..2^62-1) are Rust objects:
+  an object header followed by the vendored library's `bigint` struct
+  (src/bigint.c, include/natalie/bigint.h). src/bignum.rs allocates them
+  (`nat_rust_box_bigint`), frees them, and is "the native bignum backend"
+  below: `Owned`/`Operand` wrap `bigint_*` for arithmetic, truncated
+  divmod, comparison, bit queries, parsing, and Float conversion, and
+  `into_value` returns a fixnum when the result fits. C++ `BigInt` is a
+  value wrapper over the same struct, and C++ `Integer` only keeps the
+  accessors C++ callers still use.
 - Float comparisons share the checked coercion and operator-send paths.
   Rust compares Float and fixnum operands directly, and the native bignum
   backend compares the exact integral part of a Float against a bignum.
@@ -991,8 +1000,7 @@ use.
 - Integer bit operations and mask predicates read signed words in Rust.
   Predicates stop as soon as a word determines the answer. The bit
   operations pass the resulting magnitude to the native Integer allocator.
-- Ruby shifts and native BigInt shift operators share Rust magnitude
-  shifts. Negative right shifts use discarded bits to round down, including
+- Ruby shifts use Rust magnitude shifts. Negative right shifts use discarded bits to round down, including
   when the rounding increment creates another word.
 - Integer `gcd`, `lcm`, and `gcdlcm` share Euclid's algorithm in Rust,
   including the divisor used to normalize a Rational. Integer square root
