@@ -11,7 +11,6 @@ class Backtrace : public Cell {
 
 public:
     Backtrace();
-    ~Backtrace();
 
     Backtrace(const Backtrace &) = delete;
     Backtrace &operator=(const Backtrace &) = delete;

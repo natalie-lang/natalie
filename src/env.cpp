@@ -29,7 +29,6 @@ extern "C" void nat_rust_env_propagate_last_match(Env *) noexcept;
 extern "C" void nat_rust_share_match_scope(Env *, Env *) noexcept;
 extern "C" uint64_t nat_rust_env_var_get(const Rust::EnvReferences *, size_t index) noexcept;
 extern "C" Rust::Status nat_rust_env_var_set(Rust::EnvReferences *, size_t index, bool allocate, uint64_t value, std::exception_ptr *, uint64_t *) noexcept;
-extern "C" Rust::Status nat_rust_trace_env_references(const Rust::EnvReferences *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
 Env::Env()
     : Env { nullptr } { }

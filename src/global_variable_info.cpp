@@ -13,7 +13,6 @@ extern "C" bool nat_rust_global_is_readonly(const void *) noexcept;
 extern "C" bool nat_rust_global_stored_value(const void *, uint64_t *) noexcept;
 extern "C" void nat_rust_install_global_read_hook(void *, ReadGlobalHook) noexcept;
 extern "C" void nat_rust_install_global_write_hook(void *, WriteGlobalHook) noexcept;
-extern "C" Status nat_rust_visit_global_data(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
 GlobalVariableInfo::GlobalVariableInfo(SymbolObject *name, Optional<Value> value, bool readonly)
     : Cell { CellKind::GlobalVariableInfo } {
@@ -30,13 +29,6 @@ void GlobalVariableInfo::set_read_hook(ReadGlobalHook hook) {
 
 void GlobalVariableInfo::set_write_hook(WriteGlobalHook hook) {
     nat_rust_install_global_write_hook(m_data, hook);
-}
-
-void GlobalVariableInfo::visit_children(Visitor &visitor) const {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_visit_global_data(m_data, &visitor, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
 }
 
 String GlobalVariableInfo::dbg_inspect(int) const {

@@ -7,7 +7,6 @@
 namespace Natalie {
 
 extern "C" void nat_rust_init_backtrace(void *) noexcept;
-extern "C" void nat_rust_drop_backtrace(void *) noexcept;
 extern "C" size_t nat_rust_backtrace_len(const void *) noexcept;
 extern "C" void nat_rust_push_backtrace_frame(void *, const char *file, size_t file_len, const char *label, size_t label_len, size_t blocks, size_t line) noexcept;
 extern "C" Rust::Status nat_rust_capture_backtrace(Env *, void *, std::exception_ptr *, uint64_t *) noexcept;
@@ -16,10 +15,6 @@ extern "C" Rust::Status nat_rust_render_backtrace(const void *, ArrayObject *, b
 Backtrace::Backtrace()
     : Cell { CellKind::Backtrace } {
     nat_rust_init_backtrace(m_data);
-}
-
-Backtrace::~Backtrace() {
-    nat_rust_drop_backtrace(m_data);
 }
 
 Backtrace *Backtrace::capture(Env *env) {

@@ -59,7 +59,6 @@ extern "C" void nat_rust_hash_clear_links(HashKey *, size_t) noexcept;
 
 extern "C" uint64_t nat_rust_hash_entry_key(const void *) noexcept;
 extern "C" uint64_t nat_rust_hash_entry_value(const void *) noexcept;
-extern "C" Rust::Status nat_rust_hash_trace_entry(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
 Value HashKey::key() const {
     return nat_llvm_unpack(nat_rust_hash_entry_key(data()));
@@ -67,13 +66,6 @@ Value HashKey::key() const {
 
 Value HashKey::val() const {
     return nat_llvm_unpack(nat_rust_hash_entry_value(data()));
-}
-
-void HashKey::visit_children(Visitor &visitor) const {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_hash_trace_entry(data(), &visitor, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
 }
 
 size_t HashObject::size() const {

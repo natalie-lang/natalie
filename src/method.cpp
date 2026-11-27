@@ -14,13 +14,11 @@ struct MethodInvocation {
 extern "C" void nat_rust_init_method_references(void *, ModuleObject *, LexicalScope *, Env *, const uint64_t *) noexcept;
 extern "C" void nat_rust_copy_method_closure(void *, const void *, Method *) noexcept;
 extern "C" void nat_rust_set_method_env(void *, Env *) noexcept;
-extern "C" void nat_rust_drop_method_references(void *) noexcept;
 extern "C" void nat_rust_read_method_invocation(const void *, MethodInvocation *) noexcept;
 extern "C" Env *nat_rust_method_env(const void *) noexcept;
 extern "C" ModuleObject *nat_rust_method_owner(const void *) noexcept;
 extern "C" LexicalScope *nat_rust_method_scope(const void *) noexcept;
 extern "C" Method *nat_rust_method_original(const void *) noexcept;
-extern "C" Rust::Status nat_rust_trace_method_references(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
 Method *Method::allocate() {
     return static_cast<Method *>(nat_rust_allocate_method());
@@ -71,8 +69,6 @@ Method *Method::create(const TM::String &name, ModuleObject *owner, Block *block
     }
     return method;
 }
-
-extern "C" void nat_rust_drop_method_strings(Method::Data *) noexcept;
 
 Method *Method::from_other(const TM::String &name, ModuleObject *owner, Method *other) {
     auto *method = create(name, owner, other->lexical_scope(), other->data()->fn, other->arity(), 0, nullptr, 0, nullptr, other->data()->checked_fn);

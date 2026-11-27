@@ -6,11 +6,9 @@ namespace Natalie {
 
 extern "C" void nat_rust_init_constant(void *, Cell *, uint64_t) noexcept;
 extern "C" void nat_rust_init_autoload(void *, Cell *, Cell *, Cell *, uintptr_t) noexcept;
-extern "C" void nat_rust_drop_constant(void *) noexcept;
 extern "C" Cell *nat_rust_constant_name(const void *) noexcept;
 extern "C" bool nat_rust_constant_value(const void *, uint64_t *) noexcept;
 extern "C" bool nat_rust_constant_is_deprecated(const void *) noexcept;
-extern "C" Rust::Status nat_rust_trace_constant(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
 Constant::Constant(SymbolObject *name, Value value)
     : Cell { CellKind::Constant } {
@@ -25,10 +23,6 @@ Constant::Constant(SymbolObject *name, MethodFnPtr fn, StringObject *path)
 Constant::Constant(SymbolObject *name, Block *block, StringObject *path)
     : Cell { CellKind::Constant } {
     nat_rust_init_autoload(m_data, name, block, path, 0);
-}
-
-Constant::~Constant() {
-    nat_rust_drop_constant(m_data);
 }
 
 SymbolObject *Constant::name() const {
@@ -70,13 +64,6 @@ extern "C" Rust::Status nat_rust_call_native_autoload(Env *env, uint64_t self, u
         return NIL_VALUE;
     },
         native_exception, payload);
-}
-
-void Constant::visit_children(Visitor &visitor) const {
-    std::exception_ptr native_exception;
-    uint64_t payload = NIL_VALUE;
-    auto status = nat_rust_trace_constant(m_data, &visitor, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
 }
 
 TM::String Constant::dbg_inspect(int) const {

@@ -9,7 +9,7 @@ mod write_hooks;
 use read_hooks::ReadHook;
 use write_hooks::WriteHook;
 
-struct GlobalVariableData {
+pub(crate) struct GlobalVariableData {
     name: *mut c_void,
     value: Option<Value>,
     readonly: bool,
@@ -106,7 +106,7 @@ unsafe extern "C" fn nat_rust_install_global_write_hook(data: *mut GlobalVariabl
 }
 
 #[no_mangle]
-unsafe extern "C" fn nat_rust_visit_global_data(
+pub(crate) unsafe extern "C" fn nat_rust_visit_global_data(
     data: *const GlobalVariableData, visitor: *mut c_void, native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {

@@ -13,7 +13,6 @@ public:
     Constant(SymbolObject *, Value);
     Constant(SymbolObject *, MethodFnPtr, StringObject *);
     Constant(SymbolObject *, Block *, StringObject *);
-    ~Constant();
 
     Constant(const Constant &) = delete;
     Constant &operator=(const Constant &) = delete;
@@ -22,8 +21,6 @@ public:
     Optional<Value> value() const;
 
     bool is_deprecated() const;
-
-    void visit_children(Visitor &visitor) const;
 
     TM::String dbg_inspect(int indent = 0) const;
 

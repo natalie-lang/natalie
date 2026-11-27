@@ -7,14 +7,12 @@ namespace Natalie {
 using BlockCallback = Rust::Status (*)(void *, uint64_t receiver, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_run_block(const void *, void *, FiberObject *, BlockCallback, uint64_t receiver, bool has_receiver, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" void nat_rust_init_block_references(void *, uint64_t receiver) noexcept;
-extern "C" void nat_rust_drop_block_references(void *) noexcept;
 extern "C" Env *nat_rust_block_env(const void *) noexcept;
 extern "C" void nat_rust_set_block_env(void *, Env *) noexcept;
 extern "C" Env *nat_rust_block_calling_env(const void *) noexcept;
 extern "C" void nat_rust_set_block_calling_env(void *, Env *) noexcept;
 extern "C" uint64_t nat_rust_block_receiver(const void *) noexcept;
 extern "C" void nat_rust_set_block_receiver(void *, uint64_t) noexcept;
-extern "C" Rust::Status nat_rust_trace_block_references(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" void *nat_rust_allocate_block() noexcept;
 

@@ -6,10 +6,8 @@
 namespace Natalie {
 
 extern "C" void nat_rust_init_throw_data(void *, uint64_t tag, const uint64_t *value) noexcept;
-extern "C" void nat_rust_drop_throw_data(void *) noexcept;
 extern "C" uint64_t nat_rust_throw_data_tag(const void *) noexcept;
 extern "C" bool nat_rust_throw_data_value(const void *, uint64_t *) noexcept;
-extern "C" Rust::Status nat_rust_trace_throw_data(const void *, Cell::Visitor *, std::exception_ptr *, uint64_t *) noexcept;
 
 ThrowCatchException::ThrowCatchException(Value name, Optional<Value> value)
     : Cell { CellKind::ThrowCatchException } {

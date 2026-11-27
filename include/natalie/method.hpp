@@ -33,7 +33,6 @@ struct ParamDescriptor {
 };
 
 extern "C" void *nat_rust_allocate_method() noexcept;
-extern "C" void nat_rust_drop_method_references(void *) noexcept;
 
 // A handle for Method cells, which src/method.rs allocates and lays out.
 class Method : public Cell {

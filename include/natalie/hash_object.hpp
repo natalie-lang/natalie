@@ -24,8 +24,6 @@ struct HashKey : public Cell {
     Value key() const;
     Value val() const;
 
-    void visit_children(Visitor &) const;
-
     TM::String dbg_inspect(int indent = 0) const {
         return TM::String::format("<HashKey {h} key={} val={}>", this, key().dbg_inspect(), val().dbg_inspect());
     }

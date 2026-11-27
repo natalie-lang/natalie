@@ -51,8 +51,6 @@ public:
     void set_read_hook(Rust::ReadGlobalHook);
     void set_write_hook(Rust::WriteGlobalHook);
 
-    void visit_children(Visitor &visitor) const;
-
     TM::String dbg_inspect(int indent = 0) const;
 
 private:
