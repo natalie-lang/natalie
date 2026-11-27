@@ -201,8 +201,6 @@ unsafe extern "C" fn nat_rust_iterate_string(
 }
 
 extern "C" {
-    fn nat_rust_string_compile_match_pattern(env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_scan_pattern(env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
 
 pub(crate) fn try_convert_string(env: *mut c_void, argument: Value, native_exception: *mut c_void) -> RubyResult<Value> {
@@ -246,8 +244,7 @@ pub(crate) fn string_match_pattern(env: *mut c_void, argument: Value, literal: b
     } else {
         source
     };
-    let status = unsafe { nat_rust_string_compile_match_pattern(env, source, native_exception, &mut detail) };
-    read_value_outcome(status, detail)
+    crate::regexp_object::new_regexp(env, source.to_bits() as *mut c_void, native_exception)
 }
 
 pub(crate) fn string_match_index(
@@ -558,8 +555,7 @@ unsafe extern "C" fn nat_rust_scan_string(
 ) -> Status {
     let outcome = (|| {
         let mut detail = 0;
-        let status = unsafe { nat_rust_scan_pattern(env, argument, native_exception, &mut detail) };
-        let pattern = read_value_outcome(status, detail)?;
+        let pattern = scan_pattern(env, argument, native_exception)?;
         let mut destination = if block.is_null() {
             let (_, array) = ArrayHandle::create(0, native_exception)?;
             IterationDestination::Array(array)
@@ -609,9 +605,6 @@ unsafe extern "C" fn nat_rust_scan_string(
 
 extern "C" {
     fn memmem(haystack: *const c_void, haystack_len: usize, needle: *const c_void, needle_len: usize) -> *const u8;
-    fn nat_rust_check_search_regexp(
-        env: *mut c_void, string: *mut c_void, pattern: Value, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 fn find_bytes(bytes: *const u8, length: usize, needle: *const u8, width: usize, start: usize) -> Option<usize> {
@@ -1236,14 +1229,12 @@ unsafe extern "C" fn nat_rust_index_string(
             return byte_edit_error(env, ByteEditError::Boundary, start as u64, native_exception);
         }
 
-        let mut detail = 0;
         let byte_index = if regexp {
             let Some(start) = (if characters { character_byte_offset(string, start, reverse) } else { Some(start) }) else {
                 unsafe { nat_rust_env_set_last_match(caller, Value::NIL) };
                 return Ok(Value::NIL);
             };
-            let status = unsafe { nat_rust_check_search_regexp(env, string, needle, native_exception, &mut detail) };
-            read_outcome(status, detail)?;
+            check_search_regexp(env, string, needle, native_exception)?;
             let matched = match_at_byte_offset(env, caller, needle, string, start, reverse, native_exception)?;
             (!matched.is_nil()).then(|| crate::match_data_object::match_byte_span(matched).0)
         } else {
@@ -1440,9 +1431,7 @@ unsafe extern "C" fn nat_rust_has_string_affix(
         while index < count {
             let argument = unsafe { nat_rust_argument_value(args, index) };
             let matched = if !suffix && unsafe { crate::object::is_regexp(argument) } {
-                let mut detail = 0;
-                let status = unsafe { nat_rust_check_search_regexp(env, string, argument, native_exception, &mut detail) };
-                read_outcome(status, detail)?;
+                check_search_regexp(env, string, argument, native_exception)?;
                 match_at_start(env, caller, argument, string, native_exception)?
             } else {
                 let affix = coerce_string(env, argument, native_exception)?;
@@ -6866,6 +6855,42 @@ unsafe fn nat_rust_string_upto_enumerator(
         }
     })();
     unsafe { write_value_outcome(outcome, payload) }
+}
+
+// A scan pattern: a Regexp as is, or a String quoted into one.
+fn scan_pattern(env: *mut c_void, argument: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    if unsafe { crate::object::nat_rust_value_type(argument) } == crate::object::REGEXP {
+        return Ok(argument);
+    }
+    let text = coerce_value(env, argument, ValueConversion::String, native_exception)?;
+    let mut detail = 0;
+    let status = unsafe { crate::regexp_object::nat_rust_regexp_quote(env, text, native_exception, &mut detail) };
+    let quoted = read_value_outcome(status, detail)?;
+    crate::regexp_object::compile_regexp(env, quoted, native_exception)
+}
+
+// Before matching `pattern` against `haystack`: the Regexp must be
+// initialized, the haystack valid, and their encodings compatible.
+fn check_search_regexp(env: *mut c_void, haystack: *mut c_void, pattern: Value, native_exception: *mut c_void) -> RubyResult<()> {
+    let needle = crate::regexp_object::initialized_pattern(env, pattern, native_exception)?;
+    if !string_is_valid(haystack) {
+        return invalid_byte_sequence(env, unsafe { string_encoding(haystack) }, native_exception);
+    }
+    if unsafe { crate::encoding::nat_rust_compatible_string_encodings(haystack, needle) }.is_null() {
+        use crate::errors::{raise, Part};
+        return raise(
+            env, c"Encoding::CompatibilityError",
+            &[
+                Part::Text(b"incompatible encoding regexp match ("),
+                Part::CPointer(encoding_name(unsafe { string_encoding(needle) })),
+                Part::Text(b" regexp with "),
+                Part::CPointer(encoding_name(unsafe { string_encoding(haystack) })),
+                Part::Text(b" string)"),
+            ],
+            native_exception,
+        );
+    }
+    Ok(())
 }
 
 fn string_data(string: *mut c_void) -> *mut StringData {

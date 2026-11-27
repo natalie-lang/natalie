@@ -1766,6 +1766,28 @@ unsafe extern "C" fn nat_rust_new_regexp(
     unsafe { write_value_outcome(outcome, payload) }
 }
 
+/// A Regexp compiled from `pattern` without calling Regexp.new.
+pub(crate) fn new_regexp(env: *mut c_void, pattern: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
+    let mut detail = 0;
+    let status = unsafe { nat_rust_new_regexp(env, pattern, 0, core::ptr::null_mut(), native_exception, &mut detail) };
+    read_value_outcome(status, detail)
+}
+
+/// Regexp.allocate followed by initialize(pattern).
+pub(crate) fn compile_regexp(env: *mut c_void, pattern: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    let regexp = allocate_regexp(regexp_class(), native_exception)?;
+    crate::send_with_arguments(env, regexp, c"initialize", &[pattern], native_exception)?;
+    Ok(regexp)
+}
+
+/// Raises TypeError for an uninitialized Regexp, else returns its source.
+pub(crate) fn initialized_pattern(env: *mut c_void, regexp: Value, native_exception: *mut c_void) -> RubyResult<*mut c_void> {
+    if !is_initialized(regexp) {
+        return crate::errors::raise(env, c"TypeError", &[crate::errors::Part::Text(b"uninitialized Regexp")], native_exception);
+    }
+    Ok(unsafe { (*regexp_state(regexp)).pattern }.cast_mut())
+}
+
 /// A copy of a Regexp, for dup and clone. Like Regexp.new(source), it's a
 /// plain Regexp that doesn't share the source's state.
 ///

@@ -289,20 +289,6 @@ extern "C" Rust::Status nat_rust_has_string_affix(Env *, Env *, const StringObje
 
 extern "C" Rust::Status nat_rust_index_string(Env *, Env *, const StringObject *, uint64_t, uint64_t, bool, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_check_search_regexp(Env *env, const StringObject *haystack, uint64_t pattern, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        auto regexp = nat_llvm_unpack(pattern);
-        regexp_assert_initialized(env, regexp);
-        haystack->assert_valid_encoding(env);
-        auto needle = regexp_pattern(regexp);
-        if (!EncodingObject::compatible(haystack, needle))
-            env->raise(fetch_nested_const({ "Encoding"_s, "CompatibilityError"_s }).as_class(), "incompatible encoding regexp match ({} regexp with {} string)",
-                needle->encoding()->name()->string(), haystack->encoding()->name()->string());
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_replace_string(Env *, StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_add_strings(Env *, const StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
@@ -348,13 +334,6 @@ extern "C" Rust::Status nat_rust_string_match_index(Env *, uint64_t, uint64_t, s
 extern "C" Rust::Status nat_rust_match_string(Env *, uint64_t, uint64_t, uint64_t, bool, Block *, bool, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_string_try_convert(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_string_compile_match_pattern(Env *env, uint64_t source, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(regexp_new(env, nat_llvm_unpack(source).as_string()));
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_string_ord(Env *, const StringObject *, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_binary_string(const StringObject *, std::exception_ptr *, uint64_t *) noexcept;
@@ -364,16 +343,6 @@ size_t StringObject::char_count(Env *) const {
 }
 
 extern "C" Rust::Status nat_rust_scan_string(Env *, Env *, StringObject *, uint64_t, Block *, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_scan_pattern(Env *env, uint64_t argument, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto pattern = nat_llvm_unpack(argument);
-        if (!pattern.is_regexp())
-            pattern = regexp_compile(env, GlobalEnv::the()->Regexp(), regexp_quote(env, pattern.to_str(env)));
-        return nat_llvm_pack(pattern);
-    },
-        native_exception, payload);
-}
 
 extern "C" Rust::Status nat_rust_string_setbyte(Env *, StringObject *, uint64_t, uint64_t, size_t *, uint8_t *, bool *, std::exception_ptr *, uint64_t *) noexcept;
 
