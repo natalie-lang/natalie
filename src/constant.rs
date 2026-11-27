@@ -704,7 +704,10 @@ pub(crate) unsafe fn append_table_names(
 ) -> Status {
     let Some(table) = (unsafe { table.as_ref() }) else { return Status::Ok };
     for entry in table.entries() {
-        let name = unsafe { (*entry).name };
+        let (name, constant) = unsafe { ((*entry).name, (*entry).value) };
+        if !constant.is_null() && unsafe { (*constant_data(constant).cast::<ConstantData>()).is_private } {
+            continue;
+        }
         let status = unsafe { nat_rust_append_symbol(result, name, native_exception, payload) };
         if !matches!(status, Status::Ok) {
             return status;
