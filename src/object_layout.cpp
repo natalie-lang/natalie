@@ -9,7 +9,7 @@ struct ObjectLayout {
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Winvalid-offsetof"
     static_assert(offsetof(Backtrace, m_data) == 8);
-    static_assert(offsetof(Constant, m_data) == 8);
+    static_assert(offsetof(Constant, m_data) == 8 && sizeof(Constant) == 72 && static_cast<int>(CellKind::Constant) == 3);
     static_assert(offsetof(GlobalVariableInfo, m_data) == 8);
     static_assert(sizeof(Block::Data) == 56 && sizeof(Method::Data) == 152 && sizeof(GlobalEnv::Data) == 176);
     static_assert(sizeof(Object) + sizeof(ModuleData) + sizeof(Rust::ClassData) == 184);

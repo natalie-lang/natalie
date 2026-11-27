@@ -70,16 +70,9 @@ extern "C" {
         owner: Value, name: *mut c_void, inherit: bool,
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
-    fn nat_rust_create_autoload_cell(
-        name: *mut c_void, block: *mut c_void, path: *mut c_void, native_fn: usize,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_assign_constant_locked(
         env: *mut c_void, owner: Value, name: *mut c_void, value: Value,
         native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_create_constant_cell(
-        name: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_constant_module_singleton(module: *mut c_void) -> *mut c_void;
     fn nat_rust_assign_constant_name(
@@ -1167,6 +1160,54 @@ unsafe fn nat_rust_warn_constant_redefined(
             crate::send_with_arguments(env, stderr, c"puts", &[message], native_exception)?;
         }
         Ok(0)
+    })();
+    unsafe { crate::write_outcome(outcome, payload) }
+}
+
+const CONSTANT_CELL_KIND: u8 = 3;
+const CONSTANT_DATA_OFFSET: usize = 8;
+// The C++ handle reserves 64 bytes for ConstantData.
+const CONSTANT_CELL_SIZE: usize = CONSTANT_DATA_OFFSET + 64;
+
+fn allocate_constant_cell() -> *mut u8 {
+    extern "C" {
+        fn abort() -> !;
+        fn nat_rust_heap_allocate(size: usize) -> *mut u8;
+    }
+    let cell = unsafe { nat_rust_heap_allocate(CONSTANT_CELL_SIZE) };
+    if cell.is_null() {
+        unsafe { abort() };
+    }
+    unsafe { cell.write(CONSTANT_CELL_KIND) };
+    cell
+}
+
+unsafe fn nat_rust_create_constant_cell(name: *mut c_void, value: Value, _native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let cell = allocate_constant_cell();
+    unsafe {
+        nat_rust_init_constant(cell.wrapping_add(CONSTANT_DATA_OFFSET).cast(), name, value.to_bits());
+        payload.write(cell as u64);
+    }
+    Status::Ok
+}
+
+// An autoload constant. The path is frozen, copying it first if needed.
+unsafe fn nat_rust_create_autoload_cell(
+    name: *mut c_void, block: *mut c_void, mut path: *mut c_void, native_fn: usize, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let path_value = Value::from_bits(path as u64);
+        if !unsafe { crate::object::nat_rust_value_is_frozen(path_value) } {
+            let (bytes, length, encoding) = unsafe {
+                (crate::string_object::string_bytes_address(path), crate::string_object::string_length_at(path), crate::string_object::string_encoding(path))
+            };
+            let copy = crate::string_object::string_from_bytes(bytes, length, encoding, native_exception)?;
+            unsafe { crate::object::nat_rust_freeze_value(copy) };
+            path = copy.to_bits() as *mut c_void;
+        }
+        let cell = allocate_constant_cell();
+        unsafe { nat_rust_init_autoload(cell.wrapping_add(CONSTANT_DATA_OFFSET).cast(), name, block, path, native_fn) };
+        Ok(cell as u64)
     })();
     unsafe { crate::write_outcome(outcome, payload) }
 }

@@ -4,16 +4,12 @@
 #include <cstddef>
 
 namespace Natalie {
-class Constant;
-
+// A handle for constant cells, which src/constant.rs allocates.
 class Constant : public Cell {
     friend struct ObjectLayout;
 
 public:
-    Constant(SymbolObject *, Value);
-    Constant(SymbolObject *, MethodFnPtr, StringObject *);
-    Constant(SymbolObject *, Block *, StringObject *);
-
+    Constant() = delete;
     Constant(const Constant &) = delete;
     Constant &operator=(const Constant &) = delete;
 

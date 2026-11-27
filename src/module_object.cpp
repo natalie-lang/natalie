@@ -250,13 +250,6 @@ extern "C" Rust::Status nat_rust_assign_constant_name(ModuleObject *module, Symb
         native_exception, payload);
 }
 
-extern "C" Rust::Status nat_rust_create_constant_cell(SymbolObject *name, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return reinterpret_cast<uintptr_t>(new Constant { name, nat_llvm_unpack(value) });
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_install_constant(Env *, ModuleObject *, ModuleObject *, Rust::Constants **, SymbolObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_assign_constant_locked(Env *env, uint64_t owner, SymbolObject *name, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -275,18 +268,6 @@ Value ModuleObject::const_set(SymbolObject *name, Value val) {
     uint64_t payload = NIL_VALUE;
     auto status = nat_rust_assign_constant_locked(nullptr, nat_llvm_pack(this), name, nat_llvm_pack(val), &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-extern "C" Rust::Status nat_rust_create_autoload_cell(SymbolObject *name, Block *block, StringObject *path, uintptr_t native_fn, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        if (!path->is_frozen()) {
-            path = StringObject::create(*path);
-            path->freeze();
-        }
-        auto *constant = block ? new Constant { name, block, path } : new Constant { name, reinterpret_cast<MethodFnPtr>(native_fn), path };
-        return reinterpret_cast<uintptr_t>(constant);
-    },
-        native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_register_autoload(Env *, uint64_t, Rust::Constants **, SymbolObject *, Block *, StringObject *, uintptr_t, std::exception_ptr *, uint64_t *) noexcept;

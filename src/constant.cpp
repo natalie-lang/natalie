@@ -4,26 +4,9 @@
 
 namespace Natalie {
 
-extern "C" void nat_rust_init_constant(void *, Cell *, uint64_t) noexcept;
-extern "C" void nat_rust_init_autoload(void *, Cell *, Cell *, Cell *, uintptr_t) noexcept;
 extern "C" Cell *nat_rust_constant_name(const void *) noexcept;
 extern "C" bool nat_rust_constant_value(const void *, uint64_t *) noexcept;
 extern "C" bool nat_rust_constant_is_deprecated(const void *) noexcept;
-
-Constant::Constant(SymbolObject *name, Value value)
-    : Cell { CellKind::Constant } {
-    nat_rust_init_constant(m_data, name, nat_llvm_pack(value));
-}
-
-Constant::Constant(SymbolObject *name, MethodFnPtr fn, StringObject *path)
-    : Cell { CellKind::Constant } {
-    nat_rust_init_autoload(m_data, name, nullptr, path, reinterpret_cast<uintptr_t>(fn));
-}
-
-Constant::Constant(SymbolObject *name, Block *block, StringObject *path)
-    : Cell { CellKind::Constant } {
-    nat_rust_init_autoload(m_data, name, block, path, 0);
-}
 
 SymbolObject *Constant::name() const {
     return static_cast<SymbolObject *>(nat_rust_constant_name(m_data));
