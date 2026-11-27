@@ -38,9 +38,7 @@ describe "Hash literal" do
     key.reverse!
     h["foo"].should == "bar"
     h.keys.first.should == "foo"
-    NATFIXME 'string keys should be frozen on initialization', exception: SpecFailedException do
-      h.keys.first.should.frozen?
-    end
+    h.keys.first.should.frozen?
     key.should == "oof"
   end
 
