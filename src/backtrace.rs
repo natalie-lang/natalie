@@ -49,26 +49,6 @@ extern "C" {
     fn free(address: *mut c_void);
     fn memcpy(destination: *mut c_void, source: *const c_void, bytes: usize) -> *mut c_void;
     fn abort() -> !;
-    fn nat_rust_read_caller_arguments(
-        env: *mut c_void,
-        start: Value,
-        length: Value,
-        size: usize,
-        arguments: *mut CallerArguments,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_append_backtrace_item(
-        output: *mut c_void,
-        file: *const c_char,
-        file_len: usize,
-        label: *const c_char,
-        label_len: usize,
-        line: usize,
-        locations: bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
 }
 
 fn caller_window(frame_count: usize, arguments: CallerArguments) -> Option<CallerWindow> {
@@ -316,4 +296,75 @@ unsafe fn negative_caller_argument(env: *mut c_void, value: i64, length: bool, n
 // object_layout.cpp checks this offset.
 unsafe fn backtrace_data(backtrace: *mut c_void) -> *const c_void {
     (backtrace as *const u8).wrapping_add(8) as *const c_void
+}
+
+// caller's (start, length) or (range) arguments as bounds.
+unsafe fn nat_rust_read_caller_arguments(
+    env: *mut c_void, start: Value, length: Value, size: usize, arguments: *mut CallerArguments, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let integer = |value: Value| crate::integer_methods::integer_to_i64(env, value, native_exception);
+        let result = match crate::range_object::range_endpoints(start) {
+            Some((begin, end, exclusive)) if length.is_nil() => CallerArguments {
+                start: if begin.is_nil() { 0 } else { integer(begin)? },
+                end: if end.is_nil() { size as i64 } else { integer(end)? },
+                range: true,
+                inclusive: !exclusive,
+            },
+            _ => CallerArguments { start: integer(start)?, end: if length.is_nil() { i64::MAX } else { integer(length)? }, range: false, inclusive: false },
+        };
+        unsafe { arguments.write(result) };
+        Ok(0)
+    })();
+    unsafe { crate::write_outcome(outcome, payload) }
+}
+
+// Appends one frame to a backtrace Array: a Thread::Backtrace::Location, or
+// the "file:line:in 'label'" String.
+unsafe fn nat_rust_append_backtrace_item(
+    output: *mut c_void, file: *const c_char, file_len: usize, label: *const c_char, label_len: usize, line: usize, locations: bool,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let item = if locations {
+            let mut detail = 0;
+            let status = unsafe {
+                crate::backtrace_location::nat_rust_new_backtrace_location(file.cast(), file_len, label.cast(), label_len, line, native_exception, &mut detail)
+            };
+            crate::read_value_outcome(status, detail)?
+        } else {
+            let mut digits = [0u8; 20];
+            let mut start = digits.len();
+            let mut rest = line;
+            loop {
+                start = start.wrapping_sub(1);
+                if let Some(slot) = digits.get_mut(start) {
+                    *slot = b'0'.wrapping_add((rest % 10) as u8);
+                }
+                rest /= 10;
+                if rest == 0 || start == 0 {
+                    break;
+                }
+            }
+            let string = crate::string_object::string_from_bytes(file.cast(), file_len, crate::string_object::utf8_encoding(), native_exception)?;
+            let pointer = string.to_bits() as *mut c_void;
+            let pieces: [(*const u8, usize); 4] = [
+                (b":".as_ptr(), 1),
+                (digits.as_ptr().wrapping_add(start), digits.len().wrapping_sub(start)),
+                (b":in '".as_ptr(), 5),
+                (label.cast(), label_len),
+            ];
+            let mut index = 0;
+            while let Some(&(bytes, length)) = pieces.get(index) {
+                crate::string_object::append_bytes(pointer, bytes, length, native_exception)?;
+                index = index.wrapping_add(1);
+            }
+            crate::string_object::append_bytes(pointer, b"'".as_ptr(), 1, native_exception)?;
+            string
+        };
+        let mut detail = 0;
+        let status = unsafe { crate::array_object::nat_rust_collect_array_element(Value::from_bits(output as u64), item, native_exception, &mut detail) };
+        crate::read_outcome(status, detail)
+    })();
+    unsafe { crate::write_outcome(outcome, payload) }
 }

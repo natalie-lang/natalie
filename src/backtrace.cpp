@@ -13,39 +13,6 @@ extern "C" void nat_rust_push_backtrace_frame(void *, const char *file, size_t f
 extern "C" Rust::Status nat_rust_capture_backtrace(Env *, void *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_render_backtrace(const void *, ArrayObject *, bool locations, size_t start, size_t count, std::exception_ptr *, uint64_t *) noexcept;
 
-struct CallerArguments {
-    int64_t start;
-    int64_t end;
-    bool range;
-    bool inclusive;
-};
-
-extern "C" Rust::Status nat_rust_read_caller_arguments(Env *env, uint64_t start_bits, uint64_t length_bits, size_t size, CallerArguments *arguments, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        auto start = nat_llvm_unpack(start_bits);
-        auto length = nat_llvm_unpack(length_bits);
-        if (length.is_nil() && start.is_range()) {
-            auto begin = start.range_begin();
-            auto end = start.range_end();
-            *arguments = {
-                begin.is_nil() ? 0 : IntegerMethods::convert_to_nat_int_t(env, begin),
-                end.is_nil() ? static_cast<int64_t>(size) : IntegerMethods::convert_to_nat_int_t(env, end),
-                true,
-                !start.range_exclude_end(),
-            };
-        } else {
-            *arguments = {
-                IntegerMethods::convert_to_nat_int_t(env, start),
-                length.is_nil() ? INT64_MAX : IntegerMethods::convert_to_nat_int_t(env, length),
-                false,
-                false,
-            };
-        }
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
 Backtrace::Backtrace()
     : Cell { CellKind::Backtrace } {
     nat_rust_init_backtrace(m_data);
@@ -76,24 +43,6 @@ extern "C" Rust::Status nat_rust_capture_backtrace_frame(void *data, const char 
 }
 
 extern "C" Rust::Status nat_rust_new_backtrace_location(const char *, size_t, const char *, size_t, size_t, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_append_backtrace_item(ArrayObject *array, const char *file, size_t file_len, const char *label, size_t label_len, size_t line, bool locations, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        if (locations) {
-            uint64_t location = 0;
-            auto status = nat_rust_new_backtrace_location(file, file_len, label, label_len, line, native_exception, &location);
-            if (status != Rust::Status::Ok) {
-                *payload = location;
-                return status;
-            }
-            array->push(nat_llvm_unpack(location));
-        } else {
-            array->push(StringObject::format("{}:{}:in '{}'", String { file, file_len }, line, String { label, label_len }));
-        }
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
 
 ArrayObject *Backtrace::render(bool locations, size_t start, size_t count) {
     // The renderer borrows an interior pointer while Ruby allocation can

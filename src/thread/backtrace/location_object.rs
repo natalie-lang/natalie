@@ -48,7 +48,7 @@ unsafe extern "C" fn nat_rust_construct_backtrace_location(klass: Value, native_
 /// `file` and `label` hold their lengths in bytes, and the outcome slots are
 /// writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_new_backtrace_location(
+pub(crate) unsafe extern "C" fn nat_rust_new_backtrace_location(
     file: *const u8, file_len: usize, label: *const u8, label_len: usize, line: usize, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     extern "C" {
