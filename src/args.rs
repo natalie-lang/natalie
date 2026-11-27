@@ -632,3 +632,41 @@ pub(crate) unsafe fn nat_rust_argument_value(args: *const c_void, index: usize) 
     let cursor = unsafe { native_cursor(args) };
     unsafe { (*nat_rust_current_arg_stack()).get(cursor.start.wrapping_add(index)).unwrap_or(Value::NIL) }
 }
+
+/// Shifts the first argument off a C++ Args, keyword hash included.
+///
+/// # Safety
+///
+/// `args` must be a live C++ Args with at least one argument.
+pub(crate) unsafe fn shift_native_argument(args: *mut c_void) -> Value {
+    let cursor = unsafe { &mut *args.cast::<ArgsCursor>() };
+    let length = cursor.len;
+    let mut index = 0;
+    match unsafe { nat_rust_take_arg(cursor, true, true, &mut index) } {
+        ArgTake::Keyword => {
+            let hash = unsafe { nat_rust_argument_value(args, length.wrapping_sub(1)) };
+            unsafe { nat_rust_remove_keyword_arg(cursor) };
+            hash
+        }
+        ArgTake::Positional => unsafe { (*nat_rust_current_arg_stack()).get(index).unwrap_or(Value::NIL) },
+        ArgTake::Empty => Value::NIL,
+    }
+}
+
+/// Drops a trailing empty keyword hash from a C++ Args.
+///
+/// # Safety
+///
+/// `args` must be a live C++ Args.
+pub(crate) unsafe fn drop_empty_native_keywords(args: *mut c_void) {
+    let cursor = unsafe { &mut *args.cast::<ArgsCursor>() };
+    if cursor.keyword_index == -1 || cursor.len == 0 {
+        return;
+    }
+    let hash = unsafe { nat_rust_argument_value(args, cursor.len.wrapping_sub(1)) };
+    if unsafe { crate::object::nat_rust_value_type(hash) } == crate::object::HASH
+        && crate::hash_object::hash_len(hash) == 0
+    {
+        unsafe { nat_rust_remove_keyword_arg(cursor) };
+    }
+}

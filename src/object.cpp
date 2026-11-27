@@ -704,14 +704,6 @@ Value Object::send(Env *env, SymbolObject *name, Args &&args, Block *block, Meth
     return Rust::dispatch_send(env, this, name, std::move(args), block, visibility_at_least, sent_from ? &caller : nullptr, exit);
 }
 
-extern "C" Rust::Status nat_rust_normalize_send_args(Args *args, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args->pop_empty_keyword_hash();
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_invoke_send_method(Env *env, Method *method, uint64_t receiver, Args *args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
         Rust::CheckedExit exit;

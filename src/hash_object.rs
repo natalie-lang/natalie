@@ -1811,7 +1811,7 @@ unsafe fn nat_rust_hash_new_like(hash: Value, native_exception: *mut c_void, pay
     unsafe { nat_rust_hash_new_with_identity(compares_by_identity(hash), native_exception, payload) }
 }
 
-fn hash_len(hash: Value) -> usize {
+pub(crate) fn hash_len(hash: Value) -> usize {
     unsafe { nat_rust_hash_table_len(nat_rust_hash_table_of(hash).cast()) }
 }
 

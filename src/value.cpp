@@ -311,12 +311,6 @@ bool Value::respond_to(Env *env, SymbolObject *name, bool include_all) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).is_truthy();
 }
 
-extern "C" uint64_t nat_rust_dig_take_key(Env *env, Args *args, bool *has_more) noexcept {
-    auto key = args->shift(env, true);
-    *has_more = args->size() != 0;
-    return nat_llvm_pack(key);
-}
-
 extern "C" Rust::Status nat_rust_dig_array_lookup(Env *env, uint64_t receiver, uint64_t key, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] { return nat_llvm_pack(nat_llvm_unpack(receiver).as_array()->ref(env, nat_llvm_unpack(key))); }, native_exception, payload);
 }

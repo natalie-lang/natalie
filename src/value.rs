@@ -82,7 +82,6 @@ extern "C" {
         name: *const c_char, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_coercion_hook_arguments(method: *mut c_void, hook: CoercionHook) -> c_int;
-    fn nat_rust_normalize_send_args(args: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_invoke_send_method(
         env: *mut c_void, method: *mut c_void, receiver: Value, args: *mut c_void, block: *mut c_void,
         native_exception: *mut c_void, payload: *mut u64,
@@ -113,7 +112,6 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_dig_take_key(env: *mut c_void, args: *mut c_void, has_more: *mut bool) -> Value;
     fn nat_rust_dig_array_lookup(
         env: *mut c_void,
         receiver: Value,
@@ -779,4 +777,19 @@ unsafe fn nat_rust_conversion_error(
         }
     };
     unsafe { crate::write_outcome(outcome, payload) }
+}
+
+unsafe fn nat_rust_normalize_send_args(args: *mut c_void, _native_exception: *mut c_void, _payload: *mut u64) -> Status {
+    unsafe { crate::args::drop_empty_native_keywords(args) };
+    Status::Ok
+}
+
+// Shifts dig's next key, and says whether more keys follow.
+unsafe fn nat_rust_dig_take_key(_env: *mut c_void, args: *mut c_void, has_more: *mut bool) -> Value {
+    let key = unsafe { crate::args::shift_native_argument(args) };
+    let mut start = 0;
+    let mut has_keywords = false;
+    let remaining = unsafe { crate::args::nat_rust_argument_window(args, &mut start, &mut has_keywords) };
+    unsafe { has_more.write(remaining != 0) };
+    key
 }
