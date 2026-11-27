@@ -1021,11 +1021,11 @@ pub(crate) unsafe fn method_from_function(
     method
 }
 
-type CheckedMethodFn = unsafe extern "C" fn(*mut c_void, Value, *mut c_void, *mut c_void, *mut c_void, *mut u64) -> Status;
+pub(crate) type CheckedMethodFn = unsafe extern "C" fn(*mut c_void, Value, *mut c_void, *mut c_void, *mut c_void, *mut u64) -> Status;
 
 extern "C" {
     // Calls a C++ method body, capturing anything it throws.
-    fn nat_rust_call_native_method_fn(
+    pub(crate) fn nat_rust_call_native_method_fn(
         function: *const c_void, env: *mut c_void, receiver: Value, args: *mut c_void, block: *mut c_void, native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;

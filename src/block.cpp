@@ -74,34 +74,10 @@ Rust::Status Block::run_checked(Env *env, Args &&args, Block *block, std::except
     return run_checked(env, std::move(args), block, native_exception, payload, {});
 }
 
+extern "C" Rust::Status nat_rust_run_block_checked(Block *, Env *, Args *, Block *, uint64_t receiver, bool has_receiver, std::exception_ptr *, uint64_t *) noexcept;
+
 Rust::Status Block::run_checked(Env *env, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload, Optional<Value> receiver) {
-    struct Invocation {
-        Block *callee;
-        Env *env;
-        Args *args;
-        Block *passed_block;
-    };
-    auto call = [](void *context, uint64_t receiver, std::exception_ptr *exception, uint64_t *result) noexcept {
-        auto &invocation = *static_cast<Invocation *>(context);
-        auto callee = invocation.callee;
-        auto self = nat_llvm_unpack(receiver);
-        if (callee->data()->checked_fn)
-            return callee->data()->checked_fn(invocation.env, self, std::move(*invocation.args), invocation.passed_block, exception, result);
-
-        return Rust::capture([&] { return nat_llvm_pack(callee->data()->fn(invocation.env, self, std::move(*invocation.args), invocation.passed_block)); }, exception, result);
-    };
-
-    return Rust::capture_status([&] {
-        auto *captured = this->env();
-        Env invocation_env { captured };
-        invocation_env.set_caller(env);
-        invocation_env.set_this_block(this);
-        invocation_env.set_lexical_scope(captured->lexical_scope());
-        args.pop_empty_keyword_hash();
-        Invocation invocation { this, &invocation_env, &args, block };
-        return nat_rust_run_block(data()->references, &invocation, FiberObject::current(), call, nat_llvm_pack(receiver.value_or(Value::nil())), receiver.has_value(), native_exception, payload);
-    },
-        native_exception, payload);
+    return nat_rust_run_block_checked(this, env, &args, block, nat_llvm_pack(receiver.value_or(Value::nil())), receiver.has_value(), native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_run_block_with_args(Env *env, uint64_t receiver, Args *args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {

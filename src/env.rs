@@ -789,6 +789,23 @@ impl StackEnv {
         StackEnv { kind: ENV_CELL_KIND, stack_marked: false, references, file, line, code_location_transparent: false }
     }
 
+    /// The frame a block body runs in: a child of the block's captured
+    /// environment, called from `caller`.
+    pub(crate) fn block_frame(outer: *mut c_void, caller: *mut c_void, block: *mut c_void, scope: *mut c_void) -> Self {
+        let mut references = EnvReferences::new(outer);
+        references.caller = caller;
+        references.this_block = block;
+        references.lexical_scope = scope;
+        StackEnv {
+            kind: ENV_CELL_KIND,
+            stack_marked: false,
+            references,
+            file: core::ptr::null(),
+            line: 0,
+            code_location_transparent: false,
+        }
+    }
+
     pub(crate) fn as_env(&mut self) -> *mut c_void {
         (self as *mut Self).cast()
     }
