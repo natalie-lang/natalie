@@ -143,6 +143,12 @@ pub(crate) struct KeywordNames {
     optional_len: usize,
 }
 
+impl KeywordNames {
+    pub(crate) fn optional(names: &[*mut c_void]) -> Self {
+        Self { required: core::ptr::null(), required_len: 0, optional: names.as_ptr(), optional_len: names.len() }
+    }
+}
+
 
 unsafe fn keyword_list_contains(key: Value, list: *const *mut c_void, len: usize) -> bool {
     let mut index = 0usize;

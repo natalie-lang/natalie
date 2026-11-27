@@ -627,12 +627,6 @@ extern "C" {
     fn memset(address: *mut c_void, value: c_int, size: usize) -> *mut c_void;
     fn realloc(address: *mut c_void, size: usize) -> *mut c_void;
     fn free(address: *mut c_void);
-    fn nat_rust_gc_validate_start(
-        env: *mut c_void,
-        args: *const c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_gc_collect_explicit(native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_gc_pause_threads(native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_gc_resume_threads(native_exception: *mut c_void, payload: *mut u64) -> Status;
@@ -1128,3 +1122,28 @@ crate::rust_method::rust_method!(nat_rust_gc_start_method, |env, _, args, _, _, 
     crate::read_outcome(status, detail)?;
     Ok(Value::NIL)
 });
+
+// GC.start takes no positional arguments and only its documented keywords.
+unsafe fn nat_rust_gc_validate_start(env: *mut c_void, args: *const c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let mut start = 0;
+    let mut has_keywords = false;
+    let count = unsafe { crate::args::nat_rust_argument_window(args, &mut start, &mut has_keywords) };
+    let positional = count.wrapping_sub(usize::from(has_keywords));
+    let status = unsafe { crate::args::nat_rust_check_argc(env, positional, 0, 0, core::ptr::null(), 0, native_exception, payload) };
+    if !matches!(status, Status::Ok) || !has_keywords {
+        return status;
+    }
+    let mut names = [core::ptr::null_mut(); 3];
+    let words: [&core::ffi::CStr; 3] = [c"full_mark", c"immediate_mark", c"immediate_sweep"];
+    let mut index = 0;
+    while let (Some(slot), Some(word)) = (names.get_mut(index), words.get(index)) {
+        match crate::value::intern_method_name(word, native_exception) {
+            Ok(symbol) => *slot = symbol.to_bits() as *mut c_void,
+            Err(error) => return unsafe { crate::write_outcome(Err(error), payload) },
+        }
+        index = index.wrapping_add(1);
+    }
+    let kwargs = unsafe { crate::args::nat_rust_argument_value(args, count.wrapping_sub(1)) };
+    let names = crate::args::KeywordNames::optional(&names);
+    unsafe { crate::args::nat_rust_check_keyword_args(env, kwargs, &names, 0, native_exception, payload) }
+}
