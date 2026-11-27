@@ -116,7 +116,7 @@ NO_SANITIZE_ADDRESS Value FiberObject::resume(Env *env, Args args) {
     {
         std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
         set_args(args.size(), args.data());
-        ThreadObject::current()->m_current_fiber = this;
+        ThreadObject::current()->data()->current_fiber = this;
         tl_current_arg_stack = &data()->args_stack;
         ThreadObject::current()->set_start_of_stack(data()->start_of_stack);
         void *dummy;
@@ -184,7 +184,7 @@ void FiberObject::swap_to_previous(Env *env, size_t arg_size, Value *arg_data) {
     {
         std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
         new_current->set_args(arg_size, arg_data);
-        ThreadObject::current()->m_current_fiber = new_current;
+        ThreadObject::current()->data()->current_fiber = new_current;
         tl_current_arg_stack = &new_current->data()->args_stack;
         ThreadObject::current()->set_start_of_stack(new_current->start_of_stack());
     }

@@ -154,6 +154,21 @@ static void *nat_create_thread(void *thread_object) {
 
 namespace Natalie {
 
+extern "C" Rust::Status nat_rust_allocate_zeroed_object(uint64_t, int, size_t, std::exception_ptr *, uint64_t *) noexcept;
+
+ThreadObject *ThreadObject::create(ClassObject *klass) {
+    std::exception_ptr native_exception;
+    uint64_t payload = 0;
+    auto status = nat_rust_allocate_zeroed_object(nat_llvm_pack(klass), static_cast<int>(Type::Thread), sizeof(Object) + sizeof(Data), &native_exception, &payload);
+    auto *thread = static_cast<ThreadObject *>(nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).object());
+    new (thread->data()) Data {};
+    return thread;
+}
+
+ThreadObject *ThreadObject::create() {
+    return create(GlobalEnv::the()->Object()->const_fetch("Thread"_s).as_class());
+}
+
 thread_local ThreadObject *tl_current_thread = nullptr;
 
 ThreadObject *ThreadObject::current() {
@@ -164,10 +179,10 @@ void ThreadObject::prepare_main_thread() {
     assert(!s_main); // can only be built once
     s_process_id = getpid();
     auto thread = ThreadObject::create();
-    thread->m_status = ThreadObject::Status::Active;
-    thread->m_suspend_status = ThreadObject::SuspendStatus::Running;
-    thread->m_current_fiber = thread->m_main_fiber = FiberObject::create();
-    tl_current_arg_stack = &thread->m_current_fiber->data()->args_stack;
+    thread->data()->status = ThreadObject::Status::Active;
+    thread->data()->suspend_status = ThreadObject::SuspendStatus::Running;
+    thread->data()->current_fiber = thread->data()->main_fiber = FiberObject::create();
+    tl_current_arg_stack = &thread->data()->current_fiber->data()->args_stack;
     s_main = thread;
     tl_current_thread = thread;
 }
@@ -193,7 +208,7 @@ extern "C" void nat_rust_thread_set_group(ThreadObject *thread, Object *group) n
 void ThreadObject::finish_main_thread_setup(Env *env, void *start_of_stack) {
     assert(start_of_stack);
     auto thread = s_main;
-    thread->m_start_of_stack = start_of_stack;
+    thread->data()->start_of_stack = start_of_stack;
     add_to_default_thread_group(env, thread);
     set_stack_for_thread(thread);
     thread->build_main_fiber();
@@ -202,13 +217,13 @@ void ThreadObject::finish_main_thread_setup(Env *env, void *start_of_stack) {
 }
 
 void ThreadObject::build_main_fiber() {
-    if (!m_main_fiber)
-        m_main_fiber = m_current_fiber = FiberObject::create();
-    tl_current_arg_stack = &m_current_fiber->data()->args_stack;
-    m_main_fiber->data()->start_of_stack = m_start_of_stack;
-    m_main_fiber->data()->thread = this;
+    if (!data()->main_fiber)
+        data()->main_fiber = data()->current_fiber = FiberObject::create();
+    tl_current_arg_stack = &data()->current_fiber->data()->args_stack;
+    data()->main_fiber->data()->start_of_stack = data()->start_of_stack;
+    data()->main_fiber->data()->thread = this;
 #ifdef __SANITIZE_ADDRESS__
-    m_main_fiber->set_asan_fake_stack_start(__asan_get_current_fake_stack());
+    data()->main_fiber->set_asan_fake_stack_start(__asan_get_current_fake_stack());
 #endif
 }
 
@@ -216,7 +231,7 @@ ThreadObject *ThreadObject::initialize(Env *env, Args &&args, Block *block) {
     if (this == ThreadObject::main())
         env->raise("ThreadError", "already initialized");
 
-    if (m_block)
+    if (data()->block)
         env->raise("ThreadError", "already initialized");
 
     if (!block)
@@ -232,7 +247,7 @@ ThreadObject *ThreadObject::initialize(Env *env, Args &&args, Block *block) {
     // list is guaranteed to be seen by the Garbage Collector
     // and the GC will wait until:
     //
-    // 1. The thread is running (m_suspend_status == SuspendStatus::Running)
+    // 1. The thread is running (data()->suspend_status == SuspendStatus::Running)
     // 2. The thread is subsequently stopped by a SIGUSR1 signal.
     //
     // If you allocate GC-managed memory beyond this point,
@@ -240,31 +255,31 @@ ThreadObject *ThreadObject::initialize(Env *env, Args &&args, Block *block) {
     // whole program) will hang forever.
 
     auto saved_context = static_cast<SavedThreadContext *>(calloc(1, sizeof(SavedThreadContext)));
-    m_context = &saved_context->context;
+    data()->context = &saved_context->context;
 #ifdef __APPLE__
-    m_context->uc_mcontext = &saved_context->machine_context;
-    m_context->uc_mcsize = sizeof(saved_context->machine_context);
+    data()->context->uc_mcontext = &saved_context->machine_context;
+    data()->context->uc_mcsize = sizeof(saved_context->machine_context);
 #endif
 
     for (size_t i = 0; i < args.size(); i++)
-        m_args.push(args[i]);
+        data()->args.push(args[i]);
 
-    m_block = block;
+    data()->block = block;
 
     // The dynamic caller link belongs to the parent thread's stack.
     block->clear_calling_env();
 
-    m_attributes.file = env->file();
-    m_attributes.line = env->line();
+    data()->attributes.file = env->file();
+    data()->attributes.line = env->line();
 
-    m_attributes.report_on_exception = nat_rust_thread_default_report_on_exception();
+    data()->attributes.report_on_exception = nat_rust_thread_default_report_on_exception();
 
     NAT_THREAD_DEBUG("Creating thread %p", this);
-    if (int error = pthread_create(&m_native_thread_handle, nullptr, nat_create_thread, (void *)this)) {
+    if (int error = pthread_create(&data()->native_thread_handle, nullptr, nat_create_thread, (void *)this)) {
         errno = error;
         env->raise_errno();
     }
-    m_thread_started = true;
+    data()->thread_started = true;
 
     // END DANGER ZONE =======================================
 
@@ -275,17 +290,17 @@ ThreadObject *ThreadObject::initialize(Env *env, Args &&args, Block *block) {
 void ThreadObject::join_native() {
     wait_until_running();
 
-    if (m_joined)
+    if (data()->joined)
         return;
 
-    if (m_thread_started && !m_detached) {
-        if (int error = pthread_join(m_native_thread_handle, nullptr); error && error != EINVAL) {
+    if (data()->thread_started && !data()->detached) {
+        if (int error = pthread_join(data()->native_thread_handle, nullptr); error && error != EINVAL) {
             fprintf(stderr, "Unable to join thread: %s (%d)", strerror(error), error);
             abort();
         }
     }
 
-    m_joined = true;
+    data()->joined = true;
 }
 
 // Walk the mask stack innermost-first; first matching entry wins. No match
@@ -362,19 +377,19 @@ extern "C" FiberObject *nat_rust_fiber_current() noexcept {
 void ThreadObject::add_mutex(Object *mutex) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
-    for (auto existing : m_mutexes) {
+    for (auto existing : data()->mutexes) {
         if (existing.object() == mutex)
             return;
     }
-    m_mutexes.push(mutex);
+    data()->mutexes.push(mutex);
 }
 
 void ThreadObject::remove_mutex(Object *mutex) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
-    for (size_t index = 0; index < m_mutexes.size(); index++) {
-        if (m_mutexes[index].object() == mutex) {
-            m_mutexes.remove(index);
+    for (size_t index = 0; index < data()->mutexes.size(); index++) {
+        if (data()->mutexes[index].object() == mutex) {
+            data()->mutexes.remove(index);
             return;
         }
     }
@@ -383,39 +398,39 @@ void ThreadObject::remove_mutex(Object *mutex) {
 void ThreadObject::unlock_mutexes() const {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
-    for (auto mutex : m_mutexes)
+    for (auto mutex : data()->mutexes)
         nat_rust_mutex_unlock_without_checks(nat_llvm_pack(mutex));
 }
 
 void ThreadObject::visit_children(Visitor &visitor) const {
     Object::visit_children(visitor);
-    for (auto arg : m_args)
+    for (auto arg : data()->args)
         visitor.visit(arg);
-    visitor.visit(m_block);
-    visitor.visit(m_terminal_exception);
-    if (m_interrupts.delivering)
-        visitor.visit(nat_llvm_unpack(m_interrupts.delivering));
-    if (m_has_value)
-        visitor.visit(m_value);
-    visitor.visit(m_attributes.name);
-    visitor.visit(m_attributes.variables);
-    for (auto mutex : m_mutexes)
+    visitor.visit(data()->block);
+    visitor.visit(data()->terminal_exception);
+    if (data()->interrupts.delivering)
+        visitor.visit(nat_llvm_unpack(data()->interrupts.delivering));
+    if (data()->has_value)
+        visitor.visit(data()->value);
+    visitor.visit(data()->attributes.name);
+    visitor.visit(data()->attributes.variables);
+    for (auto mutex : data()->mutexes)
         visitor.visit(mutex);
-    visitor.visit(m_fiber_scheduler);
+    visitor.visit(data()->fiber_scheduler);
     visitor.visit(s_thread_kill_class);
-    visitor.visit(m_group);
-    for (size_t i = 0; i < m_interrupts.masks.length; i++)
-        visitor.visit(nat_llvm_unpack(m_interrupts.masks.data[i]));
-    for (size_t i = 0; i < m_interrupts.pending.length; i++)
-        visitor.visit(nat_llvm_unpack(m_interrupts.pending.data[i]));
+    visitor.visit(data()->group);
+    for (size_t i = 0; i < data()->interrupts.masks.length; i++)
+        visitor.visit(nat_llvm_unpack(data()->interrupts.masks.data[i]));
+    for (size_t i = 0; i < data()->interrupts.pending.length; i++)
+        visitor.visit(nat_llvm_unpack(data()->interrupts.pending.data[i]));
 
-    visitor.visit(m_current_fiber);
-    visitor.visit(m_main_fiber);
+    visitor.visit(data()->current_fiber);
+    visitor.visit(data()->main_fiber);
 
     // If this thread is Dead, then it's possible the OS has already reclaimed
     // the stack space. We shouldn't have any remaining variables on the stack
     // that we need to keep anyway.
-    if (m_status == Status::Dead)
+    if (data()->status == Status::Dead)
         return;
 
     visit_children_from_stack(visitor);
@@ -426,7 +441,7 @@ void ThreadObject::visit_children(Visitor &visitor) const {
 // anything to the thread that might cause it to terminate
 // until its status is Status::Active.
 void ThreadObject::wait_until_running() const {
-    while (m_status == Status::Created)
+    while (data()->status == Status::Created)
         sched_yield();
 }
 
@@ -509,7 +524,7 @@ void ThreadObject::terminate_all(Env *env) {
         if (pending.is_empty())
             break;
         for (auto thread : pending) {
-            if (thread->m_status != Status::Dead && thread->m_status != Status::Aborting)
+            if (thread->data()->status != Status::Dead && thread->data()->status != Status::Aborting)
                 Value(thread).send(env, "kill"_s);
         }
         sched_yield();
@@ -565,10 +580,10 @@ void ThreadObject::wake_up_the_world() {
 
 void ThreadObject::suspend() { // NOLINT "can be made const" warning only for Linux
 #ifdef __APPLE__
-    assert(m_mach_thread_port != MACH_PORT_NULL);
+    assert(data()->mach_thread_port != MACH_PORT_NULL);
     int result;
     do {
-        result = thread_suspend(m_mach_thread_port);
+        result = thread_suspend(data()->mach_thread_port);
     } while (result == KERN_ABORTED);
     assert(result == KERN_SUCCESS);
 
@@ -577,42 +592,42 @@ void ThreadObject::suspend() { // NOLINT "can be made const" warning only for Li
     // this worker is blocked in native code, so GC must scan this snapshot too.
 #if defined(__arm64__)
     mach_msg_type_number_t count = ARM_THREAD_STATE64_COUNT;
-    result = thread_get_state(m_mach_thread_port, ARM_THREAD_STATE64,
-        reinterpret_cast<thread_state_t>(&m_context->uc_mcontext->__ss), &count);
+    result = thread_get_state(data()->mach_thread_port, ARM_THREAD_STATE64,
+        reinterpret_cast<thread_state_t>(&data()->context->uc_mcontext->__ss), &count);
     assert(result == KERN_SUCCESS);
     count = ARM_NEON_STATE64_COUNT;
-    result = thread_get_state(m_mach_thread_port, ARM_NEON_STATE64,
-        reinterpret_cast<thread_state_t>(&m_context->uc_mcontext->__ns), &count);
+    result = thread_get_state(data()->mach_thread_port, ARM_NEON_STATE64,
+        reinterpret_cast<thread_state_t>(&data()->context->uc_mcontext->__ns), &count);
 #else
     mach_msg_type_number_t count = x86_THREAD_STATE64_COUNT;
-    result = thread_get_state(m_mach_thread_port, x86_THREAD_STATE64,
-        reinterpret_cast<thread_state_t>(&m_context->uc_mcontext->__ss), &count);
+    result = thread_get_state(data()->mach_thread_port, x86_THREAD_STATE64,
+        reinterpret_cast<thread_state_t>(&data()->context->uc_mcontext->__ss), &count);
     assert(result == KERN_SUCCESS);
     count = x86_FLOAT_STATE64_COUNT;
-    result = thread_get_state(m_mach_thread_port, x86_FLOAT_STATE64,
-        reinterpret_cast<thread_state_t>(&m_context->uc_mcontext->__fs), &count);
+    result = thread_get_state(data()->mach_thread_port, x86_FLOAT_STATE64,
+        reinterpret_cast<thread_state_t>(&data()->context->uc_mcontext->__fs), &count);
 #endif
     assert(result == KERN_SUCCESS);
-    m_suspend_status = SuspendStatus::Suspended;
+    data()->suspend_status = SuspendStatus::Suspended;
 #else
-    assert(m_native_thread_handle);
-    pthread_kill(m_native_thread_handle, SIGUSR1);
+    assert(data()->native_thread_handle);
+    pthread_kill(data()->native_thread_handle, SIGUSR1);
     NAT_THREAD_DEBUG("sent suspend signal to thread %p", this);
 #endif
 }
 
 void ThreadObject::resume() { // NOLINT "can be made const" warning only for Linux
 #ifdef __APPLE__
-    assert(m_mach_thread_port != MACH_PORT_NULL);
+    assert(data()->mach_thread_port != MACH_PORT_NULL);
     int result;
     do {
-        result = thread_resume(m_mach_thread_port);
+        result = thread_resume(data()->mach_thread_port);
     } while (result == KERN_ABORTED);
     assert(result == KERN_SUCCESS);
-    m_suspend_status = SuspendStatus::Running;
+    data()->suspend_status = SuspendStatus::Running;
 #else
-    assert(m_native_thread_handle);
-    pthread_kill(m_native_thread_handle, SIGUSR2);
+    assert(data()->native_thread_handle);
+    pthread_kill(data()->native_thread_handle, SIGUSR2);
     NAT_THREAD_DEBUG("sent resume signal to thread %p", this);
 #endif
 }
@@ -625,15 +640,15 @@ NO_SANITIZE_ADDRESS void ThreadObject::visit_children_from_stack(Visitor &visito
 
     // If this thread is still in the state of being setup, the stack might not be
     // known yet. Plus, there shouldn't be any GC-managed variables on the stack yet.
-    if (m_suspend_status == SuspendStatus::Launching)
+    if (data()->suspend_status == SuspendStatus::Launching)
         return;
 
 #ifdef __SANITIZE_ADDRESS__
-    Heap::the().scan_memory(visitor, m_end_of_stack, m_start_of_stack, [&](Cell *potential_cell) {
+    Heap::the().scan_memory(visitor, data()->end_of_stack, data()->start_of_stack, [&](Cell *potential_cell) {
         visit_children_from_asan_fake_stack(visitor, potential_cell);
     });
 #else
-    Heap::the().scan_memory(visitor, m_end_of_stack, m_start_of_stack);
+    Heap::the().scan_memory(visitor, data()->end_of_stack, data()->start_of_stack);
 #endif
 
     visit_children_from_context(visitor);
@@ -641,12 +656,12 @@ NO_SANITIZE_ADDRESS void ThreadObject::visit_children_from_stack(Visitor &visito
 
 #ifdef __SANITIZE_ADDRESS__
 NO_SANITIZE_ADDRESS void ThreadObject::visit_children_from_asan_fake_stack(Visitor &visitor, Cell *potential_cell) const {
-    if (!m_current_fiber)
+    if (!data()->current_fiber)
         return;
 
     void *begin = nullptr;
     void *end = nullptr;
-    void *real_stack = __asan_addr_is_in_fake_stack(m_current_fiber->asan_fake_stack_start(), potential_cell, &begin, &end);
+    void *real_stack = __asan_addr_is_in_fake_stack(data()->current_fiber->asan_fake_stack_start(), potential_cell, &begin, &end);
 
     if (!real_stack) return;
 
@@ -657,12 +672,12 @@ void ThreadObject::visit_children_from_asan_fake_stack(Visitor &visitor, Cell *p
 #endif
 
 NO_SANITIZE_ADDRESS void ThreadObject::visit_children_from_context(Visitor &visitor) const {
-    auto saved_context = reinterpret_cast<SavedThreadContext *>(m_context);
+    auto saved_context = reinterpret_cast<SavedThreadContext *>(data()->context);
     // C++ unwinding can keep the exception in native heap storage, so it is
     // not sufficient to scan the worker's stack and registers alone.
     if (saved_context->current_exception)
         visitor.visit(*saved_context->current_exception);
-    auto start = reinterpret_cast<std::byte *>(m_context);
+    auto start = reinterpret_cast<std::byte *>(data()->context);
     Heap::the().scan_memory(visitor, start, start + sizeof(SavedThreadContext));
 }
 extern "C" ThreadAttributes *nat_rust_thread_attributes(ThreadObject *thread) noexcept {

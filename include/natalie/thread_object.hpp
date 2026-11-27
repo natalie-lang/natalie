@@ -78,27 +78,61 @@ public:
         Suspended,
     };
 
-    static ThreadObject *create() {
-        return new ThreadObject;
-    }
+    // A thread's fields after the object header, in Rust's allocation.
+    struct Data {
+        ArrayStorage args { 0 };
+        Block *block { nullptr };
+        // The exception that killed this thread, if any. Written once at thread
+        // exit (or to a ThreadKillError between Thread#kill and target wakeup).
+        // Read by Thread#join / #value / #status. See thread_object.cpp comment
+        // block above interrupt_timing_for_class.
+        std::atomic<ExceptionObject *> terminal_exception { nullptr };
+        pthread_t native_thread_handle {};
+        bool thread_started { false };
+        bool detached { false };
+#ifdef __APPLE__
+        thread_t mach_thread_port { MACH_PORT_NULL };
+#endif
+        Value value { Value::nil() };
+        bool has_value { false };
+        FiberObject *main_fiber { nullptr };
+        FiberObject *current_fiber { nullptr };
+        std::atomic<Status> status { Status::Created };
+        std::atomic<bool> joined { false };
+        Object *group { nullptr };
+        ThreadAttributes attributes {};
 
-    static ThreadObject *create(ClassObject *klass) {
-        return new ThreadObject(klass);
-    }
+        void *start_of_stack { nullptr };
+        void *end_of_stack { nullptr };
+        ucontext_t *context { nullptr };
 
-    static ThreadObject *create(ClassObject *klass, Block *block) {
-        return new ThreadObject(klass, block);
-    }
+        std::atomic<SuspendStatus> suspend_status { SuspendStatus::Launching };
+
+        bool sleeping { false };
+
+        ArrayStorage mutexes { 0 };
+
+        Value fiber_scheduler { Value::nil() };
+
+        pthread_mutex_t interrupt_mutex = PTHREAD_MUTEX_INITIALIZER;
+        pthread_mutex_t sleep_mutex = PTHREAD_MUTEX_INITIALIZER;
+        pthread_cond_t sleep_cond = PTHREAD_COND_INITIALIZER;
+        ThreadInterrupts interrupts { {}, {}, 0, &interrupt_mutex, &sleep_mutex, &sleep_cond, false };
+    };
+
+    static ThreadObject *create();
+    static ThreadObject *create(ClassObject *klass);
 
     ~ThreadObject() {
-        free(m_context);
-        free(m_interrupts.pending.data);
-        free(m_interrupts.masks.data);
+        free(data()->context);
+        free(data()->interrupts.pending.data);
+        free(data()->interrupts.masks.data);
         // In normal running, this destructor should only be called for threads that
         // are well and truly dead. See the is_collectible function.
         // But just in case the ThreadObject is destroyed while it's still running,
         // we don't want it throwing any exceptions.
         detach();
+        data()->~Data();
     }
 
     static void prepare_main_thread();
@@ -106,34 +140,34 @@ public:
 
     ThreadObject *initialize(Env *env, Args &&args, Block *block);
 
-    void set_native_thread_handle(pthread_t handle) { m_native_thread_handle = handle; }
+    void set_native_thread_handle(pthread_t handle) { data()->native_thread_handle = handle; }
 
 #ifdef __APPLE__
-    void set_mach_thread_port(thread_t port) { m_mach_thread_port = port; }
+    void set_mach_thread_port(thread_t port) { data()->mach_thread_port = port; }
 #endif
 
     Value to_s(Env *);
 
-    void set_start_of_stack(void *ptr) { m_start_of_stack = ptr; }
-    void *start_of_stack() { return m_start_of_stack; }
+    void set_start_of_stack(void *ptr) { data()->start_of_stack = ptr; }
+    void *start_of_stack() { return data()->start_of_stack; }
 
-    void set_end_of_stack(void *ptr) { m_end_of_stack = ptr; }
-    void *end_of_stack() { return m_end_of_stack; }
+    void set_end_of_stack(void *ptr) { data()->end_of_stack = ptr; }
+    void *end_of_stack() { return data()->end_of_stack; }
 
-    void set_status(Status status) { m_status = status; }
-    Status status_value() const { return m_status; }
+    void set_status(Status status) { data()->status = status; }
+    Status status_value() const { return data()->status; }
 
     // The exception that terminated this thread (read by Thread#join /
     // #value / #status). The slot doubles as the "kill is pending" channel
     // between Thread#kill and the target's next checkpoint.
-    void set_terminal_exception(ExceptionObject *exception) { m_terminal_exception = exception; }
-    ExceptionObject *terminal_exception() { return m_terminal_exception; }
+    void set_terminal_exception(ExceptionObject *exception) { data()->terminal_exception = exception; }
+    ExceptionObject *terminal_exception() { return data()->terminal_exception; }
 
-    ArrayObject *args() { return ArrayObject::create(m_args.size(), m_args.data()); }
-    Block *block() { return m_block; }
+    ArrayObject *args() { return ArrayObject::create(data()->args.size(), data()->args.data()); }
+    Block *block() { return data()->block; }
 
     bool is_alive() const {
-        return m_status == Status::Active || m_status == Status::Created || m_status == Status::Aborting;
+        return data()->status == Status::Active || data()->status == Status::Created || data()->status == Status::Aborting;
     }
 
     bool is_main() const {
@@ -141,31 +175,31 @@ public:
     }
 
     void detach() {
-        if (m_thread_started && !m_joined && !m_detached) {
-            pthread_detach(m_native_thread_handle);
-            m_detached = true;
+        if (data()->thread_started && !data()->joined && !data()->detached) {
+            pthread_detach(data()->native_thread_handle);
+            data()->detached = true;
         }
     }
 
     void join_native();
 
     void set_value(Value value) {
-        m_value = value;
-        m_has_value = true;
+        data()->value = value;
+        data()->has_value = true;
     }
-    Value value() const { return m_has_value ? m_value : Value::nil(); }
+    Value value() const { return data()->has_value ? data()->value : Value::nil(); }
 
-    ThreadAttributes *attributes() { return &m_attributes; }
+    ThreadAttributes *attributes() { return &data()->attributes; }
 
-    void set_sleeping(bool sleeping) { m_sleeping = sleeping; }
-    bool is_sleeping() const { return m_sleeping; }
+    void set_sleeping(bool sleeping) { data()->sleeping = sleeping; }
+    bool is_sleeping() const { return data()->sleeping; }
 
     void build_main_fiber();
-    FiberObject *main_fiber() { return m_main_fiber; }
-    FiberObject *current_fiber() { return m_current_fiber; }
+    FiberObject *main_fiber() { return data()->main_fiber; }
+    FiberObject *current_fiber() { return data()->current_fiber; }
 
     bool is_collectible() {
-        return m_status == Status::Dead && (!m_thread_started || m_joined || m_detached);
+        return data()->status == Status::Dead && (!data()->thread_started || data()->joined || data()->detached);
     }
 
     void add_mutex(Object *mutex);
@@ -173,13 +207,13 @@ public:
 
     void unlock_mutexes() const;
 
-    Value fiber_scheduler() const { return m_fiber_scheduler; }
+    Value fiber_scheduler() const { return data()->fiber_scheduler; }
     void set_fiber_scheduler(Value scheduler) {
-        m_fiber_scheduler = scheduler;
+        data()->fiber_scheduler = scheduler;
     }
 
-    bool abort_on_exception() const { return m_attributes.abort_on_exception; }
-    bool report_on_exception() const { return m_attributes.report_on_exception; }
+    bool abort_on_exception() const { return data()->attributes.abort_on_exception; }
+    bool report_on_exception() const { return data()->attributes.report_on_exception; }
 
     enum class InterruptTiming {
         Immediate,
@@ -195,23 +229,23 @@ public:
         NonBlocking,
     };
 
-    ThreadInterrupts *interrupts() { return &m_interrupts; }
+    ThreadInterrupts *interrupts() { return &data()->interrupts; }
     void wait_until_running() const;
 
-    ucontext_t *get_context() const { return m_context; }
+    ucontext_t *get_context() const { return data()->context; }
 
     void suspend();
     void resume();
-    SuspendStatus suspend_status() const { return m_suspend_status; }
-    void set_suspend_status(SuspendStatus status) { m_suspend_status = status; }
+    SuspendStatus suspend_status() const { return data()->suspend_status; }
+    void set_suspend_status(SuspendStatus status) { data()->suspend_status = status; }
 
-    Object *group() { return m_group; }
-    void set_group(Object *group) { m_group = group; }
+    Object *group() { return data()->group; }
+    void set_group(Object *group) { data()->group = group; }
 
     void visit_children(Visitor &) const;
 
     TM::String dbg_inspect(int indent = 0) const {
-        return TM::String::format("<ThreadObject {h} stack={h}..{h}>", this, m_end_of_stack, m_start_of_stack);
+        return TM::String::format("<ThreadObject {h} stack={h}..{h}>", this, data()->end_of_stack, data()->start_of_stack);
     }
 
     static ThreadObject *current();
@@ -251,14 +285,8 @@ public:
     static void wake_up_the_world();
 
 private:
-    ThreadObject()
-        : Object { Object::Type::Thread, GlobalEnv::the()->Object()->const_fetch("Thread"_s).as_class() } { }
-
-    ThreadObject(ClassObject *klass)
-        : Object { Object::Type::Thread, klass } { }
-
-    ThreadObject(ClassObject *klass, Block *block)
-        : Object { Object::Type::Thread, klass } { }
+    ThreadObject() = delete;
+    Data *data() const { return reinterpret_cast<Data *>(reinterpret_cast<uintptr_t>(this) + sizeof(Object)); }
 
     ThreadObject(const ThreadObject &) = delete;
 
@@ -267,45 +295,6 @@ private:
     void visit_children_from_context(Visitor &) const;
 
     friend FiberObject;
-
-    ArrayStorage m_args { 0 };
-    Block *m_block { nullptr };
-    // The exception that killed this thread, if any. Written once at thread
-    // exit (or to a ThreadKillError between Thread#kill and target wakeup).
-    // Read by Thread#join / #value / #status. See thread_object.cpp comment
-    // block above interrupt_timing_for_class.
-    std::atomic<ExceptionObject *> m_terminal_exception { nullptr };
-    pthread_t m_native_thread_handle {};
-    bool m_thread_started { false };
-    bool m_detached { false };
-#ifdef __APPLE__
-    thread_t m_mach_thread_port { MACH_PORT_NULL };
-#endif
-    Value m_value { Value::nil() };
-    bool m_has_value { false };
-    FiberObject *m_main_fiber { nullptr };
-    FiberObject *m_current_fiber { nullptr };
-    std::atomic<Status> m_status { Status::Created };
-    std::atomic<bool> m_joined { false };
-    Object *m_group { nullptr };
-    ThreadAttributes m_attributes {};
-
-    void *m_start_of_stack { nullptr };
-    void *m_end_of_stack { nullptr };
-    ucontext_t *m_context { nullptr };
-
-    std::atomic<SuspendStatus> m_suspend_status { SuspendStatus::Launching };
-
-    bool m_sleeping { false };
-
-    ArrayStorage m_mutexes { 0 };
-
-    Value m_fiber_scheduler { Value::nil() };
-
-    pthread_mutex_t m_interrupt_mutex = PTHREAD_MUTEX_INITIALIZER;
-    pthread_mutex_t m_sleep_mutex = PTHREAD_MUTEX_INITIALIZER;
-    pthread_cond_t m_sleep_cond = PTHREAD_COND_INITIALIZER;
-    ThreadInterrupts m_interrupts { {}, {}, 0, &m_interrupt_mutex, &m_sleep_mutex, &m_sleep_cond, false };
 
     inline static ThreadObject *s_main = nullptr;
     inline static pid_t s_process_id { 0 };
