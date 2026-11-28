@@ -73,18 +73,6 @@ enum class FlipFlopState {
 
 const char *find_current_method_name(Env *env);
 
-void arg_spread(Env *env, const Args &args, const char *arrangement, ...);
-
-enum class CoerceInvalidReturnValueMode {
-    Raise,
-    Allow,
-};
-
-std::pair<Value, Value> coerce(Env *, Value, Value, CoerceInvalidReturnValueMode = CoerceInvalidReturnValueMode::Raise);
-
-Block *to_block(Env *, Value);
-inline Block *to_block(Env *, Block *block) { return block; }
-
 FILE *popen2(const char *, const char *, pid_t &);
 int pclose2(FILE *, pid_t);
 
@@ -104,10 +92,6 @@ inline Value fetch_nested_const(std::initializer_list<SymbolObject *> names) {
     return c;
 }
 
-Value bool_object(bool b);
-
-int hex_char_to_decimal_value(char c);
-
 template <typename T>
 void dbg(T val) {
     dbg("{v}", val);
@@ -118,8 +102,6 @@ void dbg(const char *fmt, Args... args) {
     auto out = StringObject::format(fmt, args...);
     puts(out->c_str());
 }
-
-int pipe2(int pipefd[2], int flags);
 
 void trap_signal(int signal, void (*handler)(int, siginfo_t *, void *));
 
