@@ -74,29 +74,28 @@ subsystems move.
    and exercise callbacks and suspended threads or fibers in optimized builds.
 
    Cells have no vtable. `Cell` stores a `CellKind` (one per non-Object cell
-   class, and `Object` for every object), and `src/cell_dispatch.cpp` maps a
-   cell to its concrete class: by kind, then for objects by `ObjectType`, with
-   `ClassData::iclass` telling an IClassObject from a ClassObject. The
-   collector destroys, traces, and inspects cells through
-   `cell_destroy`/`cell_visit_children`/`cell_is_collectible`/`cell_is_large`/
-   `cell_dbg_inspect`. A new cell class needs a `CellKind` (or an
-   `ObjectType`) and a case there. Non-object cells whose layout Rust owns
-   (every kind but GlobalEnv: Backtrace, Block, Constant, Env,
-   GlobalVariableInfo, HashKey, LexicalScope, LocalVariables, Method,
-   ThrowCatchException) are traced and
-   released by `nat_rust_trace_rust_cell`/`nat_rust_drop_rust_cell` in
-   `src/gc.rs` before the C++ switch runs; their C++ classes have no
-   destructor or `visit_children` of their own. Object cells are traced there
-   too (`trace_object_cell`: the header, module and class tables, then the
-   type's payload), except fibers and threads, which scan their stacks, and
-   VoidP objects, whose visit callback is a C++ function. `drop_object_cell`
-   releases every object but fibers and threads the same way (payload,
-   module tables, header), so ModuleObject has no C++ destructor. Object and Module methods that used to be
-   virtual (`cvar_get_maybe`, `to_proc`, `methods_table`, `superclass`, ...)
-   dispatch on type in their base implementations. Freshly allocated cells
-   are zeroed, so a collection during construction sees null fields or
-   `ObjectType::Collected` and skips them. With no vtable, cell layouts are
-   plain data that Rust can describe once a family moves.
+   class, and `Object` for every object) in its first byte; objects add an
+   `ObjectType` in their header. The collector lives in `src/gc.rs`: it owns
+   the heap (`nat_rust_heap_allocate`, `collect`, `sweep`,
+   `nat_rust_heap_dump`), gathers roots (`gather_roots`: the current stack
+   and registers, the global environment, the exception being raised, every
+   thread, the symbol table, and the cached boolean strings), and traces,
+   releases, and describes every cell by kind (`trace_cell`,
+   `nat_rust_drop_rust_cell`, `describe_cell`). Objects go through
+   `object::trace_object_cell` and `drop_object_cell`: the header, module
+   and class tables, fibers and threads (which also scan their stacks), then
+   the type's payload. `cell_collectible` keeps symbols forever and threads
+   until their native thread is gone. Freshly allocated cells are zeroed, so
+   a collection during construction sees null fields or
+   `ObjectType::Collected` and skips them.
+
+   A tracing function's `visitor` points at a `gc::Visitor`, whose only field
+   is the mark worklist; C++ `Cell::Visitor` has the same layout, so the few
+   C++ `visit_children` methods left mark through it. `src/gc_roots.c` scans
+   stacks and registers conservatively (`nat_gc_scan_current_stack`,
+   `nat_gc_scan_memory`, including ASan fake stacks) and hands each batch of
+   words to `nat_rust_mark_words`. `src/gc_lock.c` holds the collector's
+   recursive pthread lock (`GcLock` in Rust, `GcMutex` in C++).
 
    Rust reads object headers and state blocks directly: `ObjectData` sits at
    offset 8 in every object (checked in `Object::Object`), and per-class
@@ -116,14 +115,12 @@ subsystems move.
    and the Enumerator cells that are plain objects) come from
    `nat_rust_allocate_zeroed_object` too. For each family:
    - Rust allocates it with `object::allocate_object` (which calls
-     `Heap::allocate` and initializes the header) and writes its payload
-     after the 48-byte header.
-   - Rust exports the `allocate` and copy entries for object.cpp's tables
-     (`nat_rust_construct_*`, `nat_rust_copy_*`).
-   - cell_dispatch.cpp lists the type in `has_rust_payload`, treats the
-     header as a plain Object, and calls `nat_rust_trace_object_payload` and
-     `nat_rust_drop_object_payload`, which switch on the type in
-     src/object.rs.
+     `nat_rust_heap_allocate` and initializes the header) and writes its
+     payload after the 48-byte header.
+   - `object::allocator_for` and `copier_for` name its `allocate` and copy
+     entries.
+   - `nat_rust_trace_object_payload` and `nat_rust_drop_object_payload`
+     switch on the type in src/object.rs.
    - C++ that still needs one uses free functions such as `float_new`,
      `proc_block`, and `regexp_compiled` in the family's header.
    - Classes that C++ creates take a `BuiltinClass` (object.rs, value.cpp).
@@ -179,9 +176,8 @@ subsystems move.
    initializes and destroys their payloads. Rust allocates them with a
    zeroed payload (`nat_rust_allocate_zeroed_object`). The payload is
    `ModuleData`, then `Rust::ClassData` for classes, then Rust's `IClassData`
-   for IClasses. `ModuleObject::create`/`ClassObject::create` fill it in, and
-   `~ModuleObject` and the `visit_children` methods still run through
-   cell_dispatch.cpp.
+   for IClasses. `module_object::allocate_module_cell`, `class_object::create_class`,
+   and `create_iclass` fill it in.
    `src/module_object.rs` mirrors `ModuleData` and reads its tables
    through `nat_rust_constant_owner`, because an IClass shares the wrapped
    module's constants, methods, and class variables. Keep that redirection
@@ -189,28 +185,31 @@ subsystems move.
    the current fiber's innermost `module_eval` scope for the module over the
    module's own defaults.
 
-   `FiberObject` keeps its fields in `FiberObject::Data` after the object
-   header: Rust allocates the zeroed payload (`nat_rust_allocate_zeroed_object`),
-   C++ placement-constructs `Data` in it and destroys it in `~FiberObject`.
-   Rust mirrors `Data` as `FiberData`, which object_layout.cpp checks. The
-   ASan fields are always present so the layout doesn't change with the
-   build mode.
+   Fibers and threads are Rust-owned too. `FiberData` (src/fiber_object.rs)
+   and `ThreadData` (src/thread_object.rs) follow the object header;
+   `create_fiber` and `create_thread` build them, and `trace_fiber`,
+   `trace_thread`, `drop_fiber`, and `drop_thread` mark and release them.
+   C++ keeps `FiberObject` and `ThreadObject` only as empty handle classes.
+   A thread's platform state (its saved registers, mach port, interrupt and
+   sleep locks, and sleep condition) is a block `src/thread_platform.c`
+   allocates; `ThreadData::platform` points to it, and `ThreadInterrupts`
+   holds pointers to its locks. Native threads start with `pthread_create`.
+   The thread list (`nat_rust_thread_registry`) and the wake pipe are Rust
+   statics, and the per-native-thread state (current thread, argument
+   stack, exception being raised) is `_Thread_local` in
+   `src/thread_locals.c`.
 
-   `ThreadObject` works the same way with `ThreadObject::Data`. Native threads
-   start with `pthread_create` (no `std::thread`); its argument list and held
-   mutexes are `ArrayStorage`s. `terminal_exception` sits right after the
-   block so Rust can read it at a fixed offset on every platform. The
-   pthread mutexes, condition variable, and mach port stay last because their
-   sizes depend on the platform. `src/thread_object.rs` mirrors the
-   platform-independent prefix as `ThreadData` and reads status, group,
-   attributes, the sleeping flag, and the current fiber directly. The thread
-   list (`nat_rust_thread_registry`) and the wake pipe are Rust statics.
+   Stop-the-world (`thread_object::stop_the_world`, `wake_up_the_world`)
+   suspends every other thread through `nat_thread_platform_suspend`: on
+   macOS with `thread_suspend` plus `thread_get_state` into the saved
+   registers, elsewhere with SIGUSR1, whose handler saves the registers and
+   parks the thread until SIGUSR2. `start_main_thread` installs those
+   handlers along with SIGINT and SIGPIPE.
 
    `Env` is still constructed in C++, but Rust reads its fields at fixed
    offsets (`EnvData` in `src/env.rs`: references, file, line, transparency).
    `LocalVariables` cells are allocated by Rust
-   (`nat_rust_allocate_local_variables`) and still destroyed and traced
-   through cell_dispatch.cpp. With the layouts in Rust,
+   (`nat_rust_allocate_local_variables`). With the layouts in Rust,
    most remaining C++ bridges for these families can move: Rust reads the
    payload directly (`ArrayHandle::from_value`, `table_handle` for hashes)
    instead of asking C++. Array's bridges have moved this way, apart from
@@ -357,11 +356,9 @@ example, `const_get` has to walk a private copy of the path because
 `const_missing` can replace the caller's string.
 
 Every Ruby method is a Rust binding. `Thread#initialize` and the thread body
-run in Rust; C++ keeps three bridges until the collector moves:
-`nat_rust_thread_attach_native` (thread-locals, native handles, stack bounds,
-main fiber), `nat_rust_thread_prepare_context` (the register snapshot
-stop-the-world fills), and `nat_rust_handle_thread_exception`. A thread's
-root exit goes through `fiber_object::root_exit_exception`, as for fibers.
+run in Rust; `attach_native` binds a new native thread (thread-locals,
+native handles, stack bounds, main fiber). A thread's root exit goes
+through `fiber_object::root_exit_exception`, as for fibers.
 
 Blocks whose body is Rust (`Symbol#to_proc`, `Method#to_proc`,
 `Proc#ruby2_keywords`, `attr_*` methods, ArithmeticSequence's Enumerator
@@ -1265,7 +1262,7 @@ use.
   `arc4random_buf` on macOS and `getrandom` on Linux.
 - `src/boolean_methods.rs` implements NilClass, TrueClass, and FalseClass.
   `nil.to_s`, `true.to_s`, and `false.to_s` each return one cached frozen
-  string held in a Rust static; `gc.cpp` marks them through
+  string held in a Rust static; `gc::gather_roots` marks them through
   `nat_rust_boolean_string`.
 - `src/fiber_object.rs` implements Fiber's attributes: `Fiber.[]`/`[]=`
   (looking up the resuming chain), `storage`/`storage=` and the storage
@@ -1280,38 +1277,34 @@ use.
   directly. The fiber body runs in a detached `StackEnv`. A Ruby exception
   that ends it is re-raised by the resumer; a `return` can't leave the fiber
   and becomes `LocalJumpError: unexpected return`. Stack-end markers must be
-  pointer-sized locals: the collector scans in aligned words. The collector
-  still traces and destroys fibers in C++ (`visit_children`,
-  `~FiberObject`).
+  pointer-sized locals: the collector scans in aligned words.
 - `src/thread_object.rs` implements Thread attributes and locals: `name`,
   `priority` (clamped to -3..3 and passed to `pthread_setschedparam`),
   `status`, `alive?`, `stop?`, `to_s`, the `abort_on_exception` and
   `report_on_exception` flags, thread variables, and fiber-local `[]`,
   `[]=`, `fetch`, `key?`, and `keys`. The name, variables hash, creation
   file and line, priority, and flags live in the C-layout `ThreadAttributes`
-  inside `ThreadObject`. Status, sleeping, and lifecycle stay in C++, read
-  through `nat_rust_thread_status`.
+  inside `ThreadData`.
 - `src/thread_object.rs` also owns interrupts and sleeping: `Thread#raise`,
   `#kill` (and `Thread.kill`/`exit`), `#wakeup`/`#run`,
   `#pending_interrupt?`, `Thread.pass`, `Thread.handle_interrupt`'s mask
   push and pop (through `__rust_call__` in `src/thread.rb`), checkpoint
-  delivery, and `sleep` (Kernel#sleep and Mutex#sleep reach it through
-  `ThreadObject::sleep`). The pending queue, mask stack, and delivering
+  delivery, and `sleep`. The pending queue, mask stack, and delivering
   exception live in `ThreadInterrupts`, with malloc'd `ValueList`s that
-  `ThreadObject` marks and frees. The interrupt lock, sleep lock, and sleep
-  condition are pthread objects owned by `ThreadObject`; Rust takes them
-  through pointers with RAII guards. Lock ordering: `raise` takes the two
+  `trace_thread` marks and `drop_thread` frees. The interrupt lock, sleep
+  lock, and sleep condition live in the thread's platform block; Rust takes
+  them through pointers with RAII guards. Lock ordering: `raise` takes the two
   locks one after the other, and `sleep` holds the sleep lock while briefly
   taking the interrupt lock to deliver before waiting. A parked
   `ThreadKillError` preempts the queue; it's a `BasicObject` subclass, so
   `nat_rust_thread_is_kill_exception` checks its class natively. Native
-  checkpoints call `ThreadObject::deliver_current_pending`.
+  checkpoints call `nat_rust_thread_deliver_pending`.
 - `Thread.current`, `main`, `stop`, the process-wide
   `abort_on_exception`/`report_on_exception` defaults (Rust statics, read
   by the native thread entry through `nat_rust_thread_global_abort_on_exception`
   and `nat_rust_thread_default_report_on_exception`), `Thread#join`, and
-  `Thread#value` are in Rust. `ThreadObject::join_native` still waits on the
-  `std::thread`, which C++ creates.
+  `Thread#value` are in Rust; `nat_rust_thread_join_native` waits on the
+  pthread.
 - `Thread::Mutex` is implemented in `src/thread_object.rs` over a pthread
   mutex owned by `MutexObject` (`MutexState` holds a pointer to it and the
   owning thread and fiber). Locking only uses `trylock`, polling every
