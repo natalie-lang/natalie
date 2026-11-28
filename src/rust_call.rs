@@ -108,9 +108,24 @@ fn define_native_constant(env: *mut c_void, module: Value, args: CallArgs, ne: *
 
 rust_call!(nat_rust_define_native_constant, define_native_constant);
 
-extern "C" {
-    fn nat_rust_env_create_for_caller(env: *mut c_void) -> *mut c_void;
-    fn nat_rust_new_value_cell() -> *mut c_void;
+// A heap Env whose lexical parent is `env`'s caller.
+unsafe fn nat_rust_env_create_for_caller(env: *mut c_void) -> *mut c_void {
+    let _lock = crate::gc::GcLock::new();
+    crate::env::nat_rust_allocate_env(unsafe { crate::env::caller_environment(env) })
+}
+
+// A malloc'd Value slot holding nil, which FFI::Pointer#free releases.
+unsafe fn nat_rust_new_value_cell() -> *mut c_void {
+    extern "C" {
+        fn abort() -> !;
+        fn malloc(size: usize) -> *mut c_void;
+    }
+    let slot = unsafe { malloc(core::mem::size_of::<Value>()) }.cast::<Value>();
+    if slot.is_null() {
+        unsafe { abort() };
+    }
+    unsafe { slot.write(Value::NIL) };
+    slot.cast()
 }
 
 // FFI::Pointer.from_env, .new_env, and .new_value for the REPL: the address

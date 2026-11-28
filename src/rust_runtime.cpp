@@ -53,14 +53,6 @@ extern "C" void nat_rust_gc_unlock() noexcept {
     g_gc_recursive_mutex.unlock();
 }
 
-extern "C" Env *nat_rust_env_create_for_caller(Env *env) noexcept {
-    return Env::create(env->caller());
-}
-
-extern "C" void *nat_rust_new_value_cell() noexcept {
-    return new Value;
-}
-
 extern "C" void nat_rust_gc_reset_lock_after_fork() noexcept {
     new (&g_gc_recursive_mutex) std::recursive_mutex;
 }
