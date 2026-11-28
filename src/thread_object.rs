@@ -42,7 +42,6 @@ struct SchedParam {
 const SCHED_RR: c_int = 2;
 
 extern "C" {
-    fn nat_rust_thread_storage(thread: Value, create: bool) -> *mut c_void;
     fn strlen(text: *const c_char) -> usize;
     fn pthread_self() -> usize;
     fn pthread_getschedparam(thread: usize, policy: *mut c_int, param: *mut SchedParam) -> c_int;
@@ -1319,4 +1318,24 @@ unsafe fn nat_rust_thread_remove_mutex(thread: Value, mutex: Value) {
 
 pub(crate) fn current_fiber_value() -> Value {
     Value::from_bits(current_fiber() as u64)
+}
+
+// object_layout.cpp checks this offset.
+const FIBER_THREAD_STORAGE_OFFSET: usize = 144;
+
+// The thread's fiber-local storage Hash, creating it when `create` is set.
+// Null when the thread has no current fiber or no storage yet.
+unsafe fn nat_rust_thread_storage(thread: Value, create: bool) -> *mut c_void {
+    let fiber = unsafe { (*thread_data(thread)).current_fiber };
+    if fiber.is_null() {
+        return core::ptr::null_mut();
+    }
+    let slot = fiber.cast::<u8>().wrapping_add(FIBER_THREAD_STORAGE_OFFSET).cast::<*mut c_void>();
+    if create && unsafe { slot.read() }.is_null() {
+        let _lock = crate::gc::GcLock::new();
+        if let Ok(hash) = crate::hash_object::create_hash(core::ptr::null_mut()) {
+            unsafe { slot.write(hash.to_bits() as *mut c_void) };
+        }
+    }
+    unsafe { slot.read() }
 }

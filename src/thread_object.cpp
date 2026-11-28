@@ -629,13 +629,6 @@ NO_SANITIZE_ADDRESS void ThreadObject::visit_children_from_context(Visitor &visi
     auto start = reinterpret_cast<std::byte *>(data()->context);
     Heap::the().scan_memory(visitor, start, start + sizeof(SavedThreadContext));
 }
-extern "C" HashObject *nat_rust_thread_storage(ThreadObject *thread, bool create) noexcept {
-    auto fiber = thread->current_fiber();
-    if (!fiber)
-        return nullptr;
-    return create ? fiber->ensure_thread_storage() : fiber->thread_storage();
-}
-
 extern "C" ThreadInterrupts *nat_rust_thread_interrupts(ThreadObject *thread) noexcept {
     return thread->interrupts();
 }
