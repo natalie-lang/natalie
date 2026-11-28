@@ -205,7 +205,7 @@ HashObject *Args::keyword_hash() const {
     if (!has_keyword_hash() || m_cursor.len == 0)
         return nullptr;
 
-    auto hash = last();
+    auto hash = (*tl_current_arg_stack)[m_cursor.keyword_index];
     if (!hash.is_hash())
         return nullptr;
 
