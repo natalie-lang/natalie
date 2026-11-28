@@ -107,7 +107,6 @@ public:
     // New error message style, e.g.:
     // - no implicit conversion of nil into String
     // - no implicit conversion of Integer into String
-    [[noreturn]] void raise_type_error2(Value obj, const char *expected);
 
     template <typename... Args>
     [[noreturn]] void raise_name_error(SymbolObject *name, const char *format, Args... args) {

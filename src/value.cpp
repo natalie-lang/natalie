@@ -232,7 +232,6 @@ bool Value::is_module() const {
     return kind == ObjectType::Module || kind == ObjectType::Class;
 }
 bool Value::is_class() const { return type() == ObjectType::Class; }
-bool Value::is_encoding() const { return type() == ObjectType::Encoding; }
 bool Value::is_exception() const { return type() == ObjectType::Exception; }
 bool Value::is_float() const { return type() == ObjectType::Float; }
 bool Value::is_hash() const { return type() == ObjectType::Hash; }
@@ -241,7 +240,6 @@ bool Value::is_io() const {
     return kind == ObjectType::Io || kind == ObjectType::File;
 }
 bool Value::is_proc() const { return type() == ObjectType::Proc; }
-bool Value::is_range() const { return type() == ObjectType::Range; }
 bool Value::is_regexp() const { return type() == ObjectType::Regexp; }
 bool Value::is_symbol() const { return type() == ObjectType::Symbol; }
 bool Value::is_string() const { return type() == ObjectType::String; }

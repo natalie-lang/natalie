@@ -198,19 +198,6 @@ void Env::raise_type_error(const Value obj, const char *expected) {
     }
 }
 
-// This is the same as Env::raise_type_error, but with more consistent error messages.
-// We need both methods because CRuby is inconsistent. :-(
-void Env::raise_type_error2(const Value obj, const char *expected) {
-    if (obj.is_nil())
-        raise("TypeError", "no implicit conversion of nil into {}", expected);
-    else if (obj.is_true())
-        raise("TypeError", "no implicit conversion of true into {}", expected);
-    else if (obj.is_false())
-        raise("TypeError", "no implicit conversion of false into {}", expected);
-    else
-        raise("TypeError", "no implicit conversion of {} into {}", obj.klass()->inspect_module(), expected);
-}
-
 extern "C" Rust::Status nat_rust_env_warn_message(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 void Env::warn(String message) {

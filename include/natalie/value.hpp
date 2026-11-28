@@ -127,13 +127,11 @@ public:
     bool is_array() const;
     bool is_module() const;
     bool is_class() const;
-    bool is_encoding() const;
     bool is_exception() const;
     bool is_float() const;
     bool is_hash() const;
     bool is_io() const;
     bool is_proc() const;
-    bool is_range() const;
     bool is_regexp() const;
     bool is_symbol() const;
     bool is_string() const;
