@@ -676,10 +676,6 @@ pub(crate) fn root_exit_exception(env: *mut c_void, exit: crate::RubyExit, ne: N
                 _ => unsafe { abort() },
             }
         }
-        crate::RubyExit::NativeException => {
-            unsafe { crate::errors::write_stderr(b"[FATAL] a native exception escaped to the root of a fiber or thread\n") };
-            unsafe { abort() }
-        }
     }
 }
 

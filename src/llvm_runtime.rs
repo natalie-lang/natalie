@@ -532,15 +532,6 @@ unsafe extern "C" fn nat_llvm_array_push(array: Value, value: Value) {
     }
 }
 
-// Nothing throws native exceptions any more; a NativeException status
-// means the runtime is broken.
-fn native_exception_escaped() -> ! {
-    extern "C" {
-        fn abort() -> !;
-    }
-    unsafe { crate::errors::write_stderr(b"[FATAL] a native exception escaped\n") };
-    unsafe { abort() }
-}
 
 // Interns a NUL-terminated name the compiler emitted as a Symbol.
 unsafe fn intern_c_name(name: *const c_char, ne: *mut c_void) -> RubyResult<Value> {
@@ -549,28 +540,17 @@ unsafe fn intern_c_name(name: *const c_char, ne: *mut c_void) -> RubyResult<Valu
     read_value_outcome(status, payload)
 }
 
-/// Runs an operation that writes its own status and payload, rethrowing a
-/// native C++ exception as [`checked`] does.
+/// Runs an operation that writes its own status and payload.
 fn checked_status(operation: impl FnOnce(*mut c_void) -> Status) -> Status {
-    // A zeroed std::exception_ptr is empty.
     let mut native_exception: u64 = 0;
-    let status = operation(core::ptr::addr_of_mut!(native_exception).cast());
-    if matches!(status, Status::NativeException) {
-        native_exception_escaped();
-    }
-    status
+    operation(core::ptr::addr_of_mut!(native_exception).cast())
 }
 
 /// Runs an operation for compiled code and writes its outcome: a value, or a
-/// Ruby exit for the caller to branch on. A native C++ exception is
-/// rethrown, since compiled code still unwinds those.
+/// Ruby exit for the caller to branch on.
 fn checked(payload: *mut u64, operation: impl FnOnce(*mut c_void) -> RubyResult<Value>) -> Status {
-    // A zeroed std::exception_ptr is empty.
     let mut native_exception: u64 = 0;
     let outcome = operation(core::ptr::addr_of_mut!(native_exception).cast());
-    if matches!(outcome, Err(RubyExit::NativeException)) {
-        native_exception_escaped();
-    }
     unsafe { write_value_outcome(outcome, payload) }
 }
 

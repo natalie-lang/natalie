@@ -379,7 +379,7 @@ fn convert_to_complex(env: *mut c_void, input: Value, raise: bool, native_except
             Ok(value) if raise => {
                 return complex_conversion_error(env, ComplexConversionError::InvalidConversion, input, value, native_exception);
             }
-            Err(error) if raise || matches!(error, RubyExit::NativeException) => return Err(error),
+            Err(error) if raise => return Err(error),
             _ => return Ok(Value::NIL),
         }
     }
@@ -543,7 +543,7 @@ fn rational_operand(
                 };
                 rational_conversion_error(env, error, input, number, raise, native_exception)
             }
-            Err(error) if raise || matches!(error, RubyExit::NativeException) => Err(error),
+            Err(error) if raise => Err(error),
             Err(_) => Ok(Value::NIL),
         };
     }
@@ -553,7 +553,6 @@ fn rational_operand(
     if responds_to(env, input, c"to_int", native_exception)? {
         match send_without_arguments(env, input, c"to_int", native_exception) {
             Ok(number) if is_integer(number) => return Ok(number),
-            Err(RubyExit::NativeException) => return Err(RubyExit::NativeException),
             _ => {}
         }
     }
@@ -644,7 +643,7 @@ pub(crate) fn kernel_float(
             };
             read_value_outcome(status, detail)
         }
-        Err(error) if raise || matches!(error, RubyExit::NativeException) => Err(error),
+        Err(error) if raise => Err(error),
         _ => Ok(Value::NIL),
     }
 }
@@ -753,7 +752,6 @@ fn convert_to_integer(env: *mut c_void, input: Value, raise: bool, native_except
     if !input.is_nil() && responds_to(env, input, c"to_int", native_exception)? {
         match send_without_arguments(env, input, c"to_int", native_exception) {
             Ok(value) if is_integer(value) => return Ok(value),
-            Err(RubyExit::NativeException) => return Err(RubyExit::NativeException),
             _ => {}
         }
     }
@@ -772,7 +770,7 @@ fn convert_to_integer(env: *mut c_void, input: Value, raise: bool, native_except
         Ok(None) if raise => {
             integer_conversion_error(env, IntegerConversionError::NoConversion, input, Value::NIL, native_exception)
         }
-        Err(error) if raise || matches!(error, RubyExit::NativeException) => Err(error),
+        Err(error) if raise => Err(error),
         _ => Ok(Value::NIL),
     }
 }

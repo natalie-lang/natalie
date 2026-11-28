@@ -25,7 +25,6 @@ natalie_runtime::rust_call!(nat_test_checked_send, |env, _, args, ne| {
     match checked_send(env, args.get(0), args.get(1), arguments, keywords, args.get(4), public_only, ne) {
         Err(RubyExit::Throw(jump)) => Ok(thrown_value(jump)),
         Err(RubyExit::Exception(exception)) => Ok(Value::from_bits(exception)),
-        Err(exit @ RubyExit::NativeException) => Err(exit),
         Ok(_) => integer_error(env, c"RuntimeError", c"expected a checked throw or exception", ne),
     }
 });

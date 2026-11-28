@@ -83,19 +83,17 @@ use args::{Args, ArgsSource};
 use core::ffi::{c_char, c_void, CStr};
 use value::{coerce_value, Value, ValueConversion};
 
-// Keep the C ABI tags in sync with rust_runtime.hpp.
+// The C ABI tags compiled code branches on.
 #[repr(u32)]
 pub enum Status {
     Ok = 0,
     RubyException = 1,
     RubyThrow = 2,
-    NativeException = 3,
 }
 
 pub enum RubyExit {
     Exception(u64),
     Throw(u64),
-    NativeException,
 }
 
 pub type RubyResult<T> = Result<T, RubyExit>;
@@ -171,7 +169,6 @@ fn read_outcome(status: Status, payload: u64) -> RubyResult<u64> {
         Status::Ok => Ok(payload),
         Status::RubyException => Err(RubyExit::Exception(payload)),
         Status::RubyThrow => Err(RubyExit::Throw(payload)),
-        Status::NativeException => Err(RubyExit::NativeException),
     }
 }
 
@@ -476,7 +473,6 @@ unsafe fn write_outcome(outcome: RubyResult<u64>, payload: *mut u64) -> Status {
         Ok(value) => (Status::Ok, value),
         Err(RubyExit::Exception(exception)) => (Status::RubyException, exception),
         Err(RubyExit::Throw(jump)) => (Status::RubyThrow, jump),
-        Err(RubyExit::NativeException) => (Status::NativeException, 0),
     };
     unsafe { payload.write(value) };
     status
