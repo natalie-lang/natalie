@@ -51,10 +51,6 @@ void Block::set_self(Value self) {
     nat_rust_set_block_receiver(data()->references, nat_llvm_pack(self));
 }
 
-extern "C" bool nat_rust_take_block_redo(FiberObject *fiber) noexcept {
-    return fiber->check_redo_flag_and_clear();
-}
-
 Value Block::run(Env *env, Args &&args, Block *block) {
     std::exception_ptr native_exception;
     uint64_t payload;

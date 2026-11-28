@@ -671,3 +671,14 @@ fn fiber_yield(env: *mut c_void, args: crate::rust_method::MethodArgs, ne: Ne) -
 rust_method!(nat_rust_fiber_initialize, |env, fiber, _, keywords, block, ne| initialize(env, fiber, keywords, block, ne));
 rust_method!(nat_rust_fiber_resume, |env, fiber, args, _, _, ne| resume(env, fiber, args, ne));
 rust_method!(nat_rust_fiber_yield, |env, _, args, _, _, ne| fiber_yield(env, args, ne));
+
+/// Asks the current block call to run again (`redo`).
+pub(crate) fn set_redo_flag() {
+    data(crate::thread_object::current_fiber()).redo_flag = true;
+}
+
+/// Whether `redo` was requested since the last check, clearing the request.
+#[no_mangle]
+pub(crate) extern "C" fn nat_rust_take_block_redo(fiber: *mut c_void) -> bool {
+    core::mem::replace(&mut data(fiber).redo_flag, false)
+}

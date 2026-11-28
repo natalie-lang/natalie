@@ -52,108 +52,6 @@ static Rust::Status checked_send(Operation operation, uint64_t *payload) {
 // This keeps the C++ calling convention inside the precompiled bridge.
 using LlvmCheckedFn = Rust::Status (*)(Env *, uint64_t, Args *, Block *, uint64_t *);
 
-enum class BlockJump : uint32_t {
-    Propagate = 0,
-    Redo = 1,
-    Return = 2,
-};
-
-extern "C" BlockJump nat_rust_block_jump(uint64_t, int64_t, int64_t) noexcept;
-
-static Rust::Status llvm_checked_block_callback(Env *env, Value self, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        auto address = env->outer()->var_get("llvm_callback", 0).integer().to_nat_int_t();
-        auto fn = reinterpret_cast<LlvmCheckedFn>(address);
-        auto status = Rust::capture_ruby_exit([&] { return fn(env, nat_llvm_pack(self), &args, block, payload); }, payload);
-        if (status != Rust::Status::RubyException)
-            return status;
-
-        auto redo_point = env->outer()->var_get("llvm_redo", 2).integer().to_nat_int_t();
-        auto return_point = env->outer()->var_get("llvm_return", 1).integer().to_nat_int_t();
-        switch (nat_rust_block_jump(*payload, redo_point, return_point)) {
-        case BlockJump::Redo:
-            FiberObject::current()->set_redo_flag();
-            *payload = NIL_VALUE;
-            return Rust::Status::Ok;
-        case BlockJump::Return:
-            *payload = nat_llvm_pack(reinterpret_cast<ExceptionObject *>(*payload)->ivar_get(env, "@exit_value"_s));
-            return Rust::Status::Ok;
-        case BlockJump::Propagate:
-            break;
-        }
-        return status;
-    },
-        native_exception, payload);
-}
-
-static Value llvm_checked_callback(Env *env, Value self, Args &&args, Block *block) {
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = llvm_checked_block_callback(env, self, std::move(args), block, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-static Block *llvm_block(Env *env, Value self, LlvmCheckedFn fn, int arity, bool capture, int64_t return_point, bool has_return = false, int64_t redo_point = 0, const ParamDescriptor *parameters = nullptr) {
-    auto closure = Env::create(capture ? Env::create(*env) : nullptr);
-    if (capture)
-        env->share_match_scope(closure);
-    // This environment holds adapter state, not an additional Ruby block.
-    closure->set_code_location_transparent();
-    closure->set_lexical_scope(env->lexical_scope());
-    closure->set_file(env->file());
-    closure->set_line(env->line());
-    closure->build_vars(3);
-    closure->var_set("llvm_callback", 0, true, Value::integer(reinterpret_cast<intptr_t>(fn)));
-    closure->var_set("llvm_return", 1, true, Value::integer(return_point));
-    closure->var_set("llvm_redo", 2, true, Value::integer(redo_point));
-    return Block::create(*closure, self, llvm_checked_callback, arity, has_return, Block::BlockType::Proc, parameters, llvm_checked_block_callback);
-}
-
-extern "C" Rust::Status nat_llvm_autoload_checked(Env *env, uint64_t self, const char *name, const char *path, LlvmCheckedFn fn, uint64_t *payload) {
-    return Rust::capture_ruby_exit([&] {
-        auto receiver = nat_llvm_unpack(self);
-        auto *global = GlobalEnv::the();
-        if (receiver == global->main_obj())
-            receiver = global->Object();
-        else if (!receiver.is_module())
-            env->raise("TypeError", "{} is not a class/module", receiver.inspected(env));
-
-        auto *loader = llvm_block(env, nat_llvm_unpack(self), fn, 0, false, 0);
-        std::exception_ptr native_exception;
-        auto status = receiver.as_module()->register_autoload_checked(env, SymbolObject::intern(name), loader, StringObject::create(path), &native_exception, payload);
-        if (status == Rust::Status::NativeException)
-            std::rethrow_exception(native_exception);
-        return status;
-    },
-        payload);
-}
-
-extern "C" uint64_t nat_llvm_block_checked(Env *env, uint64_t self, LlvmCheckedFn fn, int arity, int64_t return_point, int has_return, int64_t redo_point, const ParamDescriptor *parameters, const char *file, uint64_t line) {
-    auto result = llvm_block(env, nat_llvm_unpack(self), fn, arity, true, return_point, has_return, redo_point, parameters);
-    result->env()->set_file(file);
-    result->env()->set_line(line);
-    return nat_llvm_pack(proc_from_block_maybe(result));
-}
-
-static Rust::Status llvm_install_method(Env *env, uint64_t target, const char *name, LlvmCheckedFn fn, int arity, const char *file, uint64_t line, int64_t return_point, const ParamDescriptor *parameters, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        env->set_file(file);
-        env->set_line(line);
-        auto self = nat_llvm_unpack(target);
-        auto block = llvm_block(env, self, fn, arity, false, return_point, false, 0, parameters);
-        return Object::define_block_method_checked(env, self, SymbolObject::intern(name), block, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_llvm_install_method_checked(Env *env, uint64_t target, const char *name, LlvmCheckedFn fn, int arity, const char *file, uint64_t line, int64_t return_point, const ParamDescriptor *parameters, uint64_t *payload) {
-    std::exception_ptr native_exception;
-    auto status = llvm_install_method(env, target, name, fn, arity, file, line, return_point, parameters, &native_exception, payload);
-    if (status == Rust::Status::NativeException)
-        std::rethrow_exception(native_exception);
-    return status;
-}
-
 extern "C" Rust::Status nat_rust_project_block_args(Env *, size_t, size_t, ssize_t, ssize_t, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_new_range(Env *, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
@@ -309,10 +207,6 @@ extern "C" Rust::Status nat_llvm_loop_step_checked(Env *env, uint64_t self, Args
     if (*branch == LoopBranch::Break)
         *payload = nat_llvm_pack(reinterpret_cast<ExceptionObject *>(*payload)->ivar_get(env, "@exit_value"_s));
     return Rust::Status::Ok;
-}
-
-extern "C" void nat_llvm_redo() {
-    FiberObject::current()->set_redo_flag();
 }
 
 using LlvmEntryFn = Rust::Status (*)(Env *, uint64_t, uint64_t *);

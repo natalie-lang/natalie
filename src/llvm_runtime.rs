@@ -1609,3 +1609,184 @@ unsafe extern "C" fn nat_rust_rescue_case_equal(env: *mut c_void, pattern: Value
     })();
     unsafe { write_value_outcome(outcome, payload) }
 }
+
+// Blocks and methods compiled from Ruby. A compiled body is an LLVM function
+// with this signature; its block's closure keeps the function's address and
+// the jump targets in three local slots.
+
+type LlvmCheckedFn = unsafe extern "C" fn(*mut c_void, Value, *mut c_void, *mut c_void, *mut u64) -> Status;
+
+const CALLBACK_SLOT: usize = 0;
+const RETURN_SLOT: usize = 1;
+const REDO_SLOT: usize = 2;
+
+// Runs a compiled block body. A `redo` or a `return` that targets this
+// block finishes here; other exits propagate.
+unsafe extern "C" fn llvm_block_callback(
+    env: *mut c_void, receiver: Value, args: *mut c_void, block: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let closure = unsafe { crate::env::env_outer(env) };
+    let slot = |index: usize| unsafe { crate::env::env_variable(closure, index) }.to_bits() as i64 >> 1;
+    let function: LlvmCheckedFn = unsafe { core::mem::transmute(slot(CALLBACK_SLOT) as usize) };
+    let status = unsafe { function(env, receiver, args, block, payload) };
+    if !matches!(status, Status::RubyException) {
+        return status;
+    }
+    match unsafe { crate::block::nat_rust_block_jump(payload.read(), slot(REDO_SLOT), slot(RETURN_SLOT)) } {
+        crate::block::BlockJump::Redo => {
+            crate::fiber_object::set_redo_flag();
+            unsafe { payload.write(Value::NIL.to_bits()) };
+            Status::Ok
+        }
+        crate::block::BlockJump::Return => unsafe { crate::method::nat_rust_method_exit_value(env, payload.read(), native_exception, payload) },
+        crate::block::BlockJump::Propagate => status,
+    }
+}
+
+/// A Block running `function`. With `capture`, it closes over a copy of
+/// `env` (sharing its locals); a method body captures nothing.
+#[allow(clippy::too_many_arguments)]
+unsafe fn llvm_block(
+    env: *mut c_void, receiver: Value, function: LlvmCheckedFn, arity: core::ffi::c_int, capture: bool, return_point: i64,
+    has_return: bool, redo_point: i64, parameters: *const c_void,
+) -> *mut c_void {
+    let _lock = crate::gc::GcLock::new();
+    let outer = if capture { unsafe { crate::env::nat_rust_copy_env(env) } } else { null_mut() };
+    let closure = crate::env::nat_rust_allocate_env(outer);
+    unsafe {
+        if capture {
+            crate::env::nat_rust_share_match_scope(closure, env);
+        }
+        crate::env::set_env_transparent(closure);
+        crate::env::set_env_lexical_scope(closure, crate::env::env_lexical_scope(env));
+        let (file, line) = crate::env::env_location(env);
+        crate::env::set_location(closure, file, line);
+        (*crate::env::nat_rust_env_references(closure).cast_mut()).vars = crate::env::nat_rust_allocate_local_variables(3);
+        crate::env::set_env_variable(closure, CALLBACK_SLOT, Value::from_fixnum(function as usize as i64));
+        crate::env::set_env_variable(closure, RETURN_SLOT, Value::from_fixnum(return_point));
+        crate::env::set_env_variable(closure, REDO_SLOT, Value::from_fixnum(redo_point));
+    }
+    let captured = unsafe { crate::env::nat_rust_copy_env(closure) };
+    unsafe { crate::env::nat_rust_share_match_scope(captured, closure) };
+    unsafe { crate::block::checked_block(receiver, captured, llvm_block_callback, arity, has_return, parameters) }
+}
+
+/// A block literal as a Proc.
+///
+/// # Safety
+///
+/// `function` is a compiled block body, `parameters` null or static
+/// descriptors, and `file` NUL-terminated.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_block_checked(
+    env: *mut c_void, receiver: Value, function: LlvmCheckedFn, arity: core::ffi::c_int, return_point: i64, has_return: core::ffi::c_int,
+    redo_point: i64, parameters: *const c_void, file: *const c_char, line: u64,
+) -> u64 {
+    let block = unsafe { llvm_block(env, receiver, function, arity, true, return_point, has_return != 0, redo_point, parameters) };
+    unsafe { crate::env::set_location(crate::block::block_env(block), file, line as usize) };
+    value_or_abort(crate::proc_object::new_proc(block, 0, null_mut()))
+}
+
+/// `def name`: defines the compiled method body where `def` puts it (the
+/// class body's module, a singleton under instance_eval, Object at the top
+/// level, or the receiver's class).
+///
+/// # Safety
+///
+/// `function` is a compiled method body, the strings are NUL-terminated,
+/// `parameters` is null or static descriptors, and `payload` is writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_install_method_checked(
+    env: *mut c_void, target: Value, name: *const c_char, function: LlvmCheckedFn, arity: core::ffi::c_int, file: *const c_char, line: u64,
+    return_point: i64, parameters: *const c_void, payload: *mut u64,
+) -> Status {
+    use crate::object::MethodDefinitionTarget;
+    unsafe { crate::env::set_location(env, file, line as usize) };
+    checked_status(|ne| {
+        let name = match unsafe { intern_c_name(name, ne) } {
+            Ok(name) => name,
+            Err(exit) => return unsafe { write_value_outcome(Err(exit), payload) },
+        };
+        let block = unsafe { llvm_block(env, target, function, arity, false, return_point, false, 0, parameters) };
+        let global = unsafe { &*crate::global_env::global_env_data() };
+        let instance_eval = !unsafe { crate::fiber_object::instance_eval_slot().read() }.is_null();
+        let top_level = target.to_bits() == global.main_obj as u64;
+        let class = Value::from_bits(unsafe { crate::object::nat_rust_value_class(target) } as u64);
+        let name_cell = name.to_bits() as *mut c_void;
+        match crate::object::nat_rust_method_definition_target(crate::module_object::is_module(target), instance_eval, top_level) {
+            MethodDefinitionTarget::Module => unsafe { crate::module_object::nat_rust_define_block_body(env, target, name_cell, block, ne, payload) },
+            MethodDefinitionTarget::Class => unsafe { crate::module_object::nat_rust_define_block_body(env, class, name_cell, block, ne, payload) },
+            MethodDefinitionTarget::Singleton => {
+                let outcome = (|| {
+                    let mut detail = 0;
+                    let status = unsafe { crate::object::nat_rust_singleton_class(env, target, ne, &mut detail) };
+                    let singleton = read_value_outcome(status, detail)?;
+                    if unsafe { crate::object::nat_rust_value_is_frozen(singleton) } {
+                        return crate::errors::raise(env, c"FrozenError", &[crate::errors::Part::Text(b"can't modify frozen object: "), crate::errors::Part::Display(target)], ne);
+                    }
+                    Ok(singleton)
+                })();
+                match outcome {
+                    Ok(singleton) => unsafe { crate::module_object::nat_rust_define_block_body(env, singleton, name_cell, block, ne, payload) },
+                    Err(exit) => unsafe { write_value_outcome(Err(exit), payload) },
+                }
+            }
+            MethodDefinitionTarget::TopLevel => {
+                let status = unsafe { crate::module_object::nat_rust_define_block_body(env, class, name_cell, block, ne, payload) };
+                if !matches!(status, Status::Ok) {
+                    return status;
+                }
+                let visibility = global.top_level_method_visibility as u32;
+                unsafe { crate::module_object::nat_rust_update_named_method_visibility(env, class, name_cell, visibility, ne, payload) }
+            }
+        }
+    })
+}
+
+/// A static `autoload :Name, "path"` whose file the compiler built in.
+///
+/// # Safety
+///
+/// `function` is the compiled file body, the strings are NUL-terminated,
+/// and `payload` is writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_autoload_checked(
+    env: *mut c_void, receiver: Value, name: *const c_char, path: *const c_char, function: LlvmCheckedFn, payload: *mut u64,
+) -> Status {
+    extern "C" {
+        fn strlen(text: *const c_char) -> usize;
+    }
+    checked_status(|ne| {
+        let prepared = (|| {
+            let global = unsafe { &*crate::global_env::global_env_data() };
+            let owner = if receiver.to_bits() == global.main_obj as u64 {
+                Value::from_bits(global.classes[9] as u64)
+            } else if crate::module_object::is_module(receiver) {
+                receiver
+            } else {
+                return crate::errors::raise(env, c"TypeError", &[crate::errors::Part::Inspect(receiver), crate::errors::Part::Text(b" is not a class/module")], ne);
+            };
+            let name = unsafe { intern_c_name(name, ne) }?;
+            let path = crate::string_object::string_from_bytes(path.cast(), unsafe { strlen(path) }, crate::string_object::utf8_encoding(), ne)?;
+            Ok((owner, name, path))
+        })();
+        let (owner, name, path) = match prepared {
+            Ok(parts) => parts,
+            Err(exit) => return unsafe { write_value_outcome(Err(exit), payload) },
+        };
+        let loader = unsafe { llvm_block(env, receiver, function, 0, false, 0, false, 0, core::ptr::null()) };
+        let _lock = crate::gc::GcLock::new();
+        let table = crate::module_object::constants_slot(owner.to_bits() as *mut c_void).cast();
+        unsafe {
+            crate::constant::nat_rust_register_autoload(
+                env, owner, table, name.to_bits() as *mut c_void, loader, path.to_bits() as *mut c_void, 0, ne, payload,
+            )
+        }
+    })
+}
+
+/// `redo` in a block body.
+#[no_mangle]
+extern "C" fn nat_llvm_redo() {
+    crate::fiber_object::set_redo_flag();
+}

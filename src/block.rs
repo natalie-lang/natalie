@@ -99,7 +99,6 @@ type BlockCallback =
     unsafe extern "C" fn(*mut c_void, Value, *mut c_void, *mut u64) -> Status;
 
 extern "C" {
-    fn nat_rust_take_block_redo(fiber: *mut c_void) -> bool;
 }
 
 /// # Safety
@@ -172,7 +171,7 @@ pub(crate) unsafe extern "C" fn nat_rust_run_block(
             unsafe { (*references).receiver }
         };
         let status = unsafe { call(invocation, invocation_receiver, native_exception, payload) };
-        if !matches!(status, Status::Ok) || !unsafe { nat_rust_take_block_redo(fiber) } {
+        if !matches!(status, Status::Ok) || !crate::fiber_object::nat_rust_take_block_redo(fiber) {
             return status;
         }
     }
@@ -201,6 +200,34 @@ unsafe extern "C" fn run_native_block_body(
 
 /// A Proc-style block, such as an Enumerator size callback, whose body is
 /// a Rust function.
+/// A Proc-style block run by `function` (a CheckedMethodFn) in `env`.
+///
+/// # Safety
+///
+/// `env` is a live Env cell and `parameters` null or static descriptors.
+pub(crate) unsafe fn checked_block(
+    receiver: Value, env: *mut c_void, function: crate::method::CheckedMethodFn, arity: core::ffi::c_int, has_return: bool,
+    parameters: *const c_void,
+) -> *mut c_void {
+    let _lock = crate::gc::GcLock::new();
+    let block = unsafe { nat_rust_allocate_block() };
+    let block_data = block_data(block);
+    unsafe {
+        (*block_data).checked_function = function as *const c_void;
+        (*block_data).arity = arity;
+        (*block_data).has_return = has_return;
+        (*block_data).parameters = parameters;
+        nat_rust_init_block_references(block_data.cast(), receiver);
+        (*block_data.cast::<BlockReferences>()).env = env;
+    }
+    block
+}
+
+/// The environment a block captured.
+pub(crate) unsafe fn block_env(block: *const c_void) -> *mut c_void {
+    unsafe { (*block_data(block).cast::<BlockReferences>()).env }
+}
+
 pub(crate) fn native_block(receiver: Value, body: NativeBlockBody, data: Value, arity: core::ffi::c_int) -> *mut c_void {
     let _lock = crate::gc::GcLock::new();
     let closure = crate::env::nat_rust_allocate_env(core::ptr::null_mut());

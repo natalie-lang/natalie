@@ -90,6 +90,17 @@ fn env_data(env: *const c_void) -> *mut EnvData {
     env.cast::<u8>().wrapping_add(ENV_DATA_OFFSET).cast_mut().cast()
 }
 
+/// Sets the lexical scope constants and `def` resolve in.
+pub(crate) unsafe fn set_env_lexical_scope(env: *mut c_void, scope: *mut c_void) {
+    unsafe { (*nat_rust_env_references(env).cast_mut()).lexical_scope = scope };
+}
+
+/// Hides the environment from backtraces and `__method__`: it holds adapter
+/// state rather than a Ruby frame.
+pub(crate) unsafe fn set_env_transparent(env: *mut c_void) {
+    unsafe { (*env_data(env)).transparent = true };
+}
+
 /// The method the environment's frame runs, or null outside a method.
 pub(crate) unsafe fn env_method(env: *mut c_void) -> *const c_void {
     unsafe { (*nat_rust_env_references(env)).method }
