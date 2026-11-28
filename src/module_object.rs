@@ -345,33 +345,10 @@ pub(crate) enum LexicalClassVariableOperation {
 }
 
 extern "C" {
-    fn nat_rust_install_attribute(
-        env: *mut c_void, module: Value, name: *mut c_void, writer: bool,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn abort() -> !;
     fn malloc(size: usize) -> *mut c_void;
     fn free(address: *mut c_void);
     fn memcpy(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
-    fn nat_rust_insert_mixin_node(
-        receiver: *mut c_void,
-        after: *mut c_void,
-        wrapped: *mut c_void,
-        origin: bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_method_args_array(
-        args: *const c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_module_eval_no_block(
-        env: *mut c_void,
-        eval: bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
 }
 
 unsafe fn splice_module_chain(
@@ -406,17 +383,25 @@ unsafe fn splice_module_chain(
         }
 
         if existing.is_null() || existing == stop_at {
-            let mut result = 0;
-            let status = unsafe {
-                nat_rust_insert_mixin_node(receiver, insertion, node.owner, false, native_exception, &mut result)
-            };
-            insertion = read_outcome(status, result)? as *mut c_void;
+            insertion = insert_mixin_node(receiver, insertion, node.owner, false, native_exception)?;
         } else if insertion_seen && !real_class_seen {
             // Keep later insertions in source order after the existing proxy.
             insertion = existing;
         }
     }
     Ok(())
+}
+
+// Links a proxy for `wrapped` into `receiver`'s ancestors right after
+// `after`; with `origin`, the proxy is `receiver`'s prepend origin.
+fn insert_mixin_node(receiver: *mut c_void, after: *mut c_void, wrapped: *mut c_void, origin: bool, native_exception: *mut c_void) -> RubyResult<*mut c_void> {
+    let next = unsafe { (*ancestry_of(after)).next };
+    let includer = if origin { ptr::null_mut() } else { receiver };
+    let iclass = crate::class_object::create_iclass(wrapped, next, includer, native_exception)?;
+    unsafe {
+        nat_rust_register_mixin_proxy(ancestry_of(receiver).cast_mut(), ancestry_of(after).cast_mut(), ancestry_of(wrapped).cast_mut(), iclass, origin)
+    };
+    Ok(iclass)
 }
 
 /// # Safety
@@ -437,11 +422,7 @@ pub(crate) unsafe extern "C" fn nat_rust_splice_mixin(
         let mut origin = unsafe { (*ancestry).origin };
         if prepend && origin.is_null() {
             // The origin proxy keeps the receiver's own methods after prepends.
-            let mut result = 0;
-            let status = unsafe {
-                nat_rust_insert_mixin_node(receiver, receiver, receiver, true, native_exception, &mut result)
-            };
-            origin = read_outcome(status, result)? as *mut c_void;
+            origin = insert_mixin_node(receiver, receiver, receiver, true, native_exception)?;
         }
         let insertion = if prepend || origin.is_null() { receiver } else { origin };
         let stop_at = if prepend { origin } else { ptr::null_mut() };
@@ -587,8 +568,7 @@ pub(crate) unsafe extern "C" fn nat_rust_module_set_method_visibility(
         if class_method {
             Ok(receiver)
         } else {
-            let status = unsafe { nat_rust_method_args_array(args, native_exception, &mut result) };
-            read_value_outcome(status, result)
+            crate::args::args_to_array(args, true, native_exception)
         }
     })();
     unsafe { write_value_outcome(outcome, payload) }
@@ -713,8 +693,7 @@ pub(crate) unsafe extern "C" fn nat_rust_define_attributes(
             let status = unsafe { nat_rust_attribute_name(env, argument, native_exception, &mut detail) };
             let name = read_outcome(status, detail)? as *mut c_void;
             for &writer in writers {
-                let status = unsafe { nat_rust_install_attribute(env, module, name, writer, native_exception, &mut detail) };
-                let installed = read_outcome(status, detail)? as *mut c_void;
+                let installed = install_attribute(env, module, name, writer, native_exception)?;
                 let status = unsafe { nat_rust_append_symbol(result.to_bits() as *mut c_void, installed, native_exception, &mut detail) };
                 read_outcome(status, detail)?;
             }
@@ -725,19 +704,43 @@ pub(crate) unsafe extern "C" fn nat_rust_define_attributes(
     unsafe { write_value_outcome(outcome, payload) }
 }
 
-/// # Safety
-///
-/// The caller supplies a live environment, receiver, and captured ivar name.
-/// The argument frame contains one value for writers. Both outcome slots must
-/// be writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_run_attribute(
-    env: *mut c_void, receiver: Value, name: *mut c_void, args: *const c_void,
-    writer: bool, native_exception: *mut c_void, payload: *mut u64,
-) -> Status {
+// The body of an attr reader or writer; the closure holds the ivar name.
+unsafe fn run_attribute(env: *mut c_void, receiver: Value, args: *const c_void, writer: bool, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let name = unsafe { crate::block::closure_value(env, 0) }.to_bits() as *mut c_void;
     let write = writer.then(|| unsafe { nat_rust_argument_value(args, 0) });
     let outcome = unsafe { access_named_ivar(env, receiver, name, write, native_exception) };
     unsafe { write_value_outcome(outcome, payload) }
+}
+
+unsafe extern "C" fn run_attribute_reader(
+    env: *mut c_void, receiver: Value, args: *mut c_void, _block: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { run_attribute(env, receiver, args, false, native_exception, payload) }
+}
+
+unsafe extern "C" fn run_attribute_writer(
+    env: *mut c_void, receiver: Value, args: *mut c_void, _block: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { run_attribute(env, receiver, args, true, native_exception, payload) }
+}
+
+// Defines the reader `name` (or with `writer`, `name=`) for `@name`, and
+// returns the method's name.
+fn install_attribute(env: *mut c_void, module: Value, name: *mut c_void, writer: bool, native_exception: *mut c_void) -> RubyResult<*mut c_void> {
+    use crate::errors::Part;
+    let symbol = Value::from_bits(name as u64);
+    let to_symbol = |parts: &[Part]| -> RubyResult<Value> {
+        let text = crate::errors::message(env, parts, native_exception)?;
+        crate::send_with_arguments(env, text, c"to_sym", &[], native_exception)
+    };
+    let method_name = if writer { to_symbol(&[Part::Display(symbol), Part::Text(b"=")])? } else { symbol };
+    let ivar = to_symbol(&[Part::Text(b"@"), Part::Display(symbol)])?;
+    let closure = crate::block::closure_env(&[ivar]);
+    let (body, arity): (crate::method::CheckedMethodFn, c_int) = if writer { (run_attribute_writer, 1) } else { (run_attribute_reader, 0) };
+    let block = unsafe { crate::block::checked_block(module, closure, body, arity, false, ptr::null()) };
+    let mut detail = 0;
+    let status = unsafe { nat_rust_define_block_body(env, module, method_name.to_bits() as *mut c_void, block, native_exception, &mut detail) };
+    read_outcome(status, detail).map(|name| name as *mut c_void)
 }
 
 pub(crate) unsafe fn define_copied_method(
@@ -1018,8 +1021,7 @@ pub(crate) unsafe extern "C" fn nat_rust_module_function(
         if count == 1 {
             Ok(unsafe { nat_rust_argument_value(args, 0) })
         } else {
-            let status = unsafe { nat_rust_method_args_array(args, native_exception, &mut result) };
-            read_value_outcome(status, result)
+            crate::args::args_to_array(args, true, native_exception)
         }
     })();
     unsafe { write_value_outcome(outcome, payload) }
@@ -1058,7 +1060,10 @@ pub(crate) unsafe extern "C" fn nat_rust_module_evaluate(
 ) -> Status {
     let eval = args.is_null();
     if block.is_null() {
-        return unsafe { nat_rust_module_eval_no_block(env, eval, native_exception, payload) };
+        let message: &[u8] = if eval { b"Natalie only supports module_eval with a block" } else { b"no block given" };
+        let class = if eval { c"ArgumentError" } else { c"LocalJumpError" };
+        let outcome = crate::errors::raise(env, class, &[crate::errors::Part::Text(message)], native_exception);
+        return unsafe { write_value_outcome(outcome, payload) };
     }
 
     let slot = unsafe { crate::fiber_object::module_eval_slot() };

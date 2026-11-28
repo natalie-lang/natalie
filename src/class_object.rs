@@ -478,9 +478,30 @@ fn class_data_mut(class: Value) -> *mut ClassData {
 
 /// A new class cell of class `metaclass`, not yet a subclass of anything.
 pub(crate) fn create_class(metaclass: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
-    let class = crate::module_object::allocate_module_cell(metaclass, crate::object::CLASS, CLASS_SIZE, native_exception)?;
+    create_class_cell(metaclass, CLASS_SIZE, native_exception)
+}
+
+fn create_class_cell(metaclass: *mut c_void, size: usize, native_exception: *mut c_void) -> RubyResult<Value> {
+    let class = crate::module_object::allocate_module_cell(metaclass, crate::object::CLASS, size, native_exception)?;
     unsafe { nat_rust_init_class_data(class_data_mut(class), crate::object::OBJECT) };
     Ok(class)
+}
+
+/// A proxy class (iclass) that puts `wrapped`'s methods in an ancestor chain
+/// before `superclass`. `includer` is null for a prepend origin.
+pub(crate) fn create_iclass(wrapped: *mut c_void, superclass: *mut c_void, includer: *mut c_void, native_exception: *mut c_void) -> RubyResult<*mut c_void> {
+    const ICLASS_SIZE: usize = CLASS_SIZE + 2 * core::mem::size_of::<*mut c_void>();
+    let _lock = crate::gc::GcLock::new();
+    // Startup creates iclasses before Class exists.
+    let metaclass = unsafe { (*crate::global_env::global_env_data()).classes[3] };
+    let iclass = create_class_cell(metaclass, ICLASS_SIZE, native_exception)?;
+    let cell = iclass.to_bits() as *mut c_void;
+    unsafe {
+        (*class_data_mut(iclass)).iclass = true;
+        crate::iclass_object::nat_rust_init_iclass(cell.cast::<u8>().wrapping_add(CLASS_SIZE).cast(), wrapped, includer);
+    }
+    crate::module_object::set_chain_super(cell, superclass);
+    Ok(cell)
 }
 
 /// Finishes one of the classes startup wires by hand (Class, BasicObject):

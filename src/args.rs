@@ -738,6 +738,26 @@ pub(crate) unsafe fn take_argument(cursor: &mut ArgsCursor, from_front: bool, in
     }
 }
 
+/// The arguments of a frame as a new Array, with the keyword hash when
+/// `keywords`.
+///
+/// # Safety
+///
+/// `args` is a live argument frame.
+pub(crate) unsafe fn args_to_array(args: *const c_void, keywords: bool, native_exception: *mut c_void) -> RubyResult<Value> {
+    let cursor = unsafe { &*args.cast::<ArgsCursor>() };
+    let size = cursor.size(keywords);
+    let (handle, array) = crate::array_object::ArrayHandle::create(size, native_exception)?;
+    let _lock = crate::gc::GcLock::new();
+    let stack = unsafe { &*nat_rust_current_arg_stack() };
+    let mut index = 0;
+    while index < size {
+        unsafe { handle.push_locked(stack.get(cursor.start().wrapping_add(index)).unwrap_or(Value::NIL)) };
+        index = index.wrapping_add(1);
+    }
+    Ok(array)
+}
+
 /// Shifts the first argument off a C++ Args, keyword hash included.
 ///
 /// # Safety

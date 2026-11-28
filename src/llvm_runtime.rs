@@ -467,20 +467,7 @@ unsafe extern "C" fn nat_llvm_arg(args: *const crate::args::NativeArgs, index: u
 /// `args` is the current frame's arguments.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_args_array(args: *const crate::args::NativeArgs, keywords: core::ffi::c_int) -> u64 {
-    let cursor = unsafe { &(*args).cursor };
-    let outcome = (|| {
-        let size = cursor.size(keywords != 0);
-        let (handle, array) = crate::array_object::ArrayHandle::create(size, null_mut())?;
-        let _lock = crate::gc::GcLock::new();
-        let stack = arg_stack();
-        let mut index = 0;
-        while index < size {
-            unsafe { handle.push_locked(stack.get(cursor.start().wrapping_add(index)).unwrap_or(Value::NIL)) };
-            index = index.wrapping_add(1);
-        }
-        Ok(array)
-    })();
-    value_or_abort(outcome)
+    value_or_abort(unsafe { crate::args::args_to_array(args.cast(), keywords != 0, null_mut()) })
 }
 
 /// # Safety

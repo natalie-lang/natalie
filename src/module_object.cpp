@@ -24,7 +24,6 @@ extern "C" void nat_rust_init_module_ancestry(void *, ClassObject *) noexcept;
 extern "C" ClassObject *nat_rust_module_chain_next(const void *) noexcept;
 extern "C" void nat_rust_set_module_chain_next(void *, ClassObject *) noexcept;
 extern "C" ClassObject *nat_rust_module_origin(const void *) noexcept;
-extern "C" void nat_rust_register_mixin_proxy(void *receiver, void *after, void *wrapped, IClassObject *, bool origin) noexcept;
 
 extern "C" Rust::Status nat_rust_allocate_zeroed_object(uint64_t, int, size_t, std::exception_ptr *, uint64_t *) noexcept;
 
@@ -90,15 +89,6 @@ void ModuleObject::set_chain_super(ClassObject *next) {
 }
 
 // Keep this layout in sync with MixinNode in src/module_object.rs.
-extern "C" Rust::Status nat_rust_insert_mixin_node(ModuleObject *receiver, ModuleObject *after, ModuleObject *wrapped, bool origin, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto *iclass = IClassObject::create(wrapped, after->chain_super(), origin ? nullptr : receiver);
-        nat_rust_register_mixin_proxy(receiver->module_data()->ancestry, after->module_data()->ancestry, wrapped->module_data()->ancestry, iclass, origin);
-        return reinterpret_cast<uintptr_t>(iclass);
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_splice_mixin(ModuleObject *, ModuleObject *, bool prepend, std::exception_ptr *, uint64_t *) noexcept;
 
 static void splice_mixin(ModuleObject *receiver, ModuleObject *source, bool prepend) {
@@ -389,31 +379,6 @@ bool ModuleObject::is_iclass() const {
     return type() == Type::Class && static_cast<const ClassObject *>(this)->is_iclass_node();
 }
 
-extern "C" Rust::Status nat_rust_run_attribute(Env *, uint64_t, SymbolObject *, const Args *, bool, std::exception_ptr *, uint64_t *) noexcept;
-
-template <bool Writer>
-static Rust::Status run_attribute_checked(Env *env, Value self, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        auto *name = env->outer()->var_get("name", 0).as_symbol();
-        return nat_rust_run_attribute(env, nat_llvm_pack(self), name, &args, Writer, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_install_attribute(Env *env, uint64_t receiver, SymbolObject *name, bool writer, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto *module = nat_llvm_unpack(receiver).as_module();
-        auto *method_name = writer ? SymbolObject::intern(String::format("{}=", name->string())) : name;
-        auto *ivar_name = SymbolObject::intern(String::format("@{}", name->string()));
-        OwnedPtr<Env> block_env { Env::create() };
-        block_env->var_set("name", 0, true, ivar_name);
-        auto body = writer ? run_attribute_checked<true> : run_attribute_checked<false>;
-        auto *block = Block::create(std::move(block_env), module, nullptr, writer ? 1 : 0, false, Block::BlockType::Proc, nullptr, body);
-        return nat_llvm_pack(module->define_method(env, method_name, block));
-    },
-        native_exception, payload);
-}
-
 // Keep these tags in sync with src/module_object.rs.
 enum class AttributeOperation : uint32_t {
     Attr,
@@ -435,22 +400,9 @@ extern "C" const void *nat_rust_method_object_method(uint64_t) noexcept;
 
 extern "C" Rust::Status nat_rust_module_define_method(Env *, uint64_t receiver, uint64_t name, uint64_t source, bool has_source, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_module_eval_no_block(Env *env, bool eval, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&]() -> Rust::Status {
-        if (eval)
-            env->raise("ArgumentError", "Natalie only supports module_eval with a block");
-        env->raise_local_jump_error(Value::nil(), LocalJumpErrorType::None);
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_module_evaluate(Env *, uint64_t receiver, Args *, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_module_set_method_visibility(Env *, uint64_t, const Args *, size_t, uint32_t, bool class_method, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_method_args_array(const Args *args, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] { return nat_llvm_pack(args->to_array()); }, native_exception, payload);
-}
 
 void ModuleObject::set_method_visibility(Env *env, SymbolObject *name, MethodVisibility visibility) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
