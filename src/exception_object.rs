@@ -107,12 +107,6 @@ pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, 
 }
 
 extern "C" {
-    fn nat_rust_exception_render_backtrace(
-        backtrace: *mut c_void,
-        locations: bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_collect_array_element(array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_rescue_pattern_is_local_jump(
         pattern: Value,
@@ -474,9 +468,7 @@ pub(crate) unsafe extern "C" fn nat_rust_exception_backtrace(
         return Status::Ok;
     }
 
-    let status = unsafe {
-        nat_rust_exception_render_backtrace(backtrace, locations, native_exception, payload)
-    };
+    let status = unsafe { crate::write_value_outcome(crate::backtrace::render(backtrace, locations, native_exception), payload) };
     if matches!(status, Status::Ok) {
         unsafe { *cache = *payload as *mut c_void };
     }

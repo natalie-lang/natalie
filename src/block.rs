@@ -451,11 +451,7 @@ unsafe extern "C" fn call_block_body(context: *mut c_void, receiver: Value, nati
         let function: crate::method::CheckedMethodFn = unsafe { core::mem::transmute(data.checked_function) };
         return unsafe { function(invocation.env, receiver, invocation.args, invocation.passed_block, native_exception, payload) };
     }
-    unsafe {
-        crate::method::nat_rust_call_native_method_fn(
-            data.function, invocation.env, receiver, invocation.args, invocation.passed_block, native_exception, payload,
-        )
-    }
+    crate::method::missing_checked_entry()
 }
 
 /// Runs `block` with a native `Args` frame in a new frame under its

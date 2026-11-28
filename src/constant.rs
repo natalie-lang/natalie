@@ -1265,18 +1265,9 @@ unsafe fn nat_rust_run_autoload_block(env: *mut c_void, block: *mut c_void, nati
     }
 }
 
-// Runs a native autoload function with no arguments.
-unsafe fn nat_rust_call_native_autoload(env: *mut c_void, receiver: Value, function: usize, native_exception: *mut c_void, payload: *mut u64) -> Status {
-    let mut args = crate::args::NativeArgs::empty();
-    let status = unsafe {
-        crate::method::nat_rust_call_native_method_fn(
-            function as *const c_void, env, receiver, core::ptr::addr_of_mut!(args).cast(), null_mut(), native_exception, payload,
-        )
-    };
-    if matches!(status, Status::Ok) {
-        unsafe { payload.write(Value::NIL.to_bits()) };
-    }
-    status
+// Autoloads registered with a native function instead of a block.
+unsafe fn nat_rust_call_native_autoload(_env: *mut c_void, _receiver: Value, _function: usize, _native_exception: *mut c_void, _payload: *mut u64) -> Status {
+    crate::method::missing_checked_entry()
 }
 
 /// The value of constant `name` defined directly in `owner`, or null.

@@ -65,12 +65,7 @@ const _: () = assert!(core::mem::size_of::<EnvLocation>() == 24);
 const _: () = assert!(core::mem::offset_of!(EnvLocation, transparent) == 16);
 
 extern "C" {
-    fn nat_rust_env_prepare_raised_exception(
-        env: *mut c_void,
-        exception: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
+    fn nat_rust_set_thread_current_exception(exception: *mut c_void);
     fn free(address: *mut c_void);
 }
 
@@ -294,7 +289,8 @@ pub(crate) unsafe fn raise_prepared(
 ) -> RubyResult<Value> {
     let mut result = 0;
     let status = unsafe {
-        nat_rust_env_prepare_raised_exception(
+        nat_rust_set_thread_current_exception(exception as *mut c_void);
+        crate::exception_object::nat_rust_prepare_exception(
             env,
             exception as *mut c_void,
             native_exception,

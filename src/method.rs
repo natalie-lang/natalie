@@ -1050,12 +1050,14 @@ pub(crate) unsafe fn method_from_function(
 
 pub(crate) type CheckedMethodFn = unsafe extern "C" fn(*mut c_void, Value, *mut c_void, *mut c_void, *mut c_void, *mut u64) -> Status;
 
-extern "C" {
-    // Calls a C++ method body, capturing anything it throws.
-    pub(crate) fn nat_rust_call_native_method_fn(
-        function: *const c_void, env: *mut c_void, receiver: Value, args: *mut c_void, block: *mut c_void, native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
+/// Every method, block, and autoload has a checked entry; one without is a
+/// corrupt cell.
+pub(crate) fn missing_checked_entry() -> ! {
+    extern "C" {
+        fn abort() -> !;
+    }
+    unsafe { crate::errors::write_stderr(b"[FATAL] a method or block has no entry point\n") };
+    unsafe { abort() }
 }
 
 // Raises ArgumentError for a call whose argument count `parameters` rejects,
@@ -1139,7 +1141,7 @@ pub(crate) unsafe extern "C" fn nat_rust_call_method(
         let function: CheckedMethodFn = unsafe { core::mem::transmute(data.checked_function) };
         unsafe { function(frame.as_env(), receiver, args, block, native_exception, payload) }
     } else {
-        unsafe { nat_rust_call_native_method_fn(data.function, frame.as_env(), receiver, args, block, native_exception, payload) }
+        missing_checked_entry()
     };
     if set_calling_env {
         unsafe { crate::block::set_block_calling_env(block, core::ptr::null_mut()) };

@@ -368,6 +368,20 @@ unsafe fn nat_rust_append_backtrace_item(
 
 const BACKTRACE_KIND: u8 = 1;
 const BACKTRACE_DATA_OFFSET: usize = 8;
+
+/// The frames of a Backtrace cell as an Array of Strings, or of
+/// Thread::Backtrace::Location objects with `locations`.
+pub(crate) fn render(backtrace: *mut c_void, locations: bool, ne: *mut c_void) -> crate::RubyResult<Value> {
+    let data = backtrace.cast::<u8>().wrapping_add(BACKTRACE_DATA_OFFSET).cast::<BacktraceData>();
+    let count = unsafe { nat_rust_backtrace_len(data) };
+    let (_, array) = crate::array_object::ArrayHandle::create(count, ne)?;
+    let mut payload = 0;
+    let status = unsafe { nat_rust_render_backtrace(data, array.to_bits() as *mut c_void, locations, 0, count, ne, &mut payload) };
+    crate::read_outcome(status, payload)?;
+    // The cell must stay reachable while rendering allocates.
+    core::hint::black_box(backtrace);
+    Ok(array)
+}
 // The C++ handle reserves 24 bytes for BacktraceData.
 const BACKTRACE_SIZE: usize = BACKTRACE_DATA_OFFSET + 24;
 
