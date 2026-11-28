@@ -1384,10 +1384,10 @@ fn invoke_initialize_clone(env: *mut c_void, source: Value, copy: Value, freeze:
 /// # Safety
 ///
 /// `object` must be a live object cell and the outcome slots writable.
-pub(crate) unsafe fn trace_object_cell(object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Option<Status> {
+pub(crate) unsafe fn trace_object_cell(object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
     let object_type = unsafe { nat_rust_value_type(Value::from_bits(object as u64)) };
     if object_type == COLLECTED {
-        return Some(Status::Ok);
+        return Status::Ok;
     }
     let outcome = (|| {
         let mut detail = 0;
@@ -1403,7 +1403,7 @@ pub(crate) unsafe fn trace_object_cell(object: *const c_void, visitor: *mut c_vo
         }
         read_outcome(unsafe { nat_rust_trace_object_payload(object, visitor, native_exception, &mut detail) }, detail)
     })();
-    Some(unsafe { crate::write_outcome(outcome, payload) })
+    unsafe { crate::write_outcome(outcome, payload) }
 }
 
 /// Releases an object cell, or returns false for fibers and threads, whose
@@ -1412,10 +1412,10 @@ pub(crate) unsafe fn trace_object_cell(object: *const c_void, visitor: *mut c_vo
 /// # Safety
 ///
 /// `object` must be an object cell being destroyed.
-pub(crate) unsafe fn drop_object_cell(object: *mut c_void) -> bool {
+pub(crate) unsafe fn drop_object_cell(object: *mut c_void) {
     let object_type = unsafe { nat_rust_value_type(Value::from_bits(object as u64)) };
     if object_type == COLLECTED {
-        return true;
+        return;
     }
     unsafe {
         if object_type == FIBER {
@@ -1430,7 +1430,33 @@ pub(crate) unsafe fn drop_object_cell(object: *mut c_void) -> bool {
         }
         nat_rust_dispose_object_data(object_data(object).cast_mut());
     }
-    true
+}
+
+/// The C++-era class name of an object type, for heap dumps.
+pub(crate) fn type_name(object_type: c_int) -> &'static core::ffi::CStr {
+    match object_type {
+        ARRAY => c"ArrayObject",
+        CLASS => c"ClassObject",
+        COMPLEX => c"ComplexObject",
+        ENCODING => c"Encoding",
+        EXCEPTION => c"ExceptionObject",
+        FLOAT => c"Float",
+        HASH => c"HashObject",
+        INTEGER => c"IntegerObject",
+        IO | FILE => c"IoObject",
+        MATCH_DATA => c"MatchDataObject",
+        METHOD => c"MethodObject",
+        MODULE => c"ModuleObject",
+        PROC => c"Proc",
+        RANGE => c"RangeObject",
+        RATIONAL => c"RationalObject",
+        REGEXP => c"RegexpObject",
+        THREAD => c"ThreadObject",
+        TIME => c"TimeObject",
+        UNBOUND_METHOD => c"UnboundMethodObject",
+        COLLECTED => c"Cell",
+        _ => c"Object",
+    }
 }
 
 /// A core class, read from the global environment or Object's constants.

@@ -627,20 +627,6 @@ extern "C" {
     fn memset(address: *mut c_void, value: c_int, size: usize) -> *mut c_void;
     fn realloc(address: *mut c_void, size: usize) -> *mut c_void;
     fn free(address: *mut c_void);
-    fn nat_rust_visit_marked_cell(
-        visitor: *mut c_void,
-        cell: *const c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_destroy_sweep_cell(cell: *mut c_void);
-    fn nat_rust_dump_cell(
-        cell: *mut c_void,
-        only_large: bool,
-        printed: *mut bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
 }
 
 /// # Safety
@@ -697,7 +683,7 @@ unsafe fn drop_block_registry(registry: *mut BlockRegistry) {
         while let Some((slot, cell)) = unsafe { cells.next() } {
             unsafe {
                 occupied.add(slot).write(false);
-                nat_rust_destroy_sweep_cell(cell);
+                nat_rust_drop_rust_cell(cell);
             }
         }
         unsafe { free(block.cast()) };
@@ -764,16 +750,9 @@ unsafe fn dump_registry(
     while !block.is_null() {
         let mut cells = OccupiedCells { block, next: 0 };
         while let Some((_, cell)) = unsafe { cells.next() } {
-            let mut printed = false;
-            let status = unsafe {
-                nat_rust_dump_cell(cell, only_large, &mut printed, native_exception, payload)
-            };
-            if !matches!(status, Status::Ok) {
-                return status;
-            }
-            if printed {
-                unsafe { total.write(total.read().wrapping_add(1)) };
-            }
+            let _ = (only_large, native_exception, payload);
+            unsafe { describe_cell(cell) };
+            unsafe { total.write(total.read().wrapping_add(1)) };
         }
         block = unsafe { (*block).next_registered };
     }
@@ -864,7 +843,7 @@ unsafe fn sweep_block(
             // can allocate and consume the block's remaining free slots.
             unsafe {
                 occupied.add(slot).write(false);
-                nat_rust_destroy_sweep_cell(cell);
+                nat_rust_drop_rust_cell(cell);
                 finish_release_slot(slots, cell.cast(), slot);
                 link_free_block(core::ptr::addr_of_mut!((*allocator).free_blocks), slots);
                 (*heap).free_cells = (*heap).free_cells.wrapping_add(1);
@@ -979,6 +958,7 @@ unsafe fn mark_cells(
     payload: *mut u64,
 ) -> Status {
     let mut visitor = Visitor { worklist: stack };
+    let visitor = core::ptr::addr_of_mut!(visitor).cast::<c_void>();
     loop {
         // Finish borrowing the worklist before visiting children, since the
         // callback can grow it.
@@ -986,7 +966,7 @@ unsafe fn mark_cells(
             return Status::Ok;
         };
         let status =
-            unsafe { nat_rust_visit_marked_cell(core::ptr::addr_of_mut!(visitor).cast(), cell, native_exception, payload) };
+            unsafe { trace_cell(cell, visitor, native_exception, payload) };
         if !matches!(status, Status::Ok) {
             return status;
         }
@@ -1383,18 +1363,13 @@ const METHOD_CELL: u8 = 10;
 const THROW_CATCH_CELL: u8 = 11;
 const CELL_DATA_OFFSET: usize = 8;
 
-/// Traces a cell whose layout Rust owns, setting `handled` to false for
-/// kinds C++ still traces.
+/// Marks everything a cell references.
 ///
 /// # Safety
 ///
 /// `cell` must be a live cell and the output slots writable.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_trace_rust_cell(
-    cell: *const c_void, visitor: *mut c_void, handled: *mut bool, native_exception: *mut c_void, payload: *mut u64,
-) -> crate::Status {
+unsafe fn trace_cell(cell: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> crate::Status {
     let data = cell.cast::<u8>().wrapping_add(CELL_DATA_OFFSET);
-    unsafe { handled.write(true) };
     match unsafe { cell.cast::<u8>().read() } {
         BACKTRACE_CELL => crate::Status::Ok,
         BLOCK_CELL => unsafe { crate::block::nat_rust_trace_block_references(data.cast(), visitor, native_exception, payload) },
@@ -1407,28 +1382,17 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_rust_cell(
         LOCAL_VARIABLES_CELL => unsafe { crate::array_storage::nat_rust_trace_array_storage(data.cast(), visitor, native_exception, payload) },
         METHOD_CELL => unsafe { crate::method::trace_method_cell(cell, visitor, native_exception, payload) },
         THROW_CATCH_CELL => unsafe { crate::throw_catch_exception::nat_rust_trace_throw_data(data.cast(), visitor, native_exception, payload) },
-        OBJECT_CELL => match unsafe { crate::object::trace_object_cell(cell, visitor, native_exception, payload) } {
-            Some(status) => status,
-            None => {
-                unsafe { handled.write(false) };
-                crate::Status::Ok
-            }
-        },
-        _ => {
-            unsafe { handled.write(false) };
-            crate::Status::Ok
-        }
+        OBJECT_CELL => unsafe { crate::object::trace_object_cell(cell, visitor, native_exception, payload) },
+        _ => crate::Status::Ok,
     }
 }
 
-/// Releases a cell whose layout Rust owns. Returns false for kinds C++ still
-/// destroys.
+/// Releases what a cell owns, before its slot is freed.
 ///
 /// # Safety
 ///
 /// `cell` must be a cell that is being destroyed.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_drop_rust_cell(cell: *mut c_void) -> bool {
+unsafe fn nat_rust_drop_rust_cell(cell: *mut c_void) {
     let data = cell.cast::<u8>().wrapping_add(CELL_DATA_OFFSET);
     match unsafe { cell.cast::<u8>().read() } {
         BACKTRACE_CELL => unsafe { crate::backtrace::nat_rust_drop_backtrace(data.cast()) },
@@ -1440,8 +1404,46 @@ pub(crate) unsafe extern "C" fn nat_rust_drop_rust_cell(cell: *mut c_void) -> bo
         LOCAL_VARIABLES_CELL => unsafe { crate::array_storage::nat_rust_array_storage_drop(data.cast()) },
         METHOD_CELL => unsafe { crate::method::drop_method_cell(cell) },
         THROW_CATCH_CELL => unsafe { crate::throw_catch_exception::nat_rust_drop_throw_data(data.cast()) },
-        OBJECT_CELL => return unsafe { crate::object::drop_object_cell(cell) },
-        _ => return false,
+        OBJECT_CELL => unsafe { crate::object::drop_object_cell(cell) },
+        _ => {}
     }
-    true
+}
+
+// Prints one line describing a cell to stderr, for heap dumps.
+unsafe fn describe_cell(cell: *mut c_void) {
+    extern "C" {
+        fn dprintf(fd: c_int, format: *const core::ffi::c_char, ...) -> c_int;
+    }
+    let name: &core::ffi::CStr = match unsafe { cell.cast::<u8>().read() } {
+        BACKTRACE_CELL => c"Backtrace",
+        BLOCK_CELL => c"Block",
+        CONSTANT_CELL => c"Constant",
+        ENV_CELL => c"Env",
+        GLOBAL_ENV_CELL => c"GlobalEnv",
+        GLOBAL_VARIABLE_INFO_CELL => c"GlobalVariableInfo",
+        HASH_KEY_CELL => c"HashKey",
+        LEXICAL_SCOPE_CELL => c"LexicalScope",
+        LOCAL_VARIABLES_CELL => c"LocalVariables",
+        METHOD_CELL => c"Method",
+        THROW_CATCH_CELL => c"ThrowCatchException",
+        _ => {
+            let object = Value::from_bits(cell as u64);
+            match unsafe { crate::object::nat_rust_value_type(object) } {
+                crate::object::STRING => {
+                    let bytes = unsafe { crate::string_object::string_bytes_address(cell) };
+                    let length = unsafe { crate::string_object::string_length_at(cell) };
+                    unsafe { dprintf(2, c"<StringObject %p string=\"%.*s\">\n".as_ptr(), cell, length.min(c_int::MAX as usize) as c_int, bytes) };
+                    return;
+                }
+                crate::object::SYMBOL => {
+                    let mut length = 0;
+                    let bytes = unsafe { crate::symbol_object::nat_rust_symbol_bytes(cell, &mut length) };
+                    unsafe { dprintf(2, c"<SymbolObject %p name=\"%.*s\">\n".as_ptr(), cell, length.min(c_int::MAX as usize) as c_int, bytes) };
+                    return;
+                }
+                object_type => crate::object::type_name(object_type),
+            }
+        }
+    };
+    unsafe { dprintf(2, c"<%s %p>\n".as_ptr(), name.as_ptr(), cell) };
 }

@@ -85,9 +85,4 @@ private:
     [[maybe_unused]] mutable bool m_stack_marked { false };
 };
 
-void cell_visit_children(const Cell *, Cell::Visitor &);
-void cell_destroy(Cell *);
-bool cell_is_large(Cell *);
-TM::String cell_dbg_inspect(const Cell *, int indent = 0);
-
 }

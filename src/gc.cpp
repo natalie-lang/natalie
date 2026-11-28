@@ -37,29 +37,6 @@ void Cell::Visitor::visit(const Cell *cell) {
         throw std::bad_alloc {};
 }
 
-extern "C" Rust::Status nat_rust_visit_marked_cell(Cell::Visitor *visitor, const Cell *cell, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        cell_visit_children(cell, *visitor);
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
-extern "C" void nat_rust_destroy_sweep_cell(Cell *cell) noexcept {
-    cell_destroy(cell);
-}
-
-extern "C" Rust::Status nat_rust_dump_cell(Cell *cell, bool only_large, bool *printed, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        if (!only_large || cell_is_large(cell)) {
-            fprintf(stderr, "%s\n", cell_dbg_inspect(cell).c_str());
-            *printed = true;
-        }
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
 void scan_memory(Cell::Visitor &visitor, void *start, void *end, void *fake_stack) {
     nat_gc_scan_memory(&visitor, start, end, fake_stack);
 }

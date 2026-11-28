@@ -217,10 +217,7 @@ public:
                 format(out, c + 2, rest...);
                 return;
             } else if (*c == '{' && *(c + 1) == 'v' && *(c + 2) == '}') {
-                if constexpr (std::is_same_v<Value, std::remove_const<T>> || std::is_base_of_v<Object, std::remove_pointer_t<std::remove_const_t<T>>>)
-                    out->append(cell_dbg_inspect(first));
-                else
-                    out->append(first);
+                out->append(first);
                 format(out, c + 3, rest...);
                 return;
             } else {
