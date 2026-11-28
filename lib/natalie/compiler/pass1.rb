@@ -1206,7 +1206,9 @@ module Natalie
             parameters: parameters,
           ),
           transform_defn_args(node.parameters, used: true),
-          with_locals(node.locals) { transform_body([node.body], used: true, location: node.location) },
+          with_locals(node.locals) do
+            with_def_parameters(node.parameters) { transform_body([node.body], used: true, location: node.location) }
+          end,
           EndInstruction.new(:define_method),
         ]
 
@@ -1514,10 +1516,66 @@ module Natalie
         end
 
         instructions << PushSelfInstruction.new
-        instructions << SuperInstruction.new(forward_args: true, args_array_on_stack: true, with_block:)
+        if (args = zsuper_arguments(node.location))
+          call_args = transform_call_args(args, with_block: with_block, instructions: instructions)
+          instructions << SuperInstruction.new(
+            args_array_on_stack: call_args.fetch(:args_array_on_stack),
+            with_block: with_block,
+            has_keyword_hash: call_args.fetch(:has_keyword_hash),
+          )
+        else
+          instructions << SuperInstruction.new(forward_args: true, args_array_on_stack: true, with_block:)
+        end
 
         instructions << PopInstruction.new unless used
         instructions
+      end
+
+      def with_def_parameters(parameters)
+        (@def_parameters_stack ||= []) << (parameters || :none)
+        yield
+      ensure
+        @def_parameters_stack.pop
+      end
+
+      # A bare `super` passes the current values of the method's parameters.
+      # Returns the arguments that do that, or nil to forward the original
+      # arguments (outside a method, for destructured parameters, or `...`).
+      def zsuper_arguments(location)
+        parameters = @def_parameters_stack&.last
+        return nil if parameters.nil?
+        return [] if parameters == :none
+
+        read = ->(name) { Prism::LocalVariableReadNode.new(nil, nil, location, 0, name, 0) }
+        args = []
+        parameters.requireds.each do |param|
+          return nil unless param.is_a?(Prism::RequiredParameterNode)
+          args << read.(param.name)
+        end
+        parameters.optionals.each { |param| args << read.(param.name) }
+        if (rest = parameters.rest)
+          return nil unless rest.is_a?(Prism::RestParameterNode)
+          # An anonymous `*` forwards as `super(*)`.
+          args << Prism::SplatNode.new(nil, nil, location, 0, nil, rest.name && read.(rest.name))
+        end
+        parameters.posts.each do |param|
+          return nil unless param.is_a?(Prism::RequiredParameterNode)
+          args << read.(param.name)
+        end
+        keywords =
+          parameters.keywords.map do |param|
+            key = Prism::SymbolNode.new(nil, nil, location, 0, nil, nil, nil, param.name.to_s)
+            Prism::AssocNode.new(nil, nil, location, 0, key, read.(param.name), nil)
+          end
+        case parameters.keyword_rest
+        when Prism::KeywordRestParameterNode
+          name = parameters.keyword_rest.name
+          keywords << Prism::AssocSplatNode.new(nil, nil, location, 0, name && read.(name), nil)
+        when Prism::ForwardingParameterNode
+          return nil
+        end
+        args << Prism::KeywordHashNode.new(nil, nil, location, 0, keywords) if keywords.any?
+        args
       end
 
       def transform_global_variable_and_write_node(node, used:)
