@@ -62,9 +62,6 @@ public:
     ModuleObject *owner() const;
     LexicalScope *lexical_scope() const;
     String original_name() const;
-    Method *original_method() const;
-    void mark_alias();
-    bool is_alias() const;
 
     int arity() const { return data()->arity; }
     const ParamDescriptor *parameters() const { return data()->parameters; }

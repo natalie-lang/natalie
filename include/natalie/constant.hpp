@@ -16,8 +16,6 @@ public:
     SymbolObject *name() const;
     Optional<Value> value() const;
 
-    bool is_deprecated() const;
-
     TM::String dbg_inspect(int indent = 0) const;
 
 private:

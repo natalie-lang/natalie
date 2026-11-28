@@ -61,7 +61,6 @@ public:
     bool is_lambda() const { return data()->type == BlockType::Lambda || data()->type == BlockType::MethodProc; }
     bool is_from_method() const { return data()->type == BlockType::MethodProc; }
 
-    Env *calling_env() const;
     void set_calling_env(Env *env);
     void clear_calling_env() { set_calling_env(nullptr); }
 

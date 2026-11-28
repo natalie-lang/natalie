@@ -97,11 +97,6 @@ Value ModuleObject::prepend(Env *env, Args &&args) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-bool ModuleObject::is_origin_hollow() const {
-    auto *original = origin();
-    return original && original != this;
-}
-
 ClassObject *ModuleObject::chain_super() const {
     return nat_rust_module_chain_next(module_data()->ancestry);
 }
@@ -351,13 +346,6 @@ static_assert(static_cast<uint32_t>(MethodVisibility::Public) == 2);
 
 extern "C" Rust::Status nat_rust_install_method_body(Env *, uint64_t owner, SymbolObject *, Method *, uint32_t visibility, bool initializer, bool module_function, std::exception_ptr *, uint64_t *) noexcept;
 
-void ModuleObject::install_method_body(Env *env, SymbolObject *name, Method *method, MethodVisibility visibility) {
-    std::exception_ptr native_exception;
-    uint64_t payload = NIL_VALUE;
-    auto status = nat_rust_install_method_body(env, nat_llvm_pack(this), name, method, static_cast<uint32_t>(visibility), name == "initialize"_s, definition_defaults().module_function, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-}
-
 extern "C" Rust::Status nat_rust_define_native_method(Env *, uint64_t, SymbolObject *, LexicalScope *, MethodFnPtr, int, int, uint32_t, const ParamDescriptor *, CheckedMethodFnPtr, std::exception_ptr *, uint64_t *) noexcept;
 
 SymbolObject *ModuleObject::define_method(Env *env, SymbolObject *name, LexicalScope *lexical_scope, MethodFnPtr fn, int arity, int break_point, MethodVisibility visibility, const ParamDescriptor *parameters, CheckedMethodFnPtr checked_fn) {
@@ -467,17 +455,6 @@ enum class AncestorRelation : int8_t {
 };
 
 extern "C" AncestorRelation nat_rust_compare_ancestors(ModuleObject *, ModuleObject *) noexcept;
-
-bool ModuleObject::ancestors_includes(Env *, ModuleObject *module) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    return nat_rust_ancestors_include(this, module);
-}
-
-bool ModuleObject::is_subclass_of(ModuleObject *other) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    return other != this && nat_rust_ancestors_include(chain_super(), other);
-}
 
 Optional<String> ModuleObject::name() const {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);

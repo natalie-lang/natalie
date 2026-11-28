@@ -128,8 +128,6 @@ public:
     bool begin_require(Env *, SymbolObject *);
     void cancel_require(Env *, SymbolObject *);
 
-    void set_interned_strings(StringObject **, size_t);
-
     int method_cache_version() const { return data()->method_cache_version; }
     void increment_method_cache_version() { data()->method_cache_version++; }
 

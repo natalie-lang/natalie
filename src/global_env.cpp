@@ -112,9 +112,4 @@ bool GlobalEnv::show_deprecation_warnings(Env *env) {
     return Object()->const_fetch("Warning"_s).send(env, "[]"_s, { "deprecated"_s }).is_truthy();
 }
 
-void GlobalEnv::set_interned_strings(StringObject **interned_strings, size_t count) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    nat_rust_register_literal_strings(interned_strings, count);
-}
-
 }

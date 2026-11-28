@@ -19,10 +19,6 @@ Optional<Value> Constant::value() const {
     return nat_llvm_unpack(bits);
 }
 
-bool Constant::is_deprecated() const {
-    return nat_rust_constant_is_deprecated(m_data);
-}
-
 extern "C" bool nat_rust_update_autoload_registration(Rust::Constants **, SymbolObject *, Constant *, bool restore) noexcept;
 
 extern "C" Rust::Status nat_rust_update_autoload_table(ModuleObject *owner, SymbolObject *name, Constant *constant, bool restore, std::exception_ptr *native_exception, uint64_t *payload) noexcept {

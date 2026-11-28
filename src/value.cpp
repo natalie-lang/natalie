@@ -226,9 +226,7 @@ extern "C" Rust::Status nat_rust_dig_array_lookup(Env *env, uint64_t receiver, u
     return Rust::capture([&] { return nat_llvm_pack(nat_llvm_unpack(receiver).as_array()->ref(env, nat_llvm_unpack(key))); }, native_exception, payload);
 }
 
-bool Value::is_enumerator_arithmetic_sequence() const { return type() == ObjectType::EnumeratorArithmeticSequence; }
 bool Value::is_array() const { return type() == ObjectType::Array; }
-bool Value::is_method() const { return type() == ObjectType::Method; }
 bool Value::is_module() const {
     auto kind = type();
     return kind == ObjectType::Module || kind == ObjectType::Class;
@@ -248,7 +246,6 @@ bool Value::is_regexp() const { return type() == ObjectType::Regexp; }
 bool Value::is_symbol() const { return type() == ObjectType::Symbol; }
 bool Value::is_string() const { return type() == ObjectType::String; }
 bool Value::is_thread() const { return type() == ObjectType::Thread; }
-bool Value::is_unbound_method() const { return type() == ObjectType::UnboundMethod; }
 bool Value::is_truthy() const { return !is_falsey(); }
 bool Value::is_falsey() const { return is_false() || is_nil(); }
 ArrayObject *Value::as_array() const {
@@ -266,11 +263,6 @@ ClassObject *Value::as_class() const {
     return reinterpret_cast<ClassObject *>(m_value);
 }
 
-EncodingObject *Value::as_encoding() const {
-    assert(is_encoding());
-    return reinterpret_cast<EncodingObject *>(m_value);
-}
-
 ExceptionObject *Value::as_exception() const {
     assert(is_exception());
     return reinterpret_cast<ExceptionObject *>(m_value);
@@ -285,21 +277,6 @@ extern "C" const void *nat_rust_range_bounds(uint64_t) noexcept;
 extern "C" uint64_t nat_rust_read_range_begin(const void *) noexcept;
 extern "C" uint64_t nat_rust_read_range_end(const void *) noexcept;
 extern "C" bool nat_rust_read_range_exclusive(const void *) noexcept;
-
-Value Value::range_begin() const {
-    assert(is_range());
-    return nat_llvm_unpack(nat_rust_read_range_begin(nat_rust_range_bounds(nat_llvm_pack(*this))));
-}
-
-Value Value::range_end() const {
-    assert(is_range());
-    return nat_llvm_unpack(nat_rust_read_range_end(nat_rust_range_bounds(nat_llvm_pack(*this))));
-}
-
-bool Value::range_exclude_end() const {
-    assert(is_range());
-    return nat_rust_read_range_exclusive(nat_rust_range_bounds(nat_llvm_pack(*this)));
-}
 
 StringObject *Value::as_string() const {
     assert(is_string());
@@ -320,12 +297,6 @@ ArrayObject *Value::as_array_or_raise(Env *env) const {
     if (!is_array())
         env->raise("TypeError", "{} can't be coerced into Array", klass()->inspect_module());
     return reinterpret_cast<ArrayObject *>(m_value);
-}
-
-ClassObject *Value::as_class_or_raise(Env *env) const {
-    if (!is_class())
-        env->raise("TypeError", "{} can't be coerced into Class", klass()->inspect_module());
-    return reinterpret_cast<ClassObject *>(m_value);
 }
 
 HashObject *Value::as_hash_or_raise(Env *env) const {

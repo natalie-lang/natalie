@@ -73,8 +73,6 @@ public:
 
     static Value initialize(Env *, Value);
 
-    static SymbolObject *to_instance_variable_name(Env *, Value);
-
     ClassObject *singleton_class() const { return m_data.singleton_class; }
     static ClassObject *singleton_class(Env *, Value);
     static Rust::Status singleton_class_checked(Env *, Value, std::exception_ptr *, uint64_t *) noexcept;
@@ -150,8 +148,6 @@ public:
     Value duplicate(Env *) const;
     Value clone(Env *env, Optional<Value> freeze = {});
     static Value clone_obj(Env *env, Value self, Optional<Value> freeze = {});
-
-    void copy_instance_variables(Value);
 
     bool respond_to(Env *env, SymbolObject *name) { return Value(this).respond_to(env, name); }
 

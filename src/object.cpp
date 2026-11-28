@@ -223,20 +223,6 @@ Value Object::allocate(Env *env, Value klass, Args &&args, Block *block) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-SymbolObject *Object::to_instance_variable_name(Env *env, Value name) {
-    SymbolObject *symbol = name.to_symbol(env, Value::Conversion::Strict); // TypeError if not Symbol/String
-
-    if (!symbol->is_ivar_name()) {
-        if (name.is_string()) {
-            env->raise_name_error(name.as_string(), "`{}' is not allowed as an instance variable name", symbol->string());
-        } else {
-            env->raise_name_error(symbol, "`{}' is not allowed as an instance variable name", symbol->string());
-        }
-    }
-
-    return symbol;
-}
-
 void Object::set_singleton_class(ClassObject *klass) {
     klass->set_is_singleton(true);
     klass->set_attached_object(this);
@@ -705,14 +691,6 @@ Value Object::duplicate(Env *env) const {
 }
 
 extern "C" Rust::Status nat_rust_object_clone(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
-
-void Object::copy_instance_variables(const Value other) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    const auto *source = other.is_integer() || other.is_nil() || other.is_true() || other.is_false()
-        ? nullptr
-        : &other.object()->m_data;
-    nat_rust_copy_object_ivars(&m_data, source);
-}
 
 Value method_object_to_proc(Env *, Value);
 

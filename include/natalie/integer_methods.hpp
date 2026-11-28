@@ -27,7 +27,6 @@ public:
         return Value::integer(static_cast<nat_int_t>(number));
     }
 
-    static nat_int_t convert_to_nat_int_t(Env *, Value);
     static int convert_to_int(Env *, Value);
 
     template <class T>
@@ -49,8 +48,6 @@ public:
     static Value to_i(Integer self) { return self; }
     static Value to_f(Integer self);
     static Value sub(Env *, Integer, Value);
-    static Value div(Env *, Integer, Value);
-    static Value mod(Env *, Integer, Value);
     static Value chr(Env *, Integer, Optional<Value> = {});
     static Value numerator(Integer self) { return self; }
     static Value ord(Integer self) { return self; }

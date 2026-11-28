@@ -21,20 +21,8 @@ LexicalScope *Method::lexical_scope() const {
     return nat_rust_method_scope(data()->references);
 }
 
-Method *Method::original_method() const {
-    return nat_rust_method_original(data()->references);
-}
-
 extern "C" void nat_rust_set_method_alias(void *) noexcept;
 extern "C" bool nat_rust_method_references_alias(const void *) noexcept;
-
-void Method::mark_alias() {
-    nat_rust_set_method_alias(data()->references);
-}
-
-bool Method::is_alias() const {
-    return nat_rust_method_references_alias(data()->references);
-}
 
 extern "C" const Method *nat_rust_root_method(const Method *) noexcept;
 

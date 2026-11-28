@@ -118,7 +118,6 @@ public:
 
     // True for a class that has been prepended into and is now a "hollow" wrapper
     // — chain walks should skip it and read from the origin iclass instead.
-    bool is_origin_hollow() const;
 
     ModuleObject *owner() const;
 
@@ -142,9 +141,6 @@ public:
     MethodInfo find_method(Env *, SymbolObject *, ModuleObject ** = nullptr, const Method * = nullptr, bool * = nullptr);
     MethodInfo find_method(Env *, SymbolObject *, const Method *);
     void assert_method_defined(Env *, SymbolObject *, MethodInfo);
-
-    bool ancestors_includes(Env *, ModuleObject *);
-    bool is_subclass_of(ModuleObject *);
 
     String inspect_module() const;
     String backtrace_name() const;
@@ -175,7 +171,6 @@ protected:
 
     Rust::ModuleEvalDefaults &definition_defaults();
     Value change_method_visibility(Env *, Args &, MethodVisibility, bool class_method);
-    void install_method_body(Env *, SymbolObject *, Method *, MethodVisibility);
     friend Rust::Status nat_rust_define_copied_method(Env *, uint64_t, SymbolObject *, Method *, std::exception_ptr *, uint64_t *) noexcept;
     friend Rust::Status nat_rust_mutate_method_under_lock(Env *, uint64_t, SymbolObject *, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
     friend Rust::Status nat_rust_insert_mixin_node(ModuleObject *, ModuleObject *, ModuleObject *, bool, std::exception_ptr *, uint64_t *) noexcept;

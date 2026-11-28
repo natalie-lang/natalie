@@ -124,9 +124,7 @@ public:
     bool is_a(Env *, Value) const;
     bool respond_to(Env *, SymbolObject *, bool include_all = true);
 
-    bool is_enumerator_arithmetic_sequence() const;
     bool is_array() const;
-    bool is_method() const;
     bool is_module() const;
     bool is_class() const;
     bool is_encoding() const;
@@ -140,26 +138,20 @@ public:
     bool is_symbol() const;
     bool is_string() const;
     bool is_thread() const;
-    bool is_unbound_method() const;
 
     bool is_truthy() const;
     bool is_falsey() const;
 
     ArrayObject *as_array() const;
     ClassObject *as_class() const;
-    EncodingObject *as_encoding() const;
     ExceptionObject *as_exception() const;
     HashObject *as_hash() const;
     ModuleObject *as_module() const;
-    Value range_begin() const;
-    Value range_end() const;
-    bool range_exclude_end() const;
     StringObject *as_string() const;
     SymbolObject *as_symbol() const;
     ThreadObject *as_thread() const;
 
     ArrayObject *as_array_or_raise(Env *) const;
-    ClassObject *as_class_or_raise(Env *) const;
     HashObject *as_hash_or_raise(Env *) const;
     StringObject *as_string_or_raise(Env *) const;
 
