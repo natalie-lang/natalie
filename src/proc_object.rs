@@ -295,7 +295,10 @@ crate::rust_method::rust_method!(nat_rust_proc_parameters, |_, proc, _, keywords
     crate::method_object::block_parameters(parts.block, parts.arity, as_proc)
 });
 
-crate::rust_method::rust_method!(nat_rust_proc_initialize, |_, proc, _, _, block| {
+crate::rust_method::rust_method!(nat_rust_proc_initialize, |env, proc, _, _, block| {
+    if block.is_null() {
+        return crate::errors::raise(env, c"ArgumentError", &[crate::errors::Part::Text(b"tried to create Proc object without a block")]);
+    }
     unsafe { nat_rust_proc_set_block(proc, block) };
     Ok(proc)
 });
