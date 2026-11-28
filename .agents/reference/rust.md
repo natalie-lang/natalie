@@ -242,19 +242,20 @@ subsystems move.
 6. **Retire the C++ build and extension paths.** Move startup, initializers,
    native registration, and the linker driver off C++. Exercise normal
    executables, relocatable objects, shared libraries, the REPL, cached
-   builds, and self-hosting with the Rust runtime. Keep the native macros
-   enabled by `require 'natalie/inline'` (`__call__`, `__function__`,
-   `__inline__`, and the rest). They compile away and never appear as Ruby
-   methods. Give them Rust counterparts, starting with `__rust_call__` (and a
-   `__rust_inline__` if a port needs one), and move each C++ use over as its
-   callee moves to Rust. `require 'extension.cpp'` users migrate to
-   `require 'extension.rs'` (see "Rust extensions" below), one library at a
-   time, before the C++ sidecar path is removed. If compatibility is needed,
-   give it a defined boundary and verify that core Natalie builds and runs
-   independently of it. The finish line is
-   a core build and ordinary Ruby programs that require neither a C++ compiler
-   nor a C++ runtime. C dependencies such as Prism and Onigmo are a separate
-   decision.
+   builds, and self-hosting with the Rust runtime. The C++ extension API is
+   being dropped rather than ported: `require 'extension.cpp'` and the inline
+   C++ macros (`__inline__`, `__call__`, `__function__`, `__define_method__`,
+   `__bind_method__`, `__bind_static_method__`, `__alloc_func__`,
+   `__cxx_flags__`, `__internal_inline_code__`) go away, and native code uses
+   `require 'extension.rs'` and `__rust_call__` (see "Rust extensions" below).
+   Tests that exercised runtime internals through C++ are ported to Rust
+   extensions or deleted. `__constant__`, `__c_include__`, and `__ld_flags__`
+   stay: constants compile through a C sidecar, not C++. Once nothing outside
+   `src` calls it, the extension-facing C++ (`StringObject::create`, the
+   `append` overloads, and the like) can be deleted as its last internal
+   callers move. The finish line is a core build and ordinary Ruby programs
+   that require neither a C++ compiler nor a C++ runtime. C dependencies such
+   as Prism and Onigmo are a separate decision.
 
 Use the focused verification below for each port. At the larger milestones,
 also run the normal and self-hosted suites in supported build modes. Use the
