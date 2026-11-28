@@ -74,16 +74,6 @@ impl Value {
 
 extern "C" {
     fn nat_rust_coercion_hook_arguments(method: *mut c_void, hook: CoercionHook) -> c_int;
-    fn nat_rust_new_missing_method_exception(
-        env: *mut c_void,
-        receiver: Value,
-        name: *mut c_void,
-        args: *const c_void,
-        prefix: *const c_char,
-        preposition: *const c_char,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_dig_array_lookup(
         env: *mut c_void,
         receiver: Value,
@@ -824,4 +814,63 @@ unsafe fn nat_rust_intern_method_name(name: *const core::ffi::c_char, native_exc
     }
     let _lock = crate::gc::GcLock::new();
     unsafe { crate::symbol_object::nat_rust_intern_symbol(name.cast(), strlen(name), core::ptr::null_mut(), native_exception, payload) }
+}
+
+// How a NoMethodError names its receiver: "nil", "main", "class Foo",
+// "module Bar", or "an instance of Baz".
+fn missing_method_receiver_label(env: *mut c_void, receiver: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    use crate::errors::Part;
+    use crate::object::{nat_rust_value_type, CLASS, MODULE};
+    if receiver.is_nil() || receiver.is_boolean() {
+        return crate::send_with_arguments(env, receiver, c"inspect", &[], native_exception);
+    }
+    let main = unsafe { (*crate::global_env::global_env_data()).main_obj };
+    if receiver.to_bits() == main as u64 && !main.is_null() {
+        return crate::format_start(c"main", native_exception);
+    }
+    let object_type = unsafe { nat_rust_value_type(receiver) };
+    if object_type == CLASS || object_type == MODULE {
+        let kind: &[u8] = if object_type == CLASS { b"class " } else { b"module " };
+        return crate::errors::message(env, &[Part::Text(kind), Part::Inspect(receiver)], native_exception);
+    }
+    let class_name = crate::module_object::module_name(crate::object::real_class(receiver).to_bits() as *mut c_void, true, native_exception)?.unwrap_or(Value::NIL);
+    crate::errors::message(env, &[Part::Text(b"an instance of "), Part::Display(class_name)], native_exception)
+}
+
+// NoMethodError.new(message, name, args, receiver: receiver) for a failed
+// call.
+unsafe fn nat_rust_new_missing_method_exception(
+    env: *mut c_void, receiver: Value, name: *mut c_void, args: *const c_void, prefix: *const c_char, preposition: *const c_char,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    use crate::errors::Part;
+    let outcome = (|| {
+        let symbol = Value::from_bits(name as u64);
+        let label = missing_method_receiver_label(env, receiver, native_exception)?;
+        let message = crate::errors::message(
+            env,
+            &[Part::CPointer(prefix), Part::Text(b" '"), crate::symbol_object::name_part(symbol), Part::Text(b"' "), Part::CPointer(preposition), Part::Text(b" "), Part::Display(label)],
+            native_exception,
+        )?;
+        let count = unsafe { crate::args::Args::count(args) };
+        let (handle, arguments) = crate::array_object::ArrayHandle::create(count, native_exception)?;
+        {
+            let _lock = crate::gc::GcLock::new();
+            let mut index = 0;
+            while index < count {
+                unsafe { handle.push_locked(crate::args::nat_rust_argument_value(args, index)) };
+                index = index.wrapping_add(1);
+            }
+        }
+        let keywords = crate::hash_object::create_hash(native_exception)?;
+        let key = intern_method_name(c"receiver", native_exception)?;
+        crate::hash_object::store_entry(env, keywords, key, receiver, native_exception)?;
+        let values = [message, symbol, arguments, keywords];
+        let source = crate::args::ArgsSource::tagged(&values);
+        let frame = unsafe { crate::args::Args::push(&source, values.len(), true, native_exception) }?;
+        let class = crate::top_level_constant(env, c"NoMethodError", native_exception)?;
+        let error = crate::send_frame(env, class, c"new", &frame, native_exception)?;
+        Ok(error.to_bits())
+    })();
+    unsafe { crate::write_outcome(outcome, payload) }
 }

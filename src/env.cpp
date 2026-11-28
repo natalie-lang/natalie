@@ -174,39 +174,6 @@ void Env::raise_invalid_byte_sequence_error(const EncodingObject *encoding) {
     raise("ArgumentError", "invalid byte sequence in {}", name);
 }
 
-static String missing_method_receiver_label(Env *env, Value receiver) {
-    String inspect_module;
-    if (receiver.is_nil() || receiver.is_true() || receiver.is_false()) {
-        inspect_module = receiver.inspected(env);
-    } else if (receiver.is_integer()) {
-        inspect_module = String::format("an instance of {}", receiver.klass()->inspect_module());
-    } else if (receiver->is_main_object()) {
-        inspect_module = "main";
-    } else if (receiver.is_class()) {
-        inspect_module = String::format("class {}", receiver.inspected(env));
-    } else if (receiver.is_module()) {
-        inspect_module = String::format("module {}", receiver.inspected(env));
-    } else {
-        inspect_module = String::format("an instance of {}", receiver.klass()->inspect_module());
-    }
-    return inspect_module;
-}
-
-extern "C" Rust::Status nat_rust_new_missing_method_exception(Env *env, uint64_t bits, SymbolObject *name, const Args *args, const char *prefix, const char *preposition, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        auto receiver = nat_llvm_unpack(bits);
-        auto label = missing_method_receiver_label(env, receiver);
-        auto message = String::format("{} '{}' {} {}", prefix, name->string(), preposition, label);
-        auto error_class = find_top_level_const(env, "NoMethodError"_s);
-        auto kwargs = HashObject::create(env, { "receiver"_s, receiver });
-        auto status = Object::new_checked(env, error_class, Args { { StringObject::create(std::move(message)), name, args->to_array(), kwargs }, true }, nullptr, native_exception, payload);
-        if (status == Rust::Status::Ok)
-            *payload = reinterpret_cast<uintptr_t>(nat_llvm_unpack(*payload).as_exception());
-        return status;
-    },
-        native_exception, payload);
-}
-
 void Env::raise_name_error(SymbolObject *name, String message) {
     auto NameError = find_top_level_const(this, "NameError"_s).as_class();
     ExceptionObject *exception = ExceptionObject::create(NameError, StringObject::create(std::move(message)));
