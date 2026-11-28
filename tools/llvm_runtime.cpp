@@ -61,26 +61,6 @@ static Rust::Status checked_send(Operation operation, uint64_t *payload) {
         payload);
 }
 
-static uint64_t llvm_send(Env *env, uint64_t self, uint64_t receiver, const char *name, Args &&args, bool public_only, uint64_t block, bool setter, Rust::CheckedExit *exit) {
-    auto assigned = setter ? args.last() : Value::nil();
-    auto target = nat_llvm_unpack(receiver);
-    auto symbol = SymbolObject::intern(name);
-    auto passed_block = to_block(env, nat_llvm_unpack(block));
-    auto value = public_only
-        ? target.public_send(env, symbol, std::move(args), passed_block, nat_llvm_unpack(self), exit)
-        : target.send(env, symbol, std::move(args), passed_block, exit);
-    return nat_llvm_pack(setter ? assigned : value);
-}
-
-extern "C" Rust::Status nat_llvm_send_checked(Env *env, uint64_t self, uint64_t receiver, const char *name, uint64_t argc, const uint64_t *argv, int public_only, int keywords, const char *file, uint64_t line, uint64_t block, uint64_t *payload) {
-    env->set_file(file);
-    env->set_line(line);
-    auto dispatch = [&](Args &&args, uint64_t *result) {
-        return checked_send([&](auto *exit) { return llvm_send(env, self, receiver, name, std::move(args), public_only, block, false, exit); }, result);
-    };
-    return with_args(argc, { Rust::ArgsSource::Kind::Tagged, argv }, keywords, dispatch, payload);
-}
-
 // A captured environment holds the callback separately from Ruby local slots.
 // This keeps the C++ calling convention inside the precompiled bridge.
 using LlvmCheckedFn = Rust::Status (*)(Env *, uint64_t, Args *, Block *, uint64_t *);
@@ -197,18 +177,6 @@ extern "C" Rust::Status nat_llvm_block_args_checked(Env *env, Args *args, int64_
     return status;
 }
 
-static Rust::Status llvm_run_yield_checked(Env *env, Args &&args, uint64_t *payload) {
-    std::exception_ptr native_exception;
-    auto status = env->nearest_block()->run_checked(env, std::move(args), nullptr, &native_exception, payload);
-    if (status == Rust::Status::NativeException)
-        std::rethrow_exception(native_exception);
-    return status;
-}
-
-extern "C" Rust::Status nat_llvm_yield_checked(Env *env, uint64_t argc, const uint64_t *argv, int keywords, uint64_t *payload) {
-    return with_args(argc, { Rust::ArgsSource::Kind::Tagged, argv }, keywords, [&](Args &&args, uint64_t *result) { return llvm_run_yield_checked(env, std::move(args), result); }, payload);
-}
-
 extern "C" Rust::Status nat_rust_new_range(Env *, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_assign_compiled_constant(Env *, uint64_t, SymbolObject *, uint64_t, bool, LexicalScope *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
@@ -280,24 +248,9 @@ extern "C" Rust::Status nat_llvm_load_checked(Env *env, const char *path, LlvmCh
     return status;
 }
 
-extern "C" Rust::Status nat_llvm_send_dynamic_checked(Env *env, uint64_t self, uint64_t receiver, const char *name, uint64_t array, Args *forwarded, int public_only, int keywords, const char *file, uint64_t line, uint64_t block, int setter, uint64_t *payload) {
-    env->set_file(file);
-    env->set_line(line);
-    auto dispatch = [&](Args &&args, uint64_t *result) {
-        return checked_send([&](auto *exit) { return llvm_send(env, self, receiver, name, std::move(args), public_only, block, setter, exit); }, result);
-    };
-    if (forwarded)
-        return with_args(forwarded->size(), { Rust::ArgsSource::Kind::Stack, nullptr, forwarded->start_index() }, forwarded->has_keyword_hash(), dispatch, payload);
-    return with_array_args(array, keywords, dispatch, payload);
-}
-
 extern "C" Rust::Status nat_rust_append_splat(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_destructure_array(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_case_equal(Env *, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_llvm_yield_array_checked(Env *env, uint64_t array, int keywords, uint64_t *payload) {
-    return with_array_args(array, keywords, [&](Args &&args, uint64_t *result) { return llvm_run_yield_checked(env, std::move(args), result); }, payload);
-}
 
 extern "C" Rust::Status nat_rust_interpolate_string(Env *, StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 

@@ -1251,3 +1251,153 @@ unsafe extern "C" fn nat_llvm_rust_call_checked(
 ) -> Status {
     checked_status(|ne| unsafe { function(env, receiver, args, argc, ne, payload) })
 }
+
+// Sends and yields from compiled code.
+
+/// The Block a `&value` argument passes: none for nil, the Proc's block, or
+/// the block of what `to_proc` returns.
+fn block_from_value(env: *mut c_void, value: Value, ne: *mut c_void) -> RubyResult<*mut c_void> {
+    use crate::errors::{raise, Part};
+    if value.is_nil() {
+        return Ok(null_mut());
+    }
+    let is_proc = |value: Value| unsafe { crate::object::nat_rust_value_type(value) } == crate::object::PROC;
+    if is_proc(value) {
+        return Ok(crate::proc_object::proc_block(value));
+    }
+    if !crate::responds_to(env, value, c"to_proc", ne)? {
+        return raise(env, c"TypeError", &[Part::Text(b"no implicit conversion of "), Part::ClassOf(value), Part::Text(b" into Proc")], ne);
+    }
+    let proc = crate::send_with_arguments(env, value, c"to_proc", &[], ne)?;
+    if !is_proc(proc) {
+        return raise(
+            env,
+            c"TypeError",
+            &[
+                Part::Text(b"can't convert "),
+                Part::ClassOf(value),
+                Part::Text(b" to Proc ("),
+                Part::ClassOf(value),
+                Part::Text(b"#to_proc gives "),
+                Part::ClassOf(proc),
+                Part::Text(b")"),
+            ],
+            ne,
+        );
+    }
+    Ok(crate::proc_object::proc_block(proc))
+}
+
+// Pushes the call's arguments as a frame and sends `name` with them. A
+// setter send returns the assigned value, its last argument.
+#[allow(clippy::too_many_arguments)]
+unsafe fn compiled_send(
+    env: *mut c_void, caller: Value, receiver: Value, name: *const c_char, source: crate::args::ArgsSource, count: usize, keywords: bool,
+    public_only: bool, block: Value, setter: bool, payload: *mut u64,
+) -> Status {
+    checked_status(|ne| {
+        let prepared = (|| {
+            let name = unsafe { intern_c_name(name, ne) }?;
+            let block = block_from_value(env, block, ne)?;
+            let frame = unsafe { crate::args::Args::push(&source, count, keywords, ne) }?;
+            Ok((name, block, frame))
+        })();
+        let (name, block, frame) = match prepared {
+            Ok(parts) => parts,
+            Err(exit) => return unsafe { write_value_outcome(Err(exit), payload) },
+        };
+        let assigned = if setter && frame.len() > 0 { arg_stack().get(frame.start().wrapping_add(frame.len()).wrapping_sub(1)) } else { None };
+        let profile_start = if crate::native_profiler::nat_rust_profiler_enabled() { Some(crate::native_profiler::nat_rust_profiler_now()) } else { None };
+        let mut args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), frame.has_keywords());
+        let status = unsafe {
+            crate::value::send_from_compiled_code(
+                env, receiver, name.to_bits() as *mut c_void, core::ptr::addr_of_mut!(args).cast(), block, public_only, caller, ne, payload,
+            )
+        };
+        if let Some(start) = profile_start {
+            let kind = if public_only { crate::native_profiler::EventKind::PublicSend } else { crate::native_profiler::EventKind::Send };
+            let arguments = arg_stack().data_pointer().wrapping_add(frame.start());
+            unsafe { crate::native_profiler::record_send(kind, receiver, name, arguments, frame.len(), start) };
+        }
+        if let (Status::Ok, Some(assigned)) = (&status, assigned) {
+            unsafe { payload.write(assigned.to_bits()) };
+        }
+        status
+    })
+}
+
+/// # Safety
+///
+/// `argv` holds `argc` values, `name` and `file` are NUL-terminated, and
+/// `payload` is writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_send_checked(
+    env: *mut c_void, caller: Value, receiver: Value, name: *const c_char, argc: u64, argv: *const Value, public_only: core::ffi::c_int,
+    keywords: core::ffi::c_int, file: *const c_char, line: u64, block: Value, payload: *mut u64,
+) -> Status {
+    unsafe { crate::env::set_location(env, file, line as usize) };
+    let source = crate::args::ArgsSource::values(argv);
+    unsafe { compiled_send(env, caller, receiver, name, source, argc as usize, keywords != 0, public_only != 0, block, false, payload) }
+}
+
+/// A send whose arguments are an Array (a splat) or the method's own
+/// arguments (`...`).
+///
+/// # Safety
+///
+/// `array` is an Array unless `forwarded` is the frame's arguments, the
+/// strings are NUL-terminated, and `payload` is writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_send_dynamic_checked(
+    env: *mut c_void, caller: Value, receiver: Value, name: *const c_char, array: Value, forwarded: *const crate::args::NativeArgs,
+    public_only: core::ffi::c_int, keywords: core::ffi::c_int, file: *const c_char, line: u64, block: Value, setter: core::ffi::c_int,
+    payload: *mut u64,
+) -> Status {
+    unsafe { crate::env::set_location(env, file, line as usize) };
+    let (source, count, keywords) = if forwarded.is_null() {
+        let count = crate::array_object::ArrayHandle::from_value(array).map_or(0, |array| array.len());
+        (crate::args::ArgsSource::array(array), count, keywords != 0)
+    } else {
+        let (start, len, has_keywords) = unsafe { (*forwarded).cursor.window() };
+        (crate::args::ArgsSource::stack(start), len, has_keywords)
+    };
+    unsafe { compiled_send(env, caller, receiver, name, source, count, keywords, public_only != 0, block, setter != 0, payload) }
+}
+
+unsafe fn compiled_yield(env: *mut c_void, source: crate::args::ArgsSource, count: usize, keywords: bool, payload: *mut u64) -> Status {
+    checked_status(|ne| {
+        let prepared = (|| {
+            let block = unsafe { crate::env::nat_rust_env_nearest_block(env) };
+            if block.is_null() {
+                return crate::errors::raise(env, c"LocalJumpError", &[crate::errors::Part::Text(b"no block given (yield)")], ne);
+            }
+            let frame = unsafe { crate::args::Args::push(&source, count, keywords, ne) }?;
+            Ok((block, frame))
+        })();
+        let (block, frame) = match prepared {
+            Ok(parts) => parts,
+            Err(exit) => return unsafe { write_value_outcome(Err(exit), payload) },
+        };
+        let mut args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), frame.has_keywords());
+        unsafe {
+            crate::block::nat_rust_run_block_checked(block, env, core::ptr::addr_of_mut!(args).cast(), null_mut(), Value::NIL, false, ne, payload)
+        }
+    })
+}
+
+/// # Safety
+///
+/// `argv` holds `argc` values and `payload` is writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_yield_checked(env: *mut c_void, argc: u64, argv: *const Value, keywords: core::ffi::c_int, payload: *mut u64) -> Status {
+    unsafe { compiled_yield(env, crate::args::ArgsSource::values(argv), argc as usize, keywords != 0, payload) }
+}
+
+/// # Safety
+///
+/// `array` is an Array and `payload` writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_yield_array_checked(env: *mut c_void, array: Value, keywords: core::ffi::c_int, payload: *mut u64) -> Status {
+    let count = crate::array_object::ArrayHandle::from_value(array).map_or(0, |array| array.len());
+    unsafe { compiled_yield(env, crate::args::ArgsSource::array(array), count, keywords != 0, payload) }
+}

@@ -770,6 +770,23 @@ unsafe fn nat_rust_invoke_send_method(
 const PRIVATE_SEND: c_int = 0;
 const PUBLIC_SEND: c_int = 2;
 
+/// Sends `name` with a native argument frame and reports an escaping
+/// `return`/`break` exit as the status. A public send passes the calling
+/// `self` so protected methods resolve.
+pub(crate) unsafe fn send_from_compiled_code(
+    env: *mut c_void, receiver: Value, name: *mut c_void, args: *mut c_void, block: *mut c_void, public_only: bool, caller: Value,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let mut exit = crate::method::CheckedExit { status: Status::Ok, payload: 0 };
+    let (minimum, caller) = if public_only { (PUBLIC_SEND, &caller as *const Value) } else { (PRIVATE_SEND, core::ptr::null()) };
+    let status = unsafe { nat_rust_send(env, receiver, name, args, block, minimum, caller, &mut exit, native_exception, payload) };
+    if !matches!(status, Status::Ok) || matches!(exit.status, Status::Ok) {
+        return status;
+    }
+    unsafe { payload.write(exit.payload) };
+    core::mem::replace(&mut exit.status, Status::Ok)
+}
+
 // nat_rust_send that reports an escaping `return`/`break` exit as its status.
 unsafe fn send_reporting_exit(
     env: *mut c_void, receiver: Value, name: *mut c_void, args: *mut c_void, block: *mut c_void, minimum: c_int, native_exception: *mut c_void,

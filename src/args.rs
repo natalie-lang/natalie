@@ -351,7 +351,6 @@ type FrameCallback = unsafe extern "C" fn(
 
 #[repr(u32)]
 #[derive(Clone, Copy)]
-#[allow(dead_code)] // The LLVM bridge supplies Array sources.
 enum ArgsSourceKind {
     Tagged,
     Array,
@@ -370,6 +369,11 @@ pub(crate) struct ArgsSource {
 impl ArgsSource {
     pub(crate) fn array(array: Value) -> Self {
         Self { kind: ArgsSourceKind::Array, data: array.to_bits() as *const c_void, offset: 0 }
+    }
+
+    /// Values already on the argument stack, starting at `offset`.
+    pub(crate) fn stack(offset: usize) -> Self {
+        Self { kind: ArgsSourceKind::Stack, data: core::ptr::null(), offset }
     }
 
     /// `count` values starting at `data`; the caller supplies the count.
