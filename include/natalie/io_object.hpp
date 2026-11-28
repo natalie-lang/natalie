@@ -18,9 +18,6 @@ enum IoFMode : int {
     FMODE_SYNC = 0x4,
 };
 
-Value io_new_standard_stream(int fileno, int fmode);
 int io_fileno(Value io);
-void build_io_constants(ClassObject *klass);
-void build_file_constants(ModuleObject *file_constants);
 
 }

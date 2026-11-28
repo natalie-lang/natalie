@@ -528,8 +528,24 @@ Tests that need native code use Rust extensions in `test/support/`:
   Debug builds keep core's precondition checks, which reference panic
   symbols the link cannot resolve. Common triggers are `wrapping_shl`,
   `slice::contains` and other memchr users, `+=` on
-  integers, and `for` loops over array literals. Use `rotate_left`,
-  `wrapping_add`, and explicit pointer loops instead.
+  integers, `for` loops over array literals, `CStr::from_ptr`,
+  `CStr::to_bytes`, `slice::from_raw_parts`, signed division, and casting an
+  enum with explicit discriminants to an integer. Use `rotate_left`,
+  `wrapping_add`, `strlen` with raw pointers, unsigned division, `match`
+  arms, and explicit `while` loops instead.
+
+## Startup
+
+`src/bootstrap.rs` (`nat_rust_build_top_env`) builds the runtime: Class,
+BasicObject, and Object are wired by hand, then the core classes and
+modules, their constants (`src/platform_constants.c` supplies values from
+system headers; `build/generated/platform.c` the platform, release date, and
+revision), the standard IO streams, the special globals and their hooks,
+and finally the builtin methods (`nat_rust_init_bindings`). Nothing can send
+a Ruby method until the bindings are installed, so startup code builds
+strings from bytes rather than calling `String` methods. The main thread is
+still created in C++ (`nat_rust_prepare_main_thread`), and C++
+`build_top_env` records the default coercion hooks afterward.
 
 ## Values, calls, and exits
 

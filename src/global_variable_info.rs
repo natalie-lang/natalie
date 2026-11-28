@@ -137,3 +137,30 @@ unsafe fn nat_rust_raise_global_readonly(env: *mut c_void, name: *mut c_void, na
     );
     unsafe { crate::write_outcome(outcome, payload) }
 }
+
+/// Installs the read hook with tag `tag` (see `ReadHook`) on a global.
+///
+/// # Safety
+///
+/// `info` is a live GlobalVariableInfo cell.
+pub(crate) unsafe fn install_read_hook(info: *mut c_void, tag: u8) {
+    unsafe { (*global_data(info).cast::<GlobalVariableData>()).read_hook = ReadHook::from_tag(tag) };
+}
+
+/// Installs the write hook with tag `tag` (see `WriteHook`) on a global.
+///
+/// # Safety
+///
+/// `info` is a live GlobalVariableInfo cell.
+pub(crate) unsafe fn install_write_hook(info: *mut c_void, tag: u8) {
+    unsafe { (*global_data(info).cast::<GlobalVariableData>()).write_hook = WriteHook::from_tag(tag) };
+}
+
+/// Whether the global can't be assigned from Ruby.
+///
+/// # Safety
+///
+/// `info` is a live GlobalVariableInfo cell.
+pub(crate) unsafe fn is_readonly(info: *mut c_void) -> bool {
+    unsafe { (*global_data(info).cast::<GlobalVariableData>()).readonly }
+}

@@ -306,3 +306,67 @@ pub(crate) fn write_global_variable(env: *mut c_void, name: Value, value: Value,
     let status = unsafe { nat_rust_write_global(slot.cast(), env, name.to_bits() as *mut c_void, value, true, false, native_exception, &mut detail) };
     crate::read_value_outcome(status, detail)
 }
+
+// Read and write hook tags, in ReadHook and WriteHook order.
+pub(crate) const READ_HOOK_PROCESS_ID: u8 = 1;
+pub(crate) const READ_HOOK_LAST_EXCEPTION: u8 = 2;
+pub(crate) const READ_HOOK_EXCEPTION_BACKTRACE: u8 = 3;
+pub(crate) const READ_HOOK_LAST_MATCH: u8 = 4;
+pub(crate) const READ_HOOK_PRE_MATCH: u8 = 5;
+pub(crate) const READ_HOOK_POST_MATCH: u8 = 6;
+pub(crate) const READ_HOOK_LAST_CAPTURE: u8 = 7;
+pub(crate) const READ_HOOK_WHOLE_MATCH: u8 = 8;
+pub(crate) const WRITE_HOOK_STRING_OR_NIL: u8 = 1;
+pub(crate) const WRITE_HOOK_DEPRECATED_STRING: u8 = 2;
+pub(crate) const WRITE_HOOK_DEPRECATED: u8 = 3;
+pub(crate) const WRITE_HOOK_TO_INTEGER: u8 = 4;
+pub(crate) const WRITE_HOOK_LAST_MATCH: u8 = 5;
+pub(crate) const WRITE_HOOK_STDOUT: u8 = 6;
+pub(crate) const WRITE_HOOK_VERBOSE: u8 = 7;
+pub(crate) const WRITE_HOOK_EXCEPTION_BACKTRACE: u8 = 8;
+
+fn store_global(env: *mut c_void, name: Value, value: Value, present: bool, readonly: bool, native_exception: *mut c_void) -> RubyResult<Value> {
+    let _lock = crate::gc::GcLock::new();
+    let slot = unsafe { core::ptr::addr_of_mut!((*global_env_data()).global_variables) };
+    let mut detail = 0;
+    let status = unsafe { nat_rust_write_global(slot.cast(), env, name.to_bits() as *mut c_void, value, present, readonly, native_exception, &mut detail) };
+    crate::read_value_outcome(status, detail)
+}
+
+/// Defines a global that Ruby code can read but not assign.
+pub(crate) fn define_readonly_global(env: *mut c_void, name: Value, value: Value, native_exception: *mut c_void) -> RubyResult<()> {
+    store_global(env, name, value, true, true, native_exception).map(|_| ())
+}
+
+fn global_info(name: Value) -> *mut c_void {
+    unsafe { nat_rust_global_info((*global_env_data()).global_variables.cast(), name.to_bits() as *mut c_void) }
+}
+
+/// Computes the global's value with a read hook, defining the global (with
+/// no value) first if needed.
+pub(crate) fn install_read_hook(env: *mut c_void, name: Value, readonly: bool, tag: u8, native_exception: *mut c_void) -> RubyResult<()> {
+    let _lock = crate::gc::GcLock::new();
+    let mut info = global_info(name);
+    if info.is_null() {
+        store_global(env, name, Value::NIL, false, readonly, native_exception)?;
+        info = global_info(name);
+    }
+    unsafe { crate::global_variable_info::install_read_hook(info, tag) };
+    Ok(())
+}
+
+/// Filters assignments to an existing, assignable global through a write
+/// hook.
+pub(crate) fn install_write_hook(env: *mut c_void, name: Value, tag: u8, native_exception: *mut c_void) -> RubyResult<()> {
+    use crate::errors::{raise, Part};
+    let _lock = crate::gc::GcLock::new();
+    let info = global_info(name);
+    if info.is_null() {
+        return raise(env, c"ScriptError", &[Part::Text(b"Trying to add a write hook to undefined global variable "), Part::Inspect(name)], native_exception);
+    }
+    if unsafe { crate::global_variable_info::is_readonly(info) } {
+        return raise(env, c"ScriptError", &[Part::Text(b"Trying to add a write hook to readonly global variable "), Part::Inspect(name)], native_exception);
+    }
+    unsafe { crate::global_variable_info::install_write_hook(info, tag) };
+    Ok(())
+}

@@ -469,3 +469,48 @@ unsafe fn finish_subclass(
     unsafe { crate::module_object::nat_rust_set_module_chain_next(crate::module_object::ancestry_of(subclass).cast_mut(), parent) };
     unsafe { nat_rust_class_data(Value::from_bits(subclass as u64)) }.cast_mut()
 }
+
+const CLASS_SIZE: usize = CLASS_DATA_OFFSET + core::mem::size_of::<ClassData>();
+
+fn class_data_mut(class: Value) -> *mut ClassData {
+    (class.to_bits() as *mut u8).wrapping_add(CLASS_DATA_OFFSET).cast()
+}
+
+/// A new class cell of class `metaclass`, not yet a subclass of anything.
+pub(crate) fn create_class(metaclass: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
+    let class = crate::module_object::allocate_module_cell(metaclass, crate::object::CLASS, CLASS_SIZE, native_exception)?;
+    unsafe { nat_rust_init_class_data(class_data_mut(class), crate::object::OBJECT) };
+    Ok(class)
+}
+
+/// Finishes one of the classes startup wires by hand (Class, BasicObject):
+/// its class, instance type, and name.
+pub(crate) fn bootstrap_class(class: Value, metaclass: Value, object_type: c_int, name: &core::ffi::CStr) {
+    unsafe {
+        crate::object::set_class_pointer(class, metaclass);
+        nat_rust_mark_class_initialized(class_data_mut(class), object_type);
+    }
+    crate::module_object::set_module_name(class.to_bits() as *mut c_void, name);
+}
+
+/// Makes `class` a subclass of `parent` named `name`, without the checks
+/// `Class.new` does.
+pub(crate) fn initialize_named_subclass(class: Value, parent: Value, name: &core::ffi::CStr, native_exception: *mut c_void) -> RubyResult<Value> {
+    extern "C" {
+        fn strlen(text: *const core::ffi::c_char) -> usize;
+    }
+    let mut payload = 0;
+    let status = unsafe {
+        nat_rust_initialize_subclass(
+            class.to_bits() as *mut c_void, parent.to_bits() as *mut c_void, name.as_ptr().cast(), strlen(name.as_ptr()), 0, false,
+            native_exception, &mut payload,
+        )
+    };
+    read_value_outcome(status, payload)
+}
+
+/// Marks whether the class is a singleton class. NilClass, TrueClass, and
+/// FalseClass are created as ordinary classes.
+pub(crate) fn set_singleton_flag(class: Value, singleton: bool) {
+    unsafe { (*class_data_mut(class)).singleton = singleton };
+}

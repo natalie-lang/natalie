@@ -10,6 +10,5 @@ namespace Natalie {
 Value float_new(double number);
 double float_value(Value float_value);
 Value float_to_s(double number);
-void build_float_constants(ClassObject *klass);
 
 }

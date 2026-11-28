@@ -8,7 +8,6 @@ use core::ffi::c_void;
 // Keep this in sync with WriteGlobalHook in global_variable_info.hpp.
 #[repr(u8)]
 #[derive(Clone, Copy)]
-#[allow(dead_code)] // The native bootstrap installs the hooks.
 pub(super) enum WriteHook {
     None,
     StringOrNil,
@@ -106,4 +105,22 @@ unsafe fn nat_rust_global_warn_deprecated(env: *mut c_void, name: *mut c_void, n
     let symbol = Value::from_bits(name as u64);
     let outcome = crate::errors::deprecation_warn(env, &[Part::Text(b"'"), crate::symbol_object::name_part(symbol), Part::Text(b"' is deprecated")], native_exception);
     unsafe { crate::write_outcome(outcome.map(|_| 0), payload) }
+}
+
+impl WriteHook {
+    // The hook with this tag (src/bootstrap.rs names them).
+    pub(super) fn from_tag(tag: u8) -> Self {
+        match tag {
+            0 => WriteHook::None,
+            1 => WriteHook::StringOrNil,
+            2 => WriteHook::DeprecatedString,
+            3 => WriteHook::Deprecated,
+            4 => WriteHook::ToInteger,
+            5 => WriteHook::LastMatch,
+            6 => WriteHook::Stdout,
+            7 => WriteHook::Verbose,
+            8 => WriteHook::ExceptionBacktrace,
+            _ => WriteHook::None,
+        }
+    }
 }

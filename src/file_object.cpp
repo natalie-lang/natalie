@@ -17,43 +17,4 @@
 
 namespace Natalie {
 
-// MRI defines these constants differently than the OS does in fnmatch.h
-#define FNM_NOESCAPE 0x01
-#define FNM_PATHNAME 0x02
-#define FNM_DOTMATCH 0x04
-#define FNM_CASEFOLD 0x08
-#define FNM_EXTGLOB 0x10
-#define FNM_SYSCASE 0
-#define FNM_SHORTNAME 0
-
-void build_file_constants(ModuleObject *fcmodule) {
-    fcmodule->const_set("APPEND"_s, Value::integer(O_APPEND));
-    fcmodule->const_set("RDONLY"_s, Value::integer(O_RDONLY));
-    fcmodule->const_set("WRONLY"_s, Value::integer(O_WRONLY));
-    fcmodule->const_set("TRUNC"_s, Value::integer(O_TRUNC));
-    fcmodule->const_set("CREAT"_s, Value::integer(O_CREAT));
-    fcmodule->const_set("DSYNC"_s, Value::integer(O_DSYNC));
-    fcmodule->const_set("EXCL"_s, Value::integer(O_EXCL));
-    fcmodule->const_set("NOCTTY"_s, Value::integer(O_NOCTTY));
-    fcmodule->const_set("NOFOLLOW"_s, Value::integer(O_NOFOLLOW));
-    fcmodule->const_set("NONBLOCK"_s, Value::integer(O_NONBLOCK));
-    fcmodule->const_set("RDWR"_s, Value::integer(O_RDWR));
-    fcmodule->const_set("SYNC"_s, Value::integer(O_SYNC));
-    fcmodule->const_set("LOCK_EX"_s, Value::integer(LOCK_EX));
-    fcmodule->const_set("LOCK_NB"_s, Value::integer(LOCK_NB));
-    fcmodule->const_set("LOCK_SH"_s, Value::integer(LOCK_SH));
-    fcmodule->const_set("LOCK_UN"_s, Value::integer(LOCK_UN));
-    fcmodule->const_set("FNM_NOESCAPE"_s, Value::integer(FNM_NOESCAPE));
-    fcmodule->const_set("FNM_PATHNAME"_s, Value::integer(FNM_PATHNAME));
-    fcmodule->const_set("FNM_DOTMATCH"_s, Value::integer(FNM_DOTMATCH));
-    fcmodule->const_set("FNM_CASEFOLD"_s, Value::integer(FNM_CASEFOLD));
-    fcmodule->const_set("FNM_EXTGLOB"_s, Value::integer(FNM_EXTGLOB));
-    fcmodule->const_set("FNM_SYSCASE"_s, Value::integer(FNM_SYSCASE));
-    fcmodule->const_set("FNM_SHORTNAME"_s, Value::integer(FNM_SHORTNAME));
-    fcmodule->const_set("SHARE_DELETE"_s, Value::integer(0)); // Windows only
-    Value null_file = StringObject::create("/dev/null", Encoding::US_ASCII);
-    null_file->freeze();
-    fcmodule->const_set("NULL"_s, null_file);
-}
-
 }

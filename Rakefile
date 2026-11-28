@@ -438,7 +438,7 @@ end
 PRIMARY_SOURCES = Rake::FileList['src/**/*.{c,cpp}'].exclude('src/main.cpp', 'src/des_tables.c')
 RUBY_SOURCES = Rake::FileList['src/**/*.rb']
 LIBNAT_SOURCES = Rake::FileList['lib/natalie/**/*.rb', 'lib/libnat_api.rb']
-SPECIAL_SOURCES = Rake::FileList['build/generated/platform.cpp']
+SPECIAL_SOURCES = Rake::FileList['build/generated/platform.c']
 SOURCES = PRIMARY_SOURCES + RUBY_SOURCES + LIBNAT_SOURCES + SPECIAL_SOURCES
 
 PRIMARY_OBJECT_FILES = PRIMARY_SOURCES.sub('src/', 'build/').pathmap('%p.o')
@@ -683,18 +683,17 @@ file 'build/generated/numbers.rb' do |t|
   end
 end
 
-file 'build/generated/platform.cpp' => OBJECT_FILES - ['build/generated/platform.cpp.o'] do |t|
+file 'build/generated/platform.c' => OBJECT_FILES - ['build/generated/platform.c.o'] do |t|
   git_revision = `git show --pretty=%H --quiet`.chomp
   File.write(t.name, <<~END)
-    #include "natalie.hpp"
-    const char *Natalie::ruby_platform = #{RUBY_PLATFORM.inspect};
-    const char *Natalie::ruby_release_date = "#{Time.now.strftime('%Y-%m-%d')}";
-    extern "C" const char *nat_ruby_revision = "#{git_revision}";
+    const char *nat_ruby_platform = #{RUBY_PLATFORM.inspect};
+    const char *nat_ruby_release_date = "#{Time.now.strftime('%Y-%m-%d')}";
+    const char *nat_ruby_revision = "#{git_revision}";
   END
 end
 
-file 'build/generated/platform.cpp.o' => 'build/generated/platform.cpp' do |t|
-  sh "#{cxx} #{cxx_flags.join(' ')} -std=#{STANDARD} -c -o #{t.name} #{t.name.pathmap('%d/%n')}"
+file 'build/generated/platform.c.o' => 'build/generated/platform.c' do |t|
+  sh "#{cc} -g -fPIC -c -o #{t.name} #{t.name.pathmap('%d/%n')}"
 end
 
 file 'build/generated/bindings.rs' => ['lib/natalie/compiler/binding_gen.rb'] do |t|

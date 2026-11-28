@@ -9,7 +9,6 @@ use core::ptr::null_mut;
 // Keep this in sync with ReadGlobalHook in global_variable_info.hpp.
 #[repr(u8)]
 #[derive(Clone, Copy)]
-#[allow(dead_code)] // The native bootstrap installs the hooks.
 pub(super) enum ReadHook {
     None,
     ProcessId,
@@ -77,4 +76,22 @@ fn last_capture(matched: Value, native_exception: *mut c_void) -> RubyResult<Val
         }
     }
     Ok(Value::NIL)
+}
+
+impl ReadHook {
+    // The hook with this tag (src/bootstrap.rs names them).
+    pub(super) fn from_tag(tag: u8) -> Self {
+        match tag {
+            0 => ReadHook::None,
+            1 => ReadHook::ProcessId,
+            2 => ReadHook::LastException,
+            3 => ReadHook::ExceptionBacktrace,
+            4 => ReadHook::LastMatch,
+            5 => ReadHook::PreMatch,
+            6 => ReadHook::PostMatch,
+            7 => ReadHook::LastCapture,
+            8 => ReadHook::WholeMatch,
+            _ => ReadHook::None,
+        }
+    }
 }

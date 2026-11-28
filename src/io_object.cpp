@@ -14,12 +14,7 @@
 
 namespace Natalie {
 
-extern "C" uint64_t nat_rust_new_standard_io(int, int) noexcept;
 extern "C" int nat_rust_io_descriptor(uint64_t) noexcept;
-
-Value io_new_standard_stream(int fileno, int fmode) {
-    return nat_llvm_unpack(nat_rust_new_standard_io(fileno, fmode));
-}
 
 int io_fileno(Value io) {
     return nat_rust_io_descriptor(nat_llvm_pack(io));
@@ -54,18 +49,6 @@ extern "C" Rust::Status nat_rust_io_close_process(Env *env, FILE *fileptr, int p
         return Rust::Status::Ok;
     },
         native_exception, payload);
-}
-
-void build_io_constants(ClassObject *klass) {
-    klass->const_set("SEEK_SET"_s, Value::integer(SEEK_SET));
-    klass->const_set("SEEK_CUR"_s, Value::integer(SEEK_CUR));
-    klass->const_set("SEEK_END"_s, Value::integer(SEEK_END));
-    klass->const_set("SEEK_DATA"_s, Value::integer(SEEK_DATA));
-    klass->const_set("SEEK_HOLE"_s, Value::integer(SEEK_HOLE));
-
-    klass->const_set("READABLE"_s, Value::integer(1));
-    klass->const_set("PRIORITY"_s, Value::integer(2));
-    klass->const_set("WRITABLE"_s, Value::integer(4));
 }
 
 }

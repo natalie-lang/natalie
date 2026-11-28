@@ -1384,7 +1384,7 @@ pub(crate) unsafe extern "C" fn nat_rust_encoding_named(name: *const core::ffi::
     encoding_named(name.cast(), unsafe { strlen(name) })
 }
 
-mod methods {
+pub(crate) mod methods {
     use super::{is_ascii_compatible, is_dummy, ENCODING_NAMES};
     use crate::{rust_method::rust_method, send_with_arguments, RubyResult, Value};
     use core::ffi::{c_char, c_void, CStr};

@@ -499,4 +499,9 @@ extern "C" void nat_rust_thread_prepare_context(ThreadObject *thread) noexcept {
 #endif
 }
 
+// Creates the main thread and its fiber during startup.
+extern "C" void nat_rust_prepare_main_thread() noexcept {
+    ThreadObject::prepare_main_thread();
+}
+
 }

@@ -36,6 +36,7 @@ pub(crate) const ARITHMETIC_SEQUENCE: c_int = 10;
 pub(crate) const FLOAT: c_int = 17;
 pub(crate) const HASH: c_int = 18;
 pub(crate) const MODULE: c_int = 24;
+pub(crate) const OBJECT: c_int = 26;
 pub(crate) const INTEGER: c_int = 19;
 const NIL: c_int = 25;
 const FALSE: c_int = 13;
@@ -1373,4 +1374,15 @@ pub(crate) unsafe fn nat_rust_builtin_class(builtin: BuiltinClass) -> *mut c_voi
 /// `object` must be a live heap object.
 pub(crate) unsafe fn ivars_slot(object: *mut c_void) -> *mut *mut InstanceVariables {
     unsafe { core::ptr::addr_of_mut!((*object_data(object).cast_mut()).ivars) }
+}
+
+/// Sets an object's class pointer, for the classes startup wires by hand.
+pub(crate) unsafe fn set_class_pointer(object: Value, class: Value) {
+    unsafe { (*object_header(object.to_bits() as *const c_void)).klass = class.to_bits() as *mut c_void };
+}
+
+/// A new instance of `class` with no payload, like `Object.new` before
+/// `initialize`.
+pub(crate) fn allocate_plain_object(class: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    allocate_object(class.to_bits() as *mut c_void, OBJECT, OBJECT_HEADER_SIZE, native_exception).map(|cell| Value::from_bits(cell as u64))
 }

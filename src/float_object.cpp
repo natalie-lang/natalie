@@ -21,21 +21,6 @@ double float_value(Value value) {
     return nat_rust_float_value(nat_llvm_pack(value));
 }
 
-void build_float_constants(ClassObject *klass) {
-    klass->const_set("DIG"_s, float_new(DBL_DIG));
-    klass->const_set("EPSILON"_s, float_new(std::numeric_limits<double>::epsilon()));
-    klass->const_set("INFINITY"_s, float_new(std::numeric_limits<double>::infinity()));
-    klass->const_set("MANT_DIG"_s, float_new(DBL_MANT_DIG));
-    klass->const_set("MAX"_s, float_new(DBL_MAX));
-    klass->const_set("MAX_10_EXP"_s, float_new(DBL_MAX_10_EXP));
-    klass->const_set("MAX_EXP"_s, float_new(DBL_MAX_EXP));
-    klass->const_set("MIN"_s, float_new(DBL_MIN));
-    klass->const_set("MIN_10_EXP"_s, float_new(DBL_MIN_10_EXP));
-    klass->const_set("MIN_EXP"_s, float_new(DBL_MIN_EXP));
-    klass->const_set("NAN"_s, float_new(std::numeric_limits<double>::quiet_NaN()));
-    klass->const_set("RADIX"_s, float_new(std::numeric_limits<double>::radix));
-}
-
 // Keep these tags in sync with float_object.rs.
 enum class FloatFormat : uint8_t {
     Display,

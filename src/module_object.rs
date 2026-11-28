@@ -2871,3 +2871,55 @@ pub(crate) fn reset_definition_defaults(module: *mut c_void) {
     const PUBLIC: c_int = 2;
     unsafe { (*module_data(module)).definition_defaults = ModuleEvalDefaults { visibility: PUBLIC, module_function: false } };
 }
+
+const MODULE_SIZE: usize = MODULE_DATA_OFFSET + core::mem::size_of::<ModuleData>();
+
+/// A new, empty module or class cell whose module tables are ready; the
+/// caller finishes a class's own data.
+pub(crate) fn allocate_module_cell(klass: *mut c_void, object_type: c_int, size: usize, native_exception: *mut c_void) -> RubyResult<Value> {
+    extern "C" {
+        fn memset(destination: *mut c_void, value: c_int, len: usize) -> *mut c_void;
+    }
+    let _lock = crate::gc::GcLock::new();
+    let cell = crate::object::allocate_object(klass, object_type, size, native_exception)?;
+    unsafe { memset(cell.wrapping_add(MODULE_DATA_OFFSET).cast(), 0, size.wrapping_sub(MODULE_DATA_OFFSET)) };
+    let module = cell.cast::<c_void>();
+    let data = module_data(module);
+    unsafe {
+        (*data).definition_defaults = ModuleEvalDefaults { visibility: PUBLIC_VISIBILITY as c_int, module_function: false };
+        nat_rust_init_module_identity(core::ptr::addr_of_mut!((*data).identity).cast(), ptr::null_mut());
+        nat_rust_init_module_ancestry(core::ptr::addr_of_mut!((*data).ancestry).cast(), ptr::null_mut());
+    }
+    Ok(Value::from_bits(module as u64))
+}
+
+/// A new module of class `klass`.
+pub(crate) fn create_module(klass: *mut c_void, object_type: c_int, native_exception: *mut c_void) -> RubyResult<Value> {
+    allocate_module_cell(klass, object_type, MODULE_SIZE, native_exception)
+}
+
+/// Sets the module's own name (not its full path).
+pub(crate) fn set_module_name(module: *mut c_void, name: &core::ffi::CStr) {
+    extern "C" {
+        fn strlen(text: *const core::ffi::c_char) -> usize;
+    }
+    let _lock = crate::gc::GcLock::new();
+    let identity = unsafe { core::ptr::addr_of_mut!((*module_data(module)).identity) }.cast();
+    unsafe { nat_rust_set_local_module_name(identity, name.as_ptr().cast(), strlen(name.as_ptr())) };
+}
+
+/// Points the module's ancestor chain at `next`, for wiring the core class
+/// tree at startup.
+pub(crate) fn set_chain_super(module: *mut c_void, next: *mut c_void) {
+    unsafe { nat_rust_set_module_chain_next(core::ptr::addr_of_mut!((*module_data(module)).ancestry).cast(), next) };
+}
+
+/// Includes `source` in `receiver` unless it is already an ancestor.
+pub(crate) fn splice_mixin(receiver: *mut c_void, source: *mut c_void, native_exception: *mut c_void) -> RubyResult<()> {
+    let _lock = crate::gc::GcLock::new();
+    let mut payload = 0;
+    let status = unsafe { nat_rust_splice_mixin(receiver, source, false, native_exception, &mut payload) };
+    // A failed allocation can leave earlier nodes in the chain.
+    unsafe { nat_rust_increment_method_cache_version() };
+    read_outcome(status, payload).map(|_| ())
+}

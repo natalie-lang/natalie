@@ -59,11 +59,7 @@ extern "C" void *__asan_addr_is_in_fake_stack(void *fake_stack, void *addr, void
 
 namespace Natalie {
 
-extern const char *ruby_platform;
-extern const char *ruby_release_date;
-
 // C linkage so a C constructor can replace it in tests.
-extern "C" const char *nat_ruby_revision;
 
 extern "C" {
 #include "onigmo.h"
