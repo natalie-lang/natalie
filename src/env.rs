@@ -1023,6 +1023,15 @@ pub(crate) unsafe fn set_env_variable(env: *mut c_void, index: usize, value: Val
     let _ = unsafe { set_variable(nat_rust_env_references(env).cast_mut(), index, true, value) };
 }
 
+/// Sets the exception `$!` reads in this frame and the frames it calls.
+///
+/// # Safety
+///
+/// `env` must be a live Env.
+pub(crate) unsafe fn set_env_exception(env: *mut c_void, exception: Value) {
+    unsafe { (*nat_rust_env_references(env).cast_mut()).exception = exception.to_bits() as *mut c_void };
+}
+
 /// The environment's lexical parent.
 ///
 /// # Safety

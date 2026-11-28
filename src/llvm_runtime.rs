@@ -2021,9 +2021,9 @@ unsafe extern "C" fn nat_llvm_call_library_initializer(
 // handlers and writes the value; otherwise reports the exception. A
 // top-level `return` that reached here through an `ensure` ends the program
 // quietly. Returns the process status (0 or 1).
-unsafe fn finish_program(env: *mut c_void, status: Status, payload: u64, result: *mut Value) -> core::ffi::c_int {
+unsafe fn finish_program(env: *mut c_void, status: Status, payload: u64, result: *mut Value, program: bool) -> core::ffi::c_int {
     match read_value_outcome(status, payload) {
-        Ok(value) => match crate::top_level::run_at_exit_handlers(env) {
+        Ok(value) => match crate::top_level::run_at_exit_handlers(env, None) {
             Ok(()) => {
                 unsafe { result.write(value) };
                 0
@@ -2035,12 +2035,12 @@ unsafe fn finish_program(env: *mut c_void, status: Status, payload: u64, result:
             }
         },
         Err(RubyExit::Exception(exception)) if unsafe { crate::exception_object::is_return_jump(exception) } => {
-            let _ = crate::top_level::run_at_exit_handlers(env);
+            let _ = crate::top_level::run_at_exit_handlers(env, None);
             0
         }
         Err(exit) => {
             let exception = crate::fiber_object::root_exit_exception(env, exit);
-            let _ = crate::top_level::handle_top_level_exception(env, Value::from_bits(exception), true);
+            let _ = crate::top_level::handle_top_level_exception(env, Value::from_bits(exception), program);
             1
         }
     }
@@ -2057,7 +2057,7 @@ pub(crate) unsafe extern "C" fn nat_rust_eval_program(env: *mut c_void, result: 
     let main = Value::from_bits(unsafe { (*crate::global_env::global_env_data()).main_obj } as u64);
     let mut payload = 0;
     let status = unsafe { entry(env, main, &mut payload) };
-    unsafe { finish_program(env, status, payload, result) }
+    unsafe { finish_program(env, status, payload, result, true) }
 }
 
 /// Runs one REPL input: 0 with its value in `result`, or 1 after reporting
@@ -2069,7 +2069,10 @@ pub(crate) unsafe extern "C" fn nat_rust_eval_program(env: *mut c_void, result: 
 /// writable.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_repl_eval(env: *mut c_void, result: *mut Value, entry: ProgramEntry) -> core::ffi::c_int {
-    unsafe { nat_rust_eval_program(env, result, entry) }
+    let main = Value::from_bits(unsafe { (*crate::global_env::global_env_data()).main_obj } as u64);
+    let mut payload = 0;
+    let status = unsafe { entry(env, main, &mut payload) };
+    unsafe { finish_program(env, status, payload, result, false) }
 }
 
 /// Checks a built-in Ruby file's initializer at startup. A failure means

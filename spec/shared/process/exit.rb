@@ -122,10 +122,8 @@ describe :process_exit!, shared: true do
     end
     raise 'original error'
     RUBY
-    NATFIXME 'it overrides the original exception and exit status when called from #at_exit', exception: SpecFailedException do
-      out = ruby_exe(code, args: '2>&1', exit_status: 21)
-      out.should == "in at_exit\n$! is RuntimeError:original error\n"
-      $?.exitstatus.should == 21
-    end
+    out = ruby_exe(code, args: '2>&1', exit_status: 21)
+    out.should == "in at_exit\n$! is RuntimeError:original error\n"
+    $?.exitstatus.should == 21
   end
 end

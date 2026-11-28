@@ -11,14 +11,18 @@ fn intern(name: &core::ffi::CStr) -> RubyResult<Value> {
     crate::value::intern_method_name(name)
 }
 
-/// Runs the `at_exit` handlers, most recently registered first.
-pub(crate) fn run_at_exit_handlers(env: *mut c_void) -> RubyResult<()> {
+/// Runs the `at_exit` handlers, most recently registered first, with `$!`
+/// set to the exception ending the program, if any.
+pub(crate) fn run_at_exit_handlers(env: *mut c_void, exception: Option<Value>) -> RubyResult<()> {
     let handlers = crate::global_env::read_global_variable(env, intern(c"$NAT_at_exit_handlers")?)?;
     let Some(handlers) = crate::array_object::ArrayHandle::from_value(handlers) else { return Ok(()) };
     // The script has finished: handlers keep its exception context but don't
     // report the script as their caller.
     let callback_env = unsafe { crate::env::nat_rust_copy_env(env) };
     unsafe { crate::env::set_location(callback_env, core::ptr::null(), 0) };
+    if let Some(exception) = exception {
+        unsafe { crate::env::set_env_exception(callback_env, exception) };
+    }
     loop {
         let length = handlers.len();
         if length == 0 {
@@ -98,12 +102,14 @@ fn exit_code(env: *mut c_void, exception: Value, ivar: &core::ffi::CStr, offset:
 
 /// Handles an exception that reached the top of the program or a thread:
 /// SystemExit and SignalException end the process with their status; any
-/// other is printed (by a thread only when it reports exceptions).
+/// other is printed (by a thread only when it reports exceptions). With
+/// `run_exit_handlers`, the `at_exit` handlers run first, as when a program
+/// ends.
 pub(crate) fn handle_top_level_exception(env: *mut c_void, exception: Value, run_exit_handlers: bool) -> RubyResult<()> {
     if is_a(env, exception, c"SystemExit")? {
         let code = exit_code(env, exception, c"@status", 0)?;
         if run_exit_handlers {
-            run_at_exit_handlers(env)?;
+            run_at_exit_handlers(env, Some(exception))?;
         }
         nat_rust_clean_up_and_exit(code);
     }
@@ -113,6 +119,12 @@ pub(crate) fn handle_top_level_exception(env: *mut c_void, exception: Value, run
     }
     let thread = crate::thread_object::current_thread_value();
     if crate::thread_object::is_main_thread(thread) {
+        if run_exit_handlers {
+            if let Err(exit) = run_at_exit_handlers(env, Some(exception)) {
+                let failure = crate::fiber_object::root_exit_exception(env, exit);
+                handle_top_level_exception(env, Value::from_bits(failure), false)?;
+            }
+        }
         print_exception(env, exception, None)
     } else if crate::thread_object::reports_exceptions(thread) {
         print_exception(env, exception, Some(thread))
