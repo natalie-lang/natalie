@@ -22,7 +22,7 @@ fn features(env: *mut c_void, native_exception: *mut c_void) -> RubyResult<Array
 }
 
 #[no_mangle]
-unsafe extern "C" fn nat_rust_begin_require(
+pub(crate) unsafe extern "C" fn nat_rust_begin_require(
     slot: *mut *mut LoadedFiles, env: *mut c_void, name: *mut c_void,
     native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
@@ -54,7 +54,7 @@ unsafe extern "C" fn nat_rust_begin_require(
 }
 
 #[no_mangle]
-unsafe extern "C" fn nat_rust_cancel_require(
+pub(crate) unsafe extern "C" fn nat_rust_cancel_require(
     table: *mut LoadedFiles, env: *mut c_void, name: *mut c_void,
     native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {

@@ -76,3 +76,26 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_lexical_scope(
 unsafe fn lexical_scope_data(scope: *const c_void) -> *const c_void {
     (scope as *const u8).wrapping_add(8) as *const c_void
 }
+
+// CellKind::LexicalScope in gc/cell.hpp.
+const LEXICAL_SCOPE_KIND: u8 = 8;
+const LEXICAL_SCOPE_DATA_OFFSET: usize = 8;
+const LEXICAL_SCOPE_SIZE: usize = LEXICAL_SCOPE_DATA_OFFSET + core::mem::size_of::<LexicalScopeData>();
+
+/// A new lexical scope for `module` nested in `parent`.
+pub(crate) fn allocate_lexical_scope(parent: *mut c_void, module: *mut c_void) -> *mut c_void {
+    extern "C" {
+        fn abort() -> !;
+        fn nat_rust_heap_allocate(size: usize) -> *mut u8;
+    }
+    let _lock = crate::gc::GcLock::new();
+    let cell = unsafe { nat_rust_heap_allocate(LEXICAL_SCOPE_SIZE) };
+    if cell.is_null() {
+        unsafe { abort() };
+    }
+    unsafe {
+        cell.write(LEXICAL_SCOPE_KIND);
+        nat_rust_init_lexical_scope(cell.wrapping_add(LEXICAL_SCOPE_DATA_OFFSET).cast(), parent, module);
+    }
+    cell.cast()
+}

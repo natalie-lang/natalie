@@ -56,30 +56,6 @@ unsafe extern "C" fn nat_rust_case_equal(
     unsafe { write_value_outcome(case_equal(env, input, pattern, splat, native_exception), payload) }
 }
 
-extern "C" {
-    fn nat_rust_prepare_load(
-        env: *mut c_void, path: *const c_char, require_once: bool, filename: *mut *mut c_void,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_execute_loaded_file(
-        env: *mut c_void, path: *const c_char, body: LoadedFile,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_cancel_loaded_file(
-        env: *mut c_void, filename: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_call_region(
-        env: *mut c_void,
-        receiver: Value,
-        args: *mut c_void,
-        block: *mut c_void,
-        callback: Callback,
-        frame: *mut u64,
-        exception: u64,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-}
 
 unsafe fn is_file_return(exit: &RubyExit, point: i64) -> bool {
     matches!(*exit, RubyExit::Exception(exception) if unsafe { matches_jump(exception, point) })
@@ -109,14 +85,14 @@ pub(crate) unsafe extern "C" fn nat_rust_load_file(
         let mut filename = null_mut();
         let mut detail = 0;
         let status = unsafe {
-            nat_rust_prepare_load(env, path, require_once, &mut filename, native_exception, &mut detail)
+            prepare_load(env, path, require_once, &mut filename, native_exception, &mut detail)
         };
         if !read_value_outcome(status, detail)?.is_truthy() {
             return Ok(Value::from_bool(false));
         }
 
         unsafe { payload.write(Value::NIL.to_bits()) };
-        let status = unsafe { nat_rust_execute_loaded_file(env, path, body, native_exception, payload) };
+        let status = unsafe { execute_loaded_file(env, path, body, payload) };
         match read_outcome(status, unsafe { *payload }) {
             Ok(_) => Ok(Value::from_bool(true)),
             Err(exit) if unsafe { is_file_return(&exit, return_point) } => Ok(Value::from_bool(true)),
@@ -124,7 +100,7 @@ pub(crate) unsafe extern "C" fn nat_rust_load_file(
                 if require_once {
                     // Leave the original exit in the caller's GC-visible slot during rollback.
                     let status = unsafe {
-                        nat_rust_cancel_loaded_file(env, filename, native_exception, &mut detail)
+                        cancel_loaded_file(env, filename, native_exception, &mut detail)
                     };
                     read_outcome(status, detail)?;
                 }
@@ -1789,4 +1765,179 @@ unsafe extern "C" fn nat_llvm_autoload_checked(
 #[no_mangle]
 extern "C" fn nat_llvm_redo() {
     crate::fiber_object::set_redo_flag();
+}
+
+// Loading compiled files and running class bodies.
+
+// Interns the file's feature name and, for a require, claims it. The
+// payload is whether the file should run.
+unsafe fn prepare_load(
+    env: *mut c_void, path: *const c_char, require_once: bool, filename: *mut *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let name = match unsafe { intern_c_name(path, native_exception) } {
+        Ok(name) => name,
+        Err(exit) => return unsafe { write_value_outcome(Err(exit), payload) },
+    };
+    unsafe { filename.write(name.to_bits() as *mut c_void) };
+    if !require_once {
+        unsafe { payload.write(Value::from_bool(true).to_bits()) };
+        return Status::Ok;
+    }
+    let _lock = crate::gc::GcLock::new();
+    let files = unsafe { core::ptr::addr_of_mut!((*crate::global_env::global_env_data()).files) };
+    unsafe { crate::global_env::loaded_files::nat_rust_begin_require(files.cast(), env, name.to_bits() as *mut c_void, native_exception, payload) }
+}
+
+// Runs a loaded file's body at the top level of the main object.
+unsafe fn execute_loaded_file(env: *mut c_void, path: *const c_char, body: LoadedFile, payload: *mut u64) -> Status {
+    let global = unsafe { &*crate::global_env::global_env_data() };
+    let scope = unsafe { crate::env::env_lexical_scope(global.main_env) };
+    let mut loaded = crate::env::StackEnv::body_frame(env, scope, null_mut(), path);
+    let mut args = crate::args::NativeArgs::empty();
+    unsafe {
+        body(
+            core::ptr::addr_of_mut!(loaded).cast(), Value::from_bits(global.main_obj as u64), core::ptr::addr_of_mut!(args).cast(), null_mut(),
+            payload,
+        )
+    }
+}
+
+// Releases a require claimed by a file that failed to load.
+unsafe fn cancel_loaded_file(env: *mut c_void, filename: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let _lock = crate::gc::GcLock::new();
+    let files = unsafe { (*crate::global_env::global_env_data()).files };
+    unsafe { crate::global_env::loaded_files::nat_rust_cancel_require(files.cast(), env, filename, native_exception, payload) }
+}
+
+/// `require`/`load` of a file the compiler built in.
+///
+/// # Safety
+///
+/// `path` is NUL-terminated, `body` is the compiled file, and `payload` is
+/// writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_load_checked(
+    env: *mut c_void, path: *const c_char, body: LoadedFile, require_once: core::ffi::c_int, return_point: i64, payload: *mut u64,
+) -> Status {
+    checked_status(|ne| unsafe { nat_rust_load_file(env, path, body, require_once != 0, return_point, ne, payload) })
+}
+
+// Runs a class or module body with the module as self, in a scope nested in
+// the caller's.
+unsafe fn eval_type(env: *mut c_void, module: Value, body: LlvmCheckedFn, payload: *mut u64) -> Status {
+    let module_cell = module.to_bits() as *mut c_void;
+    let scope = crate::lexical_scope::allocate_lexical_scope(unsafe { crate::env::env_lexical_scope(env) }, module_cell);
+    let mut frame = crate::env::StackEnv::body_frame(env, scope, module_cell, core::ptr::null());
+    let mut args = crate::args::NativeArgs::empty();
+    let status = unsafe { body(core::ptr::addr_of_mut!(frame).cast(), module, core::ptr::addr_of_mut!(args).cast(), null_mut(), payload) };
+    if matches!(status, Status::Ok) {
+        crate::module_object::reset_definition_defaults(module_cell);
+    }
+    status
+}
+
+/// `class Name < Super` / `module Name`: finds or creates the type, then
+/// runs its body.
+///
+/// # Safety
+///
+/// `name` is NUL-terminated, `body` is the compiled body, and `payload` is
+/// writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_declare_type_checked(
+    env: *mut c_void, namespace: Value, receiver: Value, name: *const c_char, superclass: Value, body: LlvmCheckedFn,
+    is_private: core::ffi::c_int, is_module: core::ffi::c_int, explicit_superclass: core::ffi::c_int, payload: *mut u64,
+) -> Status {
+    const STRICT: core::ffi::c_int = 1;
+    const STRICT_PRIVATE: core::ffi::c_int = 2;
+    let status = checked_status(|ne| {
+        let name = match unsafe { intern_c_name(name, ne) } {
+            Ok(name) => name,
+            Err(exit) => return unsafe { write_value_outcome(Err(exit), payload) },
+        };
+        let mode = if is_private != 0 { STRICT_PRIVATE } else { STRICT };
+        unsafe {
+            crate::object::nat_rust_define_type(
+                env, namespace, receiver, name.to_bits() as *mut c_void, mode, superclass, is_module != 0, explicit_superclass != 0, ne, payload,
+            )
+        }
+    });
+    if !matches!(status, Status::Ok) {
+        return status;
+    }
+    unsafe { eval_type(env, Value::from_bits(payload.read()), body, payload) }
+}
+
+/// `class << object`: runs the body in the object's singleton class.
+///
+/// # Safety
+///
+/// `body` is the compiled body and `payload` writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_with_singleton_checked(env: *mut c_void, object: Value, body: LlvmCheckedFn, payload: *mut u64) -> Status {
+    let status = checked_status(|ne| unsafe { crate::object::nat_rust_singleton_class(env, object, ne, payload) });
+    if !matches!(status, Status::Ok) {
+        return status;
+    }
+    unsafe { eval_type(env, Value::from_bits(payload.read()), body, payload) }
+}
+
+/// `module_eval` with a string: constants in the string resolve in the
+/// receiver when it is a module.
+///
+/// # Safety
+///
+/// `env` is the evaluated code's frame.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_module_eval_string_scope(env: *mut c_void, receiver: Value) {
+    if crate::module_object::is_module(receiver) {
+        let scope = crate::lexical_scope::allocate_lexical_scope(unsafe { crate::env::env_lexical_scope(env) }, receiver.to_bits() as *mut c_void);
+        unsafe { crate::env::set_env_lexical_scope(env, scope) };
+    }
+}
+
+// Runs one region callback of a rescue, ensure, once, or defined? driver.
+// Compiled callbacks report every exit as a status.
+#[allow(clippy::too_many_arguments)]
+unsafe fn nat_rust_call_region(
+    env: *mut c_void, receiver: Value, args: *mut c_void, block: *mut c_void, callback: Callback, frame: *mut u64, exception: u64,
+    _native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { callback(env, receiver, args, block, frame, exception as *mut c_void, payload) }
+}
+
+/// One pass through a `while`/`until` body. `branch` says how the loop
+/// continues: on, break (with the payload as the loop's value), next, or
+/// redo.
+///
+/// # Safety
+///
+/// The callback and frame are the compiled loop's, and `branch` and
+/// `payload` are writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_loop_step_checked(
+    env: *mut c_void, receiver: Value, args: *mut c_void, block: *mut c_void, body: Callback, frame: *mut u64, exception: *mut c_void,
+    branch: *mut LoopBranch, break_point: i64, next_point: i64, redo_point: i64, payload: *mut u64,
+) -> Status {
+    unsafe { branch.write(LoopBranch::Continue) };
+    let status = checked_status(|ne| {
+        let status = unsafe { crate::thread_object::nat_rust_thread_deliver_pending(env, crate::thread_object::Checkpoint::NonBlocking, ne, payload) };
+        if !matches!(status, Status::Ok) {
+            return status;
+        }
+        unsafe { body(env, receiver, args, block, frame, exception, payload) }
+    });
+    if !matches!(status, Status::RubyException) {
+        return status;
+    }
+    let taken = unsafe { nat_rust_loop_branch(payload.read(), break_point, next_point, redo_point) };
+    let (continuing, breaking) = (matches!(taken, LoopBranch::Continue), matches!(taken, LoopBranch::Break));
+    unsafe { branch.write(taken) };
+    if continuing {
+        status
+    } else if breaking {
+        checked_status(|ne| unsafe { crate::method::nat_rust_method_exit_value(env, payload.read(), ne, payload) })
+    } else {
+        Status::Ok
+    }
 }

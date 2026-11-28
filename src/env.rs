@@ -805,6 +805,16 @@ impl StackEnv {
         }
     }
 
+    /// The frame a class or module body, or a loaded file, runs in: called
+    /// from `caller`, resolving constants in `scope`.
+    pub(crate) fn body_frame(caller: *mut c_void, scope: *mut c_void, module: *mut c_void, file: *const core::ffi::c_char) -> Self {
+        let mut references = EnvReferences::new(null_mut());
+        references.caller = caller;
+        references.lexical_scope = scope;
+        references.module = module;
+        StackEnv { kind: ENV_CELL_KIND, stack_marked: false, references, file, line: 0, code_location_transparent: false }
+    }
+
     /// The frame a method body runs in: a child of the method's closure
     /// (if any), called from `caller`, at the caller's location.
     pub(crate) fn method_frame(

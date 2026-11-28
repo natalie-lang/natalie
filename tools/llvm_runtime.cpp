@@ -58,72 +58,10 @@ extern "C" Rust::Status nat_rust_new_range(Env *, uint64_t, uint64_t, bool, std:
 
 extern "C" Rust::Status nat_rust_assign_compiled_constant(Env *, uint64_t, SymbolObject *, uint64_t, bool, LexicalScope *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
-static Rust::Status llvm_eval_type(Env *env, ModuleObject *type, LlvmCheckedFn fn, uint64_t *payload) {
-    Env body_env;
-    type->prepare_body_env(env, body_env);
-    Args args;
-    auto status = fn(&body_env, nat_llvm_pack(type), &args, nullptr, payload);
-    if (status == Rust::Status::Ok)
-        type->reset_body_defaults();
-    return status;
-}
-
-extern "C" Rust::Status nat_llvm_declare_type_checked(Env *env, uint64_t ns, uint64_t self, const char *name, uint64_t superclass, LlvmCheckedFn fn, int is_private, int is_module, int explicit_superclass, uint64_t *payload) {
-    std::exception_ptr native_exception;
-    auto status = Rust::capture_status([&] {
-        auto mode = is_private ? Object::ConstLookupSearchMode::StrictPrivate : Object::ConstLookupSearchMode::Strict;
-        auto symbol = SymbolObject::intern(name);
-        auto status = Object::define_type_checked(env, nat_llvm_unpack(ns), nat_llvm_unpack(self), symbol, mode, nat_llvm_unpack(superclass), is_module, explicit_superclass, &native_exception, payload);
-        if (status != Rust::Status::Ok)
-            return status;
-        return llvm_eval_type(env, nat_llvm_unpack(*payload).as_module(), fn, payload);
-    },
-        &native_exception, payload);
-    if (status == Rust::Status::NativeException)
-        std::rethrow_exception(native_exception);
-    return status;
-}
-
 // Older relocatable objects have no flag for an explicit superclass.
 extern "C" bool nat_rust_matches_file_return(Rust::Status, uint64_t, int64_t) noexcept;
 
 extern "C" Rust::Status nat_rust_load_file(Env *, const char *, LlvmCheckedFn, bool, int64_t, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_prepare_load(Env *env, const char *path, bool require_once, SymbolObject **filename, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        *filename = SymbolObject::intern(path);
-        return nat_llvm_pack(bool_object(!require_once || GlobalEnv::the()->begin_require(env, *filename)));
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_execute_loaded_file(Env *env, const char *path, LlvmCheckedFn fn, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        Env loaded;
-        loaded.set_caller(env);
-        loaded.set_lexical_scope(GlobalEnv::the()->main_env()->lexical_scope());
-        loaded.set_file(path);
-        Args args;
-        return fn(&loaded, nat_llvm_pack(GlobalEnv::the()->main_obj()), &args, nullptr, payload);
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_cancel_loaded_file(Env *env, SymbolObject *filename, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        GlobalEnv::the()->cancel_require(env, filename);
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_llvm_load_checked(Env *env, const char *path, LlvmCheckedFn fn, int require_once, int64_t return_point, uint64_t *payload) {
-    std::exception_ptr native_exception;
-    auto status = nat_rust_load_file(env, path, fn, require_once, return_point, &native_exception, payload);
-    if (status == Rust::Status::NativeException)
-        std::rethrow_exception(native_exception);
-    return status;
-}
 
 extern "C" Rust::Status nat_rust_append_splat(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_destructure_array(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
@@ -135,13 +73,6 @@ extern "C" Rust::Status nat_rust_interpolate_string(Env *, StringObject *, uint6
 // share their caller's Env, so locals and closures retain their Ruby scope.
 using LlvmCheckedRegionFn = Rust::Status (*)(Env *, uint64_t, Args *, Block *, uint64_t *, ExceptionObject *, uint64_t *);
 
-extern "C" Rust::Status nat_rust_call_region(Env *env, uint64_t self, Args *args, Block *block, LlvmCheckedRegionFn callback, uint64_t *frame, uint64_t exception, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        return callback(env, self, args, block, frame, reinterpret_cast<ExceptionObject *>(exception), payload);
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_rescue_region(Env *, uint64_t, Args *, Block *, LlvmCheckedRegionFn, LlvmCheckedRegionFn, uint64_t *, int64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_ensure_region(Env *, uint64_t, Args *, Block *, LlvmCheckedRegionFn, LlvmCheckedRegionFn, uint64_t *, std::exception_ptr *, uint64_t *) noexcept;
 
@@ -150,20 +81,6 @@ extern "C" Rust::Status nat_rust_once_region(Env *, uint64_t, Args *, Block *, R
 extern "C" Rust::Status nat_rust_match_exception(Env *, ExceptionObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_llvm_singleton_class_checked(Env *, uint64_t, uint64_t *);
-
-extern "C" Rust::Status nat_llvm_with_singleton_checked(Env *env, uint64_t object, LlvmCheckedFn fn, uint64_t *payload) {
-    auto status = nat_llvm_singleton_class_checked(env, object, payload);
-    if (status != Rust::Status::Ok)
-        return status;
-    auto *singleton = nat_llvm_unpack(*payload).as_class();
-    return Rust::capture_ruby_exit([&] { return llvm_eval_type(env, singleton, fn, payload); }, payload);
-}
-
-extern "C" void nat_llvm_module_eval_string_scope(Env *env, uint64_t receiver) {
-    auto self = nat_llvm_unpack(receiver);
-    if (self.is_module())
-        env->set_lexical_scope(new LexicalScope { env->lexical_scope(), self.as_module() });
-}
 
 extern "C" Rust::Status nat_llvm_super_checked(Env *env, uint64_t receiver, uint64_t array, Args *forwarded, uint64_t block, Block *default_block, int with_block, int keywords, uint64_t *payload) {
     auto dispatch = [&](Args &&args, uint64_t *result) {
@@ -190,24 +107,6 @@ enum class LoopBranch : uint64_t {
 };
 
 extern "C" LoopBranch nat_rust_loop_branch(uint64_t, int64_t, int64_t, int64_t) noexcept;
-
-extern "C" Rust::Status nat_llvm_loop_step_checked(Env *env, uint64_t self, Args *args, Block *block, LlvmCheckedRegionFn fn, uint64_t *frame, ExceptionObject *exception, LoopBranch *branch, int64_t break_point, int64_t next_point, int64_t redo_point, uint64_t *payload) {
-    *branch = LoopBranch::Continue;
-    auto status = Rust::capture_ruby_exit([&] {
-        ThreadObject::deliver_current_pending(env, ThreadObject::CheckpointKind::NonBlocking);
-        return fn(env, self, args, block, frame, exception, payload);
-    },
-        payload);
-    if (status != Rust::Status::RubyException)
-        return status;
-
-    *branch = nat_rust_loop_branch(*payload, break_point, next_point, redo_point);
-    if (*branch == LoopBranch::Continue)
-        return status;
-    if (*branch == LoopBranch::Break)
-        *payload = nat_llvm_pack(reinterpret_cast<ExceptionObject *>(*payload)->ivar_get(env, "@exit_value"_s));
-    return Rust::Status::Ok;
-}
 
 using LlvmEntryFn = Rust::Status (*)(Env *, uint64_t, uint64_t *);
 

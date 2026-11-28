@@ -2854,3 +2854,9 @@ pub(crate) unsafe extern "C" fn nat_rust_define_native_method(
     let module_function = unsafe { (*nat_rust_method_definition_defaults(receiver)).module_function };
     unsafe { nat_rust_install_method_body(env, receiver, name, method, visibility, initialize, module_function, native_exception, payload) }
 }
+
+/// Resets `private`/`module_function` defaults after a class body.
+pub(crate) fn reset_definition_defaults(module: *mut c_void) {
+    const PUBLIC: c_int = 2;
+    unsafe { (*module_data(module)).definition_defaults = ModuleEvalDefaults { visibility: PUBLIC, module_function: false } };
+}
