@@ -221,10 +221,7 @@ subsystems move.
    Fiber#resume, Thread#initialize, Object#singleton_method_alias, and
    FiberObject::yield). Find candidates by grepping for `->name(`, `.name(`,
    and `::name(` outside the definition, delete them, and let the build
-   report the ones still called through an implicit `this`. Include test/
-   in the search: native fixtures (test/support/llvm/fixture.cpp) and C++
-   embedded in the Ruby tests call the C++ API too, and the build doesn't
-   compile them.
+   report the ones still called through an implicit `this`.
    A C++ API that extensions use can also vanish without being deleted:
    executables link libnatalie.a statically, so once nothing in the runtime
    references a .cpp file's object, the linker drops it and a shared library
@@ -386,8 +383,7 @@ copies the fields into a fixed-layout struct for Rust (`src/etc_support.c`
 for Etc). Rust then builds the Ruby values.
 
 All the `lib/*.rb` extensions are Rust extensions: `syslog`, `zlib`,
-`yaml`, `linenoise`, `socket`, `openssl`, `ffi`, and `fiddle`. `test/support/cpp_extension/doubler.cpp` keeps the `.cpp`
-extension path covered by the compiler and build-cache tests.
+`yaml`, `linenoise`, `socket`, `openssl`, `ffi`, and `fiddle`.
 
 The next phase is roadmap steps 3-5: moving object storage behind Rust-owned
 data blocks. `StringObject`'s `TM::String` is the largest remaining one; its
@@ -405,9 +401,8 @@ functions (private instance method plus public singleton method), as
 ### Rust calls from native macros
 
 Ruby code that has `require 'natalie/inline'` can call an exported Rust
-function with `__rust_call__('nat_rust_name', arg, ...)`, the Rust
-counterpart of `__call__` (see `native-code.md`). Like the other native
-macros, it compiles away: no Ruby method is defined, so nothing shows up in
+function with `__rust_call__('nat_rust_name', arg, ...)` (see
+`native-code.md`). Like the other native macros, it compiles away: no Ruby method is defined, so nothing shows up in
 `methods`, `respond_to?`, or backtraces. Without the require, the name is an
 ordinary (undefined) method call. The first argument must be a string literal,
 and the rest are positional, with no splats, keywords, or blocks.
@@ -439,7 +434,7 @@ and the Ruby side calls them with `__rust_call__`; there's no init function.
 See `test/support/rust_extension/greeter.rs` and `lib/syslog.rs`.
 
 - The macro expander records the file in `required_rust_files` (required
-  once per program, like `.cpp` files).
+  once per program).
 - `LlvmBackend#rust_extension_objects` compiles each file with `rustc`
   (`no_std`, `panic=abort`, the runtime's opt level) against
   `build/libnatalie_runtime.rmeta` and caches the object under the build
@@ -490,12 +485,28 @@ because they touch C++ `Env`.
 `lib/yaml_support.c` wraps libyaml's parser and emitter for `lib/yaml.rs`;
 `lib/yaml.rb` maps Ruby values to YAML events and tokens back to values.
 
-Only programs linked by `compile_to_binary` link extensions so far; shared
-objects and relocatable output don't yet.
+Executables, shared objects, REPL inputs, and `-c` object output all link
+the program's Rust and C extensions. Two objects that both require the same
+extension can't be linked into one program, since each carries its symbols.
 
-No `lib/*.cpp` extensions or inline C++ remain in `lib/`. The `.cpp`
-extension path and the inline C++ macros are still supported for user
-code.
+`require 'name.c'` compiles a C file for glue a Rust extension needs; with a
+build directory, `BuildCache#c_object` caches it and rebuilds when an
+included header changes. C++ extensions and the inline C++ macros are gone:
+the compiler rejects `require 'name.cpp'` and macros like `__inline__` with
+an error pointing to Rust extensions.
+
+Shared and object output export `nat_init_<name>(Env *, Value)` (generated in
+IR, along with the same function under its C++ name `init_<name>`), which runs
+the file's top-level code in a frame of its own. A loader that might see a
+Ruby exception calls it through `nat_llvm_call_library_initializer`, which
+returns the exception as a status. REPL inputs export `EVAL`. Ordinary
+programs compile no C++; linking still goes through the C++ driver because
+the runtime contains C++ objects.
+
+Tests that need native code use Rust extensions in `test/support/`:
+`dispatch_probe.rs` (returns a send's escaping exit as a value),
+`library_loader.rs` (dlopens shared output), `fixture.rs`, and
+`gc_probe.rs`.
 
 ## Build and layout
 
@@ -534,8 +545,7 @@ or raise LocalJumpError, KeyError, or errno-based errors.
 
 Rust makes native blocks with `block::native_block(receiver, body, data,
 arity)`: `body` is an `extern "C"` Rust function that gets the block's self
-and `data`, and C++ (`nat_rust_native_block` in src/block.cpp) keeps both in
-the block's closure. `block::sized_enumerator` uses it for `enum_for` size
+and `data`, which live in locals 0 and 1 of the block's closure. `block::sized_enumerator` uses it for `enum_for` size
 callbacks (String, Hash, Array, Integer iteration, Range#each, Kernel#loop),
 so no C++ `size_fn` helpers are needed.
 
