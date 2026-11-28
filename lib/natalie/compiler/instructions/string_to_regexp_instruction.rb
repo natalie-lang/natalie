@@ -27,8 +27,9 @@ module Natalie
           else
             0
           end
-        transform.push_call(
-          "call i64 @nat_llvm_string_regexp(ptr %env, i64 #{transform.pop}, i32 #{@options}, i32 #{encoding_flag})",
+        transform.push_checked_call(
+          'nat_llvm_string_regexp_checked',
+          "ptr %env, i64 #{transform.pop}, i32 #{@options}, i32 #{encoding_flag}",
         )
       end
     end

@@ -1377,7 +1377,7 @@ pub(crate) use methods::{encoding_named, find as find_encoding, special_encoding
 ///
 /// `name` must be a NUL-terminated string.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_encoding_named(name: *const core::ffi::c_char) -> *mut core::ffi::c_void {
+pub(crate) unsafe extern "C" fn nat_rust_encoding_named(name: *const core::ffi::c_char) -> *mut core::ffi::c_void {
     extern "C" {
         fn strlen(text: *const core::ffi::c_char) -> usize;
     }

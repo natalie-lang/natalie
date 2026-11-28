@@ -967,3 +967,52 @@ unsafe extern "C" fn nat_llvm_push_block(env: *mut c_void, block: *mut c_void, n
     }
     value_or_abort(crate::proc_object::new_proc(block, 0, null_mut()))
 }
+
+/// A String literal, cached in `cache` when the literal is frozen.
+///
+/// # Safety
+///
+/// `bytes` holds `size` bytes, `encoding` names an encoding, `cache` is null
+/// or a process-lifetime slot, and `payload` is writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_string_checked(
+    env: *mut c_void, bytes: *const c_char, size: u64, encoding: *const c_char, status: core::ffi::c_int, cache: *mut *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    checked(payload, |ne| {
+        let _lock = crate::gc::GcLock::new();
+        let mut detail = 0;
+        let status = unsafe { crate::string_object::nat_rust_load_string_literal(env, bytes, size, encoding, status, cache, ne, &mut detail) };
+        read_value_outcome(status, detail)
+    })
+}
+
+/// A Regexp literal, compiled once into `cache`.
+///
+/// # Safety
+///
+/// `bytes` holds `size` bytes, `cache` is a process-lifetime slot, and
+/// `payload` is writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_regexp_checked(
+    env: *mut c_void, bytes: *const c_char, size: u64, options: core::ffi::c_int, encoding: core::ffi::c_int,
+    cache: *mut *mut OnceCache, payload: *mut u64,
+) -> Status {
+    checked(payload, |ne| {
+        let mut detail = 0;
+        let status = unsafe { crate::once_cache::nat_rust_cached_regexp(env, bytes, size, options, encoding, cache, ne, &mut detail) };
+        read_value_outcome(status, detail)
+    })
+}
+
+/// An interpolated Regexp literal.
+///
+/// # Safety
+///
+/// `source` is a String and `payload` writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_string_regexp_checked(
+    env: *mut c_void, source: Value, options: core::ffi::c_int, encoding: core::ffi::c_int, payload: *mut u64,
+) -> Status {
+    checked(payload, |ne| crate::regexp_object::interpolated_regexp(env, source, options, encoding, ne))
+}

@@ -2091,3 +2091,41 @@ pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, 
 pub(crate) fn regexp_value_encoding(regexp: Value) -> *mut c_void {
     regexp_encoding(unsafe { &*regexp_state(regexp) })
 }
+
+// The encoding flags the compiler emits for Regexp literals.
+const EUC_JP_LITERAL: c_int = 1;
+const BINARY_LITERAL: c_int = 2;
+
+/// A frozen Regexp literal. EUC-JP literals (`/.../e`) compile in EUC-JP;
+/// binary ones (`/.../n`) keep their source bytes as ASCII-8BIT.
+pub(crate) fn literal_regexp(
+    env: *mut c_void, bytes: *const core::ffi::c_char, size: u64, options: c_int, encoding_flag: c_int, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let source_encoding = if encoding_flag == BINARY_LITERAL { unsafe { crate::string_object::nat_rust_binary_encoding() } } else { crate::string_object::utf8_encoding() };
+    let pattern = crate::string_object::string_from_bytes(bytes.cast(), size as usize, source_encoding, native_exception)?;
+    let encoding = if encoding_flag == EUC_JP_LITERAL { unsafe { crate::encoding::nat_rust_encoding_named(c"EUC-JP".as_ptr()) } } else { core::ptr::null_mut() };
+    frozen_regexp(env, pattern, options, encoding, native_exception)
+}
+
+/// A frozen Regexp from an interpolated pattern. The flag (1 for EUC-JP, 2
+/// for UTF-8) only chooses the encoding when the pattern is ASCII-only.
+pub(crate) fn interpolated_regexp(env: *mut c_void, pattern: Value, options: c_int, encoding_flag: c_int, native_exception: *mut c_void) -> RubyResult<Value> {
+    const UTF8_INTERPOLATION: c_int = 2;
+    let mut encoding = core::ptr::null_mut();
+    if unsafe { crate::string_object::nat_rust_string_ascii_only(pattern.to_bits() as *mut c_void) } {
+        if encoding_flag == EUC_JP_LITERAL {
+            encoding = unsafe { crate::encoding::nat_rust_encoding_named(c"EUC-JP".as_ptr()) };
+        } else if encoding_flag == UTF8_INTERPOLATION {
+            encoding = crate::string_object::utf8_encoding();
+        }
+    }
+    frozen_regexp(env, pattern, options, encoding, native_exception)
+}
+
+fn frozen_regexp(env: *mut c_void, pattern: Value, options: c_int, encoding: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
+    let mut payload = 0;
+    let status = unsafe { nat_rust_new_regexp(env, pattern.to_bits() as *mut c_void, options, encoding, native_exception, &mut payload) };
+    let regexp = read_value_outcome(status, payload)?;
+    unsafe { crate::object::nat_rust_freeze_value(regexp) };
+    Ok(regexp)
+}

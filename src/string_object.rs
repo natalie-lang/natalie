@@ -27,11 +27,17 @@ struct LiteralRoots {
 // serializes cache updates, registration, and tracing.
 static mut ROOTS: *mut LiteralRoots = null_mut();
 
-extern "C" {
-    fn nat_rust_create_literal_string(
-        env: *mut c_void, bytes: *const c_char, size: u64, encoding: *const c_char, status: c_int,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
+// A String literal: chilled for status 1 (it warns before its first
+// mutation), frozen for status 2.
+fn create_literal_string(bytes: *const c_char, size: u64, encoding: *const c_char, status: c_int, native_exception: *mut c_void) -> RubyResult<Value> {
+    let encoding = unsafe { crate::encoding::nat_rust_encoding_named(encoding) };
+    let string = string_from_bytes(bytes.cast(), size as usize, encoding, native_exception)?;
+    match status {
+        1 => unsafe { (*string_data(string.to_bits() as *mut c_void)).chilled = 1 },
+        2 => unsafe { crate::object::nat_rust_freeze_value(string) },
+        _ => {}
+    }
+    Ok(string)
 }
 
 /// # Safety
@@ -53,8 +59,8 @@ unsafe extern "C" fn nat_rust_register_literal_strings(slots: *const *mut c_void
 /// The caller holds the GC lock and supplies a live string descriptor and
 /// writable outcomes. A non-null cache is a process-lifetime string slot.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_load_string_literal(
-    env: *mut c_void, bytes: *const c_char, size: u64, encoding: *const c_char, status: c_int,
+pub(crate) unsafe extern "C" fn nat_rust_load_string_literal(
+    _env: *mut c_void, bytes: *const c_char, size: u64, encoding: *const c_char, status: c_int,
     cache: *mut *mut c_void, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
@@ -64,11 +70,7 @@ unsafe extern "C" fn nat_rust_load_string_literal(
                 return Ok(Value::from_bits(current as u64));
             }
         }
-        let mut detail = 0;
-        let result = unsafe {
-            nat_rust_create_literal_string(env, bytes, size, encoding, status, native_exception, &mut detail)
-        };
-        let value = read_value_outcome(result, detail)?;
+        let value = create_literal_string(bytes, size, encoding, status, native_exception)?;
         if !cache.is_null() {
             unsafe {
                 nat_rust_register_literal_strings(cache, 1);

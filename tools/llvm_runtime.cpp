@@ -10,31 +10,6 @@ static_assert(static_cast<int>(ParamKind::Req) == 1 && static_cast<int>(ParamKin
     && static_cast<int>(ParamKind::Key) == 5 && static_cast<int>(ParamKind::KeyRest) == 6
     && static_cast<int>(ParamKind::NoKey) == 7 && static_cast<int>(ParamKind::Block) == 8);
 
-extern "C" Rust::Status nat_rust_load_string_literal(Env *, const char *, uint64_t, const char *, int, StringObject **, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" EncodingObject *nat_rust_encoding_named(const char *) noexcept;
-
-extern "C" Rust::Status nat_rust_create_literal_string(Env *env, const char *bytes, uint64_t size, const char *encoding_name, int status, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto encoding = nat_rust_encoding_named(encoding_name);
-        auto string = StringObject::create(bytes, size, encoding);
-        if (status == 1)
-            string->set_chilled(StringObject::Chilled::String);
-        else if (status == 2)
-            string->freeze();
-        return nat_llvm_pack(string);
-    },
-        native_exception, payload);
-}
-
-extern "C" uint64_t nat_llvm_string(Env *env, const char *bytes, uint64_t size, const char *encoding_name, int status, StringObject **cache) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto result = nat_rust_load_string_literal(env, bytes, size, encoding_name, status, cache, &native_exception, &payload);
-    return Rust::unwrap(result, payload, native_exception);
-}
-
 extern "C" Rust::Status nat_rust_hash_merge(Env *, Block *, HashObject *, bool, const Args *, size_t, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_llvm_const_checked(Env *env, uint64_t namespace_bits, uint64_t self_bits, const char *name, int strict, int raise, uint64_t *payload) {
@@ -364,41 +339,6 @@ extern "C" Rust::Status nat_llvm_to_array_checked(Env *env, uint64_t value, uint
 
 extern "C" Rust::Status nat_llvm_yield_array_checked(Env *env, uint64_t array, int keywords, uint64_t *payload) {
     return with_array_args(array, keywords, [&](Args &&args, uint64_t *result) { return llvm_run_yield_checked(env, std::move(args), result); }, payload);
-}
-
-extern "C" Rust::Status nat_rust_cached_regexp(Env *, const char *, uint64_t, int, int, Rust::OnceCache **, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_create_literal_regexp(Env *env, const char *bytes, uint64_t size, int options, int encoding_flag, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto encoding = encoding_flag == 1 ? EncodingObject::get(Encoding::EUC_JP) : nullptr;
-        auto source_encoding = EncodingObject::get(encoding_flag == 2 ? Encoding::ASCII_8BIT : Encoding::UTF_8);
-        auto pattern = StringObject::create(String(bytes, size), source_encoding);
-        auto regex = regexp_new(env, pattern, options, encoding);
-        regex->freeze();
-        return nat_llvm_pack(regex);
-    },
-        native_exception, payload);
-}
-
-extern "C" uint64_t nat_llvm_regexp(Env *env, const char *bytes, uint64_t size, int options, int encoding_flag, Rust::OnceCache **cache) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_cached_regexp(env, bytes, size, options, encoding_flag, cache, &native_exception, &payload);
-    return Rust::unwrap(status, payload, native_exception);
-}
-
-extern "C" uint64_t nat_llvm_string_regexp(Env *env, uint64_t source, int options, int encoding_flag) {
-    auto *pattern = nat_llvm_unpack(source).as_string();
-    EncodingObject *encoding = nullptr;
-    if (pattern->is_ascii_only()) {
-        if (encoding_flag == 1)
-            encoding = EncodingObject::get(Encoding::EUC_JP);
-        else if (encoding_flag == 2)
-            encoding = EncodingObject::get(Encoding::UTF_8);
-    }
-    auto regex = regexp_new(env, pattern, options, encoding);
-    regex->freeze();
-    return nat_llvm_pack(regex);
 }
 
 extern "C" Rust::Status nat_rust_interpolate_string(Env *, StringObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;

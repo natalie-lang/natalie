@@ -22,10 +22,6 @@ extern "C" {
         native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_release_once(cache: *mut c_void, value: Value, present: bool);
-    fn nat_rust_create_literal_regexp(
-        env: *mut c_void, bytes: *const c_char, size: u64, options: c_int, encoding: c_int,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
 }
 
 #[no_mangle]
@@ -124,7 +120,7 @@ impl Drop for OnceGuard {
 }
 
 #[no_mangle]
-unsafe extern "C" fn nat_rust_cached_regexp(
+pub(crate) unsafe extern "C" fn nat_rust_cached_regexp(
     env: *mut c_void, bytes: *const c_char, size: u64, options: c_int, encoding: c_int,
     slot: *mut *mut OnceCache, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
@@ -135,7 +131,7 @@ unsafe extern "C" fn nat_rust_cached_regexp(
         }
         unsafe { payload.write(Value::NIL.to_bits()) };
         let status = unsafe {
-            nat_rust_create_literal_regexp(env, bytes, size, options, encoding, native_exception, payload)
+            crate::write_value_outcome(crate::regexp_object::literal_regexp(env, bytes, size, options, encoding, native_exception), payload)
         };
         let value = read_value_outcome(status, unsafe { *payload })?;
         guard.value = Some(value);
