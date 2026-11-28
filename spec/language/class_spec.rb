@@ -398,8 +398,6 @@ end
 
 describe "class provides hooks" do
   it "calls inherited when a class is created" do
-    NATFIXME 'calls inherited when a class is created', exception: SpecFailedException do
-      ClassSpecs::H.track_inherited.should == [ClassSpecs::K]
-    end
+    ClassSpecs::H.track_inherited.should == [ClassSpecs::K]
   end
 end

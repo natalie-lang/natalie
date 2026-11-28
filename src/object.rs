@@ -718,6 +718,10 @@ fn create_type_definition(
     let mut payload = 0;
     let status = unsafe { crate::constant::nat_rust_assign_constant_locked(env, owner, name, definition, &mut payload) };
     read_outcome(status, payload)?;
+    if !is_module {
+        let parent = crate::class_object::class_superclass(env, definition)?;
+        crate::class_object::notify_inherited(env, parent, definition)?;
+    }
     Ok(definition)
 }
 

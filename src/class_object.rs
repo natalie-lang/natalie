@@ -257,6 +257,7 @@ pub(crate) unsafe extern "C" fn nat_rust_class_initialize(
                 None,
             )
         }?;
+        notify_inherited(env, superclass, receiver)?;
         unsafe { module_object::initialize(env, receiver, block) }
     })();
     unsafe { write_value_outcome(outcome, payload) }
@@ -459,6 +460,14 @@ pub(crate) unsafe extern "C" fn copy_class(_env: *mut c_void, source: Value, pay
 pub(crate) unsafe extern "C" fn construct_class(klass: Value, payload: *mut u64) -> Status {
     unsafe { write_value_outcome(create_class(klass.to_bits() as *mut c_void), payload) }
 }
+
+/// Calls `parent.inherited(class)`, as Ruby does for every new subclass.
+pub(crate) fn notify_inherited(env: *mut c_void, parent: Value, class: Value) -> RubyResult<()> {
+    crate::send_with_arguments(env, parent, c"inherited", &[class]).map(|_| ())
+}
+
+// Class#inherited: the default hook does nothing.
+crate::rust_method::rust_method!(nat_rust_class_inherited, |_, _, _, _, _| Ok(Value::NIL));
 
 /// The class's superclass (skipping proxies), or nil.
 pub(crate) fn class_superclass(env: *mut c_void, class: Value) -> RubyResult<Value> {

@@ -261,6 +261,7 @@ gen.undefine_instance_method('Class', 'append_features')
 gen.undefine_instance_method('Class', 'prepend_features')
 gen.rust_binding('Class', 'initialize', 'nat_rust_class_initialize_method', argc: 0..1, pass_block: true, visibility: :private)
 gen.rust_binding('Class', 'superclass', 'nat_rust_class_superclass_method', argc: 0)
+gen.rust_binding('Class', 'inherited', 'nat_rust_class_inherited', argc: 1, visibility: :private)
 gen.rust_binding('Class', 'singleton_class?', 'nat_rust_class_singleton_class_p', argc: 0)
 
 gen.undefine_instance_method('Complex', 'new')
