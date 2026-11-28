@@ -510,11 +510,10 @@ included header changes. C++ extensions and the inline C++ macros are gone:
 the compiler rejects `require 'name.cpp'` and macros like `__inline__` with
 an error pointing to Rust extensions.
 
-Shared and object output export `nat_init_<name>(Env *, Value)` (generated in
-IR, along with the same function under its C++ name `init_<name>`), which runs
-the file's top-level code in a frame of its own. A loader that might see a
-Ruby exception calls it through `nat_llvm_call_library_initializer`, which
-returns the exception as a status. REPL inputs export `EVAL`. Ordinary
+Shared and object output export `nat_init_<name>(Env *, Value, uint64_t *)`
+(generated in IR), which runs the file's top-level code in a frame of its own
+and returns a status with the value or exception in the outcome slot. Native
+loaders call it through `nat_llvm_call_library_initializer`. REPL inputs export `EVAL`. Ordinary
 programs compile no C++; linking still goes through the C++ driver because
 the runtime contains C++ objects.
 

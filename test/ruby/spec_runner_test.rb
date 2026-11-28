@@ -41,7 +41,7 @@ class SpecRunnerTest < Minitest::Test
       assert status.success?, stderr
       assert_equal({ 'passed' => 1 }, report.fetch('summary'), JSON.pretty_generate(report))
       runs = report.fetch('results').first.fetch('runs')
-      assert_includes runs.fetch('llvm').fetch('stdout'), 'define i64 @nat_llvm_eval'
+      assert_includes runs.fetch('llvm').fetch('stdout'), 'define i32 @nat_llvm_eval'
       refute_includes runs.fetch('llvm').fetch('stdout'), '#include'
       assert_equal 1, report.fetch('passed_examples')
     end
