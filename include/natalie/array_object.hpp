@@ -38,9 +38,6 @@ public:
 
     void push(Value val);
 
-    Value pop();
-    Value shift();
-
     Value &at(size_t index) const {
         assert(index < storage().size());
         return storage()[index];

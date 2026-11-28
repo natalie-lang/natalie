@@ -53,9 +53,6 @@ public:
 
     void initialize_subclass_without_checks(ClassObject *, Env *, String, Optional<Type> = {});
 
-    static ClassObject *bootstrap_class_class(Env *);
-    static ClassObject *bootstrap_basic_object(Env *, ClassObject *);
-
     Type object_type() { return class_data().object_type; }
     void set_object_type(Type type) { class_data().object_type = type; }
 

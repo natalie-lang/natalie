@@ -55,8 +55,6 @@ public:
     static HashObject *create(Env *env, size_t argc, const Value *items);
     static HashObject *create(Env *env, const HashObject &other);
 
-    static HashObject *create_from_words(Env *, size_t, const uint64_t *);
-
     static Value ruby2_keywords_hash(Env *, Value);
 
     size_t size() const;

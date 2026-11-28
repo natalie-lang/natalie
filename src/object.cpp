@@ -204,18 +204,6 @@ extern "C" Rust::Status nat_rust_run_allocation_hook(Env *env, void *hook, uint6
 extern "C" Rust::Status nat_rust_object_new(Env *, uint64_t klass, Args *, Block *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_object_allocate(Env *, uint64_t klass, std::exception_ptr *, uint64_t *) noexcept;
 
-Rust::Status Object::new_checked(Env *env, Value klass, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return nat_rust_object_new(env, nat_llvm_pack(klass), &args, block, native_exception, payload);
-}
-
-Rust::Status Object::allocate_checked(Env *env, Value klass, Args &&args, Block *, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        args.ensure_argc_is(env, 0);
-        return nat_rust_object_allocate(env, nat_llvm_pack(klass), native_exception, payload);
-    },
-        native_exception, payload);
-}
-
 void Object::set_singleton_class(ClassObject *klass) {
     klass->set_is_singleton(true);
     klass->set_attached_object(this);
@@ -237,10 +225,6 @@ ClassObject *Object::singleton_class(Env *env, Value self) {
 
 ClassObject *Object::subclass(Env *env, Value superclass, const char *name) {
     return ClassObject::subclass_from_value(env, superclass, name);
-}
-
-void Object::extend_once(Env *env, ModuleObject *module) {
-    singleton_class(env, this)->include_once(env, module);
 }
 
 static_assert(static_cast<int>(Object::ConstLookupSearchMode::NotStrict) == 0
@@ -300,13 +284,6 @@ Value Object::const_set(Env *env, Value ns, SymbolObject *name, Value val) {
         env->raise("TypeError", "{} is not a class/module", ns.inspected(env));
 }
 
-Value Object::const_set_not_strict(Env *env, SymbolObject *name, Value val) {
-    auto scope_module = env->lexical_scope()
-        ? env->lexical_scope()->module()
-        : GlobalEnv::the()->Object();
-    return scope_module->const_set(name, val);
-}
-
 Value Object::const_set(Env *env, Value ns, SymbolObject *name, MethodFnPtr autoload_fn, StringObject *autoload_path) {
     if (ns.is_module())
         return ns.as_module()->const_set(name, autoload_fn, autoload_path);
@@ -352,10 +329,6 @@ extern "C" Rust::Status nat_rust_create_type_definition(Env *env, uint64_t ns, S
 
 extern "C" Rust::Status nat_rust_define_type(Env *, uint64_t ns, uint64_t self, SymbolObject *, Object::ConstLookupSearchMode, uint64_t superclass, bool is_module, bool explicit_superclass, std::exception_ptr *, uint64_t *) noexcept;
 
-Rust::Status Object::define_type_checked(Env *env, Value ns, Value self, SymbolObject *name, ConstLookupSearchMode mode, Value superclass, bool is_module, bool explicit_superclass, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return nat_rust_define_type(env, nat_llvm_pack(ns), nat_llvm_pack(self), name, mode, nat_llvm_pack(superclass), is_module, explicit_superclass, native_exception, payload);
-}
-
 bool Object::ivar_defined(Env *env, Value self, SymbolObject *name) {
     if (!self.has_instance_variables())
         return false;
@@ -390,14 +363,6 @@ Value Object::ivar_get(Env *env, SymbolObject *name) {
 
 Value Object::ivar_set(Env *env, SymbolObject *name, Value value) {
     return access_object_ivar(env, this, name, value, Rust::IvarOperation::Set);
-}
-
-Value Object::cvar_get(Env *env, SymbolObject *name) {
-    if (auto original_self = instance_eval_original_self()) {
-        // Get class variable in block definition scope
-        return (*original_self)->cvar_get_or_raise(env, name);
-    }
-    return cvar_get_or_raise(env, name);
 }
 
 Value Object::cvar_get_or_raise(Env *env, SymbolObject *name) {
@@ -450,15 +415,6 @@ void Object::method_alias(Env *env, Value self, SymbolObject *new_name, SymbolOb
     method_alias(env, self, Value(new_name), Value(old_name));
 }
 
-void Object::singleton_method_alias(Env *env, Value self, SymbolObject *new_name, SymbolObject *old_name) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    ClassObject *klass = singleton_class(env, self);
-    if (klass->is_frozen())
-        env->raise("FrozenError", "can't modify frozen object: {}", self.to_s(env)->string());
-    klass->method_alias(env, new_name, old_name);
-}
-
 SymbolObject *Object::define_singleton_method(Env *env, Value self, SymbolObject *name, MethodFnPtr fn, int arity, int break_point) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
@@ -476,14 +432,6 @@ SymbolObject *Object::define_singleton_method(Env *env, Value self, SymbolObject
     if (klass->is_frozen())
         env->raise("FrozenError", "can't modify frozen object: {}", self.to_s(env)->string());
     klass->define_method(env, name, block);
-    return name;
-}
-
-SymbolObject *Object::undefine_singleton_method(Env *env, Value self, SymbolObject *name) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    ClassObject *klass = singleton_class(env, self);
-    klass->undefine_method(env, name);
     return name;
 }
 
@@ -534,15 +482,6 @@ static SymbolObject *install_block_method(Env *env, Value self, SymbolObject *na
 
 SymbolObject *Object::define_method(Env *env, Value self, SymbolObject *name, Block *block) {
     return install_block_method(env, self, name, block, false);
-}
-
-Rust::Status Object::define_block_method_checked(Env *env, Value self, SymbolObject *name, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        install_block_method(env, self, name, block, true);
-        *payload = NIL_VALUE;
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
 }
 
 SymbolObject *Object::undefine_method(Env *env, Value self, SymbolObject *name) {

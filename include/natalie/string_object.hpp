@@ -106,7 +106,6 @@ public:
 
     EncodingObject *encoding() const { return data()->encoding.ptr(); }
     void set_encoding(EncodingObject *encoding) { data()->encoding = encoding; }
-    bool is_ascii_only() const;
 
     void prepend_char(Env *, char);
 

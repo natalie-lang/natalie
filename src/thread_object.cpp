@@ -161,27 +161,6 @@ extern "C" void nat_rust_thread_reset_after_fork() noexcept {
 
 static_assert(sizeof(pthread_mutex_t) <= 64, "update PTHREAD_MUTEX_SIZE in thread_object.rs");
 
-void ThreadObject::add_mutex(Object *mutex) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    for (auto existing : data()->mutexes) {
-        if (existing.object() == mutex)
-            return;
-    }
-    data()->mutexes.push(mutex);
-}
-
-void ThreadObject::remove_mutex(Object *mutex) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    for (size_t index = 0; index < data()->mutexes.size(); index++) {
-        if (data()->mutexes[index].object() == mutex) {
-            data()->mutexes.remove(index);
-            return;
-        }
-    }
-}
-
 void ThreadObject::visit_children(Visitor &visitor) const {
     Object::visit_children(visitor);
     for (auto arg : data()->args)

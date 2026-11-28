@@ -95,25 +95,6 @@ Value ArrayObject::copy_portion(uint64_t count, ArrayPortion portion) {
     return result;
 }
 
-static Value take_array_at(Env *env, ArrayObject *array, ArrayStorage &storage, int64_t index) {
-    std::unique_lock<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    uint64_t value;
-    if (!nat_rust_array_storage_take_at(&storage, index, env && array->is_frozen(), &value)) {
-        lock.unlock();
-        array->assert_not_frozen(env);
-        NAT_UNREACHABLE();
-    }
-    return nat_llvm_unpack(value);
-}
-
-Value ArrayObject::pop() {
-    return take_array_at(nullptr, this, storage(), -1);
-}
-
-Value ArrayObject::shift() {
-    return take_array_at(nullptr, this, storage(), 0);
-}
-
 extern "C" Rust::Status nat_rust_array_slice(Env *, uint64_t, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
 Value ArrayObject::ref(Env *env, Value index, Optional<Value> length) {

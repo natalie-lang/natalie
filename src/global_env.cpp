@@ -27,22 +27,6 @@ extern "C" Status nat_rust_create_global_info(SymbolObject *name, uint64_t value
         native_exception, payload);
 }
 
-bool GlobalEnv::begin_require(Env *env, SymbolObject *name) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_begin_require(&data()->files, env, name, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).is_truthy();
-}
-
-void GlobalEnv::cancel_require(Env *env, SymbolObject *name) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_cancel_require(data()->files, env, name, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-}
-
 static void validate_global_name(Env *env, SymbolObject *name) {
     if (!name->is_global_name())
         env->raise_name_error(name, "`{}' is not allowed as a global variable name", name->string());
@@ -83,29 +67,6 @@ Value GlobalEnv::global_alias(Env *env, SymbolObject *new_name, SymbolObject *ol
     uint64_t payload = 0;
     auto status = nat_rust_alias_global(&data()->global_variables, env, new_name, old_name, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-void GlobalEnv::global_set_read_hook(Env *env, SymbolObject *name, bool readonly, Rust::ReadGlobalHook read_hook) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    auto info = nat_rust_global_info(data()->global_variables, name);
-    if (!info) {
-        global_set(env, name, {}, readonly);
-        info = nat_rust_global_info(data()->global_variables, name);
-    }
-    assert(readonly == info->is_readonly());
-    info->set_read_hook(read_hook);
-}
-
-void GlobalEnv::global_set_write_hook(Env *env, SymbolObject *name, Rust::WriteGlobalHook write_hook) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    auto info = nat_rust_global_info(data()->global_variables, name);
-    if (!info)
-        env->raise("ScriptError", "Trying to add a write hook to undefined global variable {}", name->inspected(env));
-    if (info->is_readonly())
-        env->raise("ScriptError", "Trying to add a write hook to readonly global variable {}", name->inspected(env));
-    info->set_write_hook(write_hook);
 }
 
 }

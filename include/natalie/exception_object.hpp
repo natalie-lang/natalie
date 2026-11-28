@@ -35,17 +35,13 @@ public:
     static ExceptionObject *create(ClassObject *klass);
     static ExceptionObject *create(ClassObject *klass, Value message);
 
-    StringObject *to_s(Env *env);
-
     Backtrace *backtrace() { return data()->backtrace; }
-    Value backtrace(Env *);
 
     ExceptionObject *cause() { return data()->cause; }
     void set_cause(ExceptionObject *e) { data()->cause = e; }
 
     void set_local_jump_error_type(LocalJumpErrorType type) { data()->jump_type = type; }
     LocalJumpErrorType local_jump_error_type() { return data()->jump_type; }
-    bool is_local_jump_error_with_break_point(nat_int_t match_break_point) const;
 
     nat_int_t break_point() { return data()->break_point; }
     void set_break_point(nat_int_t break_point) { data()->break_point = break_point; }

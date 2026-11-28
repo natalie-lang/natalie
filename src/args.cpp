@@ -81,10 +81,6 @@ Args::Args(BorrowedStackFrame, size_t start, size_t size, bool has_keyword_hash)
     assert(start + size == tl_current_arg_stack->size());
 }
 
-Args Args::borrow_stack_frame(size_t start, size_t size, bool has_keyword_hash) {
-    return Args(BorrowedStackFrame {}, start, size, has_keyword_hash);
-}
-
 // Keep these tags in sync with ArgTake in src/args.rs.
 enum class ArgTake : uint32_t {
     Empty = 0,
@@ -106,15 +102,6 @@ Value Args::take(bool from_front, bool include_keyword_hash) {
 
 Value Args::shift(Env *, bool include_keyword_hash) {
     return take(true, include_keyword_hash);
-}
-
-Value Args::pop(Env *, bool include_keyword_hash) {
-    return take(false, include_keyword_hash);
-}
-
-Value Args::last() const {
-    assert(m_cursor.len > 0);
-    return (*tl_current_arg_stack)[m_cursor.start + m_cursor.len - 1];
 }
 
 ArrayObject *Args::to_array(bool include_keyword_hash) const {
@@ -219,28 +206,6 @@ HashObject *Args::pop_keyword_hash() {
 
     nat_rust_remove_keyword_arg(&m_cursor);
     return hash;
-}
-
-void Args::pop_empty_keyword_hash() {
-    if (!has_keyword_hash())
-        return;
-    auto hash = keyword_hash();
-    if (hash && hash->is_empty())
-        pop_keyword_hash();
-}
-
-Value Args::keyword_arg(Env *env, SymbolObject *name) const {
-    auto hash = keyword_hash();
-    if (!hash)
-        return Value::nil();
-    return hash->get(env, name).value_or(Value::nil());
-}
-
-bool Args::keyword_arg_present(Env *env, SymbolObject *name) const {
-    auto hash = keyword_hash();
-    if (!hash)
-        return false;
-    return hash->get(env, name).has_value();
 }
 
 HashObject *Args::keyword_arg_rest(Env *env, std::initializer_list<SymbolObject *> without) const {

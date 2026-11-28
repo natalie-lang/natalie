@@ -365,10 +365,6 @@ bool StringObject::valid_encoding() const {
     return nat_rust_string_encoding_validity(this, &data()->validity);
 }
 
-bool StringObject::is_ascii_only() const {
-    return nat_rust_string_ascii_only(this);
-}
-
 void StringObject::prepend_char(Env *env, char c) {
     data()->string.prepend_char(c);
 }

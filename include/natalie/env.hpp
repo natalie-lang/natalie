@@ -79,7 +79,6 @@ public:
     Value global_set(SymbolObject *, Optional<Value>, bool = false);
     Value global_alias(SymbolObject *, SymbolObject *);
 
-    const Method *current_method();
     void set_code_location_transparent() { m_code_location_transparent = true; }
 
     Value var_get(const char *, size_t);
@@ -152,11 +151,9 @@ public:
             warn(String::format(format, args...));
     }
 
-    void ensure_block_given(Block *);
     void ensure_no_extra_keywords(HashObject *);
     void ensure_no_extra_keywords(Value kwargs) { return ensure_no_extra_keywords(kwargs.as_hash()); }
 
-    Value last_match();
     void share_match_scope(Env *captured);
 
     void build_vars(size_t);
@@ -165,8 +162,6 @@ public:
 
     Env *caller() { return m_references.caller; }
     void set_caller(Env *caller) { m_references.caller = caller; }
-
-    Block *nearest_block(bool allow_null = false);
 
     Block *block() { return m_references.block; }
     void set_block(Block *block) { m_references.block = block; }
@@ -191,7 +186,6 @@ public:
 
     // Make our enclosing method's $~ visible to whoever called that method.
 
-    ExceptionObject *exception();
     void set_exception(ExceptionObject *exception) { m_references.exception = exception; }
 
     bool is_main() { return this == GlobalEnv::the()->main_env(); }

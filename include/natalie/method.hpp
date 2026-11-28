@@ -59,7 +59,6 @@ public:
 
     String name() const { return data()->name.to_string(); }
     LexicalScope *lexical_scope() const;
-    String original_name() const;
 
     int arity() const { return data()->arity; }
     const ParamDescriptor *parameters() const { return data()->parameters; }

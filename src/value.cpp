@@ -160,12 +160,6 @@ bool Value::has_instance_variables() const {
     return nat_rust_value_has_instance_variables(m_value);
 }
 
-void Value::assert_integer(Env *env) const {
-    if (is_integer())
-        return;
-    env->raise_type_error(*this, "Integer");
-}
-
 void Value::assert_type(Env *env, ObjectType expected_type, const char *expected_class_name) const {
     assert(expected_type != ObjectType::Integer);
     assert(expected_type != ObjectType::Nil);
@@ -268,22 +262,10 @@ ThreadObject *Value::as_thread() const {
     return reinterpret_cast<ThreadObject *>(m_value);
 }
 
-ArrayObject *Value::as_array_or_raise(Env *env) const {
-    if (!is_array())
-        env->raise("TypeError", "{} can't be coerced into Array", klass()->inspect_module());
-    return reinterpret_cast<ArrayObject *>(m_value);
-}
-
 HashObject *Value::as_hash_or_raise(Env *env) const {
     if (!is_hash())
         env->raise("TypeError", "{} can't be coerced into Hash", klass()->inspect_module());
     return reinterpret_cast<HashObject *>(m_value);
-}
-
-StringObject *Value::as_string_or_raise(Env *env) const {
-    if (!is_string())
-        env->raise("TypeError", "{} can't be coerced into String", klass()->inspect_module());
-    return reinterpret_cast<StringObject *>(m_value);
 }
 
 enum class ValueConversion : uint8_t { Array,

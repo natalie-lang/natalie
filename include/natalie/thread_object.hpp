@@ -207,9 +207,6 @@ public:
         return data()->status == Status::Dead && (!data()->thread_started || data()->joined || data()->detached);
     }
 
-    void add_mutex(Object *mutex);
-    void remove_mutex(Object *mutex);
-
     Value fiber_scheduler() const { return data()->fiber_scheduler; }
     void set_fiber_scheduler(Value scheduler) {
         data()->fiber_scheduler = scheduler;

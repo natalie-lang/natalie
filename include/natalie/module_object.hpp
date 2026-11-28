@@ -93,9 +93,6 @@ public:
 
     void method_alias(Env *, SymbolObject *, SymbolObject *);
 
-    void prepare_body_env(Env *caller, Env &body_env);
-    void reset_body_defaults();
-
     Optional<String> name() const;
     void set_name(String name);
 
@@ -127,9 +124,7 @@ public:
     SymbolObject *define_method(Env *, SymbolObject *, MethodFnPtr, int, int, MethodVisibility, const ParamDescriptor * = nullptr);
     SymbolObject *define_method(Env *, SymbolObject *, MethodFnPtr, int, int = 0, const ParamDescriptor * = nullptr);
     SymbolObject *define_method(Env *, SymbolObject *, Block *);
-    SymbolObject *define_checked_method(Env *, SymbolObject *, CheckedMethodFnPtr, int);
     SymbolObject *undefine_method(Env *, SymbolObject *);
-    Rust::Status undefine_method_checked(Env *, Value, std::exception_ptr *, uint64_t *) noexcept;
 
     void define_method(Env *, SymbolObject *, Method *, MethodVisibility);
     MethodInfo find_method(Env *, SymbolObject *, ModuleObject ** = nullptr, const Method * = nullptr, bool * = nullptr);

@@ -232,16 +232,6 @@ void ModuleObject::method_alias(Env *env, SymbolObject *new_name, SymbolObject *
     Object::method_alias(env, this, new_name, old_name);
 }
 
-void ModuleObject::prepare_body_env(Env *caller, Env &body_env) {
-    body_env.set_lexical_scope(new LexicalScope { caller->lexical_scope(), this });
-    body_env.set_caller(caller);
-    body_env.set_module(this);
-}
-
-void ModuleObject::reset_body_defaults() {
-    module_data()->definition_defaults = { MethodVisibility::Public, false };
-}
-
 extern "C" Rust::ModuleEvalDefaults *nat_rust_module_eval_defaults(Rust::ModuleEvalScope *, ModuleObject *) noexcept;
 
 Rust::ModuleEvalDefaults &ModuleObject::definition_defaults() {
@@ -349,10 +339,6 @@ SymbolObject *ModuleObject::define_method(Env *env, SymbolObject *name, Block *b
     auto status = nat_rust_define_block_body(env, nat_llvm_pack(this), name, block, &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
     return name;
-}
-
-SymbolObject *ModuleObject::define_checked_method(Env *env, SymbolObject *name, CheckedMethodFnPtr fn, int arity) {
-    return define_method(env, name, env->lexical_scope(), nullptr, arity, 0, definition_defaults().visibility, nullptr, fn);
 }
 
 SymbolObject *ModuleObject::undefine_method(Env *env, SymbolObject *name) {
@@ -609,9 +595,5 @@ extern "C" Rust::Status nat_rust_mutate_constants(Env *, uint64_t owner, const A
 
 extern "C" Rust::Status nat_rust_module_mutate_methods(Env *, uint64_t, const Args *, size_t, bool remove, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_module_undefine_method(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
-
-Rust::Status ModuleObject::undefine_method_checked(Env *env, Value name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return nat_rust_module_undefine_method(env, nat_llvm_pack(this), nat_llvm_pack(name), native_exception, payload);
-}
 
 }

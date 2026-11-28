@@ -205,12 +205,6 @@ HashObject *HashObject::create(Env *env, size_t count, const Value *items) {
     return hash;
 }
 
-HashObject *HashObject::create_from_words(Env *env, size_t count, const uint64_t *items) {
-    auto *hash = HashObject::create();
-    construct_hash_entries(env, hash, items, count);
-    return hash;
-}
-
 // Hash[]
 extern "C" Rust::Status nat_rust_hash_inspect(Env *, const HashIterationHandle *, const RecursionFrame **, std::exception_ptr *, uint64_t *) noexcept;
 

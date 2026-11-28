@@ -80,20 +80,6 @@ Value Env::global_alias(SymbolObject *new_name, SymbolObject *old_name) {
     return GlobalEnv::the()->global_alias(this, new_name, old_name);
 }
 
-// Return the file separator `$,` or nil
-// Return the record separator `$\` or nil
-// Return the last line `$_` or nil
-const Method *Env::current_method() {
-    return nat_rust_env_current_method(this);
-}
-
-Block *Env::nearest_block(bool allow_null) {
-    auto *block = nat_rust_env_nearest_block(this);
-    if (!block && !allow_null)
-        raise("LocalJumpError", "no block given");
-    return block;
-}
-
 void Env::raise(ClassObject *klass, StringObject *message) {
     ExceptionObject *exception = ExceptionObject::create(klass, message);
     this->raise_exception(exception);
@@ -207,12 +193,6 @@ void Env::warn(String message) {
     Rust::unwrap(status, payload, native_exception);
 }
 
-void Env::ensure_block_given(Block *block) {
-    if (!block) {
-        raise("ArgumentError", "called without a block");
-    }
-}
-
 void Env::ensure_no_extra_keywords(HashObject *kwargs) {
     if (!kwargs || kwargs->is_empty())
         return;
@@ -228,17 +208,9 @@ void Env::ensure_no_extra_keywords(HashObject *kwargs) {
     raise("ArgumentError", std::move(message));
 }
 
-Value Env::last_match() {
-    return nat_llvm_unpack(nat_rust_env_last_match(this, nullptr));
-}
-
 void Env::share_match_scope(Env *captured) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     nat_rust_share_match_scope(captured, this);
-}
-
-ExceptionObject *Env::exception() {
-    return nat_rust_find_env_exception(&m_references);
 }
 
 Value Env::var_get(const char *name, size_t index) {

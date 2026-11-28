@@ -16,7 +16,6 @@ static_assert(static_cast<int>(LocalJumpErrorType::Return) == 1
 
 extern "C" Rust::Status nat_rust_new_exception(uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" bool nat_rust_exception_matches_jump(const Rust::ExceptionData *, int64_t) noexcept;
-extern "C" Rust::Status nat_rust_exception_backtrace(ExceptionObject *, bool locations, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_exception_set_backtrace(Env *, ExceptionObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
 ExceptionObject *ExceptionObject::create() {
@@ -37,36 +36,11 @@ ExceptionObject *ExceptionObject::create(ClassObject *klass, Value message) {
 // Operation 0 is ExceptionMessage::ToS in exception_object.rs.
 extern "C" Rust::Status nat_rust_exception_message(Env *, uint64_t, uint8_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
-StringObject *ExceptionObject::to_s(Env *env) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_exception_message(env, nat_llvm_pack(this), 0, NIL_VALUE, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_string();
-}
-
 extern "C" Rust::Status nat_rust_exception_render_backtrace(Backtrace *backtrace, bool locations, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] {
         return nat_llvm_pack(locations ? backtrace->to_ruby_backtrace_locations_array() : backtrace->to_ruby_array());
     },
         native_exception, payload);
-}
-
-static Value exception_backtrace(ExceptionObject *exception, bool locations) {
-    // Backtrace rendering allocates Ruby objects while Rust holds the payload.
-    ExceptionObject *volatile owner = exception;
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_exception_backtrace(exception, locations, &native_exception, &payload);
-    static_cast<void>(owner);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value ExceptionObject::backtrace(Env *) {
-    return exception_backtrace(this, false);
-}
-
-bool ExceptionObject::is_local_jump_error_with_break_point(nat_int_t match_break_point) const {
-    return nat_rust_exception_matches_jump(nat_rust_exception_data(this), match_break_point);
 }
 
 }

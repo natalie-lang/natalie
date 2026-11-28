@@ -105,25 +105,6 @@ void ClassObject::initialize_subclass_without_checks(ClassObject *subclass, Env 
     Rust::unwrap(status, payload, native_exception);
 }
 
-ClassObject *ClassObject::bootstrap_class_class(Env *env) {
-    ClassObject *Class = create(nullptr);
-    Class->set_klass(Class);
-    nat_rust_mark_class_initialized(&Class->class_data(), Type::Class);
-    Class->set_name("Class");
-    return Class;
-}
-
-ClassObject *ClassObject::bootstrap_basic_object(Env *env, ClassObject *Class) {
-    ClassObject *BasicObject = ClassObject::create();
-    BasicObject->set_klass(Class);
-    nat_rust_mark_class_initialized(&BasicObject->class_data(), Type::Object);
-    BasicObject->set_name("BasicObject");
-    auto singleton = ClassObject::create(Class);
-    Class->initialize_subclass_without_checks(singleton, env, "#<Class:BasicObject>");
-    BasicObject->set_singleton_class(singleton);
-    return BasicObject;
-}
-
 String ClassObject::backtrace_name() const {
     auto local_name = name();
     if (!local_name)

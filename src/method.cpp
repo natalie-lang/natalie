@@ -18,10 +18,6 @@ extern "C" bool nat_rust_method_references_alias(const void *) noexcept;
 
 extern "C" const Method *nat_rust_root_method(const Method *) noexcept;
 
-String Method::original_name() const {
-    return nat_rust_root_method(this)->name();
-}
-
 extern "C" Rust::Status nat_rust_call_native_method_fn(MethodFnPtr fn, Env *env, uint64_t self, Args *args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] { return nat_llvm_pack(fn(env, nat_llvm_unpack(self), std::move(*args), block)); }, native_exception, payload);
 }

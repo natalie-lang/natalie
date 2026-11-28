@@ -116,7 +116,6 @@ public:
 
     nat_int_t object_id() const { return (nat_int_t)m_value; }
 
-    void assert_integer(Env *) const;
     void assert_type(Env *, ObjectType, const char *) const;
     void assert_not_frozen(Env *) const;
 
@@ -148,9 +147,7 @@ public:
     SymbolObject *as_symbol() const;
     ThreadObject *as_thread() const;
 
-    ArrayObject *as_array_or_raise(Env *) const;
     HashObject *as_hash_or_raise(Env *) const;
-    StringObject *as_string_or_raise(Env *) const;
 
     Value to_io(Env *env);
     Integer to_int(Env *env);
