@@ -16,8 +16,6 @@ public:
     LexicalScope(const LexicalScope &);
     LexicalScope &operator=(const LexicalScope &);
 
-    ModuleObject *module() const;
-
 private:
     // Capacity and alignment are checked by LexicalScopeData in Rust.
     alignas(void *) std::byte m_data[2 * sizeof(void *)];

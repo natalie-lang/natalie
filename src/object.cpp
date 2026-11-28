@@ -204,12 +204,6 @@ extern "C" Rust::Status nat_rust_run_allocation_hook(Env *env, void *hook, uint6
 extern "C" Rust::Status nat_rust_object_new(Env *, uint64_t klass, Args *, Block *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_object_allocate(Env *, uint64_t klass, std::exception_ptr *, uint64_t *) noexcept;
 
-void Object::set_singleton_class(ClassObject *klass) {
-    klass->set_is_singleton(true);
-    klass->set_attached_object(this);
-    m_data.singleton_class = klass;
-}
-
 extern "C" Rust::Status nat_rust_singleton_class(Env *, uint64_t receiver, std::exception_ptr *, uint64_t *) noexcept;
 
 Rust::Status Object::singleton_class_checked(Env *env, Value self, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -363,20 +357,6 @@ Value Object::ivar_get(Env *env, SymbolObject *name) {
 
 Value Object::ivar_set(Env *env, SymbolObject *name, Value value) {
     return access_object_ivar(env, this, name, value, Rust::IvarOperation::Set);
-}
-
-Value Object::cvar_get_or_raise(Env *env, SymbolObject *name) {
-    auto val = cvar_get_maybe(env, name);
-    if (val) {
-        return val.value();
-    } else {
-        ModuleObject *module;
-        if (type() == Type::Module || type() == Type::Class)
-            module = static_cast<ModuleObject *>(this);
-        else
-            module = klass();
-        env->raise_name_error(name, "uninitialized class variable {} in {}", name->string(), module->inspect_module());
-    }
 }
 
 Optional<Value> Object::cvar_get_maybe(Env *env, SymbolObject *name) {

@@ -46,11 +46,6 @@ public:
     GlobalVariableInfo(const GlobalVariableInfo &) = delete;
     GlobalVariableInfo &operator=(const GlobalVariableInfo &) = delete;
 
-    bool is_readonly() const;
-
-    void set_read_hook(Rust::ReadGlobalHook);
-    void set_write_hook(Rust::WriteGlobalHook);
-
     TM::String dbg_inspect(int indent = 0) const;
 
 private:

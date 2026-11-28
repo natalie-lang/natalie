@@ -19,18 +19,6 @@ GlobalVariableInfo::GlobalVariableInfo(SymbolObject *name, Optional<Value> value
     nat_rust_init_global_data(m_data, name, nat_llvm_pack(value.value_or(Value::nil())), value.has_value(), readonly);
 }
 
-bool GlobalVariableInfo::is_readonly() const {
-    return nat_rust_global_is_readonly(m_data);
-}
-
-void GlobalVariableInfo::set_read_hook(ReadGlobalHook hook) {
-    nat_rust_install_global_read_hook(m_data, hook);
-}
-
-void GlobalVariableInfo::set_write_hook(WriteGlobalHook hook) {
-    nat_rust_install_global_write_hook(m_data, hook);
-}
-
 String GlobalVariableInfo::dbg_inspect(int) const {
     uint64_t value = 0;
     auto present = nat_rust_global_stored_value(m_data, &value);

@@ -23,10 +23,4 @@ LexicalScope &LexicalScope::operator=(const LexicalScope &other) {
     return *this;
 }
 
-ModuleObject *LexicalScope::module() const {
-    ModuleObject *module;
-    nat_rust_lexical_scope_links(m_data, &module);
-    return module;
-}
-
 }
