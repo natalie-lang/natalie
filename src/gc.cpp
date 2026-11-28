@@ -14,8 +14,6 @@ extern "C" uint64_t nat_rust_boolean_string(size_t) noexcept;
 
 namespace Natalie {
 
-std::recursive_mutex g_gc_recursive_mutex;
-
 extern "C" HeapStorage *nat_rust_create_heap_storage(size_t) noexcept;
 extern "C" void nat_rust_drop_heap_storage(HeapStorage *) noexcept;
 
@@ -26,7 +24,7 @@ Heap::Heap()
 }
 
 Heap::~Heap() {
-    std::lock_guard<std::recursive_mutex> gc_lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> gc_lock(g_gc_recursive_mutex);
     nat_rust_drop_heap_storage(m_storage);
 }
 
@@ -213,7 +211,7 @@ void Heap::collect() {
     // Only collect on the main thread for now.
     if (!ThreadObject::current()->is_main()) {
 #ifdef NAT_GC_PRINT_STATS
-        std::lock_guard<std::recursive_mutex> gc_lock(g_gc_recursive_mutex);
+        std::lock_guard<GcMutex> gc_lock(g_gc_recursive_mutex);
         size_t free_cells, total_cells;
         nat_rust_heap_counts(m_storage, &free_cells, &total_cells);
         printf("GC::collect() called but not on main thread... m_free_cells=%zu m_total_cells=%zu (%zu pct)\n", free_cells, total_cells, total_cells ? free_cells * 100 / total_cells : 0);
@@ -221,7 +219,7 @@ void Heap::collect() {
         return;
     }
 
-    std::lock_guard<std::recursive_mutex> gc_lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> gc_lock(g_gc_recursive_mutex);
     Collection collection { *this, {} };
     std::exception_ptr native_exception;
     uint64_t payload = NIL_VALUE;
@@ -287,7 +285,7 @@ extern "C" void nat_rust_finish_heap_allocation_check(HeapStorage *) noexcept;
 extern "C" Cell *nat_rust_take_heap_slot(HeapStorage *, size_t) noexcept;
 
 void *Heap::allocate(size_t size) {
-    std::lock_guard<std::recursive_mutex> gc_lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> gc_lock(g_gc_recursive_mutex);
 
     static auto is_profiled = nat_rust_profiler_enabled();
     int64_t profile_start = is_profiled ? nat_rust_profiler_now() : 0;
@@ -324,7 +322,7 @@ extern "C" size_t nat_rust_heap_used_cells(const HeapStorage *) noexcept;
 extern "C" Rust::Status nat_rust_dump_heap(const HeapStorage *, bool, int64_t *, std::exception_ptr *, uint64_t *) noexcept;
 
 size_t Heap::total_allocations() const {
-    std::lock_guard<std::recursive_mutex> gc_lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> gc_lock(g_gc_recursive_mutex);
     return nat_rust_heap_used_cells(m_storage);
 }
 
@@ -340,7 +338,7 @@ extern "C" Rust::Status nat_rust_dump_cell(Cell *cell, bool only_large, bool *pr
 }
 
 void Heap::dump(bool only_large) const {
-    std::lock_guard<std::recursive_mutex> gc_lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> gc_lock(g_gc_recursive_mutex);
     int64_t allocation_count = 0;
     std::exception_ptr native_exception;
     uint64_t payload = NIL_VALUE;

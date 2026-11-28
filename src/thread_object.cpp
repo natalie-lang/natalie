@@ -142,7 +142,7 @@ void ThreadObject::join_native() {
 // deliverable. Callers in throw paths can ignore the return value.
 // Example code: https://en.cppreference.com/w/cpp/thread/thread/native_handle
 void ThreadObject::add_to_list(ThreadObject *thread) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
     list().storage->push(thread);
 }
 
@@ -240,7 +240,7 @@ void ThreadObject::terminate_all(Env *env) {
     for (;;) {
         Vector<ThreadObject *> pending;
         {
-            std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+            std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
             for (auto thread : list()) {
                 if (thread->is_main())
                     continue;
@@ -271,7 +271,7 @@ void ThreadObject::terminate_all(Env *env) {
 }
 
 void ThreadObject::stop_the_world_and_save_context() {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
 
     assert(current()->is_main());
 

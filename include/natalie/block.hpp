@@ -22,14 +22,14 @@ public:
     using CheckedFn = CheckedMethodFnPtr;
 
     static Block *create(Env &env, Value self, MethodFnPtr fn, int arity, bool has_return = false, BlockType type = BlockType::Proc, const ParamDescriptor *parameters = nullptr, CheckedFn checked_fn = nullptr) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+        std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
         auto *block = allocate(self, fn, arity, has_return, type, parameters, checked_fn);
         block->capture_env(env);
         return block;
     }
 
     static Block *create(Env &env, Value self, LexicalScope *lexical_scope, MethodFnPtr fn, int arity, bool has_return = false, BlockType type = BlockType::Proc, const ParamDescriptor *parameters = nullptr) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+        std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
         auto *block = allocate(self, fn, arity, has_return, type, parameters, nullptr);
         block->capture_env(env);
         block->env()->set_lexical_scope(lexical_scope);
@@ -37,7 +37,7 @@ public:
     }
 
     static Block *create(TM::OwnedPtr<Env> &&env, Value self, MethodFnPtr fn, int arity, bool has_return = false, BlockType type = BlockType::Proc, const ParamDescriptor *parameters = nullptr, CheckedFn checked_fn = nullptr) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+        std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
         auto *block = allocate(self, fn, arity, has_return, type, parameters, checked_fn);
         return block;
     }

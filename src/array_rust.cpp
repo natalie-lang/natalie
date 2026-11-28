@@ -58,7 +58,7 @@ ArrayStorage::ArrayStorage(ArrayStorage &&other) noexcept {
 }
 
 ArrayStorage &ArrayStorage::operator=(ArrayStorage &&other) noexcept {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
     nat_rust_array_storage_move(this, &other);
     return *this;
 }
@@ -85,7 +85,7 @@ void ArrayStorage::concat_slice(const ArrayStorage &other, size_t start, size_t 
 }
 
 Value ArrayObject::copy_portion(uint64_t count, ArrayPortion portion) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
     auto *result = ArrayObject::create();
     nat_rust_array_storage_copy_portion(&storage(), &result->storage(), count, portion);
     return result;

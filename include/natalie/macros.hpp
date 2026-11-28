@@ -26,7 +26,7 @@
     {                                                                                                    \
         Object *ptr;                                                                                     \
         if (!val.is_integer() && val.is_pointer() && (ptr = val.object()) && Heap::the().gc_enabled()) { \
-            std::lock_guard<std::recursive_mutex> gc_lock(Natalie::g_gc_recursive_mutex);                \
+            std::lock_guard<Natalie::GcMutex> gc_lock(Natalie::g_gc_recursive_mutex);                    \
             auto end_of_stack = (uintptr_t)__builtin_frame_address(0);                                   \
             auto start_of_stack = (uintptr_t)(ThreadObject::current()->start_of_stack());                \
             assert(start_of_stack > end_of_stack);                                                       \

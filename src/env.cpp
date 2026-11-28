@@ -178,13 +178,13 @@ void Env::ensure_no_extra_keywords(HashObject *kwargs) {
 }
 
 Value Env::var_get(const char *name, size_t index) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
     return nat_llvm_unpack(nat_rust_env_var_get(&m_references, index));
 }
 
 Value Env::var_set(const char *name, size_t index, bool allocate, Value val) {
     NAT_GC_GUARD_VALUE(val);
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
 
     // The Rust call can allocate a local cell while borrowing our payload.
     Env *volatile owner = this;

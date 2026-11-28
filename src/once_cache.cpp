@@ -12,7 +12,7 @@ extern "C" Status nat_rust_acquire_once(Env *env, OnceCache **slot, OnceCache **
         // Recursion follows the native thread, even across Ruby fiber switches.
         static thread_local char thread;
         auto try_enter = [&] {
-            std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+            std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
             *acquired = nat_rust_try_enter_once_locked(slot, &thread, payload, present);
             return *acquired != nullptr;
         };
@@ -31,7 +31,7 @@ extern "C" Status nat_rust_acquire_once(Env *env, OnceCache **slot, OnceCache **
 }
 
 extern "C" void nat_rust_release_once(OnceCache *cache, uint64_t value, bool present) noexcept {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
     nat_rust_finish_once_locked(cache, value, present);
 }
 

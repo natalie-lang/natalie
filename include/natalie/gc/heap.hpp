@@ -15,7 +15,16 @@
 
 namespace Natalie {
 
-extern std::recursive_mutex g_gc_recursive_mutex;
+extern "C" void nat_rust_gc_lock() noexcept;
+extern "C" void nat_rust_gc_unlock() noexcept;
+
+// The collector's recursive lock (src/gc_lock.c), usable with std::lock_guard.
+struct GcMutex {
+    void lock() { nat_rust_gc_lock(); }
+    void unlock() { nat_rust_gc_unlock(); }
+};
+
+inline GcMutex g_gc_recursive_mutex;
 struct Collection;
 struct HeapStorage;
 

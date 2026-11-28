@@ -51,17 +51,17 @@ class Env : public Cell {
 
 public:
     static Env *create() {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+        std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
         return static_cast<Env *>(nat_rust_allocate_env(nullptr));
     }
 
     static Env *create(Env *outer) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+        std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
         return static_cast<Env *>(nat_rust_allocate_env(outer));
     }
 
     static Env *create(const Env &other) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+        std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
         return static_cast<Env *>(nat_rust_copy_env(&other));
     }
 

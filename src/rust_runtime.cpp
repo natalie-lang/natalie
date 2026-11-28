@@ -54,18 +54,6 @@ extern "C" Status nat_rust_set_process_status(Env *env, int pid, int status, std
         native_exception, payload);
 }
 
-extern "C" void nat_rust_gc_lock() noexcept {
-    g_gc_recursive_mutex.lock();
-}
-
-extern "C" void nat_rust_gc_unlock() noexcept {
-    g_gc_recursive_mutex.unlock();
-}
-
-extern "C" void nat_rust_gc_reset_lock_after_fork() noexcept {
-    new (&g_gc_recursive_mutex) std::recursive_mutex;
-}
-
 extern "C" void *nat_rust_heap_allocate(size_t size) noexcept {
     try {
         return Heap::the().allocate(size);

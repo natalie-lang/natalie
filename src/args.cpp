@@ -33,7 +33,7 @@ Args::~Args() {
 
 Args::Args(size_t size, const Value *data, bool has_keyword_hash)
     : m_cursor { make_cursor(tl_current_arg_stack->size(), size, has_keyword_hash) } {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
     const Rust::ArgsSource source { Rust::ArgsSource::Kind::Tagged, data };
     nat_rust_append_arguments(tl_current_arg_stack, &source, size);
 }
@@ -43,7 +43,7 @@ Args::Args(const TM::Vector<Value> &vec, bool has_keyword_hash)
 
 Args::Args(ArrayObject *array, bool has_keyword_hash)
     : Args {} {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
     const Rust::ArgsSource source { Rust::ArgsSource::Kind::Array, array };
     const auto size = array->size();
     nat_rust_append_arguments(tl_current_arg_stack, &source, size);

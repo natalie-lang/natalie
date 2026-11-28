@@ -48,13 +48,13 @@ Object::Object(Type type, ClassObject *klass)
 
 Object::Object(const Object &other)
     : Cell { CellKind::Object } {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
     nat_rust_copy_object_data(&m_data, &other.m_data);
 }
 
 Object &Object::operator=(Object &&other) {
     if (this != &other) {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+        std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
         nat_rust_move_object_data(&m_data, &other.m_data);
     }
     return *this;
@@ -83,7 +83,7 @@ Object *Object::create(Type type, ClassObject *klass) {
 }
 
 Object *Object::create(const Object &other) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
     auto *object = create(other.type());
     nat_rust_copy_object_header(object, &other);
     return object;
@@ -198,7 +198,7 @@ void Object::method_alias(Env *env, Value self, SymbolObject *new_name, SymbolOb
 }
 
 SymbolObject *Object::define_singleton_method(Env *env, Value self, SymbolObject *name, MethodFnPtr fn, int arity, int break_point) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
 
     ClassObject *klass = singleton_class(env, self);
     if (klass->is_frozen())
@@ -208,7 +208,7 @@ SymbolObject *Object::define_singleton_method(Env *env, Value self, SymbolObject
 }
 
 SymbolObject *Object::define_singleton_method(Env *env, Value self, SymbolObject *name, Block *block) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
 
     ClassObject *klass = singleton_class(env, self);
     if (klass->is_frozen())

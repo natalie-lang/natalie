@@ -21,12 +21,12 @@ ClassObject *ClassObject::allocate_class(ClassObject *klass, size_t size) {
 }
 
 ClassObject *ClassObject::create(ClassObject *klass) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
     return allocate_class(klass, allocation_size);
 }
 
 ClassObject *ClassObject::create(const ClassObject &other) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
     auto *klass = static_cast<ClassObject *>(allocate(Type::Class, other.klass(), allocation_size));
     klass->initialize_module_data(&other);
     nat_rust_copy_class_data(&klass->class_data(), &other.class_data());
@@ -58,7 +58,7 @@ ClassObject *ClassObject::subclass_from_value(Env *env, Value superclass, const 
 }
 
 ClassObject *ClassObject::allocate_subclass(Env *env, String name, Type object_type) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
     ClassObject *subclass = ClassObject::create(klass());
     initialize_subclass_without_checks(subclass, env, std::move(name), object_type);
     return subclass;

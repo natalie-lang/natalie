@@ -31,12 +31,12 @@ static Value read_global(const GlobalVariables *table, Env *env, SymbolObject *n
 }
 
 bool GlobalEnv::global_defined(Env *env, SymbolObject *name) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
     return read_global(data()->global_variables, env, name, true).is_truthy();
 }
 
 Value GlobalEnv::global_set(Env *env, SymbolObject *name, Optional<Value> value, bool readonly) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
     validate_global_name(env, name);
     std::exception_ptr native_exception;
     uint64_t payload = 0;

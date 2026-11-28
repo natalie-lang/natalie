@@ -61,7 +61,7 @@ StringObject *StringObject::create(const char *str, size_t length, Encoding enco
 }
 
 StringObject *StringObject::create(const StringObject &other) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
     auto *string = allocate(other.klass(), other.encoding());
     nat_rust_copy_object_header(string, &other);
     string->data()->validity = other.data()->validity;

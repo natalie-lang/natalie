@@ -11,7 +11,7 @@ extern "C" Rust::Status nat_rust_visit_symbols(Cell::Visitor *, std::exception_p
 
 SymbolObject *SymbolObject::intern(const char *name, size_t length, EncodingObject *encoding) {
     assert(name);
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
     std::exception_ptr native_exception;
     uint64_t payload = 0;
     auto status = nat_rust_intern_symbol(name, length, encoding, &native_exception, &payload);
@@ -23,7 +23,7 @@ SymbolObject *SymbolObject::intern(const String &name, EncodingObject *encoding)
 }
 
 void SymbolObject::visit_all_symbols(Visitor &visitor) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
     std::exception_ptr native_exception;
     uint64_t payload = 0;
     auto status = nat_rust_visit_symbols(&visitor, &native_exception, &payload);

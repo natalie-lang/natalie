@@ -109,7 +109,7 @@ HashObject *HashObject::create(ClassObject *klass) {
 extern "C" Rust::Status nat_rust_hash_copy_entries(Env *, const HashIterationHandle *, const HashTableHandle *, bool omit_nil, std::exception_ptr *, uint64_t *) noexcept;
 
 void HashObject::copy_entries(Env *env, const HashObject &other, bool omit_nil) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
     auto source = HashIterationHandle::from(const_cast<HashObject *>(&other));
     auto destination = HashTableHandle::from(this);
     std::exception_ptr native_exception;
@@ -119,7 +119,7 @@ void HashObject::copy_entries(Env *env, const HashObject &other, bool omit_nil) 
 }
 
 HashObject *HashObject::create(Env *env, const HashObject &other) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
     auto *hash = create(other.klass());
     nat_rust_copy_object_header(hash, &other);
     hash->set_comparing_by_identity(other.is_comparing_by_identity());
@@ -148,7 +148,7 @@ static void construct_hash_entries(Env *env, HashObject *hash, const void *value
 }
 
 HashObject *HashObject::create(Env *env, size_t count, const Value *items) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
     auto *hash = create();
     construct_hash_entries(env, hash, items, count);
     return hash;

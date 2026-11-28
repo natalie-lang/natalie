@@ -29,7 +29,7 @@ ArrayObject *ArrayObject::create(size_t initial_capacity) {
 }
 
 ArrayObject *ArrayObject::create(std::initializer_list<Value> list) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
     auto *array = allocate(GlobalEnv::the()->Array(), list.size());
     for (auto v : list) {
         NAT_GC_GUARD_VALUE(v);
@@ -39,7 +39,7 @@ ArrayObject *ArrayObject::create(std::initializer_list<Value> list) {
 }
 
 ArrayObject *ArrayObject::create(const ArrayObject &other) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
     auto *array = allocate(other.klass(), 0);
     nat_rust_copy_object_header(array, &other);
     array->storage().concat(other.storage());
@@ -51,7 +51,7 @@ ArrayObject *ArrayObject::create(size_t argc, const Value *args) {
 }
 
 ArrayObject *ArrayObject::create(size_t argc, const Value *args, ClassObject *klass) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
     auto *array = allocate(klass, argc);
     for (size_t i = 0; i < argc; i++)
         array->storage().push(args[i]);
@@ -59,7 +59,7 @@ ArrayObject *ArrayObject::create(size_t argc, const Value *args, ClassObject *kl
 }
 
 ArrayObject *ArrayObject::create(const Vector<Value> &other) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
     auto *array = allocate(GlobalEnv::the()->Array(), other.size());
     for (auto value : other)
         array->storage().push(value);
@@ -67,14 +67,14 @@ ArrayObject *ArrayObject::create(const Vector<Value> &other) {
 }
 
 ArrayObject *ArrayObject::create(const ArrayStorage &other) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
     auto *array = allocate(GlobalEnv::the()->Array(), other.size());
     array->storage().concat(other);
     return array;
 }
 
 ArrayObject *ArrayObject::create(ArrayStorage &&other) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
     auto *array = allocate(GlobalEnv::the()->Array(), 0);
     array->storage() = std::move(other);
     return array;
@@ -82,7 +82,7 @@ ArrayObject *ArrayObject::create(ArrayStorage &&other) {
 
 void ArrayObject::push(Value val) {
     NAT_GC_GUARD_VALUE(val);
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
 
     storage().push(val);
 }

@@ -59,7 +59,7 @@ ModuleObject *ModuleObject::create(const char *name) {
 }
 
 ModuleObject *ModuleObject::create(Type type, ClassObject *klass) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
     auto *module = allocate(type, klass, sizeof(Object) + sizeof(ModuleData));
     module->initialize_module_data(nullptr);
     return module;
@@ -70,7 +70,7 @@ ModuleObject *ModuleObject::create(ClassObject *klass) {
 }
 
 ModuleObject *ModuleObject::create(const ModuleObject &other) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
     auto *module = allocate(other.type(), other.klass(), sizeof(Object) + sizeof(ModuleData));
     module->initialize_module_data(&other);
     return module;
@@ -92,7 +92,7 @@ void ModuleObject::set_chain_super(ClassObject *next) {
 extern "C" Rust::Status nat_rust_splice_mixin(ModuleObject *, ModuleObject *, bool prepend, std::exception_ptr *, uint64_t *) noexcept;
 
 static void splice_mixin(ModuleObject *receiver, ModuleObject *source, bool prepend) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
     std::exception_ptr native_exception;
     uint64_t payload = 0;
     auto status = nat_rust_splice_mixin(receiver, source, prepend, &native_exception, &payload);
@@ -113,7 +113,7 @@ Optional<Value> ModuleObject::const_get(SymbolObject *name) const {
 }
 
 Constant *ModuleObject::get_own_constant(SymbolObject *name) const {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
     return nat_rust_const_table_get(module_data()->constants, name);
 }
 
@@ -183,7 +183,7 @@ extern "C" Rust::Status nat_rust_register_autoload(Env *, uint64_t, Rust::Consta
 
 static Rust::Status register_autoload(Env *env, ModuleObject *owner, SymbolObject *name, Block *block, StringObject *path, MethodFnPtr fn, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture_status([&] {
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+        std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
         return nat_rust_register_autoload(env, nat_llvm_pack(owner), &owner->constants_table(), name, block, path, reinterpret_cast<uintptr_t>(fn), native_exception, payload);
     },
         native_exception, payload);
@@ -283,7 +283,7 @@ extern "C" bool nat_rust_find_method(ModuleObject *, SymbolObject *, SymbolObjec
 MethodInfo ModuleObject::find_method(Env *, SymbolObject *method_name, ModuleObject **matching_class_or_module, const Method *after_method, bool *after_method_found) {
     assert(!after_method || after_method_found);
 
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
 
     auto anchor_name = after_method ? SymbolObject::intern(after_method->name()) : nullptr;
     ModuleObject *matched = nullptr;
@@ -330,19 +330,19 @@ enum class AncestorRelation : int8_t {
 extern "C" AncestorRelation nat_rust_compare_ancestors(ModuleObject *, ModuleObject *) noexcept;
 
 Optional<String> ModuleObject::name() const {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
     size_t length;
     auto *bytes = nat_rust_local_module_name(module_data()->identity, &length);
     return bytes ? Optional<String>(String(bytes, length)) : Optional<String>();
 }
 
 void ModuleObject::set_name(String name) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
     nat_rust_set_local_module_name(module_data()->identity, name.c_str(), name.size());
 }
 
 ModuleObject *ModuleObject::owner() const {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
     return nat_rust_module_owner(module_data()->identity);
 }
 
@@ -405,7 +405,7 @@ extern "C" Rust::Status nat_rust_module_evaluate(Env *, uint64_t receiver, Args 
 extern "C" Rust::Status nat_rust_module_set_method_visibility(Env *, uint64_t, const Args *, size_t, uint32_t, bool class_method, std::exception_ptr *, uint64_t *) noexcept;
 
 void ModuleObject::set_method_visibility(Env *env, SymbolObject *name, MethodVisibility visibility) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
+    std::lock_guard<GcMutex> lock(g_gc_recursive_mutex);
 
     auto method_info = find_method(env, name);
     assert_method_defined(env, name, method_info);
