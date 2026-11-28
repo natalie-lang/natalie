@@ -14,8 +14,9 @@ module Natalie
       end
 
       def generate_llvm(transform)
-        transform.push_call(
-          "call i64 @nat_llvm_match_break(ptr %env, ptr %exception, i64 #{transform.break_point(@break_point)})",
+        transform.push_checked_call(
+          'nat_llvm_match_break_checked',
+          "ptr %env, ptr %exception, i64 #{transform.break_point(@break_point)}",
         )
       end
     end

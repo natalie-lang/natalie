@@ -90,6 +90,11 @@ fn env_data(env: *const c_void) -> *mut EnvData {
     env.cast::<u8>().wrapping_add(ENV_DATA_OFFSET).cast_mut().cast()
 }
 
+/// The method the environment's frame runs, or null outside a method.
+pub(crate) unsafe fn env_method(env: *mut c_void) -> *const c_void {
+    unsafe { (*nat_rust_env_references(env)).method }
+}
+
 /// The file and line the environment is at.
 pub(crate) unsafe fn env_location(env: *mut c_void) -> (*const c_char, usize) {
     let data = unsafe { &*env_data(env) };

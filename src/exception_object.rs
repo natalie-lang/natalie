@@ -978,3 +978,26 @@ pub(crate) fn exception_cause(exception: Value) -> Value {
     let cause = unsafe { (*nat_rust_exception_data(exception.to_bits() as *const c_void)).cause };
     if cause.is_null() { Value::NIL } else { Value::from_bits(cause as u64) }
 }
+
+/// A LocalJumpError carrying `exit_value` to the frame at `break_point`: a
+/// `return` when `is_return`, else a `break`.
+pub(crate) fn local_jump_error(env: *mut c_void, exit_value: Value, is_return: bool, break_point: i64, ne: *mut c_void) -> RubyResult<u64> {
+    const BREAK_JUMP: c_int = 0;
+    let class = crate::top_level_constant(env, c"LocalJumpError", ne)?;
+    let message = crate::format_start(if is_return { c"unexpected return" } else { c"break from proc-closure" }, ne)?;
+    let exception = allocate_exception(class.to_bits() as *mut c_void, message, ne)?;
+    let data = nat_rust_exception_data(exception.to_bits() as *const c_void).cast_mut();
+    unsafe {
+        (*data).jump_type = if is_return { RETURN_JUMP } else { BREAK_JUMP };
+        if break_point != 0 {
+            (*data).break_point = break_point;
+        }
+    }
+    let name = crate::value::intern_method_name(c"@exit_value", ne)?;
+    unsafe { crate::instance_variables::access_named_ivar(env, exception, name.to_bits() as *mut c_void, Some(exit_value), ne) }?;
+    match unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) } {
+        Err(crate::RubyExit::Exception(prepared)) => Ok(prepared),
+        Err(exit) => Err(exit),
+        Ok(_) => Ok(exception.to_bits()),
+    }
+}

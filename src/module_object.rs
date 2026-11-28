@@ -1753,7 +1753,7 @@ crate::rust_method::rust_method!(nat_rust_module_const_set, |env, m, args, _, _,
     module_outcome(|payload| unsafe { crate::constant::nat_rust_assign_reflected_constant(env, m, args.get(0), args.get(1), ne, payload) })
 });
 
-fn is_module(value: Value) -> bool {
+pub(crate) fn is_module(value: Value) -> bool {
     matches!(unsafe { crate::object::nat_rust_value_type(value) }, crate::object::MODULE | crate::object::CLASS)
 }
 
