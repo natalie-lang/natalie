@@ -662,6 +662,8 @@ extern "C" Rust::Status nat_rust_lookup_super(SuperLookup *lookup, const Method 
 
 Value super(Env *env, Value self, Args &&args, Block *block, Rust::CheckedExit *exit) {
     auto current_method = env->current_method();
+    if (!current_method)
+        env->raise("NoMethodError", "super called outside of method");
     auto klass = self.singleton_class();
     if (!klass)
         klass = self.klass();

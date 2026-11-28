@@ -258,4 +258,11 @@ describe 'super' do
     greeter.greet_with_keyword.should == 'ARRRRR'
     greeter.greet_with_keyword_implicitly(value: 'YEAH').should == %w[YEAH YEAH]
   end
+
+  it 'raises outside a method' do
+    defined?(super).should be_nil
+    -> { TOP_LEVEL_SUPER.call }.should raise_error(NoMethodError, 'super called outside of method')
+  end
 end
+
+TOP_LEVEL_SUPER = -> { super }

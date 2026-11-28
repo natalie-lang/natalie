@@ -571,6 +571,9 @@ extern "C" Rust::Status nat_llvm_super_checked(Env *env, uint64_t receiver, uint
     };
     if (forwarded)
         return with_args(forwarded->original_size(), { Rust::ArgsSource::Kind::Stack, nullptr, forwarded->original_start_index() }, forwarded->has_keyword_hash(), dispatch, payload);
+    // A zsuper outside a method has no arguments to forward.
+    if (nat_llvm_unpack(array).is_nil())
+        return with_args(0, { Rust::ArgsSource::Kind::Tagged, nullptr }, false, dispatch, payload);
     return with_array_args(array, keywords, dispatch, payload);
 }
 
