@@ -333,8 +333,40 @@ pub(crate) unsafe fn nat_rust_block_descriptors(block: *const c_void) -> *const 
 ///
 /// `block` must be a live Block.
 pub(crate) unsafe fn nat_rust_block_make_lambda(block: *mut c_void) {
-    const LAMBDA: u8 = 1;
-    unsafe { (*block_data(block)).block_type = LAMBDA };
+    unsafe { set_block_type(block, LAMBDA_BLOCK) };
+}
+
+pub(crate) const LAMBDA_BLOCK: u8 = 1;
+/// Method#to_proc: lambda semantics with a bound receiver.
+pub(crate) const METHOD_PROC_BLOCK: u8 = 2;
+
+/// # Safety
+///
+/// `block` is a live Block cell.
+pub(crate) unsafe fn set_block_type(block: *mut c_void, block_type: u8) {
+    unsafe { (*block_data(block)).block_type = block_type };
+}
+
+/// A closure environment holding `values`, for a block whose Rust body
+/// reads them back with `closure_value`.
+pub(crate) fn closure_env(values: &[Value]) -> *mut c_void {
+    let _lock = crate::gc::GcLock::new();
+    let closure = crate::env::nat_rust_allocate_env(core::ptr::null_mut());
+    let mut index = 0;
+    while let Some(&value) = values.get(index) {
+        unsafe { crate::env::set_env_variable(closure, index, value) };
+        index = index.wrapping_add(1);
+    }
+    closure
+}
+
+/// Value `index` of the closure environment of the block running in `env`.
+///
+/// # Safety
+///
+/// `env` is the frame of a block built on `closure_env`.
+pub(crate) unsafe fn closure_value(env: *mut c_void, index: usize) -> Value {
+    unsafe { crate::env::env_variable(crate::env::env_outer(env), index) }
 }
 
 /// A block's closure environment, receiver, arity, and whether it has

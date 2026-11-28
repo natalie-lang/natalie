@@ -151,8 +151,6 @@ public:
 
     bool respond_to(Env *env, SymbolObject *name) { return Value(this).respond_to(env, name); }
 
-    Value to_proc(Env *);
-
     bool is_main_object() const { return this == GlobalEnv::the()->main_obj(); }
 
     void freeze();

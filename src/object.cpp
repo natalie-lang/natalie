@@ -596,30 +596,6 @@ Value Object::duplicate(Env *env) const {
 
 extern "C" Rust::Status nat_rust_object_clone(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
-Value method_object_to_proc(Env *, Value);
-
-Value Object::to_proc(Env *env) {
-    switch (type()) {
-    case Type::Proc:
-        return this;
-    case Type::Method:
-        return method_object_to_proc(env, this);
-    case Type::Symbol:
-        return static_cast<SymbolObject *>(this)->SymbolObject::to_proc(env);
-    default:
-        break;
-    }
-    auto to_proc_symbol = "to_proc"_s;
-    if (respond_to(env, to_proc_symbol)) {
-        auto result = send(env, to_proc_symbol);
-        if (!result.is_proc())
-            env->raise("TypeError", "can't convert {} to Proc ({}#to_proc gives {})", klass()->inspect_module(), klass()->inspect_module(), result.klass()->inspected(env));
-        return result;
-    } else {
-        env->raise("TypeError", "no implicit conversion of {} into Proc", klass()->inspect_module());
-    }
-}
-
 void Object::freeze() {
     nat_rust_freeze_object_data(&m_data);
 }

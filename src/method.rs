@@ -759,6 +759,26 @@ fn method_references(method: *const c_void) -> *mut MethodReferences {
     unsafe { core::ptr::addr_of_mut!((*method_data(method)).references) }.cast()
 }
 
+/// The lexical scope the method was defined in.
+///
+/// # Safety
+///
+/// `method` must be a live Method.
+pub(crate) unsafe fn method_lexical_scope(method: *const c_void) -> *mut c_void {
+    unsafe { (*method_references(method)).scope }
+}
+
+/// The method's source file (NUL-terminated, or null when it has none) and
+/// line.
+///
+/// # Safety
+///
+/// `method` must be a live Method.
+pub(crate) unsafe fn method_location(method: *const c_void) -> (*const c_char, usize) {
+    let data = unsafe { &*method_data(method) };
+    (data.file.bytes.cast_const().cast(), if data.has_line { data.line } else { 0 })
+}
+
 /// # Safety
 ///
 /// `method` must be a live Method.

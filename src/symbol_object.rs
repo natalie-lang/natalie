@@ -484,10 +484,12 @@ unsafe extern "C" fn nat_rust_symbol_is_empty(symbol: *const c_void) -> bool {
 }
 
 
-extern "C" {
-    fn nat_rust_create_symbol_proc(
-        symbol: Value, arity: c_int, parameters: *const ParamDescriptor, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
+// The body of a Symbol#to_proc lambda, whose closure holds the symbol.
+unsafe extern "C" fn run_symbol_proc(
+    env: *mut c_void, _receiver: Value, args: *mut c_void, block: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let name = unsafe { crate::block::closure_value(env, 0) };
+    unsafe { nat_rust_call_symbol_proc(env, name.to_bits() as *mut c_void, args, block, native_exception, payload) }
 }
 
 /// # Safety
@@ -500,7 +502,10 @@ unsafe extern "C" fn nat_rust_symbol_to_proc(
 ) -> Status {
     const PARAMETERS: &[ParamDescriptor] =
         &[ParamDescriptor::ANONYMOUS_REQUIRED, ParamDescriptor::ANONYMOUS_REST, ParamDescriptor::TERMINATOR];
-    unsafe { nat_rust_create_symbol_proc(symbol, -2, PARAMETERS.as_ptr(), native_exception, payload) }
+    let closure = crate::block::closure_env(&[symbol]);
+    let block = unsafe { crate::block::checked_block(symbol, closure, run_symbol_proc, -2, false, PARAMETERS.as_ptr().cast()) };
+    unsafe { crate::block::set_block_type(block, crate::block::LAMBDA_BLOCK) };
+    unsafe { write_value_outcome(crate::proc_object::new_proc(block, 0, native_exception), payload) }
 }
 
 /// # Safety

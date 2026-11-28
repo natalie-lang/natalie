@@ -45,7 +45,6 @@ public:
 
     StringObject *to_s(Env *);
     SymbolObject *to_sym(Env *env) { return this; }
-    Value to_proc(Env *);
 
     using NameType = SymbolNameType;
     NameType name_type() const { return data()->name_type; }

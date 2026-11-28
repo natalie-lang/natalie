@@ -185,11 +185,30 @@ fn bind_method(env: *mut c_void, unbound: Value, receiver: Value, ne: *mut c_voi
     new_method_object(receiver, parts.method, core::ptr::null_mut(), ne)
 }
 
-crate::rust_method::rust_method!(nat_rust_method_to_proc, |env, method, _, _, _, ne| {
-    extern "C" {
-        fn nat_rust_method_object_to_proc(env: *mut c_void, method: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+// The body of a Method#to_proc lambda, whose closure holds the Method.
+unsafe extern "C" fn run_method_proc(
+    env: *mut c_void, _receiver: Value, args: *mut c_void, block: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let object = unsafe { crate::block::closure_value(env, 0) };
+    unsafe { nat_rust_call_method_object(env, object, args, block, native_exception, payload) }
+}
+
+crate::rust_method::rust_method!(nat_rust_method_to_proc, |_, method, _, _, _, ne| {
+    let data = unsafe { method_data(method).read() };
+    let callee = data.method;
+    let closure = crate::block::closure_env(&[method]);
+    unsafe {
+        crate::env::set_env_lexical_scope(closure, crate::method::method_lexical_scope(callee));
+        let (file, line) = crate::method::method_location(callee);
+        if !file.is_null() {
+            crate::env::set_location(closure, file, line);
+        }
     }
-    outcome(|p| unsafe { nat_rust_method_object_to_proc(env, method, ne, p) })
+    let arity = unsafe { crate::method::method_arity(callee) };
+    let parameters = unsafe { crate::method::nat_rust_method_descriptors(callee) };
+    let block = unsafe { crate::block::checked_block(data.receiver, closure, run_method_proc, arity, false, parameters.cast()) };
+    unsafe { crate::block::set_block_type(block, crate::block::METHOD_PROC_BLOCK) };
+    crate::proc_object::new_proc(block, 0, ne)
 });
 crate::rust_method::rust_method!(nat_rust_method_call_method, |env, method, args, _, block, ne| {
     call_method(env, method, args.frame().cast_mut(), block, ne)

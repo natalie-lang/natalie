@@ -47,32 +47,4 @@ String SymbolObject::dbg_inspect(int indent) const {
     return String::format("<SymbolObject {h} name=\"{}\">", this, string());
 }
 
-extern "C" Rust::Status nat_rust_symbol_to_proc(uint64_t, std::exception_ptr *, uint64_t *) noexcept;
-extern "C" Rust::Status nat_rust_call_symbol_proc(Env *, SymbolObject *, Args *, Block *, std::exception_ptr *, uint64_t *) noexcept;
-
-extern "C" Rust::Status nat_rust_create_symbol_proc(uint64_t symbol, int arity, const ParamDescriptor *parameters, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto name = nat_llvm_unpack(symbol);
-        OwnedPtr<Env> closure { Env::create() };
-        closure->var_set("name", 0, true, name);
-        auto body = [](Env *env, Value, Args &&args, Block *block, std::exception_ptr *exception, uint64_t *result) noexcept {
-            return Rust::capture_status([&] {
-                auto *name = env->outer()->var_get("name", 0).as_symbol();
-                return nat_rust_call_symbol_proc(env, name, &args, block, exception, result);
-            },
-                exception, result);
-        };
-        auto *block = Block::create(std::move(closure), name, nullptr, arity, false, Block::BlockType::Lambda, parameters, body);
-        return nat_llvm_pack(proc_new(block));
-    },
-        native_exception, payload);
-}
-
-Value SymbolObject::to_proc(Env *) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_symbol_to_proc(nat_llvm_pack(this), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 }
