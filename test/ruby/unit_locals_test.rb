@@ -11,15 +11,32 @@ class UnitLocalsTest < Minitest::Test
       source = 'value = :object; $object_reader = -> { value }; :result'
       stdout, stderr, status = Open3.capture3(NAT_BINARY, '--compilation-type=object', '-c', object, '-e', source)
       assert status.success?, stdout + stderr
-      initializer = "init_#{Natalie::Compiler::NativeBuild.object_name(object)}"
+      initializer = "nat_init_#{Natalie::Compiler::NativeBuild.object_name(object)}"
+      extension = File.join(dir, 'object_initializer.rs')
+      File.write(extension, <<~RUST)
+        #![no_std]
+        use core::ffi::c_void;
+        use natalie_runtime::ext::{read_value_outcome, Status, Value};
+        extern "C" {
+            fn #{initializer}(env: *mut c_void, receiver: Value) -> Value;
+            fn nat_llvm_call_library_initializer(
+                initializer: *mut c_void, env: *mut c_void, receiver: Value, native_exception: *mut c_void, payload: *mut u64,
+            ) -> Status;
+        }
+        natalie_runtime::rust_call!(nat_test_init_object, |env, receiver, _, ne| {
+            let mut payload = 0;
+            let initializer = #{initializer} as *mut c_void;
+            let status = unsafe { nat_llvm_call_library_initializer(initializer, env, receiver, ne, &mut payload) };
+            read_value_outcome(status, payload)
+        });
+      RUST
       code = <<~RUBY
         require 'natalie/inline'
-        __inline__ #{"Value #{initializer}(Env *, Value);".inspect}
-        __function__ #{initializer.inspect}, ['Env *', 'Value'], 'Value'
+        require #{extension.inspect}
         __ld_flags__ #{object.inspect}
         value = :caller
         reader = -> { value }
-        result = __call__(#{initializer.inspect}, self)
+        result = __rust_call__('nat_test_init_object')
         GC.start
         p [reader.call, $object_reader.call, result]
       RUBY
