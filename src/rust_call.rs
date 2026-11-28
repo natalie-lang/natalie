@@ -20,6 +20,14 @@ impl CallArgs {
         Self { values, count }
     }
 
+    pub fn len(&self) -> usize {
+        self.count
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
     // Missing arguments read as nil.
     pub fn get(&self, index: usize) -> Value {
         if index < self.count {

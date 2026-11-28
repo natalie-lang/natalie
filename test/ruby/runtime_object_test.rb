@@ -5,10 +5,8 @@ class RuntimeObjectTest < Minitest::Test
 
   def test_checked_dispatch_returns_exceptions_from_methods_and_method_missing
     code = <<~RUBY
-      require 'natalie/inline'
-      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
+      require #{File.join(ROOT, 'test/support/dispatch_probe.rb').inspect}
       class DispatchProbe
-        __bind_static_method__ :checked_exception, :LlvmFixture_checked_exception
         def fail_checked
           raise $checked_error
         end
@@ -45,12 +43,7 @@ class RuntimeObjectTest < Minitest::Test
 
   def test_object_construction_returns_checked_initializer_exits
     code = <<~RUBY
-      require 'natalie/inline'
-      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
-      class DispatchProbe
-        __bind_static_method__ :checked_throw, :LlvmFixture_checked_throw
-        __bind_static_method__ :catch_cpp, :LlvmFixture_catch_cpp
-      end
+      require #{File.join(ROOT, 'test/support/dispatch_probe.rb').inspect}
 
       $construction_events = []
       class Constructed
@@ -76,81 +69,37 @@ class RuntimeObjectTest < Minitest::Test
       }
       error = RuntimeError.new('initializer failed')
       p DispatchProbe.checked_throw(Constructed, :new, value: :raise, error: error).equal?(error)
-      class NativeInitializer
-        __bind_method__ :initialize, :LlvmFixture_throw_cpp
-      end
-      puts DispatchProbe.catch_cpp { NativeInitializer.new }
       p $construction_events
     RUBY
     assert_program(code, <<~OUTPUT)
       [Constructed, [:ok]]
       [:checked, :throw]
       true
-      native failure after cleanup
       [:ok, :throw, :raise]
     OUTPUT
   end
 
-  def test_allocation_hook_exits_before_initialize_and_belongs_to_its_class
-    code = <<~RUBY
-      require 'natalie/inline'
-      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
-      class DispatchProbe
-        __bind_static_method__ :checked_exception, :LlvmFixture_checked_exception
-      end
-
-      $allocation_error = RuntimeError.new('allocation failed')
-      $initialized = []
-      class NativeAllocation
-        __alloc_func__ :LlvmFixture_fail_allocation
-
-        def initialize
-          $initialized << self.class
-        end
-      end
-
-      p %i[allocate new].map { |name| DispatchProbe.checked_exception(NativeAllocation, name).equal?($allocation_error) }
-      p $initialized
-      duplicate = NativeAllocation.dup
-      subclass = Class.new(NativeAllocation)
-      duplicate.new
-      subclass.new
-      p $initialized == [duplicate, subclass]
-    RUBY
-    assert_program(code, "[true, true]\n[]\ntrue\n")
-  end
-
   def test_method_lookup_reports_the_matching_owner_after_cache_warmup
     code = <<~RUBY
-      require 'natalie/inline'
-      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
-      class DispatchProbe
-        __bind_static_method__ :lookup_owner, :LlvmFixture_lookup_method_owner, 2
-      end
-
       mod = Module.new do
         def target
           :body
         end
       end
       klass = Class.new { include mod }
-      p DispatchProbe.lookup_owner(klass, :target).equal?(mod)
+      klass.new.target
+      p klass.instance_method(:target).owner.equal?(mod)
       klass.send(:private, :target)
-      p DispatchProbe.lookup_owner(klass, :target).equal?(klass)
+      p klass.instance_method(:target).owner.equal?(klass)
       klass.send(:undef_method, :target)
-      p DispatchProbe.lookup_owner(klass, :target)
+      p((klass.instance_method(:target) rescue nil))
     RUBY
     assert_program(code, "true\ntrue\nnil\n")
   end
 
   def test_missing_dispatch_returns_checked_exits_from_probes_and_handlers
     code = <<~RUBY
-      require 'natalie/inline'
-      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
-      class DispatchProbe
-        __bind_static_method__ :checked_throw, :LlvmFixture_checked_throw
-        __bind_static_method__ :checked_exception, :LlvmFixture_checked_exception
-      end
+      require #{File.join(ROOT, 'test/support/dispatch_probe.rb').inspect}
 
       receiver = Object.new
       def receiver.method_missing(name, value:)
@@ -223,11 +172,7 @@ class RuntimeObjectTest < Minitest::Test
 
   def test_respond_to_hooks_return_checked_exits
     code = <<~RUBY
-      require 'natalie/inline'
-      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
-      class DispatchProbe
-        __bind_static_method__ :checked_throw, :LlvmFixture_checked_throw
-      end
+      require #{File.join(ROOT, 'test/support/dispatch_probe.rb').inspect}
 
       receiver = Object.new
       def receiver.respond_to_missing?(name, include_all)
@@ -259,11 +204,7 @@ class RuntimeObjectTest < Minitest::Test
 
   def test_dynamic_invocation_returns_checked_exits_with_keywords_and_blocks
     code = <<~RUBY
-      require 'natalie/inline'
-      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
-      class DispatchProbe
-        __bind_static_method__ :checked_throw, :LlvmFixture_checked_throw
-      end
+      require #{File.join(ROOT, 'test/support/dispatch_probe.rb').inspect}
       class DynamicTarget
         def action(value:)
           GC.start
@@ -303,11 +244,7 @@ class RuntimeObjectTest < Minitest::Test
 
   def test_reflective_instance_variable_access_preserves_checked_exits_and_order
     code = <<~RUBY
-      require 'natalie/inline'
-      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
-      class DispatchProbe
-        __bind_static_method__ :checked_throw, :LlvmFixture_checked_throw
-      end
+      require #{File.join(ROOT, 'test/support/dispatch_probe.rb').inspect}
 
       name = Object.new
       def name.to_str

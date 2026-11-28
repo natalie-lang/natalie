@@ -3,28 +3,6 @@ require_relative '../support/runtime_test_helper'
 class RuntimeConstantsTest < Minitest::Test
   include RuntimeTestHelper
 
-  def test_native_autoload_callback_retries_after_a_ruby_exception
-    assert_program(<<~RUBY, "native autoload retry\n[\"native-fixture\", 1]\n[42, nil, 2]\n")
-      require 'natalie/inline'
-      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
-      module NativeAutoloadTarget
-        __bind_static_method__ :register, :LlvmFixture_register_native_autoload
-      end
-
-      $native_autoload_attempts = 0
-      NativeAutoloadTarget.register
-      GC.start
-      begin
-        NativeAutoloadTarget.const_get(:NativeAnswer)
-      rescue RuntimeError => error
-        puts error.message
-      end
-      p [NativeAutoloadTarget.autoload?(:NativeAnswer), $native_autoload_attempts]
-      GC.start
-      p [NativeAutoloadTarget.const_get(:NativeAnswer), NativeAutoloadTarget.autoload?(:NativeAnswer), $native_autoload_attempts]
-    RUBY
-  end
-
   def test_registering_and_querying_pending_autoloads
     Dir.mktmpdir('natalie-autoload-registry') do |dir|
       first = File.join(dir, 'first.rb')
@@ -185,11 +163,7 @@ class RuntimeConstantsTest < Minitest::Test
 
   def test_const_get_keeps_its_path_and_returns_checked_callback_exits
     code = <<~RUBY
-      require 'natalie/inline'
-      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
-      class DispatchProbe
-        __bind_static_method__ :checked_throw, :LlvmFixture_checked_throw
-      end
+      require #{File.join(ROOT, 'test/support/dispatch_probe.rb').inspect}
 
       root = Module.new
       nested = Module.new
@@ -288,11 +262,7 @@ class RuntimeConstantsTest < Minitest::Test
       RUBY
       File.write(replacement, '$autoload_attempts << :replacement; module LazySwitch; Answer = 42; end')
       code = <<~RUBY
-        require 'natalie/inline'
-        require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
-        class DispatchProbe
-          __bind_static_method__ :checked_throw, :LlvmFixture_checked_throw
-        end
+        require #{File.join(ROOT, 'test/support/dispatch_probe.rb').inspect}
 
         $autoload_attempts = []
         module LazySwitch

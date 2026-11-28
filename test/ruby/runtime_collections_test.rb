@@ -5,11 +5,7 @@ class RuntimeCollectionsTest < Minitest::Test
 
   def test_native_proc_and_hash_defaults_return_checked_exits
     code = <<~RUBY
-      require 'natalie/inline'
-      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
-      class DispatchProbe
-        __bind_static_method__ :checked_throw, :LlvmFixture_checked_throw
-      end
+      require #{File.join(ROOT, 'test/support/dispatch_probe.rb').inspect}
 
       callback = -> (key) do
         GC.start
@@ -43,11 +39,7 @@ class RuntimeCollectionsTest < Minitest::Test
 
   def test_native_dig_propagates_checked_lookup_and_nested_exits
     code = <<~RUBY
-      require 'natalie/inline'
-      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
-      class DispatchProbe
-        __bind_static_method__ :checked_throw, :LlvmFixture_checked_throw
-      end
+      require #{File.join(ROOT, 'test/support/dispatch_probe.rb').inspect}
 
       leaf = Object.new
       def leaf.dig(key)
@@ -79,11 +71,7 @@ class RuntimeCollectionsTest < Minitest::Test
 
   def test_native_fetch_bindings_return_checked_exits
     code = <<~RUBY
-      require 'natalie/inline'
-      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
-      class DispatchProbe
-        __bind_static_method__ :checked_throw, :LlvmFixture_checked_throw
-      end
+      require #{File.join(ROOT, 'test/support/dispatch_probe.rb').inspect}
 
       [[[:first], 0, 9], [{ found: :first }, :found, :missing]].each do |receiver, present, missing|
         single = catch(:target) do
@@ -118,11 +106,7 @@ class RuntimeCollectionsTest < Minitest::Test
 
   def test_native_hash_transformations_return_checked_block_exits
     code = <<~RUBY
-      require 'natalie/inline'
-      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
-      class DispatchProbe
-        __bind_static_method__ :checked_throw, :LlvmFixture_checked_throw
-      end
+      require #{File.join(ROOT, 'test/support/dispatch_probe.rb').inspect}
 
       hash = { first: 1, stop: 2 }
       pair = Object.new
@@ -161,11 +145,7 @@ class RuntimeCollectionsTest < Minitest::Test
 
   def test_native_hash_traversal_releases_its_cursor_before_returning_a_checked_throw
     code = <<~RUBY
-      require 'natalie/inline'
-      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
-      class DispatchProbe
-        __bind_static_method__ :checked_throw, :LlvmFixture_checked_throw
-      end
+      require #{File.join(ROOT, 'test/support/dispatch_probe.rb').inspect}
 
       [:each, :each_pair, :delete_if, :keep_if].each do |method|
         hash = { dropped: 1, stop: 2, unread: 3 }
@@ -200,11 +180,7 @@ class RuntimeCollectionsTest < Minitest::Test
 
   def test_native_array_filters_compact_before_returning_a_checked_throw
     code = <<~RUBY
-      require 'natalie/inline'
-      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
-      class DispatchProbe
-        __bind_static_method__ :checked_throw, :LlvmFixture_checked_throw
-      end
+      require #{File.join(ROOT, 'test/support/dispatch_probe.rb').inspect}
 
       [:select, :filter, :reject, :select!, :filter!, :reject!, :keep_if, :delete_if].each do |method|
         array = [0, 1, 2, 3]
@@ -234,11 +210,7 @@ class RuntimeCollectionsTest < Minitest::Test
 
   def test_native_array_traversal_returns_checked_block_exits
     code = <<~RUBY
-      require 'natalie/inline'
-      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
-      class DispatchProbe
-        __bind_static_method__ :checked_throw, :LlvmFixture_checked_throw
-      end
+      require #{File.join(ROOT, 'test/support/dispatch_probe.rb').inspect}
 
       array = [0, 1, 2]
       def array.enum_for(name)
@@ -269,11 +241,7 @@ class RuntimeCollectionsTest < Minitest::Test
 
   def test_native_array_map_returns_checked_block_exits
     code = <<~RUBY
-      require 'natalie/inline'
-      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
-      class DispatchProbe
-        __bind_static_method__ :checked_throw, :LlvmFixture_checked_throw
-      end
+      require #{File.join(ROOT, 'test/support/dispatch_probe.rb').inspect}
 
       [:map, :collect, :map!, :collect!].each do |method|
         array = [1, 2, 3]

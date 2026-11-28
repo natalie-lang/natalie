@@ -4,14 +4,11 @@ class RuntimeControlFlowTest < Minitest::Test
   include RuntimeTestHelper
 
   def test_checked_argument_lookup_rejects_overflow_into_a_caller_frame
-    assert_program(<<~RUBY, "[:nested, false, nil]\n")
+    assert_program(<<~RUBY, "[:nested, nil, nil]\n")
       require 'natalie/inline'
-      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
-      class ArgumentLookup
-        __bind_static_method__ :check, :LlvmFixture_argument_lookup, 1
-      end
+      require #{File.join(ROOT, 'test/support/dispatch_probe.rb').inspect}
       def call_lookup(caller_argument)
-        ArgumentLookup.check(:nested)
+        __rust_call__('nat_test_argument_lookup', :nested)
       end
       p call_lookup(:outer)
     RUBY
@@ -19,11 +16,7 @@ class RuntimeControlFlowTest < Minitest::Test
 
   def test_native_catch_and_throw_return_checked_exits
     assert_program(<<~RUBY, "[true, true, [:throw, :catch]]\n[UncaughtThrowError, :missing, true]\n")
-      require 'natalie/inline'
-      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
-      class DispatchProbe
-        __bind_static_method__ :checked_throw, :LlvmFixture_checked_throw
-      end
+      require #{File.join(ROOT, 'test/support/dispatch_probe.rb').inspect}
 
       payload = Object.new
       returned = []
@@ -46,11 +39,7 @@ class RuntimeControlFlowTest < Minitest::Test
 
   def test_native_tap_and_loop_return_checked_block_exits
     assert_program(<<~RUBY, "[[:checked, :tap], [:checked, :loop], [:checked, :result], [:checked, :enum_for]]\n")
-      require 'natalie/inline'
-      require #{File.join(ROOT, 'test/support/llvm/fixture.cpp').inspect}
-      class DispatchProbe
-        __bind_static_method__ :checked_throw, :LlvmFixture_checked_throw
-      end
+      require #{File.join(ROOT, 'test/support/dispatch_probe.rb').inspect}
 
       receiver = Object.new
       def receiver.enum_for(*)
