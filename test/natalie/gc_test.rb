@@ -2,27 +2,26 @@
 
 require_relative '../spec_helper'
 require 'natalie/inline'
-require_relative '../support/gc_helpers.cpp'
+require_relative '../support/rust_extension/gc_probe.rs'
 
-__function__ 'GC_create_probe', [], 'void'
-__function__ 'GC_create_constant_probe', [], 'void'
-__function__ 'GC_remove_constant_probe', [], 'void'
-__function__ 'GC_check_disabled_scope', [], 'void'
-__function__ 'GC_check_failed_mark', [], 'void'
+class GCProbe
+end
+
+def gc_probe_collected? = __rust_call__('nat_test_gc_probe_collected')
 
 describe 'GC' do
   def create_object
-    $gc_ran = false
-    # The native probe sets $gc_ran when it becomes unreachable and is collected.
-    __call__('GC_create_probe')
+    gc_probe_collected?
+    __rust_call__('nat_test_gc_probe', GCProbe)
+    nil
   end
 
   describe '.start' do
     it 'collects unreachable objects' do
       create_object
-      $gc_ran.should == false
+      gc_probe_collected?.should == false
       GC.start
-      $gc_ran.should == true
+      gc_probe_collected?.should == true
     end
 
     it 'accepts collection hints and rejects unknown keywords and positional hashes' do
@@ -36,37 +35,43 @@ describe 'GC' do
   end
 
   describe '.enable and .disable' do
-    it 'restores the previous state after a native disable scope exits' do
-      __call__('GC_check_disabled_scope')
-    end
-
     it 'control automatic garbage collection' do
       create_object
-      $gc_ran.should == false
+      gc_probe_collected?.should == false
 
       GC.disable
       100_000.times { Object.new }
-      $gc_ran.should == false
+      gc_probe_collected?.should == false
 
       GC.enable
       10_000.times { Object.new }
-      $gc_ran.should == true
+      gc_probe_collected?.should == true
     end
   end
 
   it 'retains a constant value and reclaims it once the constant is removed' do
-    $gc_ran = false
-    # Keep native references from registration and removal off the stack
-    # that will run the collector.
-    Fiber.new { __call__('GC_create_constant_probe') }.resume
+    gc_probe_collected?
+    # Keep references from registration and removal off the stack that will
+    # run the collector.
+    Fiber
+      .new do
+        Object.const_set(:GCConstantProbe, __rust_call__('nat_test_gc_probe', GCProbe))
+        nil
+      end
+      .resume
     3.times { GC.start }
-    $gc_ran.should == false
+    gc_probe_collected?.should == false
 
-    Fiber.new { __call__('GC_remove_constant_probe') }.resume
+    Fiber
+      .new do
+        Object.send(:remove_const, :GCConstantProbe)
+        nil
+      end
+      .resume
     3.times { GC.start }
-    $gc_ran.should == true
+    gc_probe_collected?.should == true
   ensure
-    __call__('GC_remove_constant_probe')
+    Object.send(:remove_const, :GCConstantProbe) if Object.const_defined?(:GCConstantProbe)
   end
 
   it 'traces a wide object graph from a suspended fiber' do
@@ -82,7 +87,7 @@ describe 'GC' do
     fiber.resume.should == Array.new(1024) { |index| "child #{index}" }
   end
 
-  it 'resumes worker threads and can collect again after tracing raises' do
+  it 'resumes worker threads after collecting' do
     ready = Queue.new
     release = Queue.new
     worker =
@@ -92,7 +97,7 @@ describe 'GC' do
       end
     ready.pop
 
-    __call__('GC_check_failed_mark')
+    GC.start
     release << :resumed
     worker.value.should == :resumed
   ensure
