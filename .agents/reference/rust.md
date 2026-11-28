@@ -252,6 +252,20 @@ subsystems move.
    that require neither a C++ compiler nor a C++ runtime. C dependencies such
    as Prism and Onigmo are a separate decision.
 
+### Future work (after the port)
+
+**Reduce `unsafe`.** The port leaves about 5,500 `unsafe` blocks. Most of
+the FFI ones go away with the C++: C-ABI exports that only C++ called, the
+outcome slots, and the `native_exception` parameter. Most of what remains is
+heap access: a `Value` is a tagged pointer into a conservatively scanned
+heap, and Rust reads object fields at fixed offsets. To shrink that, give
+each object family a typed handle that is checked once when created from a
+`Value`, with safe field accessors (`ArrayHandle` already works this way).
+Then make internal functions take handles instead of raw `Value` or
+`*mut c_void`, and keep `unsafe` in the layout, GC, FFI, and coroutine
+modules. Do this after the C++ is gone, so the handles don't wrap raw
+pointers that are about to disappear.
+
 Use the focused verification below for each port. At the larger milestones,
 also run the normal and self-hosted suites in supported build modes. Use the
 existing debug and sanitizer checks when moving code they exercise. Treat the
