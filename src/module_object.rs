@@ -214,7 +214,7 @@ pub(crate) unsafe extern "C" fn nat_rust_module_name_string(module: Value, nativ
 }
 
 pub(crate) struct ModuleAncestry {
-    next: *mut c_void,
+    pub(crate) next: *mut c_void,
     origin: *mut c_void,
     // Strong references to every proxy that wraps this module in an includer.
     includers: ArrayStorage,
@@ -2901,6 +2901,13 @@ pub(crate) fn allocate_module_cell(klass: *mut c_void, object_type: c_int, size:
 /// A new module of class `klass`.
 pub(crate) fn create_module(klass: *mut c_void, object_type: c_int, native_exception: *mut c_void) -> RubyResult<Value> {
     allocate_module_cell(klass, object_type, MODULE_SIZE, native_exception)
+}
+
+/// Sets the module's own name from `length` bytes.
+pub(crate) fn set_module_name_bytes(module: *mut c_void, name: *const u8, length: usize) {
+    let _lock = crate::gc::GcLock::new();
+    let identity = unsafe { core::ptr::addr_of_mut!((*module_data(module)).identity) }.cast();
+    unsafe { nat_rust_set_local_module_name(identity, name, length) };
 }
 
 /// Sets the module's own name (not its full path).

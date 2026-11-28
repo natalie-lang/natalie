@@ -55,11 +55,25 @@ pub(crate) struct ConstantSnapshot {
 
 
 extern "C" {
-    fn nat_rust_handle_missing_compiled_constant(
-        env: *mut c_void, scope: *mut c_void, name: *mut c_void, failure: MissingConstant,
-        native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn free(address: *mut c_void);
+}
+
+// A constant `scope` lacks: raises NameError, or calls `const_missing`.
+fn handle_missing_constant(env: *mut c_void, scope: *mut c_void, name: Value, failure: MissingConstant, native_exception: *mut c_void) -> RubyResult<Value> {
+    use crate::errors::Part;
+    match failure {
+        MissingConstant::Ignore => Ok(Value::NIL),
+        MissingConstant::Raise => {
+            let object = unsafe { (*crate::global_env::global_env_data()).classes[9] };
+            if scope == object {
+                crate::errors::raise_name_error(env, name, &[Part::Text(b"uninitialized constant "), Part::Display(name)], native_exception)
+            } else {
+                let parts = [Part::Text(b"uninitialized constant "), Part::Inspect(Value::from_bits(scope as u64)), Part::Text(b"::"), Part::Display(name)];
+                crate::errors::raise_name_error(env, name, &parts, native_exception)
+            }
+        }
+        MissingConstant::CallHook => crate::send_with_arguments(env, Value::from_bits(scope as u64), c"const_missing", &[name], native_exception),
+    }
 }
 
 unsafe fn resolve_autoload(
@@ -203,10 +217,7 @@ pub(crate) unsafe extern "C" fn nat_rust_read_compiled_constant(
             if matches!(failure, MissingConstant::Ignore) {
                 return Ok(None);
             }
-            let status = unsafe {
-                nat_rust_handle_missing_compiled_constant(env, diagnostic_scope, name, failure, native_exception, &mut result)
-            };
-            return read_value_outcome(status, result).map(Some);
+            return handle_missing_constant(env, diagnostic_scope, Value::from_bits(name as u64), failure, native_exception).map(Some);
         }
 
         if snapshot.is_deprecated {

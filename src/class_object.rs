@@ -11,7 +11,7 @@ use core::{
 #[repr(C)]
 pub(crate) struct ClassData {
     attached_object: *mut c_void,
-    object_type: c_int,
+    pub(crate) object_type: c_int,
     singleton: bool,
     initialized: bool,
     iclass: bool,
@@ -118,31 +118,11 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_class_data(
     unsafe { nat_rust_visit_cell(visitor, attached_object, native_exception, payload) }
 }
 
-extern "C" {
-    fn nat_rust_subclass_parent(
-        parent: *mut c_void,
-        data: *mut *const ClassData,
-    ) -> *mut c_void;
-    fn nat_rust_create_singleton_subclass(
-        parent_singleton: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-}
-
 pub(crate) unsafe fn create_singleton_cell(
     parent: Value,
     native_exception: *mut c_void,
 ) -> RubyResult<Value> {
-    let mut payload = 0;
-    let status = unsafe {
-        nat_rust_create_singleton_subclass(
-            parent.to_bits() as *mut c_void,
-            native_exception,
-            &mut payload,
-        )
-    };
-    read_value_outcome(status, payload)
+    create_class(parent.to_bits() as *mut c_void, native_exception)
 }
 
 pub(crate) unsafe fn initialize_subclass(
@@ -154,8 +134,8 @@ pub(crate) unsafe fn initialize_subclass(
     object_type: Option<c_int>,
     native_exception: *mut c_void,
 ) -> RubyResult<Value> {
-    let mut parent_data = ptr::null();
-    let parent_singleton = unsafe { nat_rust_subclass_parent(parent, &mut parent_data) };
+    let parent_data = unsafe { nat_rust_class_data(Value::from_bits(parent as u64)) };
+    let parent_singleton = crate::object::existing_singleton_class(Value::from_bits(parent as u64)).map_or(ptr::null_mut(), |class| class.to_bits() as *mut c_void);
     let parent_type = unsafe { (*parent_data).object_type };
     let singleton = if parent_singleton.is_null() {
         ptr::null_mut()
@@ -485,6 +465,15 @@ fn create_class_cell(metaclass: *mut c_void, size: usize, native_exception: *mut
     let class = crate::module_object::allocate_module_cell(metaclass, crate::object::CLASS, size, native_exception)?;
     unsafe { nat_rust_init_class_data(class_data_mut(class), crate::object::OBJECT) };
     Ok(class)
+}
+
+/// The class's superclass (skipping proxies), or nil.
+pub(crate) fn class_superclass(env: *mut c_void, class: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    let _lock = crate::gc::GcLock::new();
+    let next = unsafe { (*crate::module_object::ancestry_of(class.to_bits() as *mut c_void)).next };
+    let mut payload = 0;
+    let status = unsafe { nat_rust_class_superclass(env, nat_rust_class_data(class), next, native_exception, &mut payload) };
+    read_value_outcome(status, payload)
 }
 
 /// A proxy class (iclass) that puts `wrapped`'s methods in an ancestor chain

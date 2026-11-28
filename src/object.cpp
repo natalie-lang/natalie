@@ -226,14 +226,6 @@ static_assert(static_cast<int>(Object::ConstLookupFailureMode::None) == 0
 
 extern "C" Constant *nat_rust_probe_compiled_constant(ModuleObject *, LexicalScope *, SymbolObject *, Object::ConstLookupSearchMode, ModuleObject *, ModuleObject *, ModuleObject **, void *) noexcept;
 
-extern "C" Rust::Status nat_rust_handle_missing_compiled_constant(Env *env, ModuleObject *scope, SymbolObject *name, Object::ConstLookupFailureMode failure_mode, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    Optional<Value> value;
-    auto status = scope->handle_missing_constant_checked(env, name, failure_mode, &value, native_exception, payload);
-    if (status == Rust::Status::Ok)
-        *payload = nat_llvm_pack(value.value_or(Value::nil()));
-    return status;
-}
-
 extern "C" Rust::Status nat_rust_read_compiled_constant(Env *, uint64_t, uint64_t, LexicalScope *, SymbolObject *, Object::ConstLookupSearchMode, Object::ConstLookupFailureMode, bool, ModuleObject *, ModuleObject *, bool *, std::exception_ptr *, uint64_t *) noexcept;
 
 static Rust::Status read_compiled_constant(Env *env, Value ns, Value self, SymbolObject *name, Object::ConstLookupSearchMode search_mode, Object::ConstLookupFailureMode failure_mode, bool autoload, Optional<Value> *result, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
@@ -283,31 +275,6 @@ Value Object::const_set(Env *env, Value ns, SymbolObject *name, Block *autoload_
         return GlobalEnv::the()->Object()->const_set(name, autoload_block, autoload_path);
     else
         env->raise("TypeError", "{} is not a class/module", ns.inspected(env));
-}
-
-extern "C" Rust::Status nat_rust_lookup_type_definition(Env *env, uint64_t ns, uint64_t self, SymbolObject *name, Object::ConstLookupSearchMode mode, bool *found, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    Optional<Value> result;
-    auto status = Object::const_find_with_autoload_checked(env, nat_llvm_unpack(ns), nat_llvm_unpack(self), name, mode, Object::ConstLookupFailureMode::None, &result, native_exception, payload);
-    if (status == Rust::Status::Ok) {
-        *found = result.has_value();
-        *payload = nat_llvm_pack(result.value_or(Value::nil()));
-    }
-    return status;
-}
-
-extern "C" Rust::Status nat_rust_type_definition_superclass(Env *env, uint64_t value, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return nat_llvm_unpack(value).as_class()->superclass_checked(env, native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_create_type_definition(Env *env, uint64_t ns, SymbolObject *name, uint64_t superclass, bool is_module, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto *type = is_module
-            ? ModuleObject::create(name->string().c_str())
-            : Object::subclass(env, nat_llvm_unpack(superclass), name->string().c_str());
-        Object::const_set(env, nat_llvm_unpack(ns), name, type);
-        return nat_llvm_pack(type);
-    },
-        native_exception, payload);
 }
 
 extern "C" Rust::Status nat_rust_define_type(Env *, uint64_t ns, uint64_t self, SymbolObject *, Object::ConstLookupSearchMode, uint64_t superclass, bool is_module, bool explicit_superclass, std::exception_ptr *, uint64_t *) noexcept;

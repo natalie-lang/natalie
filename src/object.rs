@@ -274,31 +274,6 @@ extern "C" {
     ) -> Status;
     fn nat_rust_heap_allocate(size: usize) -> *mut u8;
     fn nat_rust_native_cell_copiers(count: *mut usize) -> *const Option<CopyCell>;
-    fn nat_rust_lookup_type_definition(
-        env: *mut c_void,
-        namespace: Value,
-        receiver: Value,
-        name: *mut c_void,
-        mode: c_int,
-        found: *mut bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_type_definition_superclass(
-        env: *mut c_void,
-        value: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_create_type_definition(
-        env: *mut c_void,
-        namespace: Value,
-        name: *mut c_void,
-        superclass: Value,
-        is_module: bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
 }
 
 /// # Safety
@@ -532,10 +507,7 @@ pub(crate) unsafe fn singleton_class(
     let parent = if let Some(parent) = parent_hint {
         parent
     } else {
-        let status = unsafe {
-            nat_rust_type_definition_superclass(env, receiver, native_exception, &mut result)
-        };
-        let superclass = read_value_outcome(status, result)?;
+        let superclass = crate::class_object::class_superclass(env, receiver, native_exception)?;
         unsafe { singleton_class(env, superclass, native_exception) }?
     };
     let singleton = unsafe { create_singleton_cell(parent, native_exception) }?;
@@ -592,6 +564,62 @@ enum DefinitionError {
 ///
 /// The environment, Ruby values, and interned name must remain live across
 /// callbacks. The native exception and payload slots must be writable.
+// The constant `class`/`module` would reopen, with autoload.
+unsafe fn lookup_type_definition(
+    env: *mut c_void, namespace: Value, receiver: Value, name: *mut c_void, mode: c_int, native_exception: *mut c_void,
+) -> RubyResult<Option<Value>> {
+    let global = unsafe { &*crate::global_env::global_env_data() };
+    let mode = match mode {
+        1 => crate::constant::LookupMode::Qualified,
+        2 => crate::constant::LookupMode::Own,
+        _ => crate::constant::LookupMode::Lexical,
+    };
+    let mut present = false;
+    let mut payload = 0;
+    let status = unsafe {
+        crate::constant::nat_rust_read_compiled_constant(
+            env, namespace, receiver, crate::env::env_lexical_scope(env), name, mode, crate::constant::MissingConstant::Ignore, true,
+            global.classes[9], global.classes[1], &mut present, native_exception, &mut payload,
+        )
+    };
+    let value = read_value_outcome(status, payload)?;
+    Ok(present.then_some(value))
+}
+
+// A new class or module `name`, assigned as a constant of `namespace`.
+fn create_type_definition(
+    env: *mut c_void, namespace: Value, name: *mut c_void, superclass: Value, is_module: bool, native_exception: *mut c_void,
+) -> RubyResult<Value> {
+    let global = unsafe { &*crate::global_env::global_env_data() };
+    let (bytes, length) = match crate::symbol_object::name_part(Value::from_bits(name as u64)) {
+        crate::errors::Part::Bytes(bytes, length) => (bytes, length),
+        _ => (core::ptr::null(), 0),
+    };
+    let definition = if is_module {
+        let module = crate::module_object::create_module(global.classes[8], MODULE, native_exception)?;
+        crate::module_object::set_module_name_bytes(module.to_bits() as *mut c_void, bytes, length);
+        module
+    } else {
+        let mut payload = 0;
+        let class_class = Value::from_bits(global.classes[3] as u64);
+        let status = unsafe { crate::class_object::nat_rust_validate_superclass(env, superclass, class_class, native_exception, &mut payload) };
+        let parent = read_value_outcome(status, payload)?;
+        let metaclass = unsafe { nat_rust_value_class(parent) };
+        let class = crate::class_object::create_class(metaclass, native_exception)?;
+        let parent_type = unsafe { (*crate::class_object::nat_rust_class_data(parent)).object_type };
+        unsafe {
+            crate::class_object::initialize_subclass(
+                class.to_bits() as *mut c_void, parent.to_bits() as *mut c_void, bytes, length, 0, Some(parent_type), native_exception,
+            )
+        }?
+    };
+    let owner = if namespace.to_bits() == global.main_obj as u64 { Value::from_bits(global.classes[9] as u64) } else { namespace };
+    let mut payload = 0;
+    let status = unsafe { crate::constant::nat_rust_assign_constant_locked(env, owner, name, definition, native_exception, &mut payload) };
+    read_outcome(status, payload)?;
+    Ok(definition)
+}
+
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_define_type(
     env: *mut c_void,
@@ -607,21 +635,9 @@ pub(crate) unsafe extern "C" fn nat_rust_define_type(
 ) -> Status {
     let outcome = (|| {
         let mut result = 0;
-        let mut found = false;
-        let status = unsafe {
-            nat_rust_lookup_type_definition(
-                env, namespace, receiver, name, mode, &mut found, native_exception, &mut result,
-            )
+        let Some(value) = (unsafe { lookup_type_definition(env, namespace, receiver, name, mode, native_exception) })? else {
+            return create_type_definition(env, namespace, name, superclass, is_module, native_exception);
         };
-        let value = read_value_outcome(status, result)?;
-        if !found {
-            let status = unsafe {
-                nat_rust_create_type_definition(
-                    env, namespace, name, superclass, is_module, native_exception, &mut result,
-                )
-            };
-            return read_value_outcome(status, result);
-        }
 
         let kind = unsafe { nat_rust_type_definition_kind(value) };
         let error = if is_module && kind != DefinitionKind::Module {
@@ -629,10 +645,7 @@ pub(crate) unsafe extern "C" fn nat_rust_define_type(
         } else if !is_module && kind != DefinitionKind::Class {
             DefinitionError::ExpectedClass
         } else if !is_module && explicit_superclass {
-            let status = unsafe {
-                nat_rust_type_definition_superclass(env, value, native_exception, &mut result)
-            };
-            if read_outcome(status, result)? == superclass.to_bits() {
+            if crate::class_object::class_superclass(env, value, native_exception)?.to_bits() == superclass.to_bits() {
                 return Ok(value);
             }
             DefinitionError::SuperclassMismatch

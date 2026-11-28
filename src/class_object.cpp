@@ -45,18 +45,6 @@ Rust::Status ClassObject::superclass_checked(Env *env, std::exception_ptr *nativ
         native_exception, payload);
 }
 
-extern "C" ClassObject *nat_rust_subclass_parent(ClassObject *parent, const Rust::ClassData **data) noexcept {
-    *data = nat_rust_class_data(parent);
-    return parent->singleton_class();
-}
-
-extern "C" Rust::Status nat_rust_create_singleton_subclass(ClassObject *parent_singleton, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        return nat_llvm_pack(ClassObject::create(parent_singleton));
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_validate_superclass(Env *, uint64_t superclass, uint64_t class_class, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_class_initialize(Env *, uint64_t self, const Rust::ClassData *, uint64_t superclass, uint64_t class_class, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
