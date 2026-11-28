@@ -599,8 +599,12 @@ class CompilerTest < Minitest::Test
     Dir.mktmpdir('natalie-object-return') do |dir|
       plain = File.join(dir, 'plain.o')
       returning = File.join(dir, 'returning.o')
+      # Separate source files: objects that share a source name (like two
+      # `-e` programs) share debug map entries, and dsymutil warns.
       [[plain, '40 + 2'], [returning, 'begin; return 43; ensure; puts :ensured; end']].each do |object, code|
-        _, stderr, status = run_cli('--compilation-type=object', '-c', object, '-e', code)
+        source = object.sub(/\.o\z/, '.rb')
+        File.write(source, code)
+        _, stderr, status = run_cli('--compilation-type=object', '-c', object, source)
         assert status.success?, stderr
       end
       executable = File.join(dir, 'program')
