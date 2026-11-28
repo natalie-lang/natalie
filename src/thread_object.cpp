@@ -483,4 +483,8 @@ extern "C" void nat_rust_prepare_main_thread() noexcept {
     ThreadObject::prepare_main_thread();
 }
 
+extern "C" Rust::Status nat_rust_construct_thread(uint64_t klass, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(ThreadObject::create(nat_llvm_unpack(klass).as_class())); }, native_exception, payload);
+}
+
 }

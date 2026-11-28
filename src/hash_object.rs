@@ -1933,6 +1933,28 @@ pub(crate) fn lookup_key(env: *mut c_void, hash: Value, key: Value, remove: bool
     Ok(found)
 }
 
+/// A copy of a Hash for dup and clone: its entries, default, and identity
+/// comparison.
+///
+/// # Safety
+///
+/// `source` is a live Hash and the outcome slots writable.
+pub(crate) unsafe extern "C" fn copy_hash(env: *mut c_void, source: Value, ne: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = (|| {
+        let _lock = crate::gc::GcLock::new();
+        let klass = Value::from_bits(unsafe { crate::object::nat_rust_value_class(source) } as u64);
+        let copy = hash_outcome(|p| unsafe { nat_rust_construct_hash(klass, ne, p) })?;
+        unsafe {
+            crate::object::nat_rust_copy_object_header(copy.to_bits() as *mut c_void, source.to_bits() as *const c_void);
+            nat_rust_hash_set_identity(copy, compares_by_identity(source));
+            nat_rust_hash_copy_default(defaults_mut(copy), defaults_mut(source));
+        }
+        copy_entries(env, source, copy, false, ne)?;
+        Ok(copy)
+    })();
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
 fn compares_by_identity(hash: Value) -> bool {
     unsafe { nat_rust_hash_table_compares_by_identity(nat_rust_hash_table_of(hash).cast()) }
 }

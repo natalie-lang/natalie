@@ -646,6 +646,30 @@ unsafe extern "C" fn nat_rust_construct_array(klass: Value, native_exception: *m
     unsafe { nat_rust_allocate_array(klass, 10, native_exception, payload) }
 }
 
+/// A copy of an Array for dup and clone.
+///
+/// # Safety
+///
+/// `source` is a live Array and the outcome slots writable.
+pub(crate) unsafe extern "C" fn copy_array(_env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> crate::Status {
+    let _lock = crate::gc::GcLock::new();
+    let klass = Value::from_bits(unsafe { crate::object::nat_rust_value_class(source) } as u64);
+    let elements = unsafe { &*nat_rust_array_storage_of(source.to_bits() as *const c_void) };
+    let status = unsafe { nat_rust_allocate_array(klass, elements.len(), native_exception, payload) };
+    if !matches!(status, crate::Status::Ok) {
+        return status;
+    }
+    let copy = unsafe { payload.read() } as *mut c_void;
+    unsafe { crate::object::nat_rust_copy_object_header(copy, source.to_bits() as *const c_void) };
+    let storage = unsafe { &mut *nat_rust_array_storage_of(copy) };
+    let mut index = 0;
+    while let Some(value) = elements.get(index) {
+        storage.push(value);
+        index = index.wrapping_add(1);
+    }
+    crate::Status::Ok
+}
+
 pub(crate) unsafe fn drop_payload(object: *mut c_void) {
     unsafe { nat_rust_array_storage_drop(nat_rust_array_storage_of(object)) };
 }

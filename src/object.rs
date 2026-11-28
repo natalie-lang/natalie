@@ -1,5 +1,5 @@
 use crate::{
-    class_object::{allocation_hook, allocation_metadata, create_singleton_cell, initialize_subclass},
+    class_object::{allocation_metadata, create_singleton_cell, initialize_subclass},
     instance_variables::{nat_rust_ivar_table_copy, nat_rust_ivar_table_drop, nat_rust_trace_ivars, InstanceVariables},
     module_object::make_method_alias,
     nat_rust_run_block_with_args, nat_rust_visit_cell, read_outcome, read_value_outcome, write_value_outcome,
@@ -168,16 +168,129 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_object_data(
 extern "C" {
 }
 
-#[repr(C)]
-struct NativeCellAllocator {
-    construct: Option<unsafe extern "C" fn(Value, *mut c_void, *mut u64) -> Status>,
-    requires_initialize: bool,
-}
-
+type ConstructCell = unsafe extern "C" fn(Value, *mut c_void, *mut u64) -> Status;
 type CopyCell = unsafe extern "C" fn(*mut c_void, Value, *mut c_void, *mut u64) -> Status;
 
-const _: () = assert!(core::mem::size_of::<NativeCellAllocator>() == 16);
-const _: () = assert!(core::mem::offset_of!(NativeCellAllocator, requires_initialize) == 8);
+const ENUMERATOR: c_int = 9;
+const FIBER: c_int = 14;
+const FILE_STAT: c_int = 16;
+const VOID_P: c_int = 41;
+
+extern "C" {
+    fn nat_rust_construct_array(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_construct_complex(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_construct_dir(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_construct_converter(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_construct_arithmetic_sequence(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_construct_exception(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_construct_fiber(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_construct_file(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_construct_file_stat(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_construct_hash(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_construct_io(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_construct_io_buffer(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_construct_match_data(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_construct_proc(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_construct_random(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_construct_range(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_construct_regexp(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_construct_string(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_construct_thread(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_construct_backtrace_location(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_construct_thread_group(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_construct_mutex(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_construct_time(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_construct_void_p(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_copy_complex_object(env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_copy_exception_object(env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_copy_float_object(env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_copy_match_data(env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_copy_proc_object(env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_copy_random_object(env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_copy_range_object(env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_copy_rational_object(env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_copy_regexp_object(env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_copy_time_object(env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_copy_unbound_method(env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+}
+
+// How `allocate` builds an instance of each type, and whether the type
+// needs `initialize` to be usable (so `allocate` alone is undefined).
+fn allocator_for(object_type: c_int) -> Option<(ConstructCell, bool)> {
+    let construct: ConstructCell = match object_type {
+        ARRAY => nat_rust_construct_array,
+        CLASS => crate::class_object::construct_class,
+        COMPLEX => nat_rust_construct_complex,
+        DIR => nat_rust_construct_dir,
+        ENCODING_CONVERTER => nat_rust_construct_converter,
+        ENUMERATOR | OBJECT => construct_object,
+        ARITHMETIC_SEQUENCE => return Some((nat_rust_construct_arithmetic_sequence, true)),
+        EXCEPTION => nat_rust_construct_exception,
+        FIBER => nat_rust_construct_fiber,
+        FILE => nat_rust_construct_file,
+        FILE_STAT => nat_rust_construct_file_stat,
+        HASH => nat_rust_construct_hash,
+        IO => nat_rust_construct_io,
+        IO_BUFFER => nat_rust_construct_io_buffer,
+        MATCH_DATA => nat_rust_construct_match_data,
+        MODULE => crate::module_object::construct_module,
+        PROC => return Some((nat_rust_construct_proc, true)),
+        RANDOM => nat_rust_construct_random,
+        RANGE => nat_rust_construct_range,
+        REGEXP => nat_rust_construct_regexp,
+        STRING => nat_rust_construct_string,
+        THREAD => nat_rust_construct_thread,
+        THREAD_BACKTRACE_LOCATION => nat_rust_construct_backtrace_location,
+        THREAD_GROUP => nat_rust_construct_thread_group,
+        THREAD_MUTEX => nat_rust_construct_mutex,
+        TIME => nat_rust_construct_time,
+        VOID_P => nat_rust_construct_void_p,
+        _ => return None,
+    };
+    Some((construct, false))
+}
+
+// How dup and clone copy each type's payload.
+fn copier_for(object_type: c_int) -> Option<CopyCell> {
+    Some(match object_type {
+        ARRAY => crate::array_storage::copy_array,
+        CLASS => crate::class_object::copy_class,
+        COMPLEX => nat_rust_copy_complex_object,
+        EXCEPTION => nat_rust_copy_exception_object,
+        FLOAT => nat_rust_copy_float_object,
+        HASH => crate::hash_object::copy_hash,
+        MATCH_DATA => nat_rust_copy_match_data,
+        MODULE => crate::module_object::copy_module,
+        OBJECT => copy_object,
+        PROC => nat_rust_copy_proc_object,
+        RANDOM => nat_rust_copy_random_object,
+        RANGE => nat_rust_copy_range_object,
+        RATIONAL => nat_rust_copy_rational_object,
+        REGEXP => nat_rust_copy_regexp_object,
+        STRING => crate::string_object::copy_string,
+        TIME => nat_rust_copy_time_object,
+        UNBOUND_METHOD => nat_rust_copy_unbound_method,
+        _ => return None,
+    })
+}
+
+// A plain object (or Enumerator) of `klass`'s instance type.
+unsafe extern "C" fn construct_object(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let object_type = unsafe { (*crate::class_object::nat_rust_class_data(klass)).object_type };
+    let outcome = allocate_object(klass.to_bits() as *mut c_void, object_type, OBJECT_HEADER_SIZE, native_exception).map(|cell| Value::from_bits(cell as u64));
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+unsafe extern "C" fn copy_object(_env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let _lock = crate::gc::GcLock::new();
+    let klass = unsafe { nat_rust_value_class(source) };
+    let outcome = allocate_object(klass, unsafe { nat_rust_value_type(source) }, OBJECT_HEADER_SIZE, native_exception).map(|cell| {
+        unsafe { nat_rust_copy_object_header(cell.cast(), source.to_bits() as *const c_void) };
+        Value::from_bits(cell as u64)
+    });
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
 
 // Keep these tags in sync with MethodDefinitionTarget in src/object.cpp.
 #[repr(u32)]
@@ -264,16 +377,7 @@ enum AllocationError {
 }
 
 extern "C" {
-    fn nat_rust_native_cell_allocators(count: *mut usize) -> *const NativeCellAllocator;
-    fn nat_rust_run_allocation_hook(
-        env: *mut c_void,
-        hook: *mut c_void,
-        object: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_heap_allocate(size: usize) -> *mut u8;
-    fn nat_rust_native_cell_copiers(count: *mut usize) -> *const Option<CopyCell>;
 }
 
 /// # Safety
@@ -667,27 +771,15 @@ unsafe fn allocate_instance(
     native_exception: *mut c_void,
 ) -> RubyResult<Value> {
     let (object_type, singleton) = unsafe { allocation_metadata(klass) };
-    let mut count = 0;
-    let table = unsafe { nat_rust_native_cell_allocators(&mut count) };
-    let allocator = if object_type < count {
-        unsafe { table.add(object_type).as_ref() }
-    } else {
-        None
-    };
+    let allocator = c_int::try_from(object_type).ok().and_then(allocator_for);
     let mut result = 0;
-    let error = if matches!(mode, AllocationMode::Allocate) && allocator.is_some_and(|entry| entry.requires_initialize) {
+    let error = if matches!(mode, AllocationMode::Allocate) && allocator.is_some_and(|(_, requires_initialize)| requires_initialize) {
         AllocationError::Undefined
     } else if singleton {
         AllocationError::Singleton
-    } else if let Some(construct) = allocator.and_then(|entry| entry.construct) {
+    } else if let Some((construct, _)) = allocator {
         let status = unsafe { construct(klass, native_exception, &mut result) };
-        let object = read_value_outcome(status, result)?;
-        let hook = unsafe { allocation_hook(klass) };
-        if !hook.is_null() {
-            let status = unsafe { nat_rust_run_allocation_hook(env, hook, object, native_exception, &mut result) };
-            read_outcome(status, result)?;
-        }
-        return Ok(object);
+        return read_value_outcome(status, result);
     } else {
         AllocationError::Undefined
     };
@@ -721,10 +813,7 @@ unsafe fn copy_object_cell(
     if object_type == SYMBOL {
         return Ok(source);
     }
-    let mut count = 0;
-    let table = unsafe { nat_rust_native_cell_copiers(&mut count) };
-    let index = object_type as usize;
-    let copier = if index < count { unsafe { *table.add(index) } } else { None };
+    let copier = copier_for(object_type);
     let mut detail = 0;
     let status = if let Some(copier) = copier {
         unsafe { copier(env, source, native_exception, &mut detail) }
@@ -1100,7 +1189,7 @@ const OBJECT_HEADER_SIZE: usize = 48;
 ///
 /// Both objects must be live, and `destination` new.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_copy_object_header(destination: *mut c_void, source: *const c_void) {
+pub(crate) unsafe extern "C" fn nat_rust_copy_object_header(destination: *mut c_void, source: *const c_void) {
     unsafe { nat_rust_copy_object_data(object_header(destination), object_header(source)) };
 }
 

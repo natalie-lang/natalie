@@ -106,4 +106,8 @@ extern "C" void nat_rust_fiber_set_scheduler(uint64_t scheduler) noexcept {
     ThreadObject::current()->set_fiber_scheduler(nat_llvm_unpack(scheduler));
 }
 
+extern "C" Rust::Status nat_rust_construct_fiber(uint64_t klass, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return nat_llvm_pack(FiberObject::create(nat_llvm_unpack(klass).as_class())); }, native_exception, payload);
+}
+
 }

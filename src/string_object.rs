@@ -6123,6 +6123,26 @@ unsafe extern "C" fn nat_rust_allocate_string(klass: Value, encoding: *mut c_voi
     unsafe { write_value_outcome(outcome, payload) }
 }
 
+/// A copy of a String for dup and clone.
+///
+/// # Safety
+///
+/// `source` is a live String and the outcome slots writable.
+pub(crate) unsafe extern "C" fn copy_string(_env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let _lock = crate::gc::GcLock::new();
+    let klass = Value::from_bits(unsafe { crate::object::nat_rust_value_class(source) } as u64);
+    let original = unsafe { &*string_data(source.to_bits() as *mut c_void) };
+    let outcome = allocate_string(klass, original.encoding, native_exception).map(|copy| {
+        unsafe { crate::object::nat_rust_copy_object_header(copy.to_bits() as *mut c_void, source.to_bits() as *const c_void) };
+        let data = unsafe { &mut *string_data(copy.to_bits() as *mut c_void) };
+        data.validity = original.validity;
+        data.associated = original.associated;
+        data.buffer.set(original.buffer.bytes, original.buffer.length);
+        copy
+    });
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
 pub(crate) fn allocate_string(klass: Value, encoding: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
     let mut detail = 0;
     let status = unsafe { nat_rust_allocate_string(klass, encoding, native_exception, &mut detail) };

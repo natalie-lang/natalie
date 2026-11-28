@@ -37,15 +37,6 @@ pub(crate) unsafe fn allocation_metadata(klass: Value) -> (usize, bool) {
 
 /// # Safety
 ///
-/// The supplied value must be a live class. Only the native bridge may call
-/// the returned hook, which uses the C++ Value ABI.
-pub(crate) unsafe fn allocation_hook(klass: Value) -> *mut c_void {
-    let data = unsafe { &*nat_rust_read_superclass_data(klass) };
-    data.allocation_hook
-}
-
-/// # Safety
-///
 /// The destination must be writable storage for the class payload.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_init_class_data(
@@ -465,6 +456,19 @@ fn create_class_cell(metaclass: *mut c_void, size: usize, native_exception: *mut
     let class = crate::module_object::allocate_module_cell(metaclass, crate::object::CLASS, size, native_exception)?;
     unsafe { nat_rust_init_class_data(class_data_mut(class), crate::object::OBJECT) };
     Ok(class)
+}
+
+pub(crate) unsafe extern "C" fn copy_class(_env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let outcome = crate::module_object::copy_module_cell(source, CLASS_SIZE, native_exception).map(|copy| {
+        unsafe { nat_rust_copy_class_data(class_data_mut(copy), nat_rust_class_data(source)) };
+        copy
+    });
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// Class.allocate.
+pub(crate) unsafe extern "C" fn construct_class(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { write_value_outcome(create_class(klass.to_bits() as *mut c_void, native_exception), payload) }
 }
 
 /// The class's superclass (skipping proxies), or nil.

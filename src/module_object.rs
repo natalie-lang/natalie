@@ -2903,6 +2903,35 @@ pub(crate) fn create_module(klass: *mut c_void, object_type: c_int, native_excep
     allocate_module_cell(klass, object_type, MODULE_SIZE, native_exception)
 }
 
+/// A copy of a module or class cell of `size` bytes, for dup and clone:
+/// same owner, superclass, constants, methods, and class variables.
+pub(crate) fn copy_module_cell(source: Value, size: usize, native_exception: *mut c_void) -> RubyResult<Value> {
+    let _lock = crate::gc::GcLock::new();
+    let original = source.to_bits() as *mut c_void;
+    let klass = unsafe { crate::object::nat_rust_value_class(source) };
+    let object_type = unsafe { crate::object::nat_rust_value_type(source) };
+    let copy = allocate_module_cell(klass, object_type, size, native_exception)?;
+    let (from, to) = (module_data(original), module_data(copy.to_bits() as *mut c_void));
+    unsafe {
+        let owner = nat_rust_module_owner(core::ptr::addr_of!((*from).identity).cast());
+        nat_rust_init_module_identity(core::ptr::addr_of_mut!((*to).identity).cast(), owner);
+        set_chain_super(copy.to_bits() as *mut c_void, (*ancestry_of(original)).next);
+        (*to).constants = crate::constant::nat_rust_const_table_copy((*from).constants.cast()).cast();
+        (*to).methods = crate::method::nat_rust_method_table_copy((*from).methods.cast()).cast();
+        (*to).class_vars = crate::class_variables::nat_rust_cvar_table_copy((*from).class_vars.cast()).cast();
+    }
+    Ok(copy)
+}
+
+pub(crate) unsafe extern "C" fn copy_module(_env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { write_value_outcome(copy_module_cell(source, MODULE_SIZE, native_exception), payload) }
+}
+
+/// Module.allocate.
+pub(crate) unsafe extern "C" fn construct_module(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { write_value_outcome(create_module(klass.to_bits() as *mut c_void, crate::object::MODULE, native_exception), payload) }
+}
+
 /// Sets the module's own name from `length` bytes.
 pub(crate) fn set_module_name_bytes(module: *mut c_void, name: *const u8, length: usize) {
     let _lock = crate::gc::GcLock::new();
