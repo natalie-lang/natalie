@@ -73,9 +73,6 @@ impl Value {
 }
 
 extern "C" {
-    fn nat_rust_intern_method_name(
-        name: *const c_char, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
     fn nat_rust_coercion_hook_arguments(method: *mut c_void, hook: CoercionHook) -> c_int;
     fn nat_rust_new_missing_method_exception(
         env: *mut c_void,
@@ -818,4 +815,13 @@ unsafe fn nat_rust_forward_send(
 
 unsafe fn nat_rust_value_send(env: *mut c_void, receiver: Value, name: *mut c_void, args: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
     unsafe { send_reporting_exit(env, receiver, name, args, core::ptr::null_mut(), PRIVATE_SEND, native_exception, payload) }
+}
+
+// Interns a NUL-terminated method name as a Symbol.
+unsafe fn nat_rust_intern_method_name(name: *const core::ffi::c_char, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    extern "C" {
+        fn strlen(text: *const core::ffi::c_char) -> usize;
+    }
+    let _lock = crate::gc::GcLock::new();
+    unsafe { crate::symbol_object::nat_rust_intern_symbol(name.cast(), strlen(name), core::ptr::null_mut(), native_exception, payload) }
 }

@@ -1278,3 +1278,29 @@ unsafe fn nat_rust_call_native_autoload(env: *mut c_void, receiver: Value, funct
     }
     status
 }
+
+/// The value of constant `name` defined directly in `owner`, or null.
+///
+/// # Safety
+///
+/// `owner` must be a live module and the caller holds the GC lock.
+pub(crate) unsafe fn own_constant_value(owner: *mut c_void, name: &core::ffi::CStr) -> *mut c_void {
+    extern "C" {
+        fn strlen(text: *const c_char) -> usize;
+    }
+    let mut detail = 0;
+    let bytes = name.as_ptr();
+    let status = unsafe { crate::symbol_object::nat_rust_intern_symbol(bytes.cast(), strlen(bytes), null_mut(), null_mut(), &mut detail) };
+    if !matches!(status, Status::Ok) {
+        return null_mut();
+    }
+    let table = unsafe { crate::module_object::constants_slot(owner).read() };
+    let constant = unsafe { nat_rust_const_table_get(table.cast(), detail as *mut c_void) };
+    if constant.is_null() {
+        return null_mut();
+    }
+    match unsafe { &(*constant_data(constant).cast::<ConstantData>()).entry } {
+        ConstantEntry::Value(value) => value.to_bits() as *mut c_void,
+        _ => null_mut(),
+    }
+}

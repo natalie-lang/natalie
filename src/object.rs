@@ -271,9 +271,7 @@ extern "C" {
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    pub(crate) fn nat_rust_builtin_class(builtin: BuiltinClass) -> *mut c_void;
     fn nat_rust_heap_allocate(size: usize) -> *mut u8;
-    fn nat_rust_ancestor_contains_locked(root: *mut c_void, sought: *mut c_void) -> bool;
     fn nat_rust_native_cell_copiers(count: *mut usize) -> *const Option<CopyCell>;
     fn nat_rust_lookup_type_definition(
         env: *mut c_void,
@@ -488,7 +486,7 @@ pub(crate) unsafe extern "C" fn nat_rust_value_is_a(value: Value, sought: Value)
         return true;
     }
     let root = if singleton.is_null() { class } else { singleton };
-    !root.is_null() && unsafe { nat_rust_ancestor_contains_locked(root, sought) }
+    !root.is_null() && unsafe { crate::module_object::nat_rust_ancestors_include(root, sought) }
 }
 
 enum SingletonLookup {
@@ -1326,4 +1324,44 @@ pub(crate) unsafe fn drop_object_cell(object: *mut c_void) -> bool {
         nat_rust_dispose_object_data(object_data(object).cast_mut());
     }
     true
+}
+
+/// A core class, read from the global environment or Object's constants.
+///
+/// # Safety
+///
+/// The global environment must be set up.
+pub(crate) unsafe fn nat_rust_builtin_class(builtin: BuiltinClass) -> *mut c_void {
+    use crate::constant::own_constant_value as constant;
+    let _lock = crate::gc::GcLock::new();
+    let classes = unsafe { &(*crate::global_env::global_env_data()).classes };
+    let object = classes[9];
+    unsafe {
+        match builtin {
+            BuiltinClass::Array => classes[0],
+            BuiltinClass::Binding => classes[2],
+            BuiltinClass::Float => classes[5],
+            BuiltinClass::Hash => classes[6],
+            BuiltinClass::Integer => classes[7],
+            BuiltinClass::Object => object,
+            BuiltinClass::Regexp => classes[12],
+            BuiltinClass::String => classes[13],
+            BuiltinClass::Symbol => classes[14],
+            BuiltinClass::Nil => constant(object, c"NilClass"),
+            BuiltinClass::True => constant(object, c"TrueClass"),
+            BuiltinClass::False => constant(object, c"FalseClass"),
+            BuiltinClass::Complex => constant(object, c"Complex"),
+            BuiltinClass::Rational => constant(object, c"Rational"),
+            BuiltinClass::Encoding => constant(object, c"Encoding"),
+            BuiltinClass::Io => constant(object, c"IO"),
+            BuiltinClass::Proc => constant(object, c"Proc"),
+            BuiltinClass::MatchData => constant(object, c"MatchData"),
+            BuiltinClass::Method => constant(object, c"Method"),
+            BuiltinClass::UnboundMethod => constant(object, c"UnboundMethod"),
+            BuiltinClass::Range => constant(object, c"Range"),
+            BuiltinClass::FileStat => constant(constant(object, c"File"), c"Stat"),
+            BuiltinClass::ArithmeticSequence => constant(constant(object, c"Enumerator"), c"ArithmeticSequence"),
+            BuiltinClass::BacktraceLocation => constant(constant(constant(object, c"Thread"), c"Backtrace"), c"Location"),
+        }
+    }
 }

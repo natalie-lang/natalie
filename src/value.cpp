@@ -45,10 +45,6 @@ Value Value::integer(TM::String &&str) {
 
 extern "C" Rust::Status nat_rust_send(Env *, uint64_t, SymbolObject *, Args *, Block *, MethodVisibility, const uint64_t *, Rust::CheckedExit *, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_intern_method_name(const char *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] { return nat_llvm_pack(SymbolObject::intern(name)); }, native_exception, payload);
-}
-
 // Keep these tags in sync with value.rs.
 enum class CoercionHook : uint8_t { RespondTo,
     RespondToMissing,
@@ -120,61 +116,6 @@ enum class BuiltinClass : uint32_t {
     Hash,
     String,
 };
-
-extern "C" ClassObject *nat_rust_builtin_class(BuiltinClass type) noexcept {
-    auto *global = GlobalEnv::the();
-    switch (type) {
-    case BuiltinClass::Integer:
-        return global->Integer();
-    case BuiltinClass::Nil:
-        return global->Object()->const_fetch("NilClass"_s).as_class();
-    case BuiltinClass::True:
-        return global->Object()->const_fetch("TrueClass"_s).as_class();
-    case BuiltinClass::False:
-        return global->Object()->const_fetch("FalseClass"_s).as_class();
-    case BuiltinClass::Complex:
-        return global->Object()->const_fetch("Complex"_s).as_class();
-    case BuiltinClass::Rational:
-        return global->Object()->const_fetch("Rational"_s).as_class();
-    case BuiltinClass::Binding:
-        return global->Binding();
-    case BuiltinClass::FileStat:
-        return global->Object()->const_fetch("File"_s).as_class()->const_fetch("Stat"_s).as_class();
-    case BuiltinClass::String:
-        return global->String();
-    case BuiltinClass::Hash:
-        return global->Hash();
-    case BuiltinClass::Array:
-        return global->Array();
-    case BuiltinClass::Symbol:
-        return global->Symbol();
-    case BuiltinClass::Encoding:
-        return global->Object()->const_fetch("Encoding"_s).as_class();
-    case BuiltinClass::Io:
-        return global->Object()->const_fetch("IO"_s).as_class();
-    case BuiltinClass::Regexp:
-        return global->Regexp();
-    case BuiltinClass::Float:
-        return global->Float();
-    case BuiltinClass::Object:
-        return global->Object();
-    case BuiltinClass::ArithmeticSequence:
-        return fetch_nested_const({ "Enumerator"_s, "ArithmeticSequence"_s }).as_class();
-    case BuiltinClass::Proc:
-        return global->Object()->const_fetch("Proc"_s).as_class();
-    case BuiltinClass::MatchData:
-        return global->Object()->const_fetch("MatchData"_s).as_class();
-    case BuiltinClass::Method:
-        return global->Object()->const_fetch("Method"_s).as_class();
-    case BuiltinClass::UnboundMethod:
-        return global->Object()->const_fetch("UnboundMethod"_s).as_class();
-    case BuiltinClass::Range:
-        return global->Object()->const_fetch("Range"_s).as_class();
-    case BuiltinClass::BacktraceLocation:
-        return global->Object()->const_fetch("Thread"_s).as_class()->const_fetch("Backtrace"_s).as_module()->const_fetch("Location"_s).as_class();
-    }
-    NAT_UNREACHABLE();
-}
 
 extern "C" ClassObject *nat_rust_value_class(uint64_t) noexcept;
 extern "C" ClassObject *nat_rust_value_singleton_class(uint64_t) noexcept;
@@ -264,10 +205,6 @@ void Value::assert_not_frozen(Env *env) const {
     uint64_t payload = 0;
     auto status = nat_rust_assert_not_frozen(env, nat_llvm_pack(*this), &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
-}
-
-extern "C" bool nat_rust_ancestor_contains_locked(ModuleObject *root, ModuleObject *sought) noexcept {
-    return root->ancestors_includes(nullptr, sought);
 }
 
 extern "C" bool nat_rust_value_is_a(uint64_t, uint64_t) noexcept;
