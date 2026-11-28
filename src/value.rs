@@ -808,7 +808,7 @@ unsafe fn nat_rust_value_send(env: *mut c_void, receiver: Value, name: *mut c_vo
 }
 
 // Interns a NUL-terminated method name as a Symbol.
-unsafe fn nat_rust_intern_method_name(name: *const core::ffi::c_char, native_exception: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn nat_rust_intern_method_name(name: *const core::ffi::c_char, native_exception: *mut c_void, payload: *mut u64) -> Status {
     extern "C" {
         fn strlen(text: *const core::ffi::c_char) -> usize;
     }

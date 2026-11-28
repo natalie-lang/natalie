@@ -581,3 +581,51 @@ unsafe extern "C" fn nat_llvm_array_push(array: Value, value: Value) {
         unsafe { handle.push_locked(value) };
     }
 }
+
+extern "C" {
+    fn nat_rust_rethrow_native_exception(slot: *mut u64) -> !;
+}
+
+// Interns a NUL-terminated name the compiler emitted as a Symbol.
+unsafe fn intern_c_name(name: *const c_char, ne: *mut c_void) -> RubyResult<Value> {
+    let mut payload = 0;
+    let status = unsafe { crate::value::nat_rust_intern_method_name(name, ne, &mut payload) };
+    read_value_outcome(status, payload)
+}
+
+/// Runs an operation for compiled code and writes its outcome: a value, or a
+/// Ruby exit for the caller to branch on. A native C++ exception is
+/// rethrown, since compiled code still unwinds those.
+fn checked(payload: *mut u64, operation: impl FnOnce(*mut c_void) -> RubyResult<Value>) -> Status {
+    // A zeroed std::exception_ptr is empty.
+    let mut native_exception: u64 = 0;
+    let outcome = operation(core::ptr::addr_of_mut!(native_exception).cast());
+    if matches!(outcome, Err(RubyExit::NativeException)) {
+        unsafe { nat_rust_rethrow_native_exception(&mut native_exception) };
+    }
+    unsafe { write_value_outcome(outcome, payload) }
+}
+
+/// # Safety
+///
+/// `env` is a live frame, `name` a NUL-terminated global name, and `payload`
+/// writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_global_get_checked(env: *mut c_void, name: *const c_char, payload: *mut u64) -> Status {
+    checked(payload, |ne| {
+        let name = unsafe { intern_c_name(name, ne) }?;
+        crate::global_env::read_global_variable(env, name, ne)
+    })
+}
+
+/// # Safety
+///
+/// `env` is a live frame, `name` a NUL-terminated global name, and `payload`
+/// writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_global_set_checked(env: *mut c_void, name: *const c_char, value: Value, payload: *mut u64) -> Status {
+    checked(payload, |ne| {
+        let name = unsafe { intern_c_name(name, ne) }?;
+        crate::global_env::write_global_variable(env, name, value, ne)
+    })
+}

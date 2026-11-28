@@ -263,14 +263,6 @@ extern "C" Rust::Status nat_llvm_yield_checked(Env *env, uint64_t argc, const ui
     return with_args(argc, { Rust::ArgsSource::Kind::Tagged, argv }, keywords, [&](Args &&args, uint64_t *result) { return llvm_run_yield_checked(env, std::move(args), result); }, payload);
 }
 
-extern "C" uint64_t nat_llvm_global_get(Env *env, const char *name) {
-    return nat_llvm_pack(env->global_get(SymbolObject::intern(name)));
-}
-
-extern "C" void nat_llvm_global_set(Env *env, const char *name, uint64_t value) {
-    env->global_set(SymbolObject::intern(name), nat_llvm_unpack(value));
-}
-
 extern "C" uint64_t nat_llvm_hash(Env *env, uint64_t count, const uint64_t *items) {
     return nat_llvm_pack(HashObject::create_from_words(env, count, items));
 }
