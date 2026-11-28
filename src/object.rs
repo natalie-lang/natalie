@@ -715,7 +715,13 @@ fn create_type_definition(
             )
         }?
     };
-    let owner = if namespace.to_bits() == global.main_obj as u64 { Value::from_bits(global.classes[9] as u64) } else { namespace };
+    let owner = if namespace.to_bits() == global.main_obj as u64 {
+        Value::from_bits(global.classes[9] as u64)
+    } else if crate::module_object::is_module(namespace) {
+        namespace
+    } else {
+        return crate::errors::raise(env, c"TypeError", &[crate::errors::Part::Inspect(namespace), crate::errors::Part::Text(b" is not a class/module")], native_exception);
+    };
     let mut payload = 0;
     let status = unsafe { crate::constant::nat_rust_assign_constant_locked(env, owner, name, definition, native_exception, &mut payload) };
     read_outcome(status, payload)?;
