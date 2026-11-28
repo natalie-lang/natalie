@@ -50,8 +50,7 @@ impl IntegerIteration {
     }
 
     fn endpoint(
-        self, env: *mut c_void, receiver: Value, value: Value, sizing: bool, native_exception: *mut c_void,
-    ) -> RubyResult<Endpoint> {
+        self, env: *mut c_void, receiver: Value, value: Value, sizing: bool, ) -> RubyResult<Endpoint> {
         if matches!(self, Self::Times) {
             return Ok(Endpoint::Integer(receiver));
         }
@@ -63,12 +62,12 @@ impl IntegerIteration {
                 return Ok(Endpoint::Dynamic(value));
             };
             let mode = if self.descending() { DecimalRounding::Ceil } else { DecimalRounding::Floor };
-            let integral = mode.round_quotient(numerator, denominator, native_exception)?;
+            let integral = mode.round_quotient(numerator, denominator)?;
             return Ok(Endpoint::Integer(integral));
         };
         if number.is_nan() {
             if sizing {
-                float_domain_error(env, number, native_exception)?;
+                float_domain_error(env, number)?;
             }
             return Ok(Endpoint::Unbounded);
         }
@@ -76,7 +75,7 @@ impl IntegerIteration {
             return Ok(if number.is_sign_negative() == self.descending() { Endpoint::Unbounded } else { Endpoint::Empty });
         }
         let integral = if self.descending() { unsafe { ceil(number) } } else { unsafe { floor(number) } };
-        Ok(Endpoint::Integer(float_to_integer(env, integral, native_exception)?))
+        Ok(Endpoint::Integer(float_to_integer(env, integral)?))
     }
 }
 
@@ -87,30 +86,27 @@ pub(crate) fn compare_integers(left: Value, right: Value) -> Ordering {
     crate::bignum::compare(left, right).cmp(&0)
 }
 
-fn step_integer(current: Value, offset: i32, native_exception: *mut c_void) -> RubyResult<Value> {
+fn step_integer(current: Value, offset: i32) -> RubyResult<Value> {
     if let Some(number) = current.as_fixnum() {
         let next = number.wrapping_add(i64::from(offset));
         if (-(1i64 << 62)..(1i64 << 62)).contains(&next) {
             return Ok(Value::from_fixnum(next));
         }
     }
-    let _ = native_exception;
     Ok(crate::bignum::arithmetic(current, Value::from_fixnum(i64::from(offset)), crate::bignum::Arithmetic::Add))
 }
 
 fn past_dynamic(
-    env: *mut c_void, current: Value, endpoint: Value, mode: IntegerIteration, native_exception: *mut c_void,
-) -> RubyResult<bool> {
+    env: *mut c_void, current: Value, endpoint: Value, mode: IntegerIteration, ) -> RubyResult<bool> {
     let mut detail = 0;
     let status = unsafe {
-        nat_rust_integer_iteration_past_endpoint(env, current, endpoint, mode.descending(), native_exception, &mut detail)
+        nat_rust_integer_iteration_past_endpoint(env, current, endpoint, mode.descending(), &mut detail)
     };
     Ok(read_outcome(status, detail)? != 0)
 }
 
 fn iterate_integer(
-    env: *mut c_void, receiver: Value, limit: Value, mode: IntegerIteration, block: *mut c_void, native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    env: *mut c_void, receiver: Value, limit: Value, mode: IntegerIteration, block: *mut c_void, ) -> RubyResult<Value> {
     if block.is_null() {
         let (method, size): (&CStr, crate::block::NativeBlockBody) = match mode {
             IntegerIteration::Times => (c"times", times_size_block),
@@ -118,11 +114,11 @@ fn iterate_integer(
             IntegerIteration::Downto => (c"downto", downto_size_block),
         };
         let arguments: &[Value] = if matches!(mode, IntegerIteration::Times) { &[] } else { core::slice::from_ref(&limit) };
-        return crate::block::sized_enumerator(env, receiver, method, arguments, Some(size), limit, native_exception);
+        return crate::block::sized_enumerator(env, receiver, method, arguments, Some(size), limit);
     }
 
-    let endpoint = mode.endpoint(env, receiver, limit, false, native_exception)?;
-    let mut block = unsafe { Block::new(env, block, native_exception) };
+    let endpoint = mode.endpoint(env, receiver, limit, false)?;
+    let mut block = unsafe { Block::new(env, block) };
     let mut current = mode.start(receiver);
     let offset = if mode.descending() { -1 } else { 1 };
     loop {
@@ -140,20 +136,19 @@ fn iterate_integer(
             Endpoint::Empty => break,
             Endpoint::Unbounded => { block.run(&[current])?; },
             Endpoint::Dynamic(value) => {
-                if past_dynamic(env, current, value, mode, native_exception)? {
+                if past_dynamic(env, current, value, mode)? {
                     break;
                 }
                 block.run(&[current])?;
             },
         }
-        current = step_integer(current, offset, native_exception)?;
+        current = step_integer(current, offset)?;
     }
     Ok(receiver)
 }
 
 fn iteration_size(
-    env: *mut c_void, receiver: Value, limit: Value, mode: IntegerIteration, native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    env: *mut c_void, receiver: Value, limit: Value, mode: IntegerIteration, ) -> RubyResult<Value> {
     let start = mode.start(receiver);
     if !matches!(mode, IntegerIteration::Times) {
         if let Some(endpoint) = float_operand(limit).filter(|value| value.is_finite()) {
@@ -161,13 +156,13 @@ fn iteration_size(
             let step = if mode.descending() { -1.0 } else { 1.0 };
             let size = finite_float_count(start, endpoint, step, false);
             return if size.is_infinite() {
-                box_float(size, native_exception)
+                box_float(size)
             } else {
-                float_to_integer(env, size, native_exception)
+                float_to_integer(env, size)
             };
         }
     }
-    match mode.endpoint(env, receiver, limit, true, native_exception)? {
+    match mode.endpoint(env, receiver, limit, true)? {
         Endpoint::Integer(endpoint) if mode.past_integer(compare_integers(start, endpoint)) => Ok(Value::from_fixnum(0)),
         Endpoint::Integer(_) if matches!(mode, IntegerIteration::Times) => Ok(receiver),
         Endpoint::Integer(endpoint) => {
@@ -181,15 +176,15 @@ fn iteration_size(
             let span = crate::bignum::arithmetic(high, low, crate::bignum::Arithmetic::Subtract);
             Ok(crate::bignum::arithmetic(span, Value::from_fixnum(1), crate::bignum::Arithmetic::Add))
         },
-        Endpoint::Unbounded => box_float(f64::INFINITY, native_exception),
+        Endpoint::Unbounded => box_float(f64::INFINITY),
         Endpoint::Empty => Ok(Value::from_fixnum(0)),
         Endpoint::Dynamic(endpoint) => {
-            if past_dynamic(env, start, endpoint, mode, native_exception)? {
+            if past_dynamic(env, start, endpoint, mode)? {
                 return Ok(Value::from_fixnum(0));
             }
             let mut detail = 0;
             let status = unsafe {
-                nat_rust_integer_iteration_dynamic_size(env, start, endpoint, mode.descending(), native_exception, &mut detail)
+                nat_rust_integer_iteration_dynamic_size(env, start, endpoint, mode.descending(), &mut detail)
             };
             read_value_outcome(status, detail)
         },
@@ -203,9 +198,9 @@ fn iteration_size(
 #[no_mangle]
 unsafe extern "C" fn nat_rust_iterate_integer(
     env: *mut c_void, receiver: Value, limit: Value, mode: IntegerIteration, block: *mut c_void,
-    native_exception: *mut c_void, payload: *mut u64,
+    payload: *mut u64,
 ) -> Status {
-    unsafe { write_value_outcome(iterate_integer(env, receiver, limit, mode, block, native_exception), payload) }
+    unsafe { write_value_outcome(iterate_integer(env, receiver, limit, mode, block), payload) }
 }
 
 /// # Safety
@@ -215,9 +210,9 @@ unsafe extern "C" fn nat_rust_iterate_integer(
 #[no_mangle]
 unsafe extern "C" fn nat_rust_integer_iteration_size(
     env: *mut c_void, receiver: Value, limit: Value, mode: IntegerIteration,
-    native_exception: *mut c_void, payload: *mut u64,
+    payload: *mut u64,
 ) -> Status {
-    unsafe { write_value_outcome(iteration_size(env, receiver, limit, mode, native_exception), payload) }
+    unsafe { write_value_outcome(iteration_size(env, receiver, limit, mode), payload) }
 }
 
 // Use a table for variable powers of two. The object-only debug build
@@ -321,8 +316,7 @@ impl BitWords {
 // The input is a positive denominator and the decimal precision is
 // at least its bit length, so only the prime factors matter.
 pub(crate) fn has_terminating_decimal(
-    env: *mut c_void, denominator: Value, native_exception: *mut c_void,
-) -> RubyResult<bool> {
+    env: *mut c_void, denominator: Value, ) -> RubyResult<bool> {
     let mut words = BitWords::new(denominator);
     let mut index = 0usize;
     let trailing = loop {
@@ -332,10 +326,10 @@ pub(crate) fn has_terminating_decimal(
         }
         index = index.wrapping_add(1);
     };
-    let mut odd = integer_shift(env, denominator, Value::from_fixnum(trailing), false, native_exception)?;
+    let mut odd = integer_shift(env, denominator, Value::from_fixnum(trailing), false)?;
     let five = Value::from_fixnum(5);
     while odd.as_fixnum() != Some(1) {
-        let (quotient, _, inexact) = truncated_division(odd, five, true, false, native_exception)?;
+        let (quotient, _, inexact) = truncated_division(odd, five, true, false)?;
         if inexact {
             return Ok(false);
         }
@@ -354,19 +348,19 @@ impl IntegerBits {
         }
     }
 
-    fn binary(self, env: *mut c_void, mut left: Value, mut right: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    fn binary(self, env: *mut c_void, mut left: Value, mut right: Value) -> RubyResult<Value> {
         if !is_integer(right) {
             let original = right;
-            coerce_operands(env, &mut left, &mut right, native_exception)?;
+            coerce_operands(env, &mut left, &mut right)?;
             if !is_integer(left) {
-                return bitwise_delegate(env, left, right, self.method(), original, native_exception);
+                return bitwise_delegate(env, left, right, self.method(), original);
             }
             if !is_integer(right) {
-                return integer_coercion_error(env, right, native_exception);
+                return integer_coercion_error(env, right);
             }
         }
 
-        self.combine(env, left, right, native_exception)
+        self.combine(env, left, right)
     }
 
     fn apply(self, left: u64, right: u64) -> u64 {
@@ -379,7 +373,7 @@ impl IntegerBits {
         }
     }
 
-    fn combine(self, env: *mut c_void, left: Value, right: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    fn combine(self, env: *mut c_void, left: Value, right: Value) -> RubyResult<Value> {
         if let (Some(left), Some(right)) = (left.as_fixnum(), right.as_fixnum()) {
             return Ok(Value::from_fixnum(self.apply(left as u64, right as u64) as i64));
         }
@@ -390,9 +384,9 @@ impl IntegerBits {
         // A negative result with all zero words needs one more magnitude word.
         let capacity = count.wrapping_add(1);
         if capacity > c_int::MAX as usize {
-            return integer_error(env, c"RangeError", c"integer bit width too big", native_exception);
+            return integer_error(env, c"RangeError", c"integer bit width too big");
         }
-        let allocation = allocate_integer_words(env, capacity, native_exception)?;
+        let allocation = allocate_integer_words(env, capacity)?;
         let output = allocation.0.cast::<u32>();
         let negative = self.apply(u64::from(left_words.extension()), u64::from(right_words.extension())) as u32 != 0;
         let mut carry = negative;
@@ -411,7 +405,7 @@ impl IntegerBits {
         }
         // Keep the tagged operands live through the raw word reads.
         core::hint::black_box((left, right));
-        box_integer_words(output, index as c_int, negative, native_exception)
+        box_integer_words(output, index as c_int, negative)
     }
 
     fn mask_test(self, value: Value, mask: Value) -> Value {
@@ -473,20 +467,19 @@ fn shifted_fixnum(number: i64, distance: u64, left: bool) -> Option<Value> {
     Some(Value::from_fixnum((magnitude as i64) ^ extension))
 }
 
-fn allocate_integer_words(env: *mut c_void, capacity: usize, native_exception: *mut c_void) -> RubyResult<IntegerScratch> {
+fn allocate_integer_words(env: *mut c_void, capacity: usize) -> RubyResult<IntegerScratch> {
     let allocation = IntegerScratch(unsafe { malloc(capacity.wrapping_mul(size_of::<u32>())) }.cast());
     if allocation.0.is_null() {
-        return integer_error(env, c"NoMemoryError", c"unable to allocate Integer words", native_exception);
+        return integer_error(env, c"NoMemoryError", c"unable to allocate Integer words");
     }
     Ok(allocation)
 }
 
-fn box_integer_words(words: *const u32, count: c_int, negative: bool, native_exception: *mut c_void) -> RubyResult<Value> {
-    let _ = native_exception;
+fn box_integer_words(words: *const u32, count: c_int, negative: bool) -> RubyResult<Value> {
     Ok(crate::bignum::Owned::from_words(words, count as usize, negative).into_value())
 }
 
-pub fn box_integer_magnitude(magnitude: u64, negative: bool, native_exception: *mut c_void) -> RubyResult<Value> {
+pub fn box_integer_magnitude(magnitude: u64, negative: bool) -> RubyResult<Value> {
     const LARGEST_FIXNUM: u64 = (1 << 62) - 1;
     if magnitude <= LARGEST_FIXNUM {
         let number = magnitude as i64;
@@ -496,12 +489,11 @@ pub fn box_integer_magnitude(magnitude: u64, negative: bool, native_exception: *
         return Ok(Value::from_fixnum(i64::MIN >> 1));
     }
     let words = [magnitude as u32, (magnitude >> 32) as u32];
-    box_integer_words(words.as_ptr(), 2, negative, native_exception)
+    box_integer_words(words.as_ptr(), 2, negative)
 }
 
 fn shift_integer_words(
-    env: *mut c_void, value: Value, distance: u64, left: bool, native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    env: *mut c_void, value: Value, distance: u64, left: bool, ) -> RubyResult<Value> {
     let immediate;
     let (words, count, negative) = if let Some(number) = value.as_fixnum() {
         let magnitude = number.unsigned_abs();
@@ -521,13 +513,13 @@ fn shift_integer_words(
     }
     let capacity = nat_rust_shift_word_capacity(count, distance, left, negative);
     if capacity < 0 {
-        return shift_width_error(env, native_exception);
+        return shift_width_error(env);
     }
-    let allocation = allocate_integer_words(env, capacity as usize, native_exception)?;
+    let allocation = allocate_integer_words(env, capacity as usize)?;
     let output = allocation.0.cast::<u32>();
     let written = unsafe { nat_rust_shift_words(words, count, distance, left, negative, output) };
     core::hint::black_box(value);
-    box_integer_words(output, written, negative, native_exception)
+    box_integer_words(output, written, negative)
 }
 
 fn nat_rust_shift_word_capacity(count: usize, distance: u64, left: bool, negative: bool) -> c_int {
@@ -612,20 +604,19 @@ unsafe fn nat_rust_shift_words(
     written as c_int
 }
 
-fn integer_index(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<Value> {
-    coerce_value(env, value, ValueConversion::Integer, native_exception)
+fn integer_index(env: *mut c_void, value: Value) -> RubyResult<Value> {
+    coerce_value(env, value, ValueConversion::Integer)
 }
 
-fn shift_width_error(env: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
+fn shift_width_error(env: *mut c_void) -> RubyResult<Value> {
     let mut detail = 0;
-    let status = unsafe { integer_shift_too_wide(env, native_exception, &mut detail) };
+    let status = unsafe { integer_shift_too_wide(env, &mut detail) };
     read_value_outcome(status, detail)
 }
 
 fn integer_shift(
-    env: *mut c_void, value: Value, arg: Value, left: bool, native_exception: *mut c_void,
-) -> RubyResult<Value> {
-    let count = integer_index(env, arg, native_exception)?;
+    env: *mut c_void, value: Value, arg: Value, left: bool, ) -> RubyResult<Value> {
+    let count = integer_index(env, arg)?;
     if value.as_fixnum() == Some(0) || count.as_fixnum() == Some(0) {
         return Ok(value);
     }
@@ -637,25 +628,24 @@ fn integer_shift(
             return Ok(result);
         }
         if !left || distance < (1u64 << 32) {
-            return shift_integer_words(env, value, distance, left, native_exception);
+            return shift_integer_words(env, value, distance, left);
         }
     } else if !left {
         return Ok(Value::from_fixnum(if compare_integers(value, zero) == Ordering::Less { -1 } else { 0 }));
     }
 
-    shift_width_error(env, native_exception)
+    shift_width_error(env)
 }
 
 fn integer_bits(
-    env: *mut c_void, value: Value, operand: Value, operation: IntegerBits, native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    env: *mut c_void, value: Value, operand: Value, operation: IntegerBits, ) -> RubyResult<Value> {
     match operation {
-        IntegerBits::And | IntegerBits::Or | IntegerBits::Xor => operation.binary(env, value, operand, native_exception),
+        IntegerBits::And | IntegerBits::Or | IntegerBits::Xor => operation.binary(env, value, operand),
         IntegerBits::Length | IntegerBits::Size => Ok(operation.width(value)),
-        IntegerBits::Left | IntegerBits::Right => integer_shift(env, value, operand, matches!(operation, IntegerBits::Left), native_exception),
-        IntegerBits::Complement => operation.combine(env, value, Value::from_fixnum(0), native_exception),
+        IntegerBits::Left | IntegerBits::Right => integer_shift(env, value, operand, matches!(operation, IntegerBits::Left)),
+        IntegerBits::Complement => operation.combine(env, value, Value::from_fixnum(0)),
         IntegerBits::All | IntegerBits::Any | IntegerBits::None => {
-            let mask = integer_index(env, operand, native_exception)?;
+            let mask = integer_index(env, operand)?;
             Ok(operation.mask_test(value, mask))
         }
         IntegerBits::Even | IntegerBits::Odd => Ok(Value::from_bool(exponent_bit(value, 0) == matches!(operation, IntegerBits::Odd))),
@@ -669,9 +659,9 @@ fn integer_bits(
 /// remain live through dispatch. The tag and both outcome slots must be valid.
 #[no_mangle]
 unsafe extern "C" fn nat_rust_integer_bits(
-    env: *mut c_void, value: Value, operand: Value, operation: IntegerBits, native_exception: *mut c_void, payload: *mut u64,
+    env: *mut c_void, value: Value, operand: Value, operation: IntegerBits, payload: *mut u64,
 ) -> Status {
-    unsafe { write_value_outcome(integer_bits(env, value, operand, operation, native_exception), payload) }
+    unsafe { write_value_outcome(integer_bits(env, value, operand, operation), payload) }
 }
 
 fn fixnum_if_in_range(value: i128) -> Option<Value> {
@@ -699,8 +689,7 @@ extern "C" {
 }
 
 pub(crate) fn truncated_division(
-    left: Value, right: Value, want_quotient: bool, want_remainder: bool, native_exception: *mut c_void,
-) -> RubyResult<(Value, Value, bool)> {
+    left: Value, right: Value, want_quotient: bool, want_remainder: bool, ) -> RubyResult<(Value, Value, bool)> {
     if let (Some(dividend), Some(divisor)) = (left.as_fixnum(), right.as_fixnum()) {
         let Some(remainder) = dividend.checked_rem(divisor) else { unsafe { abort() } };
         let quotient = if want_quotient {
@@ -715,7 +704,6 @@ pub(crate) fn truncated_division(
 
     let mut quotient = Value::NIL;
     let mut remainder = Value::NIL;
-    let _ = native_exception;
     let (whole, rest) = crate::bignum::truncated_divmod(left, right);
     if want_quotient {
         quotient = whole;
@@ -739,7 +727,7 @@ impl IntegerArithmetic {
         }
     }
 
-    pub(crate) fn integral(self, left: Value, right: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    pub(crate) fn integral(self, left: Value, right: Value) -> RubyResult<Value> {
         if let (Some(left), Some(right)) = (left.as_fixnum(), right.as_fixnum()) {
             let left = i128::from(left);
             let right = i128::from(right);
@@ -757,7 +745,6 @@ impl IntegerArithmetic {
             return Ok(Value::from_fixnum(0));
         }
 
-        let _ = native_exception;
         let operation = match self {
             Self::Add => crate::bignum::Arithmetic::Add,
             Self::Subtract => crate::bignum::Arithmetic::Subtract,
@@ -767,7 +754,7 @@ impl IntegerArithmetic {
         Ok(crate::bignum::arithmetic(left, right, operation))
     }
 
-    fn float_result(self, env: *mut c_void, left: Value, right: f64, native_exception: *mut c_void) -> RubyResult<Value> {
+    fn float_result(self, env: *mut c_void, left: Value, right: f64) -> RubyResult<Value> {
         let Some(left) = integer_float(left) else { unsafe { abort() } };
         let result = match self {
             Self::Add => left + right,
@@ -775,94 +762,92 @@ impl IntegerArithmetic {
             Self::Multiply => left * right,
             Self::Divide => left / right,
             Self::Modulo | Self::Divmod => {
-                return float_divmod_numbers(env, left, right, matches!(self, Self::Divmod), native_exception);
+                return float_divmod_numbers(env, left, right, matches!(self, Self::Divmod));
             }
             _ => unsafe { abort() },
         };
-        box_float(result, native_exception)
+        box_float(result)
     }
 
-    fn division_result(self, quotient: Value, remainder: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    fn division_result(self, quotient: Value, remainder: Value) -> RubyResult<Value> {
         match self {
             Self::Divide => Ok(quotient),
             Self::Modulo => Ok(remainder),
-            Self::Divmod => array_pair(quotient, remainder, native_exception),
+            Self::Divmod => array_pair(quotient, remainder),
             _ => unsafe { abort() },
         }
     }
 
-    fn divide_integers(self, env: *mut c_void, left: Value, right: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    fn divide_integers(self, env: *mut c_void, left: Value, right: Value) -> RubyResult<Value> {
         let zero = Value::from_fixnum(0);
         let divisor_order = compare_integers(right, zero);
         if divisor_order == Ordering::Equal {
-            return zero_division(env, native_exception);
+            return zero_division(env);
         }
 
         let want_quotient = !matches!(self, Self::Modulo);
         let want_remainder = !matches!(self, Self::Divide);
         let (mut quotient, mut remainder, remainder_nonzero) =
-            truncated_division(left, right, want_quotient, want_remainder, native_exception)?;
+            truncated_division(left, right, want_quotient, want_remainder)?;
         if remainder_nonzero && (compare_integers(left, zero) == Ordering::Less) != (divisor_order == Ordering::Less) {
             if want_quotient {
-                quotient = Self::Subtract.integral(quotient, Value::from_fixnum(1), native_exception)?;
+                quotient = Self::Subtract.integral(quotient, Value::from_fixnum(1))?;
             }
             if want_remainder {
-                remainder = Self::Add.integral(remainder, right, native_exception)?;
+                remainder = Self::Add.integral(remainder, right)?;
             }
         }
-        self.division_result(quotient, remainder, native_exception)
+        self.division_result(quotient, remainder)
     }
 
     fn integer_result(
-        self, env: *mut c_void, left: Value, right: Value, native_exception: *mut c_void,
-    ) -> RubyResult<Value> {
+        self, env: *mut c_void, left: Value, right: Value, ) -> RubyResult<Value> {
         match self {
-            Self::Divide | Self::Modulo | Self::Divmod => self.divide_integers(env, left, right, native_exception),
-            _ => self.integral(left, right, native_exception),
+            Self::Divide | Self::Modulo | Self::Divmod => self.divide_integers(env, left, right),
+            _ => self.integral(left, right),
         }
     }
 
-    fn binary(self, env: *mut c_void, mut left: Value, mut right: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    fn binary(self, env: *mut c_void, mut left: Value, mut right: Value) -> RubyResult<Value> {
         if is_integer(right) {
-            return self.integer_result(env, left, right, native_exception);
+            return self.integer_result(env, left, right);
         }
         if let Some(right) = float_operand(right) {
-            return self.float_result(env, left, right, native_exception);
+            return self.float_result(env, left, right);
         }
-        coerce_operands(env, &mut left, &mut right, native_exception)?;
+        coerce_operands(env, &mut left, &mut right)?;
         if !is_integer(left) {
-            return send_operation(env, left, self.method(), right, native_exception);
+            return send_operation(env, left, self.method(), right);
         }
         if is_integer(right) {
-            return self.integer_result(env, left, right, native_exception);
+            return self.integer_result(env, left, right);
         }
         if let Some(right) = float_operand(right) {
-            return self.float_result(env, left, right, native_exception);
+            return self.float_result(env, left, right);
         }
-        integer_coercion_error(env, right, native_exception)
+        integer_coercion_error(env, right)
     }
 }
 
-fn integer_absolute(number: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+fn integer_absolute(number: Value) -> RubyResult<Value> {
     let zero = Value::from_fixnum(0);
     if compare_integers(number, zero) == Ordering::Less {
-        IntegerArithmetic::Subtract.integral(zero, number, native_exception)
+        IntegerArithmetic::Subtract.integral(zero, number)
     } else {
         Ok(number)
     }
 }
 
 pub(crate) fn integer_arithmetic(
-    env: *mut c_void, left: Value, right: Value, operation: IntegerArithmetic, native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    env: *mut c_void, left: Value, right: Value, operation: IntegerArithmetic, ) -> RubyResult<Value> {
     use IntegerArithmetic::*;
     let zero = Value::from_fixnum(0);
     match operation {
-        Add | Subtract | Multiply | Divide | Modulo | Divmod => operation.binary(env, left, right, native_exception),
-        Successor => step_integer(left, 1, native_exception),
-        Predecessor => step_integer(left, -1, native_exception),
-        Absolute => integer_absolute(left, native_exception),
-        Negate => Subtract.integral(zero, left, native_exception),
+        Add | Subtract | Multiply | Divide | Modulo | Divmod => operation.binary(env, left, right),
+        Successor => step_integer(left, 1),
+        Predecessor => step_integer(left, -1),
+        Absolute => integer_absolute(left),
+        Negate => Subtract.integral(zero, left),
     }
 }
 
@@ -872,38 +857,37 @@ pub(crate) fn integer_arithmetic(
 /// remain live through dispatch, with a valid tag and writable outcome slots.
 #[no_mangle]
 unsafe extern "C" fn nat_rust_integer_arithmetic(
-    env: *mut c_void, left: Value, right: Value, operation: IntegerArithmetic, native_exception: *mut c_void, payload: *mut u64,
+    env: *mut c_void, left: Value, right: Value, operation: IntegerArithmetic, payload: *mut u64,
 ) -> Status {
-    unsafe { write_value_outcome(integer_arithmetic(env, left, right, operation, native_exception), payload) }
+    unsafe { write_value_outcome(integer_arithmetic(env, left, right, operation), payload) }
 }
 
 extern "C" {
 }
 
 fn compare_integer(
-    env: *mut c_void, mut left: Value, mut right: Value, comparison: NumericComparison, native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    env: *mut c_void, mut left: Value, mut right: Value, comparison: NumericComparison, ) -> RubyResult<Value> {
     if is_integer(right) {
         return Ok(comparison.result(Some(compare_integers(left, right))));
     }
     if let Some(number) = float_operand(right) {
-        let order = compare_float_and_integer(number, left, native_exception)?.map(Ordering::reverse);
+        let order = compare_float_and_integer(number, left)?.map(Ordering::reverse);
         return Ok(comparison.result(order));
     }
     if matches!(comparison, NumericComparison::Equal) {
-        let equal = send_operation(env, right, comparison.method(), left, native_exception)?;
+        let equal = send_operation(env, right, comparison.method(), left)?;
         return Ok(Value::from_bool(equal.is_truthy()));
     }
 
-    if try_coerce_operands(env, &mut left, &mut right, true, native_exception)? {
-        return send_operation(env, left, comparison.method(), right, native_exception);
+    if try_coerce_operands(env, &mut left, &mut right, true)? {
+        return send_operation(env, left, comparison.method(), right);
     }
     if matches!(comparison, NumericComparison::Order) {
         return Ok(Value::NIL);
     }
 
     let mut detail = 0;
-    let status = unsafe { nat_rust_integer_comparison_error(env, right, native_exception, &mut detail) };
+    let status = unsafe { nat_rust_integer_comparison_error(env, right, &mut detail) };
     read_value_outcome(status, detail)
 }
 
@@ -913,24 +897,23 @@ fn compare_integer(
 /// remain live through dispatch, with a valid tag and writable outcome slots.
 #[no_mangle]
 unsafe extern "C" fn nat_rust_compare_integer(
-    env: *mut c_void, left: Value, right: Value, comparison: NumericComparison, native_exception: *mut c_void, payload: *mut u64,
+    env: *mut c_void, left: Value, right: Value, comparison: NumericComparison, payload: *mut u64,
 ) -> Status {
-    unsafe { write_value_outcome(compare_integer(env, left, right, comparison, native_exception), payload) }
+    unsafe { write_value_outcome(compare_integer(env, left, right, comparison), payload) }
 }
 
 extern "C" {
 }
 
 pub fn integer_error<T>(
-    env: *mut c_void, error: &CStr, message: &CStr, native_exception: *mut c_void,
-) -> RubyResult<T> {
-    crate::errors::raise(env, error, &[crate::errors::Part::CText(message)], native_exception)
+    env: *mut c_void, error: &CStr, message: &CStr, ) -> RubyResult<T> {
+    crate::errors::raise(env, error, &[crate::errors::Part::CText(message)])
 }
 
 /// Converts a value with Ruby's implicit Integer conversion (`to_int`) to an
 /// i64, raising RangeError when it doesn't fit.
-pub(crate) fn integer_to_i64(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<i64> {
-    let integer = crate::value::coerce_value(env, value, crate::value::ValueConversion::Integer, native_exception)?;
+pub(crate) fn integer_to_i64(env: *mut c_void, value: Value) -> RubyResult<i64> {
+    let integer = crate::value::coerce_value(env, value, crate::value::ValueConversion::Integer)?;
     if let Some(number) = integer.as_fixnum() {
         return Ok(number);
     }
@@ -946,7 +929,7 @@ pub(crate) fn integer_to_i64(env: *mut c_void, value: Value, native_exception: *
     }
     let limit = if negative { 1u64 << 63 } else { (1u64 << 63).wrapping_sub(1) };
     if bits > 64 || magnitude > limit {
-        return integer_error(env, c"RangeError", c"bignum too big to convert into 'long'", native_exception);
+        return integer_error(env, c"RangeError", c"bignum too big to convert into 'long'");
     }
     Ok(if negative { (magnitude as i64).wrapping_neg() } else { magnitude as i64 })
 }
@@ -969,7 +952,7 @@ fn exponent_bit(exponent: Value, index: u32) -> bool {
     crate::bignum::magnitude_bit(exponent, index)
 }
 
-fn power_decimal_width(env: *mut c_void, base: Value, native_exception: *mut c_void) -> RubyResult<u64> {
+fn power_decimal_width(env: *mut c_void, base: Value) -> RubyResult<u64> {
     if let Some(number) = base.as_fixnum() {
         let mut width: u64 = if number < 0 { 2 } else { 1 };
         let mut magnitude = number.unsigned_abs();
@@ -980,10 +963,10 @@ fn power_decimal_width(env: *mut c_void, base: Value, native_exception: *mut c_v
         return Ok(width);
     }
 
-    with_integer_text(env, base, 10, native_exception, |_, length| Ok(length as u64))
+    with_integer_text(env, base, 10, |_, length| Ok(length as u64))
 }
 
-pub(crate) fn integral_power(env: *mut c_void, mut base: Value, exponent: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+pub(crate) fn integral_power(env: *mut c_void, mut base: Value, exponent: Value) -> RubyResult<Value> {
     let zero = Value::from_fixnum(0);
     let one = Value::from_fixnum(1);
     if exponent.as_fixnum() == Some(0) {
@@ -995,7 +978,7 @@ pub(crate) fn integral_power(env: *mut c_void, mut base: Value, exponent: Value,
 
     let reciprocal = compare_integers(exponent, zero) == Ordering::Less;
     match base.as_fixnum() {
-        Some(0) if reciprocal => return zero_division(env, native_exception),
+        Some(0) if reciprocal => return zero_division(env),
         Some(0 | 1) => return Ok(base),
         Some(-1) => return Ok(if exponent_bit(exponent, 0) { base } else { one }),
         _ => {}
@@ -1007,16 +990,16 @@ pub(crate) fn integral_power(env: *mut c_void, mut base: Value, exponent: Value,
     let magnitude = exponent.as_fixnum().map(i64::unsigned_abs);
     let magnitude = match magnitude {
         Some(magnitude) if magnitude <= LIMIT => magnitude,
-        _ => return integer_error(env, c"ArgumentError", c"exponent is too large", native_exception),
+        _ => return integer_error(env, c"ArgumentError", c"exponent is too large"),
     };
-    let width = power_decimal_width(env, base, native_exception)?;
+    let width = power_decimal_width(env, base)?;
     if !matches!(width.checked_mul(magnitude), Some(size) if size <= LIMIT) {
-        return integer_error(env, c"ArgumentError", c"exponent is too large", native_exception);
+        return integer_error(env, c"ArgumentError", c"exponent is too large");
     }
 
     let mut numerator = one;
     if reciprocal && compare_integers(base, zero) == Ordering::Less {
-        base = IntegerArithmetic::Subtract.integral(zero, base, native_exception)?;
+        base = IntegerArithmetic::Subtract.integral(zero, base)?;
         if magnitude & 1 != 0 {
             numerator = Value::NEGATIVE_ONE;
         }
@@ -1026,36 +1009,35 @@ pub(crate) fn integral_power(env: *mut c_void, mut base: Value, exponent: Value,
     let mut result = one;
     while remaining != 0 {
         if remaining & 1 != 0 {
-            result = IntegerArithmetic::Multiply.integral(result, base, native_exception)?;
+            result = IntegerArithmetic::Multiply.integral(result, base)?;
         }
         remaining >>= 1;
         if remaining != 0 {
-            base = IntegerArithmetic::Multiply.integral(base, base, native_exception)?;
+            base = IntegerArithmetic::Multiply.integral(base, base)?;
         }
     }
-    if reciprocal { box_rational(numerator, result, native_exception) } else { Ok(result) }
+    if reciprocal { box_rational(numerator, result) } else { Ok(result) }
 }
 
-pub(crate) fn decimal_power(env: *mut c_void, digits: u64, native_exception: *mut c_void) -> RubyResult<Value> {
+pub(crate) fn decimal_power(env: *mut c_void, digits: u64) -> RubyResult<Value> {
     let Some(exponent) = fixnum_if_in_range(i128::from(digits)) else {
-        return integer_error(env, c"ArgumentError", c"exponent is too large", native_exception);
+        return integer_error(env, c"ArgumentError", c"exponent is too large");
     };
-    integral_power(env, Value::from_fixnum(10), exponent, native_exception)
+    integral_power(env, Value::from_fixnum(10), exponent)
 }
 
 fn modular_power(
-    env: *mut c_void, base: Value, exponent: Value, modulus: Value, native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    env: *mut c_void, base: Value, exponent: Value, modulus: Value, ) -> RubyResult<Value> {
     let zero = Value::from_fixnum(0);
     let one = Value::from_fixnum(1);
     if !is_integer(exponent) {
-        return integer_error(env, c"TypeError", c"Integer#pow() 2nd argument not allowed unless a 1st argument is integer", native_exception);
+        return integer_error(env, c"TypeError", c"Integer#pow() 2nd argument not allowed unless a 1st argument is integer");
     }
     if compare_integers(exponent, zero) == Ordering::Less {
-        return integer_error(env, c"RangeError", c"Integer#pow() 1st argument cannot be negative when 2nd argument specified", native_exception);
+        return integer_error(env, c"RangeError", c"Integer#pow() 1st argument cannot be negative when 2nd argument specified");
     }
     if !is_integer(modulus) {
-        return integer_error(env, c"TypeError", c"Integer#pow() 2nd argument not allowed unless all arguments are integers", native_exception);
+        return integer_error(env, c"TypeError", c"Integer#pow() 2nd argument not allowed unless all arguments are integers");
     }
 
     // Ruby returns immediately for a zero base and a positive exponent.
@@ -1063,7 +1045,7 @@ fn modular_power(
         return Ok(zero);
     }
     if modulus.as_fixnum() == Some(0) {
-        return zero_division(env, native_exception);
+        return zero_division(env);
     }
     if matches!(modulus.as_fixnum(), Some(-1 | 1)) {
         return Ok(zero);
@@ -1071,13 +1053,13 @@ fn modular_power(
 
     let negative_modulus = compare_integers(modulus, zero) == Ordering::Less;
     let modulus = if negative_modulus {
-        IntegerArithmetic::Subtract.integral(zero, modulus, native_exception)?
+        IntegerArithmetic::Subtract.integral(zero, modulus)?
     } else {
         modulus
     };
     // Keep intermediate powers in [0, |modulus|) and give the final
     // remainder the divisor's sign.
-    let reduce = |value| IntegerArithmetic::Modulo.divide_integers(env, value, modulus, native_exception);
+    let reduce = |value| IntegerArithmetic::Modulo.divide_integers(env, value, modulus);
     let mut result = one;
     let mut factor = if exponent.as_fixnum() == Some(0) { one } else { reduce(base)? };
     if factor.as_fixnum() == Some(0) {
@@ -1085,7 +1067,7 @@ fn modular_power(
     }
     let bit_count = magnitude_bits(exponent);
     let multiply_reduced = |left, right| {
-        reduce(IntegerArithmetic::Multiply.integral(left, right, native_exception)?)
+        reduce(IntegerArithmetic::Multiply.integral(left, right)?)
     };
     let mut index = 0u32;
     while index < bit_count {
@@ -1098,36 +1080,35 @@ fn modular_power(
         }
     }
     if negative_modulus && result.as_fixnum() != Some(0) {
-        IntegerArithmetic::Subtract.integral(result, modulus, native_exception)
+        IntegerArithmetic::Subtract.integral(result, modulus)
     } else {
         Ok(result)
     }
 }
 
 fn integer_power(
-    env: *mut c_void, mut base: Value, mut exponent: Value, modulus: Option<Value>, native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    env: *mut c_void, mut base: Value, mut exponent: Value, modulus: Option<Value>, ) -> RubyResult<Value> {
     if let Some(modulus) = modulus {
-        return modular_power(env, base, exponent, modulus, native_exception);
+        return modular_power(env, base, exponent, modulus);
     }
     if is_integer(exponent) {
-        return integral_power(env, base, exponent, native_exception);
+        return integral_power(env, base, exponent);
     }
     if let Some(exponent) = float_operand(exponent) {
         let Some(base) = integer_float(base) else { unsafe { abort() } };
-        return float_power_numbers(base, exponent, native_exception);
+        return float_power_numbers(base, exponent);
     }
     let zero = Value::from_fixnum(0);
     if compare_integers(base, zero) == Ordering::Less
         && rational_parts(exponent).is_some_and(|(_, denominator)| denominator.as_fixnum() != Some(1))
     {
-        let complex = box_complex(base, zero, native_exception)?;
-        return send_operation(env, complex, c"**", exponent, native_exception);
+        let complex = box_complex(base, zero)?;
+        return send_operation(env, complex, c"**", exponent);
     }
-    if try_coerce_operands(env, &mut base, &mut exponent, false, native_exception)? {
-        return send_operation(env, base, c"**", exponent, native_exception);
+    if try_coerce_operands(env, &mut base, &mut exponent, false)? {
+        return send_operation(env, base, c"**", exponent);
     }
-    integer_coercion_error(env, exponent, native_exception)
+    integer_coercion_error(env, exponent)
 }
 
 /// # Safety
@@ -1137,10 +1118,10 @@ fn integer_power(
 #[no_mangle]
 unsafe extern "C" fn nat_rust_integer_power(
     env: *mut c_void, base: Value, exponent: Value, modulus: Value, has_modulus: bool,
-    native_exception: *mut c_void, payload: *mut u64,
+    payload: *mut u64,
 ) -> Status {
     let modulus = has_modulus.then_some(modulus);
-    unsafe { write_value_outcome(integer_power(env, base, exponent, modulus, native_exception), payload) }
+    unsafe { write_value_outcome(integer_power(env, base, exponent, modulus), payload) }
 }
 
 // The order of these tags is part of the rounding-mode ABI.
@@ -1170,8 +1151,8 @@ impl DecimalRounding {
         }
     }
 
-    pub(crate) fn round_quotient(self, numerator: Value, denominator: Value, native_exception: *mut c_void) -> RubyResult<Value> {
-        let (quotient, remainder, nonzero) = truncated_division(numerator, denominator, true, self.nearest(), native_exception)?;
+    pub(crate) fn round_quotient(self, numerator: Value, denominator: Value) -> RubyResult<Value> {
+        let (quotient, remainder, nonzero) = truncated_division(numerator, denominator, true, self.nearest())?;
         if !nonzero {
             return Ok(quotient);
         }
@@ -1184,11 +1165,11 @@ impl DecimalRounding {
         let step = if negative { -1 } else { 1 };
         if self.nearest() {
             let magnitude = if negative {
-                IntegerArithmetic::Subtract.integral(zero, remainder, native_exception)?
+                IntegerArithmetic::Subtract.integral(zero, remainder)?
             } else {
                 remainder
             };
-            let twice = IntegerArithmetic::Add.integral(magnitude, magnitude, native_exception)?;
+            let twice = IntegerArithmetic::Add.integral(magnitude, magnitude)?;
             let ties_away = matches!(self, Self::HalfUp) || (matches!(self, Self::HalfEven) && exponent_bit(quotient, 0));
             match compare_integers(twice, denominator) {
                 Ordering::Less => return Ok(quotient),
@@ -1196,34 +1177,31 @@ impl DecimalRounding {
                 _ => {}
             }
         }
-        step_integer(quotient, step, native_exception)
+        step_integer(quotient, step)
     }
 }
 
 // For a negative precision the result is an Integer multiple of the scale.
 // For a nonnegative precision it is the coefficient of a decimal fraction.
 pub(crate) fn round_decimal_fraction(
-    env: *mut c_void, numerator: Value, denominator: Value, precision: c_int, mode: DecimalRounding, native_exception: *mut c_void,
-) -> RubyResult<Value> {
-    let scale = decimal_power(env, u64::from(precision.unsigned_abs()), native_exception)?;
-    round_scaled_fraction(numerator, denominator, scale, precision < 0, mode, native_exception)
+    env: *mut c_void, numerator: Value, denominator: Value, precision: c_int, mode: DecimalRounding, ) -> RubyResult<Value> {
+    let scale = decimal_power(env, u64::from(precision.unsigned_abs()))?;
+    round_scaled_fraction(numerator, denominator, scale, precision < 0, mode)
 }
 
 pub(crate) fn round_scaled_fraction(
-    numerator: Value, denominator: Value, scale: Value, negative_precision: bool, mode: DecimalRounding, native_exception: *mut c_void,
-) -> RubyResult<Value> {
-    let multiply = |left, right| IntegerArithmetic::Multiply.integral(left, right, native_exception);
+    numerator: Value, denominator: Value, scale: Value, negative_precision: bool, mode: DecimalRounding, ) -> RubyResult<Value> {
+    let multiply = |left, right| IntegerArithmetic::Multiply.integral(left, right);
     if negative_precision {
         let divisor = if denominator.as_fixnum() == Some(1) { scale } else { multiply(denominator, scale)? };
-        let quotient = mode.round_quotient(numerator, divisor, native_exception)?;
+        let quotient = mode.round_quotient(numerator, divisor)?;
         return multiply(quotient, scale);
     }
-    mode.round_quotient(multiply(numerator, scale)?, denominator, native_exception)
+    mode.round_quotient(multiply(numerator, scale)?, denominator)
 }
 
 fn integer_rounding(
-    env: *mut c_void, number: Value, precision: c_int, mode: DecimalRounding, native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    env: *mut c_void, number: Value, precision: c_int, mode: DecimalRounding, ) -> RubyResult<Value> {
     if precision >= 0 || number.as_fixnum() == Some(0) {
         return Ok(number);
     }
@@ -1237,7 +1215,7 @@ fn integer_rounding(
     if (mode.nearest() || mode.rounds_toward_zero(negative)) && u64::from(magnitude_bits(number)) < digits.wrapping_mul(3) {
         return Ok(zero);
     }
-    round_decimal_fraction(env, number, Value::from_fixnum(1), precision, mode, native_exception)
+    round_decimal_fraction(env, number, Value::from_fixnum(1), precision, mode)
 }
 
 /// # Safety
@@ -1246,9 +1224,9 @@ fn integer_rounding(
 /// environment and both writable outcome slots must remain live.
 #[no_mangle]
 unsafe extern "C" fn nat_rust_integer_rounding(
-    env: *mut c_void, number: Value, precision: c_int, mode: DecimalRounding, native_exception: *mut c_void, payload: *mut u64,
+    env: *mut c_void, number: Value, precision: c_int, mode: DecimalRounding, payload: *mut u64,
 ) -> Status {
-    unsafe { write_value_outcome(integer_rounding(env, number, precision, mode, native_exception), payload) }
+    unsafe { write_value_outcome(integer_rounding(env, number, precision, mode), payload) }
 }
 
 extern "C" {
@@ -1352,8 +1330,7 @@ fn render_radix_chunks(output: &mut IntegerDigits, scratch: *mut u32, mut count:
 }
 
 pub(crate) fn with_integer_text<T>(
-    env: *mut c_void, number: Value, radix: u32, native_exception: *mut c_void,
-    finish: impl FnOnce(*const u8, usize) -> RubyResult<T>,
+    env: *mut c_void, number: Value, radix: u32, finish: impl FnOnce(*const u8, usize) -> RubyResult<T>,
 ) -> RubyResult<T> {
     if let Some(number) = number.as_fixnum() {
         let mut bytes = [0u8; 64];
@@ -1380,15 +1357,15 @@ pub(crate) fn with_integer_text<T>(
         .and_then(|bits| bits.checked_div(bits_per_digit))
         .and_then(|digits| digits.checked_add(2)) // Round up and leave room for the sign.
     else {
-        return integer_error(env, c"NoMemoryError", c"Integer string is too large", native_exception);
+        return integer_error(env, c"NoMemoryError", c"Integer string is too large");
     };
     let scratch_bytes = if bit_groups { 0 } else { count.wrapping_mul(size_of::<u32>()) };
     let Some(capacity) = text_capacity.checked_add(scratch_bytes) else {
-        return integer_error(env, c"NoMemoryError", c"Integer string is too large", native_exception);
+        return integer_error(env, c"NoMemoryError", c"Integer string is too large");
     };
     let allocation = IntegerScratch(unsafe { malloc(capacity) }.cast());
     if allocation.0.is_null() {
-        return integer_error(env, c"NoMemoryError", c"unable to allocate Integer string", native_exception);
+        return integer_error(env, c"NoMemoryError", c"unable to allocate Integer string");
     }
     let bytes = unsafe { allocation.0.add(scratch_bytes) };
     let mut digits = IntegerDigits { bytes, start: text_capacity };
@@ -1405,16 +1382,16 @@ pub(crate) fn with_integer_text<T>(
     finish(unsafe { bytes.add(digits.start) }, text_capacity.wrapping_sub(digits.start))
 }
 
-fn format_integer(env: *mut c_void, number: Value, radix: c_int, native_exception: *mut c_void) -> RubyResult<Value> {
+fn format_integer(env: *mut c_void, number: Value, radix: c_int) -> RubyResult<Value> {
     if !(2..=36).contains(&radix) {
         let mut detail = 0;
-        let status = unsafe { invalid_integer_radix(env, radix, native_exception, &mut detail) };
+        let status = unsafe { invalid_integer_radix(env, radix, &mut detail) };
         return read_value_outcome(status, detail);
     }
 
-    with_integer_text(env, number, radix as u32, native_exception, |bytes, length| {
+    with_integer_text(env, number, radix as u32, |bytes, length| {
         let mut detail = 0;
-        let status = unsafe { nat_rust_integer_text_string(bytes, length, native_exception, &mut detail) };
+        let status = unsafe { nat_rust_integer_text_string(bytes, length, &mut detail) };
         read_value_outcome(status, detail)
     })
 }
@@ -1425,9 +1402,9 @@ fn format_integer(env: *mut c_void, number: Value, radix: c_int, native_exceptio
 /// slots must be valid through construction of the Ruby String.
 #[no_mangle]
 unsafe extern "C" fn nat_rust_format_integer(
-    env: *mut c_void, number: Value, radix: c_int, native_exception: *mut c_void, payload: *mut u64,
+    env: *mut c_void, number: Value, radix: c_int, payload: *mut u64,
 ) -> Status {
-    unsafe { write_value_outcome(format_integer(env, number, radix, native_exception), payload) }
+    unsafe { write_value_outcome(format_integer(env, number, radix), payload) }
 }
 
 pub(crate) fn integer_float(number: Value) -> Option<f64> {
@@ -1513,10 +1490,10 @@ unsafe extern "C" fn nat_rust_integer_words_to_double(words: *const u32, count: 
 /// The receiver must be a live Integer, and both outcome slots must be valid.
 #[no_mangle]
 unsafe extern "C" fn nat_rust_integer_to_float(
-    number: Value, native_exception: *mut c_void, payload: *mut u64,
+    number: Value, payload: *mut u64,
 ) -> Status {
     let Some(number) = integer_float(number) else { unsafe { abort() } };
-    unsafe { write_value_outcome(box_float(number, native_exception), payload) }
+    unsafe { write_value_outcome(box_float(number), payload) }
 }
 
 fn integer_bit_at(number: Value, offset: Value) -> Value {
@@ -1558,8 +1535,7 @@ fn integer_bit_at(number: Value, offset: Value) -> Value {
 }
 
 fn low_bits(
-    env: *mut c_void, number: Value, length: i64, native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    env: *mut c_void, number: Value, length: i64, ) -> RubyResult<Value> {
     let zero = Value::from_fixnum(0);
     if length == 0 {
         return Ok(zero);
@@ -1571,55 +1547,53 @@ fn low_bits(
         Value::from_fixnum(scale.wrapping_sub(1) as i64)
     } else {
         let one = Value::from_fixnum(1);
-        let high = integer_shift(env, one, Value::from_fixnum(length), true, native_exception)?;
-        IntegerArithmetic::Subtract.integral(high, one, native_exception)?
+        let high = integer_shift(env, one, Value::from_fixnum(length), true)?;
+        IntegerArithmetic::Subtract.integral(high, one)?
     };
-    IntegerBits::And.binary(env, number, mask, native_exception)
+    IntegerBits::And.binary(env, number, mask)
 }
 
 fn integer_slice(
-    env: *mut c_void, number: Value, offset: Value, length: Option<Value>, native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    env: *mut c_void, number: Value, offset: Value, length: Option<Value>, ) -> RubyResult<Value> {
     let zero = Value::from_fixnum(0);
     let Some(length) = length else {
-        return integer_shift(env, number, offset, false, native_exception);
+        return integer_shift(env, number, offset, false);
     };
     // MRI's two-argument bignum path converts both operands to signed
     // long long before processing the slice, even for a negative length.
     if number.as_fixnum().is_none() && [offset, length].iter().any(|value| {
         value.as_fixnum().is_none() && IntegerBits::Length.width(*value).as_fixnum().is_some_and(|width| width > 63)
     }) {
-        return integer_error(env, c"RangeError", c"bignum too big to convert into 'long long'", native_exception);
+        return integer_error(env, c"RangeError", c"bignum too big to convert into 'long long'");
     }
     if compare_integers(length, zero) == Ordering::Less {
-        return integer_shift(env, number, offset, false, native_exception);
+        return integer_shift(env, number, offset, false);
     }
     let Some(length) = length.as_fixnum() else {
-        return shift_width_error(env, native_exception);
+        return shift_width_error(env);
     };
     if length == 0 {
         return Ok(zero);
     }
     if compare_integers(offset, zero) == Ordering::Less {
         let Some(offset_fixnum) = offset.as_fixnum() else {
-            return if number.as_fixnum() == Some(0) { Ok(zero) } else { shift_width_error(env, native_exception) };
+            return if number.as_fixnum() == Some(0) { Ok(zero) } else { shift_width_error(env) };
         };
         let remaining = length.wrapping_add(offset_fixnum);
         if remaining <= 0 {
             return Ok(zero);
         }
-        let truncated = low_bits(env, number, remaining, native_exception)?;
-        return integer_shift(env, truncated, offset, false, native_exception);
+        let truncated = low_bits(env, number, remaining)?;
+        return integer_shift(env, truncated, offset, false);
     }
-    let shifted = integer_shift(env, number, offset, false, native_exception)?;
-    low_bits(env, shifted, length, native_exception)
+    let shifted = integer_shift(env, number, offset, false)?;
+    low_bits(env, shifted, length)
 }
 
 fn beginless_slice(
-    env: *mut c_void, number: Value, length: Value, native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    env: *mut c_void, number: Value, length: Value, ) -> RubyResult<Value> {
     let Some(mut length) = length.as_fixnum().map(|length| length as u64) else {
-        return shift_width_error(env, native_exception);
+        return shift_width_error(env);
     };
     let zero = Value::from_fixnum(0);
     if length == 0 || number.as_fixnum() == Some(0) {
@@ -1647,69 +1621,67 @@ fn beginless_slice(
             index = index.wrapping_add(1);
         }
     }
-    integer_error(env, c"ArgumentError", c"The beginless range for Integer#[] results in infinity", native_exception)
+    integer_error(env, c"ArgumentError", c"The beginless range for Integer#[] results in infinity")
 }
 
 fn integer_range_slice(
-    env: *mut c_void, number: Value, begin: Value, end: Value, exclusive: bool, native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    env: *mut c_void, number: Value, begin: Value, end: Value, exclusive: bool, ) -> RubyResult<Value> {
     let zero = Value::from_fixnum(0);
     let one = Value::from_fixnum(1);
     if begin.is_nil() && end.is_nil() {
-        return integer_error(env, c"ArgumentError", c"comparison of NilClass with 0 failed", native_exception);
+        return integer_error(env, c"ArgumentError", c"comparison of NilClass with 0 failed");
     }
     let start = if begin.is_nil() { zero } else { begin };
-    let offset = integer_index(env, start, native_exception)?;
+    let offset = integer_index(env, start)?;
     if end.is_nil() {
-        return integer_slice(env, number, offset, None, native_exception);
+        return integer_slice(env, number, offset, None);
     }
     let length = if begin.is_nil() {
         end
     } else if is_integer(end) && is_integer(start) {
-        IntegerArithmetic::Subtract.integral(end, start, native_exception)?
+        IntegerArithmetic::Subtract.integral(end, start)?
     } else {
-        send_operation(env, end, c"-", start, native_exception)?
+        send_operation(env, end, c"-", start)?
     };
     let negative = if is_integer(length) {
         compare_integers(length, zero) == Ordering::Less
     } else {
-        send_operation(env, length, c"<", zero, native_exception)?.is_truthy()
+        send_operation(env, length, c"<", zero)?.is_truthy()
     };
     if negative {
-        return if begin.is_nil() { Ok(zero) } else { integer_slice(env, number, offset, None, native_exception) };
+        return if begin.is_nil() { Ok(zero) } else { integer_slice(env, number, offset, None) };
     }
     let length = if exclusive {
         length
     } else if is_integer(length) {
-        step_integer(length, 1, native_exception)?
+        step_integer(length, 1)?
     } else {
-        send_operation(env, length, c"+", one, native_exception)?
+        send_operation(env, length, c"+", one)?
     };
-    let length = integer_index(env, length, native_exception)?;
+    let length = integer_index(env, length)?;
     if begin.is_nil() {
-        return beginless_slice(env, number, length, native_exception);
+        return beginless_slice(env, number, length);
     }
     match length.as_fixnum() {
         Some(0) => Ok(zero),
         Some(1) => Ok(integer_bit_at(number, offset)),
-        _ => integer_slice(env, number, offset, Some(length), native_exception),
+        _ => integer_slice(env, number, offset, Some(length)),
     }
 }
 
 fn integer_ref(
-    env: *mut c_void, number: Value, offset: Value, length: Option<Value>, native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    env: *mut c_void, number: Value, offset: Value, length: Option<Value>, ) -> RubyResult<Value> {
     if length.is_none() {
         if let Some((begin, end, exclusive)) = range_endpoints(offset) {
-            return integer_range_slice(env, number, begin, end, exclusive, native_exception);
+            return integer_range_slice(env, number, begin, end, exclusive);
         }
     }
-    let offset = integer_index(env, offset, native_exception)?;
+    let offset = integer_index(env, offset)?;
     let Some(length) = length else {
         return Ok(integer_bit_at(number, offset));
     };
-    let length = integer_index(env, length, native_exception)?;
-    integer_slice(env, number, offset, Some(length), native_exception)
+    let length = integer_index(env, length)?;
+    integer_slice(env, number, offset, Some(length))
 }
 
 /// # Safety
@@ -1719,9 +1691,9 @@ fn integer_ref(
 #[no_mangle]
 unsafe extern "C" fn nat_rust_integer_ref(
     env: *mut c_void, number: Value, offset: Value, length: Value, has_length: bool,
-    native_exception: *mut c_void, payload: *mut u64,
+    payload: *mut u64,
 ) -> Status {
-    let result = integer_ref(env, number, offset, has_length.then_some(length), native_exception);
+    let result = integer_ref(env, number, offset, has_length.then_some(length));
     unsafe { write_value_outcome(result, payload) }
 }
 
@@ -1735,42 +1707,40 @@ enum IntegerGcdOperation {
     GcdLcm,
 }
 
-pub(crate) fn greatest_common_divisor(mut left: Value, mut right: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+pub(crate) fn greatest_common_divisor(mut left: Value, mut right: Value) -> RubyResult<Value> {
     if left.as_fixnum() == Some(0) {
-        return integer_absolute(right, native_exception);
+        return integer_absolute(right);
     }
     // Signed remainders are sufficient for Euclid's algorithm. This
     // avoids copying negative bignum inputs just to clear their sign.
     while right.as_fixnum() != Some(0) {
-        let (_, remainder, _) = truncated_division(left, right, false, true, native_exception)?;
+        let (_, remainder, _) = truncated_division(left, right, false, true)?;
         left = right;
         right = remainder;
     }
-    integer_absolute(left, native_exception)
+    integer_absolute(left)
 }
 
 fn least_common_multiple(
-    left: Value, right: Value, gcd: Value, native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    left: Value, right: Value, gcd: Value, ) -> RubyResult<Value> {
     if left.as_fixnum() == Some(0) || right.as_fixnum() == Some(0) {
         return Ok(Value::from_fixnum(0));
     }
     // Divide before multiplying to keep the intermediate values smaller.
-    let (factor, _, _) = truncated_division(left, gcd, true, false, native_exception)?;
-    integer_absolute(IntegerArithmetic::Multiply.integral(factor, right, native_exception)?, native_exception)
+    let (factor, _, _) = truncated_division(left, gcd, true, false)?;
+    integer_absolute(IntegerArithmetic::Multiply.integral(factor, right)?)
 }
 
 fn integer_gcd_operation(
-    env: *mut c_void, left: Value, right: Value, operation: IntegerGcdOperation, native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    env: *mut c_void, left: Value, right: Value, operation: IntegerGcdOperation, ) -> RubyResult<Value> {
     if !is_integer(right) {
-        return integer_error(env, c"TypeError", c"not an integer", native_exception);
+        return integer_error(env, c"TypeError", c"not an integer");
     }
-    let gcd = greatest_common_divisor(left, right, native_exception)?;
+    let gcd = greatest_common_divisor(left, right)?;
     match operation {
         IntegerGcdOperation::Gcd => Ok(gcd),
-        IntegerGcdOperation::Lcm => least_common_multiple(left, right, gcd, native_exception),
-        IntegerGcdOperation::GcdLcm => array_pair(gcd, least_common_multiple(left, right, gcd, native_exception)?, native_exception),
+        IntegerGcdOperation::Lcm => least_common_multiple(left, right, gcd),
+        IntegerGcdOperation::GcdLcm => array_pair(gcd, least_common_multiple(left, right, gcd)?),
     }
 }
 
@@ -1781,9 +1751,9 @@ fn integer_gcd_operation(
 #[no_mangle]
 unsafe extern "C" fn nat_rust_integer_gcd(
     env: *mut c_void, left: Value, right: Value, operation: IntegerGcdOperation,
-    native_exception: *mut c_void, payload: *mut u64,
+    payload: *mut u64,
 ) -> Status {
-    unsafe { write_value_outcome(integer_gcd_operation(env, left, right, operation, native_exception), payload) }
+    unsafe { write_value_outcome(integer_gcd_operation(env, left, right, operation), payload) }
 }
 
 extern "C" {
@@ -1806,11 +1776,11 @@ fn fixnum_sqrt(number: u64) -> u64 {
     }
 }
 
-fn integer_sqrt(env: *mut c_void, argument: Value, native_exception: *mut c_void) -> RubyResult<Value> {
-    let number = integer_index(env, argument, native_exception)?;
+fn integer_sqrt(env: *mut c_void, argument: Value) -> RubyResult<Value> {
+    let number = integer_index(env, argument)?;
     if compare_integers(number, Value::from_fixnum(0)) == Ordering::Less {
         let mut detail = 0;
-        let status = unsafe { integer_sqrt_domain_error(env, native_exception, &mut detail) };
+        let status = unsafe { integer_sqrt_domain_error(env, &mut detail) };
         return read_value_outcome(status, detail);
     }
     if let Some(number) = number.as_fixnum() {
@@ -1821,11 +1791,11 @@ fn integer_sqrt(env: *mut c_void, argument: Value, native_exception: *mut c_void
     // estimate until the next step would stay put or increase it.
     let one = Value::from_fixnum(1);
     let shift = Value::from_fixnum(i64::from(magnitude_bits(number).wrapping_add(1) / 2));
-    let mut estimate = integer_shift(env, one, shift, true, native_exception)?;
+    let mut estimate = integer_shift(env, one, shift, true)?;
     loop {
-        let (quotient, _, _) = truncated_division(number, estimate, true, false, native_exception)?;
-        let sum = IntegerArithmetic::Add.integral(estimate, quotient, native_exception)?;
-        let next = integer_shift(env, sum, one, false, native_exception)?;
+        let (quotient, _, _) = truncated_division(number, estimate, true, false)?;
+        let sum = IntegerArithmetic::Add.integral(estimate, quotient)?;
+        let next = integer_shift(env, sum, one, false)?;
         if compare_integers(next, estimate) != Ordering::Less {
             return Ok(estimate);
         }
@@ -1839,9 +1809,9 @@ fn integer_sqrt(env: *mut c_void, argument: Value, native_exception: *mut c_void
 /// Both outcome slots must be writable.
 #[no_mangle]
 unsafe extern "C" fn nat_rust_integer_sqrt(
-    env: *mut c_void, argument: Value, native_exception: *mut c_void, payload: *mut u64,
+    env: *mut c_void, argument: Value, payload: *mut u64,
 ) -> Status {
-    unsafe { write_value_outcome(integer_sqrt(env, argument, native_exception), payload) }
+    unsafe { write_value_outcome(integer_sqrt(env, argument), payload) }
 }
 
 // Keep these tags in sync with integer_methods.cpp.
@@ -1860,78 +1830,74 @@ extern "C" {
 }
 
 fn chr_error<T>(
-    env: *mut c_void, codepoint: i64, encoding: *mut c_void, native_exception: *mut c_void,
-) -> RubyResult<T> {
+    env: *mut c_void, codepoint: i64, encoding: *mut c_void, ) -> RubyResult<T> {
     let mut detail = 0;
-    let status = unsafe { nat_rust_chr_error(env, codepoint, encoding, native_exception, &mut detail) };
+    let status = unsafe { nat_rust_chr_error(env, codepoint, encoding, &mut detail) };
     read_outcome(status, detail)?;
     unsafe { abort() }
 }
 
-fn integer_codepoint(env: *mut c_void, number: Value, native_exception: *mut c_void) -> RubyResult<u32> {
+fn integer_codepoint(env: *mut c_void, number: Value) -> RubyResult<u32> {
     let Some(number) = number.as_fixnum() else {
-        return integer_error(env, c"RangeError", c"bignum out of char range", native_exception);
+        return integer_error(env, c"RangeError", c"bignum out of char range");
     };
     match u32::try_from(number) {
         Ok(codepoint) => Ok(codepoint),
-        Err(_) => chr_error(env, number, null_mut(), native_exception),
+        Err(_) => chr_error(env, number, null_mut()),
     }
 }
 
 fn chr_from_bytes(
-    bytes: *const u8, length: usize, encoding: *mut c_void, native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    bytes: *const u8, length: usize, encoding: *mut c_void, ) -> RubyResult<Value> {
     let mut detail = 0;
-    let status = unsafe { nat_rust_chr_from_bytes(bytes, length, encoding, native_exception, &mut detail) };
+    let status = unsafe { nat_rust_chr_from_bytes(bytes, length, encoding, &mut detail) };
     read_value_outcome(status, detail)
 }
 
 fn chr_in_encoding(
-    env: *mut c_void, codepoint: u32, encoding: *mut c_void, kind: CharacterEncoding, native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    env: *mut c_void, codepoint: u32, encoding: *mut c_void, kind: CharacterEncoding, ) -> RubyResult<Value> {
     let in_range = match kind {
         CharacterEncoding::Ascii | CharacterEncoding::Binary => codepoint <= 0xff,
         CharacterEncoding::Utf8 => codepoint <= 0x10ffff,
         CharacterEncoding::Other => unsafe { nat_rust_chr_codepoint_in_range(encoding, codepoint) },
     };
     if !in_range {
-        return chr_error(env, i64::from(codepoint), null_mut(), native_exception);
+        return chr_error(env, i64::from(codepoint), null_mut());
     }
 
     match kind {
-        CharacterEncoding::Ascii if codepoint > 0x7f => chr_error(env, i64::from(codepoint), encoding, native_exception),
+        CharacterEncoding::Ascii if codepoint > 0x7f => chr_error(env, i64::from(codepoint), encoding),
         CharacterEncoding::Ascii | CharacterEncoding::Binary => {
             let byte = codepoint as u8;
-            chr_from_bytes(&byte, 1, encoding, native_exception)
+            chr_from_bytes(&byte, 1, encoding)
         }
         CharacterEncoding::Utf8 => {
             let Some(character) = char::from_u32(codepoint) else {
-                return chr_error(env, i64::from(codepoint), encoding, native_exception);
+                return chr_error(env, i64::from(codepoint), encoding);
             };
             let mut bytes = [0u8; 4];
             let length = unsafe { write_utf8_character(character, bytes.as_mut_ptr()) };
-            chr_from_bytes(bytes.as_ptr(), length, encoding, native_exception)
+            chr_from_bytes(bytes.as_ptr(), length, encoding)
         }
         CharacterEncoding::Other => {
             if !unsafe { nat_rust_chr_valid_codepoint(encoding, codepoint) } {
-                return chr_error(env, i64::from(codepoint), encoding, native_exception);
+                return chr_error(env, i64::from(codepoint), encoding);
             }
             let mut detail = 0;
-            let status = unsafe { nat_rust_encode_chr(encoding, codepoint, native_exception, &mut detail) };
+            let status = unsafe { nat_rust_encode_chr(encoding, codepoint, &mut detail) };
             read_value_outcome(status, detail)
         }
     }
 }
 
 pub(crate) fn chr_for_concat(
-    env: *mut c_void, number: Value, encoding: *mut c_void, native_exception: *mut c_void,
-) -> RubyResult<Value> {
-    let codepoint = integer_codepoint(env, number, native_exception)?;
+    env: *mut c_void, number: Value, encoding: *mut c_void, ) -> RubyResult<Value> {
+    let codepoint = integer_codepoint(env, number)?;
     let kind = unsafe { nat_rust_chr_encoding_kind(encoding) };
     if matches!(kind, CharacterEncoding::Ascii) && (0x80..=0xff).contains(&codepoint) {
-        return chr_in_encoding(env, codepoint, unsafe { nat_rust_binary_encoding() }, CharacterEncoding::Binary, native_exception);
+        return chr_in_encoding(env, codepoint, unsafe { nat_rust_binary_encoding() }, CharacterEncoding::Binary);
     }
-    chr_in_encoding(env, codepoint, encoding, kind, native_exception)
+    chr_in_encoding(env, codepoint, encoding, kind)
 }
 
 /// # Safety
@@ -1941,12 +1907,12 @@ pub(crate) fn chr_for_concat(
 #[no_mangle]
 unsafe extern "C" fn nat_rust_integer_chr(
     env: *mut c_void, number: Value, encoding: Value, has_encoding: bool,
-    native_exception: *mut c_void, payload: *mut u64,
+    payload: *mut u64,
 ) -> Status {
     let result = (|| {
-        let codepoint = integer_codepoint(env, number, native_exception)?;
+        let codepoint = integer_codepoint(env, number)?;
         let (encoding, kind) = if has_encoding {
-            let encoding = resolve_string_encoding(env, encoding, native_exception)?;
+            let encoding = resolve_string_encoding(env, encoding)?;
             (encoding, unsafe { nat_rust_chr_encoding_kind(encoding) })
         } else if codepoint <= 0x7f {
             (unsafe { nat_rust_ascii_encoding() }, CharacterEncoding::Ascii)
@@ -1955,31 +1921,29 @@ unsafe extern "C" fn nat_rust_integer_chr(
         } else {
             let encoding = unsafe { nat_rust_default_internal_encoding() };
             if encoding.is_null() {
-                return chr_error(env, i64::from(codepoint), null_mut(), native_exception);
+                return chr_error(env, i64::from(codepoint), null_mut());
             }
             (encoding, unsafe { nat_rust_chr_encoding_kind(encoding) })
         };
-        chr_in_encoding(env, codepoint, encoding, kind, native_exception)
+        chr_in_encoding(env, codepoint, encoding, kind)
     })();
     unsafe { write_value_outcome(result, payload) }
 }
 
 fn scale_ratio(
-    env: *mut c_void, numerator: Value, denominator: Value, exponent: i64, native_exception: *mut c_void,
-) -> RubyResult<(Value, Value)> {
+    env: *mut c_void, numerator: Value, denominator: Value, exponent: i64, ) -> RubyResult<(Value, Value)> {
     if exponent >= 0 {
-        let numerator = integer_shift(env, numerator, Value::from_fixnum(exponent), true, native_exception)?;
+        let numerator = integer_shift(env, numerator, Value::from_fixnum(exponent), true)?;
         return Ok((numerator, denominator));
     }
-    let denominator = integer_shift(env, denominator, Value::from_fixnum(exponent.wrapping_neg()), true, native_exception)?;
+    let denominator = integer_shift(env, denominator, Value::from_fixnum(exponent.wrapping_neg()), true)?;
     Ok((numerator, denominator))
 }
 
 // Convert numerator / denominator * 2^scale with just one rounding step.
 // Both arguments are integers and the denominator is nonzero.
 pub(crate) fn integer_ratio_to_float(
-    env: *mut c_void, numerator: Value, denominator: Value, scale: i64, native_exception: *mut c_void,
-) -> RubyResult<f64> {
+    env: *mut c_void, numerator: Value, denominator: Value, scale: i64, ) -> RubyResult<f64> {
     const LEADING_BIT: u64 = 1 << 52;
     const EXACT_INTEGER_LIMIT: u64 = 1 << 53;
     if scale == 0 {
@@ -2007,11 +1971,11 @@ pub(crate) fn integer_ratio_to_float(
         return Ok(f64::from_bits(sign));
     }
 
-    let numerator = integer_absolute(numerator, native_exception)?;
-    let denominator = integer_absolute(denominator, native_exception)?;
+    let numerator = integer_absolute(numerator)?;
+    let denominator = integer_absolute(denominator)?;
     // The true exponent is either the bit-width difference or one less.
     let (normalized_numerator, normalized_denominator) =
-        scale_ratio(env, numerator, denominator, delta.wrapping_neg(), native_exception)?;
+        scale_ratio(env, numerator, denominator, delta.wrapping_neg())?;
     let below = compare_integers(normalized_numerator, normalized_denominator) == Ordering::Less;
     let exponent = estimate.wrapping_sub(i64::from(below));
     if exponent >= 1024 {
@@ -2021,12 +1985,12 @@ pub(crate) fn integer_ratio_to_float(
     // Subnormals use the same fixed quantum, 2^-1074, down to zero.
     let quantum = exponent.max(-1022).wrapping_sub(52);
     let (numerator, denominator) =
-        scale_ratio(env, numerator, denominator, scale.wrapping_sub(quantum), native_exception)?;
-    let (quotient, remainder, inexact) = truncated_division(numerator, denominator, true, true, native_exception)?;
+        scale_ratio(env, numerator, denominator, scale.wrapping_sub(quantum))?;
+    let (quotient, remainder, inexact) = truncated_division(numerator, denominator, true, true)?;
     let Some(significand) = quotient.as_fixnum() else { unsafe { abort() } };
     let mut significand = significand as u64;
     if inexact {
-        let midpoint = IntegerArithmetic::Add.integral(remainder, remainder, native_exception)?;
+        let midpoint = IntegerArithmetic::Add.integral(remainder, remainder)?;
         let order = compare_integers(midpoint, denominator);
         if order == Ordering::Greater || (order == Ordering::Equal && significand & 1 != 0) {
             significand = significand.wrapping_add(1);
@@ -2043,49 +2007,48 @@ pub(crate) fn integer_ratio_to_float(
 }
 
 fn integer_fdiv(
-    env: *mut c_void, mut left: Value, mut right: Value, native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    env: *mut c_void, mut left: Value, mut right: Value, ) -> RubyResult<Value> {
     if is_integer(right) && right.as_fixnum() != Some(0) {
-        return box_float(integer_ratio_to_float(env, left, right, 0, native_exception)?, native_exception);
+        return box_float(integer_ratio_to_float(env, left, right, 0)?);
     }
     let divisor = if right.as_fixnum() == Some(0) { Some(0.0) } else { float_operand(right) };
     if let Some(divisor) = divisor {
         let Some(dividend) = integer_float(left) else { unsafe { abort() } };
         if dividend.is_finite() || divisor.is_nan() {
-            return box_float(dividend / divisor, native_exception);
+            return box_float(dividend / divisor);
         }
         // MRI only uses exact scaled division for a Float divisor when
         // conversion of the Integer dividend overflowed.
         if divisor == 0.0 {
-            return zero_division(env, native_exception);
+            return zero_division(env);
         }
         let Some(fraction) = BinaryFraction::from_float(divisor) else {
-            return float_domain_error(env, divisor, native_exception);
+            return float_domain_error(env, divisor);
         };
         let result = integer_ratio_to_float(
-            env, left, Value::from_fixnum(fraction.significand), i64::from(fraction.exponent).wrapping_neg(), native_exception,
+            env, left, Value::from_fixnum(fraction.significand), i64::from(fraction.exponent).wrapping_neg(),
         )?;
-        return box_float(result, native_exception);
+        return box_float(result);
     }
 
-    if !try_coerce_operands(env, &mut left, &mut right, false, native_exception)? {
-        return integer_coercion_error(env, right, native_exception);
+    if !try_coerce_operands(env, &mut left, &mut right, false)? {
+        return integer_coercion_error(env, right);
     }
-    let result = send_operation(env, left, c"fdiv", right, native_exception)?;
+    let result = send_operation(env, left, c"fdiv", right)?;
     if float_operand(result).is_some() {
         return Ok(result);
     }
     if result.is_nil() {
-        return integer_error(env, c"TypeError", c"no implicit conversion to float from nil", native_exception);
+        return integer_error(env, c"TypeError", c"no implicit conversion to float from nil");
     }
     if unsafe { crate::object::is_string(result) } {
-        return integer_error(env, c"TypeError", c"no implicit conversion to float from string", native_exception);
+        return integer_error(env, c"TypeError", c"no implicit conversion to float from string");
     }
     let result = match integer_float(result) {
         Some(number) => number,
-        None => numeric_double(env, result, native_exception)?,
+        None => numeric_double(env, result)?,
     };
-    box_float(result, native_exception)
+    box_float(result)
 }
 
 /// # Safety
@@ -2094,9 +2057,9 @@ fn integer_fdiv(
 /// remain live through coercion, and both outcome slots must be writable.
 #[no_mangle]
 unsafe extern "C" fn nat_rust_integer_fdiv(
-    env: *mut c_void, left: Value, right: Value, native_exception: *mut c_void, payload: *mut u64,
+    env: *mut c_void, left: Value, right: Value, payload: *mut u64,
 ) -> Status {
-    unsafe { write_value_outcome(integer_fdiv(env, left, right, native_exception), payload) }
+    unsafe { write_value_outcome(integer_fdiv(env, left, right), payload) }
 }
 
 extern "C" {
@@ -2112,46 +2075,46 @@ fn first(args: &crate::rust_method::MethodArgs) -> Value {
     if args.len() > 0 { args.get(0) } else { Value::NIL }
 }
 
-fn arithmetic_method(env: *mut c_void, number: Value, other: Value, operation: IntegerArithmetic, ne: *mut c_void) -> RubyResult<Value> {
-    integer_outcome(|payload| unsafe { nat_rust_integer_arithmetic(env, number, other, operation, ne, payload) })
+fn arithmetic_method(env: *mut c_void, number: Value, other: Value, operation: IntegerArithmetic) -> RubyResult<Value> {
+    integer_outcome(|payload| unsafe { nat_rust_integer_arithmetic(env, number, other, operation, payload) })
 }
 
-fn compare_method(env: *mut c_void, number: Value, other: Value, comparison: NumericComparison, ne: *mut c_void) -> RubyResult<Value> {
-    integer_outcome(|payload| unsafe { nat_rust_compare_integer(env, number, other, comparison, ne, payload) })
+fn compare_method(env: *mut c_void, number: Value, other: Value, comparison: NumericComparison) -> RubyResult<Value> {
+    integer_outcome(|payload| unsafe { nat_rust_compare_integer(env, number, other, comparison, payload) })
 }
 
-fn bits_method(env: *mut c_void, number: Value, operand: Value, operation: IntegerBits, ne: *mut c_void) -> RubyResult<Value> {
-    integer_outcome(|payload| unsafe { nat_rust_integer_bits(env, number, operand, operation, ne, payload) })
+fn bits_method(env: *mut c_void, number: Value, operand: Value, operation: IntegerBits) -> RubyResult<Value> {
+    integer_outcome(|payload| unsafe { nat_rust_integer_bits(env, number, operand, operation, payload) })
 }
 
-fn gcd_method(env: *mut c_void, number: Value, other: Value, operation: IntegerGcdOperation, ne: *mut c_void) -> RubyResult<Value> {
-    integer_outcome(|payload| unsafe { nat_rust_integer_gcd(env, number, other, operation, ne, payload) })
+fn gcd_method(env: *mut c_void, number: Value, other: Value, operation: IntegerGcdOperation) -> RubyResult<Value> {
+    integer_outcome(|payload| unsafe { nat_rust_integer_gcd(env, number, other, operation, payload) })
 }
 
-fn iterate_method(env: *mut c_void, number: Value, limit: Value, mode: IntegerIteration, block: *mut c_void, ne: *mut c_void) -> RubyResult<Value> {
-    integer_outcome(|payload| unsafe { nat_rust_iterate_integer(env, number, limit, mode, block, ne, payload) })
+fn iterate_method(env: *mut c_void, number: Value, limit: Value, mode: IntegerIteration, block: *mut c_void) -> RubyResult<Value> {
+    integer_outcome(|payload| unsafe { nat_rust_iterate_integer(env, number, limit, mode, block, payload) })
 }
 
-fn rounding_precision(env: *mut c_void, value: Value, ne: *mut c_void) -> RubyResult<c_int> {
+fn rounding_precision(env: *mut c_void, value: Value) -> RubyResult<c_int> {
     let mut detail = 0;
-    let status = unsafe { nat_rust_rounding_precision(env, value, ne, &mut detail) };
+    let status = unsafe { nat_rust_rounding_precision(env, value, &mut detail) };
     Ok(read_outcome(status, detail)? as i64 as c_int)
 }
 
-fn directed_rounding(env: *mut c_void, number: Value, args: &crate::rust_method::MethodArgs, mode: DecimalRounding, ne: *mut c_void) -> RubyResult<Value> {
-    let precision = if args.len() > 0 { rounding_precision(env, args.get(0), ne)? } else { 0 };
-    integer_outcome(|payload| unsafe { nat_rust_integer_rounding(env, number, precision, mode, ne, payload) })
+fn directed_rounding(env: *mut c_void, number: Value, args: &crate::rust_method::MethodArgs, mode: DecimalRounding) -> RubyResult<Value> {
+    let precision = if args.len() > 0 { rounding_precision(env, args.get(0))? } else { 0 };
+    integer_outcome(|payload| unsafe { nat_rust_integer_rounding(env, number, precision, mode, payload) })
 }
 
 macro_rules! integer_binary {
     ($export:ident, $helper:ident, $operation:expr) => {
-        crate::rust_method::rust_method!($export, |env, number, args, _, _, ne| $helper(env, number, args.get(0), $operation, ne));
+        crate::rust_method::rust_method!($export, |env, number, args, _, _| $helper(env, number, args.get(0), $operation));
     };
 }
 
 macro_rules! integer_unary {
     ($export:ident, $helper:ident, $operation:expr) => {
-        crate::rust_method::rust_method!($export, |env, number, _, _, _, ne| $helper(env, number, Value::NIL, $operation, ne));
+        crate::rust_method::rust_method!($export, |env, number, _, _, _| $helper(env, number, Value::NIL, $operation));
     };
 }
 
@@ -2189,89 +2152,89 @@ integer_binary!(nat_rust_integer_gcd_method, gcd_method, IntegerGcdOperation::Gc
 integer_binary!(nat_rust_integer_lcm, gcd_method, IntegerGcdOperation::Lcm);
 integer_binary!(nat_rust_integer_gcdlcm, gcd_method, IntegerGcdOperation::GcdLcm);
 
-crate::rust_method::rust_method!(nat_rust_integer_times, |env, number, _, _, block, ne| iterate_method(env, number, Value::NIL, IntegerIteration::Times, block, ne));
-crate::rust_method::rust_method!(nat_rust_integer_upto, |env, number, args, _, block, ne| iterate_method(env, number, args.get(0), IntegerIteration::Upto, block, ne));
-crate::rust_method::rust_method!(nat_rust_integer_downto, |env, number, args, _, block, ne| iterate_method(env, number, args.get(0), IntegerIteration::Downto, block, ne));
-crate::rust_method::rust_method!(nat_rust_integer_to_s, |env, number, args, _, _, ne| {
-    let radix = if args.len() > 0 { rounding_precision(env, args.get(0), ne)? } else { 10 };
-    integer_outcome(|payload| unsafe { nat_rust_format_integer(env, number, radix, ne, payload) })
+crate::rust_method::rust_method!(nat_rust_integer_times, |env, number, _, _, block| iterate_method(env, number, Value::NIL, IntegerIteration::Times, block));
+crate::rust_method::rust_method!(nat_rust_integer_upto, |env, number, args, _, block| iterate_method(env, number, args.get(0), IntegerIteration::Upto, block));
+crate::rust_method::rust_method!(nat_rust_integer_downto, |env, number, args, _, block| iterate_method(env, number, args.get(0), IntegerIteration::Downto, block));
+crate::rust_method::rust_method!(nat_rust_integer_to_s, |env, number, args, _, _| {
+    let radix = if args.len() > 0 { rounding_precision(env, args.get(0))? } else { 10 };
+    integer_outcome(|payload| unsafe { nat_rust_format_integer(env, number, radix, payload) })
 });
-crate::rust_method::rust_method!(nat_rust_integer_inspect, |env, number, _, _, _, ne| {
-    integer_outcome(|payload| unsafe { nat_rust_format_integer(env, number, 10, ne, payload) })
+crate::rust_method::rust_method!(nat_rust_integer_inspect, |env, number, _, _, _| {
+    integer_outcome(|payload| unsafe { nat_rust_format_integer(env, number, 10, payload) })
 });
-crate::rust_method::rust_method!(nat_rust_integer_to_f, |_, number, _, _, _, ne| integer_outcome(|payload| unsafe { nat_rust_integer_to_float(number, ne, payload) }));
-crate::rust_method::rust_method!(nat_rust_integer_fdiv_method, |env, number, args, _, _, ne| {
-    integer_outcome(|payload| unsafe { nat_rust_integer_fdiv(env, number, args.get(0), ne, payload) })
+crate::rust_method::rust_method!(nat_rust_integer_to_f, |_, number, _, _, _| integer_outcome(|payload| unsafe { nat_rust_integer_to_float(number, payload) }));
+crate::rust_method::rust_method!(nat_rust_integer_fdiv_method, |env, number, args, _, _| {
+    integer_outcome(|payload| unsafe { nat_rust_integer_fdiv(env, number, args.get(0), payload) })
 });
-crate::rust_method::rust_method!(nat_rust_integer_pow, |env, number, args, _, _, ne| {
-    integer_outcome(|payload| unsafe { nat_rust_integer_power(env, number, args.get(0), Value::NIL, false, ne, payload) })
+crate::rust_method::rust_method!(nat_rust_integer_pow, |env, number, args, _, _| {
+    integer_outcome(|payload| unsafe { nat_rust_integer_power(env, number, args.get(0), Value::NIL, false, payload) })
 });
-crate::rust_method::rust_method!(nat_rust_integer_powmod, |env, number, args, _, _, ne| {
+crate::rust_method::rust_method!(nat_rust_integer_powmod, |env, number, args, _, _| {
     let has_modulus = args.len() > 1;
     let modulus = if has_modulus { args.get(1) } else { Value::NIL };
-    integer_outcome(|payload| unsafe { nat_rust_integer_power(env, number, args.get(0), modulus, has_modulus, ne, payload) })
+    integer_outcome(|payload| unsafe { nat_rust_integer_power(env, number, args.get(0), modulus, has_modulus, payload) })
 });
-crate::rust_method::rust_method!(nat_rust_integer_floor, |env, number, args, _, _, ne| directed_rounding(env, number, &args, DecimalRounding::Floor, ne));
-crate::rust_method::rust_method!(nat_rust_integer_ceil, |env, number, args, _, _, ne| directed_rounding(env, number, &args, DecimalRounding::Ceil, ne));
-crate::rust_method::rust_method!(nat_rust_integer_truncate, |env, number, args, _, _, ne| directed_rounding(env, number, &args, DecimalRounding::Truncate, ne));
-crate::rust_method::rust_method!(nat_rust_integer_round, |env, number, args, keywords, _, ne| {
+crate::rust_method::rust_method!(nat_rust_integer_floor, |env, number, args, _, _| directed_rounding(env, number, &args, DecimalRounding::Floor));
+crate::rust_method::rust_method!(nat_rust_integer_ceil, |env, number, args, _, _| directed_rounding(env, number, &args, DecimalRounding::Ceil));
+crate::rust_method::rust_method!(nat_rust_integer_truncate, |env, number, args, _, _| directed_rounding(env, number, &args, DecimalRounding::Truncate));
+crate::rust_method::rust_method!(nat_rust_integer_round, |env, number, args, keywords, _| {
     if args.len() == 0 {
         return Ok(number);
     }
-    let precision = rounding_precision(env, args.get(0), ne)?;
+    let precision = rounding_precision(env, args.get(0))?;
     let half = keywords.get(0).unwrap_or(Value::NIL);
     let mut detail = 0;
-    let status = unsafe { nat_rust_rounding_mode(env, half, ne, &mut detail) };
+    let status = unsafe { nat_rust_rounding_mode(env, half, &mut detail) };
     let mode = match read_outcome(status, detail)? {
         4 => DecimalRounding::HalfDown,
         5 => DecimalRounding::HalfEven,
         _ => DecimalRounding::HalfUp,
     };
-    integer_outcome(|payload| unsafe { nat_rust_integer_rounding(env, number, precision, mode, ne, payload) })
+    integer_outcome(|payload| unsafe { nat_rust_integer_rounding(env, number, precision, mode, payload) })
 });
-crate::rust_method::rust_method!(nat_rust_integer_chr_method, |env, number, args, _, _, ne| {
+crate::rust_method::rust_method!(nat_rust_integer_chr_method, |env, number, args, _, _| {
     let has_encoding = args.len() > 0;
-    integer_outcome(|payload| unsafe { nat_rust_integer_chr(env, number, first(&args), has_encoding, ne, payload) })
+    integer_outcome(|payload| unsafe { nat_rust_integer_chr(env, number, first(&args), has_encoding, payload) })
 });
-crate::rust_method::rust_method!(nat_rust_integer_sqrt_method, |env, _, args, _, _, ne| {
-    integer_outcome(|payload| unsafe { nat_rust_integer_sqrt(env, args.get(0), ne, payload) })
+crate::rust_method::rust_method!(nat_rust_integer_sqrt_method, |env, _, args, _, _| {
+    integer_outcome(|payload| unsafe { nat_rust_integer_sqrt(env, args.get(0), payload) })
 });
-crate::rust_method::rust_method!(nat_rust_integer_ref_method, |env, number, args, _, _, ne| {
+crate::rust_method::rust_method!(nat_rust_integer_ref_method, |env, number, args, _, _| {
     let has_length = args.len() > 1;
     let length = if has_length { args.get(1) } else { Value::NIL };
-    integer_outcome(|payload| unsafe { nat_rust_integer_ref(env, number, args.get(0), length, has_length, ne, payload) })
+    integer_outcome(|payload| unsafe { nat_rust_integer_ref(env, number, args.get(0), length, has_length, payload) })
 });
-crate::rust_method::rust_method!(nat_rust_integer_self, |_, number, _, _, _, _| Ok(number));
-crate::rust_method::rust_method!(nat_rust_integer_denominator, |_, _, _, _, _, _| Ok(Value::from_fixnum(1)));
+crate::rust_method::rust_method!(nat_rust_integer_self, |_, number, _, _, _| Ok(number));
+crate::rust_method::rust_method!(nat_rust_integer_denominator, |_, _, _, _, _| Ok(Value::from_fixnum(1)));
 
-crate::rust_method::rust_method!(nat_rust_integer_neq, |env, integer, args, _, _, ne| {
-    let equal = crate::send_with_arguments(env, integer, c"==", &[args.get(0)], ne)?;
+crate::rust_method::rust_method!(nat_rust_integer_neq, |env, integer, args, _, _| {
+    let equal = crate::send_with_arguments(env, integer, c"==", &[args.get(0)])?;
     Ok(Value::from_bool(!equal.is_truthy()))
 });
-crate::rust_method::rust_method!(nat_rust_integer_coerce, |env, integer, args, _, _, ne| {
+crate::rust_method::rust_method!(nat_rust_integer_coerce, |env, integer, args, _, _| {
     use crate::object::{nat_rust_value_type, FLOAT, INTEGER, STRING};
     let mut other = args.get(0);
     let other_type = unsafe { nat_rust_value_type(other) };
     let pair = if other_type == INTEGER {
         [other, integer]
     } else if other_type == STRING {
-        [crate::send_with_arguments(env, integer, c"Float", &[other], ne)?, crate::send_with_arguments(env, integer, c"to_f", &[], ne)?]
+        [crate::send_with_arguments(env, integer, c"Float", &[other])?, crate::send_with_arguments(env, integer, c"to_f", &[])?]
     } else {
-        if !other.is_nil() && other_type != FLOAT && crate::responds_to(env, other, c"to_f", ne)? {
-            other = crate::send_with_arguments(env, other, c"to_f", &[], ne)?;
+        if !other.is_nil() && other_type != FLOAT && crate::responds_to(env, other, c"to_f")? {
+            other = crate::send_with_arguments(env, other, c"to_f", &[])?;
         }
         if unsafe { nat_rust_value_type(other) } != FLOAT {
-            let message = crate::format_start(c"can't convert ", ne)?;
-            let inspected = crate::send_with_arguments(env, other, c"inspect", &[], ne)?;
-            crate::send_with_arguments(env, message, c"<<", &[inspected], ne)?;
-            crate::send_with_arguments(env, message, c"<<", &[crate::format_start(c" into Float", ne)?], ne)?;
-            let class = crate::top_level_constant(env, c"TypeError", ne)?;
-            let exception = crate::send_with_arguments(env, class, c"new", &[message], ne)?;
-            return unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) };
+            let message = crate::format_start(c"can't convert ")?;
+            let inspected = crate::send_with_arguments(env, other, c"inspect", &[])?;
+            crate::send_with_arguments(env, message, c"<<", &[inspected])?;
+            crate::send_with_arguments(env, message, c"<<", &[crate::format_start(c" into Float")?])?;
+            let class = crate::top_level_constant(env, c"TypeError")?;
+            let exception = crate::send_with_arguments(env, class, c"new", &[message])?;
+            return unsafe { crate::env::raise_prepared(env, exception.to_bits()) };
         }
-        [other, crate::send_with_arguments(env, integer, c"to_f", &[], ne)?]
+        [other, crate::send_with_arguments(env, integer, c"to_f", &[])?]
     };
-    let (handle, result) = crate::array_object::ArrayHandle::create(2, ne)?;
+    let (handle, result) = crate::array_object::ArrayHandle::create(2)?;
     let _lock = crate::gc::GcLock::new();
     let mut index = 0;
     while let Some(&value) = pair.get(index) {
@@ -2281,71 +2244,71 @@ crate::rust_method::rust_method!(nat_rust_integer_coerce, |env, integer, args, _
     Ok(result)
 });
 
-unsafe fn invalid_integer_radix(env: *mut c_void, radix: c_int, native_exception: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn invalid_integer_radix(env: *mut c_void, radix: c_int, payload: *mut u64) -> Status {
     use crate::errors::{raise, Part};
-    let outcome = raise(env, c"ArgumentError", &[Part::Text(b"invalid radix "), Part::Integer(radix as i64)], native_exception);
+    let outcome = raise(env, c"ArgumentError", &[Part::Text(b"invalid radix "), Part::Integer(radix as i64)]);
     unsafe { crate::write_value_outcome(outcome, payload) }
 }
 
-unsafe fn integer_shift_too_wide(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn integer_shift_too_wide(env: *mut c_void, payload: *mut u64) -> Status {
     use crate::errors::{raise, Part};
-    let outcome = raise(env, c"RangeError", &[Part::Text(b"shift width too big")], native_exception);
+    let outcome = raise(env, c"RangeError", &[Part::Text(b"shift width too big")]);
     unsafe { crate::write_value_outcome(outcome, payload) }
 }
 
-unsafe fn integer_sqrt_domain_error(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn integer_sqrt_domain_error(env: *mut c_void, payload: *mut u64) -> Status {
     use crate::errors::{raise, Part};
-    let outcome = raise(env, c"Math::DomainError", &[Part::Text(b"Numerical argument is out of domain - \"isqrt\"")], native_exception);
+    let outcome = raise(env, c"Math::DomainError", &[Part::Text(b"Numerical argument is out of domain - \"isqrt\"")]);
     unsafe { crate::write_value_outcome(outcome, payload) }
 }
 
-unsafe fn nat_rust_integer_text_string(bytes: *const u8, length: usize, native_exception: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn nat_rust_integer_text_string(bytes: *const u8, length: usize, payload: *mut u64) -> Status {
     let ascii = unsafe { crate::string_object::nat_rust_ascii_encoding() };
-    unsafe { write_value_outcome(crate::string_object::string_from_bytes(bytes, length, ascii, native_exception), payload) }
+    unsafe { write_value_outcome(crate::string_object::string_from_bytes(bytes, length, ascii), payload) }
 }
 
-unsafe fn nat_rust_integer_comparison_error(env: *mut c_void, right: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn nat_rust_integer_comparison_error(env: *mut c_void, right: Value, payload: *mut u64) -> Status {
     use crate::errors::Part;
     let outcome: RubyResult<u64> = crate::errors::raise(
-        env, c"ArgumentError", &[Part::Text(b"comparison of Integer with "), Part::DescribeSymbol(right), Part::Text(b" failed")], native_exception,
+        env, c"ArgumentError", &[Part::Text(b"comparison of Integer with "), Part::DescribeSymbol(right), Part::Text(b" failed")],
     );
     unsafe { crate::write_outcome(outcome, payload) }
 }
 
 unsafe fn nat_rust_integer_iteration_past_endpoint(
-    env: *mut c_void, current: Value, endpoint: Value, descending: bool, native_exception: *mut c_void, payload: *mut u64,
+    env: *mut c_void, current: Value, endpoint: Value, descending: bool, payload: *mut u64,
 ) -> Status {
-    let outcome = crate::send_with_arguments(env, current, if descending { c"<" } else { c">" }, &[endpoint], native_exception)
+    let outcome = crate::send_with_arguments(env, current, if descending { c"<" } else { c">" }, &[endpoint])
         .map(|result| u64::from(result.is_truthy()));
     unsafe { crate::write_outcome(outcome, payload) }
 }
 
 // (endpoint - start).div(±1) + 1, for endpoints that aren't Integers.
 unsafe fn nat_rust_integer_iteration_dynamic_size(
-    env: *mut c_void, start: Value, endpoint: Value, descending: bool, native_exception: *mut c_void, payload: *mut u64,
+    env: *mut c_void, start: Value, endpoint: Value, descending: bool, payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
-        let span = crate::send_with_arguments(env, endpoint, c"-", &[start], native_exception)?;
+        let span = crate::send_with_arguments(env, endpoint, c"-", &[start])?;
         let step = Value::from_fixnum(if descending { -1 } else { 1 });
-        let quotient = crate::send_with_arguments(env, span, c"div", &[step], native_exception)?;
-        crate::send_with_arguments(env, quotient, c"+", &[Value::from_fixnum(1)], native_exception)
+        let quotient = crate::send_with_arguments(env, span, c"div", &[step])?;
+        crate::send_with_arguments(env, quotient, c"+", &[Value::from_fixnum(1)])
     })();
     unsafe { write_value_outcome(outcome, payload) }
 }
 
-fn integer_coercion_error<T>(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<T> {
+fn integer_coercion_error<T>(env: *mut c_void, value: Value) -> RubyResult<T> {
     use crate::errors::Part;
     let description = if unsafe { crate::object::nat_rust_value_type(value) } == crate::object::FLOAT { Part::Inspect(value) } else { Part::DescribeSymbol(value) };
-    crate::errors::raise(env, c"TypeError", &[description, Part::Text(b" can't be coerced into Integer")], native_exception)
+    crate::errors::raise(env, c"TypeError", &[description, Part::Text(b" can't be coerced into Integer")])
 }
 
 // Sends a bitwise operator to a coerced left operand, which must respond
 // to it.
-fn bitwise_delegate(env: *mut c_void, left: Value, right: Value, name: &CStr, original: Value, native_exception: *mut c_void) -> RubyResult<Value> {
-    if !crate::responds_to(env, left, name, native_exception)? {
-        return integer_coercion_error(env, original, native_exception);
+fn bitwise_delegate(env: *mut c_void, left: Value, right: Value, name: &CStr, original: Value) -> RubyResult<Value> {
+    if !crate::responds_to(env, left, name)? {
+        return integer_coercion_error(env, original);
     }
-    crate::send_with_arguments(env, left, name, &[right], native_exception)
+    crate::send_with_arguments(env, left, name, &[right])
 }
 
 unsafe fn nat_rust_chr_encoding_kind(encoding: *mut c_void) -> CharacterEncoding {
@@ -2367,10 +2330,10 @@ unsafe fn nat_rust_chr_valid_codepoint(encoding: *mut c_void, codepoint: u32) ->
     nat_rust_encoding_codepoint(unsafe { crate::string_object::encoding_number(encoding) }, CodepointOperation::Valid, i64::from(codepoint)) != 0
 }
 
-unsafe fn nat_rust_chr_error(env: *mut c_void, codepoint: i64, encoding: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn nat_rust_chr_error(env: *mut c_void, codepoint: i64, encoding: *mut c_void, payload: *mut u64) -> Status {
     use crate::errors::Part;
     let outcome: RubyResult<u64> = if encoding.is_null() {
-        crate::errors::raise(env, c"RangeError", &[Part::Integer(codepoint), Part::Text(b" out of char range")], native_exception)
+        crate::errors::raise(env, c"RangeError", &[Part::Integer(codepoint), Part::Text(b" out of char range")])
     } else {
         const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
         let mut hex = [0u8; 10];
@@ -2396,37 +2359,37 @@ unsafe fn nat_rust_chr_error(env: *mut c_void, codepoint: i64, encoding: *mut c_
         let digits = hex.get(start..).unwrap_or(&[]);
         let name = unsafe { crate::string_object::nat_rust_encoding_name_of(encoding) };
         crate::errors::raise(
-            env, c"RangeError", &[Part::Text(b"invalid codepoint "), Part::Text(digits), Part::Text(b" in "), Part::CPointer(name)], native_exception,
+            env, c"RangeError", &[Part::Text(b"invalid codepoint "), Part::Text(digits), Part::Text(b" in "), Part::CPointer(name)],
         )
     };
     unsafe { crate::write_outcome(outcome, payload) }
 }
 
-unsafe fn nat_rust_chr_from_bytes(bytes: *const u8, length: usize, encoding: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
-    unsafe { write_value_outcome(crate::string_object::string_from_bytes(bytes, length, encoding, native_exception), payload) }
+unsafe fn nat_rust_chr_from_bytes(bytes: *const u8, length: usize, encoding: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { write_value_outcome(crate::string_object::string_from_bytes(bytes, length, encoding), payload) }
 }
 
-unsafe fn nat_rust_encode_chr(encoding: *mut c_void, codepoint: u32, native_exception: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn nat_rust_encode_chr(encoding: *mut c_void, codepoint: u32, payload: *mut u64) -> Status {
     let mut bytes = [0u8; 8];
     let length = unsafe { crate::encoding::nat_rust_encoding_encode(crate::string_object::encoding_number(encoding), i64::from(codepoint), bytes.as_mut_ptr()) };
-    unsafe { write_value_outcome(crate::string_object::string_from_bytes(bytes.as_ptr(), length, encoding, native_exception), payload) }
+    unsafe { write_value_outcome(crate::string_object::string_from_bytes(bytes.as_ptr(), length, encoding), payload) }
 }
 
-unsafe extern "C" fn times_size_block(env: *mut c_void, receiver: Value, limit: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
-    unsafe { write_value_outcome(iteration_size(env, receiver, limit, IntegerIteration::Times, native_exception), payload) }
+unsafe extern "C" fn times_size_block(env: *mut c_void, receiver: Value, limit: Value, payload: *mut u64) -> Status {
+    unsafe { write_value_outcome(iteration_size(env, receiver, limit, IntegerIteration::Times), payload) }
 }
 
-unsafe extern "C" fn upto_size_block(env: *mut c_void, receiver: Value, limit: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
-    unsafe { write_value_outcome(iteration_size(env, receiver, limit, IntegerIteration::Upto, native_exception), payload) }
+unsafe extern "C" fn upto_size_block(env: *mut c_void, receiver: Value, limit: Value, payload: *mut u64) -> Status {
+    unsafe { write_value_outcome(iteration_size(env, receiver, limit, IntegerIteration::Upto), payload) }
 }
 
-unsafe extern "C" fn downto_size_block(env: *mut c_void, receiver: Value, limit: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
-    unsafe { write_value_outcome(iteration_size(env, receiver, limit, IntegerIteration::Downto, native_exception), payload) }
+unsafe extern "C" fn downto_size_block(env: *mut c_void, receiver: Value, limit: Value, payload: *mut u64) -> Status {
+    unsafe { write_value_outcome(iteration_size(env, receiver, limit, IntegerIteration::Downto), payload) }
 }
 
 /// A Ruby value as a C int, with MRI's RangeError messages.
-pub(crate) fn int_value(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<c_int> {
-    let number = integer_to_i64(env, value, native_exception)?;
+pub(crate) fn int_value(env: *mut c_void, value: Value) -> RubyResult<c_int> {
+    let number = integer_to_i64(env, value)?;
     match c_int::try_from(number) {
         Ok(number) => Ok(number),
         Err(_) => crate::errors::raise(
@@ -2436,7 +2399,6 @@ pub(crate) fn int_value(env: *mut c_void, value: Value, native_exception: *mut c
                 crate::errors::Part::Integer(number),
                 crate::errors::Part::Text(if number < 0 { b" too small to convert to 'int'" } else { b" too big to convert to 'int'" }),
             ],
-            native_exception,
         ),
     }
 }
@@ -2447,8 +2409,8 @@ pub(crate) fn int_value(env: *mut c_void, value: Value, native_exception: *mut c
 ///
 /// The outcome slots must be writable.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_rounding_precision(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
-    unsafe { crate::write_outcome(int_value(env, value, native_exception).map(|number| i64::from(number) as u64), payload) }
+pub(crate) unsafe extern "C" fn nat_rust_rounding_precision(env: *mut c_void, value: Value, payload: *mut u64) -> Status {
+    unsafe { crate::write_outcome(int_value(env, value).map(|number| i64::from(number) as u64), payload) }
 }
 
 /// The `half:` option of round as a DecimalRounding tag: nil, :up, :down,
@@ -2458,22 +2420,22 @@ pub(crate) unsafe extern "C" fn nat_rust_rounding_precision(env: *mut c_void, va
 ///
 /// The outcome slots must be writable.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_rounding_mode(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe extern "C" fn nat_rust_rounding_mode(env: *mut c_void, value: Value, payload: *mut u64) -> Status {
     let outcome = (|| {
         if value.is_nil() {
             return Ok(DecimalRounding::HalfUp as u64);
         }
         let text = if unsafe { crate::object::nat_rust_value_type(value) } == crate::object::SYMBOL {
-            crate::symbol_object::symbol_to_s(value, native_exception)?
+            crate::symbol_object::symbol_to_s(value)?
         } else {
-            crate::string_object::try_convert_string(env, value, native_exception)?
+            crate::string_object::try_convert_string(env, value)?
         };
         if !text.is_nil() {
             let string = text.to_bits() as *mut c_void;
             let encoding = unsafe { crate::string_object::string_encoding(string) };
             if !crate::encoding::is_ascii_compatible(unsafe { crate::string_object::encoding_number(encoding) }) {
                 use crate::errors::Part;
-                return crate::errors::raise(env, c"Encoding::CompatibilityError", &[Part::Text(b"ASCII incompatible encoding: "), Part::CPointer(unsafe { crate::string_object::nat_rust_encoding_name_of(encoding) })], native_exception);
+                return crate::errors::raise(env, c"Encoding::CompatibilityError", &[Part::Text(b"ASCII incompatible encoding: "), Part::CPointer(unsafe { crate::string_object::nat_rust_encoding_name_of(encoding) })]);
             }
             let (bytes, length) = unsafe { (crate::string_object::string_bytes_address(string), crate::string_object::string_length_at(string)) };
             let names: [(&[u8], DecimalRounding); 3] = [(b"up", DecimalRounding::HalfUp), (b"down", DecimalRounding::HalfDown), (b"even", DecimalRounding::HalfEven)];
@@ -2497,7 +2459,7 @@ pub(crate) unsafe extern "C" fn nat_rust_rounding_mode(env: *mut c_void, value: 
                 }
             }
         }
-        crate::errors::raise(env, c"ArgumentError", &[crate::errors::Part::Text(b"invalid rounding mode: "), crate::errors::Part::Display(value)], native_exception)
+        crate::errors::raise(env, c"ArgumentError", &[crate::errors::Part::Text(b"invalid rounding mode: "), crate::errors::Part::Display(value)])
     })();
     unsafe { crate::write_outcome(outcome, payload) }
 }

@@ -20,13 +20,13 @@ class UnitLocalsTest < Minitest::Test
         extern "C" {
             fn #{initializer}(env: *mut c_void, receiver: Value) -> Value;
             fn nat_llvm_call_library_initializer(
-                initializer: *mut c_void, env: *mut c_void, receiver: Value, native_exception: *mut c_void, payload: *mut u64,
+                initializer: *mut c_void, env: *mut c_void, receiver: Value, payload: *mut u64,
             ) -> Status;
         }
-        natalie_runtime::rust_call!(nat_test_init_object, |env, receiver, _, ne| {
+        natalie_runtime::rust_call!(nat_test_init_object, |env, receiver, _| {
             let mut payload = 0;
             let initializer = #{initializer} as *mut c_void;
-            let status = unsafe { nat_llvm_call_library_initializer(initializer, env, receiver, ne, &mut payload) };
+            let status = unsafe { nat_llvm_call_library_initializer(initializer, env, receiver, &mut payload) };
             read_value_outcome(status, payload)
         });
       RUST

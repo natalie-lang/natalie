@@ -11,8 +11,6 @@ use crate::{
 };
 use core::ffi::{c_char, c_int, c_void};
 
-type Ne = *mut c_void;
-
 // Shared with the native ThreadObject, which marks the name and variables
 // for the collector.
 #[repr(C)]
@@ -56,31 +54,31 @@ fn value(pointer: *mut c_void) -> Value {
     if pointer.is_null() { Value::NIL } else { Value::from_bits(pointer as u64) }
 }
 
-fn empty_array(ne: Ne) -> RubyResult<Value> {
-    crate::array_object::ArrayHandle::create(0, ne).map(|(_, array)| array)
+fn empty_array() -> RubyResult<Value> {
+    crate::array_object::ArrayHandle::create(0).map(|(_, array)| array)
 }
 
 // Thread locals are keyed by Symbol; Strings convert.
-fn local_key(env: *mut c_void, key: Value, ne: Ne) -> RubyResult<Value> {
+fn local_key(env: *mut c_void, key: Value) -> RubyResult<Value> {
     let mut key = key;
-    if unsafe { crate::object::is_string(key) } || crate::responds_to(env, key, c"to_str", ne)? {
-        let string = coerce_value(env, key, ValueConversion::String, ne)?;
-        key = send_with_arguments(env, string, c"to_sym", &[], ne)?;
+    if unsafe { crate::object::is_string(key) } || crate::responds_to(env, key, c"to_str")? {
+        let string = coerce_value(env, key, ValueConversion::String)?;
+        key = send_with_arguments(env, string, c"to_sym", &[])?;
     }
-    let symbol = top_level_constant(env, c"Symbol", ne)?;
-    if !send_with_arguments(env, key, c"is_a?", &[symbol], ne)?.is_truthy() {
-        let message = send_with_arguments(env, key, c"inspect", &[], ne)?;
-        send_with_arguments(env, message, c"<<", &[crate::format_start(c" is not a symbol", ne)?], ne)?;
-        let class = top_level_constant(env, c"TypeError", ne)?;
-        let exception = send_with_arguments(env, class, c"new", &[message], ne)?;
-        return unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) };
+    let symbol = top_level_constant(env, c"Symbol")?;
+    if !send_with_arguments(env, key, c"is_a?", &[symbol])?.is_truthy() {
+        let message = send_with_arguments(env, key, c"inspect", &[])?;
+        send_with_arguments(env, message, c"<<", &[crate::format_start(c" is not a symbol")?])?;
+        let class = top_level_constant(env, c"TypeError")?;
+        let exception = send_with_arguments(env, class, c"new", &[message])?;
+        return unsafe { crate::env::raise_prepared(env, exception.to_bits()) };
     }
     Ok(key)
 }
 
-fn assert_locals_mutable(env: *mut c_void, thread: Value, ne: Ne) -> RubyResult<()> {
+fn assert_locals_mutable(env: *mut c_void, thread: Value) -> RubyResult<()> {
     if unsafe { crate::object::nat_rust_value_is_frozen(thread) } {
-        return integer_error(env, c"FrozenError", c"can't modify frozen thread locals", ne);
+        return integer_error(env, c"FrozenError", c"can't modify frozen thread locals");
     }
     Ok(())
 }
@@ -94,63 +92,63 @@ fn status_name(status: u8) -> &'static core::ffi::CStr {
     }
 }
 
-fn thread_status(thread: Value, ne: Ne) -> RubyResult<Value> {
+fn thread_status(thread: Value) -> RubyResult<Value> {
     match unsafe { nat_rust_thread_status(thread) } {
         DEAD => Ok(Value::from_bool(false)),
         DEAD_BY_EXCEPTION => Ok(Value::NIL),
-        status => crate::format_start(status_name(status), ne),
+        status => crate::format_start(status_name(status)),
     }
 }
 
 // "#<Thread:0x... file:line status>".
-fn thread_to_s(env: *mut c_void, thread: Value, ne: Ne) -> RubyResult<Value> {
-    let class = send_with_arguments(env, thread, c"class", &[], ne)?;
-    let output = crate::format_start(c"#<", ne)?;
-    let push = |part: Value| send_with_arguments(env, output, c"<<", &[part], ne).map(|_| ());
-    push(send_with_arguments(env, class, c"inspect", &[], ne)?)?;
-    push(crate::format_start(c":0x", ne)?)?;
-    let id = send_with_arguments(env, thread, c"object_id", &[], ne)?;
-    push(send_with_arguments(env, id, c"to_s", &[Value::from_fixnum(16)], ne)?)?;
+fn thread_to_s(env: *mut c_void, thread: Value) -> RubyResult<Value> {
+    let class = send_with_arguments(env, thread, c"class", &[])?;
+    let output = crate::format_start(c"#<")?;
+    let push = |part: Value| send_with_arguments(env, output, c"<<", &[part]).map(|_| ());
+    push(send_with_arguments(env, class, c"inspect", &[])?)?;
+    push(crate::format_start(c":0x")?)?;
+    let id = send_with_arguments(env, thread, c"object_id", &[])?;
+    push(send_with_arguments(env, id, c"to_s", &[Value::from_fixnum(16)])?)?;
     let state = attributes(thread);
     if !state.file.is_null() && state.line != 0 {
         let file = state.file;
         let line = state.line;
-        push(crate::format_start(c" ", ne)?)?;
+        push(crate::format_start(c" ")?)?;
         let length = unsafe { strlen(file) };
-        let name = crate::string_object::string_from_bytes(file.cast(), length, crate::string_object::utf8_encoding(), ne)?;
+        let name = crate::string_object::string_from_bytes(file.cast(), length, crate::string_object::utf8_encoding())?;
         push(name)?;
-        push(crate::format_start(c":", ne)?)?;
-        push(send_with_arguments(env, Value::from_fixnum(line as i64), c"to_s", &[], ne)?)?;
+        push(crate::format_start(c":")?)?;
+        push(send_with_arguments(env, Value::from_fixnum(line as i64), c"to_s", &[])?)?;
     }
-    push(crate::format_start(c" ", ne)?)?;
-    push(crate::format_start(status_name(unsafe { nat_rust_thread_status(thread) }), ne)?)?;
-    push(crate::format_start(c">", ne)?)?;
-    let binary = top_level_constant(env, c"Encoding", ne)?;
-    let binary = send_with_arguments(env, binary, c"const_get", &[crate::value::intern_method_name(c"BINARY", ne)?], ne)?;
-    send_with_arguments(env, output, c"force_encoding", &[binary], ne)
+    push(crate::format_start(c" ")?)?;
+    push(crate::format_start(status_name(unsafe { nat_rust_thread_status(thread) }))?)?;
+    push(crate::format_start(c">")?)?;
+    let binary = top_level_constant(env, c"Encoding")?;
+    let binary = send_with_arguments(env, binary, c"const_get", &[crate::value::intern_method_name(c"BINARY")?])?;
+    send_with_arguments(env, output, c"force_encoding", &[binary])
 }
 
-fn set_name(env: *mut c_void, thread: Value, name: Value, ne: Ne) -> RubyResult<Value> {
+fn set_name(env: *mut c_void, thread: Value, name: Value) -> RubyResult<Value> {
     if name.is_nil() {
         attributes(thread).name = core::ptr::null_mut();
         return Ok(name);
     }
-    let string = coerce_value(env, name, ValueConversion::String, ne)?;
+    let string = coerce_value(env, name, ValueConversion::String)?;
     let bytes = unsafe { crate::string_object::string_bytes_address(string.to_bits() as *mut c_void) };
     let length = unsafe { crate::string_object::string_length_at(string.to_bits() as *mut c_void) };
     if unsafe { strlen(bytes.cast()) } != length {
-        return integer_error(env, c"ArgumentError", c"string contains null byte", ne);
+        return integer_error(env, c"ArgumentError", c"string contains null byte");
     }
-    let copy = send_with_arguments(env, string, c"dup", &[], ne)?;
-    let copy = send_with_arguments(env, copy, c"freeze", &[], ne)?;
+    let copy = send_with_arguments(env, string, c"dup", &[])?;
+    let copy = send_with_arguments(env, copy, c"freeze", &[])?;
     attributes(thread).name = copy.to_bits() as *mut c_void;
     Ok(name)
 }
 
-fn set_priority(env: *mut c_void, thread: Value, priority: Value, ne: Ne) -> RubyResult<Value> {
-    let number = coerce_value(env, priority, ValueConversion::Integer, ne)?;
+fn set_priority(env: *mut c_void, thread: Value, priority: Value) -> RubyResult<Value> {
+    let number = coerce_value(env, priority, ValueConversion::Integer)?;
     let Some(number) = number.as_fixnum() else {
-        return integer_error(env, c"RangeError", c"bignum too big to convert into 'long'", ne);
+        return integer_error(env, c"RangeError", c"bignum too big to convert into 'long'");
     };
     let clamped = if number > 3 { 3 } else if number < -3 { -3 } else { number };
     attributes(thread).priority = clamped;
@@ -170,117 +168,116 @@ fn storage(thread: Value, create: bool) -> Value {
 }
 
 unsafe fn thread_fetch(
-    env: *mut c_void, thread: Value, args: MethodArgs, _: Keywords, block: *mut c_void, ne: Ne,
-) -> RubyResult<Value> {
-    let key = local_key(env, args.get(0), ne)?;
+    env: *mut c_void, thread: Value, args: MethodArgs, _: Keywords, block: *mut c_void, ) -> RubyResult<Value> {
+    let key = local_key(env, args.get(0))?;
     let mut hash = storage(thread, false);
     if hash.is_nil() {
-        let class = top_level_constant(env, c"Hash", ne)?;
-        hash = send_with_arguments(env, class, c"new", &[], ne)?;
+        let class = top_level_constant(env, c"Hash")?;
+        hash = send_with_arguments(env, class, c"new", &[])?;
     }
     if args.len() > 1 {
-        send_with_block(env, hash, c"fetch", &[key, args.get(1)], block, ne)
+        send_with_block(env, hash, c"fetch", &[key, args.get(1)], block)
     } else {
-        send_with_block(env, hash, c"fetch", &[key], block, ne)
+        send_with_block(env, hash, c"fetch", &[key], block)
     }
 }
 
-rust_method!(nat_rust_thread_name, |_, thread, _, _, _, _| Ok(value(attributes(thread).name)));
-rust_method!(nat_rust_thread_set_name, |env, thread, args, _, _, ne| set_name(env, thread, args.get(0), ne));
-rust_method!(nat_rust_thread_priority, |_, thread, _, _, _, _| Ok(Value::from_fixnum(attributes(thread).priority)));
-rust_method!(nat_rust_thread_set_priority, |env, thread, args, _, _, ne| set_priority(env, thread, args.get(0), ne));
-rust_method!(nat_rust_thread_status_method, |_, thread, _, _, _, ne| thread_status(thread, ne));
-rust_method!(nat_rust_thread_alive_p, |_, thread, _, _, _, _| {
+rust_method!(nat_rust_thread_name, |_, thread, _, _, _| Ok(value(attributes(thread).name)));
+rust_method!(nat_rust_thread_set_name, |env, thread, args, _, _| set_name(env, thread, args.get(0)));
+rust_method!(nat_rust_thread_priority, |_, thread, _, _, _| Ok(Value::from_fixnum(attributes(thread).priority)));
+rust_method!(nat_rust_thread_set_priority, |env, thread, args, _, _| set_priority(env, thread, args.get(0)));
+rust_method!(nat_rust_thread_status_method, |_, thread, _, _, _| thread_status(thread));
+rust_method!(nat_rust_thread_alive_p, |_, thread, _, _, _| {
     Ok(Value::from_bool(!matches!(unsafe { nat_rust_thread_status(thread) }, DEAD | DEAD_BY_EXCEPTION)))
 });
-rust_method!(nat_rust_thread_stop_p, |_, thread, _, _, _, _| {
+rust_method!(nat_rust_thread_stop_p, |_, thread, _, _, _| {
     Ok(Value::from_bool(matches!(unsafe { nat_rust_thread_status(thread) }, SLEEP | DEAD | DEAD_BY_EXCEPTION)))
 });
-rust_method!(nat_rust_thread_to_s, |env, thread, _, _, _, ne| thread_to_s(env, thread, ne));
-rust_method!(nat_rust_thread_abort_on_exception, |_, thread, _, _, _, _| {
+rust_method!(nat_rust_thread_to_s, |env, thread, _, _, _| thread_to_s(env, thread));
+rust_method!(nat_rust_thread_abort_on_exception, |_, thread, _, _, _| {
     Ok(Value::from_bool(attributes(thread).abort_on_exception))
 });
-rust_method!(nat_rust_thread_set_abort_on_exception, |_, thread, args, _, _, _| {
+rust_method!(nat_rust_thread_set_abort_on_exception, |_, thread, args, _, _| {
     attributes(thread).abort_on_exception = args.get(0).is_truthy();
     Ok(args.get(0))
 });
-rust_method!(nat_rust_thread_report_on_exception, |_, thread, _, _, _, _| {
+rust_method!(nat_rust_thread_report_on_exception, |_, thread, _, _, _| {
     Ok(Value::from_bool(attributes(thread).report_on_exception))
 });
-rust_method!(nat_rust_thread_set_report_on_exception, |_, thread, args, _, _, _| {
+rust_method!(nat_rust_thread_set_report_on_exception, |_, thread, args, _, _| {
     attributes(thread).report_on_exception = args.get(0).is_truthy();
     Ok(args.get(0))
 });
-rust_method!(nat_rust_thread_variable_p, |env, thread, args, _, _, ne| {
-    let key = local_key(env, args.get(0), ne)?;
+rust_method!(nat_rust_thread_variable_p, |env, thread, args, _, _| {
+    let key = local_key(env, args.get(0))?;
     let variables = value(attributes(thread).variables);
     if variables.is_nil() {
         return Ok(Value::from_bool(false));
     }
-    send_with_arguments(env, variables, c"key?", &[key], ne)
+    send_with_arguments(env, variables, c"key?", &[key])
 });
-rust_method!(nat_rust_thread_variable_get, |env, thread, args, _, _, ne| {
-    let key = local_key(env, args.get(0), ne)?;
+rust_method!(nat_rust_thread_variable_get, |env, thread, args, _, _| {
+    let key = local_key(env, args.get(0))?;
     let variables = value(attributes(thread).variables);
     if variables.is_nil() {
         return Ok(Value::NIL);
     }
-    send_with_arguments(env, variables, c"[]", &[key], ne)
+    send_with_arguments(env, variables, c"[]", &[key])
 });
-rust_method!(nat_rust_thread_variable_set, |env, thread, args, _, _, ne| {
-    assert_locals_mutable(env, thread, ne)?;
-    let key = local_key(env, args.get(0), ne)?;
+rust_method!(nat_rust_thread_variable_set, |env, thread, args, _, _| {
+    assert_locals_mutable(env, thread)?;
+    let key = local_key(env, args.get(0))?;
     let new_value = args.get(1);
     if attributes(thread).variables.is_null() {
-        let class = top_level_constant(env, c"Hash", ne)?;
-        let hash = send_with_arguments(env, class, c"new", &[], ne)?;
+        let class = top_level_constant(env, c"Hash")?;
+        let hash = send_with_arguments(env, class, c"new", &[])?;
         attributes(thread).variables = hash.to_bits() as *mut c_void;
     }
     let variables = value(attributes(thread).variables);
     if new_value.is_nil() {
-        send_with_arguments(env, variables, c"delete", &[key], ne)?;
+        send_with_arguments(env, variables, c"delete", &[key])?;
         return Ok(new_value);
     }
-    send_with_arguments(env, variables, c"[]=", &[key, new_value], ne)?;
+    send_with_arguments(env, variables, c"[]=", &[key, new_value])?;
     Ok(new_value)
 });
-rust_method!(nat_rust_thread_variables, |env, thread, _, _, _, ne| {
+rust_method!(nat_rust_thread_variables, |env, thread, _, _, _| {
     let variables = value(attributes(thread).variables);
     if variables.is_nil() {
-        return empty_array(ne);
+        return empty_array();
     }
-    send_with_arguments(env, variables, c"keys", &[], ne)
+    send_with_arguments(env, variables, c"keys", &[])
 });
-rust_method!(nat_rust_thread_local_get, |env, thread, args, _, _, ne| {
-    let key = local_key(env, args.get(0), ne)?;
+rust_method!(nat_rust_thread_local_get, |env, thread, args, _, _| {
+    let key = local_key(env, args.get(0))?;
     let hash = storage(thread, false);
     if hash.is_nil() {
         return Ok(Value::NIL);
     }
-    send_with_arguments(env, hash, c"[]", &[key], ne)
+    send_with_arguments(env, hash, c"[]", &[key])
 });
-rust_method!(nat_rust_thread_local_set, |env, thread, args, _, _, ne| {
-    assert_locals_mutable(env, thread, ne)?;
-    let key = local_key(env, args.get(0), ne)?;
+rust_method!(nat_rust_thread_local_set, |env, thread, args, _, _| {
+    assert_locals_mutable(env, thread)?;
+    let key = local_key(env, args.get(0))?;
     let hash = storage(thread, true);
-    send_with_arguments(env, hash, c"[]=", &[key, args.get(1)], ne)?;
+    send_with_arguments(env, hash, c"[]=", &[key, args.get(1)])?;
     Ok(args.get(1))
 });
 rust_method!(nat_rust_thread_fetch, thread_fetch);
-rust_method!(nat_rust_thread_key_p, |env, thread, args, _, _, ne| {
-    let key = local_key(env, args.get(0), ne)?;
+rust_method!(nat_rust_thread_key_p, |env, thread, args, _, _| {
+    let key = local_key(env, args.get(0))?;
     let hash = storage(thread, false);
     if hash.is_nil() {
         return Ok(Value::from_bool(false));
     }
-    send_with_arguments(env, hash, c"key?", &[key], ne)
+    send_with_arguments(env, hash, c"key?", &[key])
 });
-rust_method!(nat_rust_thread_keys, |env, thread, _, _, _, ne| {
+rust_method!(nat_rust_thread_keys, |env, thread, _, _, _| {
     let hash = storage(thread, false);
     if hash.is_nil() {
-        return empty_array(ne);
+        return empty_array();
     }
-    send_with_arguments(env, hash, c"keys", &[], ne)
+    send_with_arguments(env, hash, c"keys", &[])
 });
 
 // A growable list of values in malloc'd memory. The native ThreadObject
@@ -360,7 +357,7 @@ extern "C" {
     fn realloc(pointer: *mut c_void, size: usize) -> *mut c_void;
     pub(crate) fn nat_rust_thread_current() -> Value;
     fn nat_rust_create_exception_for_raise(
-        env: *mut c_void, args: *mut c_void, current: *mut c_void, ne: Ne, payload: *mut u64,
+        env: *mut c_void, args: *mut c_void, current: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn pthread_mutex_lock(mutex: *mut c_void) -> c_int;
     fn pthread_mutex_unlock(mutex: *mut c_void) -> c_int;
@@ -419,8 +416,8 @@ pub(crate) enum Checkpoint {
     NonBlocking = 1,
 }
 
-fn timing_of(symbol: Value, ne: Ne) -> RubyResult<Option<Timing>> {
-    let is = |name: &core::ffi::CStr| crate::value::intern_method_name(name, ne).map(|value| value.to_bits() == symbol.to_bits());
+fn timing_of(symbol: Value) -> RubyResult<Option<Timing>> {
+    let is = |name: &core::ffi::CStr| crate::value::intern_method_name(name).map(|value| value.to_bits() == symbol.to_bits());
     if is(c"immediate")? {
         return Ok(Some(Timing::Immediate));
     }
@@ -436,12 +433,12 @@ fn timing_of(symbol: Value, ne: Ne) -> RubyResult<Option<Timing>> {
 // The innermost mask that lists the exception's class or one of its
 // ancestors decides; the most specific ancestor in that mask wins, as with
 // rescue. No match means :immediate. The caller holds the interrupt lock.
-fn timing_for(env: *mut c_void, state: &ThreadInterrupts, exception: Value, ne: Ne) -> RubyResult<Timing> {
+fn timing_for(env: *mut c_void, state: &ThreadInterrupts, exception: Value) -> RubyResult<Timing> {
     if state.masks.length == 0 {
         return Ok(Timing::Immediate);
     }
-    let class = send_with_arguments(env, exception, c"class", &[], ne)?;
-    let ancestors = send_with_arguments(env, class, c"ancestors", &[], ne)?;
+    let class = send_with_arguments(env, exception, c"class", &[])?;
+    let ancestors = send_with_arguments(env, class, c"ancestors", &[])?;
     let count = crate::array_object::ArrayHandle::from_value(ancestors).map(|handle| handle.len()).unwrap_or(0);
     let mut mask_index = state.masks.length;
     while mask_index > 0 {
@@ -453,18 +450,18 @@ fn timing_for(env: *mut c_void, state: &ThreadInterrupts, exception: Value, ne: 
                 .and_then(|handle| handle.get(ancestor_index))
                 .unwrap_or(Value::NIL);
             ancestor_index = ancestor_index.wrapping_add(1);
-            if !send_with_arguments(env, mask, c"key?", &[ancestor], ne)?.is_truthy() {
+            if !send_with_arguments(env, mask, c"key?", &[ancestor])?.is_truthy() {
                 continue;
             }
-            let symbol = send_with_arguments(env, mask, c"[]", &[ancestor], ne)?;
-            return Ok(timing_of(symbol, ne)?.unwrap_or(Timing::Immediate));
+            let symbol = send_with_arguments(env, mask, c"[]", &[ancestor])?;
+            return Ok(timing_of(symbol)?.unwrap_or(Timing::Immediate));
         }
     }
     Ok(Timing::Immediate)
 }
 
-fn raise_value<T>(env: *mut c_void, exception: Value, ne: Ne) -> RubyResult<T> {
-    unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) }?;
+fn raise_value<T>(env: *mut c_void, exception: Value) -> RubyResult<T> {
+    unsafe { crate::env::raise_prepared(env, exception.to_bits()) }?;
     extern "C" {
         fn abort() -> !;
     }
@@ -487,11 +484,11 @@ impl Drop for Delivering {
 
 // Throws a parked ThreadKillError, or the first queued exception whose mask
 // timing allows delivery at this checkpoint.
-fn deliver_pending(env: *mut c_void, thread: Value, checkpoint: Checkpoint, ne: Ne) -> RubyResult<()> {
+fn deliver_pending(env: *mut c_void, thread: Value, checkpoint: Checkpoint) -> RubyResult<()> {
     let terminal = unsafe { crate::thread_object::thread_terminal_exception(thread) };
     if !terminal.is_nil() && unsafe { nat_rust_thread_is_kill_exception(terminal) } {
         unsafe { nat_rust_thread_set_terminal_exception(thread, Value::NIL) };
-        return raise_value(env, terminal, ne);
+        return raise_value(env, terminal);
     }
     let state = interrupts(thread);
     let mut chosen = None;
@@ -499,7 +496,7 @@ fn deliver_pending(env: *mut c_void, thread: Value, checkpoint: Checkpoint, ne: 
         let _locked = Locked::new(state.lock);
         let mut index = 0;
         while let Some(exception) = state.pending.get(index) {
-            let timing = timing_for(env, state, exception, ne)?;
+            let timing = timing_for(env, state, exception)?;
             let deliverable = timing == Timing::Immediate || (checkpoint == Checkpoint::Blocking && timing == Timing::OnBlocking);
             if deliverable {
                 chosen = Some((exception, state.delivering));
@@ -515,14 +512,14 @@ fn deliver_pending(env: *mut c_void, thread: Value, checkpoint: Checkpoint, ne: 
     // stays visible to Thread#kill until then.
     let _delivering = Delivering { thread, previous };
     if unsafe { nat_rust_thread_is_kill_exception(exception) } {
-        return raise_value(env, exception, ne);
+        return raise_value(env, exception);
     }
-    let normalized = send_with_arguments(env, exception, c"exception", &[], ne)?;
-    let exception_class = top_level_constant(env, c"Exception", ne)?;
-    if !send_with_arguments(env, normalized, c"is_a?", &[exception_class], ne)?.is_truthy() {
-        return integer_error(env, c"TypeError", c"exception object expected", ne);
+    let normalized = send_with_arguments(env, exception, c"exception", &[])?;
+    let exception_class = top_level_constant(env, c"Exception")?;
+    if !send_with_arguments(env, normalized, c"is_a?", &[exception_class])?.is_truthy() {
+        return integer_error(env, c"TypeError", c"exception object expected");
     }
-    raise_value(env, normalized, ne)
+    raise_value(env, normalized)
 }
 
 fn notify(thread: Value, set_wakeup: bool) {
@@ -538,25 +535,25 @@ fn is_dead(thread: Value) -> bool {
     matches!(unsafe { nat_rust_thread_status(thread) }, DEAD | DEAD_BY_EXCEPTION)
 }
 
-fn thread_raise(env: *mut c_void, thread: Value, args: MethodArgs, ne: Ne) -> RubyResult<Value> {
+fn thread_raise(env: *mut c_void, thread: Value, args: MethodArgs) -> RubyResult<Value> {
     if is_dead(thread) {
         return Ok(Value::NIL);
     }
     let mut detail = 0;
-    let status = unsafe { nat_rust_create_exception_for_raise(env, args.frame().cast_mut(), core::ptr::null_mut(), ne, &mut detail) };
+    let status = unsafe { nat_rust_create_exception_for_raise(env, args.frame().cast_mut(), core::ptr::null_mut(), &mut detail) };
     let exception = crate::read_value_outcome(status, detail)?;
     let state = interrupts(thread);
     if thread.to_bits() == unsafe { nat_rust_thread_current() }.to_bits() {
         let immediate = {
             let _locked = Locked::new(state.lock);
-            let timing = timing_for(env, state, exception, ne)?;
+            let timing = timing_for(env, state, exception)?;
             if timing != Timing::Immediate {
                 state.pending.push(exception);
             }
             timing == Timing::Immediate
         };
         if immediate {
-            return raise_value(env, exception, ne);
+            return raise_value(env, exception);
         }
         return Ok(Value::NIL);
     }
@@ -570,16 +567,16 @@ fn thread_raise(env: *mut c_void, thread: Value, args: MethodArgs, ne: Ne) -> Ru
     Ok(Value::NIL)
 }
 
-fn thread_wakeup(env: *mut c_void, thread: Value, ne: Ne) -> RubyResult<Value> {
+fn thread_wakeup(env: *mut c_void, thread: Value) -> RubyResult<Value> {
     if is_dead(thread) {
-        return integer_error(env, c"ThreadError", c"killed thread", ne);
+        return integer_error(env, c"ThreadError", c"killed thread");
     }
     unsafe { nat_rust_thread_wait_until_running(thread) };
     notify(thread, true);
     Ok(thread)
 }
 
-fn thread_kill(env: *mut c_void, thread: Value, ne: Ne) -> RubyResult<Value> {
+fn thread_kill(env: *mut c_void, thread: Value) -> RubyResult<Value> {
     if unsafe { nat_rust_thread_is_main(thread) } {
         unsafe { exit(0) };
     }
@@ -604,29 +601,29 @@ fn thread_kill(env: *mut c_void, thread: Value, ne: Ne) -> RubyResult<Value> {
         }
     }
     if thread.to_bits() == unsafe { nat_rust_thread_current() }.to_bits() {
-        return raise_value(env, exception, ne);
+        return raise_value(env, exception);
     }
     // Parked here, the kill preempts the queue at the next checkpoint.
     unsafe { nat_rust_thread_set_terminal_exception(thread, exception) };
-    thread_wakeup(env, thread, ne)?;
+    thread_wakeup(env, thread)?;
     nat_rust_thread_wake_all();
     Ok(thread)
 }
 
-fn pending_interrupt(env: *mut c_void, thread: Value, class: Option<Value>, ne: Ne) -> RubyResult<bool> {
+fn pending_interrupt(env: *mut c_void, thread: Value, class: Option<Value>) -> RubyResult<bool> {
     let state = interrupts(thread);
     let _locked = Locked::new(state.lock);
     if state.pending.length == 0 {
         return Ok(false);
     }
     let Some(class) = class else { return Ok(true) };
-    let module = top_level_constant(env, c"Module", ne)?;
-    if !send_with_arguments(env, class, c"is_a?", &[module], ne)?.is_truthy() {
-        return integer_error(env, c"TypeError", c"class or module required", ne);
+    let module = top_level_constant(env, c"Module")?;
+    if !send_with_arguments(env, class, c"is_a?", &[module])?.is_truthy() {
+        return integer_error(env, c"TypeError", c"class or module required");
     }
     let mut index = 0;
     while let Some(exception) = state.pending.get(index) {
-        if send_with_arguments(env, exception, c"is_a?", &[class], ne)?.is_truthy() {
+        if send_with_arguments(env, exception, c"is_a?", &[class])?.is_truthy() {
             return Ok(true);
         }
         index = index.wrapping_add(1);
@@ -636,23 +633,23 @@ fn pending_interrupt(env: *mut c_void, thread: Value, class: Option<Value>, ne: 
 
 // Validates the whole mask before pushing a frozen copy, so a bad mask never
 // leaves a partial frame behind.
-fn push_interrupt_mask(env: *mut c_void, mask: Value, ne: Ne) -> RubyResult<Value> {
-    let mask = coerce_value(env, mask, ValueConversion::Hash, ne)?;
-    let values = send_with_arguments(env, mask, c"values", &[], ne)?;
+fn push_interrupt_mask(env: *mut c_void, mask: Value) -> RubyResult<Value> {
+    let mask = coerce_value(env, mask, ValueConversion::Hash)?;
+    let values = send_with_arguments(env, mask, c"values", &[])?;
     let count = crate::array_object::ArrayHandle::from_value(values).map(|handle| handle.len()).unwrap_or(0);
-    let symbol = top_level_constant(env, c"Symbol", ne)?;
+    let symbol = top_level_constant(env, c"Symbol")?;
     let mut index = 0;
     while index < count {
         let value = crate::array_object::ArrayHandle::from_value(values).and_then(|handle| handle.get(index)).unwrap_or(Value::NIL);
         index = index.wrapping_add(1);
-        let valid = send_with_arguments(env, value, c"is_a?", &[symbol], ne)?.is_truthy() && timing_of(value, ne)?.is_some();
+        let valid = send_with_arguments(env, value, c"is_a?", &[symbol])?.is_truthy() && timing_of(value)?.is_some();
         if !valid {
-            return integer_error(env, c"ArgumentError", c"unknown mask signature", ne);
+            return integer_error(env, c"ArgumentError", c"unknown mask signature");
         }
     }
-    let hash = top_level_constant(env, c"Hash", ne)?;
-    let copy = send_with_arguments(env, hash, c"[]", &[mask], ne)?;
-    let copy = send_with_arguments(env, copy, c"freeze", &[], ne)?;
+    let hash = top_level_constant(env, c"Hash")?;
+    let copy = send_with_arguments(env, hash, c"[]", &[mask])?;
+    let copy = send_with_arguments(env, copy, c"freeze", &[])?;
     let state = interrupts(unsafe { nat_rust_thread_current() });
     let _locked = Locked::new(state.lock);
     state.masks.push(copy);
@@ -660,7 +657,7 @@ fn push_interrupt_mask(env: *mut c_void, mask: Value, ne: Ne) -> RubyResult<Valu
 }
 
 // Popping a :never frame can make queued exceptions deliverable.
-fn pop_interrupt_mask(env: *mut c_void, ne: Ne) -> RubyResult<Value> {
+fn pop_interrupt_mask(env: *mut c_void) -> RubyResult<Value> {
     let thread = unsafe { nat_rust_thread_current() };
     {
         let state = interrupts(thread);
@@ -670,7 +667,7 @@ fn pop_interrupt_mask(env: *mut c_void, ne: Ne) -> RubyResult<Value> {
         }
         state.masks.length = state.masks.length.wrapping_sub(1);
     }
-    deliver_pending(env, thread, Checkpoint::Blocking, ne)?;
+    deliver_pending(env, thread, Checkpoint::Blocking)?;
     Ok(Value::NIL)
 }
 
@@ -684,17 +681,17 @@ fn monotonic_now() -> Timespec {
 // pass (forever when negative), and returns the whole seconds slept. Queued
 // interrupts are delivered before waiting, under the sleep lock so a raise
 // can't slip in unnoticed, and again after waking.
-pub(crate) fn sleep(env: *mut c_void, timeout: f64, mutex: Value, ne: Ne) -> RubyResult<Value> {
+pub(crate) fn sleep(env: *mut c_void, timeout: f64, mutex: Value) -> RubyResult<Value> {
     let begin = monotonic_now();
     let thread = unsafe { nat_rust_thread_current() };
     interrupts(thread).wakeup = false;
     if !mutex.is_nil() {
-        unlock_mutex(env, mutex, ne)?;
+        unlock_mutex(env, mutex)?;
     }
     {
         let state = interrupts(thread);
         let _locked = Locked::new(state.sleep_lock);
-        deliver_pending(env, thread, Checkpoint::Blocking, ne)?;
+        deliver_pending(env, thread, Checkpoint::Blocking)?;
         if !state.wakeup {
             let _sleeping = Sleeping::start();
             if timeout < 0.0 {
@@ -717,7 +714,7 @@ pub(crate) fn sleep(env: *mut c_void, timeout: f64, mutex: Value, ne: Ne) -> Rub
         }
         state.wakeup = false;
     }
-    deliver_pending(env, thread, Checkpoint::Blocking, ne)?;
+    deliver_pending(env, thread, Checkpoint::Blocking)?;
     let end = monotonic_now();
     let mut elapsed = end.seconds.wrapping_sub(begin.seconds);
     if end.nanoseconds < begin.nanoseconds {
@@ -726,30 +723,30 @@ pub(crate) fn sleep(env: *mut c_void, timeout: f64, mutex: Value, ne: Ne) -> Rub
     Ok(Value::from_fixnum(elapsed))
 }
 
-rust_method!(nat_rust_thread_raise, |env, thread, args, _, _, ne| thread_raise(env, thread, args, ne));
-rust_method!(nat_rust_thread_kill, |env, thread, _, _, _, ne| thread_kill(env, thread, ne));
-rust_method!(nat_rust_thread_wakeup, |env, thread, _, _, _, ne| thread_wakeup(env, thread, ne));
-rust_method!(nat_rust_thread_run, |env, thread, _, _, _, ne| thread_wakeup(env, thread, ne).map(|_| Value::NIL));
-rust_method!(nat_rust_thread_pending_interrupt_p, |env, thread, args, _, _, ne| {
+rust_method!(nat_rust_thread_raise, |env, thread, args, _, _| thread_raise(env, thread, args));
+rust_method!(nat_rust_thread_kill, |env, thread, _, _, _| thread_kill(env, thread));
+rust_method!(nat_rust_thread_wakeup, |env, thread, _, _, _| thread_wakeup(env, thread));
+rust_method!(nat_rust_thread_run, |env, thread, _, _, _| thread_wakeup(env, thread).map(|_| Value::NIL));
+rust_method!(nat_rust_thread_pending_interrupt_p, |env, thread, args, _, _| {
     let class = if args.len() > 0 { Some(args.get(0)) } else { None };
-    pending_interrupt(env, thread, class, ne).map(Value::from_bool)
+    pending_interrupt(env, thread, class).map(Value::from_bool)
 });
-rust_method!(nat_rust_thread_exit, |env, _, _, _, _, ne| thread_kill(env, unsafe { nat_rust_thread_current() }, ne));
-rust_method!(nat_rust_thread_class_kill, |env, _, args, _, _, ne| {
+rust_method!(nat_rust_thread_exit, |env, _, _, _, _| thread_kill(env, unsafe { nat_rust_thread_current() }));
+rust_method!(nat_rust_thread_class_kill, |env, _, args, _, _| {
     let thread = args.get(0);
     if !unsafe { crate::object::is_thread(thread) } {
-        let message = crate::format_start(c"wrong argument type ", ne)?;
-        let class = send_with_arguments(env, thread, c"class", &[], ne)?;
-        send_with_arguments(env, message, c"<<", &[send_with_arguments(env, class, c"inspect", &[], ne)?], ne)?;
-        send_with_arguments(env, message, c"<<", &[crate::format_start(c" (expected VM/thread)", ne)?], ne)?;
-        let error = top_level_constant(env, c"TypeError", ne)?;
-        let exception = send_with_arguments(env, error, c"new", &[message], ne)?;
-        return raise_value(env, exception, ne);
+        let message = crate::format_start(c"wrong argument type ")?;
+        let class = send_with_arguments(env, thread, c"class", &[])?;
+        send_with_arguments(env, message, c"<<", &[send_with_arguments(env, class, c"inspect", &[])?])?;
+        send_with_arguments(env, message, c"<<", &[crate::format_start(c" (expected VM/thread)")?])?;
+        let error = top_level_constant(env, c"TypeError")?;
+        let exception = send_with_arguments(env, error, c"new", &[message])?;
+        return raise_value(env, exception);
     }
-    thread_kill(env, thread, ne)
+    thread_kill(env, thread)
 });
-rust_method!(nat_rust_thread_pass, |env, _, _, _, _, ne| {
-    deliver_pending(env, unsafe { nat_rust_thread_current() }, Checkpoint::NonBlocking, ne)?;
+rust_method!(nat_rust_thread_pass, |env, _, _, _, _| {
+    deliver_pending(env, unsafe { nat_rust_thread_current() }, Checkpoint::NonBlocking)?;
     unsafe { sched_yield() };
     Ok(Value::NIL)
 });
@@ -758,10 +755,10 @@ extern "C" {
     fn sched_yield() -> c_int;
 }
 
-crate::rust_call::rust_call!(nat_rust_thread_push_interrupt_mask, |env, _, args, ne| push_interrupt_mask(env, args.get(0), ne));
-crate::rust_call::rust_call!(nat_rust_thread_pop_interrupt_mask, |env, _, _, ne| pop_interrupt_mask(env, ne));
-crate::rust_call::rust_call!(nat_rust_thread_deliver_blocking_pending, |env, _, _, ne| {
-    deliver_pending(env, unsafe { nat_rust_thread_current() }, Checkpoint::Blocking, ne).map(|_| Value::NIL)
+crate::rust_call::rust_call!(nat_rust_thread_push_interrupt_mask, |env, _, args| push_interrupt_mask(env, args.get(0)));
+crate::rust_call::rust_call!(nat_rust_thread_pop_interrupt_mask, |env, _, _| pop_interrupt_mask(env));
+crate::rust_call::rust_call!(nat_rust_thread_deliver_blocking_pending, |env, _, _| {
+    deliver_pending(env, unsafe { nat_rust_thread_current() }, Checkpoint::Blocking).map(|_| Value::NIL)
 });
 
 /// Delivers the current thread's pending interrupts for native checkpoints.
@@ -771,9 +768,9 @@ crate::rust_call::rust_call!(nat_rust_thread_deliver_blocking_pending, |env, _, 
 /// The environment is live and both outcome slots are writable.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_thread_deliver_pending(
-    env: *mut c_void, checkpoint: Checkpoint, ne: Ne, payload: *mut u64,
+    env: *mut c_void, checkpoint: Checkpoint, payload: *mut u64,
 ) -> Status {
-    let outcome = deliver_pending(env, unsafe { nat_rust_thread_current() }, checkpoint, ne).map(|_| Value::NIL);
+    let outcome = deliver_pending(env, unsafe { nat_rust_thread_current() }, checkpoint).map(|_| Value::NIL);
     unsafe { crate::write_value_outcome(outcome, payload) }
 }
 
@@ -785,9 +782,9 @@ pub(crate) unsafe extern "C" fn nat_rust_thread_deliver_pending(
 /// writable.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_thread_sleep(
-    env: *mut c_void, timeout: f64, mutex: Value, ne: Ne, payload: *mut u64,
+    env: *mut c_void, timeout: f64, mutex: Value, payload: *mut u64,
 ) -> Status {
-    unsafe { crate::write_value_outcome(sleep(env, timeout, mutex, ne), payload) }
+    unsafe { crate::write_value_outcome(sleep(env, timeout, mutex), payload) }
 }
 
 // A Thread::Mutex is an object header, this state, and the pthread mutex
@@ -814,11 +811,11 @@ const THREAD_MUTEX: c_int = 37;
 ///
 /// `klass` must be a live class and the outcome slots writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_construct_mutex(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_rust_construct_mutex(klass: Value, payload: *mut u64) -> Status {
     extern "C" {
         fn pthread_mutex_init(mutex: *mut c_void, attributes: *const c_void) -> c_int;
     }
-    let outcome = crate::object::allocate_object(klass.to_bits() as *mut c_void, THREAD_MUTEX, MUTEX_SIZE, native_exception).map(|cell| {
+    let outcome = crate::object::allocate_object(klass.to_bits() as *mut c_void, THREAD_MUTEX, MUTEX_SIZE).map(|cell| {
         let mutex = Value::from_bits(cell as u64);
         let lock = cell.cast::<u8>().wrapping_add(MUTEX_LOCK_OFFSET).cast::<c_void>();
         unsafe { pthread_mutex_init(lock, core::ptr::null()) };
@@ -828,13 +825,13 @@ unsafe extern "C" fn nat_rust_construct_mutex(klass: Value, native_exception: *m
     unsafe { crate::write_value_outcome(outcome, payload) }
 }
 
-pub(crate) unsafe fn trace_mutex_payload(object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn trace_mutex_payload(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
     let state = mutex_state(Value::from_bits(object as u64));
-    let status = unsafe { crate::nat_rust_visit_value(visitor, state.thread, native_exception, payload) };
+    let status = unsafe { crate::nat_rust_visit_value(visitor, state.thread, payload) };
     if !matches!(status, Status::Ok) {
         return status;
     }
-    unsafe { crate::nat_rust_visit_value(visitor, state.fiber, native_exception, payload) }
+    unsafe { crate::nat_rust_visit_value(visitor, state.fiber, payload) }
 }
 
 /// Releases a mutex held by a dying thread without the owner checks.
@@ -912,32 +909,32 @@ fn pause() {
 // Mutex#lock is a blocking primitive, so waiting delivers :on_blocking
 // interrupts too. Reacquiring after Mutex#sleep is uninterruptible, since an
 // exception may already be unwinding.
-fn lock_mutex(env: *mut c_void, mutex: Value, interruptible: bool, ne: Ne) -> RubyResult<Value> {
+fn lock_mutex(env: *mut c_void, mutex: Value, interruptible: bool) -> RubyResult<Value> {
     if try_lock(mutex) {
         return Ok(mutex);
     }
     let current = unsafe { nat_rust_thread_current() };
     if mutex_state(mutex).thread.to_bits() == current.to_bits() {
-        return integer_error(env, c"ThreadError", c"deadlock; recursive locking", ne);
+        return integer_error(env, c"ThreadError", c"deadlock; recursive locking");
     }
     let _sleeping = Sleeping::start();
     while !try_lock(mutex) {
         if interruptible {
-            deliver_pending(env, current, Checkpoint::Blocking, ne)?;
+            deliver_pending(env, current, Checkpoint::Blocking)?;
         }
         pause();
     }
     Ok(mutex)
 }
 
-fn unlock_mutex(env: *mut c_void, mutex: Value, ne: Ne) -> RubyResult<Value> {
+fn unlock_mutex(env: *mut c_void, mutex: Value) -> RubyResult<Value> {
     let owner = mutex_state(mutex).thread;
     let owner_dead = owner.to_bits() != 0 && !owner.is_nil() && is_dead(owner);
     if !is_locked(mutex) || owner_dead {
-        return integer_error(env, c"ThreadError", c"Attempt to unlock a mutex which is not locked", ne);
+        return integer_error(env, c"ThreadError", c"Attempt to unlock a mutex which is not locked");
     }
     if owner.to_bits() != 0 && !owner.is_nil() && owner.to_bits() != unsafe { nat_rust_thread_current() }.to_bits() {
-        return integer_error(env, c"ThreadError", c"Attempt to unlock a mutex which is locked by another thread/fiber", ne);
+        return integer_error(env, c"ThreadError", c"Attempt to unlock a mutex which is locked by another thread/fiber");
     }
     release(mutex);
     Ok(mutex)
@@ -960,35 +957,35 @@ impl Drop for Reacquire {
     }
 }
 
-fn mutex_sleep(env: *mut c_void, mutex: Value, timeout: Option<Value>, ne: Ne) -> RubyResult<Value> {
+fn mutex_sleep(env: *mut c_void, mutex: Value, timeout: Option<Value>) -> RubyResult<Value> {
     let thread = unsafe { nat_rust_thread_current() };
     let Some(timeout) = timeout.filter(|timeout| !timeout.is_nil()) else {
         let reacquire = Reacquire(mutex);
-        sleep(env, -1.0, mutex, ne)?;
+        sleep(env, -1.0, mutex)?;
         drop(reacquire);
-        deliver_pending(env, thread, Checkpoint::Blocking, ne)?;
+        deliver_pending(env, thread, Checkpoint::Blocking)?;
         return Ok(mutex);
     };
-    let numeric = top_level_constant(env, c"Numeric", ne)?;
-    if send_with_arguments(env, timeout, c"is_a?", &[numeric], ne)?.is_truthy()
-        && send_with_arguments(env, timeout, c"negative?", &[], ne)?.is_truthy()
+    let numeric = top_level_constant(env, c"Numeric")?;
+    if send_with_arguments(env, timeout, c"is_a?", &[numeric])?.is_truthy()
+        && send_with_arguments(env, timeout, c"negative?", &[])?.is_truthy()
     {
-        return integer_error(env, c"ArgumentError", c"time interval must not be negative", ne);
+        return integer_error(env, c"ArgumentError", c"time interval must not be negative");
     }
-    let whole = coerce_value(env, timeout, ValueConversion::Integer, ne)?.as_fixnum().unwrap_or(i64::MAX);
+    let whole = coerce_value(env, timeout, ValueConversion::Integer)?.as_fixnum().unwrap_or(i64::MAX);
     if whole < 0 {
-        return integer_error(env, c"ArgumentError", c"timeout must be positive", ne);
+        return integer_error(env, c"ArgumentError", c"timeout must be positive");
     }
-    let float = top_level_constant(env, c"Float", ne)?;
-    let seconds = if send_with_arguments(env, timeout, c"is_a?", &[float], ne)?.is_truthy() {
-        crate::numeric_double(env, timeout, ne)?
+    let float = top_level_constant(env, c"Float")?;
+    let seconds = if send_with_arguments(env, timeout, c"is_a?", &[float])?.is_truthy() {
+        crate::numeric_double(env, timeout)?
     } else {
         whole as f64
     };
     let reacquire = Reacquire(mutex);
-    sleep(env, seconds, mutex, ne)?;
+    sleep(env, seconds, mutex)?;
     drop(reacquire);
-    deliver_pending(env, thread, Checkpoint::Blocking, ne)?;
+    deliver_pending(env, thread, Checkpoint::Blocking)?;
     Ok(Value::from_fixnum(whole))
 }
 
@@ -996,38 +993,37 @@ fn mutex_sleep(env: *mut c_void, mutex: Value, timeout: Option<Value>, ne: Ne) -
 struct Unlock {
     env: *mut c_void,
     mutex: Value,
-    ne: Ne,
-}
+    }
 
 impl Drop for Unlock {
     fn drop(&mut self) {
         if is_owned(self.mutex) {
-            let _ = unlock_mutex(self.env, self.mutex, self.ne);
+            let _ = unlock_mutex(self.env, self.mutex);
         }
     }
 }
 
-fn synchronize(env: *mut c_void, mutex: Value, block: *mut c_void, ne: Ne) -> RubyResult<Value> {
+fn synchronize(env: *mut c_void, mutex: Value, block: *mut c_void) -> RubyResult<Value> {
     if block.is_null() {
-        return integer_error(env, c"ThreadError", c"must be called with a block", ne);
+        return integer_error(env, c"ThreadError", c"must be called with a block");
     }
-    lock_mutex(env, mutex, true, ne)?;
-    let _unlock = Unlock { env, mutex, ne };
+    lock_mutex(env, mutex, true)?;
+    let _unlock = Unlock { env, mutex };
     // A Thread#raise that landed outside any blocking call surfaces here.
-    deliver_pending(env, unsafe { nat_rust_thread_current() }, Checkpoint::NonBlocking, ne)?;
-    let mut block = unsafe { crate::Block::new(env, block, ne) };
+    deliver_pending(env, unsafe { nat_rust_thread_current() }, Checkpoint::NonBlocking)?;
+    let mut block = unsafe { crate::Block::new(env, block) };
     block.run(&[])
 }
 
-rust_method!(nat_rust_mutex_lock, |env, mutex, _, _, _, ne| lock_mutex(env, mutex, true, ne));
-rust_method!(nat_rust_mutex_locked_p, |_, mutex, _, _, _, _| Ok(Value::from_bool(is_locked(mutex))));
-rust_method!(nat_rust_mutex_owned_p, |_, mutex, _, _, _, _| Ok(Value::from_bool(is_owned(mutex))));
-rust_method!(nat_rust_mutex_sleep, |env, mutex, args, _, _, ne| {
-    mutex_sleep(env, mutex, if args.len() > 0 { Some(args.get(0)) } else { None }, ne)
+rust_method!(nat_rust_mutex_lock, |env, mutex, _, _, _| lock_mutex(env, mutex, true));
+rust_method!(nat_rust_mutex_locked_p, |_, mutex, _, _, _| Ok(Value::from_bool(is_locked(mutex))));
+rust_method!(nat_rust_mutex_owned_p, |_, mutex, _, _, _| Ok(Value::from_bool(is_owned(mutex))));
+rust_method!(nat_rust_mutex_sleep, |env, mutex, args, _, _| {
+    mutex_sleep(env, mutex, if args.len() > 0 { Some(args.get(0)) } else { None })
 });
-rust_method!(nat_rust_mutex_synchronize, |env, mutex, _, _, block, ne| synchronize(env, mutex, block, ne));
-rust_method!(nat_rust_mutex_try_lock, |_, mutex, _, _, _, _| Ok(Value::from_bool(try_lock(mutex))));
-rust_method!(nat_rust_mutex_unlock_method, |env, mutex, _, _, _, ne| unlock_mutex(env, mutex, ne));
+rust_method!(nat_rust_mutex_synchronize, |env, mutex, _, _, block| synchronize(env, mutex, block));
+rust_method!(nat_rust_mutex_try_lock, |_, mutex, _, _, _| Ok(Value::from_bool(try_lock(mutex))));
+rust_method!(nat_rust_mutex_unlock_method, |env, mutex, _, _, _| unlock_mutex(env, mutex));
 
 // Thread.abort_on_exception and Thread.report_on_exception, the defaults for
 // new threads.
@@ -1051,48 +1047,48 @@ pub(crate) unsafe extern "C" fn nat_rust_thread_default_report_on_exception() ->
     unsafe { DEFAULT_REPORT_ON_EXCEPTION }
 }
 
-fn thread_join(env: *mut c_void, thread: Value, ne: Ne) -> RubyResult<Value> {
+fn thread_join(env: *mut c_void, thread: Value) -> RubyResult<Value> {
     if thread.to_bits() == unsafe { nat_rust_thread_current() }.to_bits() {
-        return integer_error(env, c"ThreadError", c"Target thread must not be current thread", ne);
+        return integer_error(env, c"ThreadError", c"Target thread must not be current thread");
     }
     if unsafe { nat_rust_thread_is_main(thread) } {
-        return integer_error(env, c"ThreadError", c"Target thread must not be main thread", ne);
+        return integer_error(env, c"ThreadError", c"Target thread must not be main thread");
     }
     unsafe { nat_rust_thread_join_native(thread) };
     let terminal = unsafe { crate::thread_object::thread_terminal_exception(thread) };
     if !terminal.is_nil() {
-        return raise_value(env, terminal, ne);
+        return raise_value(env, terminal);
     }
     Ok(thread)
 }
 
-rust_method!(nat_rust_thread_global_abort_on_exception_method, |_, _, _, _, _, _| {
+rust_method!(nat_rust_thread_global_abort_on_exception_method, |_, _, _, _, _| {
     Ok(Value::from_bool(unsafe { GLOBAL_ABORT_ON_EXCEPTION }))
 });
-rust_method!(nat_rust_thread_set_global_abort_on_exception, |_, _, args, _, _, _| {
+rust_method!(nat_rust_thread_set_global_abort_on_exception, |_, _, args, _, _| {
     unsafe { GLOBAL_ABORT_ON_EXCEPTION = args.get(0).is_truthy() };
     Ok(args.get(0))
 });
-rust_method!(nat_rust_thread_default_report_on_exception_method, |_, _, _, _, _, _| {
+rust_method!(nat_rust_thread_default_report_on_exception_method, |_, _, _, _, _| {
     Ok(Value::from_bool(unsafe { DEFAULT_REPORT_ON_EXCEPTION }))
 });
-rust_method!(nat_rust_thread_set_default_report_on_exception, |_, _, args, _, _, _| {
+rust_method!(nat_rust_thread_set_default_report_on_exception, |_, _, args, _, _| {
     unsafe { DEFAULT_REPORT_ON_EXCEPTION = args.get(0).is_truthy() };
     Ok(args.get(0))
 });
-rust_method!(nat_rust_thread_current_method, |_, _, _, _, _, _| Ok(unsafe { nat_rust_thread_current() }));
-rust_method!(nat_rust_thread_main_method, |_, _, _, _, _, _| Ok(unsafe { nat_rust_thread_main() }));
-rust_method!(nat_rust_thread_stop, |env, _, _, _, _, ne| sleep(env, -1.0, Value::NIL, ne).map(|_| Value::NIL));
-rust_method!(nat_rust_thread_join, |env, thread, _, _, _, ne| thread_join(env, thread, ne));
-rust_method!(nat_rust_thread_value_method, |env, thread, _, _, _, ne| {
-    thread_join(env, thread, ne)?;
+rust_method!(nat_rust_thread_current_method, |_, _, _, _, _| Ok(unsafe { nat_rust_thread_current() }));
+rust_method!(nat_rust_thread_main_method, |_, _, _, _, _| Ok(unsafe { nat_rust_thread_main() }));
+rust_method!(nat_rust_thread_stop, |env, _, _, _, _| sleep(env, -1.0, Value::NIL).map(|_| Value::NIL));
+rust_method!(nat_rust_thread_join, |env, thread, _, _, _| thread_join(env, thread));
+rust_method!(nat_rust_thread_value_method, |env, thread, _, _, _| {
+    thread_join(env, thread)?;
     Ok(unsafe { nat_rust_thread_value(thread) })
 });
 
-crate::rust_method::rust_method!(nat_rust_thread_list, |_, _, _, _, _, ne| {
+crate::rust_method::rust_method!(nat_rust_thread_list, |_, _, _, _, _| {
     let _lock = crate::gc::GcLock::new();
     let count = unsafe { nat_rust_thread_list_size() };
-    let (handle, result) = crate::array_object::ArrayHandle::create(count, ne)?;
+    let (handle, result) = crate::array_object::ArrayHandle::create(count)?;
     let mut index = 0;
     while index < count {
         let thread = unsafe { nat_rust_thread_list_at(index) };
@@ -1241,7 +1237,7 @@ extern "C" {
 ///
 /// `env` is a live frame and the outcome slots are writable.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_setup_wake_pipe(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe extern "C" fn nat_rust_setup_wake_pipe(env: *mut c_void, payload: *mut u64) -> Status {
     const F_SETFD: core::ffi::c_int = 2;
     const F_SETFL: core::ffi::c_int = 4;
     const FD_CLOEXEC: core::ffi::c_int = 1;
@@ -1256,7 +1252,7 @@ pub(crate) unsafe extern "C" fn nat_rust_setup_wake_pipe(env: *mut c_void, nativ
                 && fcntl(write_end, F_SETFD, FD_CLOEXEC) != -1
         };
     if !configured {
-        return unsafe { crate::write_outcome(crate::ext::raise_errno::<u64>(env, native_exception), payload) };
+        return unsafe { crate::write_outcome(crate::ext::raise_errno::<u64>(env), payload) };
     }
     WAKE_PIPE_READ.swap(read_end, core::sync::atomic::Ordering::SeqCst);
     WAKE_PIPE_WRITE.swap(write_end, core::sync::atomic::Ordering::SeqCst);
@@ -1335,7 +1331,7 @@ unsafe fn nat_rust_thread_storage(thread: Value, create: bool) -> *mut c_void {
     let slot = fiber.cast::<u8>().wrapping_add(FIBER_THREAD_STORAGE_OFFSET).cast::<*mut c_void>();
     if create && unsafe { slot.read() }.is_null() {
         let _lock = crate::gc::GcLock::new();
-        if let Ok(hash) = crate::hash_object::create_hash(core::ptr::null_mut()) {
+        if let Ok(hash) = crate::hash_object::create_hash() {
             unsafe { slot.write(hash.to_bits() as *mut c_void) };
         }
     }
@@ -1369,7 +1365,7 @@ unsafe fn nat_rust_exception_set_cause(exception: Value, cause: Value) {
 }
 
 extern "C" {
-    fn nat_rust_thread_group_add_default(env: *mut c_void, thread: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_thread_group_add_default(env: *mut c_void, thread: Value, payload: *mut u64) -> Status;
     fn pthread_create(
         thread: *mut usize, attributes: *const c_void, entry: unsafe extern "C" fn(*mut c_void) -> *mut c_void, argument: *mut c_void,
     ) -> c_int;
@@ -1396,7 +1392,7 @@ fn remove_from_list(thread: Value) {
 
 // Reports an exception that ended the thread and parks it for Thread#join
 // and Thread#value. With abort_on_exception, the main thread re-raises it.
-unsafe fn finish_with_exception(env: *mut c_void, thread: Value, exception: u64, ne: *mut c_void) {
+unsafe fn finish_with_exception(env: *mut c_void, thread: Value, exception: u64) {
     let exception = Value::from_bits(exception);
     if unsafe { nat_rust_thread_is_kill_exception(exception) } {
         // Thread#kill unwound the thread. An exception that was pending
@@ -1407,14 +1403,14 @@ unsafe fn finish_with_exception(env: *mut c_void, thread: Value, exception: u64,
             unsafe { nat_rust_thread_set_terminal_exception(thread, Value::NIL) };
         } else {
             unsafe { nat_rust_thread_set_terminal_exception(thread, cause) };
-            let _ = crate::top_level::handle_top_level_exception(env, cause, false, ne);
+            let _ = crate::top_level::handle_top_level_exception(env, cause, false);
         }
         return;
     }
     unsafe { nat_rust_thread_set_terminal_exception(thread, exception) };
-    let _ = crate::top_level::handle_top_level_exception(env, exception, false, ne);
+    let _ = crate::top_level::handle_top_level_exception(env, exception, false);
     if attributes(thread).abort_on_exception || unsafe { nat_rust_thread_global_abort_on_exception() } {
-        let _ = crate::send_with_arguments(env, unsafe { nat_rust_thread_main() }, c"raise", &[exception], ne);
+        let _ = crate::send_with_arguments(env, unsafe { nat_rust_thread_main() }, c"raise", &[exception]);
     }
 }
 
@@ -1425,21 +1421,18 @@ unsafe extern "C" fn thread_entry(argument: *mut c_void) -> *mut c_void {
     unsafe { attach_native(thread) };
     let mut env = crate::env::StackEnv::detached();
     let env = core::ptr::addr_of_mut!(env).cast::<c_void>();
-    // A zeroed std::exception_ptr is empty.
-    let mut native_exception: u64 = 0;
-    let ne = core::ptr::addr_of_mut!(native_exception).cast::<c_void>();
 
     // Active means the thread can handle anything its block throws.
     let data = unsafe { &mut *thread_data(thread) };
     data.status.swap(STATUS_ACTIVE, core::sync::atomic::Ordering::SeqCst);
 
     let outcome = (|| {
-        let frame = crate::fiber_object::push_storage(&data.args, ne)?;
+        let frame = crate::fiber_object::push_storage(&data.args)?;
         let mut args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), false);
         let mut payload = 0;
         let status = unsafe {
             crate::block::nat_rust_run_block_checked(
-                data.block, env, core::ptr::addr_of_mut!(args).cast(), core::ptr::null_mut(), Value::NIL, false, ne, &mut payload,
+                data.block, env, core::ptr::addr_of_mut!(args).cast(), core::ptr::null_mut(), Value::NIL, false, &mut payload,
             )
         };
         crate::read_value_outcome(status, payload)
@@ -1456,8 +1449,8 @@ unsafe extern "C" fn thread_entry(argument: *mut c_void) -> *mut c_void {
             data.has_value = true;
         }
         Err(exit) => {
-            let exception = crate::fiber_object::root_exit_exception(env, exit, ne);
-            unsafe { finish_with_exception(env, thread, exception, ne) };
+            let exception = crate::fiber_object::root_exit_exception(env, exit);
+            unsafe { finish_with_exception(env, thread, exception) };
         }
     }
 
@@ -1474,20 +1467,20 @@ unsafe extern "C" fn thread_entry(argument: *mut c_void) -> *mut c_void {
     core::ptr::null_mut()
 }
 
-fn thread_error<T>(env: *mut c_void, message: &[u8], ne: *mut c_void) -> RubyResult<T> {
-    crate::errors::raise(env, c"ThreadError", &[crate::errors::Part::Text(message)], ne)
+fn thread_error<T>(env: *mut c_void, message: &[u8]) -> RubyResult<T> {
+    crate::errors::raise(env, c"ThreadError", &[crate::errors::Part::Text(message)])
 }
 
-fn initialize(env: *mut c_void, thread: Value, args: crate::rust_method::MethodArgs, block: *mut c_void, ne: *mut c_void) -> RubyResult<Value> {
+fn initialize(env: *mut c_void, thread: Value, args: crate::rust_method::MethodArgs, block: *mut c_void) -> RubyResult<Value> {
     let data = unsafe { &mut *thread_data(thread) };
     if unsafe { nat_rust_thread_is_main(thread) } || !data.block.is_null() {
-        return thread_error(env, b"already initialized", ne);
+        return thread_error(env, b"already initialized");
     }
     if block.is_null() {
-        return thread_error(env, b"must be called with a block", ne);
+        return thread_error(env, b"must be called with a block");
     }
     let mut payload = 0;
-    crate::read_outcome(unsafe { nat_rust_thread_group_add_default(env, thread, ne, &mut payload) }, payload)?;
+    crate::read_outcome(unsafe { nat_rust_thread_group_add_default(env, thread, &mut payload) }, payload)?;
     add_to_list(thread);
 
     // From here on, allocating a collected object would deadlock: the
@@ -1510,13 +1503,13 @@ fn initialize(env: *mut c_void, thread: Value, args: crate::rust_method::MethodA
 
     let error = unsafe { pthread_create(&mut data.native_thread_handle, core::ptr::null(), thread_entry, thread.to_bits() as *mut c_void) };
     if error != 0 {
-        return crate::errors::raise_errno_code(env, error, ne);
+        return crate::errors::raise_errno_code(env, error);
     }
     data.thread_started = true;
     Ok(thread)
 }
 
-rust_method!(nat_rust_thread_initialize, |env, thread, args, _, block, ne| initialize(env, thread, args, block, ne));
+rust_method!(nat_rust_thread_initialize, |env, thread, args, _, block| initialize(env, thread, args, block));
 
 pub(crate) fn current_thread_value() -> Value {
     unsafe { nat_rust_thread_current() }
@@ -1566,12 +1559,12 @@ fn write_atomic(value: &core::sync::atomic::AtomicU32, new: u32) {
 }
 
 /// A new, unstarted Thread of class `klass`.
-pub(crate) fn create_thread(klass: *mut c_void, ne: *mut c_void) -> RubyResult<Value> {
+pub(crate) fn create_thread(klass: *mut c_void) -> RubyResult<Value> {
     let platform = unsafe { nat_thread_platform_create() };
     if platform.is_null() {
-        return crate::errors::raise(core::ptr::null_mut(), c"NoMemoryError", &[crate::errors::Part::Text(b"failed to allocate memory")], ne);
+        return crate::errors::raise(core::ptr::null_mut(), c"NoMemoryError", &[crate::errors::Part::Text(b"failed to allocate memory")]);
     }
-    let cell = match crate::object::allocate_object(klass, crate::object::THREAD, THREAD_SIZE, ne) {
+    let cell = match crate::object::allocate_object(klass, crate::object::THREAD, THREAD_SIZE) {
         Ok(cell) => cell,
         Err(exit) => {
             unsafe { nat_thread_platform_destroy(platform) };
@@ -1630,8 +1623,8 @@ pub(crate) fn create_thread(klass: *mut c_void, ne: *mut c_void) -> RubyResult<V
 ///
 /// `klass` is a live class and the outcome slots writable.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_construct_thread(klass: Value, ne: *mut c_void, payload: *mut u64) -> Status {
-    unsafe { crate::write_value_outcome(create_thread(klass.to_bits() as *mut c_void, ne), payload) }
+pub(crate) unsafe extern "C" fn nat_rust_construct_thread(klass: Value, payload: *mut u64) -> Status {
+    unsafe { crate::write_value_outcome(create_thread(klass.to_bits() as *mut c_void), payload) }
 }
 
 #[no_mangle]
@@ -1661,10 +1654,10 @@ pub(crate) extern "C" fn nat_rust_thread_start_of_stack() -> *mut c_void {
 /// # Safety
 ///
 /// `thread` is a live Thread and `visitor` comes from the collector.
-pub(crate) unsafe fn trace_thread(thread: Value, visitor: *mut c_void, ne: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn trace_thread(thread: Value, visitor: *mut c_void, payload: *mut u64) -> Status {
     let data = unsafe { &*thread_data(thread) };
-    let mark = |value: Value| unsafe { crate::nat_rust_visit_value(visitor, value, ne, payload) };
-    let mark_cell = |cell: *mut c_void| unsafe { crate::nat_rust_visit_cell(visitor, cell, ne, payload) };
+    let mark = |value: Value| unsafe { crate::nat_rust_visit_value(visitor, value, payload) };
+    let mark_cell = |cell: *mut c_void| unsafe { crate::nat_rust_visit_cell(visitor, cell, payload) };
     let mark_storage = |storage: &crate::array_storage::ArrayStorage| {
         let mut index = 0;
         while let Some(value) = storage.get(index) {
@@ -1819,8 +1812,7 @@ pub(crate) unsafe extern "C" fn nat_rust_prepare_main_thread() {
     unsafe { core::ptr::addr_of_mut!(PROCESS_ID).write(getpid()) };
     let object = unsafe { (*crate::global_env::global_env_data()).classes[9] };
     let klass = unsafe { crate::constant::own_constant_value(object, c"Thread") };
-    let mut native_exception = 0u64;
-    let Ok(thread) = create_thread(klass, core::ptr::addr_of_mut!(native_exception).cast()) else {
+    let Ok(thread) = create_thread(klass) else {
         unsafe { crate::errors::write_stderr(b"[FATAL] could not create the main thread\n") };
         unsafe { abort() };
     };
@@ -1834,14 +1826,14 @@ pub(crate) unsafe extern "C" fn nat_rust_prepare_main_thread() {
 
 /// Finishes the main thread once the runtime is up: its thread group, stack
 /// bounds, registry entry, the wake pipe, and the signal handlers.
-pub(crate) fn start_main_thread(env: *mut c_void, ne: *mut c_void) -> RubyResult<()> {
+pub(crate) fn start_main_thread(env: *mut c_void) -> RubyResult<()> {
     let thread = unsafe { nat_rust_thread_main() };
     let mut payload = 0;
-    crate::read_outcome(unsafe { nat_rust_thread_group_add_default(env, thread, ne, &mut payload) }, payload)?;
+    crate::read_outcome(unsafe { nat_rust_thread_group_add_default(env, thread, &mut payload) }, payload)?;
     set_stack_bounds(thread);
     build_main_fiber(thread);
     add_to_list(thread);
-    crate::read_outcome(unsafe { nat_rust_setup_wake_pipe(env, ne, &mut payload) }, payload)?;
+    crate::read_outcome(unsafe { nat_rust_setup_wake_pipe(env, &mut payload) }, payload)?;
     unsafe { nat_install_signal_handlers() };
     Ok(())
 }
@@ -1918,7 +1910,7 @@ static mut KILL_CLASS: *mut c_void = core::ptr::null_mut();
 
 // The class of the exception Thread#kill unwinds a thread with: a hidden
 // BasicObject subclass that ordinary `rescue` clauses can't catch.
-fn thread_kill_class(ne: *mut c_void) -> RubyResult<*mut c_void> {
+fn thread_kill_class() -> RubyResult<*mut c_void> {
     let existing = unsafe { core::ptr::addr_of!(KILL_CLASS).read() };
     if !existing.is_null() {
         return Ok(existing);
@@ -1926,16 +1918,14 @@ fn thread_kill_class(ne: *mut c_void) -> RubyResult<*mut c_void> {
     let _lock = crate::gc::GcLock::new();
     let basic_object = Value::from_bits(unsafe { (*crate::global_env::global_env_data()).classes[1] } as u64);
     let metaclass = unsafe { crate::object::nat_rust_value_class(basic_object) };
-    let class = crate::class_object::create_class(metaclass, ne)?;
-    crate::class_object::initialize_named_subclass(class, basic_object, c"ThreadKillError", ne)?;
+    let class = crate::class_object::create_class(metaclass)?;
+    crate::class_object::initialize_named_subclass(class, basic_object, c"ThreadKillError")?;
     unsafe { core::ptr::addr_of_mut!(KILL_CLASS).write(class.to_bits() as *mut c_void) };
     Ok(class.to_bits() as *mut c_void)
 }
 
 unsafe fn nat_rust_thread_kill_exception(_env: *mut c_void) -> Value {
-    let mut native_exception = 0u64;
-    let ne = core::ptr::addr_of_mut!(native_exception).cast();
-    thread_kill_class(ne).and_then(|class| crate::exception_object::allocate_exception(class, Value::NIL, ne)).unwrap_or(Value::NIL)
+    thread_kill_class().and_then(|class| crate::exception_object::allocate_exception(class, Value::NIL)).unwrap_or(Value::NIL)
 }
 
 unsafe fn nat_rust_thread_is_kill_exception(exception: Value) -> bool {
@@ -1944,15 +1934,15 @@ unsafe fn nat_rust_thread_is_kill_exception(exception: Value) -> bool {
 }
 
 // Kills every other thread and waits for them to finish, at exit.
-fn terminate_all(env: *mut c_void, ne: *mut c_void) {
+fn terminate_all(env: *mut c_void) {
     // A forked child keeps the parent's registry, but those native threads
     // don't exist here, so waiting for them would hang.
     if unsafe { getpid() } != unsafe { core::ptr::addr_of!(PROCESS_ID).read() } {
         return;
     }
-    let Ok((observed, _observed_array)) = crate::array_object::ArrayHandle::create(0, ne) else { return };
+    let Ok((observed, _observed_array)) = crate::array_object::ArrayHandle::create(0) else { return };
     loop {
-        let Ok((pending, _pending_array)) = crate::array_object::ArrayHandle::create(0, ne) else { return };
+        let Ok((pending, _pending_array)) = crate::array_object::ArrayHandle::create(0) else { return };
         {
             let _lock = crate::gc::GcLock::new();
             each_other_thread(|thread| {
@@ -1975,7 +1965,7 @@ fn terminate_all(env: *mut c_void, ne: *mut c_void) {
         while let Some(thread) = pending.get(index) {
             let status = read_atomic(unsafe { &(*thread_data(thread)).status });
             if status != STATUS_DEAD && status != STATUS_ABORTING {
-                let _ = crate::send_with_arguments(env, thread, c"kill", &[], ne);
+                let _ = crate::send_with_arguments(env, thread, c"kill", &[]);
             }
             index = index.wrapping_add(1);
         }
@@ -1998,9 +1988,8 @@ pub(crate) extern "C" fn nat_rust_clean_up_and_exit(status: c_int) -> ! {
         fn exit(status: c_int) -> !;
     }
     if unsafe { nat_rust_thread_current() }.to_bits() == nat_rust_thread_main_pointer() as u64 {
-        let mut native_exception = 0u64;
         let env = unsafe { (*crate::global_env::global_env_data()).main_env };
-        terminate_all(env, core::ptr::addr_of_mut!(native_exception).cast());
+        terminate_all(env);
         if crate::gc::nat_rust_heap_release_at_exit() {
             crate::native_profiler::nat_rust_profiler_free();
         }

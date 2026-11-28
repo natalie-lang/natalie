@@ -31,8 +31,8 @@ pub(crate) fn complex_parts(value: Value) -> Option<(Value, Value)> {
 }
 
 /// A new frozen Complex of the given class.
-pub(crate) fn new_complex(klass: *mut c_void, real: Value, imaginary: Value, native_exception: *mut c_void) -> RubyResult<Value> {
-    let cell = crate::object::allocate_object(klass, crate::object::COMPLEX, COMPLEX_SIZE, native_exception)?;
+pub(crate) fn new_complex(klass: *mut c_void, real: Value, imaginary: Value) -> RubyResult<Value> {
+    let cell = crate::object::allocate_object(klass, crate::object::COMPLEX, COMPLEX_SIZE)?;
     unsafe {
         complex_data(cell.cast()).write(ComplexData { real, imaginary });
         crate::object::nat_rust_freeze_object_data(crate::object::object_header(cell.cast()));
@@ -41,9 +41,9 @@ pub(crate) fn new_complex(klass: *mut c_void, real: Value, imaginary: Value, nat
 }
 
 /// A new Complex of the Complex class.
-pub(crate) fn box_complex(real: Value, imaginary: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+pub(crate) fn box_complex(real: Value, imaginary: Value) -> RubyResult<Value> {
     let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Complex) };
-    new_complex(klass, real, imaginary, native_exception)
+    new_complex(klass, real, imaginary)
 }
 
 /// Complex.allocate.
@@ -52,8 +52,8 @@ pub(crate) fn box_complex(real: Value, imaginary: Value, native_exception: *mut 
 ///
 /// `klass` must be a live class and the outcome slots writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_construct_complex(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
-    let outcome = new_complex(klass.to_bits() as *mut c_void, Value::NIL, Value::NIL, native_exception);
+unsafe extern "C" fn nat_rust_construct_complex(klass: Value, payload: *mut u64) -> Status {
+    let outcome = new_complex(klass.to_bits() as *mut c_void, Value::NIL, Value::NIL);
     unsafe { crate::write_value_outcome(outcome, payload) }
 }
 
@@ -63,10 +63,10 @@ unsafe extern "C" fn nat_rust_construct_complex(klass: Value, native_exception: 
 ///
 /// `source` must be a live Complex and the outcome slots writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_copy_complex_object(_: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_rust_copy_complex_object(_: *mut c_void, source: Value, payload: *mut u64) -> Status {
     let outcome = (|| {
         let source_cell = source.to_bits() as *const c_void;
-        let cell = crate::object::allocate_object(core::ptr::null_mut(), crate::object::COMPLEX, COMPLEX_SIZE, native_exception)?;
+        let cell = crate::object::allocate_object(core::ptr::null_mut(), crate::object::COMPLEX, COMPLEX_SIZE)?;
         unsafe {
             crate::object::nat_rust_copy_object_data(crate::object::object_header(cell.cast()), crate::object::object_header(source_cell));
             complex_data(cell.cast()).write(*complex_data(source_cell));
@@ -80,7 +80,7 @@ unsafe extern "C" fn nat_rust_copy_complex_object(_: *mut c_void, source: Value,
 /// The Complex for an imaginary literal such as `2i`.
 #[no_mangle]
 extern "C" fn nat_llvm_complex(imaginary: Value) -> Value {
-    match box_complex(Value::from_fixnum(0), imaginary, core::ptr::null_mut()) {
+    match box_complex(Value::from_fixnum(0), imaginary) {
         Ok(value) => value,
         Err(_) => unsafe { abort() },
     }
@@ -91,19 +91,19 @@ extern "C" fn nat_llvm_complex(imaginary: Value) -> Value {
 /// # Safety
 /// The object and visitor must be live, and the outcome slots must be writable.
 pub(crate) unsafe fn trace_payload(
-    object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+    object: *const c_void, visitor: *mut c_void, payload: *mut u64,
 ) -> Status {
     let data = unsafe { &*complex_data(object) };
-    let status = unsafe { nat_rust_visit_value(visitor, data.real, native_exception, payload) };
+    let status = unsafe { nat_rust_visit_value(visitor, data.real, payload) };
     if !matches!(status, Status::Ok) {
         return status;
     }
-    unsafe { nat_rust_visit_value(visitor, data.imaginary, native_exception, payload) }
+    unsafe { nat_rust_visit_value(visitor, data.imaginary, payload) }
 }
 
-crate::rust_method::rust_method!(nat_rust_complex_real, |_, receiver, _, _, _, _| {
+crate::rust_method::rust_method!(nat_rust_complex_real, |_, receiver, _, _, _| {
     Ok(complex_parts(receiver).map(|(real, _)| real).unwrap_or(Value::NIL))
 });
-crate::rust_method::rust_method!(nat_rust_complex_imaginary, |_, receiver, _, _, _, _| {
+crate::rust_method::rust_method!(nat_rust_complex_imaginary, |_, receiver, _, _, _| {
     Ok(complex_parts(receiver).map(|(_, imaginary)| imaginary).unwrap_or(Value::NIL))
 });

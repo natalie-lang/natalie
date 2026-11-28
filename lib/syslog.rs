@@ -31,16 +31,16 @@ fn state() -> &'static mut State {
     unsafe { &mut *core::ptr::addr_of_mut!(STATE) }
 }
 
-fn runtime_error<T>(env: *mut c_void, message: &core::ffi::CStr, ne: *mut c_void) -> RubyResult<T> {
-    integer_error(env, c"RuntimeError", message, ne)
+fn runtime_error<T>(env: *mut c_void, message: &core::ffi::CStr) -> RubyResult<T> {
+    integer_error(env, c"RuntimeError", message)
 }
 
-fn native_int(env: *mut c_void, value: Value, ne: *mut c_void) -> RubyResult<c_int> {
-    Ok(integer_argument(env, value, ne)? as c_int)
+fn native_int(env: *mut c_void, value: Value) -> RubyResult<c_int> {
+    Ok(integer_argument(env, value)? as c_int)
 }
 
-fn int_value(number: c_int, ne: *mut c_void) -> RubyResult<Value> {
-    box_integer_magnitude((number as i64).unsigned_abs(), number < 0, ne)
+fn int_value(number: c_int) -> RubyResult<Value> {
+    box_integer_magnitude((number as i64).unsigned_abs(), number < 0)
 }
 
 fn c_copy(string: Value) -> *mut c_char {
@@ -55,13 +55,13 @@ fn c_copy(string: Value) -> *mut c_char {
     copy.cast()
 }
 
-fn syslog_open(env: *mut c_void, _: Value, args: CallArgs, ne: *mut c_void) -> RubyResult<Value> {
+fn syslog_open(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
     let state = state();
     if state.opened {
-        return runtime_error(env, c"syslog already open", ne);
+        return runtime_error(env, c"syslog already open");
     }
-    let options = native_int(env, args.get(1), ne)?;
-    let facility = native_int(env, args.get(2), ne)?;
+    let options = native_int(env, args.get(1))?;
+    let facility = native_int(env, args.get(2))?;
     state.ident = c_copy(args.get(0));
     state.options = options;
     state.facility = facility;
@@ -73,10 +73,10 @@ fn syslog_open(env: *mut c_void, _: Value, args: CallArgs, ne: *mut c_void) -> R
     Ok(Value::NIL)
 }
 
-fn syslog_close(env: *mut c_void, _: Value, _: CallArgs, ne: *mut c_void) -> RubyResult<Value> {
+fn syslog_close(env: *mut c_void, _: Value, _: CallArgs) -> RubyResult<Value> {
     let state = state();
     if !state.opened {
-        return runtime_error(env, c"syslog not opened", ne);
+        return runtime_error(env, c"syslog not opened");
     }
     unsafe {
         closelog();
@@ -86,11 +86,11 @@ fn syslog_close(env: *mut c_void, _: Value, _: CallArgs, ne: *mut c_void) -> Rub
     Ok(Value::NIL)
 }
 
-fn syslog_write(env: *mut c_void, _: Value, args: CallArgs, ne: *mut c_void) -> RubyResult<Value> {
+fn syslog_write(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
     if !state().opened {
-        return runtime_error(env, c"must open syslog before write", ne);
+        return runtime_error(env, c"must open syslog before write");
     }
-    let priority = native_int(env, args.get(0), ne)?;
+    let priority = native_int(env, args.get(0))?;
     let message = c_copy(args.get(1));
     unsafe {
         syslog(priority, c"%s".as_ptr(), message);
@@ -99,23 +99,23 @@ fn syslog_write(env: *mut c_void, _: Value, args: CallArgs, ne: *mut c_void) -> 
     Ok(Value::NIL)
 }
 
-fn syslog_set_mask(env: *mut c_void, _: Value, args: CallArgs, ne: *mut c_void) -> RubyResult<Value> {
+fn syslog_set_mask(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
     let state = state();
     if !state.opened {
-        return runtime_error(env, c"must open syslog before setting log mask", ne);
+        return runtime_error(env, c"must open syslog before setting log mask");
     }
-    state.mask = native_int(env, args.get(0), ne)?;
+    state.mask = native_int(env, args.get(0))?;
     unsafe { setlogmask(state.mask) };
     Ok(Value::NIL)
 }
 
-fn syslog_state(_: *mut c_void, _: Value, _: CallArgs, ne: *mut c_void) -> RubyResult<Value> {
+fn syslog_state(_: *mut c_void, _: Value, _: CallArgs) -> RubyResult<Value> {
     let state = state();
     if !state.opened {
         return Ok(Value::NIL);
     }
-    let values = [string_from_c_str(state.ident, ne)?, int_value(state.options, ne)?, int_value(state.facility, ne)?, int_value(state.mask, ne)?];
-    new_array(&values, ne)
+    let values = [string_from_c_str(state.ident)?, int_value(state.options)?, int_value(state.facility)?, int_value(state.mask)?];
+    new_array(&values)
 }
 
 natalie_runtime::rust_call!(nat_rust_syslog_open, syslog_open);

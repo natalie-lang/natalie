@@ -121,11 +121,10 @@ pub(crate) unsafe extern "C" fn nat_rust_method_cache_drop(cache: *mut MethodCac
 pub(crate) unsafe extern "C" fn nat_rust_trace_method_cache(
     cache: *const MethodCache,
     visitor: *mut c_void,
-    native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
     let Some(cache) = (unsafe { cache.as_ref() }) else { return Status::Ok };
-    unsafe { nat_rust_trace_method_table(&cache.table, visitor, native_exception, payload) }
+    unsafe { nat_rust_trace_method_table(&cache.table, visitor, payload) }
 }
 
 #[no_mangle]
@@ -169,7 +168,6 @@ pub(crate) unsafe extern "C" fn nat_rust_snapshot_method_names(
     table: *const MethodTable,
     visibility_mask: u32,
     result: *mut c_void,
-    native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
     let Some(table) = (unsafe { table.as_ref() }) else { return Status::Ok };
@@ -184,7 +182,7 @@ pub(crate) unsafe extern "C" fn nat_rust_snapshot_method_names(
         if visibility & visibility_mask == 0 {
             continue;
         }
-        let status = unsafe { nat_rust_append_symbol(result, entry.name, native_exception, payload) };
+        let status = unsafe { nat_rust_append_symbol(result, entry.name, payload) };
         if !matches!(status, Status::Ok) {
             return status;
         }
@@ -196,17 +194,16 @@ pub(crate) unsafe extern "C" fn nat_rust_snapshot_method_names(
 pub(crate) unsafe extern "C" fn nat_rust_trace_method_table(
     table: *const MethodTable,
     visitor: *mut c_void,
-    native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
     let Some(table) = (unsafe { table.as_ref() }) else { return Status::Ok };
     for entry in table.entries() {
         let (name, method) = unsafe { ((*entry).name, (*entry).value.method) };
-        let status = unsafe { nat_rust_visit_cell(visitor, name, native_exception, payload) };
+        let status = unsafe { nat_rust_visit_cell(visitor, name, payload) };
         if !matches!(status, Status::Ok) {
             return status;
         }
-        let status = unsafe { nat_rust_visit_cell(visitor, method, native_exception, payload) };
+        let status = unsafe { nat_rust_visit_cell(visitor, method, payload) };
         if !matches!(status, Status::Ok) {
             return status;
         }
@@ -335,11 +332,10 @@ pub(crate) unsafe extern "C" fn nat_rust_method_original(references: *const Meth
 pub(crate) unsafe extern "C" fn nat_rust_trace_method_references(
     references: *const MethodReferences,
     visitor: *mut c_void,
-    native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
     let references = unsafe { &*references };
-    let visit = |child| unsafe { nat_rust_visit_cell(visitor, child, native_exception, payload) };
+    let visit = |child| unsafe { nat_rust_visit_cell(visitor, child, payload) };
     let status = visit(references.owner);
     if !matches!(status, Status::Ok) {
         return status;
@@ -349,7 +345,7 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_method_references(
         return status;
     }
     if let Some(value) = references.bound_self {
-        let status = unsafe { nat_rust_visit_value(visitor, value, native_exception, payload) };
+        let status = unsafe { nat_rust_visit_value(visitor, value, payload) };
         if !matches!(status, Status::Ok) {
             return status;
         }
@@ -467,7 +463,6 @@ pub(crate) unsafe extern "C" fn nat_rust_resolve_super(
     lookup: *mut c_void,
     current: *const c_void,
     method: *mut *mut c_void,
-    native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
     let original = unsafe { nat_rust_root_method(current) };
@@ -478,13 +473,13 @@ pub(crate) unsafe extern "C" fn nat_rust_resolve_super(
     let alias = unsafe { nat_rust_method_is_alias(current) };
     let (first, second) = if alias { (original, current) } else { (current, original) };
     let status = unsafe {
-        nat_rust_lookup_super(lookup, original, first, &mut anchor_found, method, native_exception, payload)
+        nat_rust_lookup_super(lookup, original, first, &mut anchor_found, method, payload)
     };
     // The preferred anchor can be absent from the receiver's ancestors, as
     // with a body copied onto another object. Then try the other one.
     if matches!(status, Status::Ok) && !anchor_found && original != current {
         return unsafe {
-            nat_rust_lookup_super(lookup, original, second, &mut anchor_found, method, native_exception, payload)
+            nat_rust_lookup_super(lookup, original, second, &mut anchor_found, method, payload)
         };
     }
     status
@@ -512,7 +507,6 @@ pub(crate) unsafe extern "C" fn nat_rust_method_access(
     minimum: c_int,
     caller: *const Value,
     access: *mut MethodAccess,
-    native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
     const PROTECTED: c_int = 1;
@@ -526,7 +520,7 @@ pub(crate) unsafe extern "C" fn nat_rust_method_access(
         if !caller.is_null() {
             let status = unsafe {
                 nat_rust_protected_caller(
-                    env, caller.read(), receiver_class, &mut allowed, native_exception, payload,
+                    env, caller.read(), receiver_class, &mut allowed, payload,
                 )
             };
             if !matches!(status, Status::Ok) {
@@ -555,12 +549,11 @@ pub(crate) unsafe extern "C" fn nat_rust_method_parameters(
     arity: c_int,
     as_proc: bool,
     array: *mut c_void,
-    native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
     let required = if as_proc { c"opt" } else { c"req" };
     let push = |kind: &CStr, name: *const c_char| unsafe {
-        nat_rust_push_parameter(array, kind.as_ptr(), name, native_exception, payload)
+        nat_rust_push_parameter(array, kind.as_ptr(), name, payload)
     };
 
     // Fixed-arity native methods have no names. Variadic native methods
@@ -617,8 +610,7 @@ pub(crate) unsafe extern "C" fn nat_rust_finish_method(
     status: Status,
     payload: *mut u64,
     exit: *mut CheckedExit,
-    native_exception: *mut c_void,
-) -> Status {
+    ) -> Status {
     if matches!(status, Status::RubyException) {
         let exception = unsafe { payload.read() };
         // Block-backed methods can accept a return without a specific token.
@@ -628,7 +620,7 @@ pub(crate) unsafe extern "C" fn nat_rust_finish_method(
             return_point > 0 && unsafe { matches_jump(exception, return_point) }
         };
         if matches_return {
-            return unsafe { nat_rust_method_exit_value(env, exception, native_exception, payload) };
+            return unsafe { nat_rust_method_exit_value(env, exception, payload) };
         }
     }
 
@@ -745,7 +737,7 @@ const _: () = assert!(core::mem::size_of::<MethodData>() == 152);
 
 // A protected method is callable from a self of the receiver's class.
 unsafe fn nat_rust_protected_caller(
-    _env: *mut c_void, caller: Value, receiver_class: *mut c_void, allowed: *mut bool, _native_exception: *mut c_void, _payload: *mut u64,
+    _env: *mut c_void, caller: Value, receiver_class: *mut c_void, allowed: *mut bool, _payload: *mut u64,
 ) -> Status {
     unsafe { allowed.write(crate::object::nat_rust_value_is_a(caller, Value::from_bits(receiver_class as u64))) };
     Status::Ok
@@ -802,19 +794,19 @@ unsafe fn nat_rust_original_method(method: *const c_void) -> *const c_void {
 }
 
 // Appends [kind] or [kind, name] to a parameters Array.
-unsafe fn nat_rust_push_parameter(array: *mut c_void, kind: *const c_char, name: *const c_char, native_exception: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn nat_rust_push_parameter(array: *mut c_void, kind: *const c_char, name: *const c_char, payload: *mut u64) -> Status {
     extern "C" {
         fn strlen(text: *const c_char) -> usize;
     }
     let symbol = |text: *const c_char| {
         let mut detail = 0;
         let status = unsafe {
-            crate::symbol_object::nat_rust_intern_symbol(text.cast(), strlen(text), crate::string_object::utf8_encoding(), native_exception, &mut detail)
+            crate::symbol_object::nat_rust_intern_symbol(text.cast(), strlen(text), crate::string_object::utf8_encoding(), &mut detail)
         };
         crate::read_value_outcome(status, detail)
     };
     let outcome = (|| {
-        let (pair_handle, pair) = crate::array_object::ArrayHandle::create(2, native_exception)?;
+        let (pair_handle, pair) = crate::array_object::ArrayHandle::create(2)?;
         let kind = symbol(kind)?;
         let name = if name.is_null() { None } else { Some(symbol(name)?) };
         let _lock = crate::gc::GcLock::new();
@@ -837,8 +829,8 @@ unsafe fn nat_rust_push_parameter(array: *mut c_void, kind: *const c_char, name:
 /// # Safety
 ///
 /// `exception` must be a live exception and the outcome slots writable.
-pub(crate) unsafe fn nat_rust_method_exit_value(env: *mut c_void, exception: u64, native_exception: *mut c_void, payload: *mut u64) -> Status {
-    unsafe { crate::write_value_outcome(crate::send_with_arguments(env, Value::from_bits(exception), c"exit_value", &[], native_exception), payload) }
+pub(crate) unsafe fn nat_rust_method_exit_value(env: *mut c_void, exception: u64, payload: *mut u64) -> Status {
+    unsafe { crate::write_value_outcome(crate::send_with_arguments(env, Value::from_bits(exception), c"exit_value", &[]), payload) }
 }
 
 /// The method's arity, owner, and the method it aliases (or null).
@@ -860,10 +852,10 @@ pub(crate) unsafe fn nat_rust_method_info(method: *const c_void, owner: *mut Val
 /// # Safety
 ///
 /// `method` must be a live Method cell.
-pub(crate) unsafe fn nat_rust_method_symbol(method: *const c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn nat_rust_method_symbol(method: *const c_void, payload: *mut u64) -> Status {
     let _lock = crate::gc::GcLock::new();
     let name = unsafe { &(*method_data(method)).name };
-    unsafe { crate::symbol_object::nat_rust_intern_symbol(name.bytes, name.length, core::ptr::null_mut(), native_exception, payload) }
+    unsafe { crate::symbol_object::nat_rust_intern_symbol(name.bytes, name.length, core::ptr::null_mut(), payload) }
 }
 
 /// Method#name (0), #original_name (1), or source file (otherwise; nil
@@ -872,7 +864,7 @@ pub(crate) unsafe fn nat_rust_method_symbol(method: *const c_void, native_except
 /// # Safety
 ///
 /// `method` must be a live Method cell.
-pub(crate) unsafe fn nat_rust_method_text(method: *const c_void, kind: u8, native_exception: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn nat_rust_method_text(method: *const c_void, kind: u8, payload: *mut u64) -> Status {
     let source = match kind {
         0 => unsafe { &(*method_data(method)).name },
         1 => unsafe { &(*method_data(nat_rust_root_method(method))).name },
@@ -881,7 +873,7 @@ pub(crate) unsafe fn nat_rust_method_text(method: *const c_void, kind: u8, nativ
     let outcome = if kind > 1 && source.bytes.is_null() {
         Ok(Value::NIL)
     } else {
-        crate::string_object::string_from_bytes(source.bytes, source.length, crate::string_object::utf8_encoding(), native_exception)
+        crate::string_object::string_from_bytes(source.bytes, source.length, crate::string_object::utf8_encoding())
     };
     unsafe { crate::write_value_outcome(outcome, payload) }
 }
@@ -924,8 +916,8 @@ pub(crate) unsafe fn method_name_bytes(method: *const c_void) -> (*const u8, usi
 /// # Safety
 ///
 /// `method` must be a live Method cell and the outcome slots writable.
-pub(crate) unsafe fn trace_method_cell(method: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
-    unsafe { nat_rust_trace_method_references(method_references(method), visitor, native_exception, payload) }
+pub(crate) unsafe fn trace_method_cell(method: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { nat_rust_trace_method_references(method_references(method), visitor, payload) }
 }
 
 /// Releases a Method cell's references and strings.
@@ -1048,7 +1040,7 @@ pub(crate) unsafe fn method_from_function(
     method
 }
 
-pub(crate) type CheckedMethodFn = unsafe extern "C" fn(*mut c_void, Value, *mut c_void, *mut c_void, *mut c_void, *mut u64) -> Status;
+pub(crate) type CheckedMethodFn = unsafe extern "C" fn(*mut c_void, Value, *mut c_void, *mut c_void, *mut u64) -> Status;
 
 /// Every method, block, and autoload has a checked entry; one without is a
 /// corrupt cell.
@@ -1063,8 +1055,7 @@ pub(crate) fn missing_checked_entry() -> ! {
 // Raises ArgumentError for a call whose argument count `parameters` rejects,
 // naming the required keywords.
 unsafe fn raise_method_argc(
-    env: *mut c_void, parameters: *const ParamDescriptor, arity: &MethodArity, positional: usize, total: usize, native_exception: *mut c_void,
-    payload: *mut u64,
+    env: *mut c_void, parameters: *const ParamDescriptor, arity: &MethodArity, positional: usize, total: usize, payload: *mut u64,
 ) -> Status {
     extern "C" {
         fn malloc(size: usize) -> *mut c_void;
@@ -1097,7 +1088,7 @@ unsafe fn raise_method_argc(
     }
     let count = if arity.keywords { positional } else { total };
     let max = if arity.rest { usize::MAX } else { arity.max };
-    let status = unsafe { crate::args::nat_rust_check_argc(env, count, arity.min, max, names, written, native_exception, payload) };
+    let status = unsafe { crate::args::nat_rust_check_argc(env, count, arity.min, max, names, written, payload) };
     unsafe { free(names.cast()) };
     status
 }
@@ -1113,7 +1104,7 @@ unsafe fn raise_method_argc(
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_call_method(
     env: *mut c_void, method: *const c_void, receiver: Value, args: *mut c_void, block: *mut c_void, exit: *mut CheckedExit,
-    native_exception: *mut c_void, payload: *mut u64,
+    payload: *mut u64,
 ) -> Status {
     let data = unsafe { &*method_data(method) };
     let references = unsafe { &*method_references(method) };
@@ -1123,7 +1114,7 @@ pub(crate) unsafe extern "C" fn nat_rust_call_method(
         let parameters = data.parameters.cast::<ParamDescriptor>();
         let mut arity = MethodArity { min: 0, max: 0, rest: false, keywords: false };
         if !unsafe { nat_rust_method_arity_matches(parameters, positional, total, &mut arity) } {
-            let status = unsafe { raise_method_argc(env, parameters, &arity, positional, total, native_exception, payload) };
+            let status = unsafe { raise_method_argc(env, parameters, &arity, positional, total, payload) };
             if !matches!(status, Status::Ok) {
                 return status;
             }
@@ -1139,7 +1130,7 @@ pub(crate) unsafe extern "C" fn nat_rust_call_method(
     let checked = !data.checked_function.is_null();
     let status = if checked {
         let function: CheckedMethodFn = unsafe { core::mem::transmute(data.checked_function) };
-        unsafe { function(frame.as_env(), receiver, args, block, native_exception, payload) }
+        unsafe { function(frame.as_env(), receiver, args, block, payload) }
     } else {
         missing_checked_entry()
     };
@@ -1150,7 +1141,7 @@ pub(crate) unsafe extern "C" fn nat_rust_call_method(
     if matches!(status, Status::Ok) || !catches_exits {
         return status;
     }
-    unsafe { nat_rust_finish_method(env, i64::from(data.break_point), status, payload, if checked { exit } else { core::ptr::null_mut() }, native_exception) }
+    unsafe { nat_rust_finish_method(env, i64::from(data.break_point), status, payload, if checked { exit } else { core::ptr::null_mut() }) }
 }
 
 /// Calls `method`, reporting a `return` or `break` exit that escapes it as
@@ -1160,11 +1151,10 @@ pub(crate) unsafe extern "C" fn nat_rust_call_method(
 ///
 /// As for `nat_rust_call_method`.
 pub(crate) unsafe fn nat_rust_invoke_bound_method(
-    env: *mut c_void, receiver: Value, method: *const c_void, args: *mut c_void, block: *mut c_void, native_exception: *mut c_void,
-    payload: *mut u64,
+    env: *mut c_void, receiver: Value, method: *const c_void, args: *mut c_void, block: *mut c_void, payload: *mut u64,
 ) -> Status {
     let mut exit = CheckedExit { status: Status::Ok, payload: 0 };
-    let status = unsafe { nat_rust_call_method(env, method, receiver, args, block, &mut exit, native_exception, payload) };
+    let status = unsafe { nat_rust_call_method(env, method, receiver, args, block, &mut exit, payload) };
     if !matches!(status, Status::Ok) {
         return status;
     }
@@ -1196,14 +1186,14 @@ pub(crate) struct SuperLookup {
 // Finds `original`'s name in the lookup class's ancestors, after `anchor`.
 unsafe fn nat_rust_lookup_super(
     lookup: *mut c_void, original: *const c_void, anchor: *const c_void, anchor_found: *mut bool, method: *mut *mut c_void,
-    native_exception: *mut c_void, payload: *mut u64,
+    payload: *mut u64,
 ) -> Status {
     let lookup = unsafe { &mut *lookup.cast::<SuperLookup>() };
     let intern = |method: *const c_void| {
         let (bytes, length) = unsafe { method_name_bytes(method) };
         let _lock = crate::gc::GcLock::new();
         let mut detail = 0;
-        let status = unsafe { crate::symbol_object::nat_rust_intern_symbol(bytes, length, core::ptr::null_mut(), native_exception, &mut detail) };
+        let status = unsafe { crate::symbol_object::nat_rust_intern_symbol(bytes, length, core::ptr::null_mut(), &mut detail) };
         crate::read_value_outcome(status, detail)
     };
     let outcome = (|| {

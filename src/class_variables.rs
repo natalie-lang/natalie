@@ -131,7 +131,6 @@ pub(crate) unsafe fn append_names(
     table: *const ClassVariables,
     array: *mut c_void,
     mut seen: Option<&mut SymbolTable<()>>,
-    native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
     let Some(table) = (unsafe { table.as_ref() }) else { return Status::Ok };
@@ -139,7 +138,7 @@ pub(crate) unsafe fn append_names(
     while !entry.is_null() {
         let (name, next) = unsafe { ((*entry).name, (*entry).value.next) };
         if seen.as_mut().is_none_or(|seen| seen.insert(name, ()).1) {
-            let status = unsafe { nat_rust_append_symbol(array, name, native_exception, payload) };
+            let status = unsafe { nat_rust_append_symbol(array, name, payload) };
             if !matches!(status, Status::Ok) {
                 return status;
             }
@@ -153,18 +152,17 @@ pub(crate) unsafe fn append_names(
 pub(crate) unsafe extern "C" fn nat_rust_trace_cvars(
     table: *const ClassVariables,
     visitor: *mut c_void,
-    native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
     let Some(table) = (unsafe { table.as_ref() }) else { return Status::Ok };
     let mut entry = table.first;
     while !entry.is_null() {
         let (name, value, next) = unsafe { ((*entry).name, (*entry).value.value, (*entry).value.next) };
-        let status = unsafe { nat_rust_visit_cell(visitor, name, native_exception, payload) };
+        let status = unsafe { nat_rust_visit_cell(visitor, name, payload) };
         if !matches!(status, Status::Ok) {
             return status;
         }
-        let status = unsafe { nat_rust_visit_value(visitor, value, native_exception, payload) };
+        let status = unsafe { nat_rust_visit_value(visitor, value, payload) };
         if !matches!(status, Status::Ok) {
             return status;
         }

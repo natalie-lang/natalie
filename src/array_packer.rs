@@ -161,7 +161,7 @@ fn next_token(directives: &mut Directives) -> Option<PackToken> {
 // ArgumentError for a directive pack or unpack doesn't know, quoting
 // unprintable bytes the way MRI's rb_str_quote_unprintable does.
 pub(crate) unsafe fn nat_rust_unknown_pack_directive(
-    env: *mut c_void, directives: *mut c_void, directive: i8, unpack: bool, native_exception: *mut c_void, payload: *mut u64,
+    env: *mut c_void, directives: *mut c_void, directive: i8, unpack: bool, payload: *mut u64,
 ) -> Status {
     fn hex(output: &mut crate::byte_buffer::Bytes, byte: u8) {
         const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
@@ -220,32 +220,31 @@ pub(crate) unsafe fn nat_rust_unknown_pack_directive(
             Part::Bytes(quoted.data, quoted.length),
             Part::Text(b"'"),
         ],
-        native_exception,
     );
     unsafe { crate::write_outcome(outcome, payload) }
 }
 
 extern "C" {
-    fn nat_rust_collect_array_element(array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_collect_array_element(array: Value, value: Value, payload: *mut u64) -> Status;
 }
 
 const NATIVE_LITTLE_ENDIAN: bool = cfg!(target_endian = "little");
 const POINTER_SIZE: usize = core::mem::size_of::<usize>();
 
-pub(crate) fn pack_argument_error(env: *mut c_void, message: &[u8], native_exception: *mut c_void) -> RubyResult<Value> {
+pub(crate) fn pack_argument_error(env: *mut c_void, message: &[u8]) -> RubyResult<Value> {
     let mut detail = 0;
     let status = unsafe {
-        pack_argument_error_status(env, message.as_ptr().cast(), message.len(), native_exception, &mut detail)
+        pack_argument_error_status(env, message.as_ptr().cast(), message.len(), &mut detail)
     };
     read_value_outcome(status, detail)
 }
 
-pub(crate) fn misplaced_modifier_error(env: *mut c_void, modifier: i8, native_exception: *mut c_void) -> RubyResult<Value> {
+pub(crate) fn misplaced_modifier_error(env: *mut c_void, modifier: i8) -> RubyResult<Value> {
     let mut message = *b"'?' allowed only after types sSiIlLqQjJ";
     if let Some(slot) = message.get_mut(1) {
         *slot = modifier as u8;
     }
-    pack_argument_error(env, &message, native_exception)
+    pack_argument_error(env, &message)
 }
 
 // Keep these tags in sync with array_object.cpp.
@@ -590,13 +589,12 @@ struct Packer {
     output: Bytes,
     encoding: PackEncoding,
     associates: Value,
-    native_exception: *mut c_void,
-}
+    }
 
 impl Packer {
     fn error(&self, error: PackError, value: Value, detail: i64) -> RubyResult<Value> {
         let mut result = 0;
-        let status = unsafe { pack_error(self.env, error, value, detail, self.native_exception, &mut result) };
+        let status = unsafe { pack_error(self.env, error, value, detail, &mut result) };
         read_value_outcome(status, result)
     }
 
@@ -642,15 +640,15 @@ impl Packer {
             }
             return Ok(None);
         }
-        if responds_to(self.env, item, c"to_str", self.native_exception)? {
-            return coerce_value(self.env, item, ValueConversion::String, self.native_exception).map(Some);
+        if responds_to(self.env, item, c"to_str")? {
+            return coerce_value(self.env, item, ValueConversion::String).map(Some);
         }
-        if directive == b'M' && responds_to(self.env, item, c"to_s", self.native_exception)? {
-            let converted = send_without_arguments(self.env, item, c"to_s", self.native_exception)?;
+        if directive == b'M' && responds_to(self.env, item, c"to_s")? {
+            let converted = send_without_arguments(self.env, item, c"to_s")?;
             if unsafe { crate::object::is_string(converted) } {
                 return Ok(Some(converted));
             }
-            return coerce_value(self.env, converted, ValueConversion::Stringify, self.native_exception).map(Some);
+            return coerce_value(self.env, converted, ValueConversion::Stringify).map(Some);
         }
         self.error(PackError::NotString, item, 0).map(Some)
     }
@@ -677,10 +675,10 @@ impl Packer {
             .pack(token, if string.is_some() { bytes as usize } else { 0 });
         if directive == b'p' || directive == b'P' {
             if self.associates.is_nil() {
-                self.associates = ArrayHandle::create(1, self.native_exception)?.1;
+                self.associates = ArrayHandle::create(1)?.1;
             }
             let mut detail = 0;
-            let status = unsafe { nat_rust_collect_array_element(self.associates, item, self.native_exception, &mut detail) };
+            let status = unsafe { nat_rust_collect_array_element(self.associates, item, &mut detail) };
             read_outcome(status, detail)?;
         }
         if matches!(directive, b'm' | b'M' | b'u') {
@@ -709,7 +707,7 @@ impl Packer {
             _ => (0, little),
         };
         self.each_item(token, |packer, item| {
-            let integer = coerce_value(packer.env, item, ValueConversion::Integer, packer.native_exception)?;
+            let integer = coerce_value(packer.env, item, ValueConversion::Integer)?;
             match directive {
                 b'U' => {
                     let number = integer.as_fixnum();
@@ -749,11 +747,11 @@ impl Packer {
             let number = if let Some(number) = integer_float(item) {
                 number
             } else if let Some((numerator, denominator)) = rational_parts(item) {
-                integer_ratio_to_float(packer.env, numerator, denominator, 0, packer.native_exception)?
+                integer_ratio_to_float(packer.env, numerator, denominator, 0)?
             } else if let Some(number) = float_operand(item) {
                 number
             } else {
-                conversion_error(packer.env, item, c"Float", ConversionError::Missing, packer.native_exception)?;
+                conversion_error(packer.env, item, c"Float", ConversionError::Missing)?;
                 0.0
             };
             let word = if size == 4 { (number as f32).to_bits() as u64 } else { number.to_bits() };
@@ -764,7 +762,7 @@ impl Packer {
 
     fn pack_token(&mut self, directives: *mut c_void, token: &PackToken) -> RubyResult<()> {
         if token.misplaced_modifier != 0 {
-            misplaced_modifier_error(self.env, token.misplaced_modifier, self.native_exception)?;
+            misplaced_modifier_error(self.env, token.misplaced_modifier)?;
         }
         let count = if token.count < 0 { 1 } else { token.count as usize };
         match if token.unknown { 0 } else { token.directive as u8 } {
@@ -801,7 +799,7 @@ impl Packer {
             _ => {
                 let mut detail = 0;
                 let status = unsafe {
-                    nat_rust_unknown_pack_directive(self.env, directives, token.directive, false, self.native_exception, &mut detail)
+                    nat_rust_unknown_pack_directive(self.env, directives, token.directive, false, &mut detail)
                 };
                 read_outcome(status, detail).map(|_| ())
             }
@@ -816,7 +814,7 @@ impl Packer {
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_array_pack(
     env: *mut c_void, source: Value, directives: *mut c_void, buffer: *mut c_void,
-    native_exception: *mut c_void, payload: *mut u64,
+    payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
         let mut packer = Packer {
@@ -826,7 +824,6 @@ pub(crate) unsafe extern "C" fn nat_rust_array_pack(
             output: Bytes::new(),
             encoding: PackEncoding::Unchanged,
             associates: Value::NIL,
-            native_exception,
         };
         let (existing, existing_length) = unsafe { (crate::string_object::string_bytes_address(buffer), crate::string_object::string_length_at(buffer)) };
         let mut offset = 0;
@@ -839,9 +836,9 @@ pub(crate) unsafe extern "C" fn nat_rust_array_pack(
             packer.pack_token(directives, &token)?;
         }
         if packer.output.failed {
-            return pack_argument_error(env, b"failed to allocate memory", native_exception);
+            return pack_argument_error(env, b"failed to allocate memory");
         }
-        crate::string_object::set_bytes(buffer, packer.output.data, packer.output.length, native_exception)?;
+        crate::string_object::set_bytes(buffer, packer.output.data, packer.output.length)?;
         match packer.encoding {
             PackEncoding::Utf8 => crate::string_object::set_encoding(buffer, crate::string_object::utf8_encoding()),
             PackEncoding::Ascii => crate::string_object::set_encoding(buffer, unsafe { crate::string_object::nat_rust_ascii_encoding() }),
@@ -853,57 +850,57 @@ pub(crate) unsafe extern "C" fn nat_rust_array_pack(
     unsafe { write_value_outcome(outcome, payload) }
 }
 
-crate::rust_method::rust_method!(nat_rust_array_pack_method, |env, array, args, keywords, _, ne| {
+crate::rust_method::rust_method!(nat_rust_array_pack_method, |env, array, args, keywords, _| {
     use crate::string_object::{nat_rust_ascii_encoding, nat_rust_binary_encoding, string_from_bytes};
     let mut directives = args.get(0);
     if !unsafe { crate::object::is_string(directives) } {
-        directives = crate::value::coerce_value(env, directives, crate::value::ValueConversion::String, ne)?;
+        directives = crate::value::coerce_value(env, directives, crate::value::ValueConversion::String)?;
     }
     if unsafe { crate::string_object::string_length_at(directives.to_bits() as *mut c_void) } == 0 {
-        return string_from_bytes(b"".as_ptr(), 0, unsafe { nat_rust_ascii_encoding() }, ne);
+        return string_from_bytes(b"".as_ptr(), 0, unsafe { nat_rust_ascii_encoding() });
     }
     let buffer = match keywords.get(0) {
         Some(buffer) => {
             if !unsafe { crate::object::is_string(buffer) } {
-                let message = crate::format_start(c"buffer must be String, not ", ne)?;
-                let class = crate::send_with_arguments(env, buffer, c"class", &[], ne)?;
-                let name = crate::send_with_arguments(env, class, c"inspect", &[], ne)?;
-                crate::send_with_arguments(env, message, c"<<", &[name], ne)?;
-                let error = crate::top_level_constant(env, c"TypeError", ne)?;
-                let exception = crate::send_with_arguments(env, error, c"new", &[message], ne)?;
-                return unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) };
+                let message = crate::format_start(c"buffer must be String, not ")?;
+                let class = crate::send_with_arguments(env, buffer, c"class", &[])?;
+                let name = crate::send_with_arguments(env, class, c"inspect", &[])?;
+                crate::send_with_arguments(env, message, c"<<", &[name])?;
+                let error = crate::top_level_constant(env, c"TypeError")?;
+                let exception = crate::send_with_arguments(env, error, c"new", &[message])?;
+                return unsafe { crate::env::raise_prepared(env, exception.to_bits()) };
             }
-            crate::assert_not_frozen(env, buffer, ne)?;
+            crate::assert_not_frozen(env, buffer)?;
             buffer
         }
-        None => string_from_bytes(b"".as_ptr(), 0, unsafe { nat_rust_binary_encoding() }, ne)?,
+        None => string_from_bytes(b"".as_ptr(), 0, unsafe { nat_rust_binary_encoding() })?,
     };
     let mut detail = 0;
-    let status = unsafe { nat_rust_array_pack(env, array, directives.to_bits() as *mut c_void, buffer.to_bits() as *mut c_void, ne, &mut detail) };
+    let status = unsafe { nat_rust_array_pack(env, array, directives.to_bits() as *mut c_void, buffer.to_bits() as *mut c_void, &mut detail) };
     crate::read_value_outcome(status, detail)
 });
 
-unsafe fn pack_error(env: *mut c_void, error: PackError, value: Value, detail: i64, native_exception: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn pack_error(env: *mut c_void, error: PackError, value: Value, detail: i64, payload: *mut u64) -> Status {
     use crate::errors::{raise, Part};
     let outcome = match error {
-        PackError::TooFewArguments => raise(env, c"ArgumentError", &[Part::Text(b"too few arguments")], native_exception),
-        PackError::NilString => raise(env, c"TypeError", &[Part::Text(b"no implicit conversion of nil into String")], native_exception),
+        PackError::TooFewArguments => raise(env, c"ArgumentError", &[Part::Text(b"too few arguments")]),
+        PackError::NilString => raise(env, c"TypeError", &[Part::Text(b"no implicit conversion of nil into String")]),
         PackError::NotString => {
-            raise(env, c"TypeError", &[Part::Text(b"no implicit conversion of "), Part::ClassOf(value), Part::Text(b" into String")], native_exception)
+            raise(env, c"TypeError", &[Part::Text(b"no implicit conversion of "), Part::ClassOf(value), Part::Text(b" into String")])
         }
         PackError::ShortPointerBuffer => {
             let parts = [Part::Text(b"too short buffer for P("), Part::Display(value), Part::Text(b" for "), Part::Integer(detail), Part::Text(b")")];
-            raise(env, c"ArgumentError", &parts, native_exception)
+            raise(env, c"ArgumentError", &parts)
         }
-        PackError::UnicodeRange => raise(env, c"RangeError", &[Part::Text(b"pack(U): value out of range")], native_exception),
-        PackError::NegativeCompression => raise(env, c"ArgumentError", &[Part::Text(b"can't compress negative numbers")], native_exception),
-        PackError::OutsideString => raise(env, c"ArgumentError", &[Part::Text(b"X outside of string")], native_exception),
+        PackError::UnicodeRange => raise(env, c"RangeError", &[Part::Text(b"pack(U): value out of range")]),
+        PackError::NegativeCompression => raise(env, c"ArgumentError", &[Part::Text(b"can't compress negative numbers")]),
+        PackError::OutsideString => raise(env, c"ArgumentError", &[Part::Text(b"X outside of string")]),
     };
     unsafe { crate::write_value_outcome(outcome, payload) }
 }
 
-pub(crate) unsafe fn pack_argument_error_status(env: *mut c_void, message: *const c_char, length: usize, native_exception: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn pack_argument_error_status(env: *mut c_void, message: *const c_char, length: usize, payload: *mut u64) -> Status {
     use crate::errors::{raise, Part};
-    let outcome = raise(env, c"ArgumentError", &[Part::Bytes(message.cast(), length)], native_exception);
+    let outcome = raise(env, c"ArgumentError", &[Part::Bytes(message.cast(), length)]);
     unsafe { crate::write_value_outcome(outcome, payload) }
 }

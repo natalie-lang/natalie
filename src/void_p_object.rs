@@ -19,8 +19,8 @@ fn void_p_data(object: Value) -> *mut VoidPData {
     (object.to_bits() as *mut u8).wrapping_add(VOID_P_DATA_OFFSET).cast()
 }
 
-fn allocate_void_p(klass: *mut c_void, pointer: *mut c_void, ne: *mut c_void) -> RubyResult<Value> {
-    let cell = crate::object::allocate_object(klass, VOID_P, VOID_P_SIZE, ne)?;
+fn allocate_void_p(klass: *mut c_void, pointer: *mut c_void) -> RubyResult<Value> {
+    let cell = crate::object::allocate_object(klass, VOID_P, VOID_P_SIZE)?;
     let object = Value::from_bits(cell as u64);
     unsafe { void_p_data(object).write(VoidPData { pointer, cleanup: None }) };
     Ok(object)
@@ -36,8 +36,8 @@ fn is_void_p(object: Value) -> bool {
 ///
 /// `klass` must be a live class and the outcome slots writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_construct_void_p(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
-    unsafe { crate::write_value_outcome(allocate_void_p(klass.to_bits() as *mut c_void, core::ptr::null_mut(), native_exception), payload) }
+unsafe extern "C" fn nat_rust_construct_void_p(klass: Value, payload: *mut u64) -> Status {
+    unsafe { crate::write_value_outcome(allocate_void_p(klass.to_bits() as *mut c_void, core::ptr::null_mut()), payload) }
 }
 
 /// A new native data object of class Object holding `pointer`.
@@ -46,9 +46,9 @@ unsafe extern "C" fn nat_rust_construct_void_p(klass: Value, native_exception: *
 ///
 /// The outcome slots must be writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_new_void_p(pointer: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_rust_new_void_p(pointer: *mut c_void, payload: *mut u64) -> Status {
     let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Object) };
-    unsafe { crate::write_value_outcome(allocate_void_p(klass, pointer, native_exception), payload) }
+    unsafe { crate::write_value_outcome(allocate_void_p(klass, pointer), payload) }
 }
 
 /// The pointer held by a native data object, or null for any other value.

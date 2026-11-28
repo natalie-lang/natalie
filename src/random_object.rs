@@ -205,9 +205,9 @@ enum RandomError {
     NegativeSize,
 }
 
-fn random_error(env: *mut c_void, error: RandomError, value: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+fn random_error(env: *mut c_void, error: RandomError, value: Value) -> RubyResult<Value> {
     let mut detail = 0;
-    let status = unsafe { random_error_status(env, error, value, native_exception, &mut detail) };
+    let status = unsafe { random_error_status(env, error, value, &mut detail) };
     read_value_outcome(status, detail)
 }
 
@@ -215,39 +215,38 @@ fn is_numeric_class(value: Value) -> bool {
     value.as_fixnum().is_some() || float_operand(value).is_some() || unsafe { crate::object::is_integer(value) }
 }
 
-fn integer_operand(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<i64> {
-    let integer = coerce_value(env, value, ValueConversion::Integer, native_exception)?;
+fn integer_operand(env: *mut c_void, value: Value) -> RubyResult<i64> {
+    let integer = coerce_value(env, value, ValueConversion::Integer)?;
     match integer.as_fixnum() {
         Some(number) => Ok(number),
-        None => random_error(env, RandomError::InvalidArgumentText, value, native_exception).map(|_| 0),
+        None => random_error(env, RandomError::InvalidArgumentText, value).map(|_| 0),
     }
 }
 
 fn random_range(
-    env: *mut c_void, generator: &mut MersenneTwister, argument: Value, native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    env: *mut c_void, generator: &mut MersenneTwister, argument: Value, ) -> RubyResult<Value> {
     let Some((begin, end, exclusive)) = range_endpoints(argument) else {
         return Ok(Value::NIL);
     };
     if !is_numeric_class(begin) || !is_numeric_class(end) {
-        return random_offset(env, generator, argument, begin, end, exclusive, native_exception);
+        return random_offset(env, generator, argument, begin, end, exclusive);
     }
-    if send_operation(env, begin, c">", end, native_exception)?.is_truthy() {
-        return random_error(env, RandomError::InvalidArgument, argument, native_exception);
+    if send_operation(env, begin, c">", end)?.is_truthy() {
+        return random_error(env, RandomError::InvalidArgument, argument);
     }
     if float_operand(begin).is_some() || float_operand(end).is_some() {
         let low = match float_operand(begin) {
             Some(number) => number,
-            None => integer_operand(env, begin, native_exception)? as f64,
+            None => integer_operand(env, begin)? as f64,
         };
         let high = match float_operand(end) {
             Some(number) => number,
-            None => integer_operand(env, end, native_exception)? as f64,
+            None => integer_operand(env, end)? as f64,
         };
-        return box_float(generator.next_f64() * (high - low) + low, native_exception);
+        return box_float(generator.next_f64() * (high - low) + low);
     }
-    let low = integer_operand(env, begin, native_exception)?;
-    let mut high = integer_operand(env, end, native_exception)?;
+    let low = integer_operand(env, begin)?;
+    let mut high = integer_operand(env, end)?;
     if exclusive {
         high = high.wrapping_sub(1);
     }
@@ -262,15 +261,14 @@ fn random_range(
 // `begin`, as MRI does.
 fn random_offset(
     env: *mut c_void, generator: &mut MersenneTwister, argument: Value, begin: Value, end: Value, exclusive: bool,
-    native_exception: *mut c_void,
-) -> RubyResult<Value> {
-    if !responds_to(env, end, c"-", native_exception)? {
-        integer_operand(env, argument, native_exception)?;
-        return random_error(env, RandomError::BadRange, argument, native_exception);
+    ) -> RubyResult<Value> {
+    if !responds_to(env, end, c"-")? {
+        integer_operand(env, argument)?;
+        return random_error(env, RandomError::BadRange, argument);
     }
-    let span = send_operation(env, end, c"-", begin, native_exception)?;
-    let offset = if float_operand(span).is_none() && responds_to(env, span, c"to_int", native_exception)? {
-        let mut limit = integer_operand(env, span, native_exception)?;
+    let span = send_operation(env, end, c"-", begin)?;
+    let offset = if float_operand(span).is_none() && responds_to(env, span, c"to_int")? {
+        let mut limit = integer_operand(env, span)?;
         if exclusive {
             limit = limit.wrapping_sub(1);
         }
@@ -279,45 +277,44 @@ fn random_offset(
         }
         Value::from_fixnum(generator.limited(limit as u64) as i64)
     } else {
-        let width = coerce_value(env, span, ValueConversion::Float, native_exception)?;
+        let width = coerce_value(env, span, ValueConversion::Float)?;
         let width = float_operand(width).unwrap_or(0.0);
-        box_float(generator.next_f64() * width, native_exception)?
+        box_float(generator.next_f64() * width)?
     };
-    send_operation(env, begin, c"+", offset, native_exception)
+    send_operation(env, begin, c"+", offset)
 }
 
 fn random_value(
-    env: *mut c_void, generator: &mut MersenneTwister, argument: Option<Value>, native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    env: *mut c_void, generator: &mut MersenneTwister, argument: Option<Value>, ) -> RubyResult<Value> {
     let Some(argument) = argument else {
-        return box_float(generator.next_f64(), native_exception);
+        return box_float(generator.next_f64());
     };
     if let Some(maximum) = float_operand(argument) {
         if maximum <= 0.0 {
-            return random_error(env, RandomError::InvalidArgument, argument, native_exception);
+            return random_error(env, RandomError::InvalidArgument, argument);
         }
-        return box_float(generator.next_f64() * maximum, native_exception);
+        return box_float(generator.next_f64() * maximum);
     }
     if range_endpoints(argument).is_some() {
-        return random_range(env, generator, argument, native_exception);
+        return random_range(env, generator, argument);
     }
     if argument.as_fixnum().is_none() && unsafe { crate::object::is_integer(argument) } {
-        if send_operation(env, argument, c"<", Value::from_fixnum(0), native_exception)?.is_truthy() {
-            return random_error(env, RandomError::InvalidArgumentText, argument, native_exception);
+        if send_operation(env, argument, c"<", Value::from_fixnum(0))?.is_truthy() {
+            return random_error(env, RandomError::InvalidArgumentText, argument);
         }
-        let fraction = box_float(generator.next_f64(), native_exception)?;
-        let product = send_operation(env, argument, c"*", fraction, native_exception)?;
-        return send_without_arguments(env, product, c"to_i", native_exception);
+        let fraction = box_float(generator.next_f64())?;
+        let product = send_operation(env, argument, c"*", fraction)?;
+        return send_without_arguments(env, product, c"to_i");
     }
     if argument.is_nil() {
-        return random_error(env, RandomError::InvalidArgumentText, argument, native_exception);
+        return random_error(env, RandomError::InvalidArgumentText, argument);
     }
-    let maximum = integer_operand(env, argument, native_exception)?;
+    let maximum = integer_operand(env, argument)?;
     if maximum <= 0 {
-        return random_error(env, RandomError::InvalidArgument, argument, native_exception);
+        return random_error(env, RandomError::InvalidArgument, argument);
     }
     let value = generator.limited(maximum.wrapping_sub(1) as u64);
-    box_integer_magnitude(value, false, native_exception)
+    box_integer_magnitude(value, false)
 }
 
 /// # Safety
@@ -326,10 +323,10 @@ fn random_value(
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_random_rand(
     env: *mut c_void, generator: *mut MersenneTwister, argument: Value, has_argument: bool,
-    native_exception: *mut c_void, payload: *mut u64,
+    payload: *mut u64,
 ) -> Status {
     let generator = unsafe { &mut *generator };
-    let outcome = random_value(env, generator, has_argument.then_some(argument), native_exception);
+    let outcome = random_value(env, generator, has_argument.then_some(argument));
     unsafe { write_value_outcome(outcome, payload) }
 }
 
@@ -340,15 +337,15 @@ pub(crate) unsafe extern "C" fn nat_rust_random_rand(
 /// The environment and generator are live. Both outcome slots are writable.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_random_bytes(
-    env: *mut c_void, generator: *mut MersenneTwister, size: Value, native_exception: *mut c_void, payload: *mut u64,
+    env: *mut c_void, generator: *mut MersenneTwister, size: Value, payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
-        let length = integer_operand(env, size, native_exception)?;
+        let length = integer_operand(env, size)?;
         if length < 0 {
-            return random_error(env, RandomError::NegativeSize, size, native_exception);
+            return random_error(env, RandomError::NegativeSize, size);
         }
         let length = length as usize;
-        let (string, bytes) = allocate_sized_string(length, unsafe { nat_rust_binary_encoding() }, native_exception)?;
+        let (string, bytes) = allocate_sized_string(length, unsafe { nat_rust_binary_encoding() })?;
         let generator = unsafe { &mut *generator };
         let mut offset: usize = 0;
         while offset < length {
@@ -409,61 +406,61 @@ fn reseed(random: Value, seed: i64) {
     state.generator = nat_rust_random_create(seed);
 }
 
-fn native_seed(env: *mut c_void, value: Value, range_message: &core::ffi::CStr, ne: *mut c_void) -> RubyResult<i64> {
-    let integer = coerce_value(env, value, ValueConversion::Integer, ne)?;
+fn native_seed(env: *mut c_void, value: Value, range_message: &core::ffi::CStr) -> RubyResult<i64> {
+    let integer = coerce_value(env, value, ValueConversion::Integer)?;
     match integer.as_fixnum() {
         Some(seed) => Ok(seed),
-        None => crate::integer_methods::integer_error(env, c"RangeError", range_message, ne),
+        None => crate::integer_methods::integer_error(env, c"RangeError", range_message),
     }
 }
 
 // Random.new(seed = Random.new_seed); a Float seed is truncated.
-fn initialize(env: *mut c_void, random: Value, seed: Option<Value>, ne: *mut c_void) -> RubyResult<Value> {
+fn initialize(env: *mut c_void, random: Value, seed: Option<Value>) -> RubyResult<Value> {
     let seed = match seed {
         None => new_seed(),
         Some(value) => {
-            let float = crate::top_level_constant(env, c"Float", ne)?;
-            let value = if crate::send_with_arguments(env, value, c"is_a?", &[float], ne)?.is_truthy() {
-                send_without_arguments(env, value, c"to_i", ne)?
+            let float = crate::top_level_constant(env, c"Float")?;
+            let value = if crate::send_with_arguments(env, value, c"is_a?", &[float])?.is_truthy() {
+                send_without_arguments(env, value, c"to_i")?
             } else {
                 value
             };
-            native_seed(env, value, c"bignum too big to convert into 'long'", ne)?
+            native_seed(env, value, c"bignum too big to convert into 'long'")?
         }
     };
     reseed(random, seed);
     Ok(random)
 }
 
-fn srand(env: *mut c_void, seed: Option<Value>, ne: *mut c_void) -> RubyResult<Value> {
+fn srand(env: *mut c_void, seed: Option<Value>) -> RubyResult<Value> {
     let seed = match seed {
-        Some(value) => native_seed(env, value, c"bignum too big to convert into 'long long int'", ne)?,
+        Some(value) => native_seed(env, value, c"bignum too big to convert into 'long long int'")?,
         None => new_seed(),
     };
-    let random = crate::top_level_constant(env, c"Random", ne)?;
-    let name = crate::value::intern_method_name(c"DEFAULT", ne)?;
-    let default = crate::send_with_arguments(env, random, c"const_get", &[name], ne)?;
+    let random = crate::top_level_constant(env, c"Random")?;
+    let name = crate::value::intern_method_name(c"DEFAULT")?;
+    let default = crate::send_with_arguments(env, random, c"const_get", &[name])?;
     let old_seed = random_state(default).seed;
     reseed(default, seed);
     Ok(Value::from_fixnum(old_seed))
 }
 
-fn urandom(env: *mut c_void, size: Value, ne: *mut c_void) -> RubyResult<Value> {
-    let length = integer_operand(env, size, ne)?;
+fn urandom(env: *mut c_void, size: Value) -> RubyResult<Value> {
+    let length = integer_operand(env, size)?;
     if length < 0 {
-        return random_error(env, RandomError::NegativeSize, size, ne);
+        return random_error(env, RandomError::NegativeSize, size);
     }
     let length = length as usize;
-    let (string, bytes) = allocate_sized_string(length, unsafe { nat_rust_binary_encoding() }, ne)?;
+    let (string, bytes) = allocate_sized_string(length, unsafe { nat_rust_binary_encoding() })?;
     if length > 0 && !fill_entropy(bytes, length) {
         extern "C" {
             #[cfg_attr(target_os = "macos", link_name = "__error")]
             fn __errno_location() -> *mut core::ffi::c_int;
         }
         let code = unsafe { *__errno_location() } as i64;
-        let class = crate::top_level_constant(env, c"SystemCallError", ne)?;
-        let exception = crate::send_with_arguments(env, class, c"exception", &[Value::from_fixnum(code)], ne)?;
-        return unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) };
+        let class = crate::top_level_constant(env, c"SystemCallError")?;
+        let exception = crate::send_with_arguments(env, class, c"exception", &[Value::from_fixnum(code)])?;
+        return unsafe { crate::env::raise_prepared(env, exception.to_bits()) };
     }
     Ok(string)
 }
@@ -472,21 +469,21 @@ fn optional(args: &crate::rust_method::MethodArgs) -> Option<Value> {
     if args.len() > 0 { Some(args.get(0)) } else { None }
 }
 
-crate::rust_method::rust_method!(nat_rust_random_new_seed, |_, _, _, _, _, _| Ok(Value::from_fixnum(new_seed())));
-crate::rust_method::rust_method!(nat_rust_random_srand, |env, _, args, _, _, ne| srand(env, optional(&args), ne));
-crate::rust_method::rust_method!(nat_rust_random_urandom, |env, _, args, _, _, ne| urandom(env, args.get(0), ne));
-crate::rust_method::rust_method!(nat_rust_random_initialize, |env, random, args, _, _, ne| initialize(env, random, optional(&args), ne));
-crate::rust_method::rust_method!(nat_rust_random_bytes_method, |env, random, args, _, _, ne| {
+crate::rust_method::rust_method!(nat_rust_random_new_seed, |_, _, _, _, _| Ok(Value::from_fixnum(new_seed())));
+crate::rust_method::rust_method!(nat_rust_random_srand, |env, _, args, _, _| srand(env, optional(&args)));
+crate::rust_method::rust_method!(nat_rust_random_urandom, |env, _, args, _, _| urandom(env, args.get(0)));
+crate::rust_method::rust_method!(nat_rust_random_initialize, |env, random, args, _, _| initialize(env, random, optional(&args)));
+crate::rust_method::rust_method!(nat_rust_random_bytes_method, |env, random, args, _, _| {
     let generator = random_state(random).generator;
     let mut detail = 0;
-    let status = unsafe { nat_rust_random_bytes(env, generator, args.get(0), ne, &mut detail) };
+    let status = unsafe { nat_rust_random_bytes(env, generator, args.get(0), &mut detail) };
     read_value_outcome(status, detail)
 });
-crate::rust_method::rust_method!(nat_rust_random_rand_method, |env, random, args, _, _, ne| {
+crate::rust_method::rust_method!(nat_rust_random_rand_method, |env, random, args, _, _| {
     let generator = unsafe { &mut *random_state(random).generator };
-    random_value(env, generator, optional(&args), ne)
+    random_value(env, generator, optional(&args))
 });
-crate::rust_method::rust_method!(nat_rust_random_seed, |_, random, _, _, _, _| Ok(Value::from_fixnum(random_state(random).seed)));
+crate::rust_method::rust_method!(nat_rust_random_seed, |_, random, _, _, _| Ok(Value::from_fixnum(random_state(random).seed)));
 
 /// Seeds a new Random from entropy, for Random::DEFAULT.
 ///
@@ -498,13 +495,13 @@ pub(crate) unsafe extern "C" fn nat_rust_random_seed_from_entropy(random: Value)
     reseed(random, new_seed());
 }
 
-unsafe fn random_error_status(env: *mut c_void, error: RandomError, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn random_error_status(env: *mut c_void, error: RandomError, value: Value, payload: *mut u64) -> Status {
     use crate::errors::{raise, Part};
     let outcome = match error {
-        RandomError::InvalidArgument => raise(env, c"ArgumentError", &[Part::Text(b"invalid argument - "), Part::Inspect(value)], native_exception),
-        RandomError::InvalidArgumentText => raise(env, c"ArgumentError", &[Part::Text(b"invalid argument - "), Part::Display(value)], native_exception),
-        RandomError::BadRange => raise(env, c"ArgumentError", &[Part::Text(b"bad value for range")], native_exception),
-        RandomError::NegativeSize => raise(env, c"ArgumentError", &[Part::Text(b"negative string size (or size too big)")], native_exception),
+        RandomError::InvalidArgument => raise(env, c"ArgumentError", &[Part::Text(b"invalid argument - "), Part::Inspect(value)]),
+        RandomError::InvalidArgumentText => raise(env, c"ArgumentError", &[Part::Text(b"invalid argument - "), Part::Display(value)]),
+        RandomError::BadRange => raise(env, c"ArgumentError", &[Part::Text(b"bad value for range")]),
+        RandomError::NegativeSize => raise(env, c"ArgumentError", &[Part::Text(b"negative string size (or size too big)")]),
     };
     unsafe { crate::write_value_outcome(outcome, payload) }
 }
@@ -519,8 +516,8 @@ unsafe fn random_state_address(random: Value) -> *mut RandomState {
     (random.to_bits() as *const u8).wrapping_add(RANDOM_STATE_OFFSET) as *mut RandomState
 }
 
-fn allocate_random(klass: *mut c_void, native_exception: *mut c_void) -> crate::RubyResult<Value> {
-    let cell = crate::object::allocate_object(klass, RANDOM, RANDOM_SIZE, native_exception)?;
+fn allocate_random(klass: *mut c_void) -> crate::RubyResult<Value> {
+    let cell = crate::object::allocate_object(klass, RANDOM, RANDOM_SIZE)?;
     Ok(Value::from_bits(cell as u64))
 }
 
@@ -530,8 +527,8 @@ fn allocate_random(klass: *mut c_void, native_exception: *mut c_void) -> crate::
 ///
 /// `klass` must be a live class and the outcome slots writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_construct_random(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
-    unsafe { crate::write_value_outcome(allocate_random(klass.to_bits() as *mut c_void, native_exception), payload) }
+unsafe extern "C" fn nat_rust_construct_random(klass: Value, payload: *mut u64) -> Status {
+    unsafe { crate::write_value_outcome(allocate_random(klass.to_bits() as *mut c_void), payload) }
 }
 
 /// A copy of a Random with its own copy of the generator, for dup and clone.
@@ -540,9 +537,9 @@ unsafe extern "C" fn nat_rust_construct_random(klass: Value, native_exception: *
 ///
 /// `source` must be a live Random and the outcome slots writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_copy_random_object(_: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_rust_copy_random_object(_: *mut c_void, source: Value, payload: *mut u64) -> Status {
     let outcome = (|| {
-        let copy = allocate_random(core::ptr::null_mut(), native_exception)?;
+        let copy = allocate_random(core::ptr::null_mut())?;
         let source_state = unsafe { &*random_state_address(source) };
         unsafe {
             crate::object::nat_rust_copy_object_data(
@@ -566,7 +563,7 @@ unsafe extern "C" fn nat_rust_copy_random_object(_: *mut c_void, source: Value, 
 /// `klass` must be the Random class.
 #[no_mangle]
 unsafe extern "C" fn nat_rust_create_default_random(klass: Value) -> Value {
-    match allocate_random(klass.to_bits() as *mut c_void, core::ptr::null_mut()) {
+    match allocate_random(klass.to_bits() as *mut c_void) {
         Ok(random) => {
             unsafe { nat_rust_random_seed_from_entropy(random) };
             random

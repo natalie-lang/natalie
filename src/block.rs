@@ -79,24 +79,22 @@ pub(crate) unsafe extern "C" fn nat_rust_set_block_receiver(
 pub(crate) unsafe extern "C" fn nat_rust_trace_block_references(
     references: *const BlockReferences,
     visitor: *mut c_void,
-    native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
     let references = unsafe { &*references };
-    let status = unsafe { nat_rust_visit_cell(visitor, references.env, native_exception, payload) };
+    let status = unsafe { nat_rust_visit_cell(visitor, references.env, payload) };
     if !matches!(status, Status::Ok) {
         return status;
     }
     let status =
-        unsafe { nat_rust_visit_cell(visitor, references.calling_env, native_exception, payload) };
+        unsafe { nat_rust_visit_cell(visitor, references.calling_env, payload) };
     if !matches!(status, Status::Ok) {
         return status;
     }
-    unsafe { nat_rust_visit_value(visitor, references.receiver, native_exception, payload) }
+    unsafe { nat_rust_visit_value(visitor, references.receiver, payload) }
 }
 
-type BlockCallback =
-    unsafe extern "C" fn(*mut c_void, Value, *mut c_void, *mut u64) -> Status;
+type BlockCallback = unsafe extern "C" fn(*mut c_void, Value, *mut u64) -> Status;
 
 extern "C" {
 }
@@ -161,7 +159,6 @@ pub(crate) unsafe extern "C" fn nat_rust_run_block(
     call: BlockCallback,
     receiver: Value,
     has_receiver: bool,
-    native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
     loop {
@@ -170,7 +167,7 @@ pub(crate) unsafe extern "C" fn nat_rust_run_block(
         } else {
             unsafe { (*references).receiver }
         };
-        let status = unsafe { call(invocation, invocation_receiver, native_exception, payload) };
+        let status = unsafe { call(invocation, invocation_receiver, payload) };
         if !matches!(status, Status::Ok) || !crate::fiber_object::nat_rust_take_block_redo(fiber) {
             return status;
         }
@@ -184,18 +181,18 @@ unsafe fn block_references(block: *const c_void) -> *const c_void {
 
 /// The body of a block made by `native_block`: it gets the block's self and
 /// the data value given when the block was made.
-pub(crate) type NativeBlockBody = unsafe extern "C" fn(*mut c_void, Value, Value, *mut c_void, *mut u64) -> crate::Status;
+pub(crate) type NativeBlockBody = unsafe extern "C" fn(*mut c_void, Value, Value, *mut u64) -> crate::Status;
 
 // The body of a native block: the Rust function and its data value live in
 // locals 0 and 1 of the block's closure.
 unsafe extern "C" fn run_native_block_body(
-    env: *mut c_void, receiver: Value, _args: *mut c_void, _block: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+    env: *mut c_void, receiver: Value, _args: *mut c_void, _block: *mut c_void, payload: *mut u64,
 ) -> crate::Status {
     let closure = unsafe { crate::env::env_outer(env) };
     let address = unsafe { crate::env::env_variable(closure, 0) }.as_fixnum().unwrap_or(0) as usize;
     let data = unsafe { crate::env::env_variable(closure, 1) };
     let body: NativeBlockBody = unsafe { core::mem::transmute(address) };
-    unsafe { body(env, receiver, data, native_exception, payload) }
+    unsafe { body(env, receiver, data, payload) }
 }
 
 /// A Proc-style block, such as an Enumerator size callback, whose body is
@@ -259,9 +256,8 @@ pub(crate) fn native_block(receiver: Value, body: NativeBlockBody, data: Value, 
 /// `receiver.enum_for(method, *arguments)` with `size` as its size block.
 pub(crate) fn sized_enumerator(
     env: *mut c_void, receiver: Value, method: &core::ffi::CStr, arguments: &[Value], size: Option<NativeBlockBody>, data: Value,
-    native_exception: *mut c_void,
-) -> crate::RubyResult<Value> {
-    let name = crate::value::intern_method_name(method, native_exception)?;
+    ) -> crate::RubyResult<Value> {
+    let name = crate::value::intern_method_name(method)?;
     let mut all = [Value::NIL; 3];
     let mut count: usize = 0;
     for slot in all.iter_mut() {
@@ -276,7 +272,7 @@ pub(crate) fn sized_enumerator(
         Some(body) => native_block(receiver, body, data, 0),
         None => core::ptr::null_mut(),
     };
-    crate::send_with_block(env, receiver, c"enum_for", all.get(..count).unwrap_or(&[]), block, native_exception)
+    crate::send_with_block(env, receiver, c"enum_for", all.get(..count).unwrap_or(&[]), block)
 }
 
 /// A Block cell: the cell header, then this. C++ (block.hpp) mirrors it as
@@ -444,12 +440,12 @@ struct BlockInvocation {
     passed_block: *mut c_void,
 }
 
-unsafe extern "C" fn call_block_body(context: *mut c_void, receiver: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+unsafe extern "C" fn call_block_body(context: *mut c_void, receiver: Value, payload: *mut u64) -> Status {
     let invocation = unsafe { &*context.cast::<BlockInvocation>() };
     let data = unsafe { &*block_data(invocation.callee) };
     if !data.checked_function.is_null() {
         let function: crate::method::CheckedMethodFn = unsafe { core::mem::transmute(data.checked_function) };
-        return unsafe { function(invocation.env, receiver, invocation.args, invocation.passed_block, native_exception, payload) };
+        return unsafe { function(invocation.env, receiver, invocation.args, invocation.passed_block, payload) };
     }
     crate::method::missing_checked_entry()
 }
@@ -464,7 +460,7 @@ unsafe extern "C" fn call_block_body(context: *mut c_void, receiver: Value, nati
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_run_block_checked(
     block: *mut c_void, env: *mut c_void, args: *mut c_void, passed_block: *mut c_void, receiver: Value, has_receiver: bool,
-    native_exception: *mut c_void, payload: *mut u64,
+    payload: *mut u64,
 ) -> Status {
     let references = block_data(block).cast::<BlockReferences>();
     let captured = unsafe { (*references).env };
@@ -475,7 +471,7 @@ pub(crate) unsafe extern "C" fn nat_rust_run_block_checked(
     let fiber = crate::thread_object::current_fiber();
     unsafe {
         nat_rust_run_block(
-            references, core::ptr::addr_of_mut!(invocation).cast(), fiber, call_block_body, receiver, has_receiver, native_exception, payload,
+            references, core::ptr::addr_of_mut!(invocation).cast(), fiber, call_block_body, receiver, has_receiver, payload,
         )
     }
 }

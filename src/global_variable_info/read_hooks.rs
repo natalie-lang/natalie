@@ -27,8 +27,7 @@ extern "C" {
 
 impl ReadHook {
     pub(super) unsafe fn read(
-        self, env: *mut c_void, stored: Option<Value>, native_exception: *mut c_void,
-    ) -> RubyResult<Option<Value>> {
+        self, env: *mut c_void, stored: Option<Value>, ) -> RubyResult<Option<Value>> {
         match self {
             Self::None => Ok(stored),
             // Read the current PID on every access, including after fork.
@@ -43,7 +42,7 @@ impl ReadHook {
                     return Ok(None);
                 }
                 let mut detail = 0;
-                let status = unsafe { nat_rust_exception_backtrace(exception, false, native_exception, &mut detail) };
+                let status = unsafe { nat_rust_exception_backtrace(exception, false, &mut detail) };
                 read_value_outcome(status, detail).map(Some)
             }
             Self::LastMatch => Ok(Some(unsafe { nat_rust_env_last_match(env, null_mut()) })),
@@ -53,24 +52,24 @@ impl ReadHook {
                     return Ok(None);
                 }
                 if matches!(self, Self::LastCapture) {
-                    return last_capture(matched, native_exception).map(Some);
+                    return last_capture(matched).map(Some);
                 }
                 let pointer = matched.to_bits() as *const c_void;
                 match self {
-                    Self::PreMatch => crate::match_data_object::surrounding_capture(pointer, false, native_exception).map(Some),
-                    Self::PostMatch => crate::match_data_object::surrounding_capture(pointer, true, native_exception).map(Some),
-                    _ => crate::match_data_object::match_group(matched, 0, native_exception).map(Some),
+                    Self::PreMatch => crate::match_data_object::surrounding_capture(pointer, false).map(Some),
+                    Self::PostMatch => crate::match_data_object::surrounding_capture(pointer, true).map(Some),
+                    _ => crate::match_data_object::match_group(matched, 0).map(Some),
                 }
             }
         }
     }
 }
 
-fn last_capture(matched: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+fn last_capture(matched: Value) -> RubyResult<Value> {
     let mut group = crate::match_data_object::match_group_count(matched);
     while group > 1 {
         group = group.wrapping_sub(1);
-        let capture = crate::match_data_object::match_group(matched, group as i64, native_exception)?;
+        let capture = crate::match_data_object::match_group(matched, group as i64)?;
         if !capture.is_nil() {
             return Ok(capture);
         }

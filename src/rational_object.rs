@@ -30,9 +30,9 @@ fn rational_data(object: *const c_void) -> *mut RationalData {
 
 /// A new frozen Rational. The caller supplies a reduced fraction with a
 /// positive denominator.
-pub(crate) fn new_rational(numerator: Value, denominator: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+pub(crate) fn new_rational(numerator: Value, denominator: Value) -> RubyResult<Value> {
     let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Rational) };
-    let cell = crate::object::allocate_object(klass, crate::object::RATIONAL, RATIONAL_SIZE, native_exception)?;
+    let cell = crate::object::allocate_object(klass, crate::object::RATIONAL, RATIONAL_SIZE)?;
     unsafe {
         rational_data(cell.cast()).write(RationalData { numerator, denominator });
         crate::object::nat_rust_freeze_object_data(crate::object::object_header(cell.cast()));
@@ -45,9 +45,9 @@ pub(crate) fn new_rational(numerator: Value, denominator: Value, native_exceptio
 /// # Safety
 /// `source` must be a live Rational and the outcome slots writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_copy_rational_object(_: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+unsafe extern "C" fn nat_rust_copy_rational_object(_: *mut c_void, source: Value, payload: *mut u64) -> Status {
     let fraction = unsafe { *rational_data(source.to_bits() as *const c_void) };
-    unsafe { write_value_outcome(new_rational(fraction.numerator, fraction.denominator, native_exception), payload) }
+    unsafe { write_value_outcome(new_rational(fraction.numerator, fraction.denominator), payload) }
 }
 
 /// Traces a Rational's payload.
@@ -55,14 +55,14 @@ unsafe extern "C" fn nat_rust_copy_rational_object(_: *mut c_void, source: Value
 /// # Safety
 /// The object and visitor must be live, and the outcome slots must be writable.
 pub(crate) unsafe fn trace_payload(
-    object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+    object: *const c_void, visitor: *mut c_void, payload: *mut u64,
 ) -> Status {
     let fraction = unsafe { &*rational_data(object) };
-    let status = unsafe { nat_rust_visit_value(visitor, fraction.numerator, native_exception, payload) };
+    let status = unsafe { nat_rust_visit_value(visitor, fraction.numerator, payload) };
     if !matches!(status, Status::Ok) {
         return status;
     }
-    unsafe { nat_rust_visit_value(visitor, fraction.denominator, native_exception, payload) }
+    unsafe { nat_rust_visit_value(visitor, fraction.denominator, payload) }
 }
 
 /// The Rational for a rational literal such as `3/4r`.
@@ -71,71 +71,68 @@ pub(crate) unsafe fn trace_payload(
 /// `env` must be live.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_rational(env: *mut c_void, numerator: Value, denominator: Value) -> Value {
-    match reduce_rational(env, numerator, denominator, core::ptr::null_mut()) {
+    match reduce_rational(env, numerator, denominator) {
         Ok(value) => value,
         Err(_) => unsafe { abort() },
     }
 }
 
 fn reduce_rational(
-    env: *mut c_void, mut numerator: Value, mut denominator: Value, native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    env: *mut c_void, mut numerator: Value, mut denominator: Value, ) -> RubyResult<Value> {
     let zero = Value::from_fixnum(0);
     if denominator.as_fixnum() == Some(0) {
-        return zero_division(env, native_exception);
+        return zero_division(env);
     }
     if compare_integers(denominator, zero) == Ordering::Less {
-        numerator = IntegerArithmetic::Subtract.integral(zero, numerator, native_exception)?;
-        denominator = IntegerArithmetic::Subtract.integral(zero, denominator, native_exception)?;
+        numerator = IntegerArithmetic::Subtract.integral(zero, numerator)?;
+        denominator = IntegerArithmetic::Subtract.integral(zero, denominator)?;
     }
 
     if denominator.as_fixnum() != Some(1) {
-        let gcd = greatest_common_divisor(numerator, denominator, native_exception)?;
+        let gcd = greatest_common_divisor(numerator, denominator)?;
         if gcd.as_fixnum() != Some(1) {
-            (numerator, _, _) = truncated_division(numerator, gcd, true, false, native_exception)?;
-            (denominator, _, _) = truncated_division(denominator, gcd, true, false, native_exception)?;
+            (numerator, _, _) = truncated_division(numerator, gcd, true, false)?;
+            (denominator, _, _) = truncated_division(denominator, gcd, true, false)?;
         }
     }
-    box_rational(numerator, denominator, native_exception)
+    box_rational(numerator, denominator)
 }
 
 pub(crate) fn scale_rational(
-    env: *mut c_void, mut numerator: Value, mut denominator: Value, scale: i64, native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    env: *mut c_void, mut numerator: Value, mut denominator: Value, scale: i64, ) -> RubyResult<Value> {
     if denominator.as_fixnum() == Some(0) {
-        return zero_division(env, native_exception);
+        return zero_division(env);
     }
     if numerator.as_fixnum() == Some(0) {
-        return box_rational(numerator, Value::from_fixnum(1), native_exception);
+        return box_rational(numerator, Value::from_fixnum(1));
     }
     if scale != 0 {
-        let power = decimal_power(env, scale.unsigned_abs(), native_exception)?;
+        let power = decimal_power(env, scale.unsigned_abs())?;
         if scale > 0 {
-            numerator = IntegerArithmetic::Multiply.integral(numerator, power, native_exception)?;
+            numerator = IntegerArithmetic::Multiply.integral(numerator, power)?;
         } else {
-            denominator = IntegerArithmetic::Multiply.integral(denominator, power, native_exception)?;
+            denominator = IntegerArithmetic::Multiply.integral(denominator, power)?;
         }
     }
-    reduce_rational(env, numerator, denominator, native_exception)
+    reduce_rational(env, numerator, denominator)
 }
 
 fn rational_rounding(
-    env: *mut c_void, receiver: Value, precision: Value, mode: DecimalRounding, native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    env: *mut c_void, receiver: Value, precision: Value, mode: DecimalRounding, ) -> RubyResult<Value> {
     let Some((numerator, denominator)) = rational_parts(receiver) else { unsafe { abort() } };
     if !is_integer(precision) {
-        return integer_error(env, c"TypeError", c"not an integer", native_exception);
+        return integer_error(env, c"TypeError", c"not an integer");
     }
     let Some(precision) = precision.as_fixnum() else {
-        return integer_error(env, c"ArgumentError", c"exponent is too large", native_exception);
+        return integer_error(env, c"ArgumentError", c"exponent is too large");
     };
     if precision == 0 {
-        return mode.round_quotient(numerator, denominator, native_exception);
+        return mode.round_quotient(numerator, denominator);
     }
 
     let digits = precision.unsigned_abs();
     if precision > 0 {
-        if digits >= u64::from(magnitude_bits(denominator)) && has_terminating_decimal(env, denominator, native_exception)? {
+        if digits >= u64::from(magnitude_bits(denominator)) && has_terminating_decimal(env, denominator)? {
             return Ok(receiver);
         }
     } else {
@@ -148,21 +145,21 @@ fn rational_rounding(
         }
     }
 
-    let scale = decimal_power(env, digits, native_exception)?;
-    let result = round_scaled_fraction(numerator, denominator, scale, precision < 0, mode, native_exception)?;
+    let scale = decimal_power(env, digits)?;
+    let result = round_scaled_fraction(numerator, denominator, scale, precision < 0, mode)?;
     if precision < 0 {
         return Ok(result);
     }
-    reduce_rational(env, result, scale, native_exception)
+    reduce_rational(env, result, scale)
 }
 
 /// # Safety
 /// The components must be live Integers. The environment and outcome slots must be valid.
 #[no_mangle]
 unsafe extern "C" fn nat_rust_reduce_rational(
-    env: *mut c_void, numerator: Value, denominator: Value, native_exception: *mut c_void, payload: *mut u64,
+    env: *mut c_void, numerator: Value, denominator: Value, payload: *mut u64,
 ) -> Status {
-    unsafe { write_value_outcome(reduce_rational(env, numerator, denominator, native_exception), payload) }
+    unsafe { write_value_outcome(reduce_rational(env, numerator, denominator), payload) }
 }
 
 /// # Safety
@@ -170,9 +167,9 @@ unsafe extern "C" fn nat_rust_reduce_rational(
 /// The precision, environment, mode, and both outcome slots must be valid.
 #[no_mangle]
 unsafe extern "C" fn nat_rust_rational_rounding(
-    env: *mut c_void, receiver: Value, precision: Value, mode: DecimalRounding, native_exception: *mut c_void, payload: *mut u64,
+    env: *mut c_void, receiver: Value, precision: Value, mode: DecimalRounding, payload: *mut u64,
 ) -> Status {
-    unsafe { write_value_outcome(rational_rounding(env, receiver, precision, mode, native_exception), payload) }
+    unsafe { write_value_outcome(rational_rounding(env, receiver, precision, mode), payload) }
 }
 
 #[repr(u8)]
@@ -196,15 +193,15 @@ impl RationalOperation {
         }
     }
 
-    fn floats(self, left: f64, right: f64, native_exception: *mut c_void) -> RubyResult<Value> {
+    fn floats(self, left: f64, right: f64) -> RubyResult<Value> {
         let operation = match self {
             Self::Add => FloatOperation::Add,
             Self::Subtract => FloatOperation::Subtract,
             Self::Multiply => FloatOperation::Multiply,
             Self::Divide => FloatOperation::Divide,
-            Self::Power => return float_power_numbers(left, right, native_exception),
+            Self::Power => return float_power_numbers(left, right),
         };
-        box_float(operation.calculate(left, right), native_exception)
+        box_float(operation.calculate(left, right))
     }
 }
 
@@ -230,75 +227,71 @@ pub(crate) fn integer_or_rational_parts(value: Value) -> Option<(Value, Value)> 
 }
 
 fn rational_coercion_error(
-    env: *mut c_void, other: Value, inspect_literals: bool, native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    env: *mut c_void, other: Value, inspect_literals: bool, ) -> RubyResult<Value> {
     let mut detail = 0;
-    let status = unsafe { rational_coercion_error_status(env, other, inspect_literals, native_exception, &mut detail) };
+    let status = unsafe { rational_coercion_error_status(env, other, inspect_literals, &mut detail) };
     read_value_outcome(status, detail)
 }
 
 fn rational_power(
-    env: *mut c_void, receiver: Value, base: (Value, Value), exponent: (Value, Value), native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    env: *mut c_void, receiver: Value, base: (Value, Value), exponent: (Value, Value), ) -> RubyResult<Value> {
     let (numerator, denominator) = base;
     let (exponent, divisor) = exponent;
     let zero = Value::from_fixnum(0);
     let one = Value::from_fixnum(1);
     if exponent.as_fixnum() == Some(0) {
-        return box_rational(one, one, native_exception);
+        return box_rational(one, one);
     }
     let negative = compare_integers(exponent, zero) == Ordering::Less;
     if numerator.as_fixnum() == Some(0) {
-        return if negative { zero_division(env, native_exception) } else { Ok(receiver) };
+        return if negative { zero_division(env) } else { Ok(receiver) };
     }
     if numerator.as_fixnum() == Some(1) && denominator.as_fixnum() == Some(1) {
         return Ok(receiver);
     }
     if divisor.as_fixnum() != Some(1) {
-        let base = integer_ratio_to_float(env, numerator, denominator, 0, native_exception)?;
-        let exponent = integer_ratio_to_float(env, exponent, divisor, 0, native_exception)?;
-        return float_power_numbers(base, exponent, native_exception);
+        let base = integer_ratio_to_float(env, numerator, denominator, 0)?;
+        let exponent = integer_ratio_to_float(env, exponent, divisor, 0)?;
+        return float_power_numbers(base, exponent);
     }
 
     let (numerator, denominator, exponent) = if negative {
-        let positive = IntegerArithmetic::Subtract.integral(zero, exponent, native_exception)?;
+        let positive = IntegerArithmetic::Subtract.integral(zero, exponent)?;
         (denominator, numerator, positive)
     } else {
         (numerator, denominator, exponent)
     };
-    let numerator = integral_power(env, numerator, exponent, native_exception)?;
-    let denominator = integral_power(env, denominator, exponent, native_exception)?;
-    reduce_rational(env, numerator, denominator, native_exception)
+    let numerator = integral_power(env, numerator, exponent)?;
+    let denominator = integral_power(env, denominator, exponent)?;
+    reduce_rational(env, numerator, denominator)
 }
 
 pub(crate) fn divide_rational_parts(
-    env: *mut c_void, left: (Value, Value), right: (Value, Value), native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    env: *mut c_void, left: (Value, Value), right: (Value, Value), ) -> RubyResult<Value> {
     if right.0.as_fixnum() == Some(0) {
-        return zero_division(env, native_exception);
+        return zero_division(env);
     }
-    let numerator = IntegerArithmetic::Multiply.integral(left.0, right.1, native_exception)?;
-    let denominator = IntegerArithmetic::Multiply.integral(left.1, right.0, native_exception)?;
-    reduce_rational(env, numerator, denominator, native_exception)
+    let numerator = IntegerArithmetic::Multiply.integral(left.0, right.1)?;
+    let denominator = IntegerArithmetic::Multiply.integral(left.1, right.0)?;
+    reduce_rational(env, numerator, denominator)
 }
 
 fn rational_arithmetic(
-    env: *mut c_void, mut receiver: Value, mut other: Value, operation: RationalOperation, native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    env: *mut c_void, mut receiver: Value, mut other: Value, operation: RationalOperation, ) -> RubyResult<Value> {
     let Some((numerator, denominator)) = rational_parts(receiver) else { unsafe { abort() } };
     if let Some(other) = float_operand(other) {
-        let number = integer_ratio_to_float(env, numerator, denominator, 0, native_exception)?;
-        return operation.floats(number, other, native_exception);
+        let number = integer_ratio_to_float(env, numerator, denominator, 0)?;
+        return operation.floats(number, other);
     }
 
     let Some((other_numerator, other_denominator)) = integer_or_rational_parts(other) else {
-        if try_coerce_operands(env, &mut receiver, &mut other, false, native_exception)? {
-            return send_operation(env, receiver, operation.method(), other, native_exception);
+        if try_coerce_operands(env, &mut receiver, &mut other, false)? {
+            return send_operation(env, receiver, operation.method(), other);
         }
-        return rational_coercion_error(env, other, true, native_exception);
+        return rational_coercion_error(env, other, true);
     };
 
-    let multiply = |left, right| IntegerArithmetic::Multiply.integral(left, right, native_exception);
+    let multiply = |left, right| IntegerArithmetic::Multiply.integral(left, right);
     let (result_numerator, result_denominator) = match operation {
         RationalOperation::Add | RationalOperation::Subtract => {
             let combine = if matches!(operation, RationalOperation::Add) {
@@ -308,23 +301,23 @@ fn rational_arithmetic(
             };
             let right = multiply(other_numerator, denominator)?;
             if other_denominator.as_fixnum() == Some(1) {
-                let numerator = combine.integral(numerator, right, native_exception)?;
+                let numerator = combine.integral(numerator, right)?;
                 // Adding or subtracting an integer preserves the reduced denominator.
-                return box_rational(numerator, denominator, native_exception);
+                return box_rational(numerator, denominator);
             }
             let left = multiply(numerator, other_denominator)?;
-            (combine.integral(left, right, native_exception)?, multiply(denominator, other_denominator)?)
+            (combine.integral(left, right)?, multiply(denominator, other_denominator)?)
         }
         RationalOperation::Multiply =>
             (multiply(numerator, other_numerator)?, multiply(denominator, other_denominator)?),
         RationalOperation::Divide => {
-            return divide_rational_parts(env, (numerator, denominator), (other_numerator, other_denominator), native_exception);
+            return divide_rational_parts(env, (numerator, denominator), (other_numerator, other_denominator));
         }
         RationalOperation::Power => {
-            return rational_power(env, receiver, (numerator, denominator), (other_numerator, other_denominator), native_exception);
+            return rational_power(env, receiver, (numerator, denominator), (other_numerator, other_denominator));
         }
     };
-    reduce_rational(env, result_numerator, result_denominator, native_exception)
+    reduce_rational(env, result_numerator, result_denominator)
 }
 
 /// # Safety
@@ -333,17 +326,16 @@ fn rational_arithmetic(
 #[no_mangle]
 unsafe extern "C" fn nat_rust_rational_arithmetic(
     env: *mut c_void, receiver: Value, other: Value, operation: RationalOperation,
-    native_exception: *mut c_void, payload: *mut u64,
+    payload: *mut u64,
 ) -> Status {
-    unsafe { write_value_outcome(rational_arithmetic(env, receiver, other, operation, native_exception), payload) }
+    unsafe { write_value_outcome(rational_arithmetic(env, receiver, other, operation), payload) }
 }
 
 fn compare_rational(
-    env: *mut c_void, mut receiver: Value, mut other: Value, comparison: NumericComparison, native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    env: *mut c_void, mut receiver: Value, mut other: Value, comparison: NumericComparison, ) -> RubyResult<Value> {
     let Some((numerator, denominator)) = rational_parts(receiver) else { unsafe { abort() } };
     if let Some(other) = float_operand(other) {
-        let number = integer_ratio_to_float(env, numerator, denominator, 0, native_exception)?;
+        let number = integer_ratio_to_float(env, numerator, denominator, 0)?;
         return Ok(comparison.result(number.partial_cmp(&other)));
     }
     if let Some((other_numerator, other_denominator)) = integer_or_rational_parts(other) {
@@ -355,55 +347,54 @@ fn compare_rational(
             // Fractions stored in Rational objects are reduced.
             return Ok(Value::from_bool(false));
         }
-        let multiply = |left, right| IntegerArithmetic::Multiply.integral(left, right, native_exception);
+        let multiply = |left, right| IntegerArithmetic::Multiply.integral(left, right);
         let left = multiply(numerator, other_denominator)?;
         let right = multiply(other_numerator, denominator)?;
         return Ok(comparison.result(Some(compare_integers(left, right))));
     }
     if matches!(comparison, NumericComparison::Equal) {
-        let equal = send_operation(env, other, comparison.method(), receiver, native_exception)?;
+        let equal = send_operation(env, other, comparison.method(), receiver)?;
         return Ok(Value::from_bool(equal.is_truthy()));
     }
-    if try_coerce_operands(env, &mut receiver, &mut other, true, native_exception)? {
-        return send_operation(env, receiver, comparison.method(), other, native_exception);
+    if try_coerce_operands(env, &mut receiver, &mut other, true)? {
+        return send_operation(env, receiver, comparison.method(), other);
     }
     Ok(Value::NIL)
 }
 
 fn coerce_rational(
-    env: *mut c_void, receiver: Value, other: Value, native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    env: *mut c_void, receiver: Value, other: Value, ) -> RubyResult<Value> {
     let zero = Value::from_fixnum(0);
     let one = Value::from_fixnum(1);
     if is_integer(other) {
-        let fraction = box_rational(other, one, native_exception)?;
-        return array_pair(fraction, receiver, native_exception);
+        let fraction = box_rational(other, one)?;
+        return array_pair(fraction, receiver);
     }
     if float_operand(other).is_some() {
         let Some((numerator, denominator)) = rational_parts(receiver) else { unsafe { abort() } };
-        let number = integer_ratio_to_float(env, numerator, denominator, 0, native_exception)?;
-        let number = box_float(number, native_exception)?;
-        return array_pair(other, number, native_exception);
+        let number = integer_ratio_to_float(env, numerator, denominator, 0)?;
+        let number = box_float(number)?;
+        return array_pair(other, number);
     }
     if rational_parts(other).is_some() {
-        return array_pair(other, receiver, native_exception);
+        return array_pair(other, receiver);
     }
     if let Some((real, imaginary)) = complex_parts(other) {
         // An inexact zero keeps the operation in the Complex domain.
-        if float_operand(imaginary).is_none() && send_operation(env, imaginary, c"==", zero, native_exception)?.is_truthy() {
+        if float_operand(imaginary).is_none() && send_operation(env, imaginary, c"==", zero)?.is_truthy() {
             let rational = if is_integer(real) {
-                box_rational(real, one, native_exception)?
+                box_rational(real, one)?
             } else if rational_parts(real).is_some() {
                 real
             } else {
-                crate::kernel_module::kernel_rational(env, real, None, true, native_exception)?
+                crate::kernel_module::kernel_rational(env, real, None, true)?
             };
-            return array_pair(rational, receiver, native_exception);
+            return array_pair(rational, receiver);
         }
-        let complex = box_complex(receiver, zero, native_exception)?;
-        return array_pair(other, complex, native_exception);
+        let complex = box_complex(receiver, zero)?;
+        return array_pair(other, complex);
     }
-    rational_coercion_error(env, other, false, native_exception)
+    rational_coercion_error(env, other, false)
 }
 
 /// # Safety
@@ -412,9 +403,9 @@ fn coerce_rational(
 #[no_mangle]
 unsafe extern "C" fn nat_rust_compare_rational(
     env: *mut c_void, receiver: Value, other: Value, comparison: NumericComparison,
-    native_exception: *mut c_void, payload: *mut u64,
+    payload: *mut u64,
 ) -> Status {
-    unsafe { write_value_outcome(compare_rational(env, receiver, other, comparison, native_exception), payload) }
+    unsafe { write_value_outcome(compare_rational(env, receiver, other, comparison), payload) }
 }
 
 /// # Safety
@@ -422,9 +413,9 @@ unsafe extern "C" fn nat_rust_compare_rational(
 /// writable outcome slots must be valid.
 #[no_mangle]
 unsafe extern "C" fn nat_rust_coerce_rational(
-    env: *mut c_void, receiver: Value, other: Value, native_exception: *mut c_void, payload: *mut u64,
+    env: *mut c_void, receiver: Value, other: Value, payload: *mut u64,
 ) -> Status {
-    unsafe { write_value_outcome(coerce_rational(env, receiver, other, native_exception), payload) }
+    unsafe { write_value_outcome(coerce_rational(env, receiver, other), payload) }
 }
 
 // Keep these tags in sync with rational_object.cpp.
@@ -442,14 +433,13 @@ enum RationalUnary {
 }
 
 fn format_rational(
-    env: *mut c_void, numerator: Value, denominator: Value, parens: bool, native_exception: *mut c_void,
-) -> RubyResult<Value> {
-    with_integer_text(env, numerator, 10, native_exception, |numerator_bytes, numerator_length| {
-        with_integer_text(env, denominator, 10, native_exception, |denominator_bytes, denominator_length| {
-            let digits = joined_string_size(env, numerator_length, denominator_length, native_exception)?;
-            let size = joined_string_size(env, digits, if parens { 3 } else { 1 }, native_exception)?;
+    env: *mut c_void, numerator: Value, denominator: Value, parens: bool, ) -> RubyResult<Value> {
+    with_integer_text(env, numerator, 10, |numerator_bytes, numerator_length| {
+        with_integer_text(env, denominator, 10, |denominator_bytes, denominator_length| {
+            let digits = joined_string_size(env, numerator_length, denominator_length)?;
+            let size = joined_string_size(env, digits, if parens { 3 } else { 1 })?;
             let encoding = unsafe { nat_rust_ascii_encoding() };
-            let (result, bytes) = allocate_sized_string(size, encoding, native_exception)?;
+            let (result, bytes) = allocate_sized_string(size, encoding)?;
 
             unsafe {
                 let numerator_start = if parens {
@@ -472,8 +462,7 @@ fn format_rational(
 }
 
 fn rational_unary(
-    env: *mut c_void, receiver: Value, operation: RationalUnary, native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    env: *mut c_void, receiver: Value, operation: RationalUnary, ) -> RubyResult<Value> {
     let Some((numerator, denominator)) = rational_parts(receiver) else { unsafe { abort() } };
     match operation {
         RationalUnary::Numerator => Ok(numerator),
@@ -481,12 +470,12 @@ fn rational_unary(
         RationalUnary::Identity => Ok(receiver),
         RationalUnary::Zero => Ok(Value::from_bool(numerator.as_fixnum() == Some(0))),
         RationalUnary::ToFloat => {
-            let number = integer_ratio_to_float(env, numerator, denominator, 0, native_exception)?;
-            box_float(number, native_exception)
+            let number = integer_ratio_to_float(env, numerator, denominator, 0)?;
+            box_float(number)
         }
-        RationalUnary::MarshalDump => array_pair(numerator, denominator, native_exception),
+        RationalUnary::MarshalDump => array_pair(numerator, denominator),
         RationalUnary::Inspect | RationalUnary::ToString => {
-            format_rational(env, numerator, denominator, matches!(operation, RationalUnary::Inspect), native_exception)
+            format_rational(env, numerator, denominator, matches!(operation, RationalUnary::Inspect))
         }
     }
 }
@@ -496,13 +485,13 @@ fn rational_unary(
 /// both writable outcome slots must be valid.
 #[no_mangle]
 unsafe extern "C" fn nat_rust_rational_unary(
-    env: *mut c_void, receiver: Value, operation: RationalUnary, native_exception: *mut c_void, payload: *mut u64,
+    env: *mut c_void, receiver: Value, operation: RationalUnary, payload: *mut u64,
 ) -> Status {
-    unsafe { write_value_outcome(rational_unary(env, receiver, operation, native_exception), payload) }
+    unsafe { write_value_outcome(rational_unary(env, receiver, operation), payload) }
 }
 
 extern "C" {
-    fn nat_rust_rounding_mode(env: *mut c_void, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_rounding_mode(env: *mut c_void, value: Value, payload: *mut u64) -> Status;
 }
 
 fn rational_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> {
@@ -511,63 +500,63 @@ fn rational_outcome(call: impl FnOnce(*mut u64) -> Status) -> RubyResult<Value> 
     read_value_outcome(status, detail)
 }
 
-fn arithmetic(env: *mut c_void, receiver: Value, other: Value, operation: RationalOperation, ne: *mut c_void) -> RubyResult<Value> {
-    rational_outcome(|payload| unsafe { nat_rust_rational_arithmetic(env, receiver, other, operation, ne, payload) })
+fn arithmetic(env: *mut c_void, receiver: Value, other: Value, operation: RationalOperation) -> RubyResult<Value> {
+    rational_outcome(|payload| unsafe { nat_rust_rational_arithmetic(env, receiver, other, operation, payload) })
 }
 
-fn unary(env: *mut c_void, receiver: Value, operation: RationalUnary, ne: *mut c_void) -> RubyResult<Value> {
-    rational_outcome(|payload| unsafe { nat_rust_rational_unary(env, receiver, operation, ne, payload) })
+fn unary(env: *mut c_void, receiver: Value, operation: RationalUnary) -> RubyResult<Value> {
+    rational_outcome(|payload| unsafe { nat_rust_rational_unary(env, receiver, operation, payload) })
 }
 
-fn rounding(env: *mut c_void, receiver: Value, args: &crate::rust_method::MethodArgs, mode: DecimalRounding, ne: *mut c_void) -> RubyResult<Value> {
+fn rounding(env: *mut c_void, receiver: Value, args: &crate::rust_method::MethodArgs, mode: DecimalRounding) -> RubyResult<Value> {
     let precision = if args.len() > 0 { args.get(0) } else { Value::from_fixnum(0) };
-    rational_rounding(env, receiver, precision, mode, ne)
+    rational_rounding(env, receiver, precision, mode)
 }
 
-crate::rust_method::rust_method!(nat_rust_rational_add, |env, rational, args, _, _, ne| arithmetic(env, rational, args.get(0), RationalOperation::Add, ne));
-crate::rust_method::rust_method!(nat_rust_rational_sub, |env, rational, args, _, _, ne| arithmetic(env, rational, args.get(0), RationalOperation::Subtract, ne));
-crate::rust_method::rust_method!(nat_rust_rational_mul, |env, rational, args, _, _, ne| arithmetic(env, rational, args.get(0), RationalOperation::Multiply, ne));
-crate::rust_method::rust_method!(nat_rust_rational_div, |env, rational, args, _, _, ne| arithmetic(env, rational, args.get(0), RationalOperation::Divide, ne));
-crate::rust_method::rust_method!(nat_rust_rational_pow, |env, rational, args, _, _, ne| arithmetic(env, rational, args.get(0), RationalOperation::Power, ne));
-crate::rust_method::rust_method!(nat_rust_rational_cmp, |env, rational, args, _, _, ne| {
-    rational_outcome(|payload| unsafe { nat_rust_compare_rational(env, rational, args.get(0), NumericComparison::Order, ne, payload) })
+crate::rust_method::rust_method!(nat_rust_rational_add, |env, rational, args, _, _| arithmetic(env, rational, args.get(0), RationalOperation::Add));
+crate::rust_method::rust_method!(nat_rust_rational_sub, |env, rational, args, _, _| arithmetic(env, rational, args.get(0), RationalOperation::Subtract));
+crate::rust_method::rust_method!(nat_rust_rational_mul, |env, rational, args, _, _| arithmetic(env, rational, args.get(0), RationalOperation::Multiply));
+crate::rust_method::rust_method!(nat_rust_rational_div, |env, rational, args, _, _| arithmetic(env, rational, args.get(0), RationalOperation::Divide));
+crate::rust_method::rust_method!(nat_rust_rational_pow, |env, rational, args, _, _| arithmetic(env, rational, args.get(0), RationalOperation::Power));
+crate::rust_method::rust_method!(nat_rust_rational_cmp, |env, rational, args, _, _| {
+    rational_outcome(|payload| unsafe { nat_rust_compare_rational(env, rational, args.get(0), NumericComparison::Order, payload) })
 });
-crate::rust_method::rust_method!(nat_rust_rational_eq, |env, rational, args, _, _, ne| {
-    rational_outcome(|payload| unsafe { nat_rust_compare_rational(env, rational, args.get(0), NumericComparison::Equal, ne, payload) })
+crate::rust_method::rust_method!(nat_rust_rational_eq, |env, rational, args, _, _| {
+    rational_outcome(|payload| unsafe { nat_rust_compare_rational(env, rational, args.get(0), NumericComparison::Equal, payload) })
 });
-crate::rust_method::rust_method!(nat_rust_rational_coerce, |env, rational, args, _, _, ne| coerce_rational(env, rational, args.get(0), ne));
-crate::rust_method::rust_method!(nat_rust_rational_floor, |env, rational, args, _, _, ne| rounding(env, rational, &args, DecimalRounding::Floor, ne));
-crate::rust_method::rust_method!(nat_rust_rational_ceil, |env, rational, args, _, _, ne| rounding(env, rational, &args, DecimalRounding::Ceil, ne));
-crate::rust_method::rust_method!(nat_rust_rational_truncate, |env, rational, args, _, _, ne| rounding(env, rational, &args, DecimalRounding::Truncate, ne));
-crate::rust_method::rust_method!(nat_rust_rational_round, |env, rational, args, keywords, _, ne| {
+crate::rust_method::rust_method!(nat_rust_rational_coerce, |env, rational, args, _, _| coerce_rational(env, rational, args.get(0)));
+crate::rust_method::rust_method!(nat_rust_rational_floor, |env, rational, args, _, _| rounding(env, rational, &args, DecimalRounding::Floor));
+crate::rust_method::rust_method!(nat_rust_rational_ceil, |env, rational, args, _, _| rounding(env, rational, &args, DecimalRounding::Ceil));
+crate::rust_method::rust_method!(nat_rust_rational_truncate, |env, rational, args, _, _| rounding(env, rational, &args, DecimalRounding::Truncate));
+crate::rust_method::rust_method!(nat_rust_rational_round, |env, rational, args, keywords, _| {
     let half = keywords.get(0).unwrap_or(Value::NIL);
     let mut detail = 0;
-    let status = unsafe { nat_rust_rounding_mode(env, half, ne, &mut detail) };
+    let status = unsafe { nat_rust_rounding_mode(env, half, &mut detail) };
     let mode = crate::read_outcome(status, detail)?;
     let mode = match mode {
         4 => DecimalRounding::HalfDown,
         5 => DecimalRounding::HalfEven,
         _ => DecimalRounding::HalfUp,
     };
-    rounding(env, rational, &args, mode, ne)
+    rounding(env, rational, &args, mode)
 });
-crate::rust_method::rust_method!(nat_rust_rational_to_i, |env, rational, _, _, _, ne| {
-    rational_rounding(env, rational, Value::from_fixnum(0), DecimalRounding::Truncate, ne)
+crate::rust_method::rust_method!(nat_rust_rational_to_i, |env, rational, _, _, _| {
+    rational_rounding(env, rational, Value::from_fixnum(0), DecimalRounding::Truncate)
 });
-crate::rust_method::rust_method!(nat_rust_rational_numerator, |env, rational, _, _, _, ne| unary(env, rational, RationalUnary::Numerator, ne));
-crate::rust_method::rust_method!(nat_rust_rational_denominator, |env, rational, _, _, _, ne| unary(env, rational, RationalUnary::Denominator, ne));
-crate::rust_method::rust_method!(nat_rust_rational_to_r, |env, rational, _, _, _, ne| unary(env, rational, RationalUnary::Identity, ne));
-crate::rust_method::rust_method!(nat_rust_rational_zero_p, |env, rational, _, _, _, ne| unary(env, rational, RationalUnary::Zero, ne));
-crate::rust_method::rust_method!(nat_rust_rational_to_f, |env, rational, _, _, _, ne| unary(env, rational, RationalUnary::ToFloat, ne));
-crate::rust_method::rust_method!(nat_rust_rational_marshal_dump, |env, rational, _, _, _, ne| unary(env, rational, RationalUnary::MarshalDump, ne));
-crate::rust_method::rust_method!(nat_rust_rational_inspect, |env, rational, _, _, _, ne| unary(env, rational, RationalUnary::Inspect, ne));
-crate::rust_method::rust_method!(nat_rust_rational_to_s, |env, rational, _, _, _, ne| unary(env, rational, RationalUnary::ToString, ne));
+crate::rust_method::rust_method!(nat_rust_rational_numerator, |env, rational, _, _, _| unary(env, rational, RationalUnary::Numerator));
+crate::rust_method::rust_method!(nat_rust_rational_denominator, |env, rational, _, _, _| unary(env, rational, RationalUnary::Denominator));
+crate::rust_method::rust_method!(nat_rust_rational_to_r, |env, rational, _, _, _| unary(env, rational, RationalUnary::Identity));
+crate::rust_method::rust_method!(nat_rust_rational_zero_p, |env, rational, _, _, _| unary(env, rational, RationalUnary::Zero));
+crate::rust_method::rust_method!(nat_rust_rational_to_f, |env, rational, _, _, _| unary(env, rational, RationalUnary::ToFloat));
+crate::rust_method::rust_method!(nat_rust_rational_marshal_dump, |env, rational, _, _, _| unary(env, rational, RationalUnary::MarshalDump));
+crate::rust_method::rust_method!(nat_rust_rational_inspect, |env, rational, _, _, _| unary(env, rational, RationalUnary::Inspect));
+crate::rust_method::rust_method!(nat_rust_rational_to_s, |env, rational, _, _, _| unary(env, rational, RationalUnary::ToString));
 
-unsafe fn rational_coercion_error_status(env: *mut c_void, other: Value, inspect_literals: bool, native_exception: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn rational_coercion_error_status(env: *mut c_void, other: Value, inspect_literals: bool, payload: *mut u64) -> Status {
     use crate::errors::{raise, Part};
     let outcome = {
         let description = if inspect_literals { Part::DescribeSymbol(other) } else { Part::ClassOf(other) };
-        raise(env, c"TypeError", &[description, Part::Text(b" can't be coerced into Rational")], native_exception)
+        raise(env, c"TypeError", &[description, Part::Text(b" can't be coerced into Rational")])
     };
     unsafe { crate::write_value_outcome(outcome, payload) }
 }

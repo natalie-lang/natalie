@@ -1,5 +1,5 @@
 use crate::{float_object::{box_float, float_operand}, rust_call::{rust_call, CallArgs}, RubyResult, Value};
-use core::ffi::{c_int, c_void};
+use core::ffi::c_int;
 
 extern "C" {
     fn acos(x: f64) -> f64;
@@ -35,8 +35,8 @@ fn number(args: &CallArgs, index: usize) -> f64 {
     float_operand(args.get(index)).unwrap_or(f64::NAN)
 }
 
-fn pair(first: Value, second: Value, ne: *mut c_void) -> RubyResult<Value> {
-    let (handle, result) = crate::array_object::ArrayHandle::create(2, ne)?;
+fn pair(first: Value, second: Value) -> RubyResult<Value> {
+    let (handle, result) = crate::array_object::ArrayHandle::create(2)?;
     let _lock = crate::gc::GcLock::new();
     unsafe {
         handle.push_locked(first);
@@ -47,7 +47,7 @@ fn pair(first: Value, second: Value, ne: *mut c_void) -> RubyResult<Value> {
 
 macro_rules! unary_math {
     ($export:ident, $function:ident) => {
-        rust_call!($export, |_, _, args, ne| box_float(unsafe { $function(number(&args, 0)) }, ne));
+        rust_call!($export, |_, _, args| box_float(unsafe { $function(number(&args, 0)) }));
     };
 }
 
@@ -75,19 +75,19 @@ unary_math!(nat_rust_math_tan, tan);
 unary_math!(nat_rust_math_tanh, tanh);
 unary_math!(nat_rust_math_tgamma, tgamma);
 
-rust_call!(nat_rust_math_atan2, |_, _, args, ne| box_float(unsafe { atan2(number(&args, 0), number(&args, 1)) }, ne));
-rust_call!(nat_rust_math_ldexp, |_, _, args, ne| {
+rust_call!(nat_rust_math_atan2, |_, _, args| box_float(unsafe { atan2(number(&args, 0), number(&args, 1)) }));
+rust_call!(nat_rust_math_ldexp, |_, _, args| {
     let exponent = args.get(1).as_fixnum().unwrap_or(0);
     let exponent = exponent.max(c_int::MIN as i64).min(c_int::MAX as i64) as c_int;
-    box_float(unsafe { ldexp(number(&args, 0), exponent) }, ne)
+    box_float(unsafe { ldexp(number(&args, 0), exponent) })
 });
-rust_call!(nat_rust_math_frexp, |_, _, args, ne| {
+rust_call!(nat_rust_math_frexp, |_, _, args| {
     let mut exponent: c_int = 0;
     let significand = unsafe { frexp(number(&args, 0), &mut exponent) };
-    pair(box_float(significand, ne)?, Value::from_fixnum(exponent as i64), ne)
+    pair(box_float(significand)?, Value::from_fixnum(exponent as i64))
 });
-rust_call!(nat_rust_math_lgamma, |_, _, args, ne| {
+rust_call!(nat_rust_math_lgamma, |_, _, args| {
     let mut sign: c_int = 1;
     let value = unsafe { lgamma_r(number(&args, 0), &mut sign) };
-    pair(box_float(value, ne)?, Value::from_fixnum(sign as i64), ne)
+    pair(box_float(value)?, Value::from_fixnum(sign as i64))
 });

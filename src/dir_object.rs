@@ -38,25 +38,25 @@ extern "C" {
     fn chdir(path: *const c_char) -> c_int;
     fn getcwd(buffer: *mut c_char, size: usize) -> *mut c_char;
     fn strlen(text: *const c_char) -> usize;
-    fn nat_rust_env_errno(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_env_errno(env: *mut c_void, payload: *mut u64) -> Status;
 }
 
-fn errno_error(env: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
+fn errno_error(env: *mut c_void) -> RubyResult<Value> {
     let mut detail = 0;
-    let status = unsafe { nat_rust_env_errno(env, native_exception, &mut detail) };
+    let status = unsafe { nat_rust_env_errno(env, &mut detail) };
     read_value_outcome(status, detail)
 }
 
-fn zero_or_errno(env: *mut c_void, result: c_int, native_exception: *mut c_void) -> RubyResult<Value> {
+fn zero_or_errno(env: *mut c_void, result: c_int) -> RubyResult<Value> {
     if result < 0 {
-        return errno_error(env, native_exception);
+        return errno_error(env);
     }
     Ok(Value::from_fixnum(0))
 }
 
 // A NUL-terminated copy of a String, rejecting embedded NUL bytes.
-fn c_path(env: *mut c_void, path: Value, native_exception: *mut c_void) -> RubyResult<crate::byte_buffer::Bytes> {
-    let path = coerce_value(env, path, ValueConversion::String, native_exception)?;
+fn c_path(env: *mut c_void, path: Value) -> RubyResult<crate::byte_buffer::Bytes> {
+    let path = coerce_value(env, path, ValueConversion::String)?;
     let pointer = path.to_bits() as *mut c_void;
     let (bytes, length) = unsafe { (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) };
     let mut copy = crate::byte_buffer::Bytes::new();
@@ -67,7 +67,7 @@ fn c_path(env: *mut c_void, path: Value, native_exception: *mut c_void) -> RubyR
             let message = b"path name contains null byte";
             let mut detail = 0;
             let status = unsafe {
-                pack_argument_error_status(env, message.as_ptr().cast(), message.len(), native_exception, &mut detail)
+                pack_argument_error_status(env, message.as_ptr().cast(), message.len(), &mut detail)
             };
             read_value_outcome(status, detail)?;
         }
@@ -78,16 +78,16 @@ fn c_path(env: *mut c_void, path: Value, native_exception: *mut c_void) -> RubyR
     Ok(copy)
 }
 
-fn open_handle(env: *mut c_void, directory: Value, native_exception: *mut c_void) -> RubyResult<*mut c_void> {
+fn open_handle(env: *mut c_void, directory: Value) -> RubyResult<*mut c_void> {
     let handle = unsafe { dir_handle(directory).read() };
     if handle.is_null() {
-        return integer_error(env, c"IOError", c"closed directory", native_exception);
+        return integer_error(env, c"IOError", c"closed directory");
     }
     Ok(handle)
 }
 
-fn c_string(text: *const c_char, native_exception: *mut c_void) -> RubyResult<Value> {
-    string_from_bytes(text.cast(), unsafe { strlen(text) }, utf8_encoding(), native_exception)
+fn c_string(text: *const c_char) -> RubyResult<Value> {
+    string_from_bytes(text.cast(), unsafe { strlen(text) }, utf8_encoding())
 }
 
 enum DirOperation {
@@ -110,18 +110,17 @@ enum DirOperation {
 
 fn operate(
     env: *mut c_void, receiver: Value, operation: DirOperation, first: Value, second: Value,
-    native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    ) -> RubyResult<Value> {
     use DirOperation::*;
     match operation {
-        PathArgument => path_argument(env, first, native_exception),
+        PathArgument => path_argument(env, first),
         Open => {
-            let first = path_argument(env, first, native_exception)?;
-            let first = crate::send_with_arguments(env, first, c"dup", &[], native_exception)?;
-            let path = c_path(env, first, native_exception)?;
+            let first = path_argument(env, first)?;
+            let first = crate::send_with_arguments(env, first, c"dup", &[])?;
+            let path = c_path(env, first)?;
             let handle = unsafe { opendir(path.data.cast()) };
             if handle.is_null() {
-                return errno_error(env, native_exception);
+                return errno_error(env);
             }
             let slot = unsafe { dir_handle(receiver) };
             let previous = unsafe { slot.read() };
@@ -137,27 +136,27 @@ fn operate(
             Ok(receiver)
         }
         Read => {
-            let handle = open_handle(env, receiver, native_exception)?;
+            let handle = open_handle(env, receiver)?;
             let entry = unsafe { readdir(handle) };
             if entry.is_null() {
                 return Ok(Value::NIL);
             }
             let name = entry.wrapping_add(NAME_OFFSET);
             let length = unsafe { strlen(name.cast()) };
-            string_from_bytes(name, length, unsafe { (*dir_state(receiver)).encoding }, native_exception)
+            string_from_bytes(name, length, unsafe { (*dir_state(receiver)).encoding })
         }
         Tell => {
-            let handle = open_handle(env, receiver, native_exception)?;
+            let handle = open_handle(env, receiver)?;
             Ok(Value::from_fixnum(unsafe { telldir(handle) } as i64))
         }
         Rewind => {
-            let handle = open_handle(env, receiver, native_exception)?;
+            let handle = open_handle(env, receiver)?;
             unsafe { rewinddir(handle) };
             Ok(receiver)
         }
         Seek => {
-            let handle = open_handle(env, receiver, native_exception)?;
-            let position = coerce_value(env, first, ValueConversion::Integer, native_exception)?;
+            let handle = open_handle(env, receiver)?;
+            let position = coerce_value(env, first, ValueConversion::Integer)?;
             unsafe { seekdir(handle, position.as_fixnum().unwrap_or(0) as c_long) };
             Ok(position)
         }
@@ -173,34 +172,34 @@ fn operate(
             Ok(Value::NIL)
         }
         Fileno => {
-            let handle = open_handle(env, receiver, native_exception)?;
+            let handle = open_handle(env, receiver)?;
             Ok(Value::from_fixnum(unsafe { dirfd(handle) } as i64))
         }
         Path => Ok(unsafe { (*dir_state(receiver)).path }),
         Chroot => {
-            let path = c_path(env, path_argument(env, first, native_exception)?, native_exception)?;
-            zero_or_errno(env, unsafe { chroot(path.data.cast()) }, native_exception)
+            let path = c_path(env, path_argument(env, first)?)?;
+            zero_or_errno(env, unsafe { chroot(path.data.cast()) })
         }
         Mkdir => {
-            let path = c_path(env, path_argument(env, first, native_exception)?, native_exception)?;
-            let mode = coerce_value(env, second, ValueConversion::Integer, native_exception)?;
+            let path = c_path(env, path_argument(env, first)?)?;
+            let mode = coerce_value(env, second, ValueConversion::Integer)?;
             let mode = mode.as_fixnum().unwrap_or(0o777) as Mode;
-            zero_or_errno(env, unsafe { mkdir(path.data.cast(), mode) }, native_exception)
+            zero_or_errno(env, unsafe { mkdir(path.data.cast(), mode) })
         }
         Rmdir => {
-            let path = c_path(env, path_argument(env, first, native_exception)?, native_exception)?;
-            zero_or_errno(env, unsafe { rmdir(path.data.cast()) }, native_exception)
+            let path = c_path(env, path_argument(env, first)?)?;
+            zero_or_errno(env, unsafe { rmdir(path.data.cast()) })
         }
         Pwd => {
             let mut buffer = [0 as c_char; PATH_LIMIT];
             if unsafe { getcwd(buffer.as_mut_ptr(), PATH_LIMIT) }.is_null() {
-                return errno_error(env, native_exception);
+                return errno_error(env);
             }
-            c_string(buffer.as_ptr(), native_exception)
+            c_string(buffer.as_ptr())
         }
         Chdir => {
-            let path = c_path(env, path_argument(env, first, native_exception)?, native_exception)?;
-            zero_or_errno(env, unsafe { chdir(path.data.cast()) }, native_exception)
+            let path = c_path(env, path_argument(env, first)?)?;
+            zero_or_errno(env, unsafe { chdir(path.data.cast()) })
         }
         Home => {
             let (bytes, length) = if first.is_nil() {
@@ -214,35 +213,35 @@ fn operate(
             if !found {
                 return Ok(Value::NIL);
             }
-            c_string(home, native_exception)
+            c_string(home)
         }
     }
 }
 
 // A path argument as MRI converts one: `to_path` first, then `to_str`.
-pub(crate) fn path_argument(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+pub(crate) fn path_argument(env: *mut c_void, value: Value) -> RubyResult<Value> {
     let mut value = value;
-    if !unsafe { crate::object::is_string(value) } && crate::responds_to(env, value, c"to_path", native_exception)? {
-        value = crate::send_with_arguments(env, value, c"to_path", &[], native_exception)?;
+    if !unsafe { crate::object::is_string(value) } && crate::responds_to(env, value, c"to_path")? {
+        value = crate::send_with_arguments(env, value, c"to_path", &[])?;
     }
-    coerce_value(env, value, ValueConversion::String, native_exception)
+    coerce_value(env, value, ValueConversion::String)
 }
 
-rust_call!(nat_rust_dir_open, |env, receiver, args, ne| operate(env, receiver, DirOperation::Open, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_dir_read, |env, receiver, args, ne| operate(env, receiver, DirOperation::Read, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_dir_tell, |env, receiver, args, ne| operate(env, receiver, DirOperation::Tell, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_dir_rewind, |env, receiver, args, ne| operate(env, receiver, DirOperation::Rewind, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_dir_seek, |env, receiver, args, ne| operate(env, receiver, DirOperation::Seek, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_dir_close, |env, receiver, args, ne| operate(env, receiver, DirOperation::Close, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_dir_fileno, |env, receiver, args, ne| operate(env, receiver, DirOperation::Fileno, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_dir_get_path, |env, receiver, args, ne| operate(env, receiver, DirOperation::Path, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_dir_chroot, |env, receiver, args, ne| operate(env, receiver, DirOperation::Chroot, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_dir_mkdir, |env, receiver, args, ne| operate(env, receiver, DirOperation::Mkdir, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_dir_rmdir, |env, receiver, args, ne| operate(env, receiver, DirOperation::Rmdir, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_dir_pwd, |env, receiver, args, ne| operate(env, receiver, DirOperation::Pwd, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_dir_chdir, |env, receiver, args, ne| operate(env, receiver, DirOperation::Chdir, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_dir_home, |env, receiver, args, ne| operate(env, receiver, DirOperation::Home, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_dir_path_argument, |env, receiver, args, ne| operate(env, receiver, DirOperation::PathArgument, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_dir_open, |env, receiver, args| operate(env, receiver, DirOperation::Open, args.get(0), args.get(1)));
+rust_call!(nat_rust_dir_read, |env, receiver, args| operate(env, receiver, DirOperation::Read, args.get(0), args.get(1)));
+rust_call!(nat_rust_dir_tell, |env, receiver, args| operate(env, receiver, DirOperation::Tell, args.get(0), args.get(1)));
+rust_call!(nat_rust_dir_rewind, |env, receiver, args| operate(env, receiver, DirOperation::Rewind, args.get(0), args.get(1)));
+rust_call!(nat_rust_dir_seek, |env, receiver, args| operate(env, receiver, DirOperation::Seek, args.get(0), args.get(1)));
+rust_call!(nat_rust_dir_close, |env, receiver, args| operate(env, receiver, DirOperation::Close, args.get(0), args.get(1)));
+rust_call!(nat_rust_dir_fileno, |env, receiver, args| operate(env, receiver, DirOperation::Fileno, args.get(0), args.get(1)));
+rust_call!(nat_rust_dir_get_path, |env, receiver, args| operate(env, receiver, DirOperation::Path, args.get(0), args.get(1)));
+rust_call!(nat_rust_dir_chroot, |env, receiver, args| operate(env, receiver, DirOperation::Chroot, args.get(0), args.get(1)));
+rust_call!(nat_rust_dir_mkdir, |env, receiver, args| operate(env, receiver, DirOperation::Mkdir, args.get(0), args.get(1)));
+rust_call!(nat_rust_dir_rmdir, |env, receiver, args| operate(env, receiver, DirOperation::Rmdir, args.get(0), args.get(1)));
+rust_call!(nat_rust_dir_pwd, |env, receiver, args| operate(env, receiver, DirOperation::Pwd, args.get(0), args.get(1)));
+rust_call!(nat_rust_dir_chdir, |env, receiver, args| operate(env, receiver, DirOperation::Chdir, args.get(0), args.get(1)));
+rust_call!(nat_rust_dir_home, |env, receiver, args| operate(env, receiver, DirOperation::Home, args.get(0), args.get(1)));
+rust_call!(nat_rust_dir_path_argument, |env, receiver, args| operate(env, receiver, DirOperation::PathArgument, args.get(0), args.get(1)));
 
 // A Dir is an object header followed by this state. Rust lays the object
 // out itself; there's no C++ class.
@@ -271,8 +270,8 @@ unsafe fn dir_handle(directory: Value) -> *mut *mut c_void {
 ///
 /// `klass` must be a live class and the outcome slots writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_construct_dir(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
-    let outcome = crate::object::allocate_object(klass.to_bits() as *mut c_void, DIR, DIR_SIZE, native_exception).map(|cell| {
+unsafe extern "C" fn nat_rust_construct_dir(klass: Value, payload: *mut u64) -> Status {
+    let outcome = crate::object::allocate_object(klass.to_bits() as *mut c_void, DIR, DIR_SIZE).map(|cell| {
         let directory = Value::from_bits(cell as u64);
         unsafe { (*dir_state(directory)).path = Value::NIL };
         directory
@@ -280,13 +279,13 @@ unsafe extern "C" fn nat_rust_construct_dir(klass: Value, native_exception: *mut
     unsafe { crate::write_value_outcome(outcome, payload) }
 }
 
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> Status {
     let state = unsafe { &*dir_state(Value::from_bits(object as u64)) };
-    let status = unsafe { crate::nat_rust_visit_value(visitor, state.path, native_exception, payload) };
+    let status = unsafe { crate::nat_rust_visit_value(visitor, state.path, payload) };
     if !matches!(status, Status::Ok) {
         return status;
     }
-    unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(state.encoding as u64), native_exception, payload) }
+    unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(state.encoding as u64), payload) }
 }
 
 pub(crate) unsafe fn drop_payload(object: *mut c_void) {

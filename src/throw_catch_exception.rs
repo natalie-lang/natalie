@@ -50,16 +50,15 @@ pub(crate) unsafe extern "C" fn nat_rust_throw_data_value(
 pub(crate) unsafe extern "C" fn nat_rust_trace_throw_data(
     data: *const ThrowData,
     visitor: *mut c_void,
-    native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
     let data = unsafe { &*data };
-    let status = unsafe { nat_rust_visit_value(visitor, data.tag, native_exception, payload) };
+    let status = unsafe { nat_rust_visit_value(visitor, data.tag, payload) };
     if !matches!(status, Status::Ok) {
         return status;
     }
     if let Some(value) = data.value {
-        return unsafe { nat_rust_visit_value(visitor, value, native_exception, payload) };
+        return unsafe { nat_rust_visit_value(visitor, value, payload) };
     }
     Status::Ok
 }
@@ -70,10 +69,9 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_throw_data(
 pub(crate) unsafe fn catch_tags_equal(
     tag: Value,
     candidate: Value,
-    native_exception: *mut c_void,
-) -> RubyResult<bool> {
+    ) -> RubyResult<bool> {
     let mut payload = 0;
-    let status = unsafe { nat_rust_catch_tags_equal(tag, candidate, native_exception, &mut payload) };
+    let status = unsafe { nat_rust_catch_tags_equal(tag, candidate, &mut payload) };
     Ok(read_outcome(status, payload)? != 0)
 }
 
@@ -84,10 +82,9 @@ pub(crate) unsafe fn catch_tags_equal(
 pub(crate) unsafe fn matching_value(
     jump: u64,
     tag: Value,
-    native_exception: *mut c_void,
-) -> RubyResult<Option<Value>> {
+    ) -> RubyResult<Option<Value>> {
     let data = unsafe { &*throw_data(jump as *const c_void).cast::<ThrowData>() };
-    if unsafe { catch_tags_equal(data.tag, tag, native_exception) }? {
+    if unsafe { catch_tags_equal(data.tag, tag) }? {
         Ok(Some(data.value.unwrap_or(Value::NIL)))
     } else {
         Ok(None)
@@ -101,10 +98,9 @@ pub(crate) unsafe fn matching_value(
 pub(crate) unsafe fn new_exit(
     tag: Value,
     value: Value,
-    native_exception: *mut c_void,
-) -> RubyResult<RubyExit> {
+    ) -> RubyResult<RubyExit> {
     let mut payload = 0;
-    let status = unsafe { nat_rust_new_throw_exit(tag, value, native_exception, &mut payload) };
+    let status = unsafe { nat_rust_new_throw_exit(tag, value, &mut payload) };
     read_outcome(status, payload).map(RubyExit::Throw)
 }
 
@@ -120,7 +116,7 @@ unsafe fn throw_data(jump: *const c_void) -> *const c_void {
 ///
 /// The outcome slot must be writable.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_catch_tags_equal(tag: Value, candidate: Value, _native_exception: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe extern "C" fn nat_rust_catch_tags_equal(tag: Value, candidate: Value, payload: *mut u64) -> Status {
     let tag_integer = crate::integer_methods::is_integer(tag);
     let candidate_integer = crate::integer_methods::is_integer(candidate);
     let equal = if tag_integer && candidate_integer {
@@ -140,7 +136,7 @@ const THROW_CATCH_KIND: u8 = 11;
 const THROW_CATCH_SIZE: usize = 8 + core::mem::size_of::<ThrowData>();
 
 // A ThrowCatchException cell carrying `tag` and `value`.
-unsafe fn nat_rust_new_throw_exit(tag: Value, value: Value, _native_exception: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn nat_rust_new_throw_exit(tag: Value, value: Value, payload: *mut u64) -> Status {
     extern "C" {
         fn abort() -> !;
         fn nat_rust_heap_allocate(size: usize) -> *mut u8;

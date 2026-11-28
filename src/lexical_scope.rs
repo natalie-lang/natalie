@@ -61,15 +61,14 @@ pub(crate) unsafe fn links(scope: *const c_void) -> (*mut c_void, *mut c_void) {
 pub(crate) unsafe extern "C" fn nat_rust_trace_lexical_scope(
     data: *const LexicalScopeData,
     visitor: *mut c_void,
-    native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
     let data = unsafe { &*data };
-    let status = unsafe { nat_rust_visit_cell(visitor, data.parent, native_exception, payload) };
+    let status = unsafe { nat_rust_visit_cell(visitor, data.parent, payload) };
     if !matches!(status, Status::Ok) {
         return status;
     }
-    unsafe { nat_rust_visit_cell(visitor, data.module, native_exception, payload) }
+    unsafe { nat_rust_visit_cell(visitor, data.module, payload) }
 }
 
 // object_layout.cpp checks this offset.

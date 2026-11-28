@@ -13,14 +13,14 @@ unsafe extern "C" fn mark_collected(_: *mut core::ffi::c_void) {
 }
 
 // [class] => a new instance of the class whose collection sets the flag.
-natalie_runtime::rust_call!(nat_test_gc_probe, |env, _, args, ne| {
-    let class = native_data_class(env, args.get(0), ne)?;
-    let probe = send_with_arguments(env, class, c"new", &[], ne)?;
+natalie_runtime::rust_call!(nat_test_gc_probe, |env, _, args| {
+    let class = native_data_class(env, args.get(0))?;
+    let probe = send_with_arguments(env, class, c"new", &[])?;
     set_native_data(probe, core::ptr::addr_of_mut!(PROBE_DATA).cast(), Some(mark_collected));
     Ok(probe)
 });
 
 // Whether a probe was collected since the last call, clearing the flag.
-natalie_runtime::rust_call!(nat_test_gc_probe_collected, |_, _, _, _| {
+natalie_runtime::rust_call!(nat_test_gc_probe_collected, |_, _, _| {
     Ok(Value::from_bool(COLLECTED.swap(false, Ordering::SeqCst)))
 });

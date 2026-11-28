@@ -25,19 +25,17 @@ pub(crate) enum IvarOperation {
 }
 
 unsafe fn mutable_ivar_receiver(
-    env: *mut c_void, receiver: Value, native_exception: *mut c_void,
-) -> RubyResult<*mut c_void> {
+    env: *mut c_void, receiver: Value, ) -> RubyResult<*mut c_void> {
     let mut result = 0;
-    let status = unsafe { nat_rust_check_ivar_mutable(env, receiver, native_exception, &mut result) };
+    let status = unsafe { nat_rust_check_ivar_mutable(env, receiver, &mut result) };
     read_outcome(status, result).map(|object| object as *mut c_void)
 }
 
 unsafe fn access_ivar(
     env: *mut c_void, object: *mut c_void, name: *mut c_void, value: Value,
-    operation: IvarOperation, native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    operation: IvarOperation, ) -> RubyResult<Value> {
     let mut result = 0;
-    let status = unsafe { nat_rust_access_ivar(env, object, name, value, operation, native_exception, &mut result) };
+    let status = unsafe { nat_rust_access_ivar(env, object, name, value, operation, &mut result) };
     read_value_outcome(status, result)
 }
 
@@ -47,17 +45,16 @@ unsafe fn access_ivar(
 ///
 /// The environment, receiver, symbol, and written value must remain live.
 pub(crate) unsafe fn access_named_ivar(
-    env: *mut c_void, receiver: Value, name: *mut c_void, write: Option<Value>, native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    env: *mut c_void, receiver: Value, name: *mut c_void, write: Option<Value>, ) -> RubyResult<Value> {
     if let Some(value) = write {
-        let object = unsafe { mutable_ivar_receiver(env, receiver, native_exception) }?;
-        return unsafe { access_ivar(env, object, name, value, IvarOperation::Set, native_exception) };
+        let object = unsafe { mutable_ivar_receiver(env, receiver) }?;
+        return unsafe { access_ivar(env, object, name, value, IvarOperation::Set) };
     }
     let object = unsafe { nat_rust_ivar_receiver(receiver) };
     if object.is_null() {
         return Ok(Value::NIL);
     }
-    unsafe { access_ivar(env, object, name, Value::NIL, IvarOperation::Get, native_exception) }
+    unsafe { access_ivar(env, object, name, Value::NIL, IvarOperation::Get) }
 }
 
 /// # Safety
@@ -67,18 +64,18 @@ pub(crate) unsafe fn access_named_ivar(
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_access_compiled_ivar(
     env: *mut c_void, receiver: Value, name: *mut c_void, value: Value, operation: IvarOperation,
-    native_exception: *mut c_void, payload: *mut u64,
+    payload: *mut u64,
 ) -> Status {
     let outcome = match operation {
-        IvarOperation::Get => unsafe { access_named_ivar(env, receiver, name, None, native_exception) },
-        IvarOperation::Set => unsafe { access_named_ivar(env, receiver, name, Some(value), native_exception) }
+        IvarOperation::Get => unsafe { access_named_ivar(env, receiver, name, None) },
+        IvarOperation::Set => unsafe { access_named_ivar(env, receiver, name, Some(value)) }
             .map(|_| Value::NIL),
         IvarOperation::Defined => {
             let object = unsafe { nat_rust_ivar_receiver(receiver) };
             if object.is_null() {
                 Ok(Value::from_bool(false))
             } else {
-                unsafe { access_ivar(env, object, name, Value::NIL, operation, native_exception) }
+                unsafe { access_ivar(env, object, name, Value::NIL, operation) }
             }
         }
         IvarOperation::Remove | IvarOperation::List => unsafe { abort() },
@@ -97,13 +94,12 @@ pub(crate) unsafe extern "C" fn nat_rust_reflect_ivar(
     name: Value,
     value: Value,
     operation: IvarOperation,
-    native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
         let coerce_name = || {
             let mut result = 0;
-            let status = unsafe { nat_rust_coerce_ivar_name(env, name, native_exception, &mut result) };
+            let status = unsafe { nat_rust_coerce_ivar_name(env, name, &mut result) };
             read_outcome(status, result).map(|name| name as *mut c_void)
         };
         let (object, symbol) = match operation {
@@ -116,19 +112,19 @@ pub(crate) unsafe extern "C" fn nat_rust_reflect_ivar(
             }
             IvarOperation::Get => {
                 let symbol = coerce_name()?;
-                return unsafe { access_named_ivar(env, receiver, symbol, None, native_exception) };
+                return unsafe { access_named_ivar(env, receiver, symbol, None) };
             }
             IvarOperation::Set => {
                 let symbol = coerce_name()?;
-                return unsafe { access_named_ivar(env, receiver, symbol, Some(value), native_exception) };
+                return unsafe { access_named_ivar(env, receiver, symbol, Some(value)) };
             }
             IvarOperation::Remove => {
                 let symbol = coerce_name()?;
-                (unsafe { mutable_ivar_receiver(env, receiver, native_exception) }?, symbol)
+                (unsafe { mutable_ivar_receiver(env, receiver) }?, symbol)
             }
             IvarOperation::List => (unsafe { nat_rust_ivar_receiver(receiver) }, null_mut()),
         };
-        unsafe { access_ivar(env, object, symbol, value, operation, native_exception) }
+        unsafe { access_ivar(env, object, symbol, value, operation) }
     })();
     unsafe { write_value_outcome(outcome, payload) }
 }
@@ -378,15 +374,15 @@ unsafe fn remove_ivar(table: *mut InstanceVariables, name: *mut c_void) -> Optio
     Some(value)
 }
 
-unsafe fn list_ivar_names(table: *const InstanceVariables, native_exception: *mut c_void) -> RubyResult<Value> {
+unsafe fn list_ivar_names(table: *const InstanceVariables) -> RubyResult<Value> {
     let table = unsafe { table.as_ref() };
-    let (_, result) = ArrayHandle::create(table.map_or(0, |table| table.len), native_exception)?;
+    let (_, result) = ArrayHandle::create(table.map_or(0, |table| table.len))?;
     if let Some(table) = table {
         for entry in table.entries() {
             let name = unsafe { (*entry).name };
             let mut detail = 0;
             let status = unsafe {
-                nat_rust_append_symbol(result.to_bits() as *mut c_void, name, native_exception, &mut detail)
+                nat_rust_append_symbol(result.to_bits() as *mut c_void, name, &mut detail)
             };
             read_outcome(status, detail)?;
         }
@@ -402,7 +398,7 @@ unsafe fn list_ivar_names(table: *const InstanceVariables, native_exception: *mu
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_access_ivar_table(
     env: *mut c_void, owner: *mut *mut InstanceVariables, name: *mut c_void, value: Value,
-    operation: IvarOperation, native_exception: *mut c_void, payload: *mut u64,
+    operation: IvarOperation, payload: *mut u64,
 ) -> Status {
     let table = if owner.is_null() { null_mut() } else { unsafe { owner.read() } };
     let outcome = match operation {
@@ -417,11 +413,11 @@ pub(crate) unsafe extern "C" fn nat_rust_access_ivar_table(
                 Ok(removed)
             } else {
                 let mut detail = 0;
-                let status = unsafe { raise_missing_ivar(env, name, native_exception, &mut detail) };
+                let status = unsafe { raise_missing_ivar(env, name, &mut detail) };
                 read_value_outcome(status, detail)
             }
         }
-        IvarOperation::List => unsafe { list_ivar_names(table, native_exception) },
+        IvarOperation::List => unsafe { list_ivar_names(table) },
     };
     unsafe { write_value_outcome(outcome, payload) }
 }
@@ -430,17 +426,16 @@ pub(crate) unsafe extern "C" fn nat_rust_access_ivar_table(
 pub(crate) unsafe extern "C" fn nat_rust_trace_ivars(
     table: *const InstanceVariables,
     visitor: *mut c_void,
-    native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
     let Some(table) = (unsafe { table.as_ref() }) else { return Status::Ok };
     for entry in table.entries() {
         let (name, value) = unsafe { ((*entry).name, (*entry).value) };
-        let status = unsafe { nat_rust_visit_cell(visitor, name, native_exception, payload) };
+        let status = unsafe { nat_rust_visit_cell(visitor, name, payload) };
         if !matches!(status, Status::Ok) {
             return status;
         }
-        let status = unsafe { nat_rust_visit_value(visitor, value, native_exception, payload) };
+        let status = unsafe { nat_rust_visit_value(visitor, value, payload) };
         if !matches!(status, Status::Ok) {
             return status;
         }
@@ -448,11 +443,11 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_ivars(
     Status::Ok
 }
 
-unsafe fn raise_missing_ivar(env: *mut c_void, name: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn raise_missing_ivar(env: *mut c_void, name: *mut c_void, payload: *mut u64) -> Status {
     use crate::errors::Part;
     let outcome = {
         let name = Value::from_bits(name as u64);
-        crate::errors::raise_name_error(env, name, &[Part::Text(b"instance variable "), Part::Display(name), Part::Text(b" not defined")], native_exception)
+        crate::errors::raise_name_error(env, name, &[Part::Text(b"instance variable "), Part::Display(name), Part::Text(b" not defined")])
     };
     unsafe { crate::write_value_outcome(outcome, payload) }
 }
@@ -464,14 +459,14 @@ unsafe fn nat_rust_ivar_receiver(receiver: Value) -> *mut c_void {
 }
 
 // An instance variable name: a Symbol or String that names one.
-unsafe fn nat_rust_coerce_ivar_name(env: *mut c_void, name: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn nat_rust_coerce_ivar_name(env: *mut c_void, name: Value, payload: *mut u64) -> Status {
     use crate::errors::Part;
     let outcome = (|| {
-        let symbol = crate::module_object::symbol_argument(env, name, native_exception)?;
+        let symbol = crate::module_object::symbol_argument(env, name)?;
         if !crate::symbol_object::is_instance_variable_name(symbol) {
             let reported = if unsafe { crate::object::is_string(name) } { name } else { symbol };
             return crate::errors::raise_name_error(
-                env, reported, &[Part::Text(b"`"), crate::symbol_object::name_part(symbol), Part::Text(b"' is not allowed as an instance variable name")], native_exception,
+                env, reported, &[Part::Text(b"`"), crate::symbol_object::name_part(symbol), Part::Text(b"' is not allowed as an instance variable name")],
             );
         }
         Ok(symbol.to_bits())
@@ -479,8 +474,8 @@ unsafe fn nat_rust_coerce_ivar_name(env: *mut c_void, name: Value, native_except
     unsafe { crate::write_outcome(outcome, payload) }
 }
 
-unsafe fn nat_rust_check_ivar_mutable(env: *mut c_void, receiver: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
-    let outcome = crate::assert_not_frozen(env, receiver, native_exception).map(|_| receiver.to_bits());
+unsafe fn nat_rust_check_ivar_mutable(env: *mut c_void, receiver: Value, payload: *mut u64) -> Status {
+    let outcome = crate::assert_not_frozen(env, receiver).map(|_| receiver.to_bits());
     unsafe { crate::write_outcome(outcome, payload) }
 }
 
@@ -493,23 +488,22 @@ unsafe fn nat_rust_check_ivar_mutable(env: *mut c_void, receiver: Value, native_
 /// slots writable.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_access_ivar(
-    env: *mut c_void, mut receiver: *mut c_void, name: *mut c_void, value: Value, operation: IvarOperation, native_exception: *mut c_void,
-    payload: *mut u64,
+    env: *mut c_void, mut receiver: *mut c_void, name: *mut c_void, value: Value, operation: IvarOperation, payload: *mut u64,
 ) -> Status {
     use crate::errors::Part;
     let _lock = crate::gc::GcLock::new();
     let outcome = (|| {
         let receiver_value = Value::from_bits(receiver as u64);
         if matches!(operation, IvarOperation::Set) {
-            crate::assert_not_frozen(env, receiver_value, native_exception)?;
+            crate::assert_not_frozen(env, receiver_value)?;
         }
         let symbol = Value::from_bits(name as u64);
         if !matches!(operation, IvarOperation::List) && !crate::symbol_object::is_instance_variable_name(symbol) {
             let parts = [Part::Text(b"'"), crate::symbol_object::name_part(symbol), Part::Text(b"' is not allowed as an instance variable name")];
             if matches!(operation, IvarOperation::Remove) {
-                return crate::errors::raise(env, c"NameError", &parts, native_exception);
+                return crate::errors::raise(env, c"NameError", &parts);
             }
-            return crate::errors::raise_name_error(env, symbol, &parts, native_exception);
+            return crate::errors::raise_name_error(env, symbol, &parts);
         }
         if matches!(operation, IvarOperation::List) && !receiver.is_null() && unsafe { crate::object::nat_rust_value_type(receiver_value) } == crate::object::FLOAT {
             receiver = core::ptr::null_mut();
@@ -520,5 +514,5 @@ pub(crate) unsafe extern "C" fn nat_rust_access_ivar(
         return unsafe { crate::write_outcome(Err(exit), payload) };
     }
     let table = if receiver.is_null() { core::ptr::null_mut() } else { unsafe { crate::object::ivars_slot(receiver) } };
-    unsafe { nat_rust_access_ivar_table(env, table, name, value, operation, native_exception, payload) }
+    unsafe { nat_rust_access_ivar_table(env, table, name, value, operation, payload) }
 }

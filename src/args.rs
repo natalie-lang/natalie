@@ -152,7 +152,6 @@ pub(crate) unsafe extern "C" fn nat_rust_project_block_args(
     max: isize,
     spread: bool,
     as_method: bool,
-    native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
     let unpack = !as_method && spread && count == 1;
@@ -164,13 +163,13 @@ pub(crate) unsafe extern "C" fn nat_rust_project_block_args(
     let mut len = direct_count;
     let status = if unpack {
         let input = unsafe { nat_rust_block_argument_at(start) };
-        let outcome = destructure_array(env, input, native_exception).map(|(array, value)| {
+        let outcome = destructure_array(env, input).map(|(array, value)| {
             len = array.len();
             value
         });
         unsafe { write_value_outcome(outcome, payload) }
     } else {
-        unsafe { nat_rust_materialize_block_args(start, direct_count, native_exception, payload) }
+        unsafe { nat_rust_materialize_block_args(start, direct_count, payload) }
     };
     if !matches!(status, Status::Ok) || as_method {
         return status;
@@ -184,7 +183,7 @@ pub(crate) unsafe extern "C" fn nat_rust_project_block_args(
         return status;
     };
     let array = Value::from_bits(unsafe { payload.read() });
-    unsafe { nat_rust_resize_block_args(env, array, target, native_exception, payload) }
+    unsafe { nat_rust_resize_block_args(env, array, target, payload) }
 }
 
 // Keep these layouts in sync with the keyword bridge in args.cpp.
@@ -235,8 +234,8 @@ pub(crate) unsafe extern "C" fn nat_rust_keyword_declared(key: Value, names: &Ke
 }
 
 // The keys of a keyword Hash, as an Array.
-fn hash_keys(env: *mut c_void, hash: Value, native_exception: *mut c_void) -> RubyResult<crate::array_object::ArrayHandle> {
-    let keys = crate::send_with_arguments(env, hash, c"keys", &[], native_exception)?;
+fn hash_keys(env: *mut c_void, hash: Value) -> RubyResult<crate::array_object::ArrayHandle> {
+    let keys = crate::send_with_arguments(env, hash, c"keys", &[])?;
     match crate::array_object::ArrayHandle::from_value(keys) {
         Some(keys) => Ok(keys),
         None => unsafe { abort() },
@@ -250,22 +249,22 @@ fn hash_keys(env: *mut c_void, hash: Value, native_exception: *mut c_void) -> Ru
 /// `kwargs` is nil or a live Hash, and the exclusion list holds live symbols.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_keyword_rest(
-    env: *mut c_void, kwargs: Value, excluded: *const *mut c_void, excluded_len: usize, native_exception: *mut c_void, payload: *mut u64,
+    env: *mut c_void, kwargs: Value, excluded: *const *mut c_void, excluded_len: usize, payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
-        let result = crate::hash_object::create_hash(native_exception)?;
+        let result = crate::hash_object::create_hash()?;
         if kwargs.is_nil() {
             return Ok(result);
         }
-        let keys = hash_keys(env, kwargs, native_exception)?;
+        let keys = hash_keys(env, kwargs)?;
         let mut index = 0;
         while let Some(key) = keys.get(index) {
             index = index.wrapping_add(1);
             if unsafe { keyword_list_contains(key, excluded, excluded_len) } {
                 continue;
             }
-            if let Some(value) = unsafe { crate::hash_object::lookup(env, kwargs.to_bits() as *mut c_void, key, native_exception) }? {
-                crate::hash_object::store_entry(env, result, key, value, native_exception)?;
+            if let Some(value) = unsafe { crate::hash_object::lookup(env, kwargs.to_bits() as *mut c_void, key) }? {
+                crate::hash_object::store_entry(env, result, key, value)?;
             }
         }
         Ok(result)
@@ -281,22 +280,22 @@ pub(crate) unsafe extern "C" fn nat_rust_keyword_rest(
 /// `kwargs` is nil or a live Hash. The rest tag is an Args::KeywordRestType.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_check_keyword_args(
-    env: *mut c_void, kwargs: Value, names: &KeywordNames, rest: core::ffi::c_int, native_exception: *mut c_void, payload: *mut u64,
+    env: *mut c_void, kwargs: Value, names: &KeywordNames, rest: core::ffi::c_int, payload: *mut u64,
 ) -> Status {
     const REST_PRESENT: core::ffi::c_int = 1;
     const REST_FORBIDDEN: core::ffi::c_int = 2;
     use crate::errors::{raise, Part};
     let outcome = (|| {
-        let (invalid, invalid_array) = crate::array_object::ArrayHandle::create(0, native_exception)?;
+        let (invalid, invalid_array) = crate::array_object::ArrayHandle::create(0)?;
         let push = |value: Value| {
             let mut detail = 0;
-            let status = unsafe { crate::array_object::nat_rust_collect_array_element(invalid_array, value, native_exception, &mut detail) };
+            let status = unsafe { crate::array_object::nat_rust_collect_array_element(invalid_array, value, &mut detail) };
             read_outcome(status, detail).map(|_| ())
         };
         let mut index = 0usize;
         while index < names.required_len {
             let name = Value::from_bits(unsafe { names.required.wrapping_add(index).read() } as u64);
-            let present = !kwargs.is_nil() && unsafe { crate::hash_object::lookup(env, kwargs.to_bits() as *mut c_void, name, native_exception) }?.is_some();
+            let present = !kwargs.is_nil() && unsafe { crate::hash_object::lookup(env, kwargs.to_bits() as *mut c_void, name) }?.is_some();
             if !present {
                 push(name)?;
             }
@@ -305,14 +304,14 @@ pub(crate) unsafe extern "C" fn nat_rust_check_keyword_args(
         let kind: &[u8] = if invalid.len() > 0 {
             b"missing"
         } else {
-            let has_entries = !kwargs.is_nil() && hash_keys(env, kwargs, native_exception)?.len() > 0;
+            let has_entries = !kwargs.is_nil() && hash_keys(env, kwargs)?.len() > 0;
             if rest == REST_PRESENT || !has_entries {
                 return Ok(0);
             }
             if rest == REST_FORBIDDEN {
-                return raise(env, c"ArgumentError", &[Part::Text(b"no keywords accepted")], native_exception);
+                return raise(env, c"ArgumentError", &[Part::Text(b"no keywords accepted")]);
             }
-            let keys = hash_keys(env, kwargs, native_exception)?;
+            let keys = hash_keys(env, kwargs)?;
             let mut index = 0;
             while let Some(key) = keys.get(index) {
                 if !unsafe { nat_rust_keyword_declared(key, names) } {
@@ -325,29 +324,22 @@ pub(crate) unsafe extern "C" fn nat_rust_check_keyword_args(
             }
             b"unknown"
         };
-        let message = crate::errors::message(env, &[Part::Text(kind), Part::Text(if invalid.len() == 1 { b" keyword: " } else { b" keywords: " })], native_exception)?;
+        let message = crate::errors::message(env, &[Part::Text(kind), Part::Text(if invalid.len() == 1 { b" keyword: " } else { b" keywords: " })])?;
         let mut index = 0;
         while let Some(name) = invalid.get(index) {
             if index > 0 {
-                crate::send_with_arguments(env, message, c"<<", &[crate::format_start(c", ", native_exception)?], native_exception)?;
+                crate::send_with_arguments(env, message, c"<<", &[crate::format_start(c", ")?])?;
             }
-            let inspected = crate::send_with_arguments(env, name, c"inspect", &[], native_exception)?;
-            crate::send_with_arguments(env, message, c"<<", &[inspected], native_exception)?;
+            let inspected = crate::send_with_arguments(env, name, c"inspect", &[])?;
+            crate::send_with_arguments(env, message, c"<<", &[inspected])?;
             index = index.wrapping_add(1);
         }
-        raise(env, c"ArgumentError", &[Part::Display(message)], native_exception)
+        raise(env, c"ArgumentError", &[Part::Display(message)])
     })();
     unsafe { crate::write_outcome(outcome, payload) }
 }
 
-type FrameCallback = unsafe extern "C" fn(
-    *mut c_void,
-    usize,
-    usize,
-    bool,
-    *mut c_void,
-    *mut u64,
-) -> Status;
+type FrameCallback = unsafe extern "C" fn(*mut c_void, usize, usize, bool, *mut u64) -> Status;
 
 #[repr(u32)]
 #[derive(Clone, Copy)]
@@ -430,19 +422,18 @@ impl Args {
     /// The original frame and exception slot must be live. The returned frame
     /// must be dropped on the current fiber before the original.
     pub(crate) unsafe fn copy_window(
-        args: *const c_void, prefix: Option<Value>, native_exception: *mut c_void,
-    ) -> RubyResult<Self> {
+        args: *const c_void, prefix: Option<Value>, ) -> RubyResult<Self> {
         let mut offset = 0;
         let mut has_keywords = false;
         let len = unsafe { nat_rust_argument_window(args, &mut offset, &mut has_keywords) };
-        unsafe { Self::copy_stack_window(offset, len, has_keywords, prefix, native_exception) }
+        unsafe { Self::copy_stack_window(offset, len, has_keywords, prefix) }
     }
 
     /// # Safety
     ///
     /// The original frame and exception slot must be live. Drop the returned
     /// tail on the current fiber before dropping the original frame.
-    pub(crate) unsafe fn split_first(args: *const c_void, native_exception: *mut c_void) -> RubyResult<Option<(Value, Self)>> {
+    pub(crate) unsafe fn split_first(args: *const c_void) -> RubyResult<Option<(Value, Self)>> {
         let mut offset = 0;
         let mut has_keywords = false;
         let len = unsafe { nat_rust_argument_window(args, &mut offset, &mut has_keywords) };
@@ -452,7 +443,7 @@ impl Args {
 
         let first = unsafe { nat_rust_argument_value(args, 0) };
         let tail = unsafe {
-            Self::copy_stack_window(offset.wrapping_add(1), len.wrapping_sub(1), has_keywords && len > 1, None, native_exception)
+            Self::copy_stack_window(offset.wrapping_add(1), len.wrapping_sub(1), has_keywords && len > 1, None)
         }?;
         Ok(Some((first, tail)))
     }
@@ -467,14 +458,13 @@ impl Args {
     }
 
     unsafe fn copy_stack_window(
-        offset: usize, len: usize, has_keywords: bool, prefix: Option<Value>, native_exception: *mut c_void,
-    ) -> RubyResult<Self> {
+        offset: usize, len: usize, has_keywords: bool, prefix: Option<Value>, ) -> RubyResult<Self> {
         let source = if let Some(first) = prefix.as_ref() {
             ArgsSource { kind: ArgsSourceKind::PrefixedStack, data: (first as *const Value).cast(), offset }
         } else {
             ArgsSource { kind: ArgsSourceKind::Stack, data: core::ptr::null(), offset }
         };
-        unsafe { Self::push(&source, len.wrapping_add(usize::from(prefix.is_some())), has_keywords, native_exception) }
+        unsafe { Self::push(&source, len.wrapping_add(usize::from(prefix.is_some())), has_keywords) }
     }
 
     // The caller supplies a live fiber and initialized native exception
@@ -484,8 +474,7 @@ impl Args {
         source: &ArgsSource,
         len: usize,
         has_keywords: bool,
-        native_exception: *mut c_void,
-    ) -> RubyResult<Self> {
+        ) -> RubyResult<Self> {
         let mut frame = Self {
             start: 0,
             len,
@@ -498,7 +487,6 @@ impl Args {
                 len,
                 source,
                 &mut frame.start,
-                native_exception,
                 &mut payload,
             )
         };
@@ -539,10 +527,9 @@ pub(crate) unsafe extern "C" fn nat_rust_with_args(
     has_keywords: bool,
     context: *mut c_void,
     callback: FrameCallback,
-    native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
-    let frame = match unsafe { Args::push(source, count, has_keywords, native_exception) } {
+    let frame = match unsafe { Args::push(source, count, has_keywords) } {
         Ok(frame) => frame,
         Err(exit) => return unsafe { write_outcome(Err(exit), payload) },
     };
@@ -552,7 +539,6 @@ pub(crate) unsafe extern "C" fn nat_rust_with_args(
             frame.start(),
             frame.len(),
             frame.has_keywords(),
-            native_exception,
             payload,
         )
     }
@@ -577,35 +563,34 @@ impl NativeString {
 /// `keywords_len` required keywords for the message.
 pub(crate) fn check_argc(
     env: *mut c_void, count: usize, min: usize, max: usize, keywords_len: usize,
-    keyword: &dyn Fn(usize) -> RubyResult<Value>, native_exception: *mut c_void,
-) -> RubyResult<()> {
+    keyword: &dyn Fn(usize) -> RubyResult<Value>, ) -> RubyResult<()> {
     use crate::errors::Part;
     if nat_rust_argc_matches(count, min, max) {
         return Ok(());
     }
     let given = Value::from_nonnegative_fixnum(count);
     let low = Value::from_nonnegative_fixnum(min);
-    let message = crate::errors::message(env, &[Part::Text(b"wrong number of arguments (given "), Part::Display(given), Part::Text(b", expected "), Part::Display(low)], native_exception)?;
-    let append = |text: Value| crate::send_with_arguments(env, message, c"<<", &[text], native_exception).map(|_| ());
+    let message = crate::errors::message(env, &[Part::Text(b"wrong number of arguments (given "), Part::Display(given), Part::Text(b", expected "), Part::Display(low)])?;
+    let append = |text: Value| crate::send_with_arguments(env, message, c"<<", &[text]).map(|_| ());
     if max == usize::MAX {
-        append(crate::format_start(c"+", native_exception)?)?;
+        append(crate::format_start(c"+")?)?;
     } else if max != min {
-        append(crate::format_start(c"..", native_exception)?)?;
-        append(crate::send_with_arguments(env, Value::from_nonnegative_fixnum(max), c"to_s", &[], native_exception)?)?;
+        append(crate::format_start(c"..")?)?;
+        append(crate::send_with_arguments(env, Value::from_nonnegative_fixnum(max), c"to_s", &[])?)?;
     }
     if keywords_len > 0 {
-        append(crate::format_start(if keywords_len == 1 { c"; required keyword: " } else { c"; required keywords: " }, native_exception)?)?;
+        append(crate::format_start(if keywords_len == 1 { c"; required keyword: " } else { c"; required keywords: " })?)?;
         let mut index = 0;
         while index < keywords_len {
             if index > 0 {
-                append(crate::format_start(c", ", native_exception)?)?;
+                append(crate::format_start(c", ")?)?;
             }
             append(keyword(index)?)?;
             index = index.wrapping_add(1);
         }
     }
-    append(crate::format_start(c")", native_exception)?)?;
-    crate::errors::raise(env, c"ArgumentError", &[Part::Display(message)], native_exception)
+    append(crate::format_start(c")")?)?;
+    crate::errors::raise(env, c"ArgumentError", &[Part::Display(message)])
 }
 
 /// [`check_argc`] with the keyword names as TM::Strings.
@@ -616,13 +601,13 @@ pub(crate) fn check_argc(
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_check_argc(
     env: *mut c_void, count: usize, min: usize, max: usize, keywords: *const NativeString, keywords_len: usize,
-    native_exception: *mut c_void, payload: *mut u64,
+    payload: *mut u64,
 ) -> Status {
     let keyword = |index: usize| {
         let name = unsafe { &*keywords.add(index) };
-        crate::string_object::string_from_bytes(name.bytes, name.length, crate::string_object::utf8_encoding(), native_exception)
+        crate::string_object::string_from_bytes(name.bytes, name.length, crate::string_object::utf8_encoding())
     };
-    let outcome = check_argc(env, count, min, max, keywords_len, &keyword, native_exception).map(|_| 0);
+    let outcome = check_argc(env, count, min, max, keywords_len, &keyword).map(|_| 0);
     unsafe { crate::write_outcome(outcome, payload) }
 }
 
@@ -635,8 +620,8 @@ unsafe fn nat_rust_block_argument_at(index: usize) -> Value {
 }
 
 // A new Array of `count` arguments starting at `start` on the argument stack.
-unsafe fn nat_rust_materialize_block_args(start: usize, count: usize, native_exception: *mut c_void, payload: *mut u64) -> Status {
-    let outcome = crate::array_object::ArrayHandle::create(count, native_exception).map(|(handle, array)| {
+unsafe fn nat_rust_materialize_block_args(start: usize, count: usize, payload: *mut u64) -> Status {
+    let outcome = crate::array_object::ArrayHandle::create(count).map(|(handle, array)| {
         let stack = unsafe { &*nat_rust_current_arg_stack() };
         let _lock = crate::gc::GcLock::new();
         let mut index = 0;
@@ -650,7 +635,7 @@ unsafe fn nat_rust_materialize_block_args(start: usize, count: usize, native_exc
 }
 
 // Truncates the block's argument Array to `target`, or pads it with nil.
-unsafe fn nat_rust_resize_block_args(_env: *mut c_void, array: Value, target: usize, _native_exception: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn nat_rust_resize_block_args(_env: *mut c_void, array: Value, target: usize, payload: *mut u64) -> Status {
     let Some(handle) = crate::array_object::ArrayHandle::from_value(array) else { return Status::Ok };
     let _lock = crate::gc::GcLock::new();
     if target < handle.len() {
@@ -671,7 +656,7 @@ unsafe fn nat_rust_resize_block_args(_env: *mut c_void, array: Value, target: us
 
 // Appends `count` values from `source` to the argument stack, recording
 // where they start.
-unsafe fn nat_rust_push_args(count: usize, source: &ArgsSource, start: *mut usize, _native_exception: *mut c_void, _payload: *mut u64) -> Status {
+unsafe fn nat_rust_push_args(count: usize, source: &ArgsSource, start: *mut usize, _payload: *mut u64) -> Status {
     let stack = unsafe { nat_rust_current_arg_stack() };
     unsafe { start.write((*stack).len()) };
     let _lock = crate::gc::GcLock::new();
@@ -744,10 +729,10 @@ pub(crate) unsafe fn take_argument(cursor: &mut ArgsCursor, from_front: bool, in
 /// # Safety
 ///
 /// `args` is a live argument frame.
-pub(crate) unsafe fn args_to_array(args: *const c_void, keywords: bool, native_exception: *mut c_void) -> RubyResult<Value> {
+pub(crate) unsafe fn args_to_array(args: *const c_void, keywords: bool) -> RubyResult<Value> {
     let cursor = unsafe { &*args.cast::<ArgsCursor>() };
     let size = cursor.size(keywords);
-    let (handle, array) = crate::array_object::ArrayHandle::create(size, native_exception)?;
+    let (handle, array) = crate::array_object::ArrayHandle::create(size)?;
     let _lock = crate::gc::GcLock::new();
     let stack = unsafe { &*nat_rust_current_arg_stack() };
     let mut index = 0;

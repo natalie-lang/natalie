@@ -38,11 +38,10 @@ impl CallArgs {
     }
 }
 
-pub type CallBody = fn(*mut c_void, Value, CallArgs, *mut c_void) -> crate::RubyResult<Value>;
+pub type CallBody = fn(*mut c_void, Value, CallArgs) -> crate::RubyResult<Value>;
 
-// Defines the exported entry point for a `__rust_call__` target. The body receives the
-// environment, the caller's self, the arguments, and the native exception
-// slot.
+// Defines the exported entry point for a `__rust_call__` target. The body
+// receives the environment, the caller's self, and the arguments.
 #[macro_export]
 macro_rules! rust_call {
     ($export:ident, $body:expr) => {
@@ -53,25 +52,25 @@ macro_rules! rust_call {
         #[no_mangle]
         pub(crate) unsafe extern "C" fn $export(
             env: *mut core::ffi::c_void, receiver: $crate::ext::Value, values: *const $crate::ext::Value, count: usize,
-            native_exception: *mut core::ffi::c_void, payload: *mut u64,
+            payload: *mut u64,
         ) -> $crate::ext::Status {
             let body: $crate::ext::CallBody = $body;
             let args = unsafe { $crate::ext::CallArgs::new(values, count) };
-            unsafe { $crate::ext::write_value_outcome(body(env, receiver, args, native_exception), payload) }
+            unsafe { $crate::ext::write_value_outcome(body(env, receiver, args), payload) }
         }
     };
 }
 
 pub(crate) use rust_call;
 
-fn rbconfig_populate_sizes(env: *mut c_void, _: Value, args: CallArgs, ne: *mut c_void) -> crate::RubyResult<Value> {
+fn rbconfig_populate_sizes(env: *mut c_void, _: Value, args: CallArgs) -> crate::RubyResult<Value> {
     use core::ffi::{c_char, c_double, c_float, c_int, c_long, c_short};
     use core::mem::size_of;
     let (sizes, limits) = (args.get(0), args.get(1));
     let store = |hash: Value, key: &core::ffi::CStr, value: i64| -> crate::RubyResult<()> {
-        let key = crate::format_start(key, ne)?;
-        let value = crate::integer_methods::box_integer_magnitude(value.unsigned_abs(), value < 0, ne)?;
-        crate::send_with_arguments(env, hash, c"[]=", &[key, value], ne)?;
+        let key = crate::format_start(key)?;
+        let value = crate::integer_methods::box_integer_magnitude(value.unsigned_abs(), value < 0)?;
+        crate::send_with_arguments(env, hash, c"[]=", &[key, value])?;
         Ok(())
     };
     store(sizes, c"double", size_of::<c_double>() as i64)?;
@@ -98,7 +97,7 @@ rust_call!(nat_rust_rbconfig_populate_sizes, rbconfig_populate_sizes);
 // Sets a constant whose value a C sidecar exported, unless the platform
 // doesn't define it. The value arrives as two 32-bit halves so it fits in
 // fixnum arguments: [name, high, low, unsigned, defined].
-fn define_native_constant(env: *mut c_void, module: Value, args: CallArgs, ne: *mut c_void) -> crate::RubyResult<Value> {
+fn define_native_constant(env: *mut c_void, module: Value, args: CallArgs) -> crate::RubyResult<Value> {
     if args.get(4).as_fixnum() != Some(1) {
         return Ok(Value::NIL);
     }
@@ -106,12 +105,12 @@ fn define_native_constant(env: *mut c_void, module: Value, args: CallArgs, ne: *
     let low = args.get(2).as_fixnum().unwrap_or(0) as u64;
     let bits = (high << 32) | low;
     let value = if args.get(3).as_fixnum() == Some(1) {
-        crate::integer_methods::box_integer_magnitude(bits, false, ne)?
+        crate::integer_methods::box_integer_magnitude(bits, false)?
     } else {
         let signed = bits as i64;
-        crate::integer_methods::box_integer_magnitude(signed.unsigned_abs(), signed < 0, ne)?
+        crate::integer_methods::box_integer_magnitude(signed.unsigned_abs(), signed < 0)?
     };
-    crate::send_with_arguments(env, module, c"const_set", &[args.get(0), value], ne)
+    crate::send_with_arguments(env, module, c"const_set", &[args.get(0), value])
 }
 
 rust_call!(nat_rust_define_native_constant, define_native_constant);
@@ -139,8 +138,8 @@ unsafe fn nat_rust_new_value_cell() -> *mut c_void {
 // FFI::Pointer.from_env, .new_env, and .new_value for the REPL: the address
 // of the caller's env, of a new env whose outer env is the caller's, and of
 // a new heap Value cell.
-rust_call!(nat_rust_ffi_caller_env, |env, _, _, _| {
+rust_call!(nat_rust_ffi_caller_env, |env, _, _| {
     Ok(Value::from_fixnum(unsafe { crate::env::caller_environment(env) } as i64))
 });
-rust_call!(nat_rust_ffi_new_env, |env, _, _, _| Ok(Value::from_fixnum(unsafe { nat_rust_env_create_for_caller(env) } as i64)));
-rust_call!(nat_rust_ffi_new_value, |_, _, _, _| Ok(Value::from_fixnum(unsafe { nat_rust_new_value_cell() } as i64)));
+rust_call!(nat_rust_ffi_new_env, |env, _, _| Ok(Value::from_fixnum(unsafe { nat_rust_env_create_for_caller(env) } as i64)));
+rust_call!(nat_rust_ffi_new_value, |_, _, _| Ok(Value::from_fixnum(unsafe { nat_rust_new_value_cell() } as i64)));

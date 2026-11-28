@@ -29,116 +29,116 @@ pub(crate) enum Part<'a> {
     Unsigned(u64),
 }
 
-pub(crate) fn message(env: *mut c_void, parts: &[Part], native_exception: *mut c_void) -> RubyResult<Value> {
-    let message = crate::format_start(c"", native_exception)?;
+pub(crate) fn message(env: *mut c_void, parts: &[Part]) -> RubyResult<Value> {
+    let message = crate::format_start(c"")?;
     for part in parts {
         let piece = match part {
             Part::Text(bytes) => {
-                crate::string_object::string_from_bytes(bytes.as_ptr(), bytes.len(), crate::string_object::utf8_encoding(), native_exception)?
+                crate::string_object::string_from_bytes(bytes.as_ptr(), bytes.len(), crate::string_object::utf8_encoding())?
             }
-            Part::CText(text) => crate::format_start(text, native_exception)?,
+            Part::CText(text) => crate::format_start(text)?,
             Part::Bytes(bytes, length) => {
-                crate::string_object::string_from_bytes(*bytes, *length, crate::string_object::utf8_encoding(), native_exception)?
+                crate::string_object::string_from_bytes(*bytes, *length, crate::string_object::utf8_encoding())?
             }
-            Part::CPointer(text) => crate::ext::string_from_c_str(*text, native_exception)?,
-            Part::Inspect(value) => send_with_arguments(env, *value, c"inspect", &[], native_exception)?,
-            Part::Display(value) => send_with_arguments(env, *value, c"to_s", &[], native_exception)?,
-            Part::ClassOf(value) if value.is_nil() => crate::format_start(c"nil", native_exception)?,
-            Part::ClassOf(value) => class_name(env, *value, native_exception)?,
+            Part::CPointer(text) => crate::ext::string_from_c_str(*text)?,
+            Part::Inspect(value) => send_with_arguments(env, *value, c"inspect", &[])?,
+            Part::Display(value) => send_with_arguments(env, *value, c"to_s", &[])?,
+            Part::ClassOf(value) if value.is_nil() => crate::format_start(c"nil")?,
+            Part::ClassOf(value) => class_name(env, *value)?,
             Part::DescribeSymbol(value) if unsafe { crate::object::nat_rust_value_type(*value) } == crate::object::SYMBOL => {
-                send_with_arguments(env, *value, c"inspect", &[], native_exception)?
+                send_with_arguments(env, *value, c"inspect", &[])?
             }
             Part::Describe(value) | Part::DescribeSymbol(value) if value.is_nil() || value.is_boolean() => {
-                send_with_arguments(env, *value, c"inspect", &[], native_exception)?
+                send_with_arguments(env, *value, c"inspect", &[])?
             }
-            Part::Describe(value) | Part::DescribeSymbol(value) => class_name(env, *value, native_exception)?,
+            Part::Describe(value) | Part::DescribeSymbol(value) => class_name(env, *value)?,
             Part::Unsigned(number) => {
-                let number = crate::integer_methods::box_integer_magnitude(*number, false, native_exception)?;
-                send_with_arguments(env, number, c"to_s", &[], native_exception)?
+                let number = crate::integer_methods::box_integer_magnitude(*number, false)?;
+                send_with_arguments(env, number, c"to_s", &[])?
             }
-            Part::Integer(number) => send_with_arguments(env, Value::from_fixnum(*number), c"to_s", &[], native_exception)?,
+            Part::Integer(number) => send_with_arguments(env, Value::from_fixnum(*number), c"to_s", &[])?,
         };
-        send_with_arguments(env, message, c"<<", &[piece], native_exception)?;
+        send_with_arguments(env, message, c"<<", &[piece])?;
     }
     Ok(message)
 }
 
 // The value's real class (skipping singleton classes), read directly so
 // objects without a `class` method, like BasicObject, work too.
-fn class_name(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<Value> {
-    send_with_arguments(env, crate::object::real_class(value), c"inspect", &[], native_exception)
+fn class_name(env: *mut c_void, value: Value) -> RubyResult<Value> {
+    send_with_arguments(env, crate::object::real_class(value), c"inspect", &[])
 }
 
 /// Raises a NameError for `name`.
-pub(crate) fn raise_name_error<T>(env: *mut c_void, name: Value, parts: &[Part], native_exception: *mut c_void) -> RubyResult<T> {
-    let message = message(env, parts, native_exception)?;
-    let class = crate::top_level_constant(env, c"NameError", native_exception)?;
-    let exception = send_with_arguments(env, class, c"new", &[message, name], native_exception)?;
-    unsafe { crate::env::raise_prepared(env, exception.to_bits(), native_exception) }?;
+pub(crate) fn raise_name_error<T>(env: *mut c_void, name: Value, parts: &[Part]) -> RubyResult<T> {
+    let message = message(env, parts)?;
+    let class = crate::top_level_constant(env, c"NameError")?;
+    let exception = send_with_arguments(env, class, c"new", &[message, name])?;
+    unsafe { crate::env::raise_prepared(env, exception.to_bits()) }?;
     Err(RubyExit::Exception(exception.to_bits()))
 }
 
 /// Raises the exception class at `path`, a constant path from Object such
 /// as `ArgumentError` or `Encoding::CompatibilityError`.
-pub(crate) fn raise<T>(env: *mut c_void, path: &CStr, parts: &[Part], native_exception: *mut c_void) -> RubyResult<T> {
-    let message = message(env, parts, native_exception)?;
-    let object = crate::top_level_constant(env, c"Object", native_exception)?;
-    let path = crate::format_start(path, native_exception)?;
-    let class = send_with_arguments(env, object, c"const_get", &[path], native_exception)?;
-    let exception = send_with_arguments(env, class, c"new", &[message], native_exception)?;
-    unsafe { crate::env::raise_prepared(env, exception.to_bits(), native_exception) }?;
+pub(crate) fn raise<T>(env: *mut c_void, path: &CStr, parts: &[Part]) -> RubyResult<T> {
+    let message = message(env, parts)?;
+    let object = crate::top_level_constant(env, c"Object")?;
+    let path = crate::format_start(path)?;
+    let class = send_with_arguments(env, object, c"const_get", &[path])?;
+    let exception = send_with_arguments(env, class, c"new", &[message])?;
+    unsafe { crate::env::raise_prepared(env, exception.to_bits()) }?;
     Err(RubyExit::Exception(exception.to_bits()))
 }
 
 
 /// Kernel#warn's "warning: " message on $stderr.
-pub(crate) fn warn(env: *mut c_void, parts: &[Part], native_exception: *mut c_void) -> RubyResult<()> {
-    let text = message(env, parts, native_exception)?;
-    warn_message(env, text, native_exception)
+pub(crate) fn warn(env: *mut c_void, parts: &[Part]) -> RubyResult<()> {
+    let text = message(env, parts)?;
+    warn_message(env, text)
 }
 
 // Writes "file:line: warning: message" to $stderr, leaving out the location
 // when the frame has none.
-fn warn_message(env: *mut c_void, text: Value, native_exception: *mut c_void) -> RubyResult<()> {
+fn warn_message(env: *mut c_void, text: Value) -> RubyResult<()> {
     let (file, line) = unsafe { crate::env::env_file_line(env) };
     let line_parts = [Part::CPointer(file), Part::Text(b":"), Part::Integer(line as i64), Part::Text(b": warning: "), Part::Display(text)];
     let plain_parts = [Part::Text(b"warning: "), Part::Display(text)];
-    let full = message(env, if !file.is_null() && line != 0 { &line_parts } else { &plain_parts }, native_exception)?;
-    let stderr = crate::read_global(env, c"$stderr", native_exception)?;
-    send_with_arguments(env, stderr, c"puts", &[full], native_exception).map(|_| ())
+    let full = message(env, if !file.is_null() && line != 0 { &line_parts } else { &plain_parts })?;
+    let stderr = crate::read_global(env, c"$stderr")?;
+    send_with_arguments(env, stderr, c"puts", &[full]).map(|_| ())
 }
 
 /// # Safety
 ///
 /// `env` is a live frame and the outcome slots are writable.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_env_warn_message(env: *mut c_void, text: Value, native_exception: *mut c_void, payload: *mut u64) -> crate::Status {
-    unsafe { crate::write_value_outcome(warn_message(env, text, native_exception).map(|()| Value::NIL), payload) }
+pub(crate) unsafe extern "C" fn nat_rust_env_warn_message(env: *mut c_void, text: Value, payload: *mut u64) -> crate::Status {
+    unsafe { crate::write_value_outcome(warn_message(env, text).map(|()| Value::NIL), payload) }
 }
 
 /// A warning shown only when $VERBOSE is truthy.
-pub(crate) fn verbose_warn(env: *mut c_void, parts: &[Part], native_exception: *mut c_void) -> RubyResult<()> {
-    if crate::read_global(env, c"$VERBOSE", native_exception)?.is_truthy() {
-        warn(env, parts, native_exception)?;
+pub(crate) fn verbose_warn(env: *mut c_void, parts: &[Part]) -> RubyResult<()> {
+    if crate::read_global(env, c"$VERBOSE")?.is_truthy() {
+        warn(env, parts)?;
     }
     Ok(())
 }
 
 /// A warning shown only when Warning[:deprecated] is truthy.
-pub(crate) fn deprecation_warn(env: *mut c_void, parts: &[Part], native_exception: *mut c_void) -> RubyResult<()> {
-    let warning = crate::top_level_constant(env, c"Warning", native_exception)?;
-    let category = crate::value::intern_method_name(c"deprecated", native_exception)?;
-    if send_with_arguments(env, warning, c"[]", &[category], native_exception)?.is_truthy() {
-        warn(env, parts, native_exception)?;
+pub(crate) fn deprecation_warn(env: *mut c_void, parts: &[Part]) -> RubyResult<()> {
+    let warning = crate::top_level_constant(env, c"Warning")?;
+    let category = crate::value::intern_method_name(c"deprecated")?;
+    if send_with_arguments(env, warning, c"[]", &[category])?.is_truthy() {
+        warn(env, parts)?;
     }
     Ok(())
 }
 
 // Raises SystemCallError.exception(code), which picks the Errno subclass.
-pub(crate) fn raise_errno_code<T>(env: *mut c_void, code: core::ffi::c_int, native_exception: *mut c_void) -> RubyResult<T> {
-    let class = crate::top_level_constant(env, c"SystemCallError", native_exception)?;
-    let error = send_with_arguments(env, class, c"exception", &[Value::from_fixnum(i64::from(code))], native_exception)?;
-    unsafe { crate::env::raise_prepared(env, error.to_bits(), native_exception) }?;
+pub(crate) fn raise_errno_code<T>(env: *mut c_void, code: core::ffi::c_int) -> RubyResult<T> {
+    let class = crate::top_level_constant(env, c"SystemCallError")?;
+    let error = send_with_arguments(env, class, c"exception", &[Value::from_fixnum(i64::from(code))])?;
+    unsafe { crate::env::raise_prepared(env, error.to_bits()) }?;
     Err(crate::RubyExit::Exception(error.to_bits()))
 }
 
@@ -148,8 +148,8 @@ pub(crate) fn raise_errno_code<T>(env: *mut c_void, code: core::ffi::c_int, nati
 ///
 /// `env` is a live frame and the outcome slots are writable.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_raise_errno_code(env: *mut c_void, code: core::ffi::c_int, native_exception: *mut c_void, payload: *mut u64) -> crate::Status {
-    unsafe { crate::write_outcome(raise_errno_code::<u64>(env, code, native_exception), payload) }
+pub(crate) unsafe extern "C" fn nat_rust_raise_errno_code(env: *mut c_void, code: core::ffi::c_int, payload: *mut u64) -> crate::Status {
+    unsafe { crate::write_outcome(raise_errno_code::<u64>(env, code), payload) }
 }
 
 /// Raises the SystemCallError for the current errno.
@@ -158,9 +158,9 @@ pub(crate) unsafe extern "C" fn nat_rust_raise_errno_code(env: *mut c_void, code
 ///
 /// `env` is a live frame and the outcome slots are writable.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_env_errno(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> crate::Status {
+pub(crate) unsafe extern "C" fn nat_rust_env_errno(env: *mut c_void, payload: *mut u64) -> crate::Status {
     let code = crate::ext::last_errno();
-    unsafe { nat_rust_raise_errno_code(env, code, native_exception, payload) }
+    unsafe { nat_rust_raise_errno_code(env, code, payload) }
 }
 
 /// Writes raw bytes to standard error, for messages printed just before the

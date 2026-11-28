@@ -13,14 +13,14 @@ use crate::{
 use core::ffi::c_void;
 
 extern "C" {
-    fn nat_rust_collect_array_element(array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_collect_array_element(array: Value, value: Value, payload: *mut u64) -> Status;
 }
 
 const NATIVE_LITTLE_ENDIAN: bool = cfg!(target_endian = "little");
 const POINTER_SIZE: usize = core::mem::size_of::<usize>();
 
-fn argument_error(env: *mut c_void, message: &[u8], native_exception: *mut c_void) -> RubyResult<Value> {
-    pack_argument_error(env, message, native_exception)
+fn argument_error(env: *mut c_void, message: &[u8]) -> RubyResult<Value> {
+    pack_argument_error(env, message)
 }
 
 // Receives the bytes a decoder produces. The first pass counts them so the
@@ -56,7 +56,6 @@ struct Unpacker {
     env: *mut c_void,
     source: *mut c_void,
     index: usize,
-    native_exception: *mut c_void,
     single: bool,
     first: Option<Value>,
     array: Value,
@@ -104,7 +103,7 @@ impl Unpacker {
             return Ok(());
         }
         if self.array.is_nil() {
-            self.array = ArrayHandle::create(2, self.native_exception)?.1;
+            self.array = ArrayHandle::create(2)?.1;
             self.push(first)?;
         }
         self.push(value)
@@ -112,13 +111,13 @@ impl Unpacker {
 
     fn push(&mut self, value: Value) -> RubyResult<()> {
         let mut detail = 0;
-        let status = unsafe { nat_rust_collect_array_element(self.array, value, self.native_exception, &mut detail) };
+        let status = unsafe { nat_rust_collect_array_element(self.array, value, &mut detail) };
         read_outcome(status, detail).map(|_| ())
     }
 
     fn append_slice(&mut self, start: usize, length: usize) -> RubyResult<()> {
         let encoding = unsafe { nat_rust_binary_encoding() };
-        let (string, bytes) = allocate_sized_string(length, encoding, self.native_exception)?;
+        let (string, bytes) = allocate_sized_string(length, encoding)?;
         let mut offset = 0;
         // Read the source after allocation, which can run the collector.
         while offset < length {
@@ -138,7 +137,7 @@ impl Unpacker {
         decode(self, &mut counter)?;
         let end = self.index;
         let encoding = unsafe { if ascii { nat_rust_ascii_encoding() } else { nat_rust_binary_encoding() } };
-        let (string, bytes) = allocate_sized_string(counter.0, encoding, self.native_exception)?;
+        let (string, bytes) = allocate_sized_string(counter.0, encoding)?;
         self.index = start;
         decode(self, &mut Writer { bytes, length: 0, capacity: counter.0 })?;
         self.index = end;
@@ -265,7 +264,7 @@ impl Unpacker {
                 let raw = self.read_word(size, little_endian, signed);
                 let negative = signed && (raw as i64) < 0;
                 let magnitude = if negative { (raw as i64).unsigned_abs() } else { raw };
-                let value = box_integer_magnitude(magnitude, negative, self.native_exception)?;
+                let value = box_integer_magnitude(magnitude, negative)?;
                 self.append(value)?;
             }
             consumed = consumed.wrapping_add(1);
@@ -302,7 +301,7 @@ impl Unpacker {
             } else {
                 let raw = self.read_word(size, little_endian, false);
                 let number = if size == 4 { f32::from_bits(raw as u32) as f64 } else { f64::from_bits(raw) };
-                let value = box_float(number, self.native_exception)?;
+                let value = box_float(number)?;
                 self.append(value)?;
             }
             consumed = consumed.wrapping_add(1);
@@ -358,7 +357,6 @@ impl Unpacker {
         let strict = token.count == 0;
         self.append_decoded(false, |unpacker, sink| {
             let env = unpacker.env;
-            let native_exception = unpacker.native_exception;
             let next = |unpacker: &mut Self| -> RubyResult<u8> {
                 loop {
                     if unpacker.at_end() {
@@ -367,7 +365,7 @@ impl Unpacker {
                     let mut byte = unpacker.peek_byte();
                     if base64_value(byte).is_none() {
                         if strict {
-                            argument_error(env, b"invalid base64", native_exception)?;
+                            argument_error(env, b"invalid base64")?;
                         }
                         byte = b'\n';
                     }
@@ -386,7 +384,7 @@ impl Unpacker {
                     break;
                 }
                 if strict && (b == 0 || c == 0 || d == 0) {
-                    argument_error(env, b"invalid base64", native_exception)?;
+                    argument_error(env, b"invalid base64")?;
                 }
                 let value = |byte: u8| base64_value(byte).unwrap_or(0) as u32;
                 let triplet = value(a) << 18 | value(b) << 12 | value(c) << 6 | value(d);
@@ -401,7 +399,7 @@ impl Unpacker {
                 sink.push(triplet as u8);
             }
             if !unpacker.at_end() && strict {
-                argument_error(env, b"invalid base64", native_exception)?;
+                argument_error(env, b"invalid base64")?;
             }
             Ok(())
         })
@@ -452,7 +450,7 @@ impl Unpacker {
             let length = self.length();
             let (valid, size) = unsafe { utf8_next_char(self.bytes(), length, &mut self.index) };
             if !valid {
-                argument_error(self.env, b"malformed UTF-8 character", self.native_exception)?;
+                argument_error(self.env, b"malformed UTF-8 character")?;
             }
             let codepoint = unsafe { utf8_decode(self.bytes().wrapping_add(start), size) };
             self.append(Value::from_fixnum(codepoint))?;
@@ -512,7 +510,7 @@ impl Unpacker {
         };
         let position = (self.index as i64).wrapping_sub(distance);
         if position < 0 {
-            argument_error(self.env, b"X outside of string", self.native_exception)?;
+            argument_error(self.env, b"X outside of string")?;
         }
         self.index = position as usize;
         Ok(())
@@ -525,7 +523,7 @@ impl Unpacker {
             self.index.wrapping_add(if token.count < 0 { 1 } else { token.count as usize })
         };
         if position > self.length() {
-            argument_error(self.env, b"x outside of string", self.native_exception)?;
+            argument_error(self.env, b"x outside of string")?;
         }
         self.index = position;
         Ok(())
@@ -541,7 +539,7 @@ impl Unpacker {
         }
         let position = token.count as usize;
         if position > self.length() {
-            argument_error(self.env, b"@ outside of string", self.native_exception)?;
+            argument_error(self.env, b"@ outside of string")?;
         }
         self.index = position;
         Ok(())
@@ -554,7 +552,7 @@ impl Unpacker {
         let address = self.read_word(POINTER_SIZE, NATIVE_LITTLE_ENDIAN, false) as usize;
         let mut detail = 0;
         let status = unsafe {
-            crate::string_object::nat_rust_unpack_pointer(self.env, self.source, address, token.count, limited, self.native_exception, &mut detail)
+            crate::string_object::nat_rust_unpack_pointer(self.env, self.source, address, token.count, limited, &mut detail)
         };
         let value = read_value_outcome(status, detail)?;
         self.append(value)
@@ -562,7 +560,7 @@ impl Unpacker {
 
     fn unpack_token(&mut self, directives: *mut c_void, token: &PackToken) -> RubyResult<()> {
         if token.misplaced_modifier != 0 {
-            misplaced_modifier_error(self.env, token.misplaced_modifier, self.native_exception)?;
+            misplaced_modifier_error(self.env, token.misplaced_modifier)?;
         }
         let little = token.endianness == Endianness::Little
             || (token.endianness == Endianness::Native && NATIVE_LITTLE_ENDIAN);
@@ -610,7 +608,7 @@ impl Unpacker {
             _ => {
                 let mut detail = 0;
                 let status = unsafe {
-                    nat_rust_unknown_pack_directive(self.env, directives, token.directive, true, self.native_exception, &mut detail)
+                    nat_rust_unknown_pack_directive(self.env, directives, token.directive, true, &mut detail)
                 };
                 read_outcome(status, detail).map(|_| ())
             }
@@ -619,12 +617,12 @@ impl Unpacker {
 }
 
 fn combine(unpacker: &Unpacker, result: Value, pending: u64, bits: u32) -> RubyResult<Value> {
-    let low = box_integer_magnitude(pending, false, unpacker.native_exception)?;
+    let low = box_integer_magnitude(pending, false)?;
     if result.as_fixnum() == Some(0) {
         return Ok(low);
     }
-    let shifted = send_operation(unpacker.env, result, c"<<", Value::from_fixnum(bits as i64), unpacker.native_exception)?;
-    send_operation(unpacker.env, shifted, c"|", low, unpacker.native_exception)
+    let shifted = send_operation(unpacker.env, result, c"<<", Value::from_fixnum(bits as i64))?;
+    send_operation(unpacker.env, shifted, c"|", low)
 }
 
 fn hex_value(byte: u8) -> Option<u8> {
@@ -655,14 +653,13 @@ fn base64_value(byte: u8) -> Option<u8> {
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_string_unpack(
     env: *mut c_void, source: *mut c_void, directives: *mut c_void, offset: usize, single: bool,
-    native_exception: *mut c_void, payload: *mut u64,
+    payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
         let mut unpacker = Unpacker {
             env,
             source,
             index: offset,
-            native_exception,
             single,
             first: None,
             array: Value::NIL,
@@ -683,7 +680,7 @@ pub(crate) unsafe extern "C" fn nat_rust_string_unpack(
         if !unpacker.array.is_nil() {
             return Ok(unpacker.array);
         }
-        let (_, array) = ArrayHandle::create(1, native_exception)?;
+        let (_, array) = ArrayHandle::create(1)?;
         if let Some(first) = unpacker.first {
             unpacker.array = array;
             unpacker.push(first)?;

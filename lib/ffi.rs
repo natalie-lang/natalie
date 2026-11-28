@@ -73,19 +73,19 @@ unsafe extern "C" fn release_pointer(pointer: *mut c_void) {
     }
 }
 
-fn no_memory<T>(env: *mut c_void, ne: *mut c_void) -> RubyResult<T> {
-    natalie_runtime::ext::integer_error(env, c"NoMemoryError", c"failed to allocate memory", ne)
+fn no_memory<T>(env: *mut c_void) -> RubyResult<T> {
+    natalie_runtime::ext::integer_error(env, c"NoMemoryError", c"failed to allocate memory")
 }
 
 // A NUL-terminated malloc'd copy of a String.
 struct CText(*mut c_char);
 
 impl CText {
-    fn new(env: *mut c_void, value: Value, ne: *mut c_void) -> RubyResult<Self> {
-        let (bytes, length) = string_bytes(string_argument(env, value, ne)?);
+    fn new(env: *mut c_void, value: Value) -> RubyResult<Self> {
+        let (bytes, length) = string_bytes(string_argument(env, value)?);
         let copy = unsafe { malloc(length.wrapping_add(1)) }.cast::<u8>();
         if copy.is_null() {
-            return no_memory(env, ne);
+            return no_memory(env);
         }
         unsafe {
             memcpy(copy.cast(), bytes.cast(), length);
@@ -101,27 +101,27 @@ impl Drop for CText {
     }
 }
 
-fn native_class(env: *mut c_void, klass: Value, _: CallArgs, ne: *mut c_void) -> RubyResult<Value> {
-    native_data_class(env, klass, ne)
+fn native_class(env: *mut c_void, klass: Value, _: CallArgs) -> RubyResult<Value> {
+    native_data_class(env, klass)
 }
 
-fn libc_name(_: *mut c_void, _: Value, _: CallArgs, ne: *mut c_void) -> RubyResult<Value> {
-    string_from_c_str(unsafe { nat_ffi_libc_name() }, ne)
+fn libc_name(_: *mut c_void, _: Value, _: CallArgs) -> RubyResult<Value> {
+    string_from_c_str(unsafe { nat_ffi_libc_name() })
 }
 
 // [library, name] opens the library into a DynamicLibrary => true, or
 // dlerror's message when it can't be opened.
-fn library_open(env: *mut c_void, _: Value, args: CallArgs, ne: *mut c_void) -> RubyResult<Value> {
+fn library_open(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
     let library = args.get(0);
-    let name = CText::new(env, args.get(1), ne)?;
+    let name = CText::new(env, args.get(1))?;
     let handle = unsafe { dlopen(name.0, RTLD_LAZY) };
     if handle.is_null() {
         let error = unsafe { dlerror() };
-        return if error.is_null() { string_from_c_str(c"unknown error".as_ptr(), ne) } else { string_from_c_str(error, ne) };
+        return if error.is_null() { string_from_c_str(c"unknown error".as_ptr()) } else { string_from_c_str(error) };
     }
     if !set_native_data(library, handle, Some(close_library)) {
         unsafe { dlclose(handle) };
-        return natalie_runtime::ext::integer_error(env, c"TypeError", c"not an FFI::DynamicLibrary", ne);
+        return natalie_runtime::ext::integer_error(env, c"TypeError", c"not an FFI::DynamicLibrary");
     }
     Ok(Value::from_bool(true))
 }
@@ -129,13 +129,13 @@ fn library_open(env: *mut c_void, _: Value, args: CallArgs, ne: *mut c_void) -> 
 // [function, library, name, argument codes, return code] prepares a
 // Function => 0, 1 when the symbol isn't found (2 with no dlerror message),
 // or libffi's negated status when the call can't be prepared.
-fn function_attach(env: *mut c_void, _: Value, args: CallArgs, ne: *mut c_void) -> RubyResult<Value> {
+fn function_attach(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
     let function = args.get(0);
     let handle = native_data(args.get(1));
-    let name = CText::new(env, args.get(2), ne)?;
+    let name = CText::new(env, args.get(2))?;
     let types = args.get(3);
     let count = array_length(types).unwrap_or(0);
-    let return_code = integer_argument(env, args.get(4), ne)?;
+    let return_code = integer_argument(env, args.get(4))?;
     unsafe { dlerror() };
     let address = unsafe { dlsym(handle, name.0) };
     let error = unsafe { dlerror() };
@@ -144,11 +144,11 @@ fn function_attach(env: *mut c_void, _: Value, args: CallArgs, ne: *mut c_void) 
     }
     let codes = unsafe { calloc(core::cmp::max(count, 1), core::mem::size_of::<c_int>()) }.cast::<c_int>();
     if codes.is_null() {
-        return no_memory(env, ne);
+        return no_memory(env);
     }
     let mut index: usize = 0;
     while index < count {
-        let code = match integer_argument(env, array_get(types, index).unwrap_or(Value::NIL), ne) {
+        let code = match integer_argument(env, array_get(types, index).unwrap_or(Value::NIL)) {
             Ok(code) => code,
             Err(error) => {
                 unsafe { free(codes.cast()) };
@@ -170,12 +170,12 @@ fn function_attach(env: *mut c_void, _: Value, args: CallArgs, ne: *mut c_void) 
             nat_ffi_release(prepared);
             free(codes.cast());
         }
-        return no_memory(env, ne);
+        return no_memory(env);
     }
     unsafe { data.write(Function { prepared, address, codes, count, return_code }) };
     if !set_native_data(function, data.cast(), Some(release_function)) {
         unsafe { release_function(data.cast()) };
-        return natalie_runtime::ext::integer_error(env, c"TypeError", c"not an FFI::Function", ne);
+        return natalie_runtime::ext::integer_error(env, c"TypeError", c"not an FFI::Function");
     }
     Ok(Value::from_fixnum(0))
 }
@@ -183,32 +183,32 @@ fn function_attach(env: *mut c_void, _: Value, args: CallArgs, ne: *mut c_void) 
 // Fills one argument slot. Integers and addresses are stored in the low
 // bytes of a u64, which is where libffi reads narrower types on
 // little-endian machines.
-fn argument_slot(env: *mut c_void, code: i64, value: Value, strings: &mut Strings, ne: *mut c_void) -> RubyResult<u64> {
+fn argument_slot(env: *mut c_void, code: i64, value: Value, strings: &mut Strings) -> RubyResult<u64> {
     Ok(match code {
         TYPE_BOOL => value.is_truthy() as u64,
         TYPE_CHAR => {
-            let number = integer_argument(env, value, ne)?;
+            let number = integer_argument(env, value)?;
             if (0..=255).contains(&number) { number as u64 } else { 0 }
         }
         TYPE_SIZE_T | TYPE_INT64 => {
-            let (magnitude, negative) = integer_magnitude(env, value, ne)?;
+            let (magnitude, negative) = integer_magnitude(env, value)?;
             if negative { 0 } else { magnitude }
         }
         TYPE_DOUBLE => match float_value(value) {
             Some(number) => number.to_bits(),
-            None => return natalie_runtime::ext::implicit_conversion_error(env, value, c"Float", ne).map(|_| 0),
+            None => return natalie_runtime::ext::implicit_conversion_error(env, value, c"Float").map(|_| 0),
         },
         TYPE_STRING => {
-            let string = string_argument(env, value, ne)?;
+            let string = string_argument(env, value)?;
             let (bytes, length) = string_bytes(string);
             let mut index: usize = 0;
             while index < length {
                 if unsafe { *bytes.add(index) } == 0 {
-                    return natalie_runtime::ext::integer_error(env, c"ArgumentError", c"string contains null byte", ne);
+                    return natalie_runtime::ext::integer_error(env, c"ArgumentError", c"string contains null byte");
                 }
                 index = index.wrapping_add(1);
             }
-            strings.push(CText::new(env, string, ne)?) as u64
+            strings.push(CText::new(env, string)?) as u64
         }
         TYPE_POINTER => {
             if value.is_nil() {
@@ -216,11 +216,11 @@ fn argument_slot(env: *mut c_void, code: i64, value: Value, strings: &mut String
             } else if let Some(address) = value.as_fixnum() {
                 address as u64
             } else {
-                string_bytes(string_argument(env, value, ne)?).0 as u64
+                string_bytes(string_argument(env, value)?).0 as u64
             }
         }
         _ => {
-            let (magnitude, negative) = integer_magnitude(env, value, ne)?;
+            let (magnitude, negative) = integer_magnitude(env, value)?;
             if negative { magnitude.wrapping_neg() } else { magnitude }
         }
     })
@@ -257,10 +257,10 @@ impl Drop for Strings {
 // [function, arguments] calls a Function. A pointer result is its
 // address; a string result is
 // a new String, or nil for a null pointer.
-fn function_call(env: *mut c_void, _: Value, args: CallArgs, ne: *mut c_void) -> RubyResult<Value> {
+fn function_call(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
     let data = native_data(args.get(0)).cast::<Function>();
     if data.is_null() {
-        return natalie_runtime::ext::integer_error(env, c"TypeError", c"uninitialized FFI::Function", ne);
+        return natalie_runtime::ext::integer_error(env, c"TypeError", c"uninitialized FFI::Function");
     }
     let function = unsafe { &*data };
     let values = args.get(1);
@@ -274,7 +274,7 @@ fn function_call(env: *mut c_void, _: Value, args: CallArgs, ne: *mut c_void) ->
             free(pointers.cast());
             free(texts.cast());
         }
-        return no_memory(env, ne);
+        return no_memory(env);
     }
     let mut strings = Strings { texts, count: 0 };
     let mut index: usize = 0;
@@ -282,7 +282,7 @@ fn function_call(env: *mut c_void, _: Value, args: CallArgs, ne: *mut c_void) ->
     while index < count {
         let code = unsafe { *function.codes.add(index) } as i64;
         let value = array_get(values, index).unwrap_or(Value::NIL);
-        match argument_slot(env, code, value, &mut strings, ne) {
+        match argument_slot(env, code, value, &mut strings) {
             Ok(slot) => unsafe {
                 *slots.add(index) = slot;
                 *pointers.add(index) = slots.add(index).cast();
@@ -311,38 +311,38 @@ fn function_call(env: *mut c_void, _: Value, args: CallArgs, ne: *mut c_void) ->
         TYPE_BOOL => Ok(Value::from_bool(result != 0)),
         TYPE_STRING => {
             let text = result as usize as *const c_char;
-            if text.is_null() { Ok(Value::NIL) } else { string_from_c_str(text, ne) }
+            if text.is_null() { Ok(Value::NIL) } else { string_from_c_str(text) }
         }
-        TYPE_DOUBLE => new_float(f64::from_bits(result), ne),
-        TYPE_POINTER | TYPE_SIZE_T | 7 | 6 => natalie_runtime::ext::box_integer_magnitude(result, false, ne),
+        TYPE_DOUBLE => new_float(f64::from_bits(result)),
+        TYPE_POINTER | TYPE_SIZE_T | 7 | 6 => natalie_runtime::ext::box_integer_magnitude(result, false),
         TYPE_INT64 => {
             let signed = result as i64;
-            natalie_runtime::ext::box_integer_magnitude(signed.unsigned_abs(), signed < 0, ne)
+            natalie_runtime::ext::box_integer_magnitude(signed.unsigned_abs(), signed < 0)
         }
         4 | 12 => Ok(Value::from_fixnum(result as u32 as i32 as i64)),
         _ => Ok(Value::from_fixnum(result as u32 as i64)),
     }
 }
 
-fn pointer_data<'a>(env: *mut c_void, pointer: Value, ne: *mut c_void) -> RubyResult<&'a mut Pointer> {
+fn pointer_data<'a>(env: *mut c_void, pointer: Value) -> RubyResult<&'a mut Pointer> {
     let data = native_data(pointer).cast::<Pointer>();
     if data.is_null() {
-        return natalie_runtime::ext::integer_error(env, c"TypeError", c"uninitialized FFI::Pointer", ne);
+        return natalie_runtime::ext::integer_error(env, c"TypeError", c"uninitialized FFI::Pointer");
     }
     Ok(unsafe { &mut *data })
 }
 
-fn pointer_initialize(env: *mut c_void, pointer: Value, args: CallArgs, ne: *mut c_void) -> RubyResult<Value> {
-    let address = integer_argument(env, args.get(0), ne)? as usize;
+fn pointer_initialize(env: *mut c_void, pointer: Value, args: CallArgs) -> RubyResult<Value> {
+    let address = integer_argument(env, args.get(0))? as usize;
     let data = unsafe { malloc(core::mem::size_of::<Pointer>()) }.cast::<Pointer>();
     if data.is_null() {
-        return no_memory(env, ne);
+        return no_memory(env);
     }
     unsafe { data.write(Pointer { address, autorelease: false }) };
     let previous = native_data(pointer);
     if !set_native_data(pointer, data.cast(), Some(release_pointer)) {
         unsafe { free(data.cast()) };
-        return natalie_runtime::ext::integer_error(env, c"TypeError", c"not an FFI::Pointer", ne);
+        return natalie_runtime::ext::integer_error(env, c"TypeError", c"not an FFI::Pointer");
     }
     if !previous.is_null() {
         unsafe { release_pointer(previous) };
@@ -350,22 +350,22 @@ fn pointer_initialize(env: *mut c_void, pointer: Value, args: CallArgs, ne: *mut
     Ok(Value::NIL)
 }
 
-fn pointer_address(env: *mut c_void, pointer: Value, _: CallArgs, ne: *mut c_void) -> RubyResult<Value> {
-    Ok(Value::from_fixnum(pointer_data(env, pointer, ne)?.address as i64))
+fn pointer_address(env: *mut c_void, pointer: Value, _: CallArgs) -> RubyResult<Value> {
+    Ok(Value::from_fixnum(pointer_data(env, pointer)?.address as i64))
 }
 
-fn pointer_autorelease(env: *mut c_void, pointer: Value, _: CallArgs, ne: *mut c_void) -> RubyResult<Value> {
-    Ok(Value::from_bool(pointer_data(env, pointer, ne)?.autorelease))
+fn pointer_autorelease(env: *mut c_void, pointer: Value, _: CallArgs) -> RubyResult<Value> {
+    Ok(Value::from_bool(pointer_data(env, pointer)?.autorelease))
 }
 
-fn pointer_set_autorelease(env: *mut c_void, pointer: Value, args: CallArgs, ne: *mut c_void) -> RubyResult<Value> {
+fn pointer_set_autorelease(env: *mut c_void, pointer: Value, args: CallArgs) -> RubyResult<Value> {
     let enabled = args.get(0).is_truthy();
-    pointer_data(env, pointer, ne)?.autorelease = enabled;
+    pointer_data(env, pointer)?.autorelease = enabled;
     Ok(Value::from_bool(enabled))
 }
 
-fn pointer_free(env: *mut c_void, pointer: Value, _: CallArgs, ne: *mut c_void) -> RubyResult<Value> {
-    let data = pointer_data(env, pointer, ne)?;
+fn pointer_free(env: *mut c_void, pointer: Value, _: CallArgs) -> RubyResult<Value> {
+    let data = pointer_data(env, pointer)?;
     let address = data.address;
     data.address = 0;
     unsafe { free(address as *mut c_void) };
@@ -374,56 +374,56 @@ fn pointer_free(env: *mut c_void, pointer: Value, _: CallArgs, ne: *mut c_void) 
 
 // [length or nil] => the bytes at the address, up to the first NUL when no
 // length is given.
-fn pointer_read_string(env: *mut c_void, pointer: Value, args: CallArgs, ne: *mut c_void) -> RubyResult<Value> {
-    let address = pointer_data(env, pointer, ne)?.address as *const u8;
+fn pointer_read_string(env: *mut c_void, pointer: Value, args: CallArgs) -> RubyResult<Value> {
+    let address = pointer_data(env, pointer)?.address as *const u8;
     let length = if args.get(0).is_nil() {
         unsafe { strlen(address.cast()) }
     } else {
-        let length = integer_argument(env, args.get(0), ne)?;
+        let length = integer_argument(env, args.get(0))?;
         if length < 0 {
-            return natalie_runtime::ext::integer_error(env, c"ArgumentError", c"length out of range", ne);
+            return natalie_runtime::ext::integer_error(env, c"ArgumentError", c"length out of range");
         }
         length as usize
     };
-    binary_string(address, length, ne)
+    binary_string(address, length)
 }
 
 // [string, length]
-fn pointer_write_string(env: *mut c_void, pointer: Value, args: CallArgs, ne: *mut c_void) -> RubyResult<Value> {
-    let address = pointer_data(env, pointer, ne)?.address;
+fn pointer_write_string(env: *mut c_void, pointer: Value, args: CallArgs) -> RubyResult<Value> {
+    let address = pointer_data(env, pointer)?.address;
     let (bytes, size) = string_bytes(args.get(0));
-    let length = if args.get(1).is_nil() { size } else { integer_argument(env, args.get(1), ne)?.max(0) as usize };
+    let length = if args.get(1).is_nil() { size } else { integer_argument(env, args.get(1))?.max(0) as usize };
     if length > size {
-        return natalie_runtime::ext::integer_error(env, c"RangeError", c"index+length is greater than size of string", ne);
+        return natalie_runtime::ext::integer_error(env, c"RangeError", c"index+length is greater than size of string");
     }
     unsafe { memcpy(address as *mut c_void, bytes.cast(), length) };
     Ok(pointer)
 }
 
-fn pointer_put_int8(env: *mut c_void, pointer: Value, args: CallArgs, ne: *mut c_void) -> RubyResult<Value> {
-    let address = pointer_data(env, pointer, ne)?.address;
-    let offset = integer_argument(env, args.get(0), ne)? as usize;
-    let value = integer_argument(env, args.get(1), ne)? as i8;
+fn pointer_put_int8(env: *mut c_void, pointer: Value, args: CallArgs) -> RubyResult<Value> {
+    let address = pointer_data(env, pointer)?.address;
+    let offset = integer_argument(env, args.get(0))? as usize;
+    let value = integer_argument(env, args.get(1))? as i8;
     unsafe { *(address.wrapping_add(offset) as *mut i8) = value };
     Ok(pointer)
 }
 
-fn pointer_to_obj(env: *mut c_void, pointer: Value, _: CallArgs, ne: *mut c_void) -> RubyResult<Value> {
-    let address = pointer_data(env, pointer, ne)?.address as *const u64;
+fn pointer_to_obj(env: *mut c_void, pointer: Value, _: CallArgs) -> RubyResult<Value> {
+    let address = pointer_data(env, pointer)?.address as *const u64;
     Ok(Value::from_bits(unsafe { *address }))
 }
 
 // [size, clear] => the address of newly allocated memory.
-fn allocate(env: *mut c_void, _: Value, args: CallArgs, ne: *mut c_void) -> RubyResult<Value> {
-    let size = integer_argument(env, args.get(0), ne)?.max(0) as usize;
+fn allocate(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+    let size = integer_argument(env, args.get(0))?.max(0) as usize;
     let address = if args.get(1).is_truthy() { unsafe { calloc(1, core::cmp::max(size, 1)) } } else { unsafe { malloc(core::cmp::max(size, 1)) } };
     if address.is_null() {
-        return no_memory(env, ne);
+        return no_memory(env);
     }
     Ok(Value::from_fixnum(address as i64))
 }
 
-fn object_address(_: *mut c_void, object: Value, _: CallArgs, _: *mut c_void) -> RubyResult<Value> {
+fn object_address(_: *mut c_void, object: Value, _: CallArgs) -> RubyResult<Value> {
     Ok(Value::from_fixnum(object.to_bits() as i64))
 }
 

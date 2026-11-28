@@ -530,14 +530,13 @@ pub(crate) unsafe extern "C" fn nat_rust_array_storage_at(
 pub(crate) unsafe extern "C" fn nat_rust_trace_array_storage(
     storage: *const ArrayStorage,
     visitor: *mut c_void,
-    native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
     let storage = unsafe { &*storage };
     let mut index = 0;
     while index < storage.size {
         let value = unsafe { storage.data.add(index).read() };
-        let status = unsafe { nat_rust_visit_value(visitor, value, native_exception, payload) };
+        let status = unsafe { nat_rust_visit_value(visitor, value, payload) };
         if !matches!(status, Status::Ok) {
             return status;
         }
@@ -624,8 +623,8 @@ pub(crate) extern "C" fn nat_rust_array_storage_of(array: *const c_void) -> *mut
 ///
 /// `klass` must be a live class and the outcome slots writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_allocate_array(klass: Value, capacity: usize, native_exception: *mut c_void, payload: *mut u64) -> crate::Status {
-    let outcome = crate::object::allocate_object(klass.to_bits() as *mut c_void, crate::object::ARRAY, ARRAY_SIZE, native_exception).map(|cell| {
+unsafe extern "C" fn nat_rust_allocate_array(klass: Value, capacity: usize, payload: *mut u64) -> crate::Status {
+    let outcome = crate::object::allocate_object(klass.to_bits() as *mut c_void, crate::object::ARRAY, ARRAY_SIZE).map(|cell| {
         let storage = nat_rust_array_storage_of(cell.cast());
         unsafe {
             storage.write(ArrayStorage::empty());
@@ -642,8 +641,8 @@ unsafe extern "C" fn nat_rust_allocate_array(klass: Value, capacity: usize, nati
 ///
 /// `klass` must be a live class and the outcome slots writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_construct_array(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> crate::Status {
-    unsafe { nat_rust_allocate_array(klass, 10, native_exception, payload) }
+unsafe extern "C" fn nat_rust_construct_array(klass: Value, payload: *mut u64) -> crate::Status {
+    unsafe { nat_rust_allocate_array(klass, 10, payload) }
 }
 
 /// A copy of an Array for dup and clone.
@@ -651,11 +650,11 @@ unsafe extern "C" fn nat_rust_construct_array(klass: Value, native_exception: *m
 /// # Safety
 ///
 /// `source` is a live Array and the outcome slots writable.
-pub(crate) unsafe extern "C" fn copy_array(_env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> crate::Status {
+pub(crate) unsafe extern "C" fn copy_array(_env: *mut c_void, source: Value, payload: *mut u64) -> crate::Status {
     let _lock = crate::gc::GcLock::new();
     let klass = Value::from_bits(unsafe { crate::object::nat_rust_value_class(source) } as u64);
     let elements = unsafe { &*nat_rust_array_storage_of(source.to_bits() as *const c_void) };
-    let status = unsafe { nat_rust_allocate_array(klass, elements.len(), native_exception, payload) };
+    let status = unsafe { nat_rust_allocate_array(klass, elements.len(), payload) };
     if !matches!(status, crate::Status::Ok) {
         return status;
     }
@@ -674,8 +673,8 @@ pub(crate) unsafe fn drop_payload(object: *mut c_void) {
     unsafe { nat_rust_array_storage_drop(nat_rust_array_storage_of(object)) };
 }
 
-pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> crate::Status {
-    unsafe { nat_rust_trace_array_storage(nat_rust_array_storage_of(object), visitor, native_exception, payload) }
+pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void, payload: *mut u64) -> crate::Status {
+    unsafe { nat_rust_trace_array_storage(nat_rust_array_storage_of(object), visitor, payload) }
 }
 
 #[no_mangle]

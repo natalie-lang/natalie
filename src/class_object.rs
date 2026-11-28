@@ -99,21 +99,19 @@ pub(crate) unsafe extern "C" fn nat_rust_mark_class_initialized(
 pub(crate) unsafe extern "C" fn nat_rust_trace_class_data(
     data: *const ClassData,
     visitor: *mut c_void,
-    native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
     let attached_object = unsafe { (*data).attached_object };
     if attached_object.is_null() {
         return Status::Ok;
     }
-    unsafe { nat_rust_visit_cell(visitor, attached_object, native_exception, payload) }
+    unsafe { nat_rust_visit_cell(visitor, attached_object, payload) }
 }
 
 pub(crate) unsafe fn create_singleton_cell(
     parent: Value,
-    native_exception: *mut c_void,
-) -> RubyResult<Value> {
-    create_class(parent.to_bits() as *mut c_void, native_exception)
+    ) -> RubyResult<Value> {
+    create_class(parent.to_bits() as *mut c_void)
 }
 
 pub(crate) unsafe fn initialize_subclass(
@@ -123,8 +121,7 @@ pub(crate) unsafe fn initialize_subclass(
     name_length: usize,
     singleton_depth: usize,
     object_type: Option<c_int>,
-    native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    ) -> RubyResult<Value> {
     let parent_data = unsafe { nat_rust_class_data(Value::from_bits(parent as u64)) };
     let parent_singleton = crate::object::existing_singleton_class(Value::from_bits(parent as u64)).map_or(ptr::null_mut(), |class| class.to_bits() as *mut c_void);
     let parent_type = unsafe { (*parent_data).object_type };
@@ -132,7 +129,7 @@ pub(crate) unsafe fn initialize_subclass(
         ptr::null_mut()
     } else {
         let parent_value = Value::from_bits(parent_singleton as u64);
-        let singleton = unsafe { create_singleton_cell(parent_value, native_exception) }?
+        let singleton = unsafe { create_singleton_cell(parent_value) }?
             .to_bits() as *mut c_void;
         unsafe {
             initialize_subclass(
@@ -142,7 +139,6 @@ pub(crate) unsafe fn initialize_subclass(
                 name_length,
                 singleton_depth.wrapping_add(1),
                 None,
-                native_exception,
             )
         }?;
         singleton
@@ -165,7 +161,6 @@ pub(crate) unsafe extern "C" fn nat_rust_initialize_subclass(
     name_length: usize,
     object_type: c_int,
     has_type: bool,
-    native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
     let outcome = unsafe {
@@ -176,7 +171,6 @@ pub(crate) unsafe extern "C" fn nat_rust_initialize_subclass(
             name_length,
             0,
             has_type.then_some(object_type),
-            native_exception,
         )
     };
     unsafe { write_value_outcome(outcome, payload) }
@@ -194,8 +188,7 @@ unsafe fn validate_superclass(
     env: *mut c_void,
     superclass: Value,
     class_class: Value,
-    native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    ) -> RubyResult<Value> {
     let superclass_data = unsafe { nat_rust_read_superclass_data(superclass) };
     let error = if superclass_data.is_null() {
         ClassInitializationError::NonClassSuperclass
@@ -208,7 +201,7 @@ unsafe fn validate_superclass(
     };
     let mut payload = 0;
     let status = unsafe {
-        class_initialization_error(env, superclass, error, native_exception, &mut payload)
+        class_initialization_error(env, superclass, error, &mut payload)
     };
     read_value_outcome(status, payload)
 }
@@ -222,10 +215,9 @@ pub(crate) unsafe extern "C" fn nat_rust_validate_superclass(
     env: *mut c_void,
     superclass: Value,
     class_class: Value,
-    native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
-    let outcome = unsafe { validate_superclass(env, superclass, class_class, native_exception) };
+    let outcome = unsafe { validate_superclass(env, superclass, class_class) };
     unsafe { write_value_outcome(outcome, payload) }
 }
 
@@ -241,13 +233,12 @@ pub(crate) unsafe extern "C" fn nat_rust_class_initialize(
     superclass: Value,
     class_class: Value,
     block: *mut c_void,
-    native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
     if unsafe { (*data).initialized } {
         return unsafe {
             class_initialization_error(
-                env, superclass, ClassInitializationError::AlreadyInitialized, native_exception,
+                env, superclass, ClassInitializationError::AlreadyInitialized,
                 payload,
             )
         };
@@ -255,7 +246,7 @@ pub(crate) unsafe extern "C" fn nat_rust_class_initialize(
 
     let outcome = (|| {
         let superclass =
-            unsafe { validate_superclass(env, superclass, class_class, native_exception) }?;
+            unsafe { validate_superclass(env, superclass, class_class) }?;
         unsafe {
             initialize_subclass(
                 receiver.to_bits() as *mut c_void,
@@ -264,10 +255,9 @@ pub(crate) unsafe extern "C" fn nat_rust_class_initialize(
                 0,
                 0,
                 None,
-                native_exception,
             )
         }?;
-        unsafe { module_object::initialize(env, receiver, block, native_exception) }
+        unsafe { module_object::initialize(env, receiver, block) }
     })();
     unsafe { write_value_outcome(outcome, payload) }
 }
@@ -281,11 +271,10 @@ pub(crate) unsafe extern "C" fn nat_rust_class_superclass(
     env: *mut c_void,
     data: *const ClassData,
     mut parent: *mut c_void,
-    native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
     if !unsafe { (*data).initialized } {
-        return unsafe { uninitialized_class(env, native_exception, payload) };
+        return unsafe { uninitialized_class(env, payload) };
     }
 
     let mut is_iclass = false;
@@ -309,44 +298,44 @@ fn class_data(class: Value) -> *const ClassData {
     unsafe { nat_rust_class_data(class) }
 }
 
-crate::rust_method::rust_method!(nat_rust_class_initialize_method, |env, class, args, _, block, ne| {
-    let superclass = if args.len() > 0 { args.get(0) } else { crate::top_level_constant(env, c"Object", ne)? };
-    let class_class = crate::top_level_constant(env, c"Class", ne)?;
+crate::rust_method::rust_method!(nat_rust_class_initialize_method, |env, class, args, _, block| {
+    let superclass = if args.len() > 0 { args.get(0) } else { crate::top_level_constant(env, c"Object")? };
+    let class_class = crate::top_level_constant(env, c"Class")?;
     let mut detail = 0;
-    let status = unsafe { nat_rust_class_initialize(env, class, class_data(class), superclass, class_class, block, ne, &mut detail) };
+    let status = unsafe { nat_rust_class_initialize(env, class, class_data(class), superclass, class_class, block, &mut detail) };
     crate::read_value_outcome(status, detail)
 });
-crate::rust_method::rust_method!(nat_rust_class_superclass_method, |env, class, _, _, _, ne| {
+crate::rust_method::rust_method!(nat_rust_class_superclass_method, |env, class, _, _, _| {
     let _lock = crate::gc::GcLock::new();
     let (mut is_iclass, mut is_hollow) = (false, false);
     let parent = unsafe {
         module_object::nat_rust_read_ancestor_links(class.to_bits() as *mut c_void, &mut is_iclass, &mut is_hollow)
     };
     let mut detail = 0;
-    let status = unsafe { nat_rust_class_superclass(env, class_data(class), parent, ne, &mut detail) };
+    let status = unsafe { nat_rust_class_superclass(env, class_data(class), parent, &mut detail) };
     crate::read_value_outcome(status, detail)
 });
-crate::rust_method::rust_method!(nat_rust_class_singleton_class_p, |_, class, _, _, _, _| {
+crate::rust_method::rust_method!(nat_rust_class_singleton_class_p, |_, class, _, _, _| {
     Ok(Value::from_bool(unsafe { (*class_data(class)).singleton }))
 });
 
-unsafe fn uninitialized_class(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn uninitialized_class(env: *mut c_void, payload: *mut u64) -> Status {
     use crate::errors::{raise, Part};
-    let outcome = raise(env, c"TypeError", &[Part::Text(b"uninitialized class")], native_exception);
+    let outcome = raise(env, c"TypeError", &[Part::Text(b"uninitialized class")]);
     unsafe { crate::write_value_outcome(outcome, payload) }
 }
 
-unsafe fn class_initialization_error(env: *mut c_void, superclass: Value, error: ClassInitializationError, native_exception: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn class_initialization_error(env: *mut c_void, superclass: Value, error: ClassInitializationError, payload: *mut u64) -> Status {
     use crate::errors::{raise, Part};
     let outcome = match error {
-        ClassInitializationError::AlreadyInitialized => raise(env, c"TypeError", &[Part::Text(b"already initialized class")], native_exception),
+        ClassInitializationError::AlreadyInitialized => raise(env, c"TypeError", &[Part::Text(b"already initialized class")]),
         ClassInitializationError::NonClassSuperclass => {
             let parts = [Part::Text(b"superclass must be an instance of Class (given an instance of "), Part::ClassOf(superclass), Part::Text(b")")];
-            raise(env, c"TypeError", &parts, native_exception)
+            raise(env, c"TypeError", &parts)
         }
-        ClassInitializationError::ClassSuperclass => raise(env, c"TypeError", &[Part::Text(b"can't make subclass of Class")], native_exception),
+        ClassInitializationError::ClassSuperclass => raise(env, c"TypeError", &[Part::Text(b"can't make subclass of Class")]),
         ClassInitializationError::SingletonSuperclass => {
-            raise(env, c"TypeError", &[Part::Text(b"can't make subclass of singleton class")], native_exception)
+            raise(env, c"TypeError", &[Part::Text(b"can't make subclass of singleton class")])
         }
     };
     unsafe { crate::write_value_outcome(outcome, payload) }
@@ -448,18 +437,18 @@ fn class_data_mut(class: Value) -> *mut ClassData {
 }
 
 /// A new class cell of class `metaclass`, not yet a subclass of anything.
-pub(crate) fn create_class(metaclass: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
-    create_class_cell(metaclass, CLASS_SIZE, native_exception)
+pub(crate) fn create_class(metaclass: *mut c_void) -> RubyResult<Value> {
+    create_class_cell(metaclass, CLASS_SIZE)
 }
 
-fn create_class_cell(metaclass: *mut c_void, size: usize, native_exception: *mut c_void) -> RubyResult<Value> {
-    let class = crate::module_object::allocate_module_cell(metaclass, crate::object::CLASS, size, native_exception)?;
+fn create_class_cell(metaclass: *mut c_void, size: usize) -> RubyResult<Value> {
+    let class = crate::module_object::allocate_module_cell(metaclass, crate::object::CLASS, size)?;
     unsafe { nat_rust_init_class_data(class_data_mut(class), crate::object::OBJECT) };
     Ok(class)
 }
 
-pub(crate) unsafe extern "C" fn copy_class(_env: *mut c_void, source: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
-    let outcome = crate::module_object::copy_module_cell(source, CLASS_SIZE, native_exception).map(|copy| {
+pub(crate) unsafe extern "C" fn copy_class(_env: *mut c_void, source: Value, payload: *mut u64) -> Status {
+    let outcome = crate::module_object::copy_module_cell(source, CLASS_SIZE).map(|copy| {
         unsafe { nat_rust_copy_class_data(class_data_mut(copy), nat_rust_class_data(source)) };
         copy
     });
@@ -467,27 +456,27 @@ pub(crate) unsafe extern "C" fn copy_class(_env: *mut c_void, source: Value, nat
 }
 
 /// Class.allocate.
-pub(crate) unsafe extern "C" fn construct_class(klass: Value, native_exception: *mut c_void, payload: *mut u64) -> Status {
-    unsafe { write_value_outcome(create_class(klass.to_bits() as *mut c_void, native_exception), payload) }
+pub(crate) unsafe extern "C" fn construct_class(klass: Value, payload: *mut u64) -> Status {
+    unsafe { write_value_outcome(create_class(klass.to_bits() as *mut c_void), payload) }
 }
 
 /// The class's superclass (skipping proxies), or nil.
-pub(crate) fn class_superclass(env: *mut c_void, class: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+pub(crate) fn class_superclass(env: *mut c_void, class: Value) -> RubyResult<Value> {
     let _lock = crate::gc::GcLock::new();
     let next = unsafe { (*crate::module_object::ancestry_of(class.to_bits() as *mut c_void)).next };
     let mut payload = 0;
-    let status = unsafe { nat_rust_class_superclass(env, nat_rust_class_data(class), next, native_exception, &mut payload) };
+    let status = unsafe { nat_rust_class_superclass(env, nat_rust_class_data(class), next, &mut payload) };
     read_value_outcome(status, payload)
 }
 
 /// A proxy class (iclass) that puts `wrapped`'s methods in an ancestor chain
 /// before `superclass`. `includer` is null for a prepend origin.
-pub(crate) fn create_iclass(wrapped: *mut c_void, superclass: *mut c_void, includer: *mut c_void, native_exception: *mut c_void) -> RubyResult<*mut c_void> {
+pub(crate) fn create_iclass(wrapped: *mut c_void, superclass: *mut c_void, includer: *mut c_void) -> RubyResult<*mut c_void> {
     const ICLASS_SIZE: usize = CLASS_SIZE + 2 * core::mem::size_of::<*mut c_void>();
     let _lock = crate::gc::GcLock::new();
     // Startup creates iclasses before Class exists.
     let metaclass = unsafe { (*crate::global_env::global_env_data()).classes[3] };
-    let iclass = create_class_cell(metaclass, ICLASS_SIZE, native_exception)?;
+    let iclass = create_class_cell(metaclass, ICLASS_SIZE)?;
     let cell = iclass.to_bits() as *mut c_void;
     unsafe {
         (*class_data_mut(iclass)).iclass = true;
@@ -509,15 +498,14 @@ pub(crate) fn bootstrap_class(class: Value, metaclass: Value, object_type: c_int
 
 /// Makes `class` a subclass of `parent` named `name`, without the checks
 /// `Class.new` does.
-pub(crate) fn initialize_named_subclass(class: Value, parent: Value, name: &core::ffi::CStr, native_exception: *mut c_void) -> RubyResult<Value> {
+pub(crate) fn initialize_named_subclass(class: Value, parent: Value, name: &core::ffi::CStr) -> RubyResult<Value> {
     extern "C" {
         fn strlen(text: *const core::ffi::c_char) -> usize;
     }
     let mut payload = 0;
     let status = unsafe {
         nat_rust_initialize_subclass(
-            class.to_bits() as *mut c_void, parent.to_bits() as *mut c_void, name.as_ptr().cast(), strlen(name.as_ptr()), 0, false,
-            native_exception, &mut payload,
+            class.to_bits() as *mut c_void, parent.to_bits() as *mut c_void, name.as_ptr().cast(), strlen(name.as_ptr()), 0, false, &mut payload,
         )
     };
     read_value_outcome(status, payload)

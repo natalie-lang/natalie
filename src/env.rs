@@ -212,8 +212,7 @@ unsafe fn set_variable(
     index: usize,
     allocate: bool,
     value: Value,
-    _native_exception: *mut c_void,
-) -> RubyResult<bool> {
+    ) -> RubyResult<bool> {
     let Some(size) = index.checked_add(1) else {
         return Ok(false);
     };
@@ -247,10 +246,9 @@ pub(crate) unsafe extern "C" fn nat_rust_env_var_set(
     index: usize,
     allocate: bool,
     value: Value,
-    native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
-    let result = unsafe { set_variable(references, index, allocate, value, native_exception) };
+    let result = unsafe { set_variable(references, index, allocate, value) };
     unsafe { write_outcome(result.map(u64::from), payload) }
 }
 
@@ -285,15 +283,13 @@ pub(crate) unsafe fn current_exception(env: *const c_void) -> *mut c_void {
 pub(crate) unsafe fn raise_prepared(
     env: *mut c_void,
     exception: u64,
-    native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    ) -> RubyResult<Value> {
     let mut result = 0;
     let status = unsafe {
         nat_rust_set_thread_current_exception(exception as *mut c_void);
         crate::exception_object::nat_rust_prepare_exception(
             env,
             exception as *mut c_void,
-            native_exception,
             &mut result,
         )
     };
@@ -554,15 +550,15 @@ pub(crate) unsafe extern "C" fn nat_rust_drop_fiber_match_scopes(scopes: *mut Fi
 /// The GC holds the lock, the fiber is live, and outcome slots are writable.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_trace_fiber_match_scopes(
-    scopes: *const FiberMatchScopes, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+    scopes: *const FiberMatchScopes, visitor: *mut c_void, payload: *mut u64,
 ) -> Status {
     let mut entry = unsafe { (*scopes).foreign };
     while let Some(record) = unsafe { entry.as_ref() } {
-        let status = unsafe { nat_rust_visit_cell(visitor, record.scope, native_exception, payload) };
+        let status = unsafe { nat_rust_visit_cell(visitor, record.scope, payload) };
         if !matches!(status, Status::Ok) {
             return status;
         }
-        let status = unsafe { nat_rust_visit_value(visitor, record.value, native_exception, payload) };
+        let status = unsafe { nat_rust_visit_value(visitor, record.value, payload) };
         if !matches!(status, Status::Ok) {
             return status;
         }
@@ -618,14 +614,13 @@ unsafe fn backtrace_label(
 pub(crate) unsafe extern "C" fn nat_rust_capture_backtrace(
     mut current: *mut c_void,
     data: *mut BacktraceData,
-    native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
     while !current.is_null() {
         let info = unsafe { location(current) };
         if !info.file.is_null() {
             let (blocks, method, module) = unsafe { backtrace_label(current, info) };
-            let label = match unsafe { backtrace_frame_label(method, module, native_exception) } {
+            let label = match unsafe { backtrace_frame_label(method, module) } {
                 Ok(label) => label,
                 Err(exit) => return unsafe { crate::write_outcome(Err(exit), payload) },
             };
@@ -650,11 +645,10 @@ pub(crate) unsafe extern "C" fn nat_rust_capture_backtrace(
 pub(crate) unsafe fn has_catch(
     mut current: *const c_void,
     tag: Value,
-    native_exception: *mut c_void,
-) -> RubyResult<bool> {
+    ) -> RubyResult<bool> {
     loop {
         let env = unsafe { &*nat_rust_env_references(current) };
-        if env.has_catch && unsafe { catch_tags_equal(tag, env.catch_tag, native_exception) }? {
+        if env.has_catch && unsafe { catch_tags_equal(tag, env.catch_tag) }? {
             return Ok(true);
         }
         // Search the caller before a distinct outer environment.
@@ -663,7 +657,7 @@ pub(crate) unsafe fn has_catch(
         } else if env.outer.is_null() || env.caller == env.outer {
             env.caller
         } else {
-            if unsafe { has_catch(env.caller, tag, native_exception) }? {
+            if unsafe { has_catch(env.caller, tag) }? {
                 return Ok(true);
             }
             env.outer
@@ -682,7 +676,6 @@ pub(crate) unsafe fn has_catch(
 pub(crate) unsafe extern "C" fn nat_rust_trace_env_references(
     references: *const EnvReferences,
     visitor: *mut c_void,
-    native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
     let references = unsafe { &*references };
@@ -698,7 +691,7 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_env_references(
         references.match_scope,
     ];
     while let Some((&child, rest)) = children.split_first() {
-        let status = unsafe { nat_rust_visit_cell(visitor, child, native_exception, payload) };
+        let status = unsafe { nat_rust_visit_cell(visitor, child, payload) };
         if !matches!(status, Status::Ok) {
             return status;
         }
@@ -706,25 +699,25 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_env_references(
     }
     if references.has_match {
         let status =
-            unsafe { nat_rust_visit_value(visitor, references.last_match, native_exception, payload) };
+            unsafe { nat_rust_visit_value(visitor, references.last_match, payload) };
         if !matches!(status, Status::Ok) {
             return status;
         }
     }
     let status =
-        unsafe { nat_rust_visit_cell(visitor, references.exception, native_exception, payload) };
+        unsafe { nat_rust_visit_cell(visitor, references.exception, payload) };
     if !matches!(status, Status::Ok) {
         return status;
     }
     if references.has_catch {
         return unsafe {
-            nat_rust_visit_value(visitor, references.catch_tag, native_exception, payload)
+            nat_rust_visit_value(visitor, references.catch_tag, payload)
         };
     }
     Status::Ok
 }
 
-crate::rust_method::rust_method!(nat_rust_binding_source_location, |_, binding, _, _, _, ne| {
+crate::rust_method::rust_method!(nat_rust_binding_source_location, |_, binding, _, _, _| {
     extern "C" {
         fn strlen(text: *const core::ffi::c_char) -> usize;
         fn nat_rust_undump_utf8_encoding() -> *mut c_void;
@@ -733,8 +726,8 @@ crate::rust_method::rust_method!(nat_rust_binding_source_location, |_, binding, 
     let (file, line) = unsafe { ((*env).file, (*env).line) };
     let length = if file.is_null() { 0 } else { unsafe { strlen(file) } };
     let bytes = if file.is_null() { b"".as_ptr() } else { file.cast::<u8>() };
-    let path = crate::string_object::string_from_bytes(bytes, length, unsafe { nat_rust_undump_utf8_encoding() }, ne)?;
-    let (handle, result) = crate::array_object::ArrayHandle::create(2, ne)?;
+    let path = crate::string_object::string_from_bytes(bytes, length, unsafe { nat_rust_undump_utf8_encoding() })?;
+    let (handle, result) = crate::array_object::ArrayHandle::create(2)?;
     let _lock = crate::gc::GcLock::new();
     unsafe {
         handle.push_locked(path);
@@ -748,7 +741,7 @@ pub(crate) unsafe fn caller_lexical_scope(env: *mut c_void) -> *mut c_void {
     unsafe { (*nat_rust_env_references(caller_environment(env))).lexical_scope }
 }
 
-crate::rust_call::rust_call!(nat_rust_propagate_last_match, |env, _, _, _| {
+crate::rust_call::rust_call!(nat_rust_propagate_last_match, |env, _, _| {
     unsafe { nat_rust_env_propagate_last_match(env) };
     Ok(Value::NIL)
 });
@@ -864,9 +857,9 @@ fn binding_env(binding: *const c_void) -> *mut StackEnv {
 
 /// A new Binding holding a copy of `env`, made like the C++ Env copy
 /// constructor: shared locals and lexical context, the same location.
-pub(crate) fn new_binding(env: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
+pub(crate) fn new_binding(env: *mut c_void) -> RubyResult<Value> {
     let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Binding) };
-    let cell = crate::object::allocate_object(klass, BINDING, BINDING_SIZE, native_exception)?;
+    let cell = crate::object::allocate_object(klass, BINDING, BINDING_SIZE)?;
     let source = env.cast::<StackEnv>();
     let destination = binding_env(cell.cast());
     unsafe {
@@ -880,16 +873,15 @@ pub(crate) fn new_binding(env: *mut c_void, native_exception: *mut c_void) -> Ru
 }
 
 pub(crate) unsafe fn trace_binding_payload(
-    object: *const c_void, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+    object: *const c_void, visitor: *mut c_void, payload: *mut u64,
 ) -> crate::Status {
-    unsafe { nat_rust_trace_env_references(&(*binding_env(object)).references, visitor, native_exception, payload) }
+    unsafe { nat_rust_trace_env_references(&(*binding_env(object)).references, visitor, payload) }
 }
 
 // The frame's label after any "block in " prefixes: the method name,
 // "<class:Name>"/"<module:Name>" for a class body, or "<main>".
 unsafe fn backtrace_frame_label(
-    method: *const c_void, module: *mut c_void, native_exception: *mut c_void,
-) -> RubyResult<crate::byte_buffer::Bytes> {
+    method: *const c_void, module: *mut c_void, ) -> RubyResult<crate::byte_buffer::Bytes> {
     let mut label = crate::byte_buffer::Bytes::new();
     let push_bytes = |label: &mut crate::byte_buffer::Bytes, bytes: *const u8, length: usize| {
         let mut index = 0;
@@ -906,7 +898,7 @@ unsafe fn backtrace_frame_label(
         let mut length = 0;
         let name = unsafe { crate::module_object::nat_rust_local_module_name(identity, &mut length) };
         if name.is_null() {
-            let inspected = crate::module_object::module_name(module, true, native_exception)?.unwrap_or(Value::NIL);
+            let inspected = crate::module_object::module_name(module, true)?.unwrap_or(Value::NIL);
             let string = inspected.to_bits() as *mut c_void;
             push_bytes(&mut label, unsafe { crate::string_object::string_bytes_address(string) }, unsafe { crate::string_object::string_length_at(string) });
         } else {
@@ -1028,7 +1020,7 @@ pub(crate) unsafe fn env_variable(env: *mut c_void, index: usize) -> Value {
 ///
 /// `env` must be a live Env.
 pub(crate) unsafe fn set_env_variable(env: *mut c_void, index: usize, value: Value) {
-    let _ = unsafe { set_variable(nat_rust_env_references(env).cast_mut(), index, true, value, null_mut()) };
+    let _ = unsafe { set_variable(nat_rust_env_references(env).cast_mut(), index, true, value) };
 }
 
 /// The environment's lexical parent.

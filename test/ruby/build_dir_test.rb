@@ -97,7 +97,7 @@ class BuildDirTest < Minitest::Test
         extern "C" {
             fn cached_number() -> i64;
         }
-        natalie_runtime::rust_call!(nat_test_cached_number, |_, _, _, _| {
+        natalie_runtime::rust_call!(nat_test_cached_number, |_, _, _| {
             Ok(natalie_runtime::ext::Value::from_fixnum(unsafe { cached_number() }))
         });
       RUST

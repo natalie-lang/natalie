@@ -89,7 +89,6 @@ const LC_CTYPE: c_int = 0;
 
 struct Boot {
     env: *mut c_void,
-    ne: *mut c_void,
 }
 
 fn global() -> &'static mut crate::global_env::GlobalEnvData {
@@ -117,7 +116,7 @@ impl Boot {
 
     fn raw_symbol(&self, name: *const c_char) -> RubyResult<Value> {
         let mut payload = 0;
-        let status = unsafe { crate::value::nat_rust_intern_method_name(name, self.ne, &mut payload) };
+        let status = unsafe { crate::value::nat_rust_intern_method_name(name, &mut payload) };
         read_value_outcome(status, payload)
     }
 
@@ -127,7 +126,7 @@ impl Boot {
 
     fn raw_string(&self, text: *const c_char) -> RubyResult<Value> {
         let (bytes, length) = c_bytes(text);
-        crate::string_object::string_from_bytes(bytes, length, crate::string_object::utf8_encoding(), self.ne)
+        crate::string_object::string_from_bytes(bytes, length, crate::string_object::utf8_encoding())
     }
 
     fn frozen_string(&self, text: &CStr) -> RubyResult<Value> {
@@ -147,12 +146,12 @@ impl Boot {
     fn raw_const_set(&self, owner: Value, name: *const c_char, value: Value) -> RubyResult<()> {
         let name = self.raw_symbol(name)?;
         let mut detail = 0;
-        let status = unsafe { crate::constant::nat_rust_assign_constant_locked(null_mut(), owner, name.to_bits() as *mut c_void, value, self.ne, &mut detail) };
+        let status = unsafe { crate::constant::nat_rust_assign_constant_locked(null_mut(), owner, name.to_bits() as *mut c_void, value, &mut detail) };
         read_outcome(status, detail).map(|_| ())
     }
 
     fn module(&self, name: &CStr) -> RubyResult<Value> {
-        let module = crate::module_object::create_module(class_at(MODULE_INDEX).to_bits() as *mut c_void, MODULE, self.ne)?;
+        let module = crate::module_object::create_module(class_at(MODULE_INDEX).to_bits() as *mut c_void, MODULE)?;
         crate::module_object::set_module_name(module.to_bits() as *mut c_void, name);
         Ok(module)
     }
@@ -165,13 +164,13 @@ impl Boot {
 
     fn subclass(&self, parent: Value, name: &CStr, object_type: Option<c_int>) -> RubyResult<Value> {
         let metaclass = unsafe { crate::object::nat_rust_value_class(parent) };
-        let class = crate::class_object::create_class(metaclass, self.ne)?;
+        let class = crate::class_object::create_class(metaclass)?;
         let (bytes, length) = c_bytes(name.as_ptr());
         let mut detail = 0;
         let status = unsafe {
             crate::class_object::nat_rust_initialize_subclass(
                 class.to_bits() as *mut c_void, parent.to_bits() as *mut c_void, bytes, length, object_type.unwrap_or(0),
-                object_type.is_some(), self.ne, &mut detail,
+                object_type.is_some(), &mut detail,
             )
         };
         read_value_outcome(status, detail)
@@ -184,12 +183,12 @@ impl Boot {
     }
 
     fn include(&self, target: Value, module: Value) -> RubyResult<()> {
-        crate::module_object::splice_mixin(target.to_bits() as *mut c_void, module.to_bits() as *mut c_void, self.ne)
+        crate::module_object::splice_mixin(target.to_bits() as *mut c_void, module.to_bits() as *mut c_void)
     }
 
     fn singleton(&self, value: Value) -> RubyResult<Value> {
         let mut detail = 0;
-        let status = unsafe { crate::object::nat_rust_singleton_class(self.env, value, self.ne, &mut detail) };
+        let status = unsafe { crate::object::nat_rust_singleton_class(self.env, value, &mut detail) };
         read_value_outcome(status, detail)
     }
 
@@ -199,7 +198,7 @@ impl Boot {
     }
 
     fn float(&self, number: f64) -> RubyResult<Value> {
-        crate::float_object::box_float(number, self.ne)
+        crate::float_object::box_float(number)
     }
 
     fn integer_constants(&self, owner: Value, table: *const IntegerConstant) -> RubyResult<()> {
@@ -215,23 +214,23 @@ impl Boot {
     }
 
     fn global_set(&self, name: &CStr, value: Value) -> RubyResult<()> {
-        crate::global_env::write_global_variable(self.env, self.symbol(name)?, value, self.ne).map(|_| ())
+        crate::global_env::write_global_variable(self.env, self.symbol(name)?, value).map(|_| ())
     }
 
     fn readonly_global(&self, name: &CStr, value: Value) -> RubyResult<()> {
-        crate::global_env::define_readonly_global(self.env, self.symbol(name)?, value, self.ne)
+        crate::global_env::define_readonly_global(self.env, self.symbol(name)?, value)
     }
 
     fn global_alias(&self, new_name: &CStr, old_name: &CStr) -> RubyResult<()> {
-        crate::global_env::alias_global_variable(self.env, self.symbol(new_name)?, self.symbol(old_name)?, self.ne).map(|_| ())
+        crate::global_env::alias_global_variable(self.env, self.symbol(new_name)?, self.symbol(old_name)?).map(|_| ())
     }
 
     fn read_hook(&self, name: &CStr, readonly: bool, hook: u8) -> RubyResult<()> {
-        crate::global_env::install_read_hook(self.env, self.symbol(name)?, readonly, hook, self.ne)
+        crate::global_env::install_read_hook(self.env, self.symbol(name)?, readonly, hook)
     }
 
     fn write_hook(&self, name: &CStr, hook: u8) -> RubyResult<()> {
-        crate::global_env::install_write_hook(self.env, self.symbol(name)?, hook, self.ne)
+        crate::global_env::install_write_hook(self.env, self.symbol(name)?, hook)
     }
 
     fn checked_singleton_method(&self, target: Value, name: &CStr, function: crate::method::CheckedMethodFn) -> RubyResult<()> {
@@ -240,8 +239,7 @@ impl Boot {
         let mut detail = 0;
         let status = unsafe {
             crate::module_object::nat_rust_define_native_method(
-                self.env, target, name.to_bits() as *mut c_void, scope, core::ptr::null(), -1, 0, 2, core::ptr::null(), function as *const c_void,
-                self.ne, &mut detail,
+                self.env, target, name.to_bits() as *mut c_void, scope, core::ptr::null(), -1, 0, 2, core::ptr::null(), function as *const c_void, &mut detail,
             )
         };
         read_outcome(status, detail).map(|_| ())
@@ -250,40 +248,39 @@ impl Boot {
 
 // BasicObject.new and BasicObject.allocate.
 unsafe extern "C" fn basic_object_new(
-    env: *mut c_void, class: Value, args: *mut c_void, block: *mut c_void, ne: *mut c_void, payload: *mut u64,
+    env: *mut c_void, class: Value, args: *mut c_void, block: *mut c_void, payload: *mut u64,
 ) -> Status {
-    unsafe { crate::object::nat_rust_object_new(env, class, args, block, ne, payload) }
+    unsafe { crate::object::nat_rust_object_new(env, class, args, block, payload) }
 }
 
 unsafe extern "C" fn basic_object_allocate(
-    env: *mut c_void, class: Value, args: *mut c_void, _block: *mut c_void, ne: *mut c_void, payload: *mut u64,
+    env: *mut c_void, class: Value, args: *mut c_void, _block: *mut c_void, payload: *mut u64,
 ) -> Status {
     let count = unsafe { (*args.cast::<crate::args::NativeArgs>()).cursor.size(true) };
-    if let Err(exit) = crate::args::check_argc(env, count, 0, 0, 0, &|_| Ok(Value::NIL), ne) {
+    if let Err(exit) = crate::args::check_argc(env, count, 0, 0, 0, &|_| Ok(Value::NIL)) {
         return unsafe { write_value_outcome(Err(exit), payload) };
     }
-    unsafe { crate::object::nat_rust_object_allocate(env, class, ne, payload) }
+    unsafe { crate::object::nat_rust_object_allocate(env, class, payload) }
 }
 
 unsafe extern "C" fn define_encoding_constant(encoding_class: *mut c_void, name: *const c_char, encoding: *mut c_void) {
-    let boot = Boot { env: null_mut(), ne: null_mut() };
+    let boot = Boot { env: null_mut() };
     let _ = boot.raw_const_set(Value::from_bits(encoding_class as u64), name, Value::from_bits(encoding as u64));
 }
 
 fn build(boot: &Boot) -> RubyResult<()> {
-    let ne = boot.ne;
     let env = boot.env;
 
     // Class, BasicObject, and Object refer to each other, so they are wired
     // by hand before ordinary subclassing works.
-    let class = crate::class_object::create_class(null_mut(), ne)?;
+    let class = crate::class_object::create_class(null_mut())?;
     crate::class_object::bootstrap_class(class, class, OBJECT_TYPE_CLASS, c"Class");
     set_class_at(CLASS_INDEX, class);
 
-    let basic_object = crate::class_object::create_class(class.to_bits() as *mut c_void, ne)?;
+    let basic_object = crate::class_object::create_class(class.to_bits() as *mut c_void)?;
     crate::class_object::bootstrap_class(basic_object, class, OBJECT, c"BasicObject");
-    let basic_object_singleton = crate::class_object::create_class(class.to_bits() as *mut c_void, ne)?;
-    crate::class_object::initialize_named_subclass(basic_object_singleton, class, c"#<Class:BasicObject>", ne)?;
+    let basic_object_singleton = crate::class_object::create_class(class.to_bits() as *mut c_void)?;
+    crate::class_object::initialize_named_subclass(basic_object_singleton, class, c"#<Class:BasicObject>")?;
     unsafe { crate::object::set_singleton_class(basic_object, basic_object_singleton) };
     set_class_at(BASIC_OBJECT_INDEX, basic_object);
 
@@ -303,8 +300,8 @@ fn build(boot: &Boot) -> RubyResult<()> {
     set_class_at(MODULE_INDEX, module);
     crate::module_object::set_chain_super(class.to_bits() as *mut c_void, module.to_bits() as *mut c_void);
     let module_singleton = boot.singleton(module)?;
-    let class_singleton = crate::class_object::create_class(unsafe { crate::object::nat_rust_value_class(module_singleton) }, ne)?;
-    crate::class_object::initialize_named_subclass(class_singleton, module_singleton, c"#<Class:Class>", ne)?;
+    let class_singleton = crate::class_object::create_class(unsafe { crate::object::nat_rust_value_class(module_singleton) })?;
+    crate::class_object::initialize_named_subclass(class_singleton, module_singleton, c"#<Class:Class>")?;
     unsafe { crate::object::set_singleton_class(class, class_singleton) };
 
     let kernel = boot.named_module(object, c"Kernel")?;
@@ -417,7 +414,7 @@ fn build(boot: &Boot) -> RubyResult<()> {
     // The default encodings depend on the locale and the encodings above.
     unsafe { setlocale(LC_CTYPE, c"".as_ptr()) };
     let mut detail = 0;
-    let status = unsafe { crate::encoding::methods::nat_rust_encoding_initialize_defaults(env, ne, &mut detail) };
+    let status = unsafe { crate::encoding::methods::nat_rust_encoding_initialize_defaults(env, &mut detail) };
     read_outcome(status, detail)?;
 
     let process = boot.named_module(object, c"Process")?;
@@ -450,10 +447,10 @@ fn build(boot: &Boot) -> RubyResult<()> {
     boot.include(file, file_constants)?;
     boot.include(io, file_constants)?;
 
-    let handlers = crate::array_object::ArrayHandle::create(0, ne)?.1;
+    let handlers = crate::array_object::ArrayHandle::create(0)?.1;
     boot.global_set(c"$NAT_at_exit_handlers", handlers)?;
 
-    let main = crate::object::allocate_plain_object(object, ne)?;
+    let main = crate::object::allocate_plain_object(object)?;
     global().main_obj = main.to_bits() as *mut c_void;
 
     let stdin = unsafe { nat_rust_new_standard_io(0, FMODE_READABLE) };
@@ -487,11 +484,11 @@ fn build(boot: &Boot) -> RubyResult<()> {
     boot.global_alias(c"$-w", c"$VERBOSE")?;
     boot.read_hook(c"$$", true, crate::global_env::READ_HOOK_PROCESS_ID)?;
     // $: is a placeholder; Natalie resolves requires at compile time.
-    boot.readonly_global(c"$:", crate::array_object::ArrayHandle::create(0, ne)?.1)?;
+    boot.readonly_global(c"$:", crate::array_object::ArrayHandle::create(0)?.1)?;
     boot.global_alias(c"$-I", c"$:")?;
     boot.global_alias(c"$LOAD_PATH", c"$:")?;
     boot.global_alias(c"$PROGRAM_NAME", c"$0")?;
-    boot.readonly_global(c"$\"", crate::array_object::ArrayHandle::create(0, ne)?.1)?;
+    boot.readonly_global(c"$\"", crate::array_object::ArrayHandle::create(0)?.1)?;
     boot.global_alias(c"$LOADED_FEATURES", c"$\"")?;
     boot.readonly_global(c"$?", Value::NIL)?;
     boot.global_set(c"$.", Value::from_fixnum(0))?;
@@ -508,7 +505,7 @@ fn build(boot: &Boot) -> RubyResult<()> {
     boot.read_hook(c"$+", true, crate::global_env::READ_HOOK_LAST_CAPTURE)?;
     boot.read_hook(c"$&", true, crate::global_env::READ_HOOK_WHOLE_MATCH)?;
 
-    let env_object = crate::object::allocate_plain_object(object, ne)?;
+    let env_object = crate::object::allocate_plain_object(object)?;
     boot.const_set(object, c"ENV", env_object)?;
     boot.extend(env_object, enumerable)?;
 
@@ -539,7 +536,7 @@ fn build(boot: &Boot) -> RubyResult<()> {
     append(&mut text, c") [".as_ptr(), usize::MAX);
     append(&mut text, unsafe { nat_ruby_platform }, usize::MAX);
     append(&mut text, c"]".as_ptr(), usize::MAX);
-    let description = crate::string_object::string_from_bytes(text.data, text.length, crate::string_object::utf8_encoding(), ne)?;
+    let description = crate::string_object::string_from_bytes(text.data, text.length, crate::string_object::utf8_encoding())?;
     unsafe { crate::object::nat_rust_freeze_value(description) };
     boot.const_set(object, c"RUBY_DESCRIPTION", description)?;
     boot.const_set(ruby, c"DESCRIPTION", description)?;
@@ -561,7 +558,7 @@ fn build(boot: &Boot) -> RubyResult<()> {
     boot.named_module(object, c"GC")?;
 
     let mut detail = 0;
-    let status = unsafe { crate::bindings_support::nat_rust_init_bindings(env, ne, &mut detail) };
+    let status = unsafe { crate::bindings_support::nat_rust_init_bindings(env, &mut detail) };
     read_outcome(status, detail).map(|_| ())
 }
 
@@ -574,10 +571,10 @@ const OBJECT_TYPE_CLASS: c_int = 4;
 ///
 /// Called once, at startup, before any Ruby code runs.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_build_top_env(native_exception: *mut c_void, payload: *mut u64) -> Status {
+pub(crate) unsafe extern "C" fn nat_rust_build_top_env(payload: *mut u64) -> Status {
     let env = crate::env::nat_rust_allocate_env(null_mut());
     global().main_env = env;
-    let boot = Boot { env, ne: native_exception };
+    let boot = Boot { env };
     let outcome = build(&boot).map(|_| Value::from_bits(env as u64));
     unsafe { write_value_outcome(outcome, payload) }
 }

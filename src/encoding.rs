@@ -1231,7 +1231,7 @@ pub(crate) unsafe extern "C" fn nat_rust_define_encodings(
     let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Encoding) };
     let mut entry: usize = 0;
     while let Some(&(number, names)) = ENCODING_NAMES.get(entry) {
-        let encoding = match crate::object::allocate_object(klass, ENCODING_TYPE, ENCODING_SIZE, core::ptr::null_mut()) {
+        let encoding = match crate::object::allocate_object(klass, ENCODING_TYPE, ENCODING_SIZE) {
             Ok(cell) => cell,
             Err(_) => unsafe { abort() },
         };
@@ -1389,7 +1389,6 @@ pub(crate) mod methods {
     use crate::{rust_method::rust_method, send_with_arguments, RubyResult, Value};
     use core::ffi::{c_char, c_void, CStr};
 
-    type Ne = *mut c_void;
 
     // Keep in sync with EncodingObject::default_external and friends.
     const EXTERNAL: u8 = 0;
@@ -1433,26 +1432,26 @@ pub(crate) mod methods {
         &[]
     }
 
-    fn string(text: &CStr, ne: Ne) -> RubyResult<Value> {
-        crate::format_start(text, ne)
+    fn string(text: &CStr) -> RubyResult<Value> {
+        crate::format_start(text)
     }
 
-    fn push(env: *mut c_void, array: Value, value: Value, ne: Ne) -> RubyResult<()> {
-        send_with_arguments(env, array, c"<<", &[value], ne).map(|_| ())
+    fn push(env: *mut c_void, array: Value, value: Value) -> RubyResult<()> {
+        send_with_arguments(env, array, c"<<", &[value]).map(|_| ())
     }
 
-    fn new_array(ne: Ne) -> RubyResult<Value> {
-        crate::array_object::ArrayHandle::create(0, ne).map(|(_, array)| array)
+    fn new_array() -> RubyResult<Value> {
+        crate::array_object::ArrayHandle::create(0).map(|(_, array)| array)
     }
 
     // The encoding's names, then "locale", "external", "filesystem", and
     // "internal" when it is that default.
-    fn names(env: *mut c_void, encoding: Value, ne: Ne) -> RubyResult<Value> {
-        let array = new_array(ne)?;
+    fn names(env: *mut c_void, encoding: Value) -> RubyResult<Value> {
+        let array = new_array()?;
         let names = names_of(number_of(encoding));
         let mut index = 0;
         while let Some(name) = names.get(index) {
-            push(env, array, string(name, ne)?, ne)?;
+            push(env, array, string(name)?)?;
             index = index.wrapping_add(1);
         }
         let markers: [(u8, &CStr); 4] =
@@ -1460,24 +1459,24 @@ pub(crate) mod methods {
         let mut marker = 0;
         while let Some(&(kind, name)) = markers.get(marker) {
             if default(kind).to_bits() == encoding.to_bits() {
-                push(env, array, string(name, ne)?, ne)?;
+                push(env, array, string(name)?)?;
             }
             marker = marker.wrapping_add(1);
         }
         Ok(array)
     }
 
-    fn primary_name(encoding: Value, ne: Ne) -> RubyResult<Value> {
+    fn primary_name(encoding: Value) -> RubyResult<Value> {
         match names_of(number_of(encoding)).first() {
-            Some(name) => string(name, ne),
-            None => string(c"", ne),
+            Some(name) => string(name),
+            None => string(c""),
         }
     }
 
-    fn inspect(env: *mut c_void, encoding: Value, ne: Ne) -> RubyResult<Value> {
+    fn inspect(env: *mut c_void, encoding: Value) -> RubyResult<Value> {
         let number = number_of(encoding);
-        let output = string(if number == super::BINARY_NUMBER { c"#<Encoding:BINARY (" } else { c"#<Encoding:" }, ne)?;
-        push(env, output, primary_name(encoding, ne)?, ne)?;
+        let output = string(if number == super::BINARY_NUMBER { c"#<Encoding:BINARY (" } else { c"#<Encoding:" })?;
+        push(env, output, primary_name(encoding)?)?;
         let suffix = if number == super::BINARY_NUMBER {
             c")>"
         } else if is_dummy(number) {
@@ -1485,15 +1484,15 @@ pub(crate) mod methods {
         } else {
             c">"
         };
-        push(env, output, string(suffix, ne)?, ne)?;
+        push(env, output, string(suffix)?)?;
         Ok(output)
     }
 
-    fn list(ne: Ne, env: *mut c_void) -> RubyResult<Value> {
-        let array = new_array(ne)?;
+    fn list(env: *mut c_void) -> RubyResult<Value> {
+        let array = new_array()?;
         let mut number: usize = 1;
         while number <= ENCODING_NAMES.len() {
-            push(env, array, encoding(number), ne)?;
+            push(env, array, encoding(number))?;
             number = number.wrapping_add(1);
         }
         Ok(array)
@@ -1551,11 +1550,11 @@ pub(crate) mod methods {
 
     // Encoding.find(name): an Encoding, a special name ("external",
     // "internal", "locale", "filesystem"), or any name, ignoring case.
-    pub(crate) fn find(env: *mut c_void, name: Value, ne: Ne) -> RubyResult<Value> {
+    pub(crate) fn find(env: *mut c_void, name: Value) -> RubyResult<Value> {
         if unsafe { crate::object::is_encoding(name) } {
             return Ok(name);
         }
-        let text = crate::value::coerce_value(env, name, crate::value::ValueConversion::String, ne)?;
+        let text = crate::value::coerce_value(env, name, crate::value::ValueConversion::String)?;
         let pointer = text.to_bits() as *mut c_void;
         let (bytes, length) = unsafe { (crate::string_object::string_bytes_address(pointer), crate::string_object::string_length_at(pointer)) };
         if let Some(found) = special_encoding(bytes, length) {
@@ -1565,17 +1564,17 @@ pub(crate) mod methods {
         if !found.is_null() {
             return Ok(Value::from_bits(found as u64));
         }
-        let message = string(c"unknown encoding name - ", ne)?;
-        push(env, message, send_with_arguments(env, name, c"to_s", &[], ne)?, ne)?;
-        let class = crate::top_level_constant(env, c"ArgumentError", ne)?;
-        let exception = send_with_arguments(env, class, c"new", &[message], ne)?;
-        unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) }
+        let message = string(c"unknown encoding name - ")?;
+        push(env, message, send_with_arguments(env, name, c"to_s", &[])?)?;
+        let class = crate::top_level_constant(env, c"ArgumentError")?;
+        let exception = send_with_arguments(env, class, c"new", &[message])?;
+        unsafe { crate::env::raise_prepared(env, exception.to_bits()) }
     }
 
-    fn set_default(env: *mut c_void, kind: u8, value: Value, ne: Ne) -> RubyResult<Value> {
+    fn set_default(env: *mut c_void, kind: u8, value: Value) -> RubyResult<Value> {
         if value.is_nil() {
             if kind == EXTERNAL {
-                return crate::integer_methods::integer_error(env, c"ArgumentError", c"default external cannot be nil", ne);
+                return crate::integer_methods::integer_error(env, c"ArgumentError", c"default external cannot be nil");
             }
             nat_rust_encoding_set_default(kind, core::ptr::null_mut());
             return Ok(Value::NIL);
@@ -1583,8 +1582,8 @@ pub(crate) mod methods {
         let found = if unsafe { crate::object::is_encoding(value) } {
             value
         } else {
-            let name = crate::value::coerce_value(env, value, crate::value::ValueConversion::String, ne)?;
-            find(env, name, ne)?
+            let name = crate::value::coerce_value(env, value, crate::value::ValueConversion::String)?;
+            find(env, name)?
         };
         let pointer = if found.is_nil() { core::ptr::null_mut() } else { found.to_bits() as *mut c_void };
         nat_rust_encoding_set_default(kind, pointer);
@@ -1594,20 +1593,20 @@ pub(crate) mod methods {
         Ok(default(kind))
     }
 
-    fn aliases(env: *mut c_void, ne: Ne) -> RubyResult<Value> {
-        let hash_class = crate::top_level_constant(env, c"Hash", ne)?;
-        let aliases = send_with_arguments(env, hash_class, c"new", &[], ne)?;
+    fn aliases(env: *mut c_void) -> RubyResult<Value> {
+        let hash_class = crate::top_level_constant(env, c"Hash")?;
+        let aliases = send_with_arguments(env, hash_class, c"new", &[])?;
         let mut number: usize = 1;
         while number <= ENCODING_NAMES.len() {
-            let all = names(env, encoding(number), ne)?;
+            let all = names(env, encoding(number))?;
             let count = crate::array_object::ArrayHandle::from_value(all).map(|handle| handle.len()).unwrap_or(0);
             if count >= 2 {
                 let first = crate::array_object::ArrayHandle::from_value(all).and_then(|handle| handle.get(0)).unwrap_or(Value::NIL);
                 let mut index: usize = 1;
                 while index < count {
                     let alias = crate::array_object::ArrayHandle::from_value(all).and_then(|handle| handle.get(index)).unwrap_or(Value::NIL);
-                    let original = send_with_arguments(env, first, c"dup", &[], ne)?;
-                    send_with_arguments(env, aliases, c"[]=", &[alias, original], ne)?;
+                    let original = send_with_arguments(env, first, c"dup", &[])?;
+                    send_with_arguments(env, aliases, c"[]=", &[alias, original])?;
                     index = index.wrapping_add(1);
                 }
             }
@@ -1616,41 +1615,41 @@ pub(crate) mod methods {
         Ok(aliases)
     }
 
-    fn name_list(env: *mut c_void, ne: Ne) -> RubyResult<Value> {
-        let array = new_array(ne)?;
+    fn name_list(env: *mut c_void) -> RubyResult<Value> {
+        let array = new_array()?;
         let mut number: usize = 1;
         while number <= ENCODING_NAMES.len() {
-            send_with_arguments(env, array, c"concat", &[names(env, encoding(number), ne)?], ne)?;
+            send_with_arguments(env, array, c"concat", &[names(env, encoding(number))?])?;
             number = number.wrapping_add(1);
         }
         Ok(array)
     }
 
-    fn locale_charmap(ne: Ne) -> RubyResult<Value> {
+    fn locale_charmap() -> RubyResult<Value> {
         let codeset = unsafe { nl_langinfo(CODESET) };
         let length = if codeset.is_null() { 0 } else { unsafe { strlen(codeset) } };
-        crate::string_object::string_from_bytes(codeset.cast(), length, unsafe { crate::string_object::nat_rust_ascii_encoding() }, ne)
+        crate::string_object::string_from_bytes(codeset.cast(), length, unsafe { crate::string_object::nat_rust_ascii_encoding() })
     }
 
-    rust_method!(nat_rust_encoding_aliases, |env, _, _, _, _, ne| aliases(env, ne));
-    rust_method!(nat_rust_encoding_default_external, |_, _, _, _, _, _| Ok(default(EXTERNAL)));
-    rust_method!(nat_rust_encoding_set_default_external, |env, _, args, _, _, ne| set_default(env, EXTERNAL, args.get(0), ne));
-    rust_method!(nat_rust_encoding_default_internal, |_, _, _, _, _, _| Ok(default(INTERNAL)));
-    rust_method!(nat_rust_encoding_set_default_internal, |env, _, args, _, _, ne| set_default(env, INTERNAL, args.get(0), ne));
-    rust_method!(nat_rust_encoding_locale_charmap, |_, _, _, _, _, ne| locale_charmap(ne));
-    rust_method!(nat_rust_encoding_find, |env, _, args, _, _, ne| find(env, args.get(0), ne));
-    rust_method!(nat_rust_encoding_compatible_p, |env, _, args, _, _, _| {
+    rust_method!(nat_rust_encoding_aliases, |env, _, _, _, _| aliases(env));
+    rust_method!(nat_rust_encoding_default_external, |_, _, _, _, _| Ok(default(EXTERNAL)));
+    rust_method!(nat_rust_encoding_set_default_external, |env, _, args, _, _| set_default(env, EXTERNAL, args.get(0)));
+    rust_method!(nat_rust_encoding_default_internal, |_, _, _, _, _| Ok(default(INTERNAL)));
+    rust_method!(nat_rust_encoding_set_default_internal, |env, _, args, _, _| set_default(env, INTERNAL, args.get(0)));
+    rust_method!(nat_rust_encoding_locale_charmap, |_, _, _, _, _| locale_charmap());
+    rust_method!(nat_rust_encoding_find, |env, _, args, _, _| find(env, args.get(0)));
+    rust_method!(nat_rust_encoding_compatible_p, |env, _, args, _, _| {
         Ok(unsafe { super::nat_rust_compatible_value_encodings(env, args.get(0), args.get(1)) })
     });
-    rust_method!(nat_rust_encoding_list, |env, _, _, _, _, ne| list(ne, env));
-    rust_method!(nat_rust_encoding_name_list, |env, _, _, _, _, ne| name_list(env, ne));
-    rust_method!(nat_rust_encoding_ascii_compatible_p, |_, encoding, _, _, _, _| {
+    rust_method!(nat_rust_encoding_list, |env, _, _, _, _| list(env));
+    rust_method!(nat_rust_encoding_name_list, |env, _, _, _, _| name_list(env));
+    rust_method!(nat_rust_encoding_ascii_compatible_p, |_, encoding, _, _, _| {
         Ok(Value::from_bool(is_ascii_compatible(number_of(encoding))))
     });
-    rust_method!(nat_rust_encoding_dummy_p, |_, encoding, _, _, _, _| Ok(Value::from_bool(is_dummy(number_of(encoding)))));
-    rust_method!(nat_rust_encoding_inspect, |env, encoding, _, _, _, ne| inspect(env, encoding, ne));
-    rust_method!(nat_rust_encoding_names, |env, encoding, _, _, _, ne| names(env, encoding, ne));
-    rust_method!(nat_rust_encoding_name, |_, encoding, _, _, _, ne| primary_name(encoding, ne));
+    rust_method!(nat_rust_encoding_dummy_p, |_, encoding, _, _, _| Ok(Value::from_bool(is_dummy(number_of(encoding)))));
+    rust_method!(nat_rust_encoding_inspect, |env, encoding, _, _, _| inspect(env, encoding));
+    rust_method!(nat_rust_encoding_names, |env, encoding, _, _, _| names(env, encoding));
+    rust_method!(nat_rust_encoding_name, |_, encoding, _, _, _| primary_name(encoding));
 
     /// Finds the locale's encoding and makes it the default external and
     /// filesystem encoding, at startup.
@@ -1659,10 +1658,10 @@ pub(crate) mod methods {
     ///
     /// The environment is live and both outcome slots are writable.
     #[no_mangle]
-    pub(crate) unsafe extern "C" fn nat_rust_encoding_initialize_defaults(env: *mut c_void, ne: Ne, payload: *mut u64) -> crate::Status {
+    pub(crate) unsafe extern "C" fn nat_rust_encoding_initialize_defaults(env: *mut c_void, payload: *mut u64) -> crate::Status {
         let outcome = (|| {
-            let charmap = locale_charmap(ne)?;
-            let locale = find(env, charmap, ne)?;
+            let charmap = locale_charmap()?;
+            let locale = find(env, charmap)?;
             let pointer = locale.to_bits() as *mut c_void;
             nat_rust_encoding_set_default(LOCALE, pointer);
             nat_rust_encoding_set_default(EXTERNAL, pointer);

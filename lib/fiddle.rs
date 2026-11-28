@@ -26,11 +26,11 @@ const RTLD_LAZY: c_int = 1;
 struct CText(*mut c_char);
 
 impl CText {
-    fn new(env: *mut c_void, value: Value, ne: *mut c_void) -> RubyResult<Self> {
-        let (bytes, length) = string_bytes(string_argument(env, value, ne)?);
+    fn new(env: *mut c_void, value: Value) -> RubyResult<Self> {
+        let (bytes, length) = string_bytes(string_argument(env, value)?);
         let copy = unsafe { malloc(length.wrapping_add(1)) }.cast::<u8>();
         if copy.is_null() {
-            return natalie_runtime::ext::integer_error(env, c"NoMemoryError", c"failed to allocate memory", ne);
+            return natalie_runtime::ext::integer_error(env, c"NoMemoryError", c"failed to allocate memory");
         }
         unsafe {
             memcpy(copy.cast(), bytes.cast(), length);
@@ -46,63 +46,63 @@ impl Drop for CText {
     }
 }
 
-fn native_class(env: *mut c_void, klass: Value, _: CallArgs, ne: *mut c_void) -> RubyResult<Value> {
-    native_data_class(env, klass, ne)
+fn native_class(env: *mut c_void, klass: Value, _: CallArgs) -> RubyResult<Value> {
+    native_data_class(env, klass)
 }
 
 // [path] opens the library into the receiver, a Handle => nil, or dlerror's
 // message when it can't be opened.
-fn handle_open(env: *mut c_void, handle: Value, args: CallArgs, ne: *mut c_void) -> RubyResult<Value> {
-    let path = CText::new(env, args.get(0), ne)?;
+fn handle_open(env: *mut c_void, handle: Value, args: CallArgs) -> RubyResult<Value> {
+    let path = CText::new(env, args.get(0))?;
     let library = unsafe { dlopen(path.0, RTLD_LAZY) };
     if library.is_null() {
-        return string_from_c_str(unsafe { dlerror() }, ne);
+        return string_from_c_str(unsafe { dlerror() });
     }
     set_native_data(handle, library, None);
     Ok(Value::NIL)
 }
 
-fn handle_symbol(env: *mut c_void, handle: Value, args: CallArgs, ne: *mut c_void) -> RubyResult<Value> {
-    let name = CText::new(env, args.get(0), ne)?;
+fn handle_symbol(env: *mut c_void, handle: Value, args: CallArgs) -> RubyResult<Value> {
+    let name = CText::new(env, args.get(0))?;
     Ok(Value::from_fixnum(unsafe { dlsym(native_data(handle), name.0) } as i64))
 }
 
 // [pointer, address] stores the address in a Pointer.
-fn pointer_set(env: *mut c_void, _: Value, args: CallArgs, ne: *mut c_void) -> RubyResult<Value> {
-    let address = integer_argument(env, args.get(1), ne)?;
+fn pointer_set(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+    let address = integer_argument(env, args.get(1))?;
     set_native_data(args.get(0), address as usize as *mut c_void, None);
     Ok(args.get(0))
 }
 
-fn pointer_address_of(_: *mut c_void, _: Value, args: CallArgs, _: *mut c_void) -> RubyResult<Value> {
+fn pointer_address_of(_: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
     Ok(Value::from_fixnum(native_data(args.get(0)) as i64))
 }
 
 // [length or nil] => the bytes at the receiver's address, up to the first
 // NUL when no length is given.
-fn pointer_to_s(env: *mut c_void, pointer: Value, args: CallArgs, ne: *mut c_void) -> RubyResult<Value> {
+fn pointer_to_s(env: *mut c_void, pointer: Value, args: CallArgs) -> RubyResult<Value> {
     let address = native_data(pointer).cast::<u8>();
     let length =
-        if args.get(0).is_nil() { unsafe { strlen(address.cast()) } } else { integer_argument(env, args.get(0), ne)?.max(0) as usize };
-    utf8_string(address, length, ne)
+        if args.get(0).is_nil() { unsafe { strlen(address.cast()) } } else { integer_argument(env, args.get(0))?.max(0) as usize };
+    utf8_string(address, length)
 }
 
 // [symbol, argument or nil] calls a `void *f(void)`, or a `void *f(void *)`
 // when an argument address is given => the result's address.
-fn call_pointer(env: *mut c_void, _: Value, args: CallArgs, ne: *mut c_void) -> RubyResult<Value> {
-    let symbol = integer_argument(env, args.get(0), ne)? as usize;
+fn call_pointer(env: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
+    let symbol = integer_argument(env, args.get(0))? as usize;
     let result = if args.get(1).is_nil() {
         let function: unsafe extern "C" fn() -> *mut c_void = unsafe { core::mem::transmute(symbol) };
         unsafe { function() }
     } else {
-        let argument = integer_argument(env, args.get(1), ne)? as usize as *mut c_void;
+        let argument = integer_argument(env, args.get(1))? as usize as *mut c_void;
         let function: unsafe extern "C" fn(*mut c_void) -> *mut c_void = unsafe { core::mem::transmute(symbol) };
         unsafe { function(argument) }
     };
     Ok(Value::from_fixnum(result as i64))
 }
 
-fn object_address(_: *mut c_void, _: Value, args: CallArgs, _: *mut c_void) -> RubyResult<Value> {
+fn object_address(_: *mut c_void, _: Value, args: CallArgs) -> RubyResult<Value> {
     Ok(Value::from_fixnum(args.get(0).to_bits() as i64))
 }
 

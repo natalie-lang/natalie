@@ -13,7 +13,7 @@ extern "C" {
     fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
     fn dlerror() -> *const c_char;
     fn nat_llvm_call_library_initializer(
-        initializer: *mut c_void, env: *mut c_void, receiver: Value, native_exception: *mut c_void, payload: *mut u64,
+        initializer: *mut c_void, env: *mut c_void, receiver: Value, payload: *mut u64,
     ) -> Status;
 }
 
@@ -40,28 +40,28 @@ fn c_string(string: Value) -> Option<[u8; 1024]> {
     Some(buffer)
 }
 
-fn raise_dl_error<T>(env: *mut c_void, ne: *mut c_void) -> natalie_runtime::ext::RubyResult<T> {
-    let message = string_from_c_str(unsafe { dlerror() }, ne)?;
-    let class = top_level_constant(env, c"RuntimeError", ne)?;
-    raise_message(env, class, message, ne)
+fn raise_dl_error<T>(env: *mut c_void) -> natalie_runtime::ext::RubyResult<T> {
+    let message = string_from_c_str(unsafe { dlerror() })?;
+    let class = top_level_constant(env, c"RuntimeError")?;
+    raise_message(env, class, message)
 }
 
 // [path, initializer symbol, self] => what the initializer returns. The
 // library stays loaded for the rest of the process, since methods and
 // literals it defined can point into it.
-natalie_runtime::rust_call!(nat_test_load_library, |env, _, args, ne| {
+natalie_runtime::rust_call!(nat_test_load_library, |env, _, args| {
     let (Some(path), Some(symbol)) = (c_string(args.get(0)), c_string(args.get(1))) else {
-        return integer_error(env, c"ArgumentError", c"path or symbol too long", ne);
+        return integer_error(env, c"ArgumentError", c"path or symbol too long");
     };
     let handle = unsafe { dlopen(path.as_ptr().cast(), RTLD_NOW | RTLD_GLOBAL) };
     if handle.is_null() {
-        return raise_dl_error(env, ne);
+        return raise_dl_error(env);
     }
     let initializer = unsafe { dlsym(handle, symbol.as_ptr().cast()) };
     if initializer.is_null() {
-        return raise_dl_error(env, ne);
+        return raise_dl_error(env);
     }
     let mut payload = 0;
-    let status = unsafe { nat_llvm_call_library_initializer(initializer, env, args.get(2), ne, &mut payload) };
+    let status = unsafe { nat_llvm_call_library_initializer(initializer, env, args.get(2), &mut payload) };
     read_value_outcome(status, payload)
 });

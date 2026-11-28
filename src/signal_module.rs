@@ -30,23 +30,23 @@ static SIGNALS: [(&CStr, i64); 34] = [
     (c"PWR", 30), (c"POLL", 29),
 ];
 
-fn signal_list(env: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
-    let hash = create_hash(native_exception)?;
+fn signal_list(env: *mut c_void) -> RubyResult<Value> {
+    let hash = create_hash()?;
     let mut index: usize = 0;
     while let Some(&(name, number)) = SIGNALS.get(index) {
-        let key = format_start(name, native_exception)?;
-        store_pair(env, hash, key, Value::from_fixnum(number), native_exception)?;
+        let key = format_start(name)?;
+        store_pair(env, hash, key, Value::from_fixnum(number))?;
         index = index.wrapping_add(1);
     }
     Ok(hash)
 }
 
-fn signal_name(env: *mut c_void, signal: Value, native_exception: *mut c_void) -> RubyResult<Value> {
-    let number = coerce_value(env, signal, ValueConversion::Integer, native_exception)?.as_fixnum();
+fn signal_name(env: *mut c_void, signal: Value) -> RubyResult<Value> {
+    let number = coerce_value(env, signal, ValueConversion::Integer)?.as_fixnum();
     let mut index: usize = 0;
     while let Some(&(name, candidate)) = SIGNALS.get(index) {
         if Some(candidate) == number {
-            return format_start(name, native_exception);
+            return format_start(name);
         }
         index = index.wrapping_add(1);
     }
@@ -57,8 +57,8 @@ fn signal_name(env: *mut c_void, signal: Value, native_exception: *mut c_void) -
 ///
 /// The environment is live and both outcome slots are writable.
 #[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_signal_list(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
-    unsafe { write_value_outcome(signal_list(env, native_exception), payload) }
+pub(crate) unsafe extern "C" fn nat_rust_signal_list(env: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { write_value_outcome(signal_list(env), payload) }
 }
 
 /// # Safety
@@ -66,10 +66,10 @@ pub(crate) unsafe extern "C" fn nat_rust_signal_list(env: *mut c_void, native_ex
 /// The environment and signal are live and both outcome slots are writable.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_signal_name(
-    env: *mut c_void, signal: Value, native_exception: *mut c_void, payload: *mut u64,
+    env: *mut c_void, signal: Value, payload: *mut u64,
 ) -> Status {
-    unsafe { write_value_outcome(signal_name(env, signal, native_exception), payload) }
+    unsafe { write_value_outcome(signal_name(env, signal), payload) }
 }
 
-crate::rust_method::rust_method!(nat_rust_signal_list_method, |env, _, _, _, _, ne| signal_list(env, ne));
-crate::rust_method::rust_method!(nat_rust_signal_signame, |env, _, args, _, _, ne| signal_name(env, args.get(0), ne));
+crate::rust_method::rust_method!(nat_rust_signal_list_method, |env, _, _, _, _| signal_list(env));
+crate::rust_method::rust_method!(nat_rust_signal_signame, |env, _, args, _, _| signal_name(env, args.get(0)));

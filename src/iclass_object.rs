@@ -39,15 +39,14 @@ pub(crate) unsafe fn includer(proxy: *const c_void) -> *mut c_void {
 pub(crate) unsafe extern "C" fn nat_rust_trace_iclass(
     data: *const IClassData,
     visitor: *mut c_void,
-    native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
     let data = unsafe { &*data };
-    let status = unsafe { nat_rust_visit_cell(visitor, data.wrapped, native_exception, payload) };
+    let status = unsafe { nat_rust_visit_cell(visitor, data.wrapped, payload) };
     if !matches!(status, Status::Ok) {
         return status;
     }
-    unsafe { nat_rust_visit_cell(visitor, data.includer, native_exception, payload) }
+    unsafe { nat_rust_visit_cell(visitor, data.includer, payload) }
 }
 
 // object_layout.cpp checks this offset.

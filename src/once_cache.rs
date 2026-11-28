@@ -59,14 +59,14 @@ unsafe fn finish_once(cache: *mut OnceCache, value: Value, present: bool) {
 
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_trace_once_roots(
-    visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+    visitor: *mut c_void, payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
         let mut cache = unsafe { *addr_of_mut!(ROOTS) };
         while !cache.is_null() {
             if let Some(value) = unsafe { (*cache).value } {
                 let mut detail = 0;
-                let status = unsafe { nat_rust_visit_value(visitor, value, native_exception, &mut detail) };
+                let status = unsafe { nat_rust_visit_value(visitor, value, &mut detail) };
                 read_outcome(status, detail)?;
             }
             cache = unsafe { (*cache).next };
@@ -84,8 +84,7 @@ pub(crate) struct OnceGuard {
 impl OnceGuard {
     // The compiled slot and environment must remain live for the call.
     pub(crate) unsafe fn acquire(
-        env: *mut c_void, slot: *mut *mut OnceCache, native_exception: *mut c_void,
-    ) -> RubyResult<Self> {
+        env: *mut c_void, slot: *mut *mut OnceCache, ) -> RubyResult<Self> {
         // Recursion follows the native thread, even across fiber switches.
         let thread = unsafe { crate::thread_object::nat_rust_thread_current() }.to_bits() as *const c_void;
         let mut present = false;
@@ -100,7 +99,7 @@ impl OnceGuard {
             let _sleeping = crate::thread_object::Sleeping::start();
             while cache.is_null() {
                 let mut detail = 0;
-                let status = unsafe { crate::thread_object::nat_rust_thread_deliver_pending(env, crate::thread_object::Checkpoint::Blocking, native_exception, &mut detail) };
+                let status = unsafe { crate::thread_object::nat_rust_thread_deliver_pending(env, crate::thread_object::Checkpoint::Blocking, &mut detail) };
                 read_outcome(status, detail)?;
                 crate::thread_object::pause_briefly();
                 cache = try_enter(&mut present, &mut value);
@@ -126,16 +125,16 @@ impl Drop for OnceGuard {
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_cached_regexp(
     env: *mut c_void, bytes: *const c_char, size: u64, options: c_int, encoding: c_int,
-    slot: *mut *mut OnceCache, native_exception: *mut c_void, payload: *mut u64,
+    slot: *mut *mut OnceCache, payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
-        let mut guard = unsafe { OnceGuard::acquire(env, slot, native_exception) }?;
+        let mut guard = unsafe { OnceGuard::acquire(env, slot) }?;
         if let Some(value) = guard.value {
             return Ok(value);
         }
         unsafe { payload.write(Value::NIL.to_bits()) };
         let status = unsafe {
-            crate::write_value_outcome(crate::regexp_object::literal_regexp(env, bytes, size, options, encoding, native_exception), payload)
+            crate::write_value_outcome(crate::regexp_object::literal_regexp(env, bytes, size, options, encoding), payload)
         };
         let value = read_value_outcome(status, unsafe { *payload })?;
         guard.value = Some(value);

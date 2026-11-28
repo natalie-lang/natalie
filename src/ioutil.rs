@@ -112,8 +112,8 @@ use crate::{
 use core::ffi::{c_void, CStr};
 
 extern "C" {
-    fn nat_rust_env_warn_message(env: *mut c_void, message: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_ensure_no_extra_keywords(env: *mut c_void, kwargs: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_env_warn_message(env: *mut c_void, message: Value, payload: *mut u64) -> Status;
+    fn nat_rust_ensure_no_extra_keywords(env: *mut c_void, kwargs: Value, payload: *mut u64) -> Status;
 }
 
 fn string_bytes(string: Value) -> (*const u8, usize) {
@@ -134,16 +134,14 @@ pub(crate) struct OpenOptions {
     pub(crate) path: *mut c_void,
 }
 
-type Ne = *mut c_void;
-
-fn text(value: &CStr, ne: Ne) -> RubyResult<Value> {
-    crate::format_start(value, ne)
+fn text(value: &CStr) -> RubyResult<Value> {
+    crate::format_start(value)
 }
 
-fn argument_error<T>(env: *mut c_void, message: Value, ne: Ne) -> RubyResult<T> {
-    let class = crate::top_level_constant(env, c"ArgumentError", ne)?;
-    let exception = send(env, class, c"new", &[message], ne)?;
-    unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) }?;
+fn argument_error<T>(env: *mut c_void, message: Value) -> RubyResult<T> {
+    let class = crate::top_level_constant(env, c"ArgumentError")?;
+    let exception = send(env, class, c"new", &[message])?;
+    unsafe { crate::env::raise_prepared(env, exception.to_bits()) }?;
     unsafe { abort() }
 }
 
@@ -151,50 +149,50 @@ extern "C" {
     fn abort() -> !;
 }
 
-fn find_encoding(env: *mut c_void, name: Value, ne: Ne) -> RubyResult<*mut c_void> {
+fn find_encoding(env: *mut c_void, name: Value) -> RubyResult<*mut c_void> {
     if unsafe { crate::object::is_encoding(name) } {
         return Ok(name.to_bits() as *mut c_void);
     }
-    let name = coerce_value(env, name, ValueConversion::String, ne)?;
-    let class = crate::top_level_constant(env, c"Encoding", ne)?;
-    Ok(send(env, class, c"find", &[name], ne)?.to_bits() as *mut c_void)
+    let name = coerce_value(env, name, ValueConversion::String)?;
+    let class = crate::top_level_constant(env, c"Encoding")?;
+    Ok(send(env, class, c"find", &[name])?.to_bits() as *mut c_void)
 }
 
 // Removes a keyword from the open keywords, returning None when absent.
-fn take(env: *mut c_void, kwargs: Value, name: &CStr, ne: Ne) -> RubyResult<Option<Value>> {
+fn take(env: *mut c_void, kwargs: Value, name: &CStr) -> RubyResult<Option<Value>> {
     if kwargs.is_nil() {
         return Ok(None);
     }
-    let key = intern_method_name(name, ne)?;
-    if !send(env, kwargs, c"key?", &[key], ne)?.is_truthy() {
+    let key = intern_method_name(name)?;
+    if !send(env, kwargs, c"key?", &[key])?.is_truthy() {
         return Ok(None);
     }
-    Ok(Some(send(env, kwargs, c"delete", &[key], ne)?))
+    Ok(Some(send(env, kwargs, c"delete", &[key])?))
 }
 
-fn has_key(env: *mut c_void, kwargs: Value, name: &CStr, ne: Ne) -> RubyResult<bool> {
+fn has_key(env: *mut c_void, kwargs: Value, name: &CStr) -> RubyResult<bool> {
     if kwargs.is_nil() {
         return Ok(false);
     }
-    let key = intern_method_name(name, ne)?;
-    Ok(send(env, kwargs, c"key?", &[key], ne)?.is_truthy())
+    let key = intern_method_name(name)?;
+    Ok(send(env, kwargs, c"key?", &[key])?.is_truthy())
 }
 
-fn slice(env: *mut c_void, string: Value, start: usize, length: usize, ne: Ne) -> RubyResult<Value> {
-    send(env, string, c"byteslice", &[Value::from_fixnum(start as i64), Value::from_fixnum(length as i64)], ne)
+fn slice(env: *mut c_void, string: Value, start: usize, length: usize) -> RubyResult<Value> {
+    send(env, string, c"byteslice", &[Value::from_fixnum(start as i64), Value::from_fixnum(length as i64)])
 }
 
-fn parse_mode_object(env: *mut c_void, mode: Value, options: &mut OpenOptions, ne: Ne) -> RubyResult<()> {
+fn parse_mode_object(env: *mut c_void, mode: Value, options: &mut OpenOptions) -> RubyResult<()> {
     if mode.is_nil() {
         return Ok(());
     }
     options.has_mode = true;
     let mut mode = mode;
     if !unsafe { crate::object::is_integer(mode) } && !unsafe { crate::object::is_string(mode) } {
-        if crate::responds_to(env, mode, c"to_str", ne)? {
-            mode = coerce_value(env, mode, ValueConversion::String, ne)?;
-        } else if crate::responds_to(env, mode, c"to_int", ne)? {
-            mode = coerce_value(env, mode, ValueConversion::Integer, ne)?;
+        if crate::responds_to(env, mode, c"to_str")? {
+            mode = coerce_value(env, mode, ValueConversion::String)?;
+        } else if crate::responds_to(env, mode, c"to_int")? {
+            mode = coerce_value(env, mode, ValueConversion::Integer)?;
         }
     }
     if let Some(flags) = mode.as_fixnum() {
@@ -202,7 +200,7 @@ fn parse_mode_object(env: *mut c_void, mode: Value, options: &mut OpenOptions, n
         return Ok(());
     }
     if !unsafe { crate::object::is_string(mode) } {
-        crate::value::conversion_error(env, mode, c"String", crate::value::ConversionError::Implicit, ne)?;
+        crate::value::conversion_error(env, mode, c"String", crate::value::ConversionError::Implicit)?;
     }
     let (bytes, length) = string_bytes(mode);
     let mut access = AccessMode {
@@ -220,120 +218,120 @@ fn parse_mode_object(env: *mut c_void, mode: Value, options: &mut OpenOptions, n
     let has_internal = access.has_internal && access.internal_length > 0;
     let has_external = access.has_external && (access.external_length > 0 || has_internal);
     if has_external {
-        let name = slice(env, mode, access.external_start, access.external_length, ne)?;
-        options.external_encoding = find_encoding(env, name, ne)?;
+        let name = slice(env, mode, access.external_start, access.external_length)?;
+        options.external_encoding = find_encoding(env, name)?;
     }
     if has_internal {
-        let name = slice(env, mode, access.internal_start, access.internal_length, ne)?;
-        options.internal_encoding = find_encoding(env, name, ne)?;
+        let name = slice(env, mode, access.internal_start, access.internal_length)?;
+        options.internal_encoding = find_encoding(env, name)?;
     }
     if !valid {
         let mut end: usize = 0;
         while end < length && byte(bytes, end) != b':' {
             end = end.wrapping_add(1);
         }
-        let message = text(c"invalid access mode ", ne)?;
-        send(env, message, c"<<", &[slice(env, mode, 0, end, ne)?], ne)?;
-        return argument_error(env, message, ne);
+        let message = text(c"invalid access mode ")?;
+        send(env, message, c"<<", &[slice(env, mode, 0, end)?])?;
+        return argument_error(env, message);
     }
     options.read_mode = access.read_mode;
     options.flags = access.flags;
     Ok(())
 }
 
-fn ignoring_encoding(env: *mut c_void, encoding: Value, used: &CStr, ne: Ne) -> RubyResult<()> {
-    let message = text(c"Ignoring encoding parameter ", ne)?;
-    send(env, message, c"<<", &[send(env, encoding, c"inspect", &[], ne)?], ne)?;
-    send(env, message, c"<<", &[text(used, ne)?], ne)?;
+fn ignoring_encoding(env: *mut c_void, encoding: Value, used: &CStr) -> RubyResult<()> {
+    let message = text(c"Ignoring encoding parameter ")?;
+    send(env, message, c"<<", &[send(env, encoding, c"inspect", &[])?])?;
+    send(env, message, c"<<", &[text(used)?])?;
     let mut detail = 0;
-    let status = unsafe { nat_rust_env_warn_message(env, message, ne, &mut detail) };
+    let status = unsafe { nat_rust_env_warn_message(env, message, &mut detail) };
     crate::read_outcome(status, detail).map(|_| ())
 }
 
-pub(crate) fn parse_open_options(env: *mut c_void, mode: Value, kwargs: Value, options: &mut OpenOptions, ne: Ne) -> RubyResult<()> {
-    parse_mode_object(env, mode, options, ne)?;
-    if let Some(mode) = take(env, kwargs, c"mode", ne)?.filter(|value| !value.is_nil()) {
+pub(crate) fn parse_open_options(env: *mut c_void, mode: Value, kwargs: Value, options: &mut OpenOptions) -> RubyResult<()> {
+    parse_mode_object(env, mode, options)?;
+    if let Some(mode) = take(env, kwargs, c"mode")?.filter(|value| !value.is_nil()) {
         if options.has_mode {
-            return argument_error(env, text(c"mode specified twice", ne)?, ne);
+            return argument_error(env, text(c"mode specified twice")?);
         }
-        parse_mode_object(env, mode, options, ne)?;
+        parse_mode_object(env, mode, options)?;
     }
-    if let Some(flags) = take(env, kwargs, c"flags", ne)?.filter(|value| !value.is_nil()) {
-        let flags = coerce_value(env, flags, ValueConversion::Integer, ne)?;
+    if let Some(flags) = take(env, kwargs, c"flags")?.filter(|value| !value.is_nil()) {
+        let flags = coerce_value(env, flags, ValueConversion::Integer)?;
         options.flags |= flags.as_fixnum().unwrap_or(0) as i32;
     }
     options.flags |= CLOSE_ON_EXEC;
 
-    if let Some(encoding) = take(env, kwargs, c"encoding", ne)?.filter(|value| !value.is_nil()) {
+    if let Some(encoding) = take(env, kwargs, c"encoding")?.filter(|value| !value.is_nil()) {
         if !options.external_encoding.is_null() {
-            return argument_error(env, text(c"encoding specified twice", ne)?, ne);
-        } else if has_key(env, kwargs, c"external_encoding", ne)? {
-            ignoring_encoding(env, encoding, c", external_encoding is used", ne)?;
-        } else if has_key(env, kwargs, c"internal_encoding", ne)? {
-            ignoring_encoding(env, encoding, c", internal_encoding is used", ne)?;
+            return argument_error(env, text(c"encoding specified twice")?);
+        } else if has_key(env, kwargs, c"external_encoding")? {
+            ignoring_encoding(env, encoding, c", external_encoding is used")?;
+        } else if has_key(env, kwargs, c"internal_encoding")? {
+            ignoring_encoding(env, encoding, c", internal_encoding is used")?;
         } else if unsafe { crate::object::is_encoding(encoding) } {
             options.external_encoding = encoding.to_bits() as *mut c_void;
         } else {
-            let mut name = coerce_value(env, encoding, ValueConversion::String, ne)?;
-            let colon = text(c":", ne)?;
-            if send(env, name, c"include?", &[colon], ne)?.is_truthy() {
-                let parts = send(env, name, c"split", &[colon], ne)?;
-                name = send(env, parts, c"[]", &[Value::from_fixnum(0)], ne)?;
-                let internal = send(env, parts, c"[]", &[Value::from_fixnum(1)], ne)?;
-                options.internal_encoding = find_encoding(env, internal, ne)?;
+            let mut name = coerce_value(env, encoding, ValueConversion::String)?;
+            let colon = text(c":")?;
+            if send(env, name, c"include?", &[colon])?.is_truthy() {
+                let parts = send(env, name, c"split", &[colon])?;
+                name = send(env, parts, c"[]", &[Value::from_fixnum(0)])?;
+                let internal = send(env, parts, c"[]", &[Value::from_fixnum(1)])?;
+                options.internal_encoding = find_encoding(env, internal)?;
             }
-            options.external_encoding = find_encoding(env, name, ne)?;
+            options.external_encoding = find_encoding(env, name)?;
         }
     }
-    if let Some(encoding) = take(env, kwargs, c"external_encoding", ne)?.filter(|value| !value.is_nil()) {
+    if let Some(encoding) = take(env, kwargs, c"external_encoding")?.filter(|value| !value.is_nil()) {
         if !options.external_encoding.is_null() {
-            return argument_error(env, text(c"encoding specified twice", ne)?, ne);
+            return argument_error(env, text(c"encoding specified twice")?);
         }
-        options.external_encoding = find_encoding(env, encoding, ne)?;
+        options.external_encoding = find_encoding(env, encoding)?;
     }
-    if let Some(encoding) = take(env, kwargs, c"internal_encoding", ne)?.filter(|value| !value.is_nil()) {
+    if let Some(encoding) = take(env, kwargs, c"internal_encoding")?.filter(|value| !value.is_nil()) {
         if !options.internal_encoding.is_null() {
-            return argument_error(env, text(c"encoding specified twice", ne)?, ne);
+            return argument_error(env, text(c"encoding specified twice")?);
         }
         let name = if unsafe { crate::object::is_encoding(encoding) } {
             encoding
         } else {
-            coerce_value(env, encoding, ValueConversion::String, ne)?
+            coerce_value(env, encoding, ValueConversion::String)?
         };
-        let dash = text(c"-", ne)?;
-        if !send(env, name, c"==", &[dash], ne)?.is_truthy() {
-            options.internal_encoding = find_encoding(env, name, ne)?;
+        let dash = text(c"-")?;
+        if !send(env, name, c"==", &[dash])?.is_truthy() {
+            options.internal_encoding = find_encoding(env, name)?;
             if options.external_encoding == options.internal_encoding {
                 options.internal_encoding = core::ptr::null_mut();
             }
         }
     }
-    if let Some(textmode) = take(env, kwargs, c"textmode", ne)?.filter(|value| !value.is_nil()) {
+    if let Some(textmode) = take(env, kwargs, c"textmode")?.filter(|value| !value.is_nil()) {
         match options.read_mode {
-            ReadMode::Binary => return argument_error(env, text(c"both textmode and binmode specified", ne)?, ne),
-            ReadMode::Text => return argument_error(env, text(c"textmode specified twice", ne)?, ne),
+            ReadMode::Binary => return argument_error(env, text(c"both textmode and binmode specified")?),
+            ReadMode::Text => return argument_error(env, text(c"textmode specified twice")?),
             ReadMode::None => {}
         }
         if textmode.is_truthy() {
             options.read_mode = ReadMode::Text;
         }
     }
-    if let Some(binmode) = take(env, kwargs, c"binmode", ne)?.filter(|value| !value.is_nil()) {
+    if let Some(binmode) = take(env, kwargs, c"binmode")?.filter(|value| !value.is_nil()) {
         match options.read_mode {
-            ReadMode::Binary => return argument_error(env, text(c"binmode specified twice", ne)?, ne),
-            ReadMode::Text => return argument_error(env, text(c"both textmode and binmode specified", ne)?, ne),
+            ReadMode::Binary => return argument_error(env, text(c"binmode specified twice")?),
+            ReadMode::Text => return argument_error(env, text(c"both textmode and binmode specified")?),
             ReadMode::None => {}
         }
         if binmode.is_truthy() {
             options.read_mode = ReadMode::Binary;
         }
     }
-    options.autoclose = match take(env, kwargs, c"autoclose", ne)? {
+    options.autoclose = match take(env, kwargs, c"autoclose")? {
         Some(value) => value.is_truthy(),
         None => true,
     };
-    if let Some(path) = take(env, kwargs, c"path", ne)? {
-        options.path = crate::dir_object::path_argument(env, path, ne)?.to_bits() as *mut c_void;
+    if let Some(path) = take(env, kwargs, c"path")? {
+        options.path = crate::dir_object::path_argument(env, path)?.to_bits() as *mut c_void;
     }
     if options.external_encoding.is_null() {
         match options.read_mode {
@@ -344,7 +342,7 @@ pub(crate) fn parse_open_options(env: *mut c_void, mode: Value, kwargs: Value, o
     }
     if !kwargs.is_nil() {
         let mut detail = 0;
-        let status = unsafe { nat_rust_ensure_no_extra_keywords(env, kwargs, ne, &mut detail) };
+        let status = unsafe { nat_rust_ensure_no_extra_keywords(env, kwargs, &mut detail) };
         crate::read_outcome(status, detail)?;
     }
     Ok(())
@@ -356,11 +354,10 @@ pub(crate) fn parse_open_options(env: *mut c_void, mode: Value, kwargs: Value, o
 /// writable, and both outcome slots are writable.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_parse_open_options(
-    env: *mut c_void, mode: Value, kwargs: Value, options: *mut OpenOptions, native_exception: *mut c_void,
-    payload: *mut u64,
+    env: *mut c_void, mode: Value, kwargs: Value, options: *mut OpenOptions, payload: *mut u64,
 ) -> Status {
     let options = unsafe { &mut *options };
-    let result = parse_open_options(env, mode, kwargs, options, native_exception).map(|_| Value::NIL);
+    let result = parse_open_options(env, mode, kwargs, options).map(|_| Value::NIL);
     unsafe { crate::write_value_outcome(result, payload) }
 }
 
@@ -390,27 +387,27 @@ extern "C" {
 }
 
 // IO.read's keywords: [external_encoding, internal_encoding, readable].
-crate::rust_call::rust_call!(nat_rust_io_read_options, |env, _, args, ne| {
+crate::rust_call::rust_call!(nat_rust_io_read_options, |env, _, args| {
     let mut options = empty_options();
-    parse_open_options(env, Value::NIL, args.get(0), &mut options, ne)?;
+    parse_open_options(env, Value::NIL, args.get(0), &mut options)?;
     let readable = options.flags & ACCESS_MODE != WRITE_ONLY;
-    let (_, array) = crate::array_object::ArrayHandle::create(3, ne)?;
-    send(env, array, c"<<", &[encoding_value(options.external_encoding)], ne)?;
-    send(env, array, c"<<", &[encoding_value(options.internal_encoding)], ne)?;
-    send(env, array, c"<<", &[Value::from_bool(readable)], ne)?;
+    let (_, array) = crate::array_object::ArrayHandle::create(3)?;
+    send(env, array, c"<<", &[encoding_value(options.external_encoding)])?;
+    send(env, array, c"<<", &[encoding_value(options.internal_encoding)])?;
+    send(env, array, c"<<", &[Value::from_bool(readable)])?;
     Ok(array)
 });
 
 // IO.sysopen(path, mode = nil, perm = 0666): the new descriptor.
-crate::rust_call::rust_call!(nat_rust_io_sysopen, |env, _, args, ne| {
+crate::rust_call::rust_call!(nat_rust_io_sysopen, |env, _, args| {
     let mut options = empty_options();
-    parse_open_options(env, args.get(1), Value::NIL, &mut options, ne)?;
+    parse_open_options(env, args.get(1), Value::NIL, &mut options)?;
     let permissions = if args.get(2).is_nil() {
         0o666
     } else {
-        coerce_value(env, args.get(2), ValueConversion::Integer, ne)?.as_fixnum().unwrap_or(0) as u32
+        coerce_value(env, args.get(2), ValueConversion::Integer)?.as_fixnum().unwrap_or(0) as u32
     };
-    let path = crate::dir_object::path_argument(env, args.get(0), ne)?;
+    let path = crate::dir_object::path_argument(env, args.get(0))?;
     let (bytes, length) = string_bytes(path);
     let mut copy = crate::byte_buffer::Bytes::new();
     let mut index: usize = 0;
@@ -422,9 +419,9 @@ crate::rust_call::rust_call!(nat_rust_io_sysopen, |env, _, args, ne| {
     let fd = unsafe { open(copy.data.cast(), options.flags, permissions as core::ffi::c_uint) };
     if fd < 0 {
         let code = unsafe { errno_location().read() };
-        let class = crate::top_level_constant(env, c"SystemCallError", ne)?;
-        let exception = send(env, class, c"exception", &[path, Value::from_fixnum(code as i64)], ne)?;
-        return unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) };
+        let class = crate::top_level_constant(env, c"SystemCallError")?;
+        let exception = send(env, class, c"exception", &[path, Value::from_fixnum(code as i64)])?;
+        return unsafe { crate::env::raise_prepared(env, exception.to_bits()) };
     }
     Ok(Value::from_fixnum(fd as i64))
 });

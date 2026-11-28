@@ -26,25 +26,23 @@ extern "C" {
 
 // The native GlobalEnv holds the collector lock during reads, writes, and visits.
 pub(crate) unsafe fn read_info(
-    env: *mut c_void, info: *mut c_void, native_exception: *mut c_void,
-) -> RubyResult<Option<Value>> {
+    env: *mut c_void, info: *mut c_void, ) -> RubyResult<Option<Value>> {
     if info.is_null() {
         return Ok(None);
     }
     let data = unsafe { global_data(info) }.cast::<GlobalVariableData>();
     let (hook, stored) = unsafe { ((*data).read_hook, (*data).value) };
-    unsafe { hook.read(env, stored, native_exception) }
+    unsafe { hook.read(env, stored) }
 }
 
 pub(crate) unsafe fn update_info(
     env: *mut c_void, name: *mut c_void, info: *mut c_void, value: Option<Value>, readonly: bool,
-    native_exception: *mut c_void,
-) -> RubyResult<()> {
+    ) -> RubyResult<()> {
     let data = unsafe { global_data(info) }.cast::<GlobalVariableData>();
     let existing_readonly = unsafe { (*data).readonly };
     if !readonly && existing_readonly {
         let mut detail = 0;
-        let status = unsafe { nat_rust_raise_global_readonly(env, name, native_exception, &mut detail) };
+        let status = unsafe { nat_rust_raise_global_readonly(env, name, &mut detail) };
         return read_outcome(status, detail).map(|_| ());
     }
     // Changing an existing writable global to read-only is an internal error.
@@ -57,7 +55,7 @@ pub(crate) unsafe fn update_info(
         unsafe { (*data).value = Some(value) };
     } else {
         let original_name = unsafe { (*data).name };
-        let value = unsafe { hook.write(env, original_name, value, native_exception) }?;
+        let value = unsafe { hook.write(env, original_name, value) }?;
         // The callback may run GC or change aliases. Keep using the cell
         // address across the callback rather than retaining its interior address.
         let data = unsafe { global_data(info) }.cast::<GlobalVariableData>();
@@ -129,17 +127,16 @@ unsafe extern "C" fn nat_rust_install_global_write_hook(data: *mut GlobalVariabl
 
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_visit_global_data(
-    data: *const GlobalVariableData, visitor: *mut c_void, native_exception: *mut c_void,
-    payload: *mut u64,
+    data: *const GlobalVariableData, visitor: *mut c_void, payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
         let name = unsafe { (*data).name };
         let value = unsafe { (*data).value };
         let mut detail = 0;
-        let status = unsafe { nat_rust_visit_cell(visitor, name, native_exception, &mut detail) };
+        let status = unsafe { nat_rust_visit_cell(visitor, name, &mut detail) };
         read_outcome(status, detail)?;
         if let Some(value) = value {
-            let status = unsafe { nat_rust_visit_value(visitor, value, native_exception, &mut detail) };
+            let status = unsafe { nat_rust_visit_value(visitor, value, &mut detail) };
             read_outcome(status, detail)?;
         }
         Ok(0)
@@ -152,10 +149,10 @@ unsafe fn global_data(info: *mut c_void) -> *mut c_void {
     (info as *const u8).wrapping_add(8) as *mut c_void
 }
 
-unsafe fn nat_rust_raise_global_readonly(env: *mut c_void, name: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+unsafe fn nat_rust_raise_global_readonly(env: *mut c_void, name: *mut c_void, payload: *mut u64) -> Status {
     let symbol = Value::from_bits(name as u64);
     let outcome: RubyResult<u64> = crate::errors::raise_name_error(
-        env, symbol, &[crate::symbol_object::name_part(symbol), crate::errors::Part::Text(b" is a read-only variable")], native_exception,
+        env, symbol, &[crate::symbol_object::name_part(symbol), crate::errors::Part::Text(b" is a read-only variable")],
     );
     unsafe { crate::write_outcome(outcome, payload) }
 }

@@ -18,7 +18,7 @@ enum IntegerOperation {
     Compare,
 }
 
-fn check(env: *mut c_void, native_exception: *mut c_void, value: Value) -> RubyResult<Decision> {
+fn check(env: *mut c_void, value: Value) -> RubyResult<Decision> {
     if value.is_true() {
         return Ok(Decision::Satisfied);
     }
@@ -29,7 +29,7 @@ fn check(env: *mut c_void, native_exception: *mut c_void, value: Value) -> RubyR
     let sign = if let Some(integer) = value.as_fixnum() {
         integer
     } else {
-        numeric_sign(env, value, native_exception)?
+        numeric_sign(env, value)?
     };
     Ok(match sign {
         0 => Decision::Exact,
@@ -47,7 +47,7 @@ fn search<T: Copy>(
     let mut match_found = None;
     while let Some((middle, candidate)) = probe(low, high, block)? {
         let result = block.run(&[candidate])?;
-        match check(block.env, block.native_exception, result)? {
+        match check(block.env, result)? {
             Decision::Exact => return Ok(Some((middle, candidate))),
             Decision::Satisfied => {
                 match_found = Some((middle, candidate));
@@ -141,7 +141,7 @@ fn integer_operation(
     right: Value,
     operation: IntegerOperation,
 ) -> RubyResult<Value> {
-    let (env, native_exception) = (block.env, block.native_exception);
+    let env = block.env;
     let method = match operation {
         IntegerOperation::Add => c"+",
         IntegerOperation::Subtract => c"-",
@@ -149,9 +149,9 @@ fn integer_operation(
         IntegerOperation::Divide => c"div",
         IntegerOperation::Compare => c"<=>",
     };
-    let result = crate::send_with_arguments(env, left, method, &[right], native_exception)?;
+    let result = crate::send_with_arguments(env, left, method, &[right])?;
     if matches!(operation, IntegerOperation::Compare) {
-        return Ok(Value::from_fixnum(comparison_sign(env, result, left, right, native_exception)?));
+        return Ok(Value::from_fixnum(comparison_sign(env, result, left, right)?));
     }
     Ok(result)
 }
@@ -194,7 +194,7 @@ fn bracket_integer_range(block: &mut Block, mut bound: Value, endless: bool) -> 
     loop {
         let next = integer_operation(block, bound, step, IntegerOperation::Add)?;
         let result = block.run(&[next])?;
-        let decision = check(block.env, block.native_exception, result)?;
+        let decision = check(block.env, result)?;
         if matches!(decision, Decision::Exact) {
             return Ok(next);
         }
@@ -226,46 +226,44 @@ pub(crate) fn integer_range(left: Value, right: Value, exclude_end: bool, block:
 }
 
 pub(crate) fn float_range(left: f64, right: f64, exclude_end: bool, block: &mut Block) -> RubyResult<Value> {
-    range_search(float_position(left), float_position(right), exclude_end, block, |position, block| {
-        box_float(float_at(position), block.native_exception)
+    range_search(float_position(left), float_position(right), exclude_end, block, |position, _| {
+        box_float(float_at(position))
     })
 }
 
 // The sign of a <=> result: nil raises, Integers give their sign, and other
 // values are compared with 0.
-pub(crate) fn comparison_sign(env: *mut c_void, comparison: Value, left: Value, right: Value, native_exception: *mut c_void) -> RubyResult<i64> {
+pub(crate) fn comparison_sign(env: *mut c_void, comparison: Value, left: Value, right: Value) -> RubyResult<i64> {
     use crate::errors::Part;
     if comparison.is_nil() {
         let description = if right.as_fixnum().is_some() { Part::Display(right) } else { Part::ClassOf(right) };
         return crate::errors::raise(
             env, c"ArgumentError", &[Part::Text(b"comparison of "), Part::ClassOf(left), Part::Text(b" with "), description, Part::Text(b" failed")],
-            native_exception,
         );
     }
     if crate::integer_methods::is_integer(comparison) {
         return Ok(crate::bignum::compare(comparison, Value::from_fixnum(0)) as i64);
     }
     let zero = Value::from_fixnum(0);
-    if crate::send_with_arguments(env, comparison, c">", &[zero], native_exception)?.is_truthy() {
+    if crate::send_with_arguments(env, comparison, c">", &[zero])?.is_truthy() {
         return Ok(1);
     }
-    if crate::send_with_arguments(env, comparison, c"<", &[zero], native_exception)?.is_truthy() {
+    if crate::send_with_arguments(env, comparison, c"<", &[zero])?.is_truthy() {
         return Ok(-1);
     }
     Ok(0)
 }
 
 // The sign of a numeric bsearch block result.
-fn numeric_sign(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<i64> {
+fn numeric_sign(env: *mut c_void, value: Value) -> RubyResult<i64> {
     use crate::errors::Part;
-    let numeric = crate::top_level_constant(env, c"Numeric", native_exception)?;
+    let numeric = crate::top_level_constant(env, c"Numeric")?;
     if !unsafe { crate::object::nat_rust_value_is_a(value, numeric) } {
         return crate::errors::raise(
             env, c"TypeError", &[Part::Text(b"wrong argument type "), Part::ClassOf(value), Part::Text(b" (must be numeric, true, false or nil)")],
-            native_exception,
         );
     }
     let zero = Value::from_fixnum(0);
-    let comparison = crate::send_with_arguments(env, value, c"<=>", &[zero], native_exception)?;
-    comparison_sign(env, comparison, value, zero, native_exception)
+    let comparison = crate::send_with_arguments(env, value, c"<=>", &[zero])?;
+    comparison_sign(env, comparison, value, zero)
 }

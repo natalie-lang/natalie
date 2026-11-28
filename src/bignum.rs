@@ -258,7 +258,7 @@ pub(crate) fn bignum_data(bignum: *const c_void) -> *mut Bigint {
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_box_bigint(source: *mut Bigint) -> *mut c_void {
     let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Integer) };
-    let Ok(cell) = crate::object::allocate_object(klass, BIGINT, BIGNUM_SIZE, core::ptr::null_mut()) else { unsafe { abort() } };
+    let Ok(cell) = crate::object::allocate_object(klass, BIGINT, BIGNUM_SIZE) else { unsafe { abort() } };
     let cell = cell.cast::<c_void>();
     unsafe {
         bignum_data(cell).write(source.read());

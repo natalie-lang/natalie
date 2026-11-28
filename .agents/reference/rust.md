@@ -61,12 +61,10 @@ exception being raised are `_Thread_local` in `src/thread_locals.c`.
 (`src/*.rb`, listed in `build/generated/builtin_files.rs`), starts the main
 thread, runs the program, and exits through `nat_rust_clean_up_and_exit`.
 
-**Native ABI leftovers.** Many exports still take a `native_exception`
-pointer and return `Status::NativeException`, from when C++ could throw
-through Rust. Nothing produces a native exception any more: `llvm_runtime`'s
-`checked` helpers abort if one appears. Methods and blocks always have a
-checked entry (`method::missing_checked_entry` aborts otherwise). Removing
-those parameters is part of the unsafe-reduction work below.
+**Exits.** Ruby exceptions and throws are the only non-local exits: a
+`Status` is Ok, RubyException, or RubyThrow, and a `RubyExit` is an
+exception or a throw. Nothing unwinds through Rust. Methods and blocks always
+have a checked entry (`method::missing_checked_entry` aborts otherwise).
 
 ## History
 
@@ -80,8 +78,7 @@ and the suite passing. `git log` has the details.
 
 **Reduce `unsafe`.** The port leaves about 5,500 `unsafe` blocks. Many FFI
 ones can go now that the C++ is gone: `#[no_mangle]` exports that only C++
-called, outcome slots between Rust functions, and the `native_exception`
-parameter. Most of what remains is
+called and outcome slots between Rust functions. Most of what remains is
 heap access: a `Value` is a tagged pointer into a conservatively scanned
 heap, and Rust reads object fields at fixed offsets. To shrink that, give
 each object family a typed handle that is checked once when created from a
@@ -120,7 +117,7 @@ and a wrapper that calls `bindings_support::call_binding`, which pops the
 declared keywords, rejects unknown ones, checks the arity, and calls
 
 ```
-rust_function(env, self, args frame, *const Keyword, block, native_exception, payload)
+rust_function(env, self, args frame, *const Keyword, block, payload)
 ```
 
 `nat_rust_init_bindings` defines them all during startup, then applies the
@@ -136,7 +133,7 @@ The keyword pointer is null when the binding declares none, and the block
 is null unless `pass_block: true` and a block was given.
 
 On the Rust side, write a body
-`unsafe fn(env, receiver, MethodArgs, Keywords, block, native_exception) -> RubyResult<Value>`
+`unsafe fn(env, receiver, MethodArgs, Keywords, block) -> RubyResult<Value>`
 and export it with `rust_method!(rust_function, body)` from
 `src/rust_method.rs`. `MethodArgs::get` reads missing arguments as nil, and
 `Keywords::get(index)` returns `None` for a keyword the caller didn't pass.
@@ -244,7 +241,7 @@ a checked call whose Ruby exits propagate like any other. The IR declares
 each named function once per module.
 
 On the Rust side, write a body
-`fn(env, receiver, CallArgs, native_exception) -> RubyResult<Value>` and
+`fn(env, receiver, CallArgs) -> RubyResult<Value>` and
 export it with `rust_call!(nat_rust_name, body)` from `src/rust_call.rs`.
 `receiver` is `self` at the call site, and `CallArgs::get` reads missing
 arguments as nil. `src/env.rb` is the first user (`nat_rust_env_get`,
@@ -278,7 +275,7 @@ See `test/support/rust_extension/greeter.rs` and `lib/syslog.rs`.
 - Extension files start with `#![no_std]`.
 - An extension keeps per-object native state in a native data object, like
   MRI's typed data, instead of in instance variables. Call
-  `ext::native_data_class(env, klass, ne)` on the base class before it has
+  `ext::native_data_class(env, klass)` on the base class before it has
   subclasses (they inherit it), then `set_native_data(object, pointer,
   Some(cleanup))` in `initialize` and `native_data(object)` to read it back.
   The collector runs `cleanup` when the object is freed. Keep only native
@@ -383,7 +380,7 @@ and installs the signal handlers.
   straight to it recurses until the stack overflows at startup.
 
 Rust raises Ruby exceptions with `crate::errors::raise(env, c"ArgumentError",
-&[Part::Text(b"..."), Part::Inspect(value)], ne)`; the class is a constant
+&[Part::Text(b"..."), Part::Inspect(value)])`; the class is a constant
 path from Object (`c"Math::DomainError"` works), and `raise_name_error`
 builds a NameError with its `name`. `Part` covers literal text, `inspect`,
 `to_s`, a value's class name, MRI's "inspect nil/true/false (and symbols),

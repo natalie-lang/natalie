@@ -13,9 +13,9 @@ extern "C" {
     fn abort() -> !;
 }
 
-fn features(env: *mut c_void, native_exception: *mut c_void) -> RubyResult<ArrayHandle> {
+fn features(env: *mut c_void) -> RubyResult<ArrayHandle> {
     let mut detail = 0;
-    let status = unsafe { nat_rust_loaded_features(env, native_exception, &mut detail) };
+    let status = unsafe { nat_rust_loaded_features(env, &mut detail) };
     let value = read_value_outcome(status, detail)?;
     let Some(array) = ArrayHandle::from_value(value) else { unsafe { abort() } };
     Ok(array)
@@ -24,7 +24,7 @@ fn features(env: *mut c_void, native_exception: *mut c_void) -> RubyResult<Array
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_begin_require(
     slot: *mut *mut LoadedFiles, env: *mut c_void, name: *mut c_void,
-    native_exception: *mut c_void, payload: *mut u64,
+    payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
         let table = unsafe { *slot };
@@ -35,9 +35,9 @@ pub(crate) unsafe extern "C" fn nat_rust_begin_require(
         }
 
         let mut detail = 0;
-        let status = unsafe { nat_rust_loaded_file_string(env, name, native_exception, &mut detail) };
+        let status = unsafe { nat_rust_loaded_file_string(env, name, &mut detail) };
         let path = read_value_outcome(status, detail)?;
-        let array = features(env, native_exception)?;
+        let array = features(env)?;
 
         let mut table = unsafe { *slot };
         if table.is_null() {
@@ -56,7 +56,7 @@ pub(crate) unsafe extern "C" fn nat_rust_begin_require(
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_cancel_require(
     table: *mut LoadedFiles, env: *mut c_void, name: *mut c_void,
-    native_exception: *mut c_void, payload: *mut u64,
+    payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
         if let Some(table) = unsafe { table.as_mut() } {
@@ -65,7 +65,7 @@ pub(crate) unsafe extern "C" fn nat_rust_cancel_require(
                 unsafe { free(entry.cast()) };
             }
         }
-        let array = features(env, native_exception)?;
+        let array = features(env)?;
         unsafe { array.retain_locked(|entry| !nat_rust_loaded_file_matches(name, entry)) };
         Ok(0)
     })();
@@ -74,14 +74,14 @@ pub(crate) unsafe extern "C" fn nat_rust_cancel_require(
 
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_visit_loaded_files(
-    table: *const LoadedFiles, visitor: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
+    table: *const LoadedFiles, visitor: *mut c_void, payload: *mut u64,
 ) -> Status {
     let outcome = (|| {
         if let Some(table) = unsafe { table.as_ref() } {
             for entry in table.entries() {
                 let name = unsafe { (*entry).name };
                 let mut detail = 0;
-                let status = unsafe { nat_rust_visit_cell(visitor, name, native_exception, &mut detail) };
+                let status = unsafe { nat_rust_visit_cell(visitor, name, &mut detail) };
                 read_outcome(status, detail)?;
             }
         }
@@ -100,12 +100,12 @@ pub(crate) unsafe extern "C" fn nat_rust_drop_loaded_files(table: *mut LoadedFil
     }
 }
 
-unsafe fn nat_rust_loaded_features(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
-    unsafe { crate::write_value_outcome(crate::read_global(env, c"$\"", native_exception), payload) }
+unsafe fn nat_rust_loaded_features(env: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { crate::write_value_outcome(crate::read_global(env, c"$\""), payload) }
 }
 
-unsafe fn nat_rust_loaded_file_string(_env: *mut c_void, name: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
-    unsafe { crate::write_value_outcome(crate::symbol_object::symbol_to_s(Value::from_bits(name as u64), native_exception), payload) }
+unsafe fn nat_rust_loaded_file_string(_env: *mut c_void, name: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { crate::write_value_outcome(crate::symbol_object::symbol_to_s(Value::from_bits(name as u64)), payload) }
 }
 
 // Whether a $" entry is a String spelled like the Symbol.

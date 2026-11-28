@@ -21,21 +21,21 @@ extern "C" {
         pid: *mut c_int, file: *const c_char, actions: *const c_void, attributes: *const c_void,
         argv: *const *const c_char, envp: *const *const c_char,
     ) -> c_int;
-    fn nat_rust_collect_array_element(array: Value, value: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    fn nat_rust_raise_errno_code(env: *mut c_void, code: c_int, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_collect_array_element(array: Value, value: Value, payload: *mut u64) -> Status;
+    fn nat_rust_raise_errno_code(env: *mut c_void, code: c_int, payload: *mut u64) -> Status;
 }
 
-fn argument_error(env: *mut c_void, message: &[u8], native_exception: *mut c_void) -> RubyResult<()> {
+fn argument_error(env: *mut c_void, message: &[u8]) -> RubyResult<()> {
     let mut detail = 0;
     let status = unsafe {
-        pack_argument_error_status(env, message.as_ptr().cast(), message.len(), native_exception, &mut detail)
+        pack_argument_error_status(env, message.as_ptr().cast(), message.len(), &mut detail)
     };
     read_outcome(status, detail).map(|_| ())
 }
 
-fn raise_errno(env: *mut c_void, code: c_int, native_exception: *mut c_void) -> RubyResult<Value> {
+fn raise_errno(env: *mut c_void, code: c_int) -> RubyResult<Value> {
     let mut detail = 0;
-    let status = unsafe { nat_rust_raise_errno_code(env, code, native_exception, &mut detail) };
+    let status = unsafe { nat_rust_raise_errno_code(env, code, &mut detail) };
     read_value_outcome(status, detail)
 }
 
@@ -107,7 +107,7 @@ impl Drop for StringList {
     }
 }
 
-fn environment(env: *mut c_void, hash: Value, native_exception: *mut c_void) -> RubyResult<StringList> {
+fn environment(env: *mut c_void, hash: Value) -> RubyResult<StringList> {
     let mut list = StringList::new();
     let mut entry = unsafe { environ };
     while !entry.is_null() && !unsafe { entry.read() }.is_null() {
@@ -115,13 +115,13 @@ fn environment(env: *mut c_void, hash: Value, native_exception: *mut c_void) -> 
         list.push(pair.cast(), unsafe { strlen(pair) });
         entry = entry.wrapping_add(1);
     }
-    let pairs = send_without_arguments(env, hash, c"to_a", native_exception)?;
+    let pairs = send_without_arguments(env, hash, c"to_a")?;
     let mut index = 0;
     while let Some(pair) = ArrayHandle::from_value(pairs).and_then(|array| array.get(index)) {
         let pair = ArrayHandle::from_value(pair);
         let name = pair.as_ref().and_then(|pair| pair.get(0)).unwrap_or(Value::NIL);
         let value = pair.as_ref().and_then(|pair| pair.get(1)).unwrap_or(Value::NIL);
-        let name = coerce_value(env, name, ValueConversion::String, native_exception)?;
+        let name = coerce_value(env, name, ValueConversion::String)?;
         let (name_bytes, name_length) = string_bytes(name);
         if contains(name_bytes, name_length, b'=') {
             let mut message = Bytes::new();
@@ -129,17 +129,17 @@ fn environment(env: *mut c_void, hash: Value, native_exception: *mut c_void) -> 
             append(&mut message, name_bytes, name_length);
             let mut detail = 0;
             let status = unsafe {
-                pack_argument_error_status(env, message.data.cast(), message.length, native_exception, &mut detail)
+                pack_argument_error_status(env, message.data.cast(), message.length, &mut detail)
             };
             read_outcome(status, detail)?;
         }
         if contains(name_bytes, name_length, 0) {
-            argument_error(env, b"string contains null byte", native_exception)?;
+            argument_error(env, b"string contains null byte")?;
         }
-        let value = coerce_value(env, value, ValueConversion::String, native_exception)?;
+        let value = coerce_value(env, value, ValueConversion::String)?;
         let (value_bytes, value_length) = string_bytes(value);
         if contains(value_bytes, value_length, 0) {
-            argument_error(env, b"string contains null byte", native_exception)?;
+            argument_error(env, b"string contains null byte")?;
         }
         let mut combined = Bytes::new();
         append(&mut combined, name_bytes, name_length);
@@ -177,30 +177,30 @@ fn command_words(bytes: *const u8, length: usize, words: &mut StringList) -> boo
     true
 }
 
-pub(crate) unsafe fn spawn(env: *mut c_void, args: *const c_void, native_exception: *mut c_void) -> RubyResult<Value> {
+pub(crate) unsafe fn spawn(env: *mut c_void, args: *const c_void) -> RubyResult<Value> {
     let count = unsafe { Args::count(args) };
     let mut first = 0;
     let mut environment_list = None;
     if count >= 1 {
         let candidate = unsafe { nat_rust_argument_value(args, 0) };
-        if responds_to(env, candidate, c"to_hash", native_exception)? {
-            let hash = coerce_value(env, candidate, ValueConversion::Hash, native_exception)?;
-            environment_list = Some(environment(env, hash, native_exception)?);
+        if responds_to(env, candidate, c"to_hash")? {
+            let hash = coerce_value(env, candidate, ValueConversion::Hash)?;
+            environment_list = Some(environment(env, hash)?);
             first = 1;
         }
     }
     if count <= first {
-        argument_error(env, b"wrong number of arguments (given 0, expected 1+)", native_exception)?;
+        argument_error(env, b"wrong number of arguments (given 0, expected 1+)")?;
     }
 
     let mut words = StringList::new();
     let mut program = StringList::new();
     if count == first.wrapping_add(1) {
-        let command = coerce_value(env, unsafe { nat_rust_argument_value(args, first) }, ValueConversion::String, native_exception)?;
+        let command = coerce_value(env, unsafe { nat_rust_argument_value(args, first) }, ValueConversion::String)?;
         let (bytes, length) = string_bytes(command);
         if command_words(bytes, length, &mut words) {
             if words.count == 0 {
-                return raise_errno(env, 2, native_exception);
+                return raise_errno(env, 2);
             }
             let first_word = words.bytes.data;
             program.push(first_word, unsafe { strlen(first_word.cast()) });
@@ -213,7 +213,7 @@ pub(crate) unsafe fn spawn(env: *mut c_void, args: *const c_void, native_excepti
     } else {
         let mut index = first;
         while index < count {
-            let word = coerce_value(env, unsafe { nat_rust_argument_value(args, index) }, ValueConversion::String, native_exception)?;
+            let word = coerce_value(env, unsafe { nat_rust_argument_value(args, index) }, ValueConversion::String)?;
             let (bytes, length) = string_bytes(word);
             words.push(bytes, length);
             if index == first {
@@ -233,7 +233,7 @@ pub(crate) unsafe fn spawn(env: *mut c_void, args: *const c_void, native_excepti
         posix_spawnp(&mut pid, program.bytes.data.cast(), core::ptr::null(), core::ptr::null(), argv, envp)
     };
     if result != 0 {
-        return raise_errno(env, result, native_exception);
+        return raise_errno(env, result);
     }
     Ok(Value::from_fixnum(pid as i64))
 }
@@ -314,45 +314,45 @@ extern "C" {
     #[cfg_attr(target_os = "macos", link_name = "__error")]
     #[cfg_attr(not(target_os = "macos"), link_name = "__errno_location")]
     fn errno_location() -> *mut c_int;
-    fn nat_rust_env_errno(env: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status;
+    fn nat_rust_env_errno(env: *mut c_void, payload: *mut u64) -> Status;
 }
 
 const FIXNUM_LIMIT: i64 = 1 << 62;
 
-fn integer(number: i64, native_exception: *mut c_void) -> RubyResult<Value> {
+fn integer(number: i64) -> RubyResult<Value> {
     if number >= FIXNUM_LIMIT.wrapping_neg() && number < FIXNUM_LIMIT {
         return Ok(Value::from_fixnum(number));
     }
-    crate::integer_methods::box_integer_magnitude(number.unsigned_abs(), number < 0, native_exception)
+    crate::integer_methods::box_integer_magnitude(number.unsigned_abs(), number < 0)
 }
 
-fn integer_argument(env: *mut c_void, value: Value, native_exception: *mut c_void) -> RubyResult<i64> {
-    let integer = coerce_value(env, value, ValueConversion::Integer, native_exception)?;
+fn integer_argument(env: *mut c_void, value: Value) -> RubyResult<i64> {
+    let integer = coerce_value(env, value, ValueConversion::Integer)?;
     match integer.as_fixnum() {
         Some(number) => Ok(number),
-        None => crate::integer_methods::integer_error(env, c"RangeError", c"bignum too big to convert into 'long'", native_exception),
+        None => crate::integer_methods::integer_error(env, c"RangeError", c"bignum too big to convert into 'long'"),
     }
 }
 
-fn errno_error(env: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
+fn errno_error(env: *mut c_void) -> RubyResult<Value> {
     let mut detail = 0;
-    let status = unsafe { nat_rust_env_errno(env, native_exception, &mut detail) };
+    let status = unsafe { nat_rust_env_errno(env, &mut detail) };
     read_value_outcome(status, detail)
 }
 
-fn checked(env: *mut c_void, result: c_int, native_exception: *mut c_void) -> RubyResult<Value> {
+fn checked(env: *mut c_void, result: c_int) -> RubyResult<Value> {
     if result < 0 {
-        return errno_error(env, native_exception);
+        return errno_error(env);
     }
     Ok(Value::from_fixnum(result as i64))
 }
 
-fn collect(values: &[Value], native_exception: *mut c_void) -> RubyResult<Value> {
-    let (_, array) = ArrayHandle::create(values.len(), native_exception)?;
+fn collect(values: &[Value]) -> RubyResult<Value> {
+    let (_, array) = ArrayHandle::create(values.len())?;
     let mut index = 0;
     while let Some(&value) = values.get(index) {
         let mut detail = 0;
-        let status = unsafe { nat_rust_collect_array_element(array, value, native_exception, &mut detail) };
+        let status = unsafe { nat_rust_collect_array_element(array, value, &mut detail) };
         read_outcome(status, detail)?;
         index = index.wrapping_add(1);
     }
@@ -362,14 +362,13 @@ fn collect(values: &[Value], native_exception: *mut c_void) -> RubyResult<Value>
 const MICROSECONDS: f64 = 1e6;
 const NANOSECONDS: f64 = 1e9;
 
-fn seconds(time: &TimeValue, native_exception: *mut c_void) -> RubyResult<Value> {
-    crate::float_object::box_float(time.seconds as f64 + time.microseconds as f64 / MICROSECONDS, native_exception)
+fn seconds(time: &TimeValue) -> RubyResult<Value> {
+    crate::float_object::box_float(time.seconds as f64 + time.microseconds as f64 / MICROSECONDS)
 }
 
 fn id_for_name(
-    env: *mut c_void, name: Value, group: bool, native_exception: *mut c_void,
-) -> RubyResult<Value> {
-    let name = coerce_value(env, name, ValueConversion::String, native_exception)?;
+    env: *mut c_void, name: Value, group: bool, ) -> RubyResult<Value> {
+    let name = coerce_value(env, name, ValueConversion::String)?;
     let (bytes, length) = string_bytes(name);
     let mut copy = Bytes::new();
     append(&mut copy, bytes, length);
@@ -381,23 +380,23 @@ fn id_for_name(
     Ok(Value::from_fixnum(unsafe { (*entry).id } as i64))
 }
 
-fn groups(env: *mut c_void, native_exception: *mut c_void) -> RubyResult<Value> {
+fn groups(env: *mut c_void) -> RubyResult<Value> {
     let size = unsafe { getgroups(0, core::ptr::null_mut()) };
     if size < 0 {
-        return errno_error(env, native_exception);
+        return errno_error(env);
     }
     let list: *mut u32 = unsafe { malloc((size as usize).wrapping_add(1).wrapping_mul(4)) }.cast();
     let size = unsafe { getgroups(size, list) };
     let result = (|| {
         if size < 0 {
-            return errno_error(env, native_exception);
+            return errno_error(env);
         }
-        let (_, array) = ArrayHandle::create(size as usize, native_exception)?;
+        let (_, array) = ArrayHandle::create(size as usize)?;
         let mut index = 0;
         while index < size as usize {
             let id = Value::from_fixnum(unsafe { list.wrapping_add(index).read() } as i64);
             let mut detail = 0;
-            let status = unsafe { nat_rust_collect_array_element(array, id, native_exception, &mut detail) };
+            let status = unsafe { nat_rust_collect_array_element(array, id, &mut detail) };
             read_outcome(status, detail)?;
             index = index.wrapping_add(1);
         }
@@ -436,10 +435,9 @@ enum ProcessOperation {
 }
 
 fn operate(
-    env: *mut c_void, operation: ProcessOperation, first: Value, second: Value, native_exception: *mut c_void,
-) -> RubyResult<Value> {
+    env: *mut c_void, operation: ProcessOperation, first: Value, second: Value, ) -> RubyResult<Value> {
     use ProcessOperation::*;
-    let int = |value| integer_argument(env, value, native_exception);
+    let int = |value| integer_argument(env, value);
     match operation {
         Pid => Ok(Value::from_fixnum(unsafe { getpid() } as i64)),
         ParentPid => Ok(Value::from_fixnum(unsafe { getppid() } as i64)),
@@ -448,32 +446,32 @@ fn operate(
         GroupId => Ok(Value::from_fixnum(unsafe { getgid() } as i64)),
         EffectiveGroupId => Ok(Value::from_fixnum(unsafe { getegid() } as i64)),
         SetUserIds => {
-            let real = resolve_id(env, first, false, native_exception)?;
-            let effective = resolve_id(env, second, false, native_exception)?;
-            checked(env, unsafe { setreuid(real, effective) }, native_exception)
+            let real = resolve_id(env, first, false)?;
+            let effective = resolve_id(env, second, false)?;
+            checked(env, unsafe { setreuid(real, effective) })
         }
         SetGroupIds => {
-            let real = resolve_id(env, first, true, native_exception)?;
-            let effective = resolve_id(env, second, true, native_exception)?;
-            checked(env, unsafe { setregid(real, effective) }, native_exception)
+            let real = resolve_id(env, first, true)?;
+            let effective = resolve_id(env, second, true)?;
+            checked(env, unsafe { setregid(real, effective) })
         }
         ProcessGroup => {
             let pid = int(first)? as c_int;
-            checked(env, unsafe { getpgid(pid) }, native_exception)
+            checked(env, unsafe { getpgid(pid) })
         }
         CurrentProcessGroup => Ok(Value::from_fixnum(unsafe { getpgrp() } as i64)),
-        ResetProcessGroup => checked(env, unsafe { setpgid(0, 0) }, native_exception),
-        NewSession => checked(env, unsafe { setsid() }, native_exception),
+        ResetProcessGroup => checked(env, unsafe { setpgid(0, 0) }),
+        NewSession => checked(env, unsafe { setsid() }),
         Session => {
             let pid = int(first)? as c_int;
-            checked(env, unsafe { getsid(pid) }, native_exception)
+            checked(env, unsafe { getsid(pid) })
         }
         Priority => {
             let (which, who) = (int(first)? as c_int, int(second)? as u32);
             unsafe { errno_location().write(0) };
             let priority = unsafe { getpriority(which, who) };
             if unsafe { errno_location().read() } != 0 {
-                return errno_error(env, native_exception);
+                return errno_error(env);
             }
             Ok(Value::from_fixnum(priority as i64))
         }
@@ -481,28 +479,28 @@ fn operate(
             let resource = int(first)? as c_int;
             let mut limit = ResourceLimit { current: 0, maximum: 0 };
             if unsafe { getrlimit(resource, &mut limit) } < 0 {
-                return errno_error(env, native_exception);
+                return errno_error(env);
             }
-            let current = integer(limit.current as i64, native_exception)?;
-            let maximum = integer(limit.maximum as i64, native_exception)?;
-            crate::array_object::array_pair(current, maximum, native_exception)
+            let current = integer(limit.current as i64)?;
+            let maximum = integer(limit.maximum as i64)?;
+            crate::array_object::array_pair(current, maximum)
         }
         Clock => {
             let clock = int(first)? as c_int;
             let mut time = TimeSpec { seconds: 0, nanoseconds: 0 };
             if unsafe { clock_gettime(clock, &mut time) } < 0 {
-                return errno_error(env, native_exception);
+                return errno_error(env);
             }
-            crate::float_object::box_float(time.seconds as f64 + time.nanoseconds as f64 / NANOSECONDS, native_exception)
+            crate::float_object::box_float(time.seconds as f64 + time.nanoseconds as f64 / NANOSECONDS)
         }
-        Groups => groups(env, native_exception),
+        Groups => groups(env),
         Kill => {
             let (signal, pid) = (int(first)? as c_int, int(second)? as c_int);
-            checked(env, unsafe { kill(pid, signal) }, native_exception)
+            checked(env, unsafe { kill(pid, signal) })
         }
         MaxGroups => Ok(Value::from_fixnum(max_groups())),
         SetMaxGroups => {
-            let limit = coerce_value(env, first, ValueConversion::Integer, native_exception)?;
+            let limit = coerce_value(env, first, ValueConversion::Integer)?;
             match limit.as_fixnum() {
                 Some(count) if count > 0 => {
                     let ceiling = unsafe { sysconf(NGROUPS_MAX_NAME) } as i64;
@@ -510,8 +508,8 @@ fn operate(
                     Ok(first)
                 }
                 _ => {
-                    let inspected = send_with_arguments(env, limit, c"inspect", &[], native_exception)?;
-                    raise_message(env, c"maxgroups ", inspected, c" should be positive", native_exception)
+                    let inspected = send_with_arguments(env, limit, c"inspect", &[])?;
+                    raise_message(env, c"maxgroups ", inspected, c" should be positive")
                 }
             }
         }
@@ -523,15 +521,15 @@ fn operate(
             };
             let (mut own, mut children) = (empty(), empty());
             if unsafe { getrusage(0, &mut own) } < 0 || unsafe { getrusage(-1, &mut children) } < 0 {
-                return errno_error(env, native_exception);
+                return errno_error(env);
             }
             let values = [
-                seconds(&own.user_time, native_exception)?,
-                seconds(&own.system_time, native_exception)?,
-                seconds(&children.user_time, native_exception)?,
-                seconds(&children.system_time, native_exception)?,
+                seconds(&own.user_time)?,
+                seconds(&own.system_time)?,
+                seconds(&children.user_time)?,
+                seconds(&children.system_time)?,
             ];
-            collect(&values, native_exception)
+            collect(&values)
         }
         Wait => {
             let pid = int(first)? as c_int;
@@ -539,10 +537,10 @@ fn operate(
             let mut status: c_int = 0;
             let result = unsafe { waitpid(pid, &mut status, flags) };
             if result < 0 {
-                return errno_error(env, native_exception);
+                return errno_error(env);
             }
             if result > 0 {
-                set_process_status(env, result, status, native_exception)?;
+                set_process_status(env, result, status)?;
             }
             Ok(Value::from_fixnum(result as i64))
         }
@@ -562,13 +560,13 @@ fn operate(
             } else {
                 drop(lock);
             }
-            checked(env, pid, native_exception)
+            checked(env, pid)
         }
         Exit => {
             let status = int(first)? as c_int;
             unsafe { exit(status) }
         }
-        ToInteger => coerce_value(env, first, ValueConversion::Integer, native_exception),
+        ToInteger => coerce_value(env, first, ValueConversion::Integer),
     }
 }
 
@@ -581,68 +579,67 @@ fn max_groups() -> i64 {
 }
 
 fn raise_message(
-    env: *mut c_void, prefix: &core::ffi::CStr, detail: Value, suffix: &core::ffi::CStr, native_exception: *mut c_void,
-) -> RubyResult<Value> {
-    let message = crate::format_start(prefix, native_exception)?;
-    send_with_arguments(env, message, c"<<", &[detail], native_exception)?;
-    send_with_arguments(env, message, c"<<", &[crate::format_start(suffix, native_exception)?], native_exception)?;
-    let class = crate::top_level_constant(env, c"ArgumentError", native_exception)?;
-    let exception = send_with_arguments(env, class, c"new", &[message], native_exception)?;
-    unsafe { crate::env::raise_prepared(env, exception.to_bits(), native_exception) }
+    env: *mut c_void, prefix: &core::ffi::CStr, detail: Value, suffix: &core::ffi::CStr, ) -> RubyResult<Value> {
+    let message = crate::format_start(prefix)?;
+    send_with_arguments(env, message, c"<<", &[detail])?;
+    send_with_arguments(env, message, c"<<", &[crate::format_start(suffix)?])?;
+    let class = crate::top_level_constant(env, c"ArgumentError")?;
+    let exception = send_with_arguments(env, class, c"new", &[message])?;
+    unsafe { crate::env::raise_prepared(env, exception.to_bits()) }
 }
 
 // A user or group id, looking a String up by name.
-fn resolve_id(env: *mut c_void, value: Value, group: bool, native_exception: *mut c_void) -> RubyResult<u32> {
+fn resolve_id(env: *mut c_void, value: Value, group: bool) -> RubyResult<u32> {
     if unsafe { crate::object::is_string(value) } {
-        let id = id_for_name(env, value, group, native_exception)?;
+        let id = id_for_name(env, value, group)?;
         if id.is_nil() {
             let prefix = if group { c"can't find group for " } else { c"can't find user for " };
-            raise_message(env, prefix, value, c"", native_exception)?;
+            raise_message(env, prefix, value, c"")?;
         }
         return Ok(id.as_fixnum().unwrap_or(0) as u32);
     }
-    Ok(integer_argument(env, value, native_exception)? as u32)
+    Ok(integer_argument(env, value)? as u32)
 }
 
-rust_call!(nat_rust_process_pid, |env, _, args, ne| operate(env, ProcessOperation::Pid, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_process_parent_pid, |env, _, args, ne| operate(env, ProcessOperation::ParentPid, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_process_uid, |env, _, args, ne| operate(env, ProcessOperation::UserId, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_process_euid, |env, _, args, ne| operate(env, ProcessOperation::EffectiveUserId, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_process_gid, |env, _, args, ne| operate(env, ProcessOperation::GroupId, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_process_egid, |env, _, args, ne| operate(env, ProcessOperation::EffectiveGroupId, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_process_set_user_ids, |env, _, args, ne| operate(env, ProcessOperation::SetUserIds, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_process_set_group_ids, |env, _, args, ne| operate(env, ProcessOperation::SetGroupIds, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_process_getpgid, |env, _, args, ne| operate(env, ProcessOperation::ProcessGroup, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_process_getpgrp, |env, _, args, ne| operate(env, ProcessOperation::CurrentProcessGroup, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_process_setpgrp, |env, _, args, ne| operate(env, ProcessOperation::ResetProcessGroup, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_process_setsid, |env, _, args, ne| operate(env, ProcessOperation::NewSession, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_process_getpriority, |env, _, args, ne| operate(env, ProcessOperation::Priority, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_process_getrlimit, |env, _, args, ne| operate(env, ProcessOperation::ResourceLimits, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_process_getsid, |env, _, args, ne| operate(env, ProcessOperation::Session, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_process_clock_gettime, |env, _, args, ne| operate(env, ProcessOperation::Clock, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_process_groups, |env, _, args, ne| operate(env, ProcessOperation::Groups, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_process_kill, |env, _, args, ne| operate(env, ProcessOperation::Kill, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_process_max_groups, |env, _, args, ne| operate(env, ProcessOperation::MaxGroups, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_process_set_max_groups, |env, _, args, ne| operate(env, ProcessOperation::SetMaxGroups, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_process_times, |env, _, args, ne| operate(env, ProcessOperation::Times, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_process_wait, |env, _, args, ne| operate(env, ProcessOperation::Wait, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_process_fork, |env, _, args, ne| operate(env, ProcessOperation::Fork, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_process_exit, |env, _, args, ne| operate(env, ProcessOperation::Exit, args.get(0), args.get(1), ne));
-rust_call!(nat_rust_process_to_integer, |env, _, args, ne| operate(env, ProcessOperation::ToInteger, args.get(0), args.get(1), ne));
+rust_call!(nat_rust_process_pid, |env, _, args| operate(env, ProcessOperation::Pid, args.get(0), args.get(1)));
+rust_call!(nat_rust_process_parent_pid, |env, _, args| operate(env, ProcessOperation::ParentPid, args.get(0), args.get(1)));
+rust_call!(nat_rust_process_uid, |env, _, args| operate(env, ProcessOperation::UserId, args.get(0), args.get(1)));
+rust_call!(nat_rust_process_euid, |env, _, args| operate(env, ProcessOperation::EffectiveUserId, args.get(0), args.get(1)));
+rust_call!(nat_rust_process_gid, |env, _, args| operate(env, ProcessOperation::GroupId, args.get(0), args.get(1)));
+rust_call!(nat_rust_process_egid, |env, _, args| operate(env, ProcessOperation::EffectiveGroupId, args.get(0), args.get(1)));
+rust_call!(nat_rust_process_set_user_ids, |env, _, args| operate(env, ProcessOperation::SetUserIds, args.get(0), args.get(1)));
+rust_call!(nat_rust_process_set_group_ids, |env, _, args| operate(env, ProcessOperation::SetGroupIds, args.get(0), args.get(1)));
+rust_call!(nat_rust_process_getpgid, |env, _, args| operate(env, ProcessOperation::ProcessGroup, args.get(0), args.get(1)));
+rust_call!(nat_rust_process_getpgrp, |env, _, args| operate(env, ProcessOperation::CurrentProcessGroup, args.get(0), args.get(1)));
+rust_call!(nat_rust_process_setpgrp, |env, _, args| operate(env, ProcessOperation::ResetProcessGroup, args.get(0), args.get(1)));
+rust_call!(nat_rust_process_setsid, |env, _, args| operate(env, ProcessOperation::NewSession, args.get(0), args.get(1)));
+rust_call!(nat_rust_process_getpriority, |env, _, args| operate(env, ProcessOperation::Priority, args.get(0), args.get(1)));
+rust_call!(nat_rust_process_getrlimit, |env, _, args| operate(env, ProcessOperation::ResourceLimits, args.get(0), args.get(1)));
+rust_call!(nat_rust_process_getsid, |env, _, args| operate(env, ProcessOperation::Session, args.get(0), args.get(1)));
+rust_call!(nat_rust_process_clock_gettime, |env, _, args| operate(env, ProcessOperation::Clock, args.get(0), args.get(1)));
+rust_call!(nat_rust_process_groups, |env, _, args| operate(env, ProcessOperation::Groups, args.get(0), args.get(1)));
+rust_call!(nat_rust_process_kill, |env, _, args| operate(env, ProcessOperation::Kill, args.get(0), args.get(1)));
+rust_call!(nat_rust_process_max_groups, |env, _, args| operate(env, ProcessOperation::MaxGroups, args.get(0), args.get(1)));
+rust_call!(nat_rust_process_set_max_groups, |env, _, args| operate(env, ProcessOperation::SetMaxGroups, args.get(0), args.get(1)));
+rust_call!(nat_rust_process_times, |env, _, args| operate(env, ProcessOperation::Times, args.get(0), args.get(1)));
+rust_call!(nat_rust_process_wait, |env, _, args| operate(env, ProcessOperation::Wait, args.get(0), args.get(1)));
+rust_call!(nat_rust_process_fork, |env, _, args| operate(env, ProcessOperation::Fork, args.get(0), args.get(1)));
+rust_call!(nat_rust_process_exit, |env, _, args| operate(env, ProcessOperation::Exit, args.get(0), args.get(1)));
+rust_call!(nat_rust_process_to_integer, |env, _, args| operate(env, ProcessOperation::ToInteger, args.get(0), args.get(1)));
 
 /// Sets `$?` to a Process::Status for a child's wait status.
-pub(crate) fn set_process_status(env: *mut c_void, pid: c_int, status: c_int, native_exception: *mut c_void) -> RubyResult<()> {
-    let process = crate::top_level_constant(env, c"Process", native_exception)?;
+pub(crate) fn set_process_status(env: *mut c_void, pid: c_int, status: c_int) -> RubyResult<()> {
+    let process = crate::top_level_constant(env, c"Process")?;
     let class = unsafe { crate::constant::own_constant_value(process.to_bits() as *mut c_void, c"Status") };
-    let object = crate::send_with_arguments(env, Value::from_bits(class as u64), c"new", &[], native_exception)?;
+    let object = crate::send_with_arguments(env, Value::from_bits(class as u64), c"new", &[])?;
     let exit_status = (status >> 8) & 0xff;
     let fields: [(&core::ffi::CStr, i64); 3] = [(c"@to_i", status as i64), (c"@exitstatus", exit_status as i64), (c"@pid", pid as i64)];
     let mut index = 0;
     while let Some(&(ivar, value)) = fields.get(index) {
-        let ivar = crate::value::intern_method_name(ivar, native_exception)?;
-        unsafe { crate::instance_variables::access_named_ivar(env, object, ivar.to_bits() as *mut c_void, Some(Value::from_fixnum(value)), native_exception) }?;
+        let ivar = crate::value::intern_method_name(ivar)?;
+        unsafe { crate::instance_variables::access_named_ivar(env, object, ivar.to_bits() as *mut c_void, Some(Value::from_fixnum(value))) }?;
         index = index.wrapping_add(1);
     }
-    let global = crate::value::intern_method_name(c"$?", native_exception)?;
-    crate::global_env::define_readonly_global(env, global, object, native_exception)
+    let global = crate::value::intern_method_name(c"$?")?;
+    crate::global_env::define_readonly_global(env, global, object)
 }
