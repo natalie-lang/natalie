@@ -54,12 +54,4 @@ extern "C" Status nat_rust_set_process_status(Env *env, int pid, int status, std
         native_exception, payload);
 }
 
-extern "C" void *nat_rust_heap_allocate(size_t size) noexcept {
-    try {
-        return Heap::the().allocate(size);
-    } catch (const std::bad_alloc &) {
-        return nullptr;
-    }
-}
-
 }

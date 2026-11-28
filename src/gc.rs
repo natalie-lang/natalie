@@ -627,22 +627,15 @@ extern "C" {
     fn memset(address: *mut c_void, value: c_int, size: usize) -> *mut c_void;
     fn realloc(address: *mut c_void, size: usize) -> *mut c_void;
     fn free(address: *mut c_void);
-    fn nat_rust_gc_collect_explicit(native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_gc_pause_threads(native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_gc_resume_threads(native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_gc_gather_roots(
-        collection: *mut c_void,
         worklist: *mut c_void,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
-    fn nat_rust_gc_sweep(
-        collection: *mut c_void,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_visit_marked_cell(
-        collection: *mut c_void,
+        worklist: *mut c_void,
         cell: *const c_void,
         native_exception: *mut c_void,
         payload: *mut u64,
@@ -679,7 +672,7 @@ pub(crate) unsafe extern "C" fn nat_rust_gc_start(
         return status;
     }
     // All supported keyword combinations run the same synchronous collector.
-    unsafe { nat_rust_gc_collect_explicit(native_exception, payload) }
+    collect(native_exception, payload)
 }
 
 // Non-heap cells use their temporary C++ mark bit while workers are paused.
@@ -1003,7 +996,6 @@ pub(crate) unsafe extern "C" fn nat_rust_push_mark_cell(
 /// may enqueue more cells in this same worklist.
 unsafe fn mark_cells(
     stack: *mut MarkStack,
-    collection: *mut c_void,
     native_exception: *mut c_void,
     payload: *mut u64,
 ) -> Status {
@@ -1014,7 +1006,7 @@ unsafe fn mark_cells(
             return Status::Ok;
         };
         let status =
-            unsafe { nat_rust_visit_marked_cell(collection, cell, native_exception, payload) };
+            unsafe { nat_rust_visit_marked_cell(stack.cast(), cell, native_exception, payload) };
         if !matches!(status, Status::Ok) {
             return status;
         }
@@ -1023,18 +1015,11 @@ unsafe fn mark_cells(
 
 /// # Safety
 ///
-/// The main thread holds the heap lock. The collection context and outcome
-/// slots stay live throughout the cycle. Successful bridge callbacks leave
-/// the exception and payload slots untouched. The stack mark offset identifies
-/// the temporary mark bit within a C++ Cell outside the managed heap.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_run_gc_cycle(
-    collection: *mut c_void,
-    heap: *const HeapStorage,
-    stack_mark_offset: usize,
-    native_exception: *mut c_void,
-    payload: *mut u64,
-) -> Status {
+/// The main thread holds the heap lock. The outcome slots stay live
+/// throughout the cycle. Successful bridge callbacks leave the exception and
+/// payload slots untouched.
+unsafe fn run_gc_cycle(heap: *mut HeapStorage, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let stack_mark_offset = STACK_MARK_OFFSET;
     let pause = unsafe { nat_rust_gc_pause_threads(native_exception, payload) };
     if !matches!(pause, Status::Ok) {
         return pause;
@@ -1047,13 +1032,18 @@ pub(crate) unsafe extern "C" fn nat_rust_run_gc_cycle(
         stack_mark_offset,
     };
     let stack = core::ptr::addr_of_mut!(worklist);
-    let roots =
-        unsafe { nat_rust_gc_gather_roots(collection, stack.cast(), native_exception, payload) };
+    let profiled = crate::native_profiler::nat_rust_profiler_enabled();
+    let mark_start = if profiled { crate::native_profiler::nat_rust_profiler_now() } else { 0 };
+    let roots = unsafe { nat_rust_gc_gather_roots(stack.cast(), native_exception, payload) };
     let mark = if matches!(roots, Status::Ok) {
-        unsafe { mark_cells(stack, collection, native_exception, payload) }
+        unsafe { mark_cells(stack, native_exception, payload) }
     } else {
         roots
     };
+    if profiled {
+        let mark_end = crate::native_profiler::nat_rust_profiler_now();
+        unsafe { crate::native_profiler::nat_rust_profiler_push(crate::native_profiler::EventKind::Gc, c"GC_Mark".as_ptr(), mark_start, mark_end) };
+    }
     while let Some(cell) = worklist.stack_cells.pop() {
         unsafe { stack_mark_bit(cell, stack_mark_offset).write(false) };
     }
@@ -1070,11 +1060,161 @@ pub(crate) unsafe extern "C" fn nat_rust_run_gc_cycle(
         return mark;
     }
 
-    let sweep = unsafe { nat_rust_gc_sweep(collection, native_exception, payload) };
+    let sweep = unsafe { sweep(heap, native_exception, payload) };
     if !matches!(sweep, Status::Ok) {
         unsafe { clear_heap_marks(heap) };
     }
+    if profiled {
+        let end = crate::native_profiler::nat_rust_profiler_now();
+        unsafe { crate::native_profiler::nat_rust_profiler_push(crate::native_profiler::EventKind::Gc, c"GC_Collect".as_ptr(), mark_start, end) };
+    }
     sweep
+}
+
+// Cells outside the managed heap (on a stack) keep a temporary mark in the
+// byte after their kind (`Cell::m_stack_marked`).
+const STACK_MARK_OFFSET: usize = 1;
+
+static mut HEAP: *mut HeapStorage = core::ptr::null_mut();
+
+// The heap, created on first use.
+fn heap() -> *mut HeapStorage {
+    extern "C" {
+        fn abort() -> !;
+    }
+    let existing = unsafe { core::ptr::addr_of!(HEAP).read() };
+    if !existing.is_null() {
+        return existing;
+    }
+    let heap = nat_rust_create_heap_storage(core::mem::align_of::<u64>());
+    if heap.is_null() {
+        unsafe { abort() };
+    }
+    unsafe { core::ptr::addr_of_mut!(HEAP).write(heap) };
+    heap
+}
+
+/// Allocates a zeroed cell of `size` bytes, collecting first when the heap
+/// runs low. Returns null when memory runs out.
+#[no_mangle]
+pub(crate) extern "C" fn nat_rust_heap_allocate(size: usize) -> *mut u8 {
+    extern "C" {
+        fn write(fd: c_int, buffer: *const c_void, count: usize) -> isize;
+        fn abort() -> !;
+    }
+    let _lock = GcLock::new();
+    let profiled = crate::native_profiler::nat_rust_profiler_enabled();
+    let start = if profiled { crate::native_profiler::nat_rust_profiler_now() } else { 0 };
+    let heap = heap();
+    let action = unsafe { nat_rust_prepare_heap_allocation(heap, size, false) };
+    match action {
+        AllocationAction::UnsupportedSize => {
+            let message = b"[FATAL] no allocator for this cell size\n";
+            unsafe { write(2, message.as_ptr().cast(), message.len()) };
+            unsafe { abort() };
+        }
+        AllocationAction::OutOfMemory => return core::ptr::null_mut(),
+        AllocationAction::None => {}
+        AllocationAction::Collect | AllocationAction::CollectAndReset => {
+            let mut native_exception = 0u64;
+            let mut payload = 0;
+            // A failed collection leaves the heap usable; allocation goes on.
+            unsafe { collect(core::ptr::addr_of_mut!(native_exception).cast(), &mut payload) };
+            if matches!(action, AllocationAction::CollectAndReset) {
+                unsafe { nat_rust_finish_heap_allocation_check(heap) };
+            }
+        }
+    }
+    let cell = unsafe { nat_rust_take_heap_slot(heap, size) }.cast::<u8>();
+    if !cell.is_null() {
+        // A zeroed header is an object cell (CellKind::Object) with no stack
+        // mark; the caller writes its own kind.
+        unsafe { cell.cast::<u64>().write(0) };
+    }
+    if profiled {
+        unsafe { crate::native_profiler::nat_rust_profiler_push(crate::native_profiler::EventKind::Allocate, c"Allocate".as_ptr(), start, crate::native_profiler::nat_rust_profiler_now()) };
+    }
+    cell
+}
+
+/// Runs a collection. Only the main thread collects for now; elsewhere this
+/// does nothing.
+///
+/// # Safety
+///
+/// The outcome slots are writable.
+pub(crate) unsafe fn collect(native_exception: *mut c_void, payload: *mut u64) -> Status {
+    if !crate::thread_object::is_main_thread(crate::thread_object::current_thread_value()) {
+        return Status::Ok;
+    }
+    let _lock = GcLock::new();
+    unsafe { run_gc_cycle(heap(), native_exception, payload) }
+}
+
+unsafe fn sweep(heap: *mut HeapStorage, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    let profiled = crate::native_profiler::nat_rust_profiler_enabled();
+    let start = if profiled { crate::native_profiler::nat_rust_profiler_now() } else { 0 };
+    let status = unsafe { nat_rust_sweep_heap(heap, core::ptr::null_mut(), native_exception, payload) };
+    if profiled {
+        unsafe { crate::native_profiler::nat_rust_profiler_push(crate::native_profiler::EventKind::Gc, c"GC_Sweep".as_ptr(), start, crate::native_profiler::nat_rust_profiler_now()) };
+    }
+    status
+}
+
+/// Turns collection on or off, returning whether it was on.
+#[no_mangle]
+pub(crate) extern "C" fn nat_rust_heap_set_enabled(enabled: bool) -> bool {
+    let _lock = GcLock::new();
+    unsafe { nat_rust_set_gc_enabled(heap(), enabled) }
+}
+
+#[no_mangle]
+pub(crate) extern "C" fn nat_rust_heap_gc_enabled() -> bool {
+    unsafe { nat_rust_gc_enabled(heap()) }
+}
+
+/// Prints every cell (or only the large ones) to stderr, then the count.
+#[no_mangle]
+pub(crate) extern "C" fn nat_rust_heap_dump(only_large: bool) {
+    extern "C" {
+        fn dprintf(fd: c_int, format: *const core::ffi::c_char, ...) -> c_int;
+    }
+    let _lock = GcLock::new();
+    let mut total = 0i64;
+    let mut native_exception = 0u64;
+    let mut payload = 0;
+    unsafe { nat_rust_dump_heap(heap(), only_large, &mut total, core::ptr::addr_of_mut!(native_exception).cast(), &mut payload) };
+    unsafe { dprintf(2, c"Total allocations: %lld\n".as_ptr(), total) };
+}
+
+pub(crate) fn total_allocations() -> usize {
+    let _lock = GcLock::new();
+    unsafe { nat_rust_heap_used_cells(heap()) }
+}
+
+/// Destroys every cell at exit when the heap asks for it (for leak checks).
+#[no_mangle]
+pub(crate) extern "C" fn nat_rust_heap_release_at_exit() -> bool {
+    let _lock = GcLock::new();
+    let heap = heap();
+    if !unsafe { nat_rust_collect_all_at_exit(heap) } {
+        return false;
+    }
+    unsafe {
+        nat_rust_drop_heap_storage(heap);
+        core::ptr::addr_of_mut!(HEAP).write(core::ptr::null_mut());
+    }
+    true
+}
+
+/// Finds heap cells among `count` words copied from a stack or registers.
+///
+/// # Safety
+///
+/// `words` holds `count` words and `roots` has room for `count` pointers.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn nat_rust_heap_find_roots(words: *const usize, count: usize, roots: *mut *mut c_void) -> usize {
+    unsafe { nat_rust_find_roots(heap(), words, count, roots) }
 }
 
 extern "C" {
@@ -1100,20 +1240,17 @@ impl Drop for GcLock {
 }
 
 extern "C" {
-    fn nat_rust_heap_set_enabled(enabled: bool) -> bool;
-    fn nat_rust_heap_dump();
-    fn nat_rust_heap_total_allocations() -> usize;
     fn printf(format: *const core::ffi::c_char, ...) -> core::ffi::c_int;
 }
 
-crate::rust_method::rust_method!(nat_rust_gc_enable, |_, _, _, _, _, _| Ok(Value::from_bool(!unsafe { nat_rust_heap_set_enabled(true) })));
-crate::rust_method::rust_method!(nat_rust_gc_disable, |_, _, _, _, _, _| Ok(Value::from_bool(!unsafe { nat_rust_heap_set_enabled(false) })));
+crate::rust_method::rust_method!(nat_rust_gc_enable, |_, _, _, _, _, _| Ok(Value::from_bool(!nat_rust_heap_set_enabled(true))));
+crate::rust_method::rust_method!(nat_rust_gc_disable, |_, _, _, _, _, _| Ok(Value::from_bool(!nat_rust_heap_set_enabled(false))));
 crate::rust_method::rust_method!(nat_rust_gc_dump, |_, _, _, _, _, _| {
-    unsafe { nat_rust_heap_dump() };
+    nat_rust_heap_dump(false);
     Ok(Value::NIL)
 });
 crate::rust_method::rust_method!(nat_rust_gc_print_stats, |_, _, _, _, _, _| {
-    unsafe { printf(c"allocations: %zu\n".as_ptr(), nat_rust_heap_total_allocations()) };
+    unsafe { printf(c"allocations: %zu\n".as_ptr(), total_allocations()) };
     Ok(Value::from_bool(true))
 });
 crate::rust_method::rust_method!(nat_rust_gc_start_method, |env, _, args, _, _, ne| {

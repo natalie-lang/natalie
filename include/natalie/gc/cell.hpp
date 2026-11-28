@@ -70,12 +70,9 @@ public:
     }
 
 private:
-    friend class Heap;
-    friend struct Collection;
-
-    static size_t stack_mark_offset();
     CellKind m_kind;
-    // Read by the collector through stack_mark_offset().
+    // The collector's mark for a cell outside the heap (STACK_MARK_OFFSET in
+    // src/gc.rs).
     [[maybe_unused]] mutable bool m_stack_marked { false };
 };
 

@@ -25,67 +25,16 @@ struct GcMutex {
 };
 
 inline GcMutex g_gc_recursive_mutex;
-struct Collection;
-struct HeapStorage;
 
-using namespace TM;
+// The heap lives in src/gc.rs.
+extern "C" void *nat_rust_heap_allocate(size_t size) noexcept;
+extern "C" bool nat_rust_heap_set_enabled(bool enabled) noexcept;
+extern "C" bool nat_rust_heap_gc_enabled() noexcept;
+extern "C" void nat_rust_heap_dump(bool only_large) noexcept;
+extern "C" bool nat_rust_heap_release_at_exit() noexcept;
+extern "C" size_t nat_rust_heap_find_roots(const uintptr_t *words, size_t count, Cell **roots) noexcept;
 
-class Heap {
-public:
-    NAT_MAKE_NONCOPYABLE(Heap);
-
-    static Heap &the() {
-        if (s_instance)
-            return *s_instance;
-        s_instance = new Heap();
-        return *s_instance;
-    }
-
-    ~Heap();
-
-    void *allocate(size_t size);
-
-    void collect();
-
-    bool gc_enabled() const;
-    // Return the previous enabled state.
-    bool gc_enable();
-    bool gc_disable();
-
-    size_t total_allocations() const;
-    void dump(bool only_large = false) const;
-
-    template <typename F>
-    auto with_gc_disabled(F func) {
-        bool was_enabled = gc_disable();
-        Defer restore([&] {
-            if (was_enabled)
-                gc_enable();
-            else
-                gc_disable();
-        });
-        return func();
-    }
-
-    bool collect_all_at_exit() const;
-
-    void scan_memory(Cell::Visitor &visitor, void *start, void *end);
-
-private:
-    friend struct Collection;
-
-    inline static Heap *s_instance = nullptr;
-
-    Heap();
-
-    void visit_roots_from_asan_fake_stack(Cell::Visitor &, Cell *);
-    void visit_roots(Cell::Visitor &);
-
-    void sweep();
-
-    HeapStorage *m_storage;
-};
+// Visits every heap cell that a word in [start, end) points to.
+void scan_memory(Cell::Visitor &visitor, void *start, void *end);
 
 }
-
-extern "C" void GC_disable();

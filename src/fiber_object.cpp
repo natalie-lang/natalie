@@ -63,11 +63,11 @@ NO_SANITIZE_ADDRESS void FiberObject::visit_children_from_stack(Visitor &visitor
         return;
 
 #ifdef __SANITIZE_ADDRESS__
-    Heap::the().scan_memory(visitor, data()->end_of_stack, data()->start_of_stack, [&](Cell *potential_cell) {
+    scan_memory(visitor, data()->end_of_stack, data()->start_of_stack, [&](Cell *potential_cell) {
         visit_children_from_asan_fake_stack(visitor, potential_cell);
     });
 #else
-    Heap::the().scan_memory(visitor, data()->end_of_stack, data()->start_of_stack);
+    scan_memory(visitor, data()->end_of_stack, data()->start_of_stack);
 #endif
 }
 
@@ -79,7 +79,7 @@ NO_SANITIZE_ADDRESS void FiberObject::visit_children_from_asan_fake_stack(Visito
 
     if (!real_stack) return;
 
-    Heap::the().scan_memory(visitor, begin, end);
+    scan_memory(visitor, begin, end);
 }
 #else
 void FiberObject::visit_children_from_asan_fake_stack(Visitor &visitor, Cell *potential_cell) const { }

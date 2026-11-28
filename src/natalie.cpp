@@ -23,14 +23,6 @@ extern "C" void nat_rust_start_main_thread(Env *env, void *start_of_stack) noexc
 #endif
 }
 
-extern "C" void nat_rust_enable_gc() noexcept {
-    Heap::the().gc_enable();
-}
-
-extern "C" void nat_rust_print_heap() noexcept {
-    Heap::the().dump();
-}
-
 // https://stackoverflow.com/a/26852210/197498
 FILE *popen2(const char *command, const char *type, pid_t &pid) {
     pid_t child_pid;
@@ -110,10 +102,8 @@ extern "C" [[noreturn]] void nat_rust_clean_up_and_exit(int status) {
 void clean_up_and_exit(int status) {
     if (ThreadObject::i_am_main()) {
         ThreadObject::terminate_all(GlobalEnv::the()->main_env());
-        if (Heap::the().collect_all_at_exit()) {
-            delete &Heap::the();
+        if (nat_rust_heap_release_at_exit())
             nat_rust_profiler_free();
-        }
     }
     exit(status);
 }

@@ -15,6 +15,7 @@ static_assert(static_cast<int>(ParamKind::Req) == 1 && static_cast<int>(ParamKin
 struct ObjectLayout {
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Winvalid-offsetof"
+    static_assert(offsetof(Cell, m_stack_marked) == 1);
     static_assert(offsetof(Backtrace, m_data) == 8);
     static_assert(offsetof(Constant, m_data) == 8 && sizeof(Constant) == 72 && static_cast<int>(CellKind::Constant) == 3);
     static_assert(offsetof(GlobalVariableInfo, m_data) == 8);

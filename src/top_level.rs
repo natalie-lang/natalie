@@ -125,8 +125,6 @@ pub(crate) fn handle_top_level_exception(env: *mut c_void, exception: Value, run
 
 extern "C" {
     fn nat_rust_start_main_thread(env: *mut c_void, start_of_stack: *mut c_void);
-    fn nat_rust_enable_gc();
-    fn nat_rust_print_heap();
     fn nat_line_buffer_stdout();
     fn strlen(text: *const core::ffi::c_char) -> usize;
 }
@@ -207,7 +205,7 @@ pub(crate) unsafe extern "C" fn nat_rust_main(argc: c_int, argv: *const *const c
     let mut start_of_stack = 0usize;
     unsafe { nat_rust_start_main_thread(env, core::ptr::addr_of_mut!(start_of_stack).cast()) };
     if flags & PRINT_OBJECTS == 0 {
-        unsafe { nat_rust_enable_gc() };
+        crate::gc::nat_rust_heap_set_enabled(true);
     }
     if set_arguments(env, argc, argv, ne).is_err() {
         unsafe { crate::errors::write_stderr(b"[FATAL] could not set ARGV\n") };
@@ -219,7 +217,7 @@ pub(crate) unsafe extern "C" fn nat_rust_main(argc: c_int, argv: *const *const c
         crate::native_profiler::nat_rust_profiler_dump();
     }
     if flags & PRINT_OBJECTS != 0 {
-        unsafe { nat_rust_print_heap() };
+        crate::gc::nat_rust_heap_dump(false);
     }
     unsafe { nat_rust_clean_up_and_exit(code) }
 }

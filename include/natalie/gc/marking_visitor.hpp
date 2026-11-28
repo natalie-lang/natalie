@@ -4,6 +4,7 @@
 
 namespace Natalie {
 
+// Pushes each visited cell onto the collector's mark worklist (src/gc.rs).
 class MarkingVisitor : public Cell::Visitor {
 public:
     MarkingVisitor() = default;
@@ -11,9 +12,6 @@ public:
 
     virtual void visit(Value val) override final;
     virtual void visit(const Cell *) override final;
-
-private:
-    friend struct Collection;
 
     void *m_worklist { nullptr };
 };

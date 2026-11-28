@@ -379,11 +379,11 @@ NO_SANITIZE_ADDRESS void ThreadObject::visit_children_from_stack(Visitor &visito
         return;
 
 #ifdef __SANITIZE_ADDRESS__
-    Heap::the().scan_memory(visitor, data()->end_of_stack, data()->start_of_stack, [&](Cell *potential_cell) {
+    scan_memory(visitor, data()->end_of_stack, data()->start_of_stack, [&](Cell *potential_cell) {
         visit_children_from_asan_fake_stack(visitor, potential_cell);
     });
 #else
-    Heap::the().scan_memory(visitor, data()->end_of_stack, data()->start_of_stack);
+    scan_memory(visitor, data()->end_of_stack, data()->start_of_stack);
 #endif
 
     visit_children_from_context(visitor);
@@ -400,7 +400,7 @@ NO_SANITIZE_ADDRESS void ThreadObject::visit_children_from_asan_fake_stack(Visit
 
     if (!real_stack) return;
 
-    Heap::the().scan_memory(visitor, begin, end);
+    scan_memory(visitor, begin, end);
 }
 #else
 void ThreadObject::visit_children_from_asan_fake_stack(Visitor &visitor, Cell *potential_cell) const { }
@@ -413,7 +413,7 @@ NO_SANITIZE_ADDRESS void ThreadObject::visit_children_from_context(Visitor &visi
     if (saved_context->current_exception)
         visitor.visit(*saved_context->current_exception);
     auto start = reinterpret_cast<std::byte *>(data()->context);
-    Heap::the().scan_memory(visitor, start, start + sizeof(SavedThreadContext));
+    scan_memory(visitor, start, start + sizeof(SavedThreadContext));
 }
 extern "C" ThreadInterrupts *nat_rust_thread_interrupts(ThreadObject *thread) noexcept {
     return thread->interrupts();
