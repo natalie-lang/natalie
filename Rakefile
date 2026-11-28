@@ -742,7 +742,7 @@ file "build/test/support/ffi_stubs.#{SO_EXT}" => 'test/support/ffi_stubs.c' do |
 end
 
 task :tidy_internal do
-  sh "clang-tidy --warnings-as-errors='*' #{PRIMARY_SOURCES.exclude('src/dtoa.c')}"
+  sh 'clang-tidy', '--warnings-as-errors=*', *PRIMARY_SOURCES.exclude('src/dtoa.c'), '--', '-I', 'include', '-fPIC'
 end
 
 task :gc_lint_internal do

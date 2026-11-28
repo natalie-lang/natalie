@@ -39,6 +39,8 @@ void nat_fiber_start_switch(void **fake_stack_save, const void *bottom, size_t s
 #endif
 }
 
+// AddressSanitizer writes through size_old in sanitized builds.
+// NOLINTNEXTLINE(readability-non-const-parameter)
 void nat_fiber_finish_switch(void *fake_stack, void **bottom_old, size_t *size_old) {
 #ifdef __SANITIZE_ADDRESS__
     __sanitizer_finish_switch_fiber(fake_stack, (const void **)bottom_old, size_old);

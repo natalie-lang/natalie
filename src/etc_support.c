@@ -105,6 +105,7 @@ long nat_etc_nprocessors(void) { return sysconf(_SC_NPROCESSORS_ONLN); }
 // Writes the per-user temporary directory on Darwin; elsewhere returns 0 so
 // the caller falls back to /tmp. Returns confstr's length, which counts the
 // terminating NUL.
+// NOLINTNEXTLINE(readability-non-const-parameter)
 size_t nat_etc_user_temp_dir(char *buffer, size_t size) {
 #ifdef _CS_DARWIN_USER_TEMP_DIR
     return confstr(_CS_DARWIN_USER_TEMP_DIR, buffer, size);

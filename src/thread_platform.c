@@ -122,6 +122,8 @@ void nat_thread_current_stack(void **start, void **end) {
 // Stops the thread for a collection. On macOS this suspends it and saves
 // its registers directly; elsewhere the thread's SIGUSR1 handler saves them
 // and marks it suspended.
+// macOS writes through suspend_status.
+// NOLINTNEXTLINE(readability-non-const-parameter)
 void nat_thread_platform_suspend(struct nat_thread_platform *platform, pthread_t handle, uint32_t *suspend_status) {
 #ifdef __APPLE__
     (void)handle;
@@ -150,6 +152,8 @@ void nat_thread_platform_suspend(struct nat_thread_platform *platform, pthread_t
 #endif
 }
 
+// macOS writes through suspend_status.
+// NOLINTNEXTLINE(readability-non-const-parameter)
 void nat_thread_platform_resume(struct nat_thread_platform *platform, pthread_t handle, uint32_t *suspend_status) {
 #ifdef __APPLE__
     (void)handle;
@@ -175,6 +179,8 @@ static void gc_signal_handler(int signal, siginfo_t *info, void *ucontext) {
     uint32_t *status = nat_rust_thread_suspend_status(thread);
     if (signal == SIGUSR1) {
         struct nat_thread_platform *platform = nat_rust_thread_platform(thread);
+        // sigaction supplies a ucontext_t and POSIX permits memcpy in signal handlers.
+        // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
         memcpy(&platform->context, ucontext, sizeof(ucontext_t));
         __atomic_store_n(status, SUSPEND_SUSPENDED, __ATOMIC_SEQ_CST);
 #if defined(__x86_64__)
@@ -203,8 +209,7 @@ static void sigpipe_handler(int signal, siginfo_t *info, void *context) {
 }
 
 static void trap_signal(int signal, void (*handler)(int, siginfo_t *, void *)) {
-    struct sigaction action;
-    memset(&action, 0, sizeof(action));
+    struct sigaction action = { 0 };
     action.sa_sigaction = handler;
     sigemptyset(&action.sa_mask);
     action.sa_flags = SA_SIGINFO;
