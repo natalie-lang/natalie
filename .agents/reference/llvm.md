@@ -6,7 +6,6 @@
 - `lib/natalie/compiler/backends/llvm_backend/ir.rb`: shared LLVM emission state and function generation.
 - `lib/natalie/compiler/backends/llvm_backend/native.rb`: LLVM C API bindings and object emission.
 - `lib/natalie/compiler/backends/llvm_backend/native_ffi.rb`: LLVM bindings for the self-hosted compiler.
-- `lib/natalie/compiler/backends/llvm_backend/native_extensions.rb`: C++ extension objects and ABI wrappers.
 - `lib/natalie/compiler/backends/llvm_backend/units.rb` and `build_cache.rb`: separate Ruby compilation units and cached artifacts.
 - `lib/natalie/compiler/instructions/`: instruction-specific `generate_llvm` methods.
 - `tools/llvm_runtime.cpp` and `include/natalie/llvm_runtime.hpp`: precompiled runtime bridge.
@@ -39,10 +38,10 @@ LLVM 16 or newer must be available as a shared library. Set `NAT_LLVM_LIBRARY`
 to its path if it cannot be found automatically (`nix develop` sets this).
 Use `--emit-llvm` to inspect IR, or `--backend=llvm -c program script.rb` to
 produce an executable. Script compilation emits LLVM object code and links
-precompiled runtime objects. Ruby bodies stay in LLVM. Programs using native
-extensions or inline C++ macros additionally compile a separate C++ object with
-the native sources and registration/call wrappers. Pure Ruby executables still use
-the C++ driver only for linking.
+precompiled runtime objects. Ruby bodies stay in LLVM. Programs with Rust or C
+extensions also compile and link those (see "Rust extensions" in `rust.md`).
+No program compiles C++; the C++ driver is used only for linking, because the
+runtime still contains C++ objects.
 
 The self-hosted compiler also supports LLVM:
 
@@ -128,14 +127,14 @@ bin/natalie --backend=llvm --build-dir=build/my-program program.rb
 
 Each required Ruby file has its own LLVM module and object. File entrypoints and
 file-return tokens cross object boundaries; methods, closures, literal caches,
-and other jump tokens stay private to their module. Native extension wrappers
-use stable per-file names, and their C++ code is cached in a separate object.
+and other jump tokens stay private to their module.
 
 Artifacts live under `BUILD_DIR/llvm/`, grouped by the main source path and
-output mode. The cache retains `.ll`, `.o`, native `.cpp`/`.d`, and fingerprint
-manifests. Ruby objects are rebuilt when their IR or LLVM toolchain identity
-changes. Native objects also track compiler flags, compiler identity, and
-transitive project header dependencies using content fingerprints. Executable,
+output mode. The cache retains `.ll`, `.o`, and fingerprint manifests. Ruby
+objects are rebuilt when their IR or LLVM toolchain identity changes. C
+extension objects also track compiler flags, compiler identity, and the headers
+they include, using content fingerprints. Rust extension objects are cached
+under `BUILD_DIR/rust_extensions/` by source, flags, and runtime metadata. Executable,
 combined object, and shared-library output all support the cache.
 
 Each build regenerates IR to validate cache keys and relinks the output.
@@ -162,44 +161,24 @@ Natalie's existing GC-managed environments.
 
 ## Native Extensions
 
-`require 'extension.cpp'` uses Natalie's existing extension convention:
-`init_extension(Env *, Value)` plus inline macros such as `__bind_method__`.
-The sidecar object uses `NativeBuild::NativeCall` for these macros and
-`NativeBuild::SourceFile` for compilation flags and diagnostics. The native
-renderer accepts only explicit native macros; it does not load or invoke the
-retired C++ Ruby backend. Initialization runs before the LLVM entrypoint's Ruby instructions.
-
-LLVM calls generated `extern "C"` wrappers using tagged machine words and
-pointers. C++ `Value`, `Args`, and method-function calling conventions stay
-inside C++. Native methods can call back into LLVM blocks through the existing
-runtime bridge. Object-file output combines the LLVM and native objects into a
-single relocatable object using the C++ driver; executable output links them
-separately. `--emit-llvm` does not invoke the C++ compiler, but its IR references
-the sidecar when one is needed.
-
-The existing generator handles method/static-method bindings, allocation hooks,
-constants, native method definitions, function declarations/calls, and compile/link
-flags. Top-level inline declarations are supported. Scoped `__inline__` code is
-retired. Use explicit native helper calls or native method
-definitions instead; see [Native code](native-code.md).
-
-Tests include a native extension fixture, C++-to-LLVM block callbacks, linking a
-combined object, and using the actual `tempfile.cpp` implementation directly.
-The full Ruby `tempfile` library is also exercised through `Tempfile.create`.
+Native code is written as Rust extensions (`require 'name.rs'`, called with
+`__rust_call__`), optionally with C glue (`require 'name.c'`). C++ extensions
+and the inline C++ macros were removed; see [Native code](native-code.md) and
+"Rust extensions" in `rust.md`. Object-file output combines the LLVM object,
+the `__constant__` sidecar, and extension objects into a single relocatable
+object with the C driver.
 
 ## Shared Libraries
 
 Relocatable object output (`--compilation-type=object -c widgets.rb.o`) exports
-the runtime C++ `Value init_<object_name>(Env *, Value)` initializer ABI. A small C++ shim adapts this ABI to the LLVM entrypoint, even for
-pure Ruby objects. Link the resulting object with the LLVM runtime bridge and
-Natalie's runtime. Each object's LLVM entrypoints, native wrappers, and required
-file symbols have an output-specific namespace, allowing multiple objects to
+`nat_init_<object_name>(Env *, Value)`, generated in IR, and the same function
+under its C++ name `Value init_<object_name>(Env *, Value)`. Link the resulting object with the LLVM runtime bridge and
+Natalie's runtime. Each object's LLVM entrypoints and required file symbols have an output-specific namespace, allowing multiple objects to
 link together. Initializers preserve the caller's `$0`, return their final Ruby
 value, and support explicit returns and `ensure`.
 
-`--emit-llvm` still emits IR without invoking a C++ compiler. The lower-level
-`Native#emit_object` API can turn that IR into a raw LLVM object without C++, but
-that raw object does not include the C++ initializer shim.
+`--emit-llvm` emits IR without invoking a C++ compiler, and the initializer is
+part of that IR.
 
 Compile a shared library:
 
@@ -208,12 +187,12 @@ bin/natalie --backend=llvm --compilation-type=shared-object \
   -c build/widgets.so widgets.rb
 ```
 
-The library exports the existing C++ `Value init_widgets(Env *, Value)` entrypoint
-for this output path. It runs inside the calling process's Natalie runtime;
-it does not create a runtime or contain an executable `main`. A small C++ shim
-preserves the runtime's `Value` calling convention while Ruby bodies remain in
-LLVM. The link includes the LLVM bridge and uses shared-library flags
-automatically. Native extensions and their initialization are also supported.
+The library exports `nat_init_widgets(Env *, Value)` (and the C++-named
+`init_widgets`). It runs inside the calling process's Natalie runtime; it does
+not create a runtime or contain an executable `main`. The initializer calls
+`nat_llvm_run_library_initializer` in the LLVM bridge, which runs the file in a
+frame of its own. The link includes the LLVM bridge and uses shared-library
+flags automatically. Rust and C extensions are linked in too.
 
 Initialization preserves the caller's `$0` and returns the final expression
 value, matching the C++ initializer ABI. Explicit Ruby returns and exceptions,
