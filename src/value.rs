@@ -77,22 +77,6 @@ extern "C" {
         name: *const c_char, native_exception: *mut c_void, payload: *mut u64,
     ) -> Status;
     fn nat_rust_coercion_hook_arguments(method: *mut c_void, hook: CoercionHook) -> c_int;
-    fn nat_rust_send_from_frame(
-        env: *mut c_void, receiver: Value, name: *mut c_void, start: usize, count: usize,
-        has_keywords: bool, block: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_forward_send(
-        env: *mut c_void,
-        receiver: Value,
-        name: *mut c_void,
-        start: usize,
-        count: usize,
-        has_keywords: bool,
-        block: *mut c_void,
-        public_only: bool,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
     fn nat_rust_new_missing_method_exception(
         env: *mut c_void,
         receiver: Value,
@@ -107,14 +91,6 @@ extern "C" {
         env: *mut c_void,
         receiver: Value,
         key: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
-    fn nat_rust_value_send(
-        env: *mut c_void,
-        receiver: Value,
-        name: *mut c_void,
-        args: *mut c_void,
         native_exception: *mut c_void,
         payload: *mut u64,
     ) -> Status;
@@ -802,4 +778,44 @@ unsafe fn nat_rust_invoke_send_method(
     env: *mut c_void, method: *mut c_void, receiver: Value, args: *mut c_void, block: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
     unsafe { crate::method::nat_rust_invoke_bound_method(env, receiver, method, args, block, native_exception, payload) }
+}
+
+const PRIVATE_SEND: c_int = 0;
+const PUBLIC_SEND: c_int = 2;
+
+// nat_rust_send that reports an escaping `return`/`break` exit as its status.
+unsafe fn send_reporting_exit(
+    env: *mut c_void, receiver: Value, name: *mut c_void, args: *mut c_void, block: *mut c_void, minimum: c_int, native_exception: *mut c_void,
+    payload: *mut u64,
+) -> Status {
+    let mut exit = crate::method::CheckedExit { status: Status::Ok, payload: 0 };
+    let status = unsafe { nat_rust_send(env, receiver, name, args, block, minimum, core::ptr::null(), &mut exit, native_exception, payload) };
+    if !matches!(status, Status::Ok) || matches!(exit.status, Status::Ok) {
+        return status;
+    }
+    unsafe { payload.write(exit.payload) };
+    core::mem::replace(&mut exit.status, Status::Ok)
+}
+
+unsafe fn nat_rust_send_from_frame(
+    env: *mut c_void, receiver: Value, name: *mut c_void, start: usize, count: usize, has_keywords: bool, block: *mut c_void,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let mut args = crate::args::NativeArgs::borrowed(start, count, has_keywords);
+    unsafe {
+        nat_rust_send(env, receiver, name, core::ptr::addr_of_mut!(args).cast(), block, PRIVATE_SEND, core::ptr::null(), core::ptr::null_mut(), native_exception, payload)
+    }
+}
+
+unsafe fn nat_rust_forward_send(
+    env: *mut c_void, receiver: Value, name: *mut c_void, start: usize, count: usize, has_keywords: bool, block: *mut c_void, public_only: bool,
+    native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    let mut args = crate::args::NativeArgs::borrowed(start, count, has_keywords);
+    let minimum = if public_only { PUBLIC_SEND } else { PRIVATE_SEND };
+    unsafe { send_reporting_exit(env, receiver, name, core::ptr::addr_of_mut!(args).cast(), block, minimum, native_exception, payload) }
+}
+
+unsafe fn nat_rust_value_send(env: *mut c_void, receiver: Value, name: *mut c_void, args: *mut c_void, native_exception: *mut c_void, payload: *mut u64) -> Status {
+    unsafe { send_reporting_exit(env, receiver, name, args, core::ptr::null_mut(), PRIVATE_SEND, native_exception, payload) }
 }

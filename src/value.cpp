@@ -45,28 +45,6 @@ Value Value::integer(TM::String &&str) {
 
 extern "C" Rust::Status nat_rust_send(Env *, uint64_t, SymbolObject *, Args *, Block *, MethodVisibility, const uint64_t *, Rust::CheckedExit *, std::exception_ptr *, uint64_t *) noexcept;
 
-extern "C" Rust::Status nat_rust_send_from_frame(Env *env, uint64_t receiver, SymbolObject *name, size_t start, size_t count, bool has_keywords, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        auto args = Args::borrow_stack_frame(start, count, has_keywords);
-        return nat_rust_send(env, receiver, name, &args, block, MethodVisibility::Private, nullptr, nullptr, native_exception, payload);
-    },
-        native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_forward_send(Env *env, uint64_t receiver, SymbolObject *name, size_t start, size_t count, bool has_keywords, Block *block, bool public_only, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        auto self = nat_llvm_unpack(receiver);
-        auto args = Args::borrow_stack_frame(start, count, has_keywords);
-        Rust::CheckedExit exit;
-        auto result = public_only
-            ? self.public_send(env, name, std::move(args), block, &exit)
-            : self.send(env, name, std::move(args), block, &exit);
-        *payload = exit.status == Rust::Status::Ok ? nat_llvm_pack(result) : exit.payload;
-        return exit.status;
-    },
-        native_exception, payload);
-}
-
 extern "C" Rust::Status nat_rust_intern_method_name(const char *name, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] { return nat_llvm_pack(SymbolObject::intern(name)); }, native_exception, payload);
 }
@@ -309,16 +287,6 @@ bool Value::respond_to(Env *env, SymbolObject *name, bool include_all) {
 
 extern "C" Rust::Status nat_rust_dig_array_lookup(Env *env, uint64_t receiver, uint64_t key, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
     return Rust::capture([&] { return nat_llvm_pack(nat_llvm_unpack(receiver).as_array()->ref(env, nat_llvm_unpack(key))); }, native_exception, payload);
-}
-
-extern "C" Rust::Status nat_rust_value_send(Env *env, uint64_t receiver, SymbolObject *name, Args *args, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        Rust::CheckedExit exit;
-        auto value = nat_llvm_unpack(receiver).send(env, name, std::move(*args), nullptr, &exit);
-        *payload = exit.status == Rust::Status::Ok ? nat_llvm_pack(value) : exit.payload;
-        return exit.status;
-    },
-        native_exception, payload);
 }
 
 bool Value::is_enumerator_arithmetic_sequence() const { return type() == ObjectType::EnumeratorArithmeticSequence; }

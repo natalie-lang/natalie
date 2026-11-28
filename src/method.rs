@@ -364,8 +364,8 @@ pub(crate) unsafe extern "C" fn nat_rust_trace_method_references(
 // Keep the layout in sync with Rust::CheckedExit in the native bridge.
 #[repr(C)]
 pub(crate) struct CheckedExit {
-    status: Status,
-    payload: u64,
+    pub(crate) status: Status,
+    pub(crate) payload: u64,
 }
 
 // The compiler emits the ParamDescriptor layout and kind tags from method.hpp.
