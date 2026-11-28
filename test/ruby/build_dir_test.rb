@@ -217,14 +217,9 @@ class BuildDirTest < Minitest::Test
       refute_nil symbol, names
       symbol = symbol.delete_prefix('_') if RUBY_PLATFORM.include?('darwin')
       loader = <<~RUBY
-        require 'natalie/inline'
-        require #{File.join(ROOT, 'test/support/llvm/shared_library.cpp').inspect}
-        __ld_flags__ '-ldl'
-        class CachedLoader
-          __bind_static_method__ :load, :LlvmSharedLibrary_load, 3
-        end
+        require #{File.join(ROOT, 'test/support/library_loader.rb').inspect}
         target = Class.new
-        p CachedLoader.load(#{library.inspect}, #{symbol.inspect}, target)
+        p SharedLibraryLoader.load(#{library.inspect}, #{symbol.inspect}, target)
         p target.new.answer
       RUBY
       assert_equal ":answer\n42\n", run_ok(cache, '-e', loader)

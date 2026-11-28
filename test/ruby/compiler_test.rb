@@ -362,12 +362,7 @@ class CompilerTest < Minitest::Test
 
   def shared_library_loader
     <<~RUBY
-      require 'natalie/inline'
-      require #{File.join(ROOT, 'test/support/llvm/shared_library.cpp').inspect}
-      __ld_flags__ '-ldl'
-      class SharedLibraryLoader
-        __bind_static_method__ :load, :LlvmSharedLibrary_load, 3
-      end
+      require #{File.join(ROOT, 'test/support/library_loader.rb').inspect}
     RUBY
   end
 

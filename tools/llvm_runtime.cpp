@@ -820,6 +820,12 @@ extern "C" uint64_t nat_llvm_run_library_initializer(Env *env, uint64_t self, Ll
     return entry(&file_env, self);
 }
 
+// Calls a library's `nat_init_<name>`, returning a Ruby exception it raises
+// as a status instead of unwinding into the caller.
+extern "C" Rust::Status nat_llvm_call_library_initializer(LlvmProgramEntry initializer, Env *env, uint64_t self, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
+    return Rust::capture([&] { return initializer(env, self); }, native_exception, payload);
+}
+
 // Runs one REPL input: 0 with its value written to `result_memory`, or 1
 // after reporting an uncaught exception.
 extern "C" int nat_llvm_repl_eval(Env *env, Value *result_memory, LlvmProgramEntry entry) {

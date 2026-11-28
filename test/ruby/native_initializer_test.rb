@@ -18,15 +18,10 @@ class NativeInitializerTest < Minitest::Test
       symbol = symbols.lines.map { |line| line.split.last }.find { |name| name&.include?(initializer) }
       refute_nil symbol, symbols
       symbol = symbol.delete_prefix('_') if RUBY_PLATFORM.include?('darwin')
-      fixture = File.expand_path('../support/llvm/shared_library.cpp', __dir__)
+      loader = File.expand_path('../support/library_loader.rb', __dir__)
       code = <<~RUBY
-        require 'natalie/inline'
-        require #{fixture.inspect}
-        __ld_flags__ '-ldl'
-        class InitializerLoader
-          __bind_static_method__ :load, :LlvmSharedLibrary_load, 3
-        end
-        p InitializerLoader.load(#{library.inspect}, #{symbol.inspect}, Module.new)
+        require #{loader.inspect}
+        p SharedLibraryLoader.load(#{library.inspect}, #{symbol.inspect}, Module.new)
         p $initializer_ensure
         p :after_initializer
       RUBY
