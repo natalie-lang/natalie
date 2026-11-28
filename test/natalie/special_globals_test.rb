@@ -44,6 +44,10 @@ describe 'special globals' do
       `#{NAT_BINARY} -c test/tmp/dollar_zero test/support/dollar_zero.rb`
       `test/tmp/dollar_zero`.strip.should == '"test/support/dollar_zero.rb"'
     end
+
+    it 'is aliased as $PROGRAM_NAME' do
+      $PROGRAM_NAME.should equal($0)
+    end
   end
 
   describe '$exe' do

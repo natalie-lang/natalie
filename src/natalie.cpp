@@ -314,6 +314,7 @@ Env *build_top_env() {
     env->global_set("$:"_s, ArrayObject::create(), true);
     env->global_alias("$-I"_s, "$:"_s);
     env->global_alias("$LOAD_PATH"_s, "$:"_s);
+    env->global_alias("$PROGRAM_NAME"_s, "$0"_s);
 
     env->global_set("$\""_s, ArrayObject::create(), true);
     env->global_alias("$LOADED_FEATURES"_s, "$\""_s);
