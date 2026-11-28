@@ -19,7 +19,6 @@ public:
 
     ModuleObject *wrapped_module() const;
 
-    const Rust::MethodTable *methods_table() const;
     Rust::Constants *&constants_table();
     const Rust::Constants *constants_table() const;
     Rust::ClassVariables *&class_vars_table();

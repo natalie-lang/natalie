@@ -48,7 +48,6 @@ public:
         Invalid,
     };
 
-    static StringObject *create(ClassObject *klass);
     static StringObject *create();
     static StringObject *create(NonNullPtr<EncodingObject> encoding);
     static StringObject *create(const char *str);
@@ -107,10 +106,7 @@ public:
     EncodingObject *encoding() const { return data()->encoding.ptr(); }
     void set_encoding(EncodingObject *encoding) { data()->encoding = encoding; }
 
-    void prepend_char(Env *, char);
-
     void append_char(char);
-    void append(signed char);
     void append(unsigned char);
     void append(const char *);
     void append(const char *, size_t);
@@ -135,15 +131,10 @@ public:
         data()->string.append(formatted);
     }
 
-    std::pair<bool, StringView> prev_char_result(size_t *) const;
-    StringView prev_char(size_t *) const;
-    StringView prev_char(Env *, size_t *) const;
     std::pair<bool, StringView> next_char_result(size_t *) const;
     StringView next_char(size_t *) const;
-    StringView next_char(Env *, size_t *) const;
 
     SymbolObject *to_symbol(Env *) const;
-    Value to_sym(Env *) const;
 
     StringObject &operator=(StringObject other) {
         this->data()->string.set_str(other.c_str(), other.length());
@@ -193,14 +184,10 @@ public:
         data()->string.truncate(length);
     }
 
-    bool eql(Value) const;
-
-    bool is_char_boundary(size_t) const;
     bool is_empty() const { return data()->string.is_empty(); }
 
     StringObject *downcase(Env *, Optional<Value> = {}, Optional<Value> = {});
     Value encode(Env *, Optional<Value> = {});
-    static Value try_convert(Env *, Value);
     StringObject *upcase(Env *, Optional<Value> = {}, Optional<Value> = {});
     Value downcase_in_place(Env *, Optional<Value> = {}, Optional<Value> = {});
     Value delete_prefix(Env *, Value);

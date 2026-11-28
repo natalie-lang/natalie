@@ -370,16 +370,4 @@ NO_SANITIZE_ADDRESS void Heap::scan_memory(Cell::Visitor &visitor, void *start, 
     }
 }
 
-NO_SANITIZE_ADDRESS void Heap::scan_memory(Cell::Visitor &visitor, void *start, void *end, std::function<void(Cell *)> fn) {
-    for (auto ptr = static_cast<const std::byte *>(start); ptr < end; ptr += sizeof(uintptr_t)) {
-        auto word = *reinterpret_cast<const uintptr_t *>(ptr); // NOLINT
-        if (!word)
-            continue;
-        fn(reinterpret_cast<Cell *>(word)); // ASan checks the fake stack before filtering.
-        Cell *root;
-        if (nat_rust_find_roots(m_storage, &word, 1, &root))
-            visitor.visit(root);
-    }
-}
-
 }

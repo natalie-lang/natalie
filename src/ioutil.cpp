@@ -33,14 +33,6 @@ namespace ioutil {
 
     extern "C" Rust::Status nat_rust_parse_open_options(Env *, uint64_t, uint64_t, OpenOptions *, std::exception_ptr *, uint64_t *) noexcept;
 
-    flags_struct::flags_struct(Env *env, Value flags_obj, HashObject *kwargs) {
-        std::exception_ptr native_exception;
-        uint64_t payload = 0;
-        auto kwargs_value = kwargs ? Value(kwargs) : Value::nil();
-        auto status = nat_rust_parse_open_options(env, nat_llvm_pack(flags_obj), nat_llvm_pack(kwargs_value), &m_options, &native_exception, &payload);
-        Rust::unwrap(status, payload, native_exception);
-    }
-
     mode_t perm_to_mode(Env *env, Value perm) {
         if (!perm.is_nil())
             return IntegerMethods::convert_to_int(env, perm);

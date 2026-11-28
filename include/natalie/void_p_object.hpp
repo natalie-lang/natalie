@@ -16,8 +16,6 @@ using VoidPCleanup = void (*)(void *);
 using VoidPVisit = void (*)(Value object, Cell::Visitor &);
 
 Value void_p_create(void *pointer, VoidPCleanup cleanup = nullptr);
-void *void_p_pointer(Value object);
-void void_p_set_pointer(Value object, void *pointer);
 void void_p_set_visit(Value object, VoidPVisit visit);
 
 }

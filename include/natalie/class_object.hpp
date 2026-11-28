@@ -29,11 +29,9 @@ extern "C" Rust::Status nat_rust_finish_subclass(ClassObject *, ClassObject *, C
 
 class ClassObject : public ModuleObject {
 public:
-    static ClassObject *create();
     static ClassObject *create(ClassObject *klass);
     static ClassObject *create(const ClassObject &other);
 
-    ClassObject *superclass(Env *);
     Rust::Status superclass_checked(Env *, std::exception_ptr *, uint64_t *) noexcept;
 
     ClassObject *subclass(Env *env, const char *name) {
@@ -69,8 +67,6 @@ public:
     // matching Ruby's lexical-scope semantics for class variables.
     Object *attached_object() const { return class_data().attached_object; }
     void set_attached_object(Object *obj) { class_data().attached_object = obj; }
-
-    String backtrace_name() const;
 
     TM::String dbg_inspect(int indent = 0) const {
         return TM::String::format("<ClassObject {h} name=\"{}\">", this, name().value_or("none"));

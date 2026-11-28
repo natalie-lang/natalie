@@ -24,7 +24,6 @@ extern "C" ArrayStorage *nat_rust_array_storage_of(const void *) noexcept;
 class ArrayObject : public Object {
 public:
     static ArrayObject *create();
-    static ArrayObject *create(ClassObject *klass);
     static ArrayObject *create(size_t initial_capacity);
     static ArrayObject *create(std::initializer_list<Value> list);
     static ArrayObject *create(const ArrayObject &other);

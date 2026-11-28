@@ -80,10 +80,6 @@ void ArrayStorage::insert(size_t index, Value value) {
     nat_rust_array_storage_insert(this, index, nat_llvm_pack(value));
 }
 
-void ArrayStorage::erase_range(size_t start, size_t end) {
-    nat_rust_array_storage_erase(this, start, end);
-}
-
 void ArrayStorage::concat_slice(const ArrayStorage &other, size_t start, size_t count) {
     nat_rust_array_storage_append(this, &other, start, count);
 }
@@ -96,13 +92,6 @@ Value ArrayObject::copy_portion(uint64_t count, ArrayPortion portion) {
 }
 
 extern "C" Rust::Status nat_rust_array_slice(Env *, uint64_t, uint64_t, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
-
-Value ArrayObject::ref(Env *env, Value index, Optional<Value> length) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_array_slice(env, nat_llvm_pack(this), nat_llvm_pack(index), nat_llvm_pack(length.value_or(Value::nil())), length.has_value(), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
 
 enum class ArrayAssignmentResult : uint8_t {
     Ok = 0,

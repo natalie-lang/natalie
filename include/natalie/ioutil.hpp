@@ -24,7 +24,6 @@ namespace ioutil {
     // The options for opening a stream, parsed in Rust from a mode argument
     // and the open keywords.
     struct flags_struct {
-        flags_struct(Env *env, Value flags_obj, HashObject *kwargs);
 
         bool has_mode() const { return m_options.has_mode; }
         int flags() const { return m_options.flags; }

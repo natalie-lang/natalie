@@ -29,35 +29,10 @@ Block *Block::allocate(Value self, MethodFnPtr fn, int arity, bool has_return, B
     return block;
 }
 
-void Block::capture_env(Env &env) {
-    auto *captured = Env::create(env);
-    env.share_match_scope(captured);
-    nat_rust_set_block_env(data()->references, captured);
-}
-
 void Block::adopt_env(Env *env) {
     nat_rust_set_block_env(data()->references, env);
 }
 
-void Block::set_self(Value self) {
-    nat_rust_set_block_receiver(data()->references, nat_llvm_pack(self));
-}
-
-Value Block::run(Env *env, Args &&args, Block *block) {
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = run_checked(env, std::move(args), block, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Rust::Status Block::run_checked(Env *env, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) {
-    return run_checked(env, std::move(args), block, native_exception, payload, {});
-}
-
 extern "C" Rust::Status nat_rust_run_block_checked(Block *, Env *, Args *, Block *, uint64_t receiver, bool has_receiver, std::exception_ptr *, uint64_t *) noexcept;
-
-Rust::Status Block::run_checked(Env *env, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload, Optional<Value> receiver) {
-    return nat_rust_run_block_checked(this, env, &args, block, nat_llvm_pack(receiver.value_or(Value::nil())), receiver.has_value(), native_exception, payload);
-}
 
 }

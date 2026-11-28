@@ -41,13 +41,6 @@ bool Integer::is_negative() const {
     return to_nat_int_t() < 0;
 }
 
-double Integer::to_double() const {
-    if (is_bignum())
-        return bigint_pointer()->to_double();
-    else
-        return static_cast<double>(to_nat_int_t());
-}
-
 TM::String Integer::to_string() const {
     if (is_bignum()) {
         return to_bigint().to_string();

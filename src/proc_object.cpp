@@ -18,22 +18,6 @@ Value proc_new(Block *block, nat_int_t break_point) {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-Block *proc_block(Value proc) {
-    assert(proc.is_proc());
-    return nat_rust_proc_block(nat_llvm_pack(proc));
-}
-
-Rust::Status proc_call_checked(Env *env, Value proc, Args &&args, Block *block, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return nat_rust_call_proc_object(env, nat_llvm_pack(proc), &args, block, native_exception, payload);
-}
-
-Value proc_call(Env *env, Value proc, Args &&args, Block *block) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = proc_call_checked(env, proc, std::move(args), block, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 // Proc#ruby2_keywords: wraps the block so a trailing keyword hash is passed
 // on flagged as ruby2_keywords.
 }

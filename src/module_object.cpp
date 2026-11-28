@@ -137,13 +137,6 @@ Rust::Status ModuleObject::const_get_path(Env *env, Value name, Optional<Value> 
     return query_constant_path(env, this, name, inherited, false, native_exception, payload);
 }
 
-Value ModuleObject::const_get(Env *env, Value name, Optional<Value> inherited) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = const_get_path(env, name, inherited, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 Value ModuleObject::const_fetch(SymbolObject *name) const {
     auto constant = const_get(name);
     if (!constant) {
@@ -227,10 +220,6 @@ Value ModuleObject::const_set(SymbolObject *name, Block *autoload_block, StringO
 }
 
 extern "C" Rust::Status nat_rust_make_method_alias(Env *, uint64_t owner, SymbolObject *, SymbolObject *, std::exception_ptr *, uint64_t *) noexcept;
-
-void ModuleObject::method_alias(Env *env, SymbolObject *new_name, SymbolObject *old_name) {
-    Object::method_alias(env, this, new_name, old_name);
-}
 
 extern "C" Rust::ModuleEvalDefaults *nat_rust_module_eval_defaults(Rust::ModuleEvalScope *, ModuleObject *) noexcept;
 
@@ -349,13 +338,6 @@ SymbolObject *ModuleObject::undefine_method(Env *env, SymbolObject *name) {
     return name;
 }
 
-void ModuleObject::define_method(Env *env, SymbolObject *name, Method *method, MethodVisibility visibility) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    GlobalEnv::the()->increment_method_cache_version();
-    nat_rust_method_table_set(&module_data()->methods, name, method, static_cast<uint32_t>(visibility));
-}
-
 // Keep this layout in sync with TableMethod in src/method.rs.
 struct TableMethod {
     Method *method;
@@ -440,10 +422,6 @@ String ModuleObject::inspect_module() const {
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_string()->string();
 }
 
-const Rust::MethodTable *ModuleObject::methods_table() const {
-    return is_iclass() ? static_cast<const IClassObject *>(this)->IClassObject::methods_table() : module_data()->methods;
-}
-
 Rust::Constants *&ModuleObject::constants_table() {
     return is_iclass() ? static_cast<IClassObject *>(this)->IClassObject::constants_table() : module_data()->constants;
 }
@@ -466,21 +444,6 @@ ModuleObject *ModuleObject::defined_class() {
 
 bool ModuleObject::is_iclass() const {
     return type() == Type::Class && static_cast<const ClassObject *>(this)->is_iclass_node();
-}
-
-ClassObject *ModuleObject::superclass(Env *env) {
-    if (type() == Type::Class)
-        return static_cast<ClassObject *>(this)->ClassObject::superclass(env);
-    return chain_super();
-}
-
-String ModuleObject::backtrace_name() const {
-    if (type() == Type::Class)
-        return static_cast<const ClassObject *>(this)->ClassObject::backtrace_name();
-    auto local_name = name();
-    if (!local_name)
-        return inspect_module();
-    return String::format("<module:{}>", local_name.value());
 }
 
 extern "C" Rust::Status nat_rust_run_attribute(Env *, uint64_t, SymbolObject *, const Args *, bool, std::exception_ptr *, uint64_t *) noexcept;
@@ -546,21 +509,6 @@ extern "C" Rust::Status nat_rust_method_args_array(const Args *args, std::except
     return Rust::capture([&] { return nat_llvm_pack(args->to_array()); }, native_exception, payload);
 }
 
-Value ModuleObject::change_method_visibility(Env *env, Args &args, MethodVisibility visibility, bool class_method) {
-    std::exception_ptr native_exception;
-    uint64_t payload = NIL_VALUE;
-    auto status = nat_rust_module_set_method_visibility(env, nat_llvm_pack(this), &args, args.size(), static_cast<uint32_t>(visibility), class_method, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value ModuleObject::private_method(Env *env, Args &&args) {
-    return change_method_visibility(env, args, MethodVisibility::Private, false);
-}
-
-Value ModuleObject::protected_method(Env *env, Args &&args) {
-    return change_method_visibility(env, args, MethodVisibility::Protected, false);
-}
-
 void ModuleObject::set_method_visibility(Env *env, SymbolObject *name, MethodVisibility visibility) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
@@ -573,13 +521,6 @@ void ModuleObject::set_method_visibility(Env *env, SymbolObject *name, MethodVis
 extern "C" Rust::Status nat_rust_apply_resolved_module_function(Env *, uint64_t, SymbolObject *, Method *, bool copy, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_module_function(Env *, uint64_t, const Args *, size_t, std::exception_ptr *, uint64_t *) noexcept;
-
-Value ModuleObject::module_function(Env *env, Args &&args) {
-    std::exception_ptr native_exception;
-    uint64_t payload = NIL_VALUE;
-    auto status = nat_rust_module_function(env, nat_llvm_pack(this), &args, args.size(), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
 
 // Keep these tags in sync with ConstantMutation in constant.rs.
 enum class ConstantMutation : uint32_t {

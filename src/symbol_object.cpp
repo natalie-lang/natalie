@@ -36,13 +36,6 @@ extern "C" Rust::Status nat_rust_symbol_name(const SymbolObject *, StringObject 
 extern "C" uint64_t nat_rust_compare_symbols(const SymbolObject *, uint64_t) noexcept;
 extern "C" bool nat_rust_symbol_is_empty(const SymbolObject *) noexcept;
 
-StringObject *SymbolObject::to_s(Env *) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_symbol_to_s(this, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_string();
-}
-
 String SymbolObject::dbg_inspect(int indent) const {
     return String::format("<SymbolObject {h} name=\"{}\">", this, string());
 }

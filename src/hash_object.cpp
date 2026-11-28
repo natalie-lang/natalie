@@ -76,35 +76,12 @@ bool HashObject::is_large() {
     return nat_rust_hash_table_capacity(data()->table) >= 100;
 }
 
-Value HashObject::ruby2_keywords_hash(Env *env, Value hash) {
-    auto result = hash.as_hash_or_raise(env)->duplicate(env).as_hash();
-    result->data()->is_ruby2_keywords_hash = true;
-    return result;
-}
-
 bool HashObject::is_comparing_by_identity() const {
     return nat_rust_hash_table_compares_by_identity(data()->table);
 }
 
 void HashObject::set_comparing_by_identity(bool enabled) {
     nat_rust_hash_table_set_identity(data()->table, enabled);
-}
-
-Optional<Value> HashObject::key_lookup(Env *env, Value key, bool remove) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    auto handle = HashTableHandle::from(this);
-    bool found;
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_hash_table_lookup(env, &handle, nat_llvm_pack(key), remove, &found, &native_exception, &payload);
-    auto value = nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-    if (found)
-        return value;
-    return {};
-}
-
-Optional<Value> HashObject::get(Env *env, Value key) {
-    return key_lookup(env, key, false);
 }
 
 extern "C" void nat_rust_hash_set_default(void *, uint64_t) noexcept;
@@ -151,30 +128,6 @@ HashObject *HashObject::create(Env *env, const HashObject &other) {
     return hash;
 }
 
-bool HashObject::store_entry(Env *env, Value key, Value value, bool only_if_absent) {
-    NAT_GC_GUARD_VALUE(key);
-    NAT_GC_GUARD_VALUE(value);
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    assert_not_frozen(env);
-    if (!only_if_absent && !is_comparing_by_identity() && key.is_string() && !key->is_frozen())
-        key = key.as_string()->duplicate(env);
-
-    auto handle = HashTableHandle::from(this);
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_hash_table_put(env, &handle, nat_llvm_pack(key), nat_llvm_pack(value), only_if_absent, &native_exception, &payload);
-    return Rust::unwrap(status, payload, native_exception) != 0;
-}
-
-void HashObject::put(Env *env, Value key, Value value) {
-    store_entry(env, key, value, false);
-}
-
-Optional<Value> HashObject::remove(Env *env, Value key) {
-    return key_lookup(env, key, true);
-}
-
 extern "C" HashKey *nat_rust_hash_next_key(HashKey *head, HashKey *node, size_t data_offset) noexcept;
 
 HashObject::iterator HashObject::iterator::operator++() {
@@ -192,10 +145,6 @@ static void construct_hash_entries(Env *env, HashObject *hash, const void *value
     uint64_t payload;
     auto status = nat_rust_hash_construct_words(env, hash, values, count, &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
-}
-
-HashObject *HashObject::create(Env *env, std::initializer_list<Value> items) {
-    return create(env, items.size(), items.begin());
 }
 
 HashObject *HashObject::create(Env *env, size_t count, const Value *items) {
@@ -227,13 +176,6 @@ String HashObject::dbg_inspect(int indent) const {
 
 extern "C" Rust::Status nat_rust_hash_ref(Env *, HashObject *, uint64_t key, std::exception_ptr *, uint64_t *) noexcept;
 
-Value HashObject::ref(Env *env, Value key) {
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_hash_ref(env, this, nat_llvm_pack(key), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 extern "C" Rust::Status nat_rust_hash_rebuild(Env *, const HashIterationHandle *, const HashTableHandle *, const HashTableHandle *, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_hash_compare_equal(Env *, const HashIterationHandle *, HashObject *, const RecursionFrame **, bool strict, std::exception_ptr *, uint64_t *) noexcept;
@@ -253,27 +195,9 @@ extern "C" Rust::Status nat_rust_hash_fetch_values(Env *, Block *, std::exceptio
 
 extern "C" Rust::Status nat_rust_hash_collect_entries(Env *, const HashIterationHandle *, ArrayObject *, bool keys, std::exception_ptr *, uint64_t *) noexcept;
 
-Value HashObject::collect_entries(Env *env, bool keys) {
-    auto *result = ArrayObject::create(size());
-    auto handle = HashIterationHandle::from(this);
-    std::exception_ptr native_exception;
-    uint64_t payload;
-    auto status = nat_rust_hash_collect_entries(env, &handle, result, keys, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    return result;
-}
-
 extern "C" Rust::Status nat_rust_hash_to_h(Env *, Block *, HashObject *, std::exception_ptr *, uint64_t *) noexcept;
 
-Value HashObject::values(Env *env) {
-    return collect_entries(env, false);
-}
-
 extern "C" Rust::Status nat_rust_hash_digest(Env *, const HashIterationHandle *, const RecursionFrame **, std::exception_ptr *, uint64_t *) noexcept;
-
-bool HashObject::has_key(Env *env, Value key) {
-    return get(env, key).has_value();
-}
 
 extern "C" Rust::Status nat_rust_hash_has_value(Env *, const HashIterationHandle *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 

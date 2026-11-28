@@ -41,7 +41,6 @@ public:
     void push(Value value) { insert(m_size, value); }
     void remove(size_t index) {
         assert(index < m_size);
-        erase_range(index, index + 1);
     }
     void erase_range(size_t start, size_t end);
     void concat(const ArrayStorage &other) { concat_slice(other, 0, other.size()); }

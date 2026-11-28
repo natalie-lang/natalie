@@ -21,10 +21,6 @@ ModuleObject *IClassObject::wrapped_module() const {
     return nat_rust_iclass_wrapped(iclass_data());
 }
 
-const Rust::MethodTable *IClassObject::methods_table() const {
-    return wrapped_module()->methods_table();
-}
-
 Rust::Constants *&IClassObject::constants_table() {
     return wrapped_module()->constants_table();
 }

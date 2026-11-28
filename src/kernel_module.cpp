@@ -95,13 +95,6 @@ using Rust::IvarOperation;
 
 extern "C" Rust::Status nat_rust_reflect_ivar(Env *, uint64_t receiver, uint64_t name, uint64_t value, IvarOperation, std::exception_ptr *, uint64_t *) noexcept;
 
-bool KernelModule::is_a(Env *env, Value self, Value module) {
-    if (!module.is_module())
-        env->raise("TypeError", "class or module required");
-
-    return self.is_a(env, module.as_module());
-}
-
 extern "C" Rust::Status nat_rust_kernel_loop(Env *, uint64_t receiver, Block *, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" Rust::Status nat_rust_kernel_tap(Env *, uint64_t receiver, Block *, std::exception_ptr *, uint64_t *) noexcept;
 

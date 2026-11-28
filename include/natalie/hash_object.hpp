@@ -51,21 +51,14 @@ class HashObject : public Object {
 public:
     static HashObject *create();
     static HashObject *create(ClassObject *klass);
-    static HashObject *create(Env *env, std::initializer_list<Value> items);
     static HashObject *create(Env *env, size_t argc, const Value *items);
     static HashObject *create(Env *env, const HashObject &other);
-
-    static Value ruby2_keywords_hash(Env *, Value);
 
     size_t size() const;
 
     bool is_empty() { return size() == 0; }
 
-    Optional<Value> get(Env *, Value);
-
-    void put(Env *, Value, Value);
     // Internal insertion that preserves the first value and keeps keys as given.
-    Optional<Value> remove(Env *, Value);
 
     class iterator {
     public:
@@ -110,9 +103,6 @@ public:
 
     bool is_comparing_by_identity() const;
     Value fetch(Env *, Value, Optional<Value> = {}, Block * = nullptr);
-    bool has_key(Env *, Value);
-    Value ref(Env *, Value);
-    Value values(Env *);
 
     Value to_hash() { return this; }
 
@@ -127,10 +117,7 @@ private:
 
     void copy_entries(Env *, const HashObject &, bool omit_nil = false);
 
-    Optional<Value> key_lookup(Env *, Value, bool remove);
-    bool store_entry(Env *, Value, Value, bool only_if_absent);
     friend struct HashTableHandle;
-    Value collect_entries(Env *, bool keys);
     void set_comparing_by_identity(bool);
     friend struct HashIterationHandle;
 };

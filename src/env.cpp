@@ -52,32 +52,12 @@ thread_local ExceptionObject *tl_current_exception = nullptr;
 
 extern "C" LocalVariables *nat_rust_allocate_local_variables(size_t) noexcept;
 
-void Env::build_vars(size_t size) {
-    m_references.vars = nat_rust_allocate_local_variables(size);
-}
-
-bool Env::global_defined(SymbolObject *name) {
-    return GlobalEnv::the()->global_defined(this, name);
-}
-
-Value Env::global_get(SymbolObject *name) {
-    return GlobalEnv::the()->global_get(this, name);
-}
-
-Value Env::global_set(SymbolObject *name, Object *obj, bool readonly) {
-    return GlobalEnv::the()->global_set(this, name, obj ? Value(obj) : Optional<Value>(), readonly);
-}
-
 Value Env::global_set(SymbolObject *name, Optional<Value> val, bool readonly) {
 #ifdef NAT_GC_GUARD
     if (val)
         NAT_GC_GUARD_VALUE(val.value());
 #endif
     return GlobalEnv::the()->global_set(this, name, val, readonly);
-}
-
-Value Env::global_alias(SymbolObject *new_name, SymbolObject *old_name) {
-    return GlobalEnv::the()->global_alias(this, new_name, old_name);
 }
 
 void Env::raise(ClassObject *klass, StringObject *message) {
@@ -186,13 +166,6 @@ void Env::raise_type_error(const Value obj, const char *expected) {
 
 extern "C" Rust::Status nat_rust_env_warn_message(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
-void Env::warn(String message) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_env_warn_message(this, nat_llvm_pack(StringObject::create(std::move(message))), &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-}
-
 void Env::ensure_no_extra_keywords(HashObject *kwargs) {
     if (!kwargs || kwargs->is_empty())
         return;
@@ -206,11 +179,6 @@ void Env::ensure_no_extra_keywords(HashObject *kwargs) {
         message.append(it->key().inspected(this));
     }
     raise("ArgumentError", std::move(message));
-}
-
-void Env::share_match_scope(Env *captured) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    nat_rust_share_match_scope(captured, this);
 }
 
 Value Env::var_get(const char *name, size_t index) {

@@ -53,7 +53,6 @@ public:
 
     // Plain objects are allocated by src/object.rs; only the C++ subclasses
     // that still have fields (Thread and Fiber) use the constructors.
-    static Object *create();
     static Object *create(ClassObject *klass);
     static Object *create(Type type);
     static Object *create(Type type, ClassObject *klass);
@@ -86,7 +85,6 @@ public:
     static Optional<Value> const_find(Env *, Value, SymbolObject *, ConstLookupSearchMode = ConstLookupSearchMode::Strict, ConstLookupFailureMode = ConstLookupFailureMode::ConstMissing);
     static Rust::Status const_find_with_autoload_checked(Env *, Value, Value, SymbolObject *, ConstLookupSearchMode, ConstLookupFailureMode, Optional<Value> *, std::exception_ptr *, uint64_t *) noexcept;
 
-    static Value const_fetch(Value, SymbolObject *);
     static Value const_set(Env *, Value, SymbolObject *, Value);
     static Value const_set_not_strict(Env *, SymbolObject *, Value);
     static Value const_set(Env *, Value, SymbolObject *, MethodFnPtr, StringObject *);
@@ -94,23 +92,16 @@ public:
 
     static Rust::Status define_type_checked(Env *, Value, Value, SymbolObject *, ConstLookupSearchMode, Value, bool is_module, bool explicit_superclass, std::exception_ptr *, uint64_t *) noexcept;
 
-    static bool ivar_defined(Env *, Value, SymbolObject *);
-    static Value ivar_get(Env *, Value, SymbolObject *);
-    static Value ivar_set(Env *, Value, SymbolObject *, Value);
-
     bool ivar_defined(Env *, SymbolObject *);
     Value ivar_get(Env *, SymbolObject *);
     Value ivar_set(Env *, SymbolObject *, Value);
 
     Value cvar_get(Env *, SymbolObject *);
     Value cvar_get_or_raise(Env *, SymbolObject *);
-    Optional<Value> cvar_get_maybe(Env *, SymbolObject *);
-    Value cvar_set(Env *, SymbolObject *, Value);
 
     static SymbolObject *define_method(Env *, Value, SymbolObject *, MethodFnPtr, int, int = 0, const ParamDescriptor * = nullptr);
     static SymbolObject *define_method(Env *, Value, SymbolObject *, Block *);
     static Rust::Status define_block_method_checked(Env *, Value, SymbolObject *, Block *, std::exception_ptr *, uint64_t *) noexcept;
-    static SymbolObject *undefine_method(Env *, Value, SymbolObject *);
 
     static SymbolObject *define_singleton_method(Env *, Value, SymbolObject *, MethodFnPtr, int, int = 0);
     static SymbolObject *define_singleton_method(Env *, Value, SymbolObject *, Block *);
@@ -153,13 +144,9 @@ public:
 
     bool is_main_object() const { return this == GlobalEnv::the()->main_obj(); }
 
-    void freeze();
     bool is_frozen() const { return type() == Type::Float || m_data.frozen; }
 
     static Optional<Value> instance_eval_original_self();
-
-    void assert_not_frozen(Env *);
-    void assert_not_frozen(Env *, Value);
 
     String inspected(Env *env) { return Value(this).inspected(env); }
 

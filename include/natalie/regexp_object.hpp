@@ -35,6 +35,5 @@ enum RegexOpts {
 // Regexps are laid out by src/regexp_object.rs. These wrap its entry points.
 
 Value regexp_new(Env *, const StringObject *pattern, int options = 0, EncodingObject *encoding = nullptr);
-EncodingObject *regexp_encoding(Value regexp);
 
 }

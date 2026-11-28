@@ -67,10 +67,6 @@ Object::~Object() {
 extern "C" Rust::Status nat_rust_allocate_zeroed_object(uint64_t, int, size_t, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" void nat_rust_copy_object_header(void *, const void *) noexcept;
 
-Object *Object::create() {
-    return create(Type::Object, GlobalEnv::the()->Object());
-}
-
 Object *Object::create(ClassObject *klass) {
     return create(Type::Object, klass);
 }
@@ -262,13 +258,6 @@ Rust::Status Object::const_find_with_autoload_checked(Env *env, Value ns, Value 
     return read_compiled_constant(env, ns, self, name, search_mode, failure_mode, true, result, native_exception, payload);
 }
 
-Value Object::const_fetch(Value ns, SymbolObject *name) {
-    if (ns.is_module())
-        return ns.as_module()->const_fetch(name);
-
-    return ns.klass()->const_fetch(name);
-}
-
 Value Object::const_set(Env *env, Value ns, SymbolObject *name, Value val) {
     if (ns.is_module())
         return ns.as_module()->const_set(name, val);
@@ -323,23 +312,6 @@ extern "C" Rust::Status nat_rust_create_type_definition(Env *env, uint64_t ns, S
 
 extern "C" Rust::Status nat_rust_define_type(Env *, uint64_t ns, uint64_t self, SymbolObject *, Object::ConstLookupSearchMode, uint64_t superclass, bool is_module, bool explicit_superclass, std::exception_ptr *, uint64_t *) noexcept;
 
-bool Object::ivar_defined(Env *env, Value self, SymbolObject *name) {
-    if (!self.has_instance_variables())
-        return false;
-    return self->ivar_defined(env, name);
-}
-
-Value Object::ivar_get(Env *env, Value self, SymbolObject *name) {
-    if (!self.has_instance_variables())
-        return Value::nil();
-    return self->ivar_get(env, name);
-}
-
-Value Object::ivar_set(Env *env, Value self, SymbolObject *name, Value val) {
-    self.assert_not_frozen(env);
-    return self->ivar_set(env, name, val);
-}
-
 static Value access_object_ivar(Env *env, Object *receiver, SymbolObject *name, Value value, Rust::IvarOperation operation) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
@@ -357,18 +329,6 @@ Value Object::ivar_get(Env *env, SymbolObject *name) {
 
 Value Object::ivar_set(Env *env, SymbolObject *name, Value value) {
     return access_object_ivar(env, this, name, value, Rust::IvarOperation::Set);
-}
-
-Optional<Value> Object::cvar_get_maybe(Env *env, SymbolObject *name) {
-    if (Value(this).is_module())
-        return static_cast<ModuleObject *>(this)->ModuleObject::cvar_get_maybe(env, name);
-    return klass()->cvar_get_maybe(env, name);
-}
-
-Value Object::cvar_set(Env *env, SymbolObject *name, Value val) {
-    if (Value(this).is_module())
-        return static_cast<ModuleObject *>(this)->ModuleObject::cvar_set(env, name, val);
-    return klass()->cvar_set(env, name, val);
 }
 
 extern "C" Rust::Status nat_rust_method_alias(Env *, uint64_t receiver, uint64_t main_class, bool supported, bool module_body, SymbolObject *, SymbolObject *, std::exception_ptr *, uint64_t *) noexcept;
@@ -462,14 +422,6 @@ static SymbolObject *install_block_method(Env *env, Value self, SymbolObject *na
 
 SymbolObject *Object::define_method(Env *env, Value self, SymbolObject *name, Block *block) {
     return install_block_method(env, self, name, block, false);
-}
-
-SymbolObject *Object::undefine_method(Env *env, Value self, SymbolObject *name) {
-    if (self.is_module())
-        return self.as_module()->undefine_method(env, name);
-
-    self.klass()->undefine_method(env, name);
-    return name;
 }
 
 void Object::private_method(Env *env, SymbolObject *name) {
@@ -596,10 +548,6 @@ Value Object::duplicate(Env *env) const {
 
 extern "C" Rust::Status nat_rust_object_clone(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
-void Object::freeze() {
-    nat_rust_freeze_object_data(&m_data);
-}
-
 extern "C" uint64_t nat_rust_instance_eval_original_self(const Rust::InstanceEvalScope *) noexcept;
 extern "C" Rust::Status nat_rust_instance_evaluate(Env *, uint64_t receiver, uint64_t original_self, Args *, Block *, std::exception_ptr *, uint64_t *) noexcept;
 
@@ -611,18 +559,7 @@ Optional<Value> Object::instance_eval_original_self() {
     return {};
 }
 
-void Object::assert_not_frozen(Env *env) {
-    Value(this).assert_not_frozen(env);
-}
-
 extern "C" Rust::Status nat_rust_assert_not_frozen_for(Env *, uint64_t, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
-
-void Object::assert_not_frozen(Env *env, Value receiver) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_assert_not_frozen_for(env, nat_llvm_pack(this), nat_llvm_pack(receiver), &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-}
 
 String Object::dbg_inspect(int indent) const {
     auto name = klass()->name();

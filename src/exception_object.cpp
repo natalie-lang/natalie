@@ -18,10 +18,6 @@ extern "C" Rust::Status nat_rust_new_exception(uint64_t, uint64_t, std::exceptio
 extern "C" bool nat_rust_exception_matches_jump(const Rust::ExceptionData *, int64_t) noexcept;
 extern "C" Rust::Status nat_rust_exception_set_backtrace(Env *, ExceptionObject *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
-ExceptionObject *ExceptionObject::create() {
-    return create(GlobalEnv::the()->Object()->const_fetch("Exception"_s).as_class());
-}
-
 ExceptionObject *ExceptionObject::create(ClassObject *klass) {
     return create(klass, Value::nil());
 }

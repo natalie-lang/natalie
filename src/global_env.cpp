@@ -35,27 +35,12 @@ bool GlobalEnv::global_defined(Env *env, SymbolObject *name) {
     return read_global(data()->global_variables, env, name, true).is_truthy();
 }
 
-Value GlobalEnv::global_get(Env *env, SymbolObject *name) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    return read_global(data()->global_variables, env, name, false);
-}
-
 Value GlobalEnv::global_set(Env *env, SymbolObject *name, Optional<Value> value, bool readonly) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     validate_global_name(env, name);
     std::exception_ptr native_exception;
     uint64_t payload = 0;
     auto status = nat_rust_write_global(&data()->global_variables, env, name, nat_llvm_pack(value.value_or(Value::nil())), value.has_value(), readonly, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
-Value GlobalEnv::global_alias(Env *env, SymbolObject *new_name, SymbolObject *old_name) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-    validate_global_name(env, new_name);
-    validate_global_name(env, old_name);
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_alias_global(&data()->global_variables, env, new_name, old_name, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 

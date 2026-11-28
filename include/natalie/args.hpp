@@ -54,7 +54,6 @@ public:
 
     Args &operator=(const Args &other) = delete;
 
-    Value shift(Env *env, bool include_keyword_hash = true);
     Value pop(Env *env, bool include_keyword_hash = true);
 
     Value first() const;
@@ -62,8 +61,6 @@ public:
 
     Value operator[](size_t index) const;
 
-    Value at(size_t index) const;
-    Value at(size_t index, Value default_value) const;
     Optional<Value> maybe_at(size_t index) const;
 
     ArrayObject *to_array(bool include_keyword_hash = true) const;
@@ -114,13 +111,11 @@ public:
     void pop_empty_keyword_hash();
     Value keyword_arg(Env *, SymbolObject *) const;
     bool keyword_arg_present(Env *, SymbolObject *) const;
-    HashObject *keyword_arg_rest(Env *, std::initializer_list<SymbolObject *>) const;
     HashObject *keyword_arg_rest(Env *, const Vector<SymbolObject *> &) const;
 
 private:
     struct BorrowedStackFrame { };
     Args(BorrowedStackFrame, size_t start, size_t size, bool has_keyword_hash);
-    Value take(bool from_front, bool include_keyword_hash);
 
     // Args cannot be heap-allocated, because the GC is not aware of it.
     void *operator new(size_t size) = delete;

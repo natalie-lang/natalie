@@ -19,14 +19,6 @@ Value void_p_create(void *pointer, VoidPCleanup cleanup) {
     return nat_llvm_unpack(object);
 }
 
-void *void_p_pointer(Value object) {
-    return nat_rust_native_data(nat_llvm_pack(object));
-}
-
-void void_p_set_pointer(Value object, void *pointer) {
-    nat_rust_set_native_data(nat_llvm_pack(object), pointer, nullptr);
-}
-
 void void_p_set_visit(Value object, VoidPVisit visit) {
     nat_rust_void_p_set_visit(nat_llvm_pack(object), reinterpret_cast<void *>(visit));
 }

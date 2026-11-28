@@ -55,10 +55,7 @@ public:
     MethodFnPtr fn() { return data()->fn; }
     Block::CheckedFn checked_fn() const { return data()->checked_fn; }
 
-    Value call(Env *env, Value self, Args &&args, Block *block, Rust::CheckedExit *exit = nullptr) const;
-
     String name() const { return data()->name.to_string(); }
-    LexicalScope *lexical_scope() const;
 
     int arity() const { return data()->arity; }
     const ParamDescriptor *parameters() const { return data()->parameters; }

@@ -108,9 +108,7 @@ public:
     void set_main_obj(Natalie::Object *main_obj) { data()->main_obj = main_obj; }
 
     bool global_defined(Env *, SymbolObject *);
-    Value global_get(Env *, SymbolObject *);
     Value global_set(Env *, SymbolObject *, Optional<Value>, bool = false);
-    Value global_alias(Env *, SymbolObject *, SymbolObject *);
     const Rust::GlobalVariables *global_variables_table() const { return data()->global_variables; }
     void global_set_read_hook(Env *, SymbolObject *, bool, Rust::ReadGlobalHook);
     void global_set_write_hook(Env *, SymbolObject *, Rust::WriteGlobalHook);

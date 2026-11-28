@@ -9,10 +9,6 @@ extern "C" ModuleObject *nat_rust_method_owner(const void *) noexcept;
 extern "C" LexicalScope *nat_rust_method_scope(const void *) noexcept;
 extern "C" Method *nat_rust_method_original(const void *) noexcept;
 
-LexicalScope *Method::lexical_scope() const {
-    return nat_rust_method_scope(data()->references);
-}
-
 extern "C" void nat_rust_set_method_alias(void *) noexcept;
 extern "C" bool nat_rust_method_references_alias(const void *) noexcept;
 
@@ -23,13 +19,5 @@ extern "C" Rust::Status nat_rust_call_native_method_fn(MethodFnPtr fn, Env *env,
 }
 
 extern "C" Rust::Status nat_rust_call_method(Env *, const Method *, uint64_t self, Args *, Block *, Rust::CheckedExit *, std::exception_ptr *, uint64_t *) noexcept;
-
-Value Method::call(Env *env, Value self, Args &&args, Block *block, Rust::CheckedExit *exit) const {
-    assert(data()->fn || data()->checked_fn);
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_call_method(env, this, nat_llvm_pack(self), &args, block, exit, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
 
 }

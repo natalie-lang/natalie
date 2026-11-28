@@ -15,9 +15,4 @@ Value regexp_new(Env *env, const StringObject *pattern, int options, EncodingObj
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-EncodingObject *regexp_encoding(Value regexp) {
-    assert(regexp.is_regexp());
-    return nat_rust_regexp_encoding(nat_rust_regexp_state(nat_llvm_pack(regexp)));
-}
-
 }

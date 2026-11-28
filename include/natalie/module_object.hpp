@@ -71,7 +71,6 @@ public:
 
     // An IClassObject forwards these to its wrapped module. For all other
     // modules they return the module's own storage.
-    const Rust::MethodTable *methods_table() const;
     Rust::Constants *&constants_table();
     const Rust::Constants *constants_table() const;
     Rust::ClassVariables *&class_vars_table();
@@ -91,12 +90,9 @@ public:
     Value const_set(SymbolObject *, MethodFnPtr, StringObject *);
     Value const_set(SymbolObject *, Block *, StringObject *);
 
-    void method_alias(Env *, SymbolObject *, SymbolObject *);
-
     Optional<String> name() const;
     void set_name(String name);
 
-    ClassObject *superclass(Env *);
     void set_superclass_DANGEROUSLY(ClassObject *superclass) { set_chain_super(superclass); }
 
     // Raw next-node pointer for walks that need to traverse iclass nodes (find_method,
@@ -126,18 +122,13 @@ public:
     SymbolObject *define_method(Env *, SymbolObject *, Block *);
     SymbolObject *undefine_method(Env *, SymbolObject *);
 
-    void define_method(Env *, SymbolObject *, Method *, MethodVisibility);
     MethodInfo find_method(Env *, SymbolObject *, ModuleObject ** = nullptr, const Method * = nullptr, bool * = nullptr);
     MethodInfo find_method(Env *, SymbolObject *, const Method *);
     void assert_method_defined(Env *, SymbolObject *, MethodInfo);
 
     String inspect_module() const;
-    String backtrace_name() const;
 
-    Value private_method(Env *, Args &&);
-    Value protected_method(Env *, Args &&);
     void set_method_visibility(Env *, SymbolObject *, MethodVisibility);
-    Value module_function(Env *, Args &&);
 
     TM::String dbg_inspect(int indent = 0) const {
         return TM::String::format("<ModuleObject {h} name=\"{}\">", this, name().value_or("none"));
@@ -158,7 +149,6 @@ protected:
     }
 
     Rust::ModuleEvalDefaults &definition_defaults();
-    Value change_method_visibility(Env *, Args &, MethodVisibility, bool class_method);
     friend Rust::Status nat_rust_define_copied_method(Env *, uint64_t, SymbolObject *, Method *, std::exception_ptr *, uint64_t *) noexcept;
     friend Rust::Status nat_rust_mutate_method_under_lock(Env *, uint64_t, SymbolObject *, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
     friend Rust::Status nat_rust_insert_mixin_node(ModuleObject *, ModuleObject *, ModuleObject *, bool, std::exception_ptr *, uint64_t *) noexcept;

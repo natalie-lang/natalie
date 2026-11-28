@@ -47,8 +47,6 @@ public:
     Block &operator=(const Block &) = delete;
 
     Value run(Env *env, Args &&args = {}, Block *block = nullptr);
-    Rust::Status run_checked(Env *, Args &&, Block *, std::exception_ptr *, uint64_t *);
-    Rust::Status run_checked(Env *, Args &&, Block *, std::exception_ptr *, uint64_t *, Optional<Value> receiver);
 
     int arity() const { return data()->arity; }
     const ParamDescriptor *parameters() const { return data()->parameters; }

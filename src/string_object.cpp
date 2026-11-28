@@ -28,10 +28,6 @@ static EncodingObject *utf8() {
     return EncodingObject::get(Encoding::UTF_8);
 }
 
-StringObject *StringObject::create(ClassObject *klass) {
-    return allocate(klass, EncodingObject::get(Encoding::ASCII_8BIT));
-}
-
 StringObject *StringObject::create() {
     return create("");
 }
@@ -122,34 +118,12 @@ constexpr bool is_strippable_whitespace(char c) {
         || c == ' ';
 };
 
-std::pair<bool, StringView> StringObject::prev_char_result(size_t *index) const {
-    return data()->encoding->prev_char(view(), index);
-}
-
-StringView StringObject::prev_char(size_t *index) const {
-    return prev_char_result(index).second;
-}
-
-StringView StringObject::prev_char(Env *env, size_t *index) const {
-    auto pair = prev_char_result(index);
-    if (!pair.first)
-        data()->encoding->raise_encoding_invalid_byte_sequence_error(env, length(), *index);
-    return pair.second;
-}
-
 std::pair<bool, StringView> StringObject::next_char_result(size_t *index) const {
     return data()->encoding->next_char(view(), index);
 }
 
 StringView StringObject::next_char(size_t *index) const {
     return next_char_result(index).second;
-}
-
-StringView StringObject::next_char(Env *env, size_t *index) const {
-    auto pair = next_char_result(index);
-    if (!pair.first)
-        data()->encoding->raise_encoding_invalid_byte_sequence_error(env, length(), *index);
-    return pair.second;
 }
 
 using Rust::StringIteration;
@@ -175,10 +149,6 @@ SymbolObject *StringObject::to_symbol(Env *env) const {
     return SymbolObject::intern(c_str(), length(), data()->encoding.ptr());
 }
 
-Value StringObject::to_sym(Env *env) const {
-    return to_symbol(env);
-}
-
 extern "C" Rust::Status nat_rust_translate_string(Env *, const StringObject *, uint64_t, uint64_t, bool, bool, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_quote_string(Env *, const StringObject *, bool, std::exception_ptr *, uint64_t *) noexcept;
@@ -188,10 +158,6 @@ extern "C" const char *nat_rust_encoding_name_at(size_t, size_t) noexcept;
 // Keep these bits in sync with string_object.rs.
 String StringObject::dbg_inspect(int indent) const {
     return String::format("<StringObject {h} string=\"{}\">", this, string());
-}
-
-bool StringObject::is_char_boundary(size_t byte_offset) const {
-    return data()->encoding->is_char_boundary(view(), byte_offset);
 }
 
 extern "C" Rust::Status nat_rust_has_string_affix(Env *, Env *, const StringObject *, const Args *, size_t, bool, std::exception_ptr *, uint64_t *) noexcept;
@@ -218,10 +184,6 @@ enum class StringComparison : uint8_t {
 
 extern "C" Rust::Status nat_rust_compare_strings(Env *, StringObject *, uint64_t, StringComparison, const RecursionFrame **, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" bool nat_rust_string_eql(const StringObject *, uint64_t) noexcept;
-
-bool StringObject::eql(Value other) const {
-    return nat_rust_string_eql(this, nat_llvm_pack(other));
-}
 
 // Keep these tags in sync with string_object.rs.
 enum class SelectorOperation : uint8_t {
@@ -365,15 +327,7 @@ bool StringObject::valid_encoding() const {
     return nat_rust_string_encoding_validity(this, &data()->validity);
 }
 
-void StringObject::prepend_char(Env *env, char c) {
-    data()->string.prepend_char(c);
-}
-
 void StringObject::append_char(char c) {
-    data()->string.append_char(c);
-}
-
-void StringObject::append(signed char c) {
     data()->string.append_char(c);
 }
 
@@ -498,13 +452,6 @@ static Value delete_string_affix(Env *env, StringObject *string, Value affix, bo
 extern "C" Rust::Status nat_rust_partition_string(Env *, Env *, StringObject *, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
 
 extern "C" Rust::Status nat_rust_sum_string_bytes(Env *, const StringObject *, uint64_t, bool, std::exception_ptr *, uint64_t *) noexcept;
-
-Value StringObject::try_convert(Env *env, Value value) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_string_try_convert(env, nat_llvm_pack(value), &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
 
 Value StringObject::downcase_in_place(Env *env, Optional<Value> first, Optional<Value> second) {
     return convert_string_case(env, this, first, second, StringCase::Lower, true);

@@ -9,13 +9,6 @@ namespace Natalie {
 extern "C" Rust::Status nat_rust_new_float(double, std::exception_ptr *, uint64_t *) noexcept;
 extern "C" double nat_rust_float_value(uint64_t) noexcept;
 
-Value float_new(double number) {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_new_float(number, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-}
-
 double float_value(Value value) {
     assert(value.is_float());
     return nat_rust_float_value(nat_llvm_pack(value));

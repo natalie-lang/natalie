@@ -20,10 +20,6 @@ ClassObject *ClassObject::allocate_class(ClassObject *klass, size_t size) {
     return klass_object;
 }
 
-ClassObject *ClassObject::create() {
-    return create(GlobalEnv::the()->Class());
-}
-
 ClassObject *ClassObject::create(ClassObject *klass) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
     return allocate_class(klass, allocation_size);
@@ -47,14 +43,6 @@ Rust::Status ClassObject::superclass_checked(Env *env, std::exception_ptr *nativ
         return nat_rust_class_superclass(env, &class_data(), chain_super(), native_exception, payload);
     },
         native_exception, payload);
-}
-
-ClassObject *ClassObject::superclass(Env *env) {
-    std::exception_ptr native_exception;
-    uint64_t payload = NIL_VALUE;
-    auto status = superclass_checked(env, &native_exception, &payload);
-    auto parent = nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
-    return parent.is_nil() ? nullptr : parent.as_class();
 }
 
 extern "C" ClassObject *nat_rust_subclass_parent(ClassObject *parent, const Rust::ClassData **data) noexcept {
@@ -103,13 +91,6 @@ void ClassObject::initialize_subclass_without_checks(ClassObject *subclass, Env 
     uint64_t payload = NIL_VALUE;
     auto status = nat_rust_initialize_subclass(subclass, this, name.c_str(), name.size(), object_type.value_or(Type::Object), object_type.has_value(), &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
-}
-
-String ClassObject::backtrace_name() const {
-    auto local_name = name();
-    if (!local_name)
-        return inspect_module();
-    return String::format("<class:{}>", local_name.value());
 }
 
 }

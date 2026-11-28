@@ -31,7 +31,6 @@ extern "C" const Rust::ExceptionData *nat_rust_exception_data(const ExceptionObj
 // fields of its own: its methods read and write the Rust data.
 class ExceptionObject : public Object {
 public:
-    static ExceptionObject *create();
     static ExceptionObject *create(ClassObject *klass);
     static ExceptionObject *create(ClassObject *klass, Value message);
 

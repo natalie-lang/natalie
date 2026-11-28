@@ -73,11 +73,7 @@ public:
 
     ~Env() { }
 
-    bool global_defined(SymbolObject *);
-    Value global_get(SymbolObject *);
-    Value global_set(SymbolObject *, Object *, bool = false);
     Value global_set(SymbolObject *, Optional<Value>, bool = false);
-    Value global_alias(SymbolObject *, SymbolObject *);
 
     void set_code_location_transparent() { m_code_location_transparent = true; }
 
@@ -131,8 +127,6 @@ public:
         raise(class_name, message);
     }
 
-    void warn(String);
-
     template <typename... Args>
     void warn(const char *format, Args... args) {
         auto message = String::format(format, args...);
@@ -153,10 +147,6 @@ public:
 
     void ensure_no_extra_keywords(HashObject *);
     void ensure_no_extra_keywords(Value kwargs) { return ensure_no_extra_keywords(kwargs.as_hash()); }
-
-    void share_match_scope(Env *captured);
-
-    void build_vars(size_t);
 
     Env *outer() { return m_references.outer; }
 

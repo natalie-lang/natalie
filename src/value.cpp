@@ -12,10 +12,6 @@ Value::Value(nat_int_t integer)
 Value::Value(const Integer integer)
     : m_value { integer.m_value } { }
 
-Value Value::integer(TM::String &&str) {
-    return Integer(std::move(str));
-}
-
 #define PROFILED_SEND(kind)                                                                                                                                              \
     static auto is_profiled = nat_rust_profiler_enabled();                                                                                                               \
     int64_t profile_start = is_profiled ? nat_rust_profiler_now() : 0;                                                                                                   \
@@ -69,26 +65,6 @@ ClassObject *Value::klass() const {
     return nat_rust_value_class(nat_llvm_pack(*this));
 }
 
-ClassObject *Value::singleton_class() const {
-    return nat_rust_value_singleton_class(nat_llvm_pack(*this));
-}
-
-ClassObject *Value::singleton_class(Env *env) {
-    return Object::singleton_class(env, *this);
-}
-
-Value Value::public_send(Env *env, SymbolObject *name, Args &&args, Block *block, Value sent_from, Rust::CheckedExit *exit) {
-    PROFILED_SEND(NativeProfilerEventKind::PublicSend);
-
-    return Rust::dispatch_send(env, *this, name, std::move(args), block, MethodVisibility::Public, &sent_from, exit);
-}
-
-Value Value::public_send(Env *env, SymbolObject *name, Args &&args, Block *block, Rust::CheckedExit *exit) {
-    PROFILED_SEND(NativeProfilerEventKind::PublicSend);
-
-    return Rust::dispatch_send(env, *this, name, std::move(args), block, MethodVisibility::Public, nullptr, exit);
-}
-
 Value Value::send(Env *env, SymbolObject *name, Args &&args, Block *block, Rust::CheckedExit *exit) {
     PROFILED_SEND(NativeProfilerEventKind::Send);
 
@@ -120,10 +96,6 @@ bool Value::is_integer() const {
     return is_fixnum() || type() == ObjectType::Integer;
 }
 
-bool Value::has_instance_variables() const {
-    return nat_rust_value_has_instance_variables(m_value);
-}
-
 void Value::assert_type(Env *env, ObjectType expected_type, const char *expected_class_name) const {
     assert(expected_type != ObjectType::Integer);
     assert(expected_type != ObjectType::Nil);
@@ -135,18 +107,7 @@ void Value::assert_type(Env *env, ObjectType expected_type, const char *expected
 
 extern "C" Rust::Status nat_rust_assert_not_frozen(Env *, uint64_t, std::exception_ptr *, uint64_t *) noexcept;
 
-void Value::assert_not_frozen(Env *env) const {
-    std::exception_ptr native_exception;
-    uint64_t payload = 0;
-    auto status = nat_rust_assert_not_frozen(env, nat_llvm_pack(*this), &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-}
-
 extern "C" bool nat_rust_value_is_a(uint64_t, uint64_t) noexcept;
-
-bool Value::is_a(Env *, Value sought) const {
-    return nat_rust_value_is_a(nat_llvm_pack(*this), nat_llvm_pack(sought));
-}
 
 extern "C" Rust::Status nat_rust_value_respond_to(Env *, uint64_t receiver, uint64_t name, uint64_t hook, bool include_all, std::exception_ptr *, uint64_t *) noexcept;
 
@@ -220,12 +181,6 @@ SymbolObject *Value::as_symbol() const {
 ThreadObject *Value::as_thread() const {
     assert(is_thread());
     return reinterpret_cast<ThreadObject *>(m_value);
-}
-
-HashObject *Value::as_hash_or_raise(Env *env) const {
-    if (!is_hash())
-        env->raise("TypeError", "{} can't be coerced into Hash", klass()->inspect_module());
-    return reinterpret_cast<HashObject *>(m_value);
 }
 
 enum class ValueConversion : uint8_t { Array,

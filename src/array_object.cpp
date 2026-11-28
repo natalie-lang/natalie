@@ -24,10 +24,6 @@ ArrayObject *ArrayObject::create() {
     return allocate(GlobalEnv::the()->Array(), 10);
 }
 
-ArrayObject *ArrayObject::create(ClassObject *klass) {
-    return allocate(klass, 10);
-}
-
 ArrayObject *ArrayObject::create(size_t initial_capacity) {
     return allocate(GlobalEnv::the()->Array(), initial_capacity);
 }

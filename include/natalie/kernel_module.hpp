@@ -17,8 +17,6 @@ public:
     static Value Integer(Env *env, Value value, nat_int_t base = 0, bool exception = true);
 
     // instance methods (mixed into Object)
-
-    static bool is_a(Env *env, Value self, Value module);
 };
 
 }

@@ -14,17 +14,6 @@ Value Args::operator[](size_t index) const {
     return (*tl_current_arg_stack)[m_cursor.start + index];
 }
 
-Value Args::at(size_t index) const {
-    return tl_current_arg_stack->at(m_cursor.start + index);
-}
-
-Value Args::at(size_t index, Value default_value) const {
-    auto result = maybe_at(index);
-    if (result)
-        return result.value();
-    return default_value;
-}
-
 Optional<Value> Args::maybe_at(size_t index) const {
     auto offset = nat_rust_argument_offset(&m_cursor, tl_current_arg_stack->size(), index);
     if (offset == SIZE_MAX)
@@ -91,31 +80,11 @@ enum class ArgTake : uint32_t {
 extern "C" ArgTake nat_rust_take_arg(Rust::ArgsCursor *, bool from_front, bool include_keywords, size_t *index) noexcept;
 extern "C" void nat_rust_remove_keyword_arg(Rust::ArgsCursor *) noexcept;
 
-Value Args::take(bool from_front, bool include_keyword_hash) {
-    size_t index;
-    auto kind = nat_rust_take_arg(&m_cursor, from_front, include_keyword_hash, &index);
-    if (kind == ArgTake::Keyword)
-        return pop_keyword_hash();
-    assert(kind == ArgTake::Positional);
-    return (*tl_current_arg_stack)[index];
-}
-
-Value Args::shift(Env *, bool include_keyword_hash) {
-    return take(true, include_keyword_hash);
-}
-
 ArrayObject *Args::to_array(bool include_keyword_hash) const {
     return ArrayObject::create(size(include_keyword_hash), tl_current_arg_stack->data() + m_cursor.start);
 }
 
 extern "C" Rust::Status nat_rust_project_block_args(Env *, size_t start, size_t count, ssize_t min, ssize_t max, bool spread, bool as_method, std::exception_ptr *, uint64_t *) noexcept;
-
-ArrayObject *Args::to_array_for_block(Env *env, ssize_t min_count, ssize_t max_count, bool spread, bool include_keyword_hash) const {
-    std::exception_ptr native_exception;
-    uint64_t payload = NIL_VALUE;
-    auto status = nat_rust_project_block_args(env, m_cursor.start, size(include_keyword_hash), min_count, max_count, spread, env->method() != nullptr, &native_exception, &payload);
-    return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).as_array();
-}
 
 static Vector<String> keyword_names(std::initializer_list<const String> keywords) {
     Vector<String> names;
@@ -206,10 +175,6 @@ HashObject *Args::pop_keyword_hash() {
 
     nat_rust_remove_keyword_arg(&m_cursor);
     return hash;
-}
-
-HashObject *Args::keyword_arg_rest(Env *env, std::initializer_list<SymbolObject *> without) const {
-    return keyword_arg_rest(env, Vector<SymbolObject *>(without));
 }
 
 extern "C" Rust::Status nat_rust_keyword_rest(Env *, uint64_t kwargs, SymbolObject *const *excluded, size_t excluded_len, std::exception_ptr *, uint64_t *) noexcept;

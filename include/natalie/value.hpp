@@ -57,8 +57,6 @@ public:
         return v;
     }
 
-    static Value integer(TM::String &&str);
-
     Object &operator*() const { return *object(); }
     Object *operator->() const { return object(); }
 
@@ -73,7 +71,6 @@ public:
     bool operator==(Value other) const { return m_value == other.m_value; }
     bool operator!=(Value other) const { return m_value != other.m_value; }
 
-    Value public_send(Env *, SymbolObject *, Args &&, Block *, Value sent_from, Rust::CheckedExit * = nullptr);
     Value public_send(Env *, SymbolObject *, Args && = {}, Block * = nullptr, Rust::CheckedExit * = nullptr);
 
     Value public_send(Env *env, SymbolObject *name, std::initializer_list<Value> args, Block *block = nullptr) {
@@ -89,8 +86,6 @@ public:
     ClassObject *klass() const;
 
     bool can_have_singleton_class() const { return !is_integer() && !is_float() && !is_symbol(); }
-    ClassObject *singleton_class() const;
-    ClassObject *singleton_class(Env *);
 
     // Old error message style, e.g.:
     // - no implicit conversion from nil to string
@@ -112,14 +107,10 @@ public:
     bool is_true() const { return m_value == TRUE_VALUE; }
     bool is_false() const { return m_value == FALSE_VALUE; }
 
-    bool has_instance_variables() const;
-
     nat_int_t object_id() const { return (nat_int_t)m_value; }
 
     void assert_type(Env *, ObjectType, const char *) const;
-    void assert_not_frozen(Env *) const;
 
-    bool is_a(Env *, Value) const;
     bool respond_to(Env *, SymbolObject *, bool include_all = true);
 
     bool is_array() const;
@@ -146,8 +137,6 @@ public:
     StringObject *as_string() const;
     SymbolObject *as_symbol() const;
     ThreadObject *as_thread() const;
-
-    HashObject *as_hash_or_raise(Env *) const;
 
     Value to_io(Env *env);
     Integer to_int(Env *env);

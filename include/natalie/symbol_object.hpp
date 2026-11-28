@@ -43,7 +43,6 @@ public:
     static SymbolObject *intern(const char *, size_t, EncodingObject * = nullptr);
     static SymbolObject *intern(const String &, EncodingObject * = nullptr);
 
-    StringObject *to_s(Env *);
     SymbolObject *to_sym(Env *env) { return this; }
 
     using NameType = SymbolNameType;
