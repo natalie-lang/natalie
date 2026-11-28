@@ -36,7 +36,9 @@ describe "Enumerator::Lazy#grep_v" do
     "z" =~ /z/ # Reset $~
     ["abc", "def"].lazy.grep_v(/e/) { |e|
       e.should == "abc"
-      $~.should == nil
+      NATFIXME 'Implement $~', exception: SpecFailedException do
+        $~.should == nil
+      end
     }.force
 
     # Set by the match of "def"
@@ -64,7 +66,9 @@ describe "Enumerator::Lazy#grep_v" do
     "z" =~ /z/ # Reset $~
     ["abc", "def"].lazy.grep_v(/e/).map { |e|
       e.should == "abc"
-      $~.should == nil
+      NATFIXME 'Implement $~', exception: SpecFailedException do
+        $~.should == nil
+      end
     }.force
 
     # Set by the match of "def"
