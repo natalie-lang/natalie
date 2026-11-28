@@ -1145,3 +1145,12 @@ pub(crate) unsafe fn nat_rust_invoke_bound_method(
     unsafe { payload.write(exit.payload) };
     core::mem::replace(&mut exit.status, Status::Ok)
 }
+
+/// The module or class that owns `method`.
+///
+/// # Safety
+///
+/// `method` must be a live Method cell.
+pub(crate) unsafe fn method_owner(method: *const c_void) -> *mut c_void {
+    unsafe { (*method_references(method)).owner }
+}

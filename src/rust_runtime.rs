@@ -835,6 +835,33 @@ pub mod ext {
     }
 
     /// A new Array holding the given values.
+    /// Sends `method` (a Symbol) to `receiver` with `arguments`, an optional
+    /// keyword Hash, and an optional Proc as the block. `public_only`
+    /// rejects private and protected methods, as `public_send` does. A
+    /// `throw` or exception that escapes comes back as `Err`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn checked_send(
+        env: *mut c_void, receiver: Value, method: Value, arguments: &[Value], keywords: Option<Value>, block: Value, public_only: bool,
+        native_exception: *mut c_void,
+    ) -> RubyResult<Value> {
+        let list = new_array(arguments, native_exception)?;
+        if let Some(hash) = keywords {
+            send_with_arguments(env, list, c"push", &[hash], native_exception)?;
+        }
+        let count = arguments.len().wrapping_add(usize::from(keywords.is_some()));
+        let source = crate::args::ArgsSource::array(list);
+        let frame = unsafe { crate::args::Args::push(&source, count, keywords.is_some(), native_exception) }?;
+        let block = if block.is_nil() { core::ptr::null_mut() } else { unsafe { crate::proc_object::nat_rust_proc_block(block) } };
+        unsafe { crate::value::forward_send(env, receiver, method.to_bits() as *mut c_void, &frame, block, public_only, native_exception) }
+    }
+
+    /// The value a `throw` exit carries, or nil.
+    pub fn thrown_value(jump: u64) -> Value {
+        let mut value = Value::NIL;
+        unsafe { crate::throw_catch_exception::nat_rust_throw_data_value((jump as *const u8).wrapping_add(8).cast(), &mut value) };
+        value
+    }
+
     pub fn new_array(values: &[Value], native_exception: *mut c_void) -> RubyResult<Value> {
         let (handle, array) = crate::array_object::ArrayHandle::create(values.len(), native_exception)?;
         let _lock = crate::gc::GcLock::new();

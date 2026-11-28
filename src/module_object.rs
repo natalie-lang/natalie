@@ -2634,7 +2634,14 @@ pub(crate) unsafe fn nat_rust_update_named_method_visibility(
     let _lock = crate::gc::GcLock::new();
     let module = receiver.to_bits() as *mut c_void;
     let outcome = match find_method(module, name) {
-        Some((method, _)) if !method.is_null() => {
+        Some((mut method, _)) if !method.is_null() => {
+            // An inherited method gets a copy owned by this module, as an
+            // alias so `super` still starts from its original definition.
+            if unsafe { crate::method::method_owner(method) } != module {
+                let (bytes, length) = symbol_bytes(name);
+                method = unsafe { crate::method::method_from_other(bytes, length, module, method) };
+                unsafe { crate::method::nat_rust_mark_method_alias(method) };
+            }
             unsafe {
                 nat_rust_increment_method_cache_version();
                 crate::method::nat_rust_method_table_set(methods_slot(module), name, method, visibility);
