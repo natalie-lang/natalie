@@ -583,7 +583,7 @@ file 'build/libnatalie_base.a' => OBJECT_FILES + HEADERS + ['Rakefile'] do |t|
 end
 
 file "build/libnatalie_base.#{DL_EXT}" => OBJECT_FILES + HEADERS + ['Rakefile'] do |t|
-  sh "#{cc} -shared -fPIC -rdynamic -Wl,-undefined,dynamic_lookup -o #{t.name} #{OBJECT_FILES}"
+  sh "#{cc} -shared -fPIC -rdynamic -Wl,-undefined,dynamic_lookup -o #{t.name} #{OBJECT_FILES} -lm"
 end
 
 ONIGMO_SOURCES = (Dir['ext/onigmo/enc/*.c'] + Dir['ext/onigmo/*.c']).freeze

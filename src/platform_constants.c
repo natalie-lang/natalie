@@ -1,6 +1,9 @@
 // Integer constants whose values come from system headers, for the Rust
 // startup code that defines File::Constants and IO's SEEK_* constants, and
 // the stdio setup it needs.
+#ifdef __linux__
+#define _GNU_SOURCE
+#endif
 #include <fcntl.h>
 #include <stddef.h>
 #include <stdio.h>
