@@ -36,25 +36,4 @@ Value proc_call(Env *env, Value proc, Args &&args, Block *block) {
 
 // Proc#ruby2_keywords: wraps the block so a trailing keyword hash is passed
 // on flagged as ruby2_keywords.
-extern "C" Rust::Status nat_rust_proc_wrap_ruby2_keywords(Env *env, uint64_t proc_bits, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] {
-        auto block_wrapper = [](Env *env, Value self, Args &&args, Block *block) -> Value {
-            auto kwargs = args.has_keyword_hash() ? args.pop_keyword_hash() : HashObject::create();
-            auto new_args = args.to_array_for_block(env, 0, -1, true);
-            if (!kwargs->is_empty())
-                new_args->push(HashObject::ruby2_keywords_hash(env, kwargs));
-            auto old_proc = env->outer()->var_get("old_block", 1);
-            proc_block(old_proc)->set_self(self);
-            return proc_call(env, old_proc, std::move(new_args), block);
-        };
-
-        auto proc = nat_llvm_unpack(proc_bits);
-        OwnedPtr<Env> inner_env { Env::create(*env) };
-        inner_env->var_set("old_block", 1, true, proc_new(proc_block(proc)));
-        nat_rust_proc_set_block(proc_bits, Block::create(std::move(inner_env), proc, block_wrapper, -1));
-        return proc_bits;
-    },
-        native_exception, payload);
-}
-
 }

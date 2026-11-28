@@ -2051,6 +2051,13 @@ unsafe fn nat_rust_hash_lookup(env: *mut c_void, hash: *mut c_void, key: Value, 
     unsafe { write_value_outcome(outcome, payload) }
 }
 
+/// A copy of `hash` flagged as ruby2_keywords, so it passes as keywords.
+pub(crate) fn ruby2_keywords_hash(env: *mut c_void, hash: Value, ne: *mut c_void) -> RubyResult<Value> {
+    let copy = unsafe { crate::object::duplicate_value(env, hash, ne) }?;
+    unsafe { nat_rust_hash_ruby2_keywords_flag(copy).write(true) };
+    Ok(copy)
+}
+
 unsafe fn nat_rust_hash_duplicate(env: *mut c_void, hash: *mut c_void, ne: *mut c_void, payload: *mut u64) -> Status {
     unsafe { write_value_outcome(crate::object::duplicate_value(env, Value::from_bits(hash as u64), ne), payload) }
 }

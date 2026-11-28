@@ -223,6 +223,15 @@ pub(crate) unsafe fn checked_block(
     block
 }
 
+/// Rebinds the block's `self`.
+///
+/// # Safety
+///
+/// `block` is a live Block cell.
+pub(crate) unsafe fn set_block_receiver(block: *mut c_void, receiver: Value) {
+    unsafe { (*block_data(block).cast::<BlockReferences>()).receiver = receiver };
+}
+
 /// The environment a block captured.
 pub(crate) unsafe fn block_env(block: *const c_void) -> *mut c_void {
     unsafe { (*block_data(block).cast::<BlockReferences>()).env }

@@ -300,11 +300,44 @@ crate::rust_method::rust_method!(nat_rust_proc_initialize, |_, proc, _, _, block
     unsafe { nat_rust_proc_set_block(proc, block) };
     Ok(proc)
 });
-crate::rust_method::rust_method!(nat_rust_proc_ruby2_keywords, |env, proc, _, _, _, ne| {
-    extern "C" {
-        fn nat_rust_proc_wrap_ruby2_keywords(env: *mut c_void, proc: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    }
-    outcome(|p| unsafe { nat_rust_proc_wrap_ruby2_keywords(env, proc, ne, p) })
+// The body Proc#ruby2_keywords installs: passes keywords to the original
+// block (held in the closure) as a trailing ruby2_keywords Hash.
+unsafe extern "C" fn run_ruby2_keywords(
+    env: *mut c_void, receiver: Value, args: *mut c_void, block: *mut c_void, ne: *mut c_void, payload: *mut u64,
+) -> Status {
+    let outcome = (|| {
+        let cursor = unsafe { &mut (*args.cast::<crate::args::NativeArgs>()).cursor };
+        let keywords = cursor.keyword_hash();
+        if keywords.is_some() {
+            unsafe { crate::args::nat_rust_remove_keyword_arg(cursor) };
+        }
+        let as_method = !unsafe { crate::env::env_method(env) }.is_null();
+        let mut detail = 0;
+        let status = unsafe { crate::args::nat_rust_project_block_args(env, cursor.start(), cursor.size(true), 0, -1, true, as_method, ne, &mut detail) };
+        let arguments = crate::read_value_outcome(status, detail)?;
+        let Some(list) = crate::array_object::ArrayHandle::from_value(arguments) else { return Ok(Value::NIL) };
+        if let Some(hash) = keywords.filter(|&hash| crate::hash_object::hash_len(hash) > 0) {
+            let hash = crate::hash_object::ruby2_keywords_hash(env, hash, ne)?;
+            let _lock = crate::gc::GcLock::new();
+            unsafe { list.push_locked(hash) };
+        }
+        let original = unsafe { crate::block::closure_value(env, 0) };
+        unsafe { crate::block::set_block_receiver(proc_block(original), receiver) };
+        let frame = unsafe { crate::args::Args::push(&crate::args::ArgsSource::array(arguments), list.len(), false, ne) }?;
+        let mut call_args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), false);
+        let mut detail = 0;
+        let status = unsafe { nat_rust_call_proc_object(env, original, core::ptr::addr_of_mut!(call_args).cast(), block, ne, &mut detail) };
+        crate::read_value_outcome(status, detail)
+    })();
+    unsafe { crate::write_value_outcome(outcome, payload) }
+}
+
+crate::rust_method::rust_method!(nat_rust_proc_ruby2_keywords, |_, proc, _, _, _, ne| {
+    let original = new_proc(proc_block(proc), 0, ne)?;
+    let closure = crate::block::closure_env(&[original]);
+    let block = unsafe { crate::block::checked_block(proc, closure, run_ruby2_keywords, -1, false, core::ptr::null()) };
+    unsafe { nat_rust_proc_set_block(proc, block) };
+    Ok(proc)
 });
 
 unsafe fn block_parts(block: *mut c_void, parts: *mut BlockParts) {

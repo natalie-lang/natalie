@@ -543,9 +543,15 @@ fn iterate_sequence(env: *mut c_void, sequence: Value, block: *mut c_void, yield
 /// The environment, sequence, and yielder must stay live across Ruby calls,
 /// and the outcome slots must be writable.
 #[no_mangle]
-unsafe extern "C" fn nat_rust_arithmetic_sequence_yield_all(
-    env: *mut c_void, sequence: Value, yielder: Value, native_exception: *mut c_void, payload: *mut u64,
+// The Enumerator block of a sequence: feeds the yielder every element.
+unsafe extern "C" fn yield_all(
+    env: *mut c_void, sequence: Value, args: *mut c_void, _block: *mut c_void, native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
+    let yielder = if unsafe { (*args.cast::<crate::args::NativeArgs>()).cursor.size(true) } > 0 {
+        unsafe { crate::args::shift_native_argument(args) }
+    } else {
+        Value::NIL
+    };
     unsafe { write_value_outcome(iterate_sequence(env, sequence, core::ptr::null_mut(), yielder, native_exception), payload) }
 }
 
@@ -583,13 +589,20 @@ fn allocate_sequence(klass: *mut c_void, data: SequenceData, ne: *mut c_void) ->
 
 /// A new sequence, initialized as an Enumerator over its elements.
 fn new_sequence(env: *mut c_void, range_method: Value, begin: Value, end: Value, step: Value, exclusive: bool, ne: *mut c_void) -> RubyResult<Value> {
-    extern "C" {
-        fn nat_rust_arithmetic_sequence_initialize(env: *mut c_void, sequence: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
-    }
     let klass = unsafe { crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::ArithmeticSequence) };
     let data = SequenceData { begin, end, raw_step: step, range_method, step_count: Value::from_bits(0), exclusive, ascending: ASCENDING_UNKNOWN };
     let sequence = allocate_sequence(klass, data, ne)?;
-    sequence_outcome(|p| unsafe { nat_rust_arithmetic_sequence_initialize(env, sequence, ne, p) })?;
+    // Enumerator#initialize, with a block that yields every element.
+    let enumerator = crate::top_level_constant(env, c"Enumerator", ne)?;
+    let name = crate::value::intern_method_name(c"initialize", ne)?;
+    let Some((initialize, _)) = crate::module_object::find_method(enumerator.to_bits() as *mut c_void, name.to_bits() as *mut c_void) else {
+        return crate::errors::raise(env, c"NoMethodError", &[crate::errors::Part::Text(b"Enumerator#initialize is missing")], ne);
+    };
+    let block = unsafe { crate::block::checked_block(sequence, crate::block::closure_env(&[]), yield_all, 1, false, core::ptr::null()) };
+    let mut args = crate::args::NativeArgs::empty();
+    sequence_outcome(|p| unsafe {
+        crate::method::nat_rust_invoke_bound_method(env, sequence, initialize, core::ptr::addr_of_mut!(args).cast(), block, ne, p)
+    })?;
     Ok(sequence)
 }
 
