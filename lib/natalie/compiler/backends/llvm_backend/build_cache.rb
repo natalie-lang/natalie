@@ -75,6 +75,29 @@ module Natalie
           path
         end
 
+        # Compiles a required `.c` extension, rebuilding it when the source,
+        # the flags, or any header it includes changes.
+        def c_object(source, compiler, flags)
+          name = "c-#{File.basename(source, '.c')}-#{Digest::SHA256.hexdigest(File.expand_path(source))[0, 12]}"
+          path = File.join(@directory, "#{name}.o")
+          key = digest([File.binread(source), compiler, flags, compiler_identity])
+          cached(path, key) do |temporary|
+            dependency_file = "#{temporary}.d"
+            begin
+              command = [*compiler, '-c', '-fPIC', *flags, '-MD', '-MF', dependency_file, source, '-o', temporary]
+              puts command.shelljoin if @compiler.debug == 'cc-cmd'
+              output = `#{command.shelljoin} 2>&1`
+              raise CompileError, "Could not compile #{source}:\n#{output}" unless $?.success?
+
+              dependency_paths = Shellwords.split(File.read(dependency_file).gsub("\\\n", ' ').gsub('$$', '$')).drop(1)
+              dependency_paths.uniq.to_h { |file| [file, fingerprint(file)] }
+            ensure
+              File.unlink(dependency_file) if File.exist?(dependency_file)
+            end
+          end
+          path
+        end
+
         private
 
         def cached(path, key)

@@ -284,9 +284,11 @@ module Natalie
         files = @compiler_context.fetch(:required_c_files, [])
         return [] if files.empty?
 
-        directory = File.join(@compiler.build_dir || Dir.tmpdir, 'c_extensions')
-        FileUtils.mkdir_p(directory)
         flags = native_constant_flags
+        return files.map { |path| build_cache.c_object(path, c_compiler, flags) } if @compiler.build_dir
+
+        directory = File.join(Dir.tmpdir, 'c_extensions')
+        FileUtils.mkdir_p(directory)
         version = `#{c_compiler.shelljoin} --version 2>&1`
         files.map do |path|
           key = Digest::SHA256.hexdigest([File.read(path), *flags, version].join("\0"))
