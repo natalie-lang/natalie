@@ -21,8 +21,9 @@ use crate::{
 };
 use core::ffi::{c_char, c_int, c_void};
 
-const FMODE_READABLE: c_int = 0x1;
-const FMODE_SYNC: c_int = 0x4;
+pub(crate) const FMODE_READABLE: c_int = 0x1;
+pub(crate) const FMODE_WRITABLE: c_int = 0x2;
+pub(crate) const FMODE_SYNC: c_int = 0x4;
 const F_GETFD: c_int = 1;
 const F_GETFL: c_int = 3;
 const FD_CLOEXEC: c_int = 1;
@@ -1449,7 +1450,6 @@ io_operation!(nat_rust_io_autoclose_operation, |env, receiver, value, ne| set_au
 io_operation!(nat_rust_io_nonblock_operation, |env, receiver, value, ne| set_nonblock(env, receiver, value.is_truthy(), ne));
 io_operation!(nat_rust_io_try_convert_operation, |env, _receiver, value, ne| try_convert(env, value, ne));
 
-const FMODE_WRITABLE: c_int = 0x2;
 
 fn encoding_class(env: *mut c_void, ne: Ne) -> RubyResult<Value> {
     top_level_constant(env, c"Encoding", ne)

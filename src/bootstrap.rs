@@ -61,10 +61,7 @@ const STRING_INDEX: usize = 13;
 const SYMBOL_INDEX: usize = 14;
 const TIME_INDEX: usize = 15;
 
-// IO fmode flags (io_object.rs).
-const FMODE_READABLE: c_int = 1;
-const FMODE_WRITABLE: c_int = 2;
-const FMODE_SYNC: c_int = 8;
+use crate::io_object::{FMODE_READABLE, FMODE_SYNC, FMODE_WRITABLE};
 
 #[repr(C)]
 struct IntegerConstant {
