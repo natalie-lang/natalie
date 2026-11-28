@@ -838,3 +838,57 @@ unsafe extern "C" fn nat_llvm_pop_keywords(args: *mut crate::args::NativeArgs) -
     }
     value_or_abort(crate::hash_object::create_hash(null_mut()))
 }
+
+// `defined?` probes. An undefined result is reported as a plain Exception,
+// which the surrounding probe region turns into nil.
+
+fn undefined(env: *mut c_void, ne: *mut c_void) -> RubyResult<Value> {
+    let class = crate::top_level_constant(env, c"Exception", ne)?;
+    let exception = crate::exception_object::allocate_exception(class.to_bits() as *mut c_void, Value::NIL, ne)?;
+    Err(RubyExit::Exception(exception.to_bits()))
+}
+
+/// # Safety
+///
+/// `receiver` is live, `name` NUL-terminated, and `payload` writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_method_defined_checked(
+    env: *mut c_void, receiver: Value, name: *const c_char, include_all: core::ffi::c_int, payload: *mut u64,
+) -> Status {
+    checked(payload, |ne| {
+        let name = unsafe { intern_c_name(name, ne) }?;
+        let hook = unsafe { intern_c_name(c"respond_to?".as_ptr(), ne) }?;
+        let mut detail = 0;
+        let status = unsafe { crate::value::nat_rust_value_respond_to(env, receiver, name, hook, include_all != 0, ne, &mut detail) };
+        if read_value_outcome(status, detail)?.is_truthy() { Ok(Value::NIL) } else { undefined(env, ne) }
+    })
+}
+
+/// # Safety
+///
+/// `name` is NUL-terminated and `payload` writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_global_defined_checked(env: *mut c_void, name: *const c_char, payload: *mut u64) -> Status {
+    checked(payload, |ne| {
+        let name = unsafe { intern_c_name(name, ne) }?;
+        if crate::global_env::global_variable_defined(env, name, ne)? { Ok(Value::NIL) } else { undefined(env, ne) }
+    })
+}
+
+/// # Safety
+///
+/// `payload` is writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_check_defined_checked(env: *mut c_void, value: Value, payload: *mut u64) -> Status {
+    checked(payload, |ne| if value.is_nil() { undefined(env, ne) } else { Ok(Value::NIL) })
+}
+
+/// `alias $new $old`.
+///
+/// # Safety
+///
+/// Both names are live Symbols and `payload` is writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_alias_global_checked(env: *mut c_void, new_name: Value, old_name: Value, payload: *mut u64) -> Status {
+    checked(payload, |ne| crate::global_env::alias_global_variable(env, new_name, old_name, ne))
+}

@@ -55,7 +55,7 @@ pub(crate) extern "C" fn nat_rust_exception_data(exception: *const c_void) -> *c
     exception.cast::<u8>().wrapping_add(EXCEPTION_DATA_OFFSET).cast()
 }
 
-fn allocate_exception(klass: *mut c_void, message: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+pub(crate) fn allocate_exception(klass: *mut c_void, message: Value, native_exception: *mut c_void) -> RubyResult<Value> {
     let cell = crate::object::allocate_object(klass, crate::object::EXCEPTION, EXCEPTION_SIZE, native_exception)?;
     unsafe { nat_rust_exception_data(cell.cast()).cast_mut().write(ExceptionData::new(message)) };
     Ok(Value::from_bits(cell as u64))

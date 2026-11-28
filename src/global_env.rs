@@ -276,6 +276,27 @@ pub(crate) fn read_global_variable(env: *mut c_void, name: Value, native_excepti
     crate::read_value_outcome(status, detail)
 }
 
+/// Whether `defined?` reports the global variable `name`.
+pub(crate) fn global_variable_defined(env: *mut c_void, name: Value, native_exception: *mut c_void) -> RubyResult<bool> {
+    let _lock = crate::gc::GcLock::new();
+    validate_global_name(env, name, native_exception)?;
+    let table = unsafe { (*global_env_data()).global_variables };
+    let mut detail = 0;
+    let status = unsafe { nat_rust_read_global(table.cast(), env, name.to_bits() as *mut c_void, true, native_exception, &mut detail) };
+    Ok(crate::read_value_outcome(status, detail)?.is_truthy())
+}
+
+/// Makes `new_name` another name for the global variable `old_name`.
+pub(crate) fn alias_global_variable(env: *mut c_void, new_name: Value, old_name: Value, native_exception: *mut c_void) -> RubyResult<Value> {
+    let _lock = crate::gc::GcLock::new();
+    let slot = unsafe { core::ptr::addr_of_mut!((*global_env_data()).global_variables) };
+    let mut detail = 0;
+    let status = unsafe {
+        nat_rust_alias_global(slot.cast(), env, new_name.to_bits() as *mut c_void, old_name.to_bits() as *mut c_void, native_exception, &mut detail)
+    };
+    crate::read_value_outcome(status, detail)
+}
+
 /// Assigns the global variable `name`.
 pub(crate) fn write_global_variable(env: *mut c_void, name: Value, value: Value, native_exception: *mut c_void) -> RubyResult<Value> {
     let _lock = crate::gc::GcLock::new();

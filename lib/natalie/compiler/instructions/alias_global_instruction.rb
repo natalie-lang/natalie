@@ -13,7 +13,7 @@ module Natalie
 
       def generate_llvm(transform)
         old_name, new_name = transform.pop, transform.pop
-        transform.push_call("call i64 @nat_llvm_alias_global(ptr %env, i64 #{new_name}, i64 #{old_name})")
+        transform.push_checked_call('nat_llvm_alias_global_checked', "ptr %env, i64 #{new_name}, i64 #{old_name}")
       end
     end
   end

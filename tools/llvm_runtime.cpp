@@ -703,10 +703,6 @@ extern "C" Rust::Status nat_llvm_cvar_set_checked(Env *env, const char *name, ui
     return lexical_cvar(env, name, value, LexicalClassVariableOperation::Write, payload);
 }
 
-extern "C" uint64_t nat_llvm_alias_global(Env *env, uint64_t new_name, uint64_t old_name) {
-    return nat_llvm_pack(env->global_alias(nat_llvm_unpack(new_name).to_symbol(env, Value::Conversion::Strict), nat_llvm_unpack(old_name).to_symbol(env, Value::Conversion::Strict)));
-}
-
 extern "C" Rust::Status nat_llvm_undef_method_checked(Env *env, uint64_t self, uint64_t name, uint64_t *payload) {
     auto receiver = nat_llvm_unpack(self);
     auto *owner = receiver.is_module() ? receiver.as_module() : receiver.klass();
@@ -736,11 +732,6 @@ extern "C" Rust::Status nat_llvm_is_defined_checked(Env *env, uint64_t self, Arg
     return Rust::Status::Ok;
 }
 
-extern "C" void nat_llvm_method_defined(Env *env, uint64_t receiver, const char *name, int include_all) {
-    if (!nat_llvm_unpack(receiver).respond_to(env, SymbolObject::intern(name), include_all))
-        throw ExceptionObject::create();
-}
-
 extern "C" Rust::Status nat_llvm_ivar_defined_checked(Env *env, uint64_t self, const char *name, uint64_t *payload) {
     auto status = llvm_ivar(env, self, name, NIL_VALUE, Rust::IvarOperation::Defined, payload);
     if (status != Rust::Status::Ok)
@@ -751,14 +742,4 @@ extern "C" Rust::Status nat_llvm_ivar_defined_checked(Env *env, uint64_t self, c
     }
     *payload = reinterpret_cast<uintptr_t>(ExceptionObject::create());
     return Rust::Status::RubyException;
-}
-
-extern "C" void nat_llvm_global_defined(Env *env, const char *name) {
-    if (!env->global_defined(SymbolObject::intern(name)))
-        throw ExceptionObject::create();
-}
-
-extern "C" void nat_llvm_check_defined(uint64_t value) {
-    if (nat_llvm_unpack(value).is_nil())
-        throw ExceptionObject::create();
 }
