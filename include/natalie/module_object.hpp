@@ -108,19 +108,14 @@ public:
 
     ModuleObject *owner() const;
 
-    Optional<Value> cvar_get_maybe(Env *, SymbolObject *);
-    Value cvar_set(Env *, SymbolObject *, Value);
-
     // For a singleton class of a class/module, returns the attached object so
     // class variables track the lexical scope rather than landing on the singleton.
-    ModuleObject *cvar_scope_target();
 
     SymbolObject *define_method(Env *, SymbolObject *, LexicalScope *, MethodFnPtr, int, int, MethodVisibility, const ParamDescriptor * = nullptr, CheckedMethodFnPtr = nullptr);
     SymbolObject *define_method(Env *, SymbolObject *, LexicalScope *, MethodFnPtr, int, int = 0, const ParamDescriptor * = nullptr);
     SymbolObject *define_method(Env *, SymbolObject *, MethodFnPtr, int, int, MethodVisibility, const ParamDescriptor * = nullptr);
     SymbolObject *define_method(Env *, SymbolObject *, MethodFnPtr, int, int = 0, const ParamDescriptor * = nullptr);
     SymbolObject *define_method(Env *, SymbolObject *, Block *);
-    SymbolObject *undefine_method(Env *, SymbolObject *);
 
     MethodInfo find_method(Env *, SymbolObject *, ModuleObject ** = nullptr, const Method * = nullptr, bool * = nullptr);
     MethodInfo find_method(Env *, SymbolObject *, const Method *);

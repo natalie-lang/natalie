@@ -319,14 +319,6 @@ static Value access_object_ivar(Env *env, Object *receiver, SymbolObject *name, 
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception));
 }
 
-bool Object::ivar_defined(Env *env, SymbolObject *name) {
-    return access_object_ivar(env, this, name, Value::nil(), Rust::IvarOperation::Defined).is_true();
-}
-
-Value Object::ivar_get(Env *env, SymbolObject *name) {
-    return access_object_ivar(env, this, name, Value::nil(), Rust::IvarOperation::Get);
-}
-
 Value Object::ivar_set(Env *env, SymbolObject *name, Value value) {
     return access_object_ivar(env, this, name, value, Rust::IvarOperation::Set);
 }

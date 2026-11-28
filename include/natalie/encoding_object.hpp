@@ -63,8 +63,6 @@ public:
 
     // Returns the size of one code unit in bytes (1 for byte-oriented, 2 for UTF-16, 4 for UTF-32).
 
-    [[noreturn]] void raise_encoding_invalid_byte_sequence_error(Env *, size_t string_size, size_t index) const;
-
     // The defaults live in src/encoding.rs; kinds are 0 external,
     // 1 internal, 2 locale, 3 filesystem.
     static EncodingObject *default_external() { return nat_rust_encoding_default(0); }

@@ -131,8 +131,6 @@ bool Value::is_io() const {
     auto kind = type();
     return kind == ObjectType::Io || kind == ObjectType::File;
 }
-bool Value::is_proc() const { return type() == ObjectType::Proc; }
-bool Value::is_regexp() const { return type() == ObjectType::Regexp; }
 bool Value::is_symbol() const { return type() == ObjectType::Symbol; }
 bool Value::is_string() const { return type() == ObjectType::String; }
 bool Value::is_thread() const { return type() == ObjectType::Thread; }

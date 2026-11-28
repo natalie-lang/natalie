@@ -14,13 +14,6 @@ Value Args::operator[](size_t index) const {
     return (*tl_current_arg_stack)[m_cursor.start + index];
 }
 
-Optional<Value> Args::maybe_at(size_t index) const {
-    auto offset = nat_rust_argument_offset(&m_cursor, tl_current_arg_stack->size(), index);
-    if (offset == SIZE_MAX)
-        return Optional<Value>();
-    return (*tl_current_arg_stack)[offset];
-}
-
 static Rust::ArgsCursor make_cursor(size_t start, size_t size, bool has_keyword_hash) {
     auto keyword_index = has_keyword_hash ? static_cast<ssize_t>(start) + static_cast<ssize_t>(size) - 1 : -1;
     return { start, size, keyword_index };
@@ -166,15 +159,6 @@ HashObject *Args::keyword_hash() const {
         return nullptr;
 
     return hash.as_hash();
-}
-
-HashObject *Args::pop_keyword_hash() {
-    auto hash = keyword_hash();
-    if (!hash)
-        return nullptr;
-
-    nat_rust_remove_keyword_arg(&m_cursor);
-    return hash;
 }
 
 extern "C" Rust::Status nat_rust_keyword_rest(Env *, uint64_t kwargs, SymbolObject *const *excluded, size_t excluded_len, std::exception_ptr *, uint64_t *) noexcept;

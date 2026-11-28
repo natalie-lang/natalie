@@ -92,8 +92,6 @@ public:
 
     static Rust::Status define_type_checked(Env *, Value, Value, SymbolObject *, ConstLookupSearchMode, Value, bool is_module, bool explicit_superclass, std::exception_ptr *, uint64_t *) noexcept;
 
-    bool ivar_defined(Env *, SymbolObject *);
-    Value ivar_get(Env *, SymbolObject *);
     Value ivar_set(Env *, SymbolObject *, Value);
 
     Value cvar_get(Env *, SymbolObject *);

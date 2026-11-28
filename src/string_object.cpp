@@ -32,10 +32,6 @@ StringObject *StringObject::create() {
     return create("");
 }
 
-StringObject *StringObject::create(NonNullPtr<EncodingObject> encoding) {
-    return create("", 0, encoding);
-}
-
 StringObject *StringObject::create(const char *str) {
     return create(str, utf8());
 }
@@ -328,10 +324,6 @@ bool StringObject::valid_encoding() const {
 }
 
 void StringObject::append_char(char c) {
-    data()->string.append_char(c);
-}
-
-void StringObject::append(unsigned char c) {
     data()->string.append_char(c);
 }
 

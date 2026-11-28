@@ -49,7 +49,6 @@ public:
     };
 
     static StringObject *create();
-    static StringObject *create(NonNullPtr<EncodingObject> encoding);
     static StringObject *create(const char *str);
     static StringObject *create(const char *str, NonNullPtr<EncodingObject> encoding);
     static StringObject *create(const char *str, Encoding encoding);
@@ -107,7 +106,6 @@ public:
     void set_encoding(EncodingObject *encoding) { data()->encoding = encoding; }
 
     void append_char(char);
-    void append(unsigned char);
     void append(const char *);
     void append(const char *, size_t);
     void append(int);

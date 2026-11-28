@@ -25,12 +25,6 @@ const StringObject *EncodingObject::name() const {
     return StringObject::create(encoding_name(this, 0));
 }
 
-void EncodingObject::raise_encoding_invalid_byte_sequence_error(Env *env, size_t string_size, size_t index) const {
-    StringObject *message = StringObject::format("invalid byte sequence at index {} in string of size {} (string not long enough)", index, string_size);
-    ClassObject *InvalidByteSequenceError = fetch_nested_const({ "Encoding"_s, "InvalidByteSequenceError"_s }).as_class();
-    env->raise(InvalidByteSequenceError, message);
-}
-
 // Keep these tags in sync with src/encoding.rs.
 enum class EncodingProperty : uint8_t {
     AsciiCompatible,

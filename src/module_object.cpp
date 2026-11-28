@@ -227,58 +227,9 @@ Rust::ModuleEvalDefaults &ModuleObject::definition_defaults() {
     return *nat_rust_method_definition_defaults(nat_llvm_pack(this));
 }
 
-ModuleObject *ModuleObject::cvar_scope_target() {
-    // `class << foo; @@x = ...; end` should land on `foo`, not on its singleton
-    // class — class variables follow the lexical class/module, skipping past
-    // singleton wrappers.
-    if (type() == Type::Class) {
-        ClassObject *self_class = static_cast<ClassObject *>(this);
-        if (self_class->is_singleton()) {
-            Object *attached = self_class->attached_object();
-            if (attached && Value(attached).is_module())
-                return static_cast<ModuleObject *>(attached);
-        }
-    }
-    return this;
-}
-
 extern "C" ModuleObject *nat_rust_find_class_variable(ModuleObject *, SymbolObject *, uint64_t *) noexcept;
 extern "C" void nat_rust_set_class_variable(ModuleObject *, SymbolObject *, uint64_t) noexcept;
 extern "C" Rust::Status nat_rust_collect_class_variable_names(ModuleObject *, ModuleObject *scope, bool inherit, ArrayObject *, std::exception_ptr *, uint64_t *) noexcept;
-
-Optional<Value> ModuleObject::cvar_get_maybe(Env *env, SymbolObject *name) {
-    if (!name->is_cvar_name())
-        env->raise_name_error(name, "`{}' is not allowed as a class variable name", name->string());
-
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    uint64_t bits;
-    if (nat_rust_find_class_variable(cvar_scope_target(), name, &bits))
-        return nat_llvm_unpack(bits);
-    return {};
-}
-
-Value ModuleObject::cvar_set(Env *env, SymbolObject *name, Value val) {
-    auto set_cvar_in = [env, name, &val](ModuleObject *module) -> Value {
-        if (!name->is_cvar_name())
-            env->raise_name_error(name, "`{}' is not allowed as a class variable name", name->string());
-
-        std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-        nat_rust_set_class_variable(module, name, nat_llvm_pack(val));
-        return val;
-    };
-
-    if (auto original_self = Object::instance_eval_original_self()) {
-        if (original_self->is_module()) {
-            return set_cvar_in(original_self->as_module());
-        } else {
-            return set_cvar_in(original_self->klass());
-        }
-    }
-
-    return set_cvar_in(cvar_scope_target());
-}
 
 // Keep these tags in sync with ClassVariableOperation in module_object.rs.
 enum class ClassVariableOperation : uint32_t {
@@ -326,14 +277,6 @@ SymbolObject *ModuleObject::define_method(Env *env, SymbolObject *name, Block *b
     std::exception_ptr native_exception;
     uint64_t payload = 0;
     auto status = nat_rust_define_block_body(env, nat_llvm_pack(this), name, block, &native_exception, &payload);
-    Rust::unwrap(status, payload, native_exception);
-    return name;
-}
-
-SymbolObject *ModuleObject::undefine_method(Env *env, SymbolObject *name) {
-    std::exception_ptr native_exception;
-    uint64_t payload = NIL_VALUE;
-    auto status = nat_rust_mutate_method_under_lock(env, nat_llvm_pack(this), name, false, false, &native_exception, &payload);
     Rust::unwrap(status, payload, native_exception);
     return name;
 }

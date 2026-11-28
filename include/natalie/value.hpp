@@ -120,8 +120,6 @@ public:
     bool is_float() const;
     bool is_hash() const;
     bool is_io() const;
-    bool is_proc() const;
-    bool is_regexp() const;
     bool is_symbol() const;
     bool is_string() const;
     bool is_thread() const;

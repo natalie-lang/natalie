@@ -105,7 +105,6 @@ public:
 
     inline bool is_negative() const { return m_data->neg == 1; }
 
-    double to_double() const;
     TM::String to_string(int base = 10) const;
 
     // A heap Integer that takes over these words, leaving this empty.

@@ -61,8 +61,6 @@ public:
 
     Value operator[](size_t index) const;
 
-    Optional<Value> maybe_at(size_t index) const;
-
     ArrayObject *to_array(bool include_keyword_hash = true) const;
     ArrayObject *to_array_for_block(Env *env, ssize_t min_count, ssize_t max_count, bool autosplat, bool include_keyword_hash = true) const;
 
@@ -107,7 +105,6 @@ public:
 
     bool has_keyword_hash() const { return m_cursor.keyword_index != -1; }
     HashObject *keyword_hash() const;
-    HashObject *pop_keyword_hash();
     void pop_empty_keyword_hash();
     Value keyword_arg(Env *, SymbolObject *) const;
     bool keyword_arg_present(Env *, SymbolObject *) const;
