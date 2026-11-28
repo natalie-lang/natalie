@@ -874,9 +874,6 @@ fn release(mutex: Value) {
 }
 
 extern "C" {
-    fn nat_rust_thread_add_mutex(thread: Value, mutex: Value);
-    fn nat_rust_thread_remove_mutex(thread: Value, mutex: Value);
-    fn nat_rust_fiber_current() -> Value;
     fn pthread_mutex_trylock(mutex: *mut c_void) -> c_int;
     fn nanosleep(request: *const Timespec, remaining: *mut Timespec) -> c_int;
 }
@@ -1042,7 +1039,6 @@ static mut DEFAULT_REPORT_ON_EXCEPTION: bool = true;
 extern "C" {
     fn nat_rust_thread_main() -> Value;
     fn nat_rust_thread_join_native(thread: Value);
-    fn nat_rust_thread_value(thread: Value) -> Value;
 }
 
 /// # Safety
@@ -1149,7 +1145,7 @@ pub(crate) struct ThreadData {
     context: *mut c_void,
     suspend_status: core::sync::atomic::AtomicU32,
     sleeping: bool,
-    mutexes: [usize; 3],
+    mutexes: crate::array_storage::ArrayStorage,
     fiber_scheduler: Value,
 }
 
@@ -1281,4 +1277,46 @@ pub(crate) fn nat_rust_thread_clear_wake_pipe() {
     let fd = nat_rust_thread_wake_pipe();
     let mut buffer = [0u8; 8];
     while unsafe { read(fd, buffer.as_mut_ptr().cast(), buffer.len()) } > 0 {}
+}
+
+unsafe fn nat_rust_fiber_current() -> Value {
+    Value::from_bits(current_fiber() as u64)
+}
+
+// The value the thread's block returned, or nil while it runs.
+unsafe fn nat_rust_thread_value(thread: Value) -> Value {
+    let data = unsafe { &*thread_data(thread) };
+    if data.has_value { data.value } else { Value::NIL }
+}
+
+// Records a Mutex the thread holds, so it can be released when the thread
+// dies.
+unsafe fn nat_rust_thread_add_mutex(thread: Value, mutex: Value) {
+    let _lock = crate::gc::GcLock::new();
+    let mutexes = unsafe { &mut (*thread_data(thread)).mutexes };
+    let mut index = 0;
+    while let Some(existing) = mutexes.get(index) {
+        if existing.to_bits() == mutex.to_bits() {
+            return;
+        }
+        index = index.wrapping_add(1);
+    }
+    mutexes.push(mutex);
+}
+
+unsafe fn nat_rust_thread_remove_mutex(thread: Value, mutex: Value) {
+    let _lock = crate::gc::GcLock::new();
+    let mutexes = unsafe { &mut (*thread_data(thread)).mutexes };
+    let mut removed = false;
+    mutexes.retain(|existing| {
+        if !removed && existing.to_bits() == mutex.to_bits() {
+            removed = true;
+            return false;
+        }
+        true
+    });
+}
+
+pub(crate) fn current_fiber_value() -> Value {
+    Value::from_bits(current_fiber() as u64)
 }

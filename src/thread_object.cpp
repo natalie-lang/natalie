@@ -347,18 +347,6 @@ static_assert(sizeof(pthread_mutex_t) <= 64, "update PTHREAD_MUTEX_SIZE in threa
 
 extern "C" void nat_rust_mutex_unlock_without_checks(uint64_t) noexcept;
 
-extern "C" void nat_rust_thread_add_mutex(ThreadObject *thread, Object *mutex) noexcept {
-    thread->add_mutex(mutex);
-}
-
-extern "C" void nat_rust_thread_remove_mutex(ThreadObject *thread, Object *mutex) noexcept {
-    thread->remove_mutex(mutex);
-}
-
-extern "C" FiberObject *nat_rust_fiber_current() noexcept {
-    return FiberObject::current();
-}
-
 void ThreadObject::add_mutex(Object *mutex) {
     std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
 
@@ -694,10 +682,6 @@ extern "C" ThreadObject *nat_rust_thread_main() noexcept {
 
 extern "C" void nat_rust_thread_join_native(ThreadObject *thread) noexcept {
     thread->join_native();
-}
-
-extern "C" uint64_t nat_rust_thread_value(ThreadObject *thread) noexcept {
-    return nat_llvm_pack(thread->value());
 }
 
 }

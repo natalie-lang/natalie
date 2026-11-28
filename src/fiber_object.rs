@@ -22,7 +22,6 @@ struct FiberAttributes {
 }
 
 extern "C" {
-    fn nat_rust_fiber_current() -> Value;
     fn nat_rust_fiber_scheduler() -> Value;
     fn nat_rust_fiber_set_scheduler(scheduler: Value);
     fn nat_rust_env_warn_message(env: *mut c_void, message: Value, ne: Ne, payload: *mut u64) -> Status;
@@ -41,7 +40,7 @@ fn storage_of(fiber: Value) -> Value {
 }
 
 fn current() -> Value {
-    unsafe { nat_rust_fiber_current() }
+    crate::thread_object::current_fiber_value()
 }
 
 fn raise_message<T>(env: *mut c_void, class: &CStr, message: Value, ne: Ne) -> RubyResult<T> {
