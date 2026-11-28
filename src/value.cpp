@@ -26,42 +26,6 @@ Value Value::integer(TM::String &&str) {
 
 extern "C" Rust::Status nat_rust_send(Env *, uint64_t, SymbolObject *, Args *, Block *, MethodVisibility, const uint64_t *, Rust::CheckedExit *, std::exception_ptr *, uint64_t *) noexcept;
 
-// Keep these tags in sync with value.rs.
-enum class CoercionHook : uint8_t { RespondTo,
-    RespondToMissing,
-    MethodMissing };
-
-// Entries of the built-in hooks, recorded after the bindings are installed.
-static Block::CheckedFn s_default_respond_to = nullptr;
-static Block::CheckedFn s_default_respond_to_missing = nullptr;
-static Block::CheckedFn s_default_method_missing = nullptr;
-
-void Rust::record_default_coercion_hooks(Env *env) {
-    auto *global = GlobalEnv::the();
-    auto *kernel = global->Object()->const_fetch("Kernel"_s).as_module();
-    s_default_respond_to = kernel->find_method(env, "respond_to?"_s).method()->checked_fn();
-    s_default_respond_to_missing = kernel->find_method(env, "respond_to_missing?"_s).method()->checked_fn();
-    s_default_method_missing = global->BasicObject()->find_method(env, "method_missing"_s).method()->checked_fn();
-}
-
-extern "C" int nat_rust_coercion_hook_arguments(Method *method, CoercionHook hook) noexcept {
-    if (!method)
-        return 0;
-
-    auto entry = method->checked_fn();
-    switch (hook) {
-    case CoercionHook::RespondTo:
-        if (entry == s_default_respond_to)
-            return 0;
-        return method->arity() == 1 ? 1 : 2;
-    case CoercionHook::RespondToMissing:
-        return entry == s_default_respond_to_missing ? 0 : 2;
-    case CoercionHook::MethodMissing:
-        return entry == s_default_method_missing ? 0 : 1;
-    }
-    NAT_UNREACHABLE();
-}
-
 Value Rust::dispatch_send(Env *env, Value receiver, SymbolObject *name, Args &&args, Block *block, MethodVisibility visibility, const Value *caller, CheckedExit *exit) {
     std::exception_ptr native_exception;
     uint64_t payload = 0;
@@ -191,10 +155,6 @@ bool Value::respond_to(Env *env, SymbolObject *name, bool include_all) {
     uint64_t payload = 0;
     auto status = nat_rust_value_respond_to(env, nat_llvm_pack(*this), nat_llvm_pack(name), nat_llvm_pack("respond_to?"_s), include_all, &native_exception, &payload);
     return nat_llvm_unpack(Rust::unwrap(status, payload, native_exception)).is_truthy();
-}
-
-extern "C" Rust::Status nat_rust_dig_array_lookup(Env *env, uint64_t receiver, uint64_t key, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture([&] { return nat_llvm_pack(nat_llvm_unpack(receiver).as_array()->ref(env, nat_llvm_unpack(key))); }, native_exception, payload);
 }
 
 bool Value::is_array() const { return type() == ObjectType::Array; }

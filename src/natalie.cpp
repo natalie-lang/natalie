@@ -14,7 +14,6 @@ namespace Natalie {
 // coercion hooks, the main thread's stack and native handles, and the
 // signal handlers.
 extern "C" void nat_rust_start_main_thread(Env *env, void *start_of_stack) noexcept {
-    Rust::record_default_coercion_hooks(env);
     ThreadObject::finish_main_thread_setup(env, start_of_stack);
     trap_signal(SIGINT, sigint_handler);
     trap_signal(SIGPIPE, sigpipe_handler);

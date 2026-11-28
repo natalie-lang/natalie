@@ -73,14 +73,6 @@ impl Value {
 }
 
 extern "C" {
-    fn nat_rust_coercion_hook_arguments(method: *mut c_void, hook: CoercionHook) -> c_int;
-    fn nat_rust_dig_array_lookup(
-        env: *mut c_void,
-        receiver: Value,
-        key: Value,
-        native_exception: *mut c_void,
-        payload: *mut u64,
-    ) -> Status;
 }
 
 #[repr(C)]
@@ -196,12 +188,65 @@ unsafe fn send_tagged_arguments(
     read_value_outcome(status, result)
 }
 
-// Keep these tags in sync with value.cpp.
-#[repr(u8)]
+#[derive(Clone, Copy)]
 enum CoercionHook {
     RespondTo,
     RespondToMissing,
     MethodMissing,
+}
+
+impl CoercionHook {
+    fn slot(self) -> *mut usize {
+        let hooks = core::ptr::addr_of_mut!(DEFAULT_HOOKS);
+        match self {
+            CoercionHook::RespondTo => unsafe { core::ptr::addr_of_mut!((*hooks)[0]) },
+            CoercionHook::RespondToMissing => unsafe { core::ptr::addr_of_mut!((*hooks)[1]) },
+            CoercionHook::MethodMissing => unsafe { core::ptr::addr_of_mut!((*hooks)[2]) },
+        }
+    }
+}
+
+// The entries of the built-in respond_to?, respond_to_missing?, and
+// method_missing, so conversions can skip calling hooks nobody overrode.
+// Startup writes them before any other thread exists.
+static mut DEFAULT_HOOKS: [usize; 3] = [0; 3];
+
+/// Records the built-in coercion hooks. Startup calls this after the
+/// built-in Ruby files run.
+pub(crate) fn record_default_coercion_hooks(env: *mut c_void, ne: *mut c_void) -> RubyResult<()> {
+    let kernel = crate::top_level_constant(env, c"Kernel", ne)?;
+    let basic_object = crate::top_level_constant(env, c"BasicObject", ne)?;
+    let hooks = [
+        (kernel, c"respond_to?", CoercionHook::RespondTo),
+        (kernel, c"respond_to_missing?", CoercionHook::RespondToMissing),
+        (basic_object, c"method_missing", CoercionHook::MethodMissing),
+    ];
+    let mut index = 0;
+    while let Some(&(owner, name, hook)) = hooks.get(index) {
+        let name = intern_method_name(name, ne)?;
+        if let Some((method, _)) = crate::module_object::find_method(owner.to_bits() as *mut c_void, name.to_bits() as *mut c_void) {
+            unsafe { hook.slot().write(crate::method::method_entry(method) as usize) };
+        }
+        index = index.wrapping_add(1);
+    }
+    Ok(())
+}
+
+// How many arguments a coercion hook takes, or 0 when it is the built-in one
+// (or missing) and can be skipped.
+unsafe fn coercion_hook_arguments(method: *mut c_void, hook: CoercionHook) -> c_int {
+    if method.is_null() {
+        return 0;
+    }
+    let entry = unsafe { crate::method::method_entry(method) } as usize;
+    if entry == unsafe { hook.slot().read() } {
+        return 0;
+    }
+    match hook {
+        CoercionHook::RespondTo if unsafe { crate::method::method_arity(method) } == 1 => 1,
+        CoercionHook::RespondTo | CoercionHook::RespondToMissing => 2,
+        CoercionHook::MethodMissing => 1,
+    }
 }
 
 pub(crate) fn intern_method_name(name: &CStr, native_exception: *mut c_void) -> RubyResult<Value> {
@@ -227,7 +272,7 @@ pub(crate) unsafe fn call_optional_conversion(
     let name = intern_method_name(name, native_exception)?;
     let respond_to = intern_method_name(c"respond_to?", native_exception)?;
     let method = unsafe { probe_value_method(env, receiver, respond_to, native_exception) }?;
-    let arguments = unsafe { nat_rust_coercion_hook_arguments(method, CoercionHook::RespondTo) };
+    let arguments = unsafe { coercion_hook_arguments(method, CoercionHook::RespondTo) };
     if arguments != 0 {
         let responds = if arguments == 1 {
             unsafe { send_tagged_arguments(env, receiver, respond_to, &[name], native_exception) }?.is_truthy()
@@ -245,14 +290,14 @@ pub(crate) unsafe fn call_optional_conversion(
 
     let respond_to_missing = intern_method_name(c"respond_to_missing?", native_exception)?;
     let method = unsafe { probe_value_method(env, receiver, respond_to_missing, native_exception) }?;
-    let custom = unsafe { nat_rust_coercion_hook_arguments(method, CoercionHook::RespondToMissing) } != 0;
+    let custom = unsafe { coercion_hook_arguments(method, CoercionHook::RespondToMissing) } != 0;
     if custom && !unsafe { call_respond_hook(env, receiver, respond_to_missing, name, true, native_exception) }? {
         return Ok(None);
     }
 
     let method_missing = intern_method_name(c"method_missing", native_exception)?;
     let method = unsafe { probe_value_method(env, receiver, method_missing, native_exception) }?;
-    if unsafe { nat_rust_coercion_hook_arguments(method, CoercionHook::MethodMissing) } == 0 {
+    if unsafe { coercion_hook_arguments(method, CoercionHook::MethodMissing) } == 0 {
         return Ok(None);
     }
     let frame = unsafe { Args::push(&ArgsSource::tagged(&[name]), 1, false, native_exception) }?;
@@ -593,7 +638,7 @@ pub(crate) unsafe extern "C" fn nat_rust_dig(
         let mut has_more = false;
         let key = unsafe { nat_rust_dig_take_key(env, args, &mut has_more) };
         let status = if is_array {
-            unsafe { nat_rust_dig_array_lookup(env, receiver, key, native_exception, &mut payload) }
+            unsafe { crate::array_object::nat_rust_array_slice(env, receiver, key, Value::NIL, false, native_exception, &mut payload) }
         } else {
             unsafe {
                 nat_rust_hash_ref(
@@ -649,11 +694,8 @@ crate::rust_method::rust_method!(nat_rust_basic_object_method_missing, |env, rec
         let exception = crate::send_with_arguments(env, error, c"new", &[message], ne)?;
         return unsafe { crate::env::raise_prepared(env, exception.to_bits(), ne) };
     }
-    extern "C" {
-        fn nat_rust_args_shift_first(env: *mut c_void, args: *mut c_void) -> Value;
-    }
     let frame = args.frame().cast_mut();
-    unsafe { nat_rust_args_shift_first(env, frame) };
+    unsafe { crate::args::shift_native_argument(frame) };
     let caller = unsafe { crate::env::caller_environment(env) };
     let mut detail = 0;
     let status = unsafe { nat_rust_raise_missing_method(caller, receiver, name.to_bits() as *mut c_void, frame, ne, &mut detail) };

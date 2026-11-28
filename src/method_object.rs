@@ -36,7 +36,6 @@ struct MethodParts {
 }
 
 extern "C" {
-    fn nat_rust_args_shift_first(env: *mut c_void, args: *mut c_void) -> Value;
     fn nat_rust_module_inspect_string(module: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
 }
 
@@ -218,7 +217,7 @@ crate::rust_method::rust_method!(nat_rust_unbound_method_eq, |_, method, args, _
 crate::rust_method::rust_method!(nat_rust_unbound_method_bind, |env, method, args, _, _, ne| bind_method(env, method, args.get(0), ne));
 crate::rust_method::rust_method!(nat_rust_unbound_method_bind_call, |env, method, args, _, block, ne| {
     let frame = args.frame().cast_mut();
-    let receiver = unsafe { nat_rust_args_shift_first(env, frame) };
+    let receiver = unsafe { crate::args::shift_native_argument(frame) };
     let bound = bind_method(env, method, receiver, ne)?;
     call_method(env, bound, frame, block, ne)
 });

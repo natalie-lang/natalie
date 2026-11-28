@@ -101,7 +101,6 @@ struct Keyword {
 
 uint64_t unwrap(Status status, uint64_t payload, const std::exception_ptr &native_exception);
 
-void record_default_coercion_hooks(Env *);
 Value dispatch_send(Env *, Value receiver, SymbolObject *, Args &&, Block *, MethodVisibility, const Value *caller, CheckedExit *);
 
 }

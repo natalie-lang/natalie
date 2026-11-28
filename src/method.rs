@@ -675,6 +675,22 @@ pub(crate) struct MethodData {
 }
 
 const METHOD_KIND: u8 = 10;
+
+/// The method's checked entry, which identifies its implementation.
+///
+/// # Safety
+///
+/// `method` is a live Method cell.
+pub(crate) unsafe fn method_entry(method: *const c_void) -> *const c_void {
+    unsafe { (*method_data(method)).checked_function }
+}
+
+/// # Safety
+///
+/// `method` is a live Method cell.
+pub(crate) unsafe fn method_arity(method: *const c_void) -> c_int {
+    unsafe { (*method_data(method)).arity }
+}
 const METHOD_DATA_OFFSET: usize = 8;
 const METHOD_SIZE: usize = METHOD_DATA_OFFSET + core::mem::size_of::<MethodData>();
 

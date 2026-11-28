@@ -35,8 +35,4 @@ extern "C" Rust::Status nat_rust_method_object_to_proc(Env *env, uint64_t method
     return Rust::capture([&] { return nat_llvm_pack(method_object_to_proc(env, nat_llvm_unpack(method_object))); }, native_exception, payload);
 }
 
-extern "C" uint64_t nat_rust_args_shift_first(Env *env, Args *args) noexcept {
-    return nat_llvm_pack(args->shift(env, true));
-}
-
 }

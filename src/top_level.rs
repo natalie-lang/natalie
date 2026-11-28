@@ -199,6 +199,10 @@ pub(crate) unsafe extern "C" fn nat_rust_main(argc: c_int, argv: *const *const c
         unsafe { nat_rust_clean_up_and_exit(1) };
     };
     load_builtin_files(env);
+    if crate::value::record_default_coercion_hooks(env, ne).is_err() {
+        unsafe { crate::errors::write_stderr(b"[FATAL] could not find the coercion hooks\n") };
+        unsafe { nat_rust_clean_up_and_exit(1) };
+    }
     unsafe { crate::llvm_runtime::nat_llvm_build_vars(env, 0) };
     let mut start_of_stack = 0usize;
     unsafe { nat_rust_start_main_thread(env, core::ptr::addr_of_mut!(start_of_stack).cast()) };
