@@ -3,6 +3,13 @@
 
 namespace Natalie {
 
+// Compiled code emits parameter tables with this layout and these kinds.
+static_assert(sizeof(ParamDescriptor) == 16 && offsetof(ParamDescriptor, name) == 8);
+static_assert(static_cast<int>(ParamKind::Req) == 1 && static_cast<int>(ParamKind::Opt) == 2
+    && static_cast<int>(ParamKind::Rest) == 3 && static_cast<int>(ParamKind::KeyReq) == 4
+    && static_cast<int>(ParamKind::Key) == 5 && static_cast<int>(ParamKind::KeyRest) == 6
+    && static_cast<int>(ParamKind::NoKey) == 7 && static_cast<int>(ParamKind::Block) == 8);
+
 // Rust reads these fields at fixed offsets (see the accessors next to each
 // state block in src/*.rs).
 struct ObjectLayout {

@@ -18,35 +18,7 @@ extern "C" Env *build_top_env() {
 
 extern "C" int EVAL(Env *env, Value *result_memory) {
     /*NAT_EVAL_INIT*/
-
-    [[maybe_unused]] Value self = GlobalEnv::the()->main_obj();
-    volatile bool run_exit_handlers = true;
-
-    // kinda hacky, but needed for top-level begin/rescue
-    Args args;
-    Block *block = nullptr;
-
-    Value result = Value::nil();
-    try {
-        result = [&]() -> Value {
-            /*NAT_EVAL_BODY*/
-            return Value::nil();
-        }();
-        run_exit_handlers = false;
-        run_at_exit_handlers(env);
-    } catch (ExceptionObject *exception) {
-        // Top-level `return` reaches here as a LocalJumpError(:Return) when
-        // wrapped in a begin/ensure (the conversion is needed to run ensure).
-        // MRI exits the script gracefully and discards the value.
-        if (exception->local_jump_error_type() == LocalJumpErrorType::Return) {
-            run_exit_handlers = false;
-            run_at_exit_handlers(env);
-        } else {
-            handle_top_level_exception(env, exception, run_exit_handlers);
-            return 1;
-        }
-    }
-    memcpy(result_memory, &result, sizeof(Value));
+    /*NAT_EVAL_BODY*/
     return 0;
 }
 

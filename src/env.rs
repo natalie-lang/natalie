@@ -90,6 +90,11 @@ fn env_data(env: *const c_void) -> *mut EnvData {
     env.cast::<u8>().wrapping_add(ENV_DATA_OFFSET).cast_mut().cast()
 }
 
+/// Sets the frame the environment was called from.
+pub(crate) unsafe fn set_env_caller(env: *mut c_void, caller: *mut c_void) {
+    unsafe { (*nat_rust_env_references(env).cast_mut()).caller = caller };
+}
+
 /// Sets the lexical scope constants and `def` resolve in.
 pub(crate) unsafe fn set_env_lexical_scope(env: *mut c_void, scope: *mut c_void) {
     unsafe { (*nat_rust_env_references(env).cast_mut()).lexical_scope = scope };

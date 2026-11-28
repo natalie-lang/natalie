@@ -67,6 +67,7 @@ mod throw_catch_exception;
 mod thread_group_object;
 mod thread_object;
 mod time_object;
+mod top_level;
 mod value;
 mod void_p_object;
 

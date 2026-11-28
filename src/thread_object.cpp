@@ -499,13 +499,4 @@ extern "C" void nat_rust_thread_prepare_context(ThreadObject *thread) noexcept {
 #endif
 }
 
-// Reports an exception that ended a thread, or exits for SystemExit.
-extern "C" Rust::Status nat_rust_handle_thread_exception(Env *env, ExceptionObject *exception, std::exception_ptr *native_exception, uint64_t *payload) noexcept {
-    return Rust::capture_status([&] {
-        handle_top_level_exception(env, exception, false);
-        return Rust::Status::Ok;
-    },
-        native_exception, payload);
-}
-
 }

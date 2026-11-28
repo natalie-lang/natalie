@@ -10,12 +10,7 @@ end
 task default: :build
 
 desc 'Build the LLVM runtime bridge and executable startup object'
-task llvm_runtime: %w[build/llvm_runtime.o build/llvm_main.o]
-
-file 'build/llvm_runtime.o' => %w[tools/llvm_runtime.cpp .build] + HEADERS do |t|
-  ENV['BUILD'] ||= current_build_mode
-  sh "#{cxx} #{cxx_flags.join(' ')} -std=#{STANDARD} -c -o #{t.name} #{t.source}"
-end
+task llvm_runtime: %w[build/llvm_main.o]
 
 file 'build/llvm_main.cpp' =>
        %w[src/main_template.cpp lib/natalie/compiler/native_build/source_file.rb Rakefile] +
@@ -28,7 +23,7 @@ file 'build/llvm_main.cpp' =>
   source =
     Natalie::Compiler::NativeBuild::SourceFile.new(
       type: :main,
-      body: 'return nat_llvm_unpack(nat_llvm_eval(env, nat_llvm_pack(self)));',
+      body: 'return nat_rust_eval_program(env, result_memory, nat_llvm_eval);',
       transform_data: data,
       ruby_path: '(llvm)',
       compiler: compiler,
@@ -449,8 +444,7 @@ SOURCES = PRIMARY_SOURCES + RUBY_SOURCES + LIBNAT_SOURCES + SPECIAL_SOURCES
 PRIMARY_OBJECT_FILES = PRIMARY_SOURCES.sub('src/', 'build/').pathmap('%p.o')
 RUBY_OBJECT_FILES = RUBY_SOURCES.pathmap('build/generated/%{^src/,}p.o')
 SPECIAL_OBJECT_FILES = SPECIAL_SOURCES.pathmap('%p.o')
-OBJECT_FILES =
-  PRIMARY_OBJECT_FILES + RUBY_OBJECT_FILES + SPECIAL_OBJECT_FILES + %w[build/llvm_runtime.o build/rust_runtime.rs.o]
+OBJECT_FILES = PRIMARY_OBJECT_FILES + RUBY_OBJECT_FILES + SPECIAL_OBJECT_FILES + %w[build/rust_runtime.rs.o]
 
 # Rust extensions (`require 'name.rs'`) compile against this metadata.
 RUST_RUNTIME_METADATA = 'build/libnatalie_runtime.rmeta'

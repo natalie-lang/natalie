@@ -21,4 +21,5 @@ inline Natalie::Value nat_llvm_unpack(uint64_t bits) {
     return value;
 }
 
-extern "C" uint64_t nat_llvm_eval(Natalie::Env *, uint64_t);
+extern "C" uint32_t nat_llvm_eval(Natalie::Env *, uint64_t, uint64_t *);
+extern "C" int nat_rust_eval_program(Natalie::Env *, Natalie::Value *, uint32_t (*)(Natalie::Env *, uint64_t, uint64_t *));

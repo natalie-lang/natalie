@@ -81,10 +81,6 @@ Env *build_top_env();
 
 const char *find_current_method_name(Env *env);
 
-void run_at_exit_handlers(Env *env);
-void print_exception_with_backtrace(Env *env, ExceptionObject *exception, ThreadObject *thread = nullptr);
-void handle_top_level_exception(Env *, ExceptionObject *, bool);
-
 void arg_spread(Env *env, const Args &args, const char *arrangement, ...);
 
 enum class CoerceInvalidReturnValueMode {
@@ -103,6 +99,7 @@ int pclose2(FILE *, pid_t);
 void set_status_object(Env *, pid_t, int);
 
 void clean_up_and_exit(int status);
+extern "C" void nat_rust_init_builtin_file(const char *name, uint32_t status, uint64_t payload);
 
 inline Value find_top_level_const(Env *env, SymbolObject *name) {
     return Object::const_find(env, GlobalEnv::the()->Object(), name).value();

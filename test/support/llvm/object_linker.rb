@@ -8,17 +8,18 @@ module LlvmObjectLinker
     context = { required_cpp_files: {}, source_path: '(object host)', compile_cxx_flags: [], compile_ld_flags: [] }
     backend = Struct.new(:compiled_files, :compiler_context).new({}, context)
     data = Natalie::Compiler::NativeBuild::TransformData.new
-    names = objects.map { |path| "init_#{Natalie::Compiler::NativeBuild.object_name(path)}" }
-    data.top[:initializers] = names.map { |name| "Value #{name}(Env *, Value);" }.join("\n")
+    names = objects.map { |path| "nat_init_#{Natalie::Compiler::NativeBuild.object_name(path)}" }
+    data.top[:llvm] = '#include "natalie/llvm_runtime.hpp"'
+    data.top[:initializers] = names.map { |name| "extern \"C\" uint32_t #{name}(Env *, Value, uint64_t *);" }.join("\n")
     calls =
       names.map do |name|
-        call = "#{name}(env, self)"
-        print_results ? "self.send(env, \"p\"_s, { #{call} });" : "#{call};"
+        call = "if (#{name}(env, self, &outcome)) return 1;"
+        print_results ? "#{call} self.send(env, \"p\"_s, { nat_llvm_unpack(outcome) });" : call
       end
     source =
       Natalie::Compiler::NativeBuild::SourceFile.new(
         type: :main,
-        body: calls.join("\n") + "\nreturn Value::nil();",
+        body: ['Value self = GlobalEnv::the()->main_obj();', 'uint64_t outcome = 0;', *calls, 'return 0;'].join("\n"),
         transform_data: data,
         ruby_path: '(object host)',
         compiler: compiler,
@@ -27,7 +28,7 @@ module LlvmObjectLinker
     source.out_path = File.join(File.dirname(executable), 'object-host.o')
     host = source.compile_object_file
     Natalie::Compiler::NativeBuild::Linker.new(
-      in_paths: [host, *objects, Natalie::Compiler::LlvmBackend::RUNTIME_BRIDGE],
+      in_paths: [host, *objects],
       out_path: executable,
       compiler: compiler,
       compiler_context: context,

@@ -9,7 +9,7 @@ class CompilerTest < Minitest::Test
     assert_instance_of Natalie::Compiler::LlvmBackend, compiler.backend
     stdout, stderr, status = run_cli('-d', 'code', '-e', '42')
     assert status.success?, stderr
-    assert_includes stdout, 'define i64 @nat_llvm_eval'
+    assert_includes stdout, 'define i32 @nat_llvm_eval'
     refute_includes stdout, '#include'
   end
 
@@ -271,7 +271,7 @@ class CompilerTest < Minitest::Test
       env = { 'CXX' => File.join(dir, 'no-cpp-compiler') }
       stdout, stderr, status = run_cli('--emit-llvm', '-e', 'puts 40 + 2', env: env)
       assert status.success?, stderr
-      assert_includes stdout, 'define i64 @nat_llvm_eval'
+      assert_includes stdout, 'define i32 @nat_llvm_eval'
       refute_includes stdout, '#include'
       path = File.join(dir, 'program.o')
       ir_path = File.join(dir, 'program.ll')
@@ -959,7 +959,7 @@ class CompilerTest < Minitest::Test
     ir, stderr, status = run_cli('--emit-llvm', '-e', code)
     assert status.success?, stderr
     assert_includes ir, 'define internal i32 @nat_llvm_eval_body'
-    assert_includes ir, 'call i64 @nat_llvm_run_entry'
+    assert_includes ir, 'call i32 @nat_llvm_run_entry'
   end
 
   def test_return_in_required_file_only_exits_that_file

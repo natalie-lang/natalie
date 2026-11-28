@@ -218,7 +218,9 @@ module Natalie
         end
 
         def object_file_declarations
-          object_files.map { |name| "Value init_#{name.tr('/', '_')}(Env *env, Value self);" }.join("\n")
+          object_files
+            .map { |name| "extern \"C\" uint32_t nat_init_#{name.tr('/', '_')}(Env *, Value, uint64_t *);" }
+            .join("\n")
         end
 
         def symbols_declaration
@@ -250,7 +252,12 @@ module Natalie
         end
 
         def init_object_files
-          object_files.map { |name| "init_#{name.tr('/', '_')}(env, self);" }.join("\n")
+          object_files
+            .map do |name|
+              "nat_rust_init_builtin_file(#{name.inspect}, nat_init_#{name.tr('/', '_')}(env, self, &outcome), outcome);"
+            end
+            .unshift('uint64_t outcome = 0;')
+            .join("\n")
         end
 
         def init_symbols

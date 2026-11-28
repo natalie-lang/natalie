@@ -13,8 +13,7 @@ module Natalie
       include NativeBuild::PkgConfig
 
       ROOT_DIR = File.expand_path('../../../..', __dir__)
-      RUNTIME_BRIDGE = File.join(ROOT_DIR, 'build/llvm_runtime.o').freeze
-      RUNTIME_OBJECTS = [RUNTIME_BRIDGE, File.join(ROOT_DIR, 'build/llvm_main.o')].freeze
+      RUNTIME_OBJECTS = [File.join(ROOT_DIR, 'build/llvm_main.o')].freeze
 
       def initialize(instructions, compiler:, compiler_context:)
         @instructions = instructions
@@ -87,9 +86,9 @@ module Natalie
         if @compiler.options[:keep_source] && !@compiler.build_dir
           write_files_for_debugging.each { |path| puts "source file path is: #{path}" }
         end
-        runtime_objects = library? || @custom_entrypoint ? [RUNTIME_BRIDGE] : RUNTIME_OBJECTS
+        runtime_objects = library? || @custom_entrypoint ? [] : RUNTIME_OBJECTS
         missing = runtime_objects.reject { |path| File.file?(path) }
-        raise CompileError, 'Build the LLVM runtime bridge first: bundle exec rake llvm_runtime' unless missing.empty?
+        raise CompileError, 'Build the LLVM entry point first: bundle exec rake llvm_runtime' unless missing.empty?
         if @compiler.build_dir
           return(
             build_cache.lock do
@@ -194,7 +193,7 @@ module Natalie
         backend = Struct.new(:compiled_files, :compiler_context).new({}, context)
         NativeBuild::SourceFile.new(
           type: :main,
-          body: 'return nat_llvm_unpack(nat_llvm_eval(env, nat_llvm_pack(self)));',
+          body: 'return nat_rust_eval_program(env, result_memory, nat_llvm_eval);',
           transform_data: data,
           ruby_path: @compiler_context.fetch(:source_path),
           compiler: @compiler,

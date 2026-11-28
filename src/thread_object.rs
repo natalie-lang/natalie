@@ -1372,7 +1372,6 @@ unsafe fn nat_rust_exception_set_cause(exception: Value, cause: Value) {
 extern "C" {
     fn nat_rust_thread_attach_native(thread: Value);
     fn nat_rust_thread_prepare_context(thread: Value);
-    fn nat_rust_handle_thread_exception(env: *mut c_void, exception: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn nat_rust_thread_group_add_default(env: *mut c_void, thread: Value, native_exception: *mut c_void, payload: *mut u64) -> Status;
     fn pthread_create(
         thread: *mut usize, attributes: *const c_void, entry: unsafe extern "C" fn(*mut c_void) -> *mut c_void, argument: *mut c_void,
@@ -1402,7 +1401,6 @@ fn remove_from_list(thread: Value) {
 // and Thread#value. With abort_on_exception, the main thread re-raises it.
 unsafe fn finish_with_exception(env: *mut c_void, thread: Value, exception: u64, ne: *mut c_void) {
     let exception = Value::from_bits(exception);
-    let mut payload = 0;
     if unsafe { nat_rust_thread_is_kill_exception(exception) } {
         // Thread#kill unwound the thread. An exception that was pending
         // when the kill arrived can no longer abort the program, but it is
@@ -1412,12 +1410,12 @@ unsafe fn finish_with_exception(env: *mut c_void, thread: Value, exception: u64,
             unsafe { nat_rust_thread_set_terminal_exception(thread, Value::NIL) };
         } else {
             unsafe { nat_rust_thread_set_terminal_exception(thread, cause) };
-            unsafe { nat_rust_handle_thread_exception(env, cause, ne, &mut payload) };
+            let _ = crate::top_level::handle_top_level_exception(env, cause, false, ne);
         }
         return;
     }
     unsafe { nat_rust_thread_set_terminal_exception(thread, exception) };
-    unsafe { nat_rust_handle_thread_exception(env, exception, ne, &mut payload) };
+    let _ = crate::top_level::handle_top_level_exception(env, exception, false, ne);
     if attributes(thread).abort_on_exception || unsafe { nat_rust_thread_global_abort_on_exception() } {
         let _ = crate::send_with_arguments(env, unsafe { nat_rust_thread_main() }, c"raise", &[exception], ne);
     }
@@ -1523,3 +1521,16 @@ fn initialize(env: *mut c_void, thread: Value, args: crate::rust_method::MethodA
 }
 
 rust_method!(nat_rust_thread_initialize, |env, thread, args, _, block, ne| initialize(env, thread, args, block, ne));
+
+pub(crate) fn current_thread_value() -> Value {
+    unsafe { nat_rust_thread_current() }
+}
+
+pub(crate) fn is_main_thread(thread: Value) -> bool {
+    unsafe { nat_rust_thread_is_main(thread) }
+}
+
+/// Whether the thread prints an exception that ends it.
+pub(crate) fn reports_exceptions(thread: Value) -> bool {
+    attributes(thread).report_on_exception
+}

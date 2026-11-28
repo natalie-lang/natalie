@@ -423,9 +423,10 @@ and the rest are positional, with no splats, keywords, or blocks.
 
 `RustCallInstruction` compiles the macro into
 `nat_llvm_rust_call_checked(env, self, @nat_rust_name, args, argc, outcome)`,
-a checked call whose Ruby exits propagate like any other. That adapter in
-`tools/llvm_runtime.cpp` rethrows native C++ exceptions, because compiled
-code has no slot for one. The IR declares each named function once per
+a checked call whose Ruby exits propagate like any other. Like every
+`nat_llvm_*` entry in `src/llvm_runtime.rs`, it rethrows a native C++
+exception through `nat_rust_rethrow_native_exception`, because compiled code
+has no slot for one; step 6 removes native exceptions. The IR declares each named function once per
 module.
 
 On the Rust side, write a body

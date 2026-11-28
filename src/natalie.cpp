@@ -398,88 +398,6 @@ Env *build_top_env() {
     return env;
 }
 
-void run_at_exit_handlers(Env *env) {
-    ArrayObject *at_exit_handlers = env->global_get("$NAT_at_exit_handlers"_s).as_array_or_raise(env);
-
-    // The script has finished; retain its exception context without reporting
-    // it as an active caller beneath each exit handler.
-    Env callback_env { *env };
-    callback_env.set_file(nullptr);
-    callback_env.set_exception(env->exception());
-
-    Value proc;
-    while (!(proc = at_exit_handlers->pop()).is_nil()) {
-        if (proc.is_proc())
-            proc_block(proc)->run(&callback_env, {}, nullptr);
-    }
-}
-
-void print_exception_with_backtrace(Env *env, ExceptionObject *exception, ThreadObject *thread) {
-    std::lock_guard<std::recursive_mutex> lock(g_gc_recursive_mutex);
-
-    auto out = env->global_get("$stderr"_s);
-
-    if (thread) {
-        auto formatted = StringObject::format("{} terminated with exception (report_on_exception is true):", thread->inspected(env));
-        out.send(env, "puts"_s, { formatted });
-    }
-
-    if (exception->backtrace()) {
-        ArrayObject *backtrace = exception->backtrace()->to_ruby_array();
-        if (backtrace->size() > 0) {
-            out.send(env, "puts"_s, { StringObject::create("Traceback (most recent call last):") });
-            for (int i = backtrace->size() - 1; i > 0; i--) {
-                auto line = backtrace->at(i).as_string_or_raise(env);
-                auto formatted = StringObject::format("        {}: from {}", i, line->string());
-                out.send(env, "puts"_s, { formatted });
-            }
-            auto line = backtrace->at(0).as_string_or_raise(env);
-            auto formatted = StringObject::format("{}: ", line->string());
-            out.send(env, "print"_s, { formatted });
-        }
-    }
-
-    auto formatted = StringObject::format(
-        "{} ({})",
-        exception->to_s(env)->c_str(),
-        exception->klass()->inspect_module());
-    out.send(env, "puts"_s, { formatted });
-}
-
-void handle_top_level_exception(Env *env, ExceptionObject *exception, bool run_exit_handlers) {
-    auto exception_value = Value(exception);
-    if (exception_value.is_a(env, find_top_level_const(env, "SystemExit"_s).as_class())) {
-        auto status = exception->ivar_get(env, "@status"_s);
-        if (run_exit_handlers) run_at_exit_handlers(env);
-        if (status.is_integer()) {
-            auto val = status.integer().to_nat_int_t();
-            if (val >= 0 && val <= 255) {
-                clean_up_and_exit(val);
-            } else {
-                clean_up_and_exit(1);
-            }
-        } else {
-            clean_up_and_exit(1);
-        }
-    } else if (exception_value.is_a(env, find_top_level_const(env, "SignalException"_s).as_class())) {
-        Value signo = exception->ivar_get(env, "@signo"_s);
-        if (signo.is_integer()) {
-            auto val = signo.integer().to_nat_int_t();
-            if (val >= 0 && val <= 255) {
-                clean_up_and_exit(val + 128);
-            } else {
-                clean_up_and_exit(1);
-            }
-        } else {
-            clean_up_and_exit(1);
-        }
-    } else if (ThreadObject::i_am_main()) {
-        print_exception_with_backtrace(env, exception);
-    } else if (ThreadObject::current()->report_on_exception()) {
-        print_exception_with_backtrace(env, exception, ThreadObject::current());
-    }
-}
-
 void arg_spread(Env *env, const Args &args, const char *arrangement, ...) {
     va_list va_args;
     va_start(va_args, arrangement);
@@ -639,6 +557,11 @@ void set_status_object(Env *env, pid_t pid, int status) {
     status_obj->ivar_set(env, "@exitstatus"_s, Value::integer(WEXITSTATUS(status)));
     status_obj->ivar_set(env, "@pid"_s, Value::integer(pid));
     env->global_set("$?"_s, status_obj, true);
+}
+
+extern "C" [[noreturn]] void nat_rust_clean_up_and_exit(int status) {
+    clean_up_and_exit(status);
+    __builtin_unreachable();
 }
 
 void clean_up_and_exit(int status) {

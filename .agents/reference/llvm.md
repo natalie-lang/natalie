@@ -8,19 +8,17 @@
 - `lib/natalie/compiler/backends/llvm_backend/native_ffi.rb`: LLVM bindings for the self-hosted compiler.
 - `lib/natalie/compiler/backends/llvm_backend/units.rb` and `build_cache.rb`: separate Ruby compilation units and cached artifacts.
 - `lib/natalie/compiler/instructions/`: instruction-specific `generate_llvm` methods.
-- `tools/llvm_runtime.cpp` and `include/natalie/llvm_runtime.hpp`: precompiled runtime bridge.
+- `src/llvm_runtime.rs`: the runtime entry points compiled code calls (`nat_llvm_*`); every one returns a status and payload or cannot fail. `include/natalie/llvm_runtime.hpp` packs `Value`s for the remaining C++.
 - `src/constant.cpp` and `include/natalie/constant.hpp`: deferred autoload callbacks and their GC roots.
 - `test/ruby/compiler_test.rb`, `build_dir_test.rb`, and `debug_info_test.rb`: compiler integration regressions, included in the normal test suite.
 - `examples/llvm_poc.rb`: supported-feature example.
 
-Keep instruction-specific generation in the instruction classes. Format the bridge
-explicitly with `clang-format` when editing it.
+Keep instruction-specific generation in the instruction classes.
 
 ## Build and Run
 
-The normal build compiles runtime Ruby files with LLVM and includes the runtime
-bridge in Natalie's runtime libraries. It also builds the executable startup
-object. The REPL compiler library and `rake bootstrap` compiler executable are
+The normal build compiles runtime Ruby files with LLVM into Natalie's runtime
+libraries. It also builds the executable startup object (`build/llvm_main.o`). The REPL compiler library and `rake bootstrap` compiler executable are
 also compiled with LLVM. The CLI, compiler API, compile-time load-path helpers,
 and REPL use LLVM. The former C++ Ruby-code backend has been removed.
 After building Natalie, run a script:
@@ -92,7 +90,7 @@ The lower-level `Native` emitter accepts `build: 'release'` to select the same
 pipeline; its default remains unoptimized.
 
 Sanitized builds instrument LLVM functions with AddressSanitizer as well as
-instrumenting native sidecars. Build the runtime and bridge in sanitized mode
+instrumenting native sidecars. Build the runtime and entry point in sanitized mode
 before running sanitized programs. `NAT_SANITIZE_FLAG_VALUE=address` is supported;
 other sanitizer selections currently report a compile error for LLVM output.
 `bundle exec rake test_asan` also checks that instrumentation detects an
@@ -101,7 +99,7 @@ a compatible C++ AddressSanitizer runtime in addition to the shared LLVM library
 
 ## REPL
 
-Build the compiler library and LLVM bridge, then start the REPL without a script:
+Build the compiler library and LLVM entry point, then start the REPL without a script:
 
 ```sh
 bundle exec rake libnat llvm_runtime
@@ -171,9 +169,9 @@ object with the C driver.
 ## Shared Libraries
 
 Relocatable object output (`--compilation-type=object -c widgets.rb.o`) exports
-`nat_init_<object_name>(Env *, Value)`, generated in IR, and the same function
-under its C++ name `Value init_<object_name>(Env *, Value)`. Link the resulting object with the LLVM runtime bridge and
-Natalie's runtime. Each object's LLVM entrypoints and required file symbols have an output-specific namespace, allowing multiple objects to
+`nat_init_<object_name>(Env *env, Value self, uint64_t *outcome)`, generated in
+IR, which returns a status (0 for success) and writes the final value or the
+exception to `outcome`. Link the resulting object with Natalie's runtime. Each object's LLVM entrypoints and required file symbols have an output-specific namespace, allowing multiple objects to
 link together. Initializers preserve the caller's `$0`, return their final Ruby
 value, and support explicit returns and `ensure`.
 
@@ -187,15 +185,15 @@ bin/natalie --backend=llvm --compilation-type=shared-object \
   -c build/widgets.so widgets.rb
 ```
 
-The library exports `nat_init_widgets(Env *, Value)` (and the C++-named
-`init_widgets`). It runs inside the calling process's Natalie runtime; it does
-not create a runtime or contain an executable `main`. The initializer calls
-`nat_llvm_run_library_initializer` in the LLVM bridge, which runs the file in a
-frame of its own. The link includes the LLVM bridge and uses shared-library
-flags automatically. Rust and C extensions are linked in too.
+The library exports `nat_init_widgets(Env *, Value, uint64_t *)`, with the same
+status-and-outcome ABI. It runs inside the calling process's Natalie runtime; it
+does not create a runtime or contain an executable `main`. The initializer calls
+`nat_llvm_run_library_initializer`, which runs the file in a frame of its own.
+Native loaders call it through `nat_llvm_call_library_initializer`. The link uses
+shared-library flags automatically. Rust and C extensions are linked in too.
 
 Initialization preserves the caller's `$0` and returns the final expression
-value, matching the C++ initializer ABI. Explicit Ruby returns and exceptions,
+value. Explicit Ruby returns and exceptions,
 including `ensure`, also cross this boundary. Generated LLVM
 functions and native wrappers are local or hidden so multiple libraries can
 be loaded into the same process. Non-local jumps use private address tokens
@@ -219,10 +217,7 @@ Sends, `super`, yields, and non-local jumps in those callbacks return exits
 through that ABI. The driver in `src/llvm_runtime.rs` selects handlers,
 preserves the pending exit through cleanup, and restores `$!` on scope exit.
 A rescue region can restart its body when the retry target matches, including
-after an intervening ensure. The C++ bridge catches exceptions from legacy
-callbacks and resumes native unwinding after Rust returns.
-Native exceptions run Ruby ensure handlers while the bridge holds the
-pending exception. A cleanup exit can replace it. Ruby rescue clauses
+after an intervening ensure. A cleanup exit can replace the pending one. Ruby rescue clauses
 match Ruby exceptions, and native exits leave the active `$!` in place.
 
 All generated Ruby bodies use the status-and-payload ABI. The
@@ -239,9 +234,11 @@ that target the current loop after intervening ensure handlers run. LLVM
 branches for matching jumps and propagates the remaining Ruby exits.
 
 The main Ruby file returns checked outcomes for executables, relocatable and
-shared objects, and REPL snippets. The entry adapter returns normal values
-and matching top-level return values to the caller and resumes unwinding for
-other exits. Required and loaded file bodies also return checked outcomes.
+shared objects, and REPL snippets. Its entry point (`nat_llvm_eval`, or
+`nat_llvm_eval_<namespace>` for objects) turns a matching top-level `return`
+into the file's value and passes other exits to its caller. `main` and the
+REPL's `EVAL` finish through `nat_rust_eval_program`, which runs `at_exit`
+handlers or reports the uncaught exception (`src/top_level.rs`). Required and loaded file bodies also return checked outcomes.
 Rust identifies a return that belongs to the file being loaded. The loader
 keeps the feature registered on success and rolls it back before propagating
 a failed require.

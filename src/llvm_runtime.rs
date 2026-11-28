@@ -63,18 +63,6 @@ unsafe fn is_file_return(exit: &RubyExit, point: i64) -> bool {
 
 /// # Safety
 ///
-/// When the status is a Ruby exception, the payload points to a live exception.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn nat_rust_matches_file_return(
-    status: Status,
-    payload: u64,
-    point: i64,
-) -> bool {
-    matches!(read_outcome(status, payload), Err(exit) if unsafe { is_file_return(&exit, point) })
-}
-
-/// # Safety
-///
 /// The bridge supplies a live environment, path, file body, and outcome slots.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn nat_rust_load_file(
@@ -2020,4 +2008,132 @@ unsafe extern "C" fn nat_llvm_super_checked(
         let mut args = crate::args::NativeArgs::borrowed(frame.start(), frame.len(), frame.has_keywords());
         unsafe { call_super(env, receiver, &mut args, block, ne, payload) }
     })
+}
+
+// Entering compiled code: the program's top level, a REPL input, and a
+// shared library's or object's initializer. Each entry returns a status.
+
+type ProgramEntry = unsafe extern "C" fn(*mut c_void, Value, *mut u64) -> Status;
+
+/// Runs a file's top level. A `return` at the top level ends it with the
+/// returned value.
+///
+/// # Safety
+///
+/// `body` is the compiled file and `payload` writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_run_entry(env: *mut c_void, receiver: Value, body: ProgramEntry, point: i64, payload: *mut u64) -> Status {
+    let status = unsafe { body(env, receiver, payload) };
+    if matches!(status, Status::RubyException) && unsafe { matches_jump(payload.read(), point) } {
+        return checked_status(|ne| unsafe { crate::method::nat_rust_method_exit_value(env, payload.read(), ne, payload) });
+    }
+    status
+}
+
+/// Runs a shared library's or object's top level in a frame of its own under
+/// the loader's environment.
+///
+/// # Safety
+///
+/// `entry` is the library's compiled entry and `payload` writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_run_library_initializer(env: *mut c_void, receiver: Value, entry: ProgramEntry, payload: *mut u64) -> Status {
+    let file_env = unsafe { crate::env::nat_rust_copy_env(env) };
+    unsafe { crate::env::set_env_caller(file_env, crate::env::caller_environment(env)) };
+    unsafe { entry(file_env, receiver, payload) }
+}
+
+/// Calls a library's `nat_init_<name>` for a native loader.
+///
+/// # Safety
+///
+/// `initializer` is a library's `nat_init_<name>` and the outcome slots are
+/// writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_call_library_initializer(
+    initializer: ProgramEntry, env: *mut c_void, receiver: Value, _native_exception: *mut c_void, payload: *mut u64,
+) -> Status {
+    unsafe { initializer(env, receiver, payload) }
+}
+
+// Finishes a program or REPL input: on success, runs the `at_exit`
+// handlers and writes the value; otherwise reports the exception. A
+// top-level `return` that reached here through an `ensure` ends the program
+// quietly. Returns the process status (0 or 1).
+unsafe fn finish_program(env: *mut c_void, status: Status, payload: u64, result: *mut Value) -> core::ffi::c_int {
+    let mut native_exception: u64 = 0;
+    let ne = core::ptr::addr_of_mut!(native_exception).cast::<c_void>();
+    match read_value_outcome(status, payload) {
+        Ok(value) => match crate::top_level::run_at_exit_handlers(env, ne) {
+            Ok(()) => {
+                unsafe { result.write(value) };
+                0
+            }
+            Err(exit) => {
+                let exception = crate::fiber_object::root_exit_exception(env, exit, ne);
+                let _ = crate::top_level::handle_top_level_exception(env, Value::from_bits(exception), false, ne);
+                1
+            }
+        },
+        Err(RubyExit::Exception(exception)) if unsafe { crate::exception_object::is_return_jump(exception) } => {
+            let _ = crate::top_level::run_at_exit_handlers(env, ne);
+            0
+        }
+        Err(exit) => {
+            let exception = crate::fiber_object::root_exit_exception(env, exit, ne);
+            let _ = crate::top_level::handle_top_level_exception(env, Value::from_bits(exception), true, ne);
+            1
+        }
+    }
+}
+
+/// Runs the program's top level for `main`.
+///
+/// # Safety
+///
+/// `env` is the top frame, `entry` the compiled program, and `result`
+/// writable.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_eval_program(env: *mut c_void, result: *mut Value, entry: ProgramEntry) -> core::ffi::c_int {
+    let main = Value::from_bits(unsafe { (*crate::global_env::global_env_data()).main_obj } as u64);
+    let mut payload = 0;
+    let status = unsafe { entry(env, main, &mut payload) };
+    unsafe { finish_program(env, status, payload, result) }
+}
+
+/// Runs one REPL input: 0 with its value in `result`, or 1 after reporting
+/// an uncaught exception.
+///
+/// # Safety
+///
+/// `env` is the REPL's frame, `entry` the compiled input, and `result`
+/// writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_repl_eval(env: *mut c_void, result: *mut Value, entry: ProgramEntry) -> core::ffi::c_int {
+    unsafe { nat_rust_eval_program(env, result, entry) }
+}
+
+/// Checks a built-in Ruby file's initializer at startup. A failure means
+/// the runtime is broken, so it is reported and the process aborts.
+///
+/// # Safety
+///
+/// `name` is NUL-terminated and `payload` is the initializer's outcome.
+#[no_mangle]
+unsafe extern "C" fn nat_rust_init_builtin_file(name: *const c_char, status: Status, payload: u64) {
+    extern "C" {
+        fn strlen(text: *const c_char) -> usize;
+        fn write(fd: core::ffi::c_int, buffer: *const c_void, count: usize) -> isize;
+        fn abort() -> !;
+    }
+    if matches!(status, Status::Ok) {
+        return;
+    }
+    unsafe {
+        crate::errors::write_stderr(b"[FATAL] the built-in file ");
+        write(2, name.cast(), strlen(name));
+        crate::errors::write_stderr(b".rb failed to load\n");
+    }
+    let _ = payload;
+    unsafe { abort() }
 }
