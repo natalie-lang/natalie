@@ -12,8 +12,9 @@ module Natalie
       end
 
       def generate_llvm(transform)
-        transform.push_call(
-          "call i64 @nat_llvm_keyword_rest(ptr %env, ptr %args, i64 #{@without.size}, ptr #{transform.keyword_names(@without)})",
+        transform.push_checked_call(
+          'nat_llvm_keyword_rest_checked',
+          "ptr %env, ptr %args, i64 #{@without.size}, ptr #{transform.keyword_names(@without)}",
         )
       end
     end

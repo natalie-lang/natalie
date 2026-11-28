@@ -53,6 +53,12 @@ impl ArgsCursor {
         self.start
     }
 
+    /// The frame's keyword Hash, if it has one.
+    pub(crate) fn keyword_hash(&self) -> Option<Value> {
+        let hash = self.keyword_value();
+        (self.keyword_index >= 0 && unsafe { crate::object::nat_rust_value_type(hash) } == crate::object::HASH).then_some(hash)
+    }
+
     // Popping positional arguments from the back shrinks the window but
     // leaves the keyword hash in its slot, so read it from there.
     fn keyword_value(&self) -> Value {
@@ -195,6 +201,10 @@ pub(crate) struct KeywordNames {
 }
 
 impl KeywordNames {
+    pub(crate) fn new(required: *const Value, required_len: usize, optional: *const Value, optional_len: usize) -> Self {
+        Self { required: required.cast(), required_len, optional: optional.cast(), optional_len }
+    }
+
     pub(crate) fn optional(names: &[*mut c_void]) -> Self {
         Self { required: core::ptr::null(), required_len: 0, optional: names.as_ptr(), optional_len: names.len() }
     }
@@ -559,8 +569,42 @@ impl NativeString {
 }
 
 /// Raises MRI's ArgumentError when `count` is outside `min..=max`; `max` of
-/// usize::MAX means no upper bound. `keywords` names required keywords for
-/// the message.
+/// usize::MAX means no upper bound. `keyword(index)` names each of the
+/// `keywords_len` required keywords for the message.
+pub(crate) fn check_argc(
+    env: *mut c_void, count: usize, min: usize, max: usize, keywords_len: usize,
+    keyword: &dyn Fn(usize) -> RubyResult<Value>, native_exception: *mut c_void,
+) -> RubyResult<()> {
+    use crate::errors::Part;
+    if nat_rust_argc_matches(count, min, max) {
+        return Ok(());
+    }
+    let given = Value::from_nonnegative_fixnum(count);
+    let low = Value::from_nonnegative_fixnum(min);
+    let message = crate::errors::message(env, &[Part::Text(b"wrong number of arguments (given "), Part::Display(given), Part::Text(b", expected "), Part::Display(low)], native_exception)?;
+    let append = |text: Value| crate::send_with_arguments(env, message, c"<<", &[text], native_exception).map(|_| ());
+    if max == usize::MAX {
+        append(crate::format_start(c"+", native_exception)?)?;
+    } else if max != min {
+        append(crate::format_start(c"..", native_exception)?)?;
+        append(crate::send_with_arguments(env, Value::from_nonnegative_fixnum(max), c"to_s", &[], native_exception)?)?;
+    }
+    if keywords_len > 0 {
+        append(crate::format_start(if keywords_len == 1 { c"; required keyword: " } else { c"; required keywords: " }, native_exception)?)?;
+        let mut index = 0;
+        while index < keywords_len {
+            if index > 0 {
+                append(crate::format_start(c", ", native_exception)?)?;
+            }
+            append(keyword(index)?)?;
+            index = index.wrapping_add(1);
+        }
+    }
+    append(crate::format_start(c")", native_exception)?)?;
+    crate::errors::raise(env, c"ArgumentError", &[Part::Display(message)], native_exception)
+}
+
+/// [`check_argc`] with the keyword names as TM::Strings.
 ///
 /// # Safety
 ///
@@ -570,36 +614,11 @@ pub(crate) unsafe extern "C" fn nat_rust_check_argc(
     env: *mut c_void, count: usize, min: usize, max: usize, keywords: *const NativeString, keywords_len: usize,
     native_exception: *mut c_void, payload: *mut u64,
 ) -> Status {
-    use crate::errors::Part;
-    if nat_rust_argc_matches(count, min, max) {
-        return Status::Ok;
-    }
-    let outcome = (|| {
-        let given = Value::from_nonnegative_fixnum(count);
-        let low = Value::from_nonnegative_fixnum(min);
-        let message = crate::errors::message(env, &[Part::Text(b"wrong number of arguments (given "), Part::Display(given), Part::Text(b", expected "), Part::Display(low)], native_exception)?;
-        let append = |text: Value| crate::send_with_arguments(env, message, c"<<", &[text], native_exception).map(|_| ());
-        if max == usize::MAX {
-            append(crate::format_start(c"+", native_exception)?)?;
-        } else if max != min {
-            append(crate::format_start(c"..", native_exception)?)?;
-            append(crate::send_with_arguments(env, Value::from_nonnegative_fixnum(max), c"to_s", &[], native_exception)?)?;
-        }
-        if keywords_len > 0 {
-            append(crate::format_start(if keywords_len == 1 { c"; required keyword: " } else { c"; required keywords: " }, native_exception)?)?;
-            let mut index = 0;
-            while index < keywords_len {
-                if index > 0 {
-                    append(crate::format_start(c", ", native_exception)?)?;
-                }
-                let name = unsafe { &*keywords.add(index) };
-                append(crate::string_object::string_from_bytes(name.bytes, name.length, crate::string_object::utf8_encoding(), native_exception)?)?;
-                index = index.wrapping_add(1);
-            }
-        }
-        append(crate::format_start(c")", native_exception)?)?;
-        crate::errors::raise(env, c"ArgumentError", &[Part::Display(message)], native_exception)
-    })();
+    let keyword = |index: usize| {
+        let name = unsafe { &*keywords.add(index) };
+        crate::string_object::string_from_bytes(name.bytes, name.length, crate::string_object::utf8_encoding(), native_exception)
+    };
+    let outcome = check_argc(env, count, min, max, keywords_len, &keyword, native_exception).map(|_| 0);
     unsafe { crate::write_outcome(outcome, payload) }
 }
 

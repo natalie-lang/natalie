@@ -736,3 +736,105 @@ unsafe extern "C" fn nat_llvm_array_empty(array: Value) -> u64 {
 unsafe extern "C" fn nat_llvm_last_match(env: *mut c_void) -> u64 {
     unsafe { crate::env::nat_rust_env_last_match(env, null_mut()) }.to_bits()
 }
+
+// Argument count and keyword checks at the top of compiled methods.
+
+fn keyword_hash_or_nil(args: *const crate::args::NativeArgs) -> Value {
+    unsafe { (*args).cursor.keyword_hash() }.unwrap_or(Value::NIL)
+}
+
+/// # Safety
+///
+/// `args` is the frame's arguments, `names` holds `count` required keyword
+/// Symbols, and `payload` is writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_check_args_checked(
+    env: *mut c_void, args: *const crate::args::NativeArgs, min: i64, max: i64, keywords: core::ffi::c_int, count: u64,
+    names: *const Value, payload: *mut u64,
+) -> Status {
+    checked(payload, |ne| {
+        let given = unsafe { (*args).cursor.size(keywords == 0) };
+        let max = if max < 0 { usize::MAX } else { max as usize };
+        let keyword = |index: usize| crate::symbol_object::symbol_name(unsafe { names.add(index).read() }.to_bits() as *const c_void, ne);
+        crate::args::check_argc(env, given, min as usize, max, count as usize, &keyword, ne).map(|_| Value::NIL)
+    })
+}
+
+/// # Safety
+///
+/// `args` is the frame's arguments, the name arrays hold Symbols, and
+/// `payload` is writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_check_keywords_checked(
+    env: *mut c_void, args: *const crate::args::NativeArgs, required_count: u64, required: *const Value, optional_count: u64,
+    optional: *const Value, rest: core::ffi::c_int, payload: *mut u64,
+) -> Status {
+    checked(payload, |ne| {
+        let names = crate::args::KeywordNames::new(required, required_count as usize, optional, optional_count as usize);
+        let mut detail = 0;
+        let status = unsafe { crate::args::nat_rust_check_keyword_args(env, keyword_hash_or_nil(args), &names, rest, ne, &mut detail) };
+        crate::read_outcome(status, detail).map(|_| Value::NIL)
+    })
+}
+
+/// # Safety
+///
+/// `args` is the frame's arguments, `name` NUL-terminated, and `payload`
+/// writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_keyword_get_checked(env: *mut c_void, args: *const crate::args::NativeArgs, name: *const c_char, payload: *mut u64) -> Status {
+    checked(payload, |ne| {
+        let hash = keyword_hash_or_nil(args);
+        if hash.is_nil() {
+            return Ok(Value::NIL);
+        }
+        let key = unsafe { intern_c_name(name, ne) }?;
+        Ok(crate::hash_object::lookup_entry(env, hash, key, false, ne)?.unwrap_or(Value::NIL))
+    })
+}
+
+/// # Safety
+///
+/// `args` is the frame's arguments, `name` NUL-terminated, and `payload`
+/// writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_keyword_present_checked(env: *mut c_void, args: *const crate::args::NativeArgs, name: *const c_char, payload: *mut u64) -> Status {
+    checked(payload, |ne| {
+        let hash = keyword_hash_or_nil(args);
+        if hash.is_nil() {
+            return Ok(Value::from_bool(false));
+        }
+        let key = unsafe { intern_c_name(name, ne) }?;
+        Ok(Value::from_bool(crate::hash_object::lookup_key(env, hash, key, false, ne)?))
+    })
+}
+
+/// # Safety
+///
+/// `args` is the frame's arguments, `without` holds `count` Symbols, and
+/// `payload` is writable.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_keyword_rest_checked(
+    env: *mut c_void, args: *const crate::args::NativeArgs, count: u64, without: *const Value, payload: *mut u64,
+) -> Status {
+    checked(payload, |ne| {
+        let mut detail = 0;
+        let status = unsafe { crate::args::nat_rust_keyword_rest(env, keyword_hash_or_nil(args), without.cast(), count as usize, ne, &mut detail) };
+        read_value_outcome(status, detail)
+    })
+}
+
+/// Removes and returns the keyword Hash, or a new empty Hash.
+///
+/// # Safety
+///
+/// `args` is the frame's arguments.
+#[no_mangle]
+unsafe extern "C" fn nat_llvm_pop_keywords(args: *mut crate::args::NativeArgs) -> u64 {
+    let cursor = unsafe { &mut (*args).cursor };
+    if let Some(hash) = cursor.keyword_hash() {
+        unsafe { crate::args::nat_rust_remove_keyword_arg(cursor) };
+        return hash.to_bits();
+    }
+    value_or_abort(crate::hash_object::create_hash(null_mut()))
+}
