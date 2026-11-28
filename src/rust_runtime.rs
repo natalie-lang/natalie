@@ -46,6 +46,7 @@ mod math;
 mod method;
 mod method_object;
 mod module_object;
+mod native_profiler;
 mod object;
 mod once_cache;
 mod onigmo;

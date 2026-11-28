@@ -16,31 +16,12 @@ Value Value::integer(TM::String &&str) {
     return Integer(std::move(str));
 }
 
-#define PROFILED_SEND(type)                                                             \
-    static auto is_profiled = NativeProfiler::the()->enabled();                         \
-    NativeProfilerEvent *event = nullptr;                                               \
-    if (is_profiled) {                                                                  \
-        auto classnameOf = [](Value val) -> String {                                    \
-            auto maybe_classname = val.klass()->name();                                 \
-            if (maybe_classname.has_value())                                            \
-                return maybe_classname.value();                                         \
-            else                                                                        \
-                return String("Anonymous");                                             \
-        };                                                                              \
-        auto event_name = String::format("{}.{}(", classnameOf(*this), name->string()); \
-        for (size_t i = 0; i < args.size(); ++i) {                                      \
-            if (i > 0)                                                                  \
-                event_name.append_char(',');                                            \
-            event_name.append(classnameOf(args[i]));                                    \
-        }                                                                               \
-        event_name.append_char(')');                                                    \
-        event = NativeProfilerEvent::named(type, event_name)->start_now();              \
-    }                                                                                   \
-    Defer log_event([&]() {                                                             \
-        auto source_filename = env->file();                                             \
-        auto source_line = env->line();                                                 \
-        if (is_profiled)                                                                \
-            NativeProfiler::the()->push(event->end_now());                              \
+#define PROFILED_SEND(kind)                                                                                                                                              \
+    static auto is_profiled = nat_rust_profiler_enabled();                                                                                                               \
+    int64_t profile_start = is_profiled ? nat_rust_profiler_now() : 0;                                                                                                   \
+    Defer log_event([&]() {                                                                                                                                              \
+        if (is_profiled)                                                                                                                                                 \
+            nat_rust_profiler_record_send(kind, nat_llvm_pack(*this), nat_llvm_pack(name), reinterpret_cast<const uint64_t *>(args.data()), args.size(), profile_start); \
     });
 
 extern "C" Rust::Status nat_rust_send(Env *, uint64_t, SymbolObject *, Args *, Block *, MethodVisibility, const uint64_t *, Rust::CheckedExit *, std::exception_ptr *, uint64_t *) noexcept;
@@ -133,19 +114,19 @@ ClassObject *Value::singleton_class(Env *env) {
 }
 
 Value Value::public_send(Env *env, SymbolObject *name, Args &&args, Block *block, Value sent_from, Rust::CheckedExit *exit) {
-    PROFILED_SEND(NativeProfilerEvent::Type::PUBLIC_SEND);
+    PROFILED_SEND(NativeProfilerEventKind::PublicSend);
 
     return Rust::dispatch_send(env, *this, name, std::move(args), block, MethodVisibility::Public, &sent_from, exit);
 }
 
 Value Value::public_send(Env *env, SymbolObject *name, Args &&args, Block *block, Rust::CheckedExit *exit) {
-    PROFILED_SEND(NativeProfilerEvent::Type::PUBLIC_SEND);
+    PROFILED_SEND(NativeProfilerEventKind::PublicSend);
 
     return Rust::dispatch_send(env, *this, name, std::move(args), block, MethodVisibility::Public, nullptr, exit);
 }
 
 Value Value::send(Env *env, SymbolObject *name, Args &&args, Block *block, Rust::CheckedExit *exit) {
-    PROFILED_SEND(NativeProfilerEvent::Type::SEND);
+    PROFILED_SEND(NativeProfilerEventKind::Send);
 
     return Rust::dispatch_send(env, *this, name, std::move(args), block, MethodVisibility::Private, nullptr, exit);
 }

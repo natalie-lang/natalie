@@ -690,7 +690,7 @@ void clean_up_and_exit(int status) {
         ThreadObject::terminate_all(GlobalEnv::the()->main_env());
         if (Heap::the().collect_all_at_exit()) {
             delete &Heap::the();
-            delete NativeProfiler::the();
+            nat_rust_profiler_free();
         }
     }
     exit(status);

@@ -52,7 +52,7 @@ extern "C" int EVAL(Env *env, Value *result_memory) {
 
 int main(int argc, char *argv[]) {
 #ifdef NAT_NATIVE_PROFILER
-    NativeProfiler::enable();
+    nat_rust_profiler_enable();
 #endif
 
     setvbuf(stdout, nullptr, _IOLBF, 1024);
@@ -89,7 +89,7 @@ int main(int argc, char *argv[]) {
     auto return_code = EVAL(env, &result);
 
 #ifdef NAT_NATIVE_PROFILER
-    NativeProfiler::the()->dump();
+    nat_rust_profiler_dump();
 #endif
 #ifdef NAT_PRINT_OBJECTS
     Heap::the().dump();

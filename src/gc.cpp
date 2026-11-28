@@ -124,27 +124,26 @@ NO_SANITIZE_ADDRESS void Heap::visit_roots(Cell::Visitor &visitor) {
 struct Collection {
     Heap &heap;
     MarkingVisitor visitor;
-    NativeProfilerEvent *collect_profiler_event = nullptr;
-    NativeProfilerEvent *mark_profiler_event = nullptr;
+    int64_t collect_start = -1;
+    int64_t mark_start = -1;
+    int64_t mark_end = -1;
 
     void gather_roots(void *worklist);
     void sweep() { heap.sweep(); }
 
     ~Collection() {
-        if (collect_profiler_event)
-            NativeProfiler::the()->push(collect_profiler_event->end_now());
-        if (mark_profiler_event)
-            NativeProfiler::the()->push(mark_profiler_event);
+        if (collect_start >= 0)
+            nat_rust_profiler_push(NativeProfilerEventKind::Gc, "GC_Collect", collect_start, nat_rust_profiler_now());
+        if (mark_start >= 0)
+            nat_rust_profiler_push(NativeProfilerEventKind::Gc, "GC_Mark", mark_start, mark_end);
     }
 };
 
 void Collection::gather_roots(void *worklist) {
     visitor.m_worklist = worklist;
-    static auto is_profiled = NativeProfiler::the()->enabled();
-    if (is_profiled) {
-        collect_profiler_event = NativeProfilerEvent::named(NativeProfilerEvent::Type::GC, "GC_Collect")->start_now();
-        mark_profiler_event = NativeProfilerEvent::named(NativeProfilerEvent::Type::GC, "GC_Mark")->start_now();
-    }
+    static auto is_profiled = nat_rust_profiler_enabled();
+    if (is_profiled)
+        collect_start = mark_start = nat_rust_profiler_now();
 
     heap.visit_roots(visitor);
     visitor.visit(GlobalEnv::the());
@@ -162,8 +161,8 @@ void Collection::gather_roots(void *worklist) {
             visitor.visit(nat_llvm_unpack(bits));
     }
 
-    if (mark_profiler_event)
-        mark_profiler_event->end_now();
+    if (mark_start >= 0)
+        mark_end = nat_rust_profiler_now();
 }
 
 extern "C" Rust::Status nat_rust_run_gc_cycle(Collection *, const HeapStorage *, size_t, std::exception_ptr *, uint64_t *) noexcept;
@@ -251,13 +250,11 @@ extern "C" void nat_rust_destroy_sweep_cell(Cell *cell) noexcept {
 }
 
 void Heap::sweep() {
-    static auto is_profiled = NativeProfiler::the()->enabled();
-    NativeProfilerEvent *profiler_event = nullptr;
-    if (is_profiled)
-        profiler_event = NativeProfilerEvent::named(NativeProfilerEvent::Type::GC, "GC_Sweep")->start_now();
+    static auto is_profiled = nat_rust_profiler_enabled();
+    int64_t profile_start = is_profiled ? nat_rust_profiler_now() : 0;
     Defer log_event([&]() {
         if (is_profiled)
-            NativeProfiler::the()->push(profiler_event->end_now());
+            nat_rust_profiler_push(NativeProfilerEventKind::Gc, "GC_Sweep", profile_start, nat_rust_profiler_now());
     });
 
 #ifdef NAT_GC_PRINT_STATS
@@ -292,13 +289,11 @@ extern "C" Cell *nat_rust_take_heap_slot(HeapStorage *, size_t) noexcept;
 void *Heap::allocate(size_t size) {
     std::lock_guard<std::recursive_mutex> gc_lock(g_gc_recursive_mutex);
 
-    static auto is_profiled = NativeProfiler::the()->enabled();
-    NativeProfilerEvent *profiler_event = nullptr;
-    if (is_profiled)
-        profiler_event = NativeProfilerEvent::named(NativeProfilerEvent::Type::ALLOCATE, "Allocate")->start_now();
+    static auto is_profiled = nat_rust_profiler_enabled();
+    int64_t profile_start = is_profiled ? nat_rust_profiler_now() : 0;
     Defer log_event([&]() {
         if (is_profiled)
-            NativeProfiler::the()->push(profiler_event->end_now());
+            nat_rust_profiler_push(NativeProfilerEventKind::Allocate, "Allocate", profile_start, nat_rust_profiler_now());
     });
 
 #ifdef NAT_GC_DEBUG_ALWAYS_COLLECT
